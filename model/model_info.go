@@ -16,6 +16,8 @@ type ModelInfo struct {
 	UpdatedTime     int64  `json:"updated_time"`
 	// nil 兼容存量配置和旧客户端，表示启用；不使用数据库布尔默认值。
 	Enabled *bool `json:"enabled" gorm:"column:is_enabled"`
+	// NULL 表示未配置，语言模型默认只支持文本输入。
+	InputModalities []string `json:"input_modalities,omitempty" gorm:"type:text;serializer:json"`
 }
 
 // 模态分类取值。/v1/modelsinfo 的 type 筛选与管理页语言模型列表共用同一口径。
@@ -60,13 +62,12 @@ func GetAllModelInfos() ([]ModelInfo, error) {
 	return infos, err
 }
 
-// SaveModelInfos 全量替换配置：token 值均为 0 且启用的条目可删除，
-// 禁用条目必须保留，以免清空 token 配置时丢失禁用状态。
+// SaveModelInfos 全量替换配置。只清理启用且没有 token 或图片输入配置的条目。
 func SaveModelInfos(infos []ModelInfo) error {
 	kept := make([]ModelInfo, 0, len(infos))
 	now := time.Now().Unix()
 	for _, info := range infos {
-		if info.ContextWindow == 0 && info.MaxOutputTokens == 0 && (info.Enabled == nil || *info.Enabled) {
+		if info.ContextWindow == 0 && info.MaxOutputTokens == 0 && (info.Enabled == nil || *info.Enabled) && len(info.InputModalities) < 2 {
 			continue
 		}
 		info.UpdatedTime = now

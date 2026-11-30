@@ -79,9 +79,13 @@ func ListModelsInfo(c *gin.Context) {
 			Type:    category,
 		}
 		if category == model.ModelCategoryText {
+			item.InputModalities = []string{model.ModelCategoryText}
 			if info, ok := infoMap[modelName]; ok {
 				item.ContextWindow = info.ContextWindow
 				item.MaxOutputTokens = info.MaxOutputTokens
+				if len(info.InputModalities) == 2 {
+					item.InputModalities = info.InputModalities
+				}
 			}
 		}
 		data = append(data, item)
@@ -152,6 +156,18 @@ func UpdateModelInfoSettings(c *gin.Context) {
 			return
 		}
 		seen[info.ModelName] = true
+		if modalities := info.InputModalities; modalities != nil {
+			if model.GetModelCategory(info.ModelName) != model.ModelCategoryText ||
+				len(modalities) == 0 || len(modalities) > 2 ||
+				modalities[0] != model.ModelCategoryText ||
+				(len(modalities) == 2 && modalities[1] != model.ModelCategoryImage) {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"success": false,
+					"message": fmt.Sprintf("model %s: input_modalities must be [text] or [text, image] for language models", info.ModelName),
+				})
+				return
+			}
+		}
 		if info.Enabled != nil && !*info.Enabled {
 			disabledModels = append(disabledModels, info.ModelName)
 		}

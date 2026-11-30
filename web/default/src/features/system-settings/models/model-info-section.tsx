@@ -28,13 +28,19 @@ import { api } from '@/lib/api'
 
 import { SettingsSection } from '../components/settings-section'
 
-type TokenRow = { context: string; maxOutput: string; enabled: boolean }
+type TokenRow = {
+  context: string
+  maxOutput: string
+  enabled: boolean
+  imageInput: boolean
+}
 
 type ModelInfoRecord = {
   model_name: string
   context_window: number
   max_output_tokens: number
   enabled: boolean | null
+  input_modalities?: string[]
 }
 
 // 与后端存储契约一致：整数 token。UI 接受 K/M 简写（K=1024，M=1024²）。
@@ -82,6 +88,7 @@ export function ModelInfoSection() {
             context: formatTokenValue(info?.context_window ?? 0),
             maxOutput: formatTokenValue(info?.max_output_tokens ?? 0),
             enabled: info?.enabled ?? true,
+            imageInput: info?.input_modalities?.includes('image') ?? false,
           }
         }
         setLanguageModels(models)
@@ -116,7 +123,12 @@ export function ModelInfoSection() {
   async function handleSave() {
     const infos: ModelInfoRecord[] = []
     for (const name of languageModels) {
-      const row = rows[name] ?? { context: '', maxOutput: '', enabled: true }
+      const row = rows[name] ?? {
+        context: '',
+        maxOutput: '',
+        enabled: true,
+        imageInput: false,
+      }
       const context = parseTokenInput(row.context)
       const maxOutput = parseTokenInput(row.maxOutput)
       if (context === null || maxOutput === null) {
@@ -128,6 +140,7 @@ export function ModelInfoSection() {
         context_window: context,
         max_output_tokens: maxOutput,
         enabled: row.enabled,
+        input_modalities: row.imageInput ? ['text', 'image'] : ['text'],
       })
     }
     setSaving(true)
@@ -173,16 +186,17 @@ export function ModelInfoSection() {
             </p>
           ) : (
             <div className='flex flex-col gap-2'>
-              <div className='text-muted-foreground hidden gap-3 text-xs font-medium sm:grid sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_auto]'>
+              <div className='text-muted-foreground hidden gap-3 text-xs font-medium sm:grid sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_7rem_7rem]'>
                 <span>{t('Model')}</span>
                 <span>{t('Context Window')}</span>
                 <span>{t('Max Output Tokens')}</span>
+                <span>{t('Image input')}</span>
                 <span>{t('Enabled')}</span>
               </div>
               {filteredModels.map((name) => (
                 <div
                   key={name}
-                  className='grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center sm:gap-3'
+                  className='grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_7rem_7rem] sm:items-center sm:gap-3'
                 >
                   <span className='truncate font-mono text-sm' title={name}>
                     {name}
@@ -203,6 +217,20 @@ export function ModelInfoSection() {
                     aria-label={`${name} - ${t('Max Output Tokens')}`}
                     disabled={saving}
                   />
+                  <label className='flex items-center gap-2 text-sm'>
+                    <Switch
+                      checked={rows[name]?.imageInput ?? false}
+                      onCheckedChange={(imageInput) =>
+                        setRows((prev) => ({
+                          ...prev,
+                          [name]: { ...prev[name], imageInput },
+                        }))
+                      }
+                      aria-label={`${name} - ${t('Image input')}`}
+                      disabled={saving}
+                    />
+                    <span className='sm:hidden'>{t('Image input')}</span>
+                  </label>
                   <label className='flex items-center gap-2 text-sm'>
                     <Switch
                       checked={rows[name]?.enabled ?? true}
