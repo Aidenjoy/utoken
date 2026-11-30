@@ -11,11 +11,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// YuncontrolCloudKey 仅向持有独立共享密钥的 yuncontrol Server 下发专用语言 Key。
+// YuncontrolCloudKey 仅向持有共享密钥的 yuncontrol Server 下发专用语言 Key，与改密通知共用同一密钥。
 func YuncontrolCloudKey(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("Pragma", "no-cache")
-	secret := os.Getenv("YUNCONTROL_CLOUD_KEY_SECRET")
+	secret := os.Getenv("YUNCONTROL_REVOKE_SECRET")
 	if len(secret) < 32 {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "cloud_key_not_configured"})
 		return

@@ -49,7 +49,7 @@ func TestYuncontrolCloudKeyReusesDesktopKeyAndIsolatesUsers(t *testing.T) {
 	router := gin.New()
 	router.POST("/api/yuncontrol/cloud-key", YuncontrolCloudKey)
 	secret := "test-cloud-key-secret-0123456789abcdef"
-	t.Setenv("YUNCONTROL_CLOUD_KEY_SECRET", secret)
+	t.Setenv("YUNCONTROL_REVOKE_SECRET", secret)
 	request := func(userID int, credential string) *httptest.ResponseRecorder {
 		body := `{"user_id":` + strconv.Itoa(userID) + `}`
 		req := httptest.NewRequest(http.MethodPost, "/api/yuncontrol/cloud-key", strings.NewReader(body))
@@ -92,7 +92,7 @@ func TestYuncontrolCloudKeyReusesDesktopKeyAndIsolatesUsers(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, invalidUser.Code)
 	assert.NotContains(t, invalidUser.Body.String(), "language_api_key")
 
-	t.Setenv("YUNCONTROL_CLOUD_KEY_SECRET", "short")
+	t.Setenv("YUNCONTROL_REVOKE_SECRET", "short")
 	notConfigured := request(first.Id, "short")
 	assert.Equal(t, http.StatusServiceUnavailable, notConfigured.Code)
 	assert.NotContains(t, notConfigured.Body.String(), existing.Key)
