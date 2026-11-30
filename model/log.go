@@ -166,7 +166,8 @@ func assignDisplayLogIds(logs []*Log, startIdx int) {
 
 // StripAdminOnlyLogFields 就地剥离普通用户与代理商不应看到的上游/内部字段：渠道、
 // 上游请求标识与原始 tokens，Other 内的上游地址、模型映射、协议转换、管理员审计信息，
-// 以及全部内部费率/单价/折扣/分层计费表达式与任务倍率（时长、分辨率、张数等）。
+// 以及全部内部费率/单价/分层计费表达式与任务倍率（时长、分辨率、张数等）。
+// 用户自身的零售折扣与折前原价（discount/original_quota）保留，供「原价 / 折扣」列展示。
 // 费率只对超管对账有意义，普通用户/令牌/代理商/企业管理员经日志 F12 都不应能反推成本口径。
 // 与 formatUserLogs 的区别是不重排展示 id，
 // 因此适用于按时间排序、需保持原始 id 的场景（如代理商账单消耗复用 GetBillingConsumption
@@ -199,8 +200,8 @@ func StripAdminOnlyLogFields(logs []*Log) {
 			delete(otherMap, "upstream_model_name")
 			// Remove internal billing rates: every *_ratio* / *_price* multiplier and unit
 			// price (Contains, not HasSuffix, so variants like cache_creation_ratio_5m are
-			// caught), resolution-keyed ratios, discounts, tiered-billing expressions, and the
-			// task OtherRatios expanded to top level (duration/resolution/count multipliers).
+			// caught), resolution-keyed ratios, tiered-billing expressions, and the task
+			// OtherRatios expanded to top level (duration/resolution/count multipliers).
 			for key := range otherMap {
 				if strings.Contains(key, "_ratio") || strings.Contains(key, "_price") ||
 					strings.HasPrefix(key, "resolution-") {
@@ -216,9 +217,10 @@ func StripAdminOnlyLogFields(logs []*Log) {
 }
 
 // userHiddenBillingKeys 是不带 _ratio/_price 后缀、却仍暴露内部计费口径的 Other 键：
-// 折扣与折前额度、分层计费表达式，以及任务提交/结算展开到顶层的时长、尺寸、张数等倍率。
+// 分层计费表达式，以及任务提交/结算展开到顶层的时长、尺寸、张数等倍率。
+// 注意：discount/original_quota 不在此列——它们是用户自己的零售折扣与折前原价
+// （非上游成本口径），前端「原价 / 折扣」两列对普通用户也依赖这两个键展示。
 var userHiddenBillingKeys = []string{
-	"discount", "original_quota",
 	"billing_mode", "expr_b64", "matched_tier",
 	"user_discount", "seconds", "size", "n", "duration", "video_input", "prompt_extend",
 }

@@ -78,9 +78,10 @@ func TestFormatUserLogsStripsUpstreamAndChannelFields(t *testing.T) {
 }
 
 // TestStripAdminOnlyLogFieldsRemovesBillingRates 守护非管理员日志视图不泄露内部费率：
-// 所有 *_ratio/*_price 倍率与单价、resolution-* 档倍率、折扣/折前额度、
-// 分层计费表达式，以及任务 OtherRatios 展开到顶层的时长/尺寸/张数等倍率均被剥离，
-// 而非费率的用量/标识字段保留。
+// 所有 *_ratio/*_price 倍率与单价、resolution-* 档倍率、
+// 分层计费表达式，以及任务 OtherRatios 展开到顶层的时长/尺寸/张数等倍率均被剥离；
+// 用户自身的零售折扣与折前原价（discount/original_quota）保留，供「原价 / 折扣」列展示，
+// 非费率的用量/标识字段也保留。
 func TestStripAdminOnlyLogFieldsRemovesBillingRates(t *testing.T) {
 	logs := []*Log{{Other: common.MapToJsonStr(map[string]interface{}{
 		// 后缀规则：*_ratio / *_price
@@ -97,19 +98,20 @@ func TestStripAdminOnlyLogFieldsRemovesBillingRates(t *testing.T) {
 		"web_search_price":        0.01,
 		// 前缀规则：resolution-<档>
 		"resolution-720p": 1.666667,
-		// 显式黑名单：折扣/原价/分层计费/任务倍率
+		// 用户自身零售价格：应保留（前端「原价 / 折扣」列依赖）
 		"discount":       0.8,
 		"original_quota": 12500,
-		"billing_mode":   "tiered_expr",
-		"expr_b64":       "c29tZS1leHBy",
-		"matched_tier":   "tier-2",
-		"user_discount":  0.8,
-		"seconds":        4.0,
-		"size":           1.666667,
-		"n":              4.0,
-		"duration":       5.0,
-		"video_input":    1.5,
-		"prompt_extend":  2.0,
+		// 显式黑名单：分层计费/任务倍率
+		"billing_mode":  "tiered_expr",
+		"expr_b64":      "c29tZS1leHBy",
+		"matched_tier":  "tier-2",
+		"user_discount": 0.8,
+		"seconds":       4.0,
+		"size":          1.666667,
+		"n":             4.0,
+		"duration":      5.0,
+		"video_input":   1.5,
+		"prompt_extend": 2.0,
 		// 非费率字段：应保留
 		"task_id":      "public-task",
 		"request_path": "/v1/video/generations",
@@ -125,11 +127,13 @@ func TestStripAdminOnlyLogFieldsRemovesBillingRates(t *testing.T) {
 		"model_ratio", "group_ratio", "completion_ratio", "cache_ratio", "user_group_ratio",
 		"audio_ratio", "audio_completion_ratio", "cache_creation_ratio_5m", "image_ratio",
 		"model_price", "web_search_price", "resolution-720p",
-		"discount", "original_quota", "billing_mode", "expr_b64", "matched_tier",
+		"billing_mode", "expr_b64", "matched_tier",
 		"user_discount", "seconds", "size", "n", "duration", "video_input", "prompt_extend",
 	} {
 		assert.NotContains(t, parsed, key, "rate key %q must be stripped for non-admin views", key)
 	}
+	assert.EqualValues(t, 0.8, parsed["discount"], "用户自身零售折扣必须保留，供「折扣」列展示")
+	assert.EqualValues(t, 12500, parsed["original_quota"], "折前原价必须保留，供「原价」列展示")
 	assert.Equal(t, "public-task", parsed["task_id"])
 	assert.Equal(t, "/v1/video/generations", parsed["request_path"])
 	assert.Contains(t, parsed, "cache_tokens")

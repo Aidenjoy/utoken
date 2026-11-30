@@ -287,9 +287,20 @@ func GetOrgLogs(userIds []int, startTimestamp int64, endTimestamp int64, modelNa
 	if err = foldTaskSettlements(logs); err != nil {
 		return logs, total, err
 	}
-	// 企业管理员不是超管：日志口径必须与普通用户/代理商 self 视图一致，
-	// 剥离渠道身份、上游标识与全部内部费率，避免经企业账单 F12 反推成本与上游。
+	// 企业管理员不是超管：剥离渠道身份、上游标识与全部内部费率，
+	// 避免经企业账单 F12 反推成本与上游。
 	StripAdminOnlyLogFields(logs)
+	// 企业账单另有更严口径：成员的零售折扣与折前原价也不得泄露给企业管理员
+	//（self 视图保留这两键供「原价 / 折扣」列，企业视图单独再剥）。
+	for _, lg := range logs {
+		otherMap, _ := common.StrToMap(lg.Other)
+		if otherMap == nil {
+			continue
+		}
+		delete(otherMap, "discount")
+		delete(otherMap, "original_quota")
+		lg.Other = common.MapToJsonStr(otherMap)
+	}
 	return logs, total, nil
 }
 

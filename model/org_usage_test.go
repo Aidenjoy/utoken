@@ -87,8 +87,9 @@ func TestGetOrgLogsBillingViewFullRefund(t *testing.T) {
 	assert.Equal(t, 30, got[0].UseTime)
 }
 
-// TestGetOrgLogsStripsChannelAndRates 守护企业日志口径与普通用户 self 视图一致：
-// 企业管理员经 /api/org/logs F12 不应看到渠道身份、上游标识或任何内部费率。
+// TestGetOrgLogsStripsChannelAndRates 守护企业日志口径：企业管理员经 /api/org/logs F12
+// 不应看到渠道身份、上游标识或任何内部费率；企业视图另比 self 视图更严，
+// 成员的零售折扣与折前原价（discount/original_quota）也不得泄露。
 func TestGetOrgLogsStripsChannelAndRates(t *testing.T) {
 	setupOrgFixture(t)
 	t.Cleanup(func() {
