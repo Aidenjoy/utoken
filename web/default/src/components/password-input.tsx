@@ -43,6 +43,7 @@ export function PasswordInput({
     <div className={cn('relative rounded-md', className)}>
       <Input
         type={showPassword ? 'text' : 'password'}
+        className='pe-9 [&::-ms-reveal]:hidden'
         ref={ref}
         disabled={disabled}
         {...props}
@@ -52,14 +53,16 @@ export function PasswordInput({
         size='icon'
         variant='ghost'
         disabled={disabled}
-        className='text-muted-foreground absolute end-1 top-1/2 h-6 w-6 -translate-y-1/2 rounded-md'
+        className='text-muted-foreground absolute inset-y-0 end-0 z-10 h-full w-9 rounded-md active:not-aria-[haspopup]:translate-y-0'
+        onMouseDown={(event) => event.preventDefault()}
         onClick={() => setShowPassword((prev) => !prev)}
         aria-label='Toggle password visibility'
+        aria-pressed={showPassword}
       >
         {showPassword ? (
-          <Eye size={18} aria-hidden='true' />
-        ) : (
           <EyeOff size={18} aria-hidden='true' />
+        ) : (
+          <Eye size={18} aria-hidden='true' />
         )}
       </Button>
     </div>
