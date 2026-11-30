@@ -59,30 +59,35 @@ func GetDesktopUsageLogs(ctx context.Context, userID int, query dto.DesktopUsage
 	if len(requestIDs) == 0 {
 		return items, total, nil
 	}
-	rows, bodyErr := DB.WithContext(ctx).Model(&LogBody{}).Select("request_id", "request_data").Where("request_id IN ?", requestIDs).Rows()
-	if bodyErr != nil {
-		common.SysError("desktop usage input snapshots unavailable: " + bodyErr.Error())
-		return items, total, nil
-	}
-	defer rows.Close()
 	type inputPreview struct {
 		text      *string
 		truncated bool
 	}
 	previews := make(map[string]inputPreview, len(items))
-	// Stream snapshot rows so a page does not retain every full request body in memory.
-	for rows.Next() {
-		var requestID, requestData string
-		if scanErr := rows.Scan(&requestID, &requestData); scanErr != nil {
-			common.SysError("desktop usage input snapshot read failed: " + scanErr.Error())
+	// Stream hot and archived rows so a page does not retain every full request body
+	// in memory, and moving a snapshot out of log_bodies does not remove its preview.
+	for _, bodyModel := range []any{&LogBody{}, &LogBodyArchive{}} {
+		rows, bodyErr := DB.WithContext(ctx).Model(bodyModel).Select("request_id", "request_data").Where("request_id IN ?", requestIDs).Rows()
+		if bodyErr != nil {
+			common.SysError("desktop usage input snapshots unavailable: " + bodyErr.Error())
 			return items, total, nil
 		}
-		text, truncated := extractDesktopUsageInput(requestData)
-		previews[requestID] = inputPreview{text: text, truncated: truncated}
-	}
-	if rowErr := rows.Err(); rowErr != nil {
-		common.SysError("desktop usage input snapshot iteration failed: " + rowErr.Error())
-		return items, total, nil
+		for rows.Next() {
+			var requestID, requestData string
+			if scanErr := rows.Scan(&requestID, &requestData); scanErr != nil {
+				rows.Close()
+				common.SysError("desktop usage input snapshot read failed: " + scanErr.Error())
+				return items, total, nil
+			}
+			text, truncated := extractDesktopUsageInput(requestData)
+			previews[requestID] = inputPreview{text: text, truncated: truncated}
+		}
+		rowErr := rows.Err()
+		rows.Close()
+		if rowErr != nil {
+			common.SysError("desktop usage input snapshot iteration failed: " + rowErr.Error())
+			return items, total, nil
+		}
 	}
 	for i := range items {
 		preview := previews[items[i].RequestID]

@@ -232,3 +232,39 @@ func TestEnqueueSystemTaskReportsCreatedAndExistingActive(t *testing.T) {
 	require.NotNil(t, second)
 	assert.NotEqual(t, first.TaskID, second.TaskID)
 }
+
+// TestLogBodyArchiveTaskPreservesSnapshots 覆盖系统任务完整执行路径：批次循环结束后
+// 过期快照仍可通过统一读取接口取得，热表仅保留 cutoff 及之后的数据。
+func TestLogBodyArchiveTaskPreservesSnapshots(t *testing.T) {
+	truncate(t)
+
+	cutoff := common.GetTimestamp() - 100
+	require.NoError(t, model.DB.Create(&[]model.LogBody{
+		{RequestId: "archive-old-1", RequestData: "request-1", ResponseData: "response-1", CreatedAt: cutoff - 2},
+		{RequestId: "archive-old-2", RequestData: "request-2", ResponseData: "response-2", CreatedAt: cutoff - 1},
+		{RequestId: "archive-new", RequestData: "request-new", ResponseData: "response-new", CreatedAt: cutoff},
+	}).Error)
+	task, err := model.CreateSystemTask(model.SystemTaskTypeLogBodyArchive, LogBodyArchivePayload{
+		Cutoff: cutoff, BatchSize: 1,
+	}, LogBodyArchiveState{})
+	require.NoError(t, err)
+	claimedTask, claimed, err := model.ClaimSystemTask(task.ID, task.Type, "runner-archive", common.GetTimestamp()+60)
+	require.NoError(t, err)
+	require.True(t, claimed)
+
+	runLogBodyArchiveTask(context.Background(), claimedTask, "runner-archive")
+
+	reloaded, err := model.GetSystemTaskByTaskID(task.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, model.SystemTaskStatusSucceeded, reloaded.Status)
+	var hotCount, archiveCount int64
+	require.NoError(t, model.DB.Model(&model.LogBody{}).Count(&hotCount).Error)
+	require.NoError(t, model.DB.Model(&model.LogBodyArchive{}).Count(&archiveCount).Error)
+	assert.Equal(t, int64(1), hotCount)
+	assert.Equal(t, int64(2), archiveCount)
+	for _, requestID := range []string{"archive-old-1", "archive-old-2", "archive-new"} {
+		_, found, err := model.GetLogBodyByRequestId(requestID)
+		require.NoError(t, err)
+		assert.True(t, found)
+	}
+}

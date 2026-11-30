@@ -20,7 +20,7 @@ import (
 // 避免同一 request_id 重试多个渠道时共享响应造成串渠道展示。
 func TestRelayTaskFailureWritesProtocolSnapshot(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.LogBody{}))
+	require.NoError(t, db.AutoMigrate(&model.LogBody{}, &model.LogBodyArchive{}))
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)

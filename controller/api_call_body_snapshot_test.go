@@ -30,7 +30,7 @@ func requireLogBody(t *testing.T, requestId string) *model.LogBody {
 
 func TestRelayArkAssetActionWritesBodySnapshot(t *testing.T) {
 	db := setupArkAssetControllerDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.LogBody{}, &model.User{}))
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.LogBody{}, &model.LogBodyArchive{}, &model.User{}))
 	require.NoError(t, db.Create(&model.User{Id: 1, Username: "alice"}).Error)
 
 	orig := common.LogQueryApiCallEnabled

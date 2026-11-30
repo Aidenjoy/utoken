@@ -40,6 +40,7 @@ func TestMain(m *testing.M) {
 		&Token{},
 		&Log{},
 		&LogBody{},
+		&LogBodyArchive{},
 		&Channel{},
 		&Midjourney{},
 		&QuotaData{},
@@ -70,6 +71,7 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM tokens")
 		DB.Exec("DELETE FROM logs")
 		DB.Exec("DELETE FROM log_bodies")
+		DB.Exec("DELETE FROM log_bodies_archive")
 		DB.Exec("DELETE FROM channels")
 		DB.Exec("DELETE FROM midjourneys")
 		DB.Exec("DELETE FROM quota_data")

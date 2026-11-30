@@ -46,7 +46,7 @@ func newLogBodiesContext(requestId string, role int, userId int) (*gin.Context, 
 func setupLogBodiesFixtures(t *testing.T) {
 	t.Helper()
 	db := setupModelListControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.LogBody{}, &model.Agent{}))
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.LogBody{}, &model.LogBodyArchive{}, &model.Agent{}))
 
 	logs := []*model.Log{
 		{UserId: 1, RequestId: "req-owner", Type: model.LogTypeConsume},

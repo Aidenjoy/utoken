@@ -80,7 +80,7 @@ func TestShouldRetryTaskRelaySkipsLocalBillingErrors(t *testing.T) {
 
 func TestRelayTaskBoundVideoKeyRetriesSameChannel(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.LogBody{}))
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.LogBody{}, &model.LogBodyArchive{}))
 
 	var boundCalls atomic.Int32
 	boundUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -158,7 +158,7 @@ func TestRelayTaskBoundVideoKeyRetriesSameChannel(t *testing.T) {
 // 一旦回落优先级选路（retry=1 → 次级层）必然命中对照渠道。
 func TestRelayTaskPinnedPlaygroundChannelRetriesSameChannel(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.LogBody{}))
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.LogBody{}, &model.LogBodyArchive{}))
 
 	var pinnedCalls atomic.Int32
 	pinnedUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -19,7 +19,7 @@ import (
 // （上游原始响应）；未填写时仍回退客户端捕获（其余 relay 格式行为不变）。
 func TestSaveRelayBodySnapshotPrefersUpstreamResponse(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.LogBody{}))
+	require.NoError(t, db.AutoMigrate(&model.LogBody{}, &model.LogBodyArchive{}))
 
 	newCtx := func(requestId string) (*gin.Context, *relayBodyWriter) {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())

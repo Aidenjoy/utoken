@@ -1,7 +1,9 @@
 package model
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -107,4 +109,127 @@ func TestGetLogUserIdByRequestId(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, found)
 	assert.Equal(t, 0, userId)
+}
+
+// TestArchiveOldLogBodiesPreservesAllData 锁定 30 天归档的核心不变量：过期行分批
+// 移入冷表，边界及新行留在热表，迁移前后总条数与正文完全一致，历史读取透明回退。
+func TestArchiveOldLogBodiesPreservesAllData(t *testing.T) {
+	truncateTables(t)
+
+	cutoff := time.Now().Add(-30 * 24 * time.Hour).Unix()
+	bodies := []LogBody{
+		{RequestId: "req-old-1", RequestData: "old-request-1", ResponseData: "old-response-1", CreatedAt: cutoff - 100},
+		{RequestId: "req-old-2", RequestData: "old-request-2", ResponseData: "old-response-2", CreatedAt: cutoff - 1},
+		{RequestId: "req-boundary", RequestData: "new-request", ResponseData: "new-response", CreatedAt: cutoff},
+	}
+	require.NoError(t, DB.Create(&bodies).Error)
+
+	archived, err := ArchiveOldLogBodies(context.Background(), cutoff, 1)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), archived)
+	archived, err = ArchiveOldLogBodies(context.Background(), cutoff, 1)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), archived)
+	archived, err = ArchiveOldLogBodies(context.Background(), cutoff, 1)
+	require.NoError(t, err)
+	assert.Zero(t, archived)
+
+	var hotCount, archiveCount int64
+	require.NoError(t, DB.Model(&LogBody{}).Count(&hotCount).Error)
+	require.NoError(t, DB.Model(&LogBodyArchive{}).Count(&archiveCount).Error)
+	assert.Equal(t, int64(1), hotCount)
+	assert.Equal(t, int64(2), archiveCount)
+	assert.Equal(t, int64(len(bodies)), hotCount+archiveCount)
+
+	for _, expected := range bodies {
+		actual, ok, err := GetLogBodyByRequestId(expected.RequestId)
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, expected.RequestData, actual.RequestData)
+		assert.Equal(t, expected.ResponseData, actual.ResponseData)
+		assert.Equal(t, expected.CreatedAt, actual.CreatedAt)
+	}
+}
+
+// TestArchiveOldLogBodiesRetryKeepsExistingArchive 模拟冷表已写入后的重试：热表存在
+// 同一 request_id 时不重复插冷表，但仍能移除热表，最终只保留一份完整快照。
+func TestArchiveOldLogBodiesRetryKeepsExistingArchive(t *testing.T) {
+	truncateTables(t)
+
+	const cutoff = int64(1000)
+	require.NoError(t, DB.Create(&LogBodyArchive{
+		RequestId: "req-retry", RequestData: "saved-request", ResponseData: "saved-response", CreatedAt: cutoff - 1,
+	}).Error)
+	require.NoError(t, DB.Create(&LogBody{
+		RequestId: "req-retry", RequestData: "saved-request", ResponseData: "saved-response", CreatedAt: cutoff - 1,
+	}).Error)
+
+	archived, err := ArchiveOldLogBodies(context.Background(), cutoff, 100)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), archived)
+
+	var hotCount, archiveCount int64
+	require.NoError(t, DB.Model(&LogBody{}).Count(&hotCount).Error)
+	require.NoError(t, DB.Model(&LogBodyArchive{}).Count(&archiveCount).Error)
+	assert.Zero(t, hotCount)
+	assert.Equal(t, int64(1), archiveCount)
+
+	body, ok, err := GetLogBodyByRequestId("req-retry")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "saved-request", body.RequestData)
+	assert.Equal(t, "saved-response", body.ResponseData)
+}
+
+// TestArchiveOldLogBodiesRejectsMismatchedArchive 锁定异常归档的保护边界：同一
+// request_id 的冷表内容若与原行不同，归档必须失败并保留热表，不能用旧副本覆盖事实。
+func TestArchiveOldLogBodiesRejectsMismatchedArchive(t *testing.T) {
+	truncateTables(t)
+
+	const cutoff = int64(1000)
+	require.NoError(t, DB.Create(&LogBodyArchive{
+		RequestId: "req-mismatch", RequestData: "different-request", ResponseData: "different-response", CreatedAt: cutoff - 1,
+	}).Error)
+	require.NoError(t, DB.Create(&LogBody{
+		RequestId: "req-mismatch", RequestData: "original-request", ResponseData: "original-response", CreatedAt: cutoff - 1,
+	}).Error)
+
+	archived, err := ArchiveOldLogBodies(context.Background(), cutoff, 10)
+	require.ErrorContains(t, err, "archive verification failed")
+	assert.Zero(t, archived)
+
+	body, ok, err := GetLogBodyByRequestId("req-mismatch")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "original-request", body.RequestData)
+	assert.Equal(t, "original-response", body.ResponseData)
+	var archiveCount int64
+	require.NoError(t, DB.Model(&LogBodyArchive{}).Count(&archiveCount).Error)
+	assert.Equal(t, int64(1), archiveCount)
+}
+
+// TestArchiveOldLogBodiesFailureKeepsHotRows 用数据库主动拒绝冷表写入模拟故障：
+// 整个批次必须回滚，热表原行仍在，绝不能出现“冷表没写入、热表却删了”。
+func TestArchiveOldLogBodiesFailureKeepsHotRows(t *testing.T) {
+	truncateTables(t)
+
+	const cutoff = int64(1000)
+	require.NoError(t, DB.Create(&LogBody{
+		RequestId: "req-failure", RequestData: "request", ResponseData: "response", CreatedAt: cutoff - 1,
+	}).Error)
+	require.NoError(t, DB.Exec(`CREATE TRIGGER fail_log_body_archive BEFORE INSERT ON log_bodies_archive
+		BEGIN SELECT RAISE(FAIL, 'forced archive failure'); END`).Error)
+	t.Cleanup(func() {
+		require.NoError(t, DB.Exec("DROP TRIGGER fail_log_body_archive").Error)
+	})
+
+	archived, err := ArchiveOldLogBodies(context.Background(), cutoff, 10)
+	require.Error(t, err)
+	assert.Zero(t, archived)
+
+	var hotCount, archiveCount int64
+	require.NoError(t, DB.Model(&LogBody{}).Count(&hotCount).Error)
+	require.NoError(t, DB.Model(&LogBodyArchive{}).Count(&archiveCount).Error)
+	assert.Equal(t, int64(1), hotCount)
+	assert.Zero(t, archiveCount)
 }
