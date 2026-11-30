@@ -88,6 +88,7 @@ func ListModelsInfo(c *gin.Context) {
 				}
 			}
 		}
+		item.Input = item.InputModalities
 		data = append(data, item)
 	}
 	c.JSON(http.StatusOK, gin.H{

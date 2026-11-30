@@ -20,6 +20,7 @@ type ModelsInfoItem struct {
 	OwnedBy         string   `json:"owned_by"`
 	Type            string   `json:"type"`
 	InputModalities []string `json:"input_modalities,omitempty"`
+	Input           []string `json:"input,omitempty"`
 	ContextWindow   int      `json:"context_window,omitempty"`
 	MaxOutputTokens int      `json:"max_output_tokens,omitempty"`
 }
