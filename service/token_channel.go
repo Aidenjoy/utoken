@@ -47,10 +47,10 @@ func resolveBoundAssetChannel(channelID int) (*model.Channel, error) {
 	return channel, nil
 }
 
-// videoKeyBindableChannel 报告渠道是否可被视频 Key 绑定/改派：开启素材上传协议的
+// VideoKeyBindableChannel 报告渠道是否可被视频 Key 绑定/改派：开启素材上传协议的
 // 渠道，或万相系渠道（WanNative 官方透传与 Ali 统一协议，上游同为 DashScope，
 // 无素材库，素材协议对其不适用）。
-func videoKeyBindableChannel(channel *model.Channel) bool {
+func VideoKeyBindableChannel(channel *model.Channel) bool {
 	return channel.GetOtherSettings().AssetUploadProtocol != "" ||
 		channel.Type == constant.ChannelTypeWanNative ||
 		channel.Type == constant.ChannelTypeAli
@@ -66,7 +66,7 @@ func resolveBoundVideoChannel(channelID int) (*model.Channel, error) {
 	if channel.Status != common.ChannelStatusEnabled {
 		return nil, fmt.Errorf("绑定的渠道 %d 已被禁用，请联系管理员", channelID)
 	}
-	if !videoKeyBindableChannel(channel) {
+	if !VideoKeyBindableChannel(channel) {
 		return nil, fmt.Errorf("绑定的渠道 %d 不支持视频 Key 绑定，请联系管理员", channelID)
 	}
 	return channel, nil

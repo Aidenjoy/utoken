@@ -88,7 +88,7 @@ func (ctx *videoRouteContext) matchChannel(modelName string, video4K bool) *mode
 			}
 			seen[channelId] = true
 			channel, err := model.GetChannelById(channelId, true)
-			if err != nil || channel.Status != common.ChannelStatusEnabled || !videoKeyBindableChannel(channel) {
+			if err != nil || channel.Status != common.ChannelStatusEnabled || !VideoKeyBindableChannel(channel) {
 				continue
 			}
 			config, ok := videoRouteConfig(channel, modelName)

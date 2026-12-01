@@ -37,7 +37,6 @@ import {
 import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -66,6 +65,7 @@ import { parseUpstreamUpdateMeta } from '../lib/upstream-update-utils'
 import type { Channel } from '../types'
 import { ChannelRowActionsLayoutContext } from './channel-row-actions-context'
 import { useChannels } from './channels-provider'
+import { ChannelOfflineGuardDialog } from './dialogs/channel-offline-guard-dialog'
 
 interface DataTableRowActionsProps {
   row: Row<Channel>
@@ -77,7 +77,9 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const channel = row.original
   const { setOpen, setCurrentRow, upstream } = useChannels()
   const queryClient = useQueryClient()
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  const [offlineGuard, setOfflineGuard] = useState<'disable' | 'delete' | null>(
+    null
+  )
   const [isTesting, setIsTesting] = useState(false)
   const [isTogglingStatus, setIsTogglingStatus] = useState(false)
 
@@ -135,6 +137,11 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
     e?: React.MouseEvent<HTMLButtonElement>
   ) => {
     e?.stopPropagation()
+    // 下线前先评估绑定密钥影响；启用无需守卫
+    if (isEnabled) {
+      setOfflineGuard('disable')
+      return
+    }
     setIsTogglingStatus(true)
     try {
       await handleToggleChannelStatus(channel.id, channel.status, queryClient)
@@ -347,7 +354,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           <DropdownMenuItem
             onSelect={(e) => {
               e.preventDefault()
-              setDeleteConfirmOpen(true)
+              setOfflineGuard('delete')
             }}
             className='text-destructive focus:text-destructive'
           >
@@ -359,19 +366,22 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <ConfirmDialog
-        open={deleteConfirmOpen}
-        onOpenChange={setDeleteConfirmOpen}
-        title={t('Delete Channel')}
-        desc={t(
-          'Are you sure you want to delete channel "{{name}}"? This action cannot be undone.',
-          { name: channel.name }
-        )}
-        confirmText={t('Delete')}
-        destructive
-        handleConfirm={() => {
-          handleDeleteChannel(channel.id, queryClient)
-          setDeleteConfirmOpen(false)
+      <ChannelOfflineGuardDialog
+        open={offlineGuard !== null}
+        onOpenChange={(v) => !v && setOfflineGuard(null)}
+        channelIds={[channel.id]}
+        channelNames={[channel.name]}
+        action={offlineGuard ?? 'disable'}
+        onProceed={() => {
+          if (offlineGuard === 'delete') {
+            void handleDeleteChannel(channel.id, queryClient)
+          } else {
+            void handleToggleChannelStatus(
+              channel.id,
+              channel.status,
+              queryClient
+            )
+          }
         }}
       />
     </div>

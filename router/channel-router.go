@@ -28,6 +28,9 @@ func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 		)
 
 		channelManageRoute.GET("/models", controller.ChannelListModels)
+		// 渠道下线/删除前的绑定密钥影响评估与批量改派
+		channelManageRoute.GET("/bound_tokens", controller.GetChannelBoundTokens)
+		channelManageRoute.POST("/rebind_tokens", controller.RebindChannelTokens)
 		channelManageRoute.GET("/models_enabled", controller.EnabledListModels)
 		channelManageRoute.GET("/ops", controller.GetChannelOps)
 		channelManageRoute.GET("/:id", controller.GetChannel)

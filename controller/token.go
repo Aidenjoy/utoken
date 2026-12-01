@@ -50,10 +50,14 @@ func buildMaskedTokenResponses(c *gin.Context, tokens []*model.Token) []*model.T
 	return maskedTokens
 }
 
-// tokenOwnerResponse 在脱敏令牌基础上附加归属用户名，仅管理员跨用户查看时填充。
-type tokenOwnerResponse struct {
+// tokenListItemResponse 在脱敏令牌基础上附加管理员视角的扩展信息：
+// 跨用户查看时的归属用户名，以及绑定渠道的名称与状态（渠道已下线/删除时
+// 前端据此标记受影响的密钥；状态 0 表示渠道行已不存在）。
+type tokenListItemResponse struct {
 	*model.Token
-	Username string `json:"username,omitempty"`
+	Username      string `json:"username,omitempty"`
+	ChannelName   string `json:"channel_name,omitempty"`
+	ChannelStatus *int   `json:"channel_status,omitempty"`
 }
 
 // tokenOwnerScope 解析令牌列表的归属用户：仅管理员生效，缺省只看自己；
@@ -75,32 +79,57 @@ func tokenOwnerScope(c *gin.Context) int {
 	return scope
 }
 
-// buildMaskedTokenResponsesWithOwner 脱敏并按需附加归属用户名：
-// 仅当管理员查看非本人范围（全部/指定用户）时批量补用户名，自己视角不额外查询。
+// buildMaskedTokenResponsesWithOwner 脱敏并按需附加管理员扩展信息：
+// 仅管理员查看非本人范围（全部/指定用户）时批量补用户名；
+// 管理员视角恒补绑定渠道名称与状态，供密钥列表标记「渠道已下线」。
 func buildMaskedTokenResponsesWithOwner(c *gin.Context, tokens []*model.Token, scopeUserID int) any {
-	if scopeUserID == c.GetInt("id") {
+	if !model.IsAdmin(c.GetInt("id")) {
 		return buildMaskedTokenResponses(c, tokens)
 	}
-	ids := make([]int, 0, len(tokens))
-	seen := make(map[int]bool, len(tokens))
-	for _, token := range tokens {
-		if !seen[token.UserId] {
-			seen[token.UserId] = true
-			ids = append(ids, token.UserId)
+	names := map[int]string{}
+	if scopeUserID != c.GetInt("id") {
+		ids := make([]int, 0, len(tokens))
+		seen := make(map[int]bool, len(tokens))
+		for _, token := range tokens {
+			if !seen[token.UserId] {
+				seen[token.UserId] = true
+				ids = append(ids, token.UserId)
+			}
+		}
+		if fetched, err := model.GetUserNamesByIds(ids); err != nil {
+			common.SysLog("failed to load token owner names: " + err.Error())
+		} else {
+			names = fetched
 		}
 	}
-	names := map[int]string{}
-	if fetched, err := model.GetUserNamesByIds(ids); err != nil {
-		common.SysLog("failed to load token owner names: " + err.Error())
-	} else {
-		names = fetched
-	}
-	items := make([]*tokenOwnerResponse, 0, len(tokens))
+	// 绑定渠道按去重后的 ID 逐个查询；渠道不存在时状态记 0（已删除）。
+	channelNames := map[int]string{}
+	channelStatuses := map[int]int{}
 	for _, token := range tokens {
-		items = append(items, &tokenOwnerResponse{
+		if token.ChannelId <= 0 {
+			continue
+		}
+		if _, ok := channelStatuses[token.ChannelId]; ok {
+			continue
+		}
+		channelStatuses[token.ChannelId] = 0
+		if channel, err := model.GetChannelById(token.ChannelId, false); err == nil {
+			channelNames[token.ChannelId] = channel.Name
+			channelStatuses[token.ChannelId] = channel.Status
+		}
+	}
+	items := make([]*tokenListItemResponse, 0, len(tokens))
+	for _, token := range tokens {
+		item := &tokenListItemResponse{
 			Token:    buildMaskedTokenResponse(c, token),
 			Username: names[token.UserId],
-		})
+		}
+		if token.ChannelId > 0 {
+			item.ChannelName = channelNames[token.ChannelId]
+			status := channelStatuses[token.ChannelId]
+			item.ChannelStatus = &status
+		}
+		items = append(items, item)
 	}
 	return items
 }

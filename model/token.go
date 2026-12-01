@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -698,6 +699,38 @@ func BatchDeleteTokens(ids []int, userId int) (int, error) {
 	}
 
 	return len(tokens), nil
+}
+
+// GetTokensByChannelIds 查询绑定在指定渠道上的全部未删除密钥，
+// 供渠道下线/删除前的影响评估与批量改派使用。
+func GetTokensByChannelIds(channelIds []int) ([]*Token, error) {
+	if len(channelIds) == 0 {
+		return nil, nil
+	}
+	var tokens []*Token
+	err := DB.Where("channel_id IN (?)", channelIds).Order("id asc").Find(&tokens).Error
+	return tokens, err
+}
+
+// UpdateChannelBinding 仅更新绑定渠道列并同步 Redis 缓存中的对应字段。
+// 不走整行 Updates，避免批量改派时用读取时的旧值覆盖并发额度变更。
+func (token *Token) UpdateChannelBinding(channelId int) error {
+	if token.Id == 0 {
+		return errors.New("token id is required")
+	}
+	if err := DB.Model(&Token{}).Where("id = ?", token.Id).Update("channel_id", channelId).Error; err != nil {
+		return err
+	}
+	token.ChannelId = channelId
+	if common.RedisEnabled {
+		gopool.Go(func() {
+			// RedisHSetField 仅在缓存键已存在时写入，不会凭空创建残缺缓存。
+			if err := cacheSetTokenField(token.Key, "ChannelId", strconv.Itoa(channelId)); err != nil {
+				common.SysLog("failed to update token channel cache: " + err.Error())
+			}
+		})
+	}
+	return nil
 }
 
 // GetTokenKeysByIds 批量取密钥明文：userId > 0 时限定归属用户，

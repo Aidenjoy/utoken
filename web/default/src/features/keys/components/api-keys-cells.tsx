@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { Check, Copy, Loader2 } from 'lucide-react'
+import { Check, Copy, Loader2, TriangleAlert } from 'lucide-react'
 import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -304,6 +304,15 @@ export function ChannelBindingCell({ apiKey }: { apiKey: ApiKey }) {
     staleTime: 0,
   })
 
+  const boundId = apiKey.channel_id ?? 0
+  // 渠道状态非启用（含 0=渠道行已删除）时标记受影响密钥，兜底 auto_ban 等自动禁用场景
+  const channelOffline =
+    boundId > 0 &&
+    apiKey.channel_status !== undefined &&
+    apiKey.channel_status !== 1
+  const providers = assetProviders ?? []
+  const boundInList = providers.some((p) => p.id === boundId)
+
   const handleChange = useCallback(
     async (channelId: number) => {
       if (!canManage || channelId === (apiKey.channel_id ?? 0)) return
@@ -325,22 +334,47 @@ export function ChannelBindingCell({ apiKey }: { apiKey: ApiKey }) {
   )
 
   return (
-    <Select
-      value={String(apiKey.channel_id ?? 0)}
-      onValueChange={(v) => void handleChange(Number(v))}
-      disabled={saving || !canManage}
-    >
-      <SelectTrigger className='h-8 w-[150px] text-xs'>
-        <SelectValue placeholder={t('Not bound')} />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value='0'>{t('Not bound')}</SelectItem>
-        {(assetProviders ?? []).map((p) => (
-          <SelectItem key={p.id} value={String(p.id)}>
-            {p.name} (#{p.id})
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <div className='flex flex-col gap-1'>
+      <Select
+        value={String(boundId)}
+        onValueChange={(v) => void handleChange(Number(v))}
+        disabled={saving || !canManage}
+      >
+        <SelectTrigger className='h-8 w-[150px] text-xs'>
+          <SelectValue placeholder={t('Not bound')} />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value='0'>{t('Not bound')}</SelectItem>
+          {/* 已下线/删除的渠道不在候选列表里，补一项保证当前绑定可回显 */}
+          {boundId > 0 && !boundInList && (
+            <SelectItem value={String(boundId)}>
+              {apiKey.channel_name || t('Channel')} (#{boundId})
+            </SelectItem>
+          )}
+          {providers.map((p) => (
+            <SelectItem key={p.id} value={String(p.id)}>
+              {p.name} (#{p.id})
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {channelOffline && (
+        <Tooltip>
+          <TooltipTrigger render={<span className='w-fit' />}>
+            <StatusBadge
+              label={t('Channel offline')}
+              variant='warning'
+              icon={TriangleAlert}
+              copyable={false}
+            />
+          </TooltipTrigger>
+          <TooltipContent className='max-w-xs'>
+            {t(
+              'The bound channel is offline or deleted. Rebind this key to a working channel.'
+            )}
+          </TooltipContent>
+        </Tooltip>
+      )}
+    </div>
   )
 }

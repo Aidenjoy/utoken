@@ -41,6 +41,10 @@ export const apiKeySchema = z.object({
   // 绑定渠道：>0 时该密钥的视频生成与素材上传强制走此渠道（B端可控路由），0=未绑定。
   // 仅超管可配置，路由/进价对下游保密。
   channel_id: z.number().nullish().default(0),
+  // 绑定渠道的名称与状态：仅管理员列表附加；状态非 1（含 0=渠道已删除）
+  // 时前端标记「渠道已下线」，提醒管理员改派
+  channel_name: z.string().optional(),
+  channel_status: z.number().optional(),
   key_type: apiKeyTypeSchema.nullish().default(''),
   video_model: z.string().nullish().default(''),
   video_4k: z.boolean().nullish().default(false),

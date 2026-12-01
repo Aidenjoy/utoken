@@ -876,7 +876,7 @@ func GetOrgTokens(c *gin.Context) {
 }
 
 // buildOrgTokenResponses 脱敏并按归属用户名标注企业成员的密钥
-func buildOrgTokenResponses(c *gin.Context, tokens []*model.Token) []*tokenOwnerResponse {
+func buildOrgTokenResponses(c *gin.Context, tokens []*model.Token) []*tokenListItemResponse {
 	ids := make([]int, 0, len(tokens))
 	seen := make(map[int]bool, len(tokens))
 	for _, token := range tokens {
@@ -891,9 +891,9 @@ func buildOrgTokenResponses(c *gin.Context, tokens []*model.Token) []*tokenOwner
 	} else {
 		names = fetched
 	}
-	items := make([]*tokenOwnerResponse, 0, len(tokens))
+	items := make([]*tokenListItemResponse, 0, len(tokens))
 	for _, token := range tokens {
-		items = append(items, &tokenOwnerResponse{
+		items = append(items, &tokenListItemResponse{
 			Token:    buildMaskedTokenResponse(c, token),
 			Username: names[token.UserId],
 		})
