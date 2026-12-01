@@ -215,3 +215,40 @@ func TestConvertOpenAIRequestStripsTemperatureOnlyForClaudeFable(t *testing.T) {
 	require.NotNil(t, convertedResponsesRequest.TopP)
 	assert.Equal(t, 0.9, *convertedResponsesRequest.TopP)
 }
+
+// claude-fable-5-2 升级为整组拒收非默认采样参数（400 "does not support
+// non-default top_p"），OpenAI 兼容渠道转售时 chat 与 Responses 两路径
+// 均须剥除 temperature/top_p。
+func TestConvertOpenAIRequestStripsSamplingParamsForClaudeFable52(t *testing.T) {
+	request := &dto.GeneralOpenAIRequest{
+		Model:       "claude-fable-5-2",
+		Temperature: common.GetPointer[float64](0.7),
+		TopP:        common.GetPointer[float64](0.9),
+	}
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{
+			ChannelType:       constant.ChannelTypeOpenAI,
+			UpstreamModelName: "claude-fable-5-2",
+		},
+	}
+
+	converted, err := (&Adaptor{}).ConvertOpenAIRequest(nil, info, request)
+
+	require.NoError(t, err)
+	convertedRequest, ok := converted.(*dto.GeneralOpenAIRequest)
+	require.True(t, ok)
+	assert.Nil(t, convertedRequest.Temperature, "fable-5-2 rejects temperature")
+	assert.Nil(t, convertedRequest.TopP, "fable-5-2 rejects top_p")
+
+	responses := dto.OpenAIResponsesRequest{
+		Model:       "claude-fable-5-2",
+		Temperature: common.GetPointer[float64](0.7),
+		TopP:        common.GetPointer[float64](0.9),
+	}
+	convertedResponses, err := (&Adaptor{}).ConvertOpenAIResponsesRequest(nil, info, responses)
+	require.NoError(t, err)
+	convertedResponsesRequest, ok := convertedResponses.(dto.OpenAIResponsesRequest)
+	require.True(t, ok)
+	assert.Nil(t, convertedResponsesRequest.Temperature, "fable-5-2 rejects temperature on responses path")
+	assert.Nil(t, convertedResponsesRequest.TopP, "fable-5-2 rejects top_p on responses path")
+}

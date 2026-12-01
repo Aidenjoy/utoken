@@ -449,3 +449,27 @@ func TestRequestOpenAI2ClaudeMessage_ClaudeFable5StripsTemperatureOnly(t *testin
 	require.NotNil(t, claudeRequest.TopK)
 	assert.Equal(t, 40, *claudeRequest.TopK)
 }
+
+// claude-fable-5-2 升级为整组拒收非默认采样参数（400 "claude-fable-5-2 does not
+// support non-default top_p"），temperature/top_p/top_k 必须全部省略。
+func TestRequestOpenAI2ClaudeMessage_ClaudeFable52StripsSamplingParams(t *testing.T) {
+	request := dto.GeneralOpenAIRequest{
+		Model:       "claude-fable-5-2",
+		Temperature: commonPointer(0.7),
+		TopP:        commonPointer(0.9),
+		TopK:        commonPointer(40),
+		Messages: []dto.Message{
+			{
+				Role:    "user",
+				Content: "hello",
+			},
+		},
+	}
+
+	claudeRequest, err := RequestOpenAI2ClaudeMessage(nil, request)
+	require.NoError(t, err)
+	require.Equal(t, "claude-fable-5-2", claudeRequest.Model)
+	require.Nil(t, claudeRequest.Temperature)
+	require.Nil(t, claudeRequest.TopP)
+	require.Nil(t, claudeRequest.TopK)
+}

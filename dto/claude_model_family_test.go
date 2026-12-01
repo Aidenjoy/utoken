@@ -45,10 +45,21 @@ func TestIsClaudeSamplingRestrictedModel(t *testing.T) {
 		// Haiku 5 世代：受限
 		{model: "claude-haiku-5", want: true},
 		{model: "claude-haiku-5-5", want: true},
+		// Fable 5.2+：受限（400 "claude-fable-5-2 does not support non-default top_p"）
+		{model: "claude-fable-5-2", want: true},
+		{model: "claude-fable-5-2-20260101", want: true},
+		{model: "claude-fable-5-2-thinking", want: true},
+		{model: "claude-fable-6", want: true},
+		// 早期 Fable 5.x：仅弃用 temperature，不整组受限
+		{model: "claude-fable-5", want: false},
+		{model: "claude-fable-5-1", want: false},
+		{model: "claude-fable-5-20260101", want: false},
+		{model: "claude-fable-5-thinking", want: false},
 		// 仍支持采样参数：不受限
 		{model: "claude-sonnet-4-5", want: false},
 		{model: "claude-sonnet-4-5-20250929", want: false},
 		{model: "claude-sonnet-4-20250514", want: false},
+		{model: "claude-opus-4-20250514", want: false},
 		{model: "claude-opus-4-5-20251101", want: false},
 		{model: "claude-opus-4-6", want: false},
 		{model: "claude-opus-4-6-max", want: false},
