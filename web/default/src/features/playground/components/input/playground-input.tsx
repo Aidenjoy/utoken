@@ -113,7 +113,9 @@ export function PlaygroundInput({
           autoCorrect='off'
           autoCapitalize='off'
           spellCheck={false}
-          className='min-h-20 px-5 pt-4 pb-3 leading-7 md:min-h-24 md:text-base'
+          // 固定高度 + 内部滚动：field-sizing-content 在 Chrome 下长文本会撑破
+          // max-height，把底部工具栏挤出视口，导致无法提交/返回。
+          className='h-24 flex-none field-sizing-fixed resize-none overflow-y-auto px-5 pt-4 pb-3 leading-7 md:h-28 md:text-base'
           disabled={disabled}
           onChange={(event) => setText(event.target.value)}
           placeholder={t('Ask anything')}

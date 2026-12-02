@@ -225,7 +225,7 @@ function PlaygroundContent(props: {
       </div>
 
       {/* Input area: center content and constrain to the same container width */}
-      <div className='mx-auto w-full max-w-4xl'>
+      <div className='mx-auto w-full max-w-4xl shrink-0'>
         <PlaygroundInput
           disabled={isGenerating || isLoadingMessages || history?.moreMessages}
           groups={groups}
