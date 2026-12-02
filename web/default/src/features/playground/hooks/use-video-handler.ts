@@ -50,6 +50,17 @@ function mapStatus(status: string): VideoTask['status'] {
 }
 
 /**
+ * 400/404 task_not_exist：任务属于其他账号或已被清理，属确定性终态，
+ * 继续轮询只会造成 UI 永久卡死；与网络抖动/发版重启等临时错误必须区分。
+ */
+function isTaskUnreachableError(error: unknown): boolean {
+  const status = (error as { response?: { status?: number } })?.response?.status
+  if (status === 404 || status === 400) return true
+  const message = error instanceof Error ? error.message : String(error)
+  return message.includes('task_not_exist') || message.includes('task not found')
+}
+
+/**
  * Get media duration (seconds) by loading metadata in a temporary element.
  */
 function getMediaDuration(
@@ -207,6 +218,13 @@ export function useVideoHandler(config: VideoConfig) {
         pollTask(activeTask.taskId)
       }, VIDEO_POLL_INTERVAL_MS)
     }
+    // 自愈历史遗留的「轮询放弃」失败卡（如发版重启期间被误判失败）：
+    // 后端可能早已完成，回源核对一次即可把视频补回卡片。
+    for (const task of tasks
+      .filter((t) => t.status === 'failed' && !t.videoUrl)
+      .slice(-3)) {
+      void reconcileTask(task.taskId)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -225,11 +243,6 @@ export function useVideoHandler(config: VideoConfig) {
     },
     [persistTasks]
   )
-
-  // Maximum consecutive poll errors before giving up. Prevents infinite retry
-  // loops when the task belongs to a different user (400 task_not_exist) or the
-  // session is invalid (401/403).
-  const MAX_POLL_ERRORS = 5
 
   const pollTask = useCallback(
     async (taskId: string) => {
@@ -305,25 +318,15 @@ export function useVideoHandler(config: VideoConfig) {
           return
         }
 
-        pollErrorCountRef.current += 1
-
-        // After too many consecutive errors (e.g. task belongs to another user,
-        // session invalid), stop polling and mark the task as failed locally.
-        if (pollErrorCountRef.current >= MAX_POLL_ERRORS) {
-          // eslint-disable-next-line no-console
-          console.error(
-            '[VideoTask] giving up after',
-            pollErrorCountRef.current,
-            'consecutive errors for task',
-            taskId
-          )
+        // 任务不属于当前账号或已被清理：确定性终态，本地标失败并停止轮询。
+        if (isTaskUnreachableError(error)) {
           updateTask(taskId, (t) => ({
             ...t,
             status: 'failed',
             progress: 100,
             error:
               t.error ||
-              'Poll failed repeatedly, task may belong to another session',
+              (error instanceof Error ? error.message : String(error)),
             completedAt: Date.now(),
           }))
           setIsGenerating(false)
@@ -332,12 +335,84 @@ export function useVideoHandler(config: VideoConfig) {
           return
         }
 
+        // 会话失效：暂停轮询但保留在途状态，重新登录/回到页面后 mount 会恢复。
+        const httpStatus = (error as { response?: { status?: number } })
+          ?.response?.status
+        if (httpStatus === 401 || httpStatus === 403) {
+          setIsGenerating(false)
+          activeTaskIdRef.current = null
+          pollErrorCountRef.current = 0
+          return
+        }
+
+        // 临时错误（网络抖动、发版重启、5xx）：指数退避重试且不改任务状态，
+        // 服务端恢复后下一次轮询仍能收敛到真实终态，不再误判失败丢弃结果。
+        pollErrorCountRef.current += 1
+        const delay = Math.min(
+          VIDEO_POLL_INTERVAL_MS * 2 ** Math.min(pollErrorCountRef.current, 4),
+          30000
+        )
         pollTimerRef.current = setTimeout(() => {
           pollTask(taskId)
-        }, VIDEO_POLL_INTERVAL_MS)
+        }, delay)
       }
     },
     [updateTask]
+  )
+
+  /**
+   * 挂载时对「失败且无视频」的卡片回源核对一次：后端已完成则补回视频，
+   * 仍在途则恢复轮询；不可达/临时错误保持原卡片，下次挂载再试。
+   */
+  const reconcileTask = useCallback(
+    async (taskId: string) => {
+      if (activeTaskIdRef.current === taskId) return
+      try {
+        const resp: VideoTaskResponse = await fetchVideoTask(taskId)
+        if (activeTaskIdRef.current === taskId) return
+        const status = mapStatus(resp.status)
+
+        if (status === 'completed') {
+          updateTask(taskId, (t) => ({
+            ...t,
+            status: 'completed',
+            progress: 100,
+            videoUrl: resp.metadata?.url ?? t.videoUrl,
+            error: undefined,
+            completedAt: resp.completed_at ?? Date.now(),
+          }))
+          return
+        }
+
+        if (status === 'queued' || status === 'in_progress') {
+          updateTask(taskId, (t) => ({
+            ...t,
+            status,
+            progress: resp.progress ?? t.progress,
+            error: undefined,
+          }))
+          if (!activeTaskIdRef.current) {
+            activeTaskIdRef.current = taskId
+            setIsGenerating(true)
+            pollErrorCountRef.current = 0
+            pollTimerRef.current = setTimeout(() => {
+              pollTask(taskId)
+            }, VIDEO_POLL_INTERVAL_MS)
+          }
+          return
+        }
+
+        if (status === 'failed') {
+          updateTask(taskId, (t) => ({
+            ...t,
+            error: resp.error?.message ?? t.error,
+          }))
+        }
+      } catch {
+        // 不可达或临时错误：保留本地卡片，下次挂载再核对。
+      }
+    },
+    [pollTask, updateTask]
   )
 
   const submitVideo = useCallback(
@@ -499,12 +574,7 @@ export function useVideoHandler(config: VideoConfig) {
       failure = error instanceof Error ? error.message : String(error)
       // Detect "task not found" errors — the task belongs to another user or
       // has been purged. Do NOT restart polling for an unreachable task.
-      const axiosErr = error as { response?: { status?: number } }
-      isNotFound =
-        axiosErr?.response?.status === 404 ||
-        axiosErr?.response?.status === 400 ||
-        failure.includes('task_not_exist') ||
-        failure.includes('task not found')
+      isNotFound = isTaskUnreachableError(error)
     }
 
     if (status === 'CANCELLED') {

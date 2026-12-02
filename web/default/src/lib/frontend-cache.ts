@@ -55,7 +55,9 @@ function clearLocalUiCache(): void {
     if (
       key &&
       !PRESERVED_LOCAL_STORAGE_KEYS.has(key) &&
-      !key.startsWith('conversation-draft-v1:')
+      !key.startsWith('conversation-draft-v1:') &&
+      // Video tasks hold paid generation results (video URLs), not UI cache.
+      !key.startsWith('playground_video_tasks')
     ) {
       keysToRemove.push(key)
     }
