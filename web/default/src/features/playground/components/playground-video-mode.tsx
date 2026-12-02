@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
+import { useConsoleWheelScroll } from '../hooks/use-console-wheel-scroll'
 import { useVideoHandler } from '../hooks/use-video-handler'
 import { getChannelModelOptions } from '../lib/options/playground-option-utils'
 import {
@@ -90,6 +91,9 @@ export function PlaygroundVideoMode({
     uploadProgress,
   } = useVideoHandler(videoConfig)
 
+  // 列表滚动容器占满整行（滚动条贴页面最右），控台上的滚轮转发给列表。
+  const { scrollRef, handleConsoleWheel } = useConsoleWheelScroll()
+
   // 提交成功后清空参考素材与首尾帧图片：任务已携带这些素材，
   // 留在输入区只会迫使下次生成前手动删除。失败时保留以便重试。
   const handleSubmit = useCallback(
@@ -106,9 +110,16 @@ export function PlaygroundVideoMode({
   )
 
   return (
-    <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
+    <div
+      className='relative flex size-full min-h-0 flex-col overflow-hidden'
+      onWheel={handleConsoleWheel}
+    >
       <div className='flex min-h-0 flex-1 flex-col overflow-hidden'>
-        <PlaygroundVideoChat tasks={videoTasks} onClear={clearTasks} />
+        <PlaygroundVideoChat
+          tasks={videoTasks}
+          onClear={clearTasks}
+          scrollRef={scrollRef}
+        />
       </div>
 
       <div className='mx-auto w-full max-w-4xl shrink-0'>

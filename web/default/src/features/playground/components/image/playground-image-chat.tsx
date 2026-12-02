@@ -5,7 +5,7 @@ import {
   LoaderIcon,
   XCircleIcon,
 } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -16,14 +16,15 @@ import type { ImageTask } from '../../types'
 interface PlaygroundImageChatProps {
   tasks: ImageTask[]
   onClear?: () => void
+  scrollRef: RefObject<HTMLDivElement | null>
 }
 
 export function PlaygroundImageChat({
   tasks,
   onClear,
+  scrollRef,
 }: PlaygroundImageChatProps) {
   const { t } = useTranslation()
-  const scrollRef = useRef<HTMLDivElement>(null)
 
   // Auto-scroll to the newest task
   useEffect(() => {
@@ -31,7 +32,7 @@ export function PlaygroundImageChat({
     if (el) {
       el.scrollTop = el.scrollHeight
     }
-  }, [tasks])
+  }, [tasks, scrollRef])
 
   if (tasks.length === 0) {
     return (
@@ -47,28 +48,29 @@ export function PlaygroundImageChat({
   }
 
   return (
-    <div
-      ref={scrollRef}
-      className='mx-auto w-full max-w-4xl flex-1 overflow-y-auto px-4 py-6'
-    >
-      <div className='mb-3 flex items-center justify-between'>
-        <span className='text-muted-foreground text-sm'>
-          {tasks.length} {t('task(s)')}
-        </span>
-        {onClear && (
-          <button
-            className='text-muted-foreground hover:text-destructive text-xs'
-            onClick={onClear}
-            type='button'
-          >
-            {t('Clear all')}
-          </button>
-        )}
-      </div>
-      <div className='flex flex-col gap-4'>
-        {tasks.map((task) => (
-          <ImageTaskCard key={task.id} task={task} />
-        ))}
+    // 滚动容器占满整行，滚动条贴页面最右侧，两侧留白处也能滚动；
+    // 内容再用居中列约束到与输入区同宽。
+    <div ref={scrollRef} className='min-h-0 w-full flex-1 overflow-y-auto'>
+      <div className='mx-auto w-full max-w-4xl px-4 py-6'>
+        <div className='mb-3 flex items-center justify-between'>
+          <span className='text-muted-foreground text-sm'>
+            {tasks.length} {t('task(s)')}
+          </span>
+          {onClear && (
+            <button
+              className='text-muted-foreground hover:text-destructive text-xs'
+              onClick={onClear}
+              type='button'
+            >
+              {t('Clear all')}
+            </button>
+          )}
+        </div>
+        <div className='flex flex-col gap-4'>
+          {tasks.map((task) => (
+            <ImageTaskCard key={task.id} task={task} />
+          ))}
+        </div>
       </div>
     </div>
   )

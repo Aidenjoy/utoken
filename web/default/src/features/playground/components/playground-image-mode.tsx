@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
+import { useConsoleWheelScroll } from '../hooks/use-console-wheel-scroll'
 import { useImageHandler } from '../hooks/use-image-handler'
 import { normalizeImageConfig } from '../lib/image-utils'
 import { getChannelModelOptions } from '../lib/options/playground-option-utils'
@@ -92,10 +93,20 @@ export function PlaygroundImageMode({
   const { imageTasks, isGenerating, generate, stop, clearTasks } =
     useImageHandler(imageConfig)
 
+  // 列表滚动容器占满整行（滚动条贴页面最右），控台上的滚轮转发给列表。
+  const { scrollRef, handleConsoleWheel } = useConsoleWheelScroll()
+
   return (
-    <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
+    <div
+      className='relative flex size-full min-h-0 flex-col overflow-hidden'
+      onWheel={handleConsoleWheel}
+    >
       <div className='flex min-h-0 flex-1 flex-col overflow-hidden'>
-        <PlaygroundImageChat tasks={imageTasks} onClear={clearTasks} />
+        <PlaygroundImageChat
+          tasks={imageTasks}
+          onClear={clearTasks}
+          scrollRef={scrollRef}
+        />
       </div>
 
       <div className='mx-auto w-full max-w-4xl'>
