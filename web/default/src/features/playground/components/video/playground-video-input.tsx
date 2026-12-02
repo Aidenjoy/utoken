@@ -967,7 +967,9 @@ export function PlaygroundVideoInput({
               contentEditable={!disabled}
               suppressContentEditableWarning
               className={cn(
-                'min-h-20 w-full resize-none px-5 pt-4 pb-3 leading-7 md:min-h-24 md:text-base focus:outline-none',
+                // 限高 + 内部滚动：contentEditable 会随内容无限增高，
+                // 把底部配置栏/生成按钮挤出视口导致无法提交。
+                'min-h-20 max-h-48 w-full resize-none overflow-y-auto px-5 pt-4 pb-3 leading-7 md:min-h-24 md:text-base focus:outline-none',
                 disabled && 'cursor-not-allowed opacity-50'
               )}
               onInput={handleEditorInput}

@@ -111,7 +111,7 @@ export function PlaygroundVideoMode({
         <PlaygroundVideoChat tasks={videoTasks} onClear={clearTasks} />
       </div>
 
-      <div className='mx-auto w-full max-w-4xl'>
+      <div className='mx-auto w-full max-w-4xl shrink-0'>
         <PlaygroundVideoInput
           config={videoConfig}
           disabled={isGenerating}
