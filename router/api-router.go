@@ -77,6 +77,11 @@ func SetApiRouter(router *gin.Engine) {
 		desktopAuth.GET("/balance", middleware.DesktopBalanceAuth(), controller.DesktopBalance)
 		desktopAuth.POST("/session", middleware.CriticalRateLimit(), controller.DesktopCreateDashboardSession)
 		desktopAuth.POST("/revoke", middleware.CriticalRateLimit(), controller.DesktopRevoke)
+		desktopPayment := desktopAuth.Group("", controller.DesktopPaymentAuth)
+		desktopPayment.GET("/topup/info", controller.GetTopUpInfo)
+		desktopPayment.POST("/pay", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.DesktopRequestEpay)
+		desktopPayment.GET("/topup", controller.GetUserTopUps)
+		desktopPayment.GET("/topup/:trade_no", controller.DesktopTopUpStatus)
 		apiRouter.POST("/yuncontrol/cloud-key", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.YuncontrolCloudKey)
 
 		apiRouter.POST("/stripe/webhook", anonymousRequestBodyLimit, controller.StripeWebhook)
