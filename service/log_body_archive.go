@@ -12,7 +12,7 @@ import (
 const (
 	logBodyArchiveBatchSize = 10
 	logBodyArchiveInterval  = time.Hour
-	logBodyHotRetention     = 30 * 24 * time.Hour
+	logBodyHotRetention     = 3 * 24 * time.Hour
 )
 
 // logBodyArchiveHandler 只把过期快照从热表转移到永久冷表，不删除 logs，也不清理

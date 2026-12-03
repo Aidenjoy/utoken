@@ -111,7 +111,7 @@ func TestGetLogUserIdByRequestId(t *testing.T) {
 	assert.Equal(t, 0, userId)
 }
 
-// TestArchiveOldLogBodiesPreservesAllData 锁定 30 天归档的核心不变量：过期行分批
+// TestArchiveOldLogBodiesPreservesAllData 锁定热表过期归档的核心不变量：过期行分批
 // 移入冷表，边界及新行留在热表，迁移前后总条数与正文完全一致，历史读取透明回退。
 func TestArchiveOldLogBodiesPreservesAllData(t *testing.T) {
 	truncateTables(t)
