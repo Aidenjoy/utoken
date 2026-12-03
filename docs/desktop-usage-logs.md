@@ -1,5 +1,7 @@
 # 桌面客户端模型调用日志 API
 
+方舟素材库接入另见 [桌面端方舟素材库 API](desktop-ark-assets.md)。
+
 ## 1. 接口与认证
 
 - 完整本地 URL：`http://127.0.0.1:3000/api/desktop/usage-logs`。部署时将 origin 换成已有 UToken 服务端地址。

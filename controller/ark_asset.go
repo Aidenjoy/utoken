@@ -3,11 +3,13 @@ package controller
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	assetrelay "github.com/QuantumNous/new-api/relay/channel/asset"
@@ -135,6 +137,10 @@ func arkOK(c *gin.Context, action, region string, result any) {
 // arkErr 以官方错误信封响应；CodeN 用 HTTP 状态码填充（本站无官方完整 CodeN 映射，
 // 下游 SDK 依据 Code 字符串判定错误类型）。
 func arkErr(c *gin.Context, action, region string, httpStatus int, code, msg string) {
+	if _, desktop := c.Get(desktopArkChannelKey); desktop && httpStatus >= http.StatusInternalServerError {
+		// Provider and database errors may include internal URLs or credentials.
+		msg = http.StatusText(httpStatus)
+	}
 	c.JSON(httpStatus, assetrelay.OfficialErrorEnvelope(action, region, httpStatus, code, msg))
 }
 
@@ -387,6 +393,53 @@ var arkAssetQueryActions = map[string]bool{
 	arkActionGetAssetGroup:   true,
 }
 
+// DesktopArkAssetRequest prepares the authenticated desktop request for the shared Ark handler.
+// The creation channel is a server setting, never a value supplied by the client.
+func DesktopArkAssetRequest() gin.HandlerFunc {
+	channelID := common.GetEnvOrDefault("DESKTOP_ARK_ASSET_CHANNEL_ID", 0)
+	const maxBodyBytes = 1 << 20 // JSON metadata only; media is passed by URL.
+	return func(c *gin.Context) {
+		action := c.Query("Action")
+		if c.Query("Version") != "2024-01-01" {
+			arkErr(c, action, middleware.ArkDefaultRegion, http.StatusBadRequest, "InvalidParameter", "Version must be 2024-01-01")
+			c.Abort()
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes))
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				arkErr(c, action, middleware.ArkDefaultRegion, http.StatusRequestEntityTooLarge, "InvalidRequest", "request body exceeds 1 MiB")
+			} else {
+				arkErr(c, action, middleware.ArkDefaultRegion, http.StatusBadRequest, "InvalidRequest", "failed to read request body")
+			}
+			c.Abort()
+			return
+		}
+		c.Set(middleware.ArkRawBodyKey, body)
+		c.Set(desktopArkChannelKey, channelID)
+		c.Next()
+	}
+}
+
+const desktopArkChannelKey = "desktop_ark_asset_channel_id"
+
+// resolveArkCreationChannel applies the channel policy of the authenticated entry point.
+// Creating in an existing owned group instead uses that group's original channel.
+func resolveArkCreationChannel(c *gin.Context) (*model.Channel, error) {
+	if _, desktop := c.Get(desktopArkChannelKey); !desktop {
+		return service.ResolveTokenBoundChannel(c.GetInt("token_channel_id"))
+	}
+	channel, err := service.ResolveTokenBoundChannel(c.GetInt(desktopArkChannelKey))
+	if err != nil || channel.GetOtherSettings().AssetUploadProtocol != dto.AssetUploadProtocolArkOfficial {
+		return nil, errors.New("desktop Ark asset creation channel is not configured or unavailable; contact the administrator")
+	}
+	if _, err := assetManagementForChannel(channel); err != nil {
+		return nil, errors.New("desktop Ark asset creation channel has invalid settings; contact the administrator")
+	}
+	return channel, nil
+}
+
 // RelayArkAssetAction 官方兼容素材库 API 的统一入口：按 ?Action= 分发到 10 个处理函数。
 func RelayArkAssetAction(c *gin.Context) {
 	action := c.Query("Action")
@@ -484,8 +537,7 @@ func arkCreateAssetGroup(c *gin.Context, action, region string, userId int, body
 	}
 	description := arkDeref(req.Description)
 
-	// B端 Key：按绑定渠道建组（可控路由），未绑定直接报错。
-	channel, err := service.ResolveTokenBoundChannel(c.GetInt("token_channel_id"))
+	channel, err := resolveArkCreationChannel(c)
 	if err != nil {
 		arkErr(c, action, region, http.StatusBadRequest, "ChannelBindingRequired", err.Error())
 		return
@@ -546,7 +598,7 @@ func arkCreateAsset(c *gin.Context, action, region string, userId int, body []by
 	}
 	projectName := strings.TrimSpace(arkDeref(req.ProjectName))
 
-	// 两条路径：GroupId 非空时锁定到建组时的渠道；为空时从 token 绑定渠道解析。
+	// GroupId 非空时锁定到建组时的渠道；否则按入口的创建渠道策略解析。
 	var channel *model.Channel
 	var res *assetrelay.UploadResult
 
@@ -591,9 +643,9 @@ func arkCreateAsset(c *gin.Context, action, region string, userId int, body []by
 		}
 		channel = ch
 	} else {
-		// 路径 B：GroupId 为空——从 token 绑定渠道解析，用 Upload 直接上传。
+		// 路径 B：GroupId 为空——解析创建渠道后直接上传。
 		var err error
-		channel, err = service.ResolveTokenBoundChannel(c.GetInt("token_channel_id"))
+		channel, err = resolveArkCreationChannel(c)
 		if err != nil {
 			arkErr(c, action, region, http.StatusBadRequest, "ChannelBindingRequired", err.Error())
 			return

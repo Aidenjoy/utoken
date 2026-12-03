@@ -77,6 +77,7 @@ func SetApiRouter(router *gin.Engine) {
 		desktopAuth.GET("/balance", middleware.DesktopBalanceAuth(), controller.DesktopBalance)
 		desktopAuth.POST("/session", middleware.CriticalRateLimit(), controller.DesktopCreateDashboardSession)
 		desktopAuth.POST("/revoke", middleware.CriticalRateLimit(), controller.DesktopRevoke)
+		desktopAuth.POST("/ark/action", middleware.DesktopBalanceAuth(), controller.ConversationAuth, controller.DesktopArkAssetRequest(), controller.RelayArkAssetAction)
 		desktopPayment := desktopAuth.Group("", controller.DesktopPaymentAuth)
 		desktopPayment.GET("/topup/info", controller.GetTopUpInfo)
 		desktopPayment.POST("/pay", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.DesktopRequestEpay)
