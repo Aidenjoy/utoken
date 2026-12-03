@@ -39,7 +39,7 @@ import { PlaygroundChannelSelector } from '../input/playground-channel-selector'
 interface PlaygroundImageInputProps {
   config: ImageConfig
   onConfigChange: (config: ImageConfig) => void
-  onSubmit: (prompt: string) => void
+  onSubmit: (prompt: string) => Promise<boolean>
   onStop?: () => void
   disabled?: boolean
   isGenerating?: boolean
@@ -100,20 +100,19 @@ export function PlaygroundImageInput({
     onConfigChange({ ...config, [key]: value })
   }
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (disabled || isGenerating) return
     const trimmed = prompt.trim()
     // Ark marks prompt as required in all three modes, image-to-image included.
     if (!trimmed) {
       toast.error(t('Please enter a prompt'))
       return
     }
-    onSubmit(trimmed)
+    // 生成失败/被停止时保留提示词，方便直接重试；成功后才清空。
+    // 参考图的清空由模式层在成功后处理。
+    const succeeded = await onSubmit(trimmed)
+    if (!succeeded) return
     setPrompt('')
-    // generate 在首个 await 前已把参考图复制进任务快照，这里清空不会丢图；
-    // 不清的话下一次生成会静默复用上一轮的参考图。
-    if (config.referenceImages.length > 0) {
-      onConfigChange({ ...config, referenceImages: [] })
-    }
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {

@@ -93,6 +93,23 @@ export function PlaygroundImageMode({
   const { imageTasks, isGenerating, generate, stop, clearTasks } =
     useImageHandler(imageConfig)
 
+  // 生成成功后清空参考图：任务已携带参考图快照，留在输入区会让下一轮
+  // 静默复用；失败时保留以便重试。函数式更新避免回滚生成期间同步变化的配置。
+  const handleSubmit = useCallback(
+    async (prompt: string) => {
+      const succeeded = await generate(prompt)
+      if (!succeeded) return false
+      setImageConfig((prev) => {
+        if (prev.referenceImages.length === 0) return prev
+        const next = { ...prev, referenceImages: [] }
+        saveImageConfig(next)
+        return next
+      })
+      return true
+    },
+    [generate]
+  )
+
   // 列表滚动容器占满整行（滚动条贴页面最右），控台上的滚轮转发给列表。
   const { scrollRef, handleConsoleWheel } = useConsoleWheelScroll()
 
@@ -123,7 +140,7 @@ export function PlaygroundImageMode({
           onGroupChange={onGroupChange}
           onModelChange={onModelChange}
           onStop={stop}
-          onSubmit={generate}
+          onSubmit={handleSubmit}
           showChannelSelector={showChannelSelector}
           channels={channels}
           onChannelChange={onChannelChange}

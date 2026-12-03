@@ -57,7 +57,7 @@ import { PlaygroundChannelSelector } from '../input/playground-channel-selector'
 interface PlaygroundVideoInputProps {
   config: VideoConfig
   onConfigChange: (config: VideoConfig) => void
-  onSubmit: (prompt: string) => void
+  onSubmit: (prompt: string) => Promise<boolean>
   onStop?: () => void
   disabled?: boolean
   isGenerating?: boolean
@@ -234,10 +234,14 @@ export function PlaygroundVideoInput({
     }
   }
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (disabled || isGenerating) return
     const text = editorRef.current?.innerText.trim() || ''
     if (!text) return
-    onSubmit(text)
+    // 校验/提交失败时保留草稿（文字与 @ 引用），成功后才清空，
+    // 否则报错后输入丢失，用户无法直接补图重试。
+    const submitted = await onSubmit(text)
+    if (!submitted) return
     if (editorRef.current) {
       editorRef.current.innerHTML = ''
     }

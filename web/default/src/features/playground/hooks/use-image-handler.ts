@@ -137,15 +137,16 @@ export function useImageHandler(config: ImageConfig) {
   const imageTasks = useSyncExternalStore(subscribeImageTasks, getImageTasks)
   const isGenerating = imageTasks.some((task) => task.status === 'pending')
 
+  // 返回生成是否成功，输入框据此决定清空还是保留草稿（失败保留以便重试）。
   const generate = useCallback(
-    async (prompt: string) => {
+    async (prompt: string): Promise<boolean> => {
       if (!config.model) {
         toast.error(t('Please select a model first'))
-        return
+        return false
       }
       if (!prompt.trim()) {
         toast.error(t('Please enter a prompt'))
-        return
+        return false
       }
       // Ark counts references and generated images against one budget and fails
       // the whole request when it is exceeded, so refuse before spending quota.
@@ -155,7 +156,7 @@ export function useImageHandler(config: ImageConfig) {
             max: MAX_IMAGE_TOTAL,
           })
         )
-        return
+        return false
       }
 
       const payload = buildImagePayload(config, prompt)
@@ -195,7 +196,7 @@ export function useImageHandler(config: ImageConfig) {
           toast.error(t('Generation failed'), {
             description: t('No image returned'),
           })
-          return
+          return false
         }
 
         updateImageTask(taskId, (task) => ({
@@ -204,6 +205,7 @@ export function useImageHandler(config: ImageConfig) {
           images,
           completedAt: Date.now(),
         }))
+        return true
       } catch (error: unknown) {
         const aborted =
           error instanceof DOMException
@@ -222,6 +224,7 @@ export function useImageHandler(config: ImageConfig) {
             description: imageErrorMessage(error, t),
           })
         }
+        return false
       } finally {
         setActiveGenerationController(null)
       }
