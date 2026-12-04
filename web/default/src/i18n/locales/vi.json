@@ -7637,6 +7637,8 @@
     "View all": "View all",
     "View all currently available models": "Xem tất cả mô hình hiện có",
     "View all models": "Xem tất cả mô hình",
+    "View all users' task and drawing logs on the Task Logs page.": "Xem nhật ký tác vụ và vẽ của tất cả người dùng trên trang Nhật ký tác vụ.",
+    "View all users' usage logs and statistics on the Usage Logs page.": "Xem nhật ký sử dụng và thống kê của tất cả người dùng trên trang Nhật ký sử dụng.",
     "View and copy the API keys of {{username}}": "Xem và sao chép khóa API của {{username}}",
     "View API Keys": "Xem khóa API",
     "View channel lists and details without secrets.": "Xem danh sách và chi tiết kênh không chứa bí mật.",

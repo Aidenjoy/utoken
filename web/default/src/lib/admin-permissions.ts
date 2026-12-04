@@ -38,6 +38,8 @@ export const ADMIN_MENU_ACTIONS = {
   TOKEN_RATES: 'token_rates',
   AGENTS: 'agents',
   USER_BILLING: 'user_billing',
+  USAGE_LOGS: 'usage_logs',
+  TASK_LOGS: 'task_logs',
   CHANNEL_BILLING: 'channel_billing',
   COST_CALCULATOR: 'cost_calculator',
   REDEMPTION: 'redemption',

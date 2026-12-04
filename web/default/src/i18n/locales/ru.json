@@ -7637,6 +7637,8 @@
     "View all": "Смотреть все",
     "View all currently available models": "Просмотреть все доступные модели",
     "View all models": "Все модели",
+    "View all users' task and drawing logs on the Task Logs page.": "Просмотр журналов задач и рисования всех пользователей на странице «Журнал задач».",
+    "View all users' usage logs and statistics on the Usage Logs page.": "Просмотр журналов использования и статистики всех пользователей на странице «Журнал использования».",
     "View and copy the API keys of {{username}}": "Просмотр и копирование API-ключей пользователя {{username}}",
     "View API Keys": "Просмотр API-ключей",
     "View channel lists and details without secrets.": "Просмотр списков и сведений о каналах без секретов.",

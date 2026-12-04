@@ -16,9 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type ColumnDef } from '@tanstack/react-table'
+import type { ColumnDef } from '@tanstack/react-table'
 import { CircleAlert, GitBranch, Info, Sparkles, KeyRound } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
@@ -234,7 +234,7 @@ function buildTypeDetailSegments(
     const isPerCall = isPerCallBilling(other.model_price)
     if (isPerCall) {
       segments.push({
-        text: `${t('Per-call')} · ${formatBillingCurrencyFromUSD(other.model_price!, priceOpts)}`,
+        text: `${t('Per-call')} · ${formatBillingCurrencyFromUSD(other.model_price ?? 0, priceOpts)}`,
       })
     } else if (other.model_ratio != null) {
       const inputPriceUSD = other.model_ratio * 2.0
@@ -306,84 +306,81 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
   const { t, i18n } = useTranslation()
   // Intl 只认 BCP-47，'zhCN' 直接传给 Intl.NumberFormat 会抛 RangeError。
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  // token 费率对账列（超管专属）：seedance 任务 usage 被用户费率缩放后，日志的
+  // token 费率对账列（授权管理员可见）：seedance 任务 usage 被用户费率缩放后，日志的
   // upstream_* 列携带缩放前原始用量、admin_info.token_rate_scale 携带费率快照。
   // 两列恒填充：无缩放（费率 1.0）时原始 tokens 等于计费 tokens、费率显示 1.0×，
-  // 与「原价 / 折扣 / 费用」同一对账思路；非超管看不到这两列。
-  const tokenRateColumns: ColumnDef<UsageLog>[] =
-    isAdmin && isSuperAdmin
-      ? [
-          {
-            id: 'original_tokens',
-            header: t('Original Tokens'),
-            meta: { mobileHidden: true },
-            cell: ({ row }) => {
-              const log = row.original
-              if (!isDisplayableLogType(log.type)) return null
-              if (
-                (log.prompt_tokens || 0) === 0 &&
-                (log.completion_tokens || 0) === 0
-              ) {
-                return <span className='text-muted-foreground text-xs'>-</span>
-              }
-              const scale = parseLogOther(log.other)?.admin_info
-                ?.token_rate_scale
-              // upstream_* 列权威；缺失时回退缩放快照，再回退计费 tokens（=未缩放）。
-              const originalPrompt =
-                log.upstream_prompt_tokens > 0
-                  ? log.upstream_prompt_tokens
-                  : log.prompt_tokens || 0
-              const originalCompletion =
-                log.upstream_completion_tokens > 0
-                  ? log.upstream_completion_tokens
-                  : (scale?.original_completion_tokens ??
-                    log.completion_tokens ??
-                    0)
-              return (
-                <span className='text-muted-foreground font-mono text-xs tabular-nums'>
-                  {originalPrompt.toLocaleString()} /{' '}
-                  {originalCompletion.toLocaleString()}
-                </span>
-              )
-            },
-            size: 140,
+  // 与「原价 / 折扣 / 费用」同一对账思路；self/agent 视角看不到这两列。
+  const tokenRateColumns: ColumnDef<UsageLog>[] = isAdmin
+    ? [
+        {
+          id: 'original_tokens',
+          header: t('Original Tokens'),
+          meta: { mobileHidden: true },
+          cell: ({ row }) => {
+            const log = row.original
+            if (!isDisplayableLogType(log.type)) return null
+            if (
+              (log.prompt_tokens || 0) === 0 &&
+              (log.completion_tokens || 0) === 0
+            ) {
+              return <span className='text-muted-foreground text-xs'>-</span>
+            }
+            const scale = parseLogOther(log.other)?.admin_info?.token_rate_scale
+            // upstream_* 列权威；缺失时回退缩放快照，再回退计费 tokens（=未缩放）。
+            const originalPrompt =
+              log.upstream_prompt_tokens > 0
+                ? log.upstream_prompt_tokens
+                : log.prompt_tokens || 0
+            const originalCompletion =
+              log.upstream_completion_tokens > 0
+                ? log.upstream_completion_tokens
+                : (scale?.original_completion_tokens ??
+                  log.completion_tokens ??
+                  0)
+            return (
+              <span className='text-muted-foreground font-mono text-xs tabular-nums'>
+                {originalPrompt.toLocaleString()} /{' '}
+                {originalCompletion.toLocaleString()}
+              </span>
+            )
           },
-          {
-            id: 'token_rate',
-            header: t('Token Rate'),
-            meta: { mobileHidden: true },
-            cell: ({ row }) => {
-              const log = row.original
-              if (!isDisplayableLogType(log.type)) return null
-              if (
-                (log.prompt_tokens || 0) === 0 &&
-                (log.completion_tokens || 0) === 0
-              ) {
-                return <span className='text-muted-foreground text-xs'>-</span>
-              }
-              const rate =
-                parseLogOther(log.other)?.admin_info?.token_rate_scale?.rate ??
-                1
-              return (
-                <span className='font-mono text-xs tabular-nums'>{rate}×</span>
-              )
-            },
-            size: 100,
+          size: 140,
+        },
+        {
+          id: 'token_rate',
+          header: t('Token Rate'),
+          meta: { mobileHidden: true },
+          cell: ({ row }) => {
+            const log = row.original
+            if (!isDisplayableLogType(log.type)) return null
+            if (
+              (log.prompt_tokens || 0) === 0 &&
+              (log.completion_tokens || 0) === 0
+            ) {
+              return <span className='text-muted-foreground text-xs'>-</span>
+            }
+            const rate =
+              parseLogOther(log.other)?.admin_info?.token_rate_scale?.rate ?? 1
+            return (
+              <span className='font-mono text-xs tabular-nums'>{rate}×</span>
+            )
           },
-        ]
-      : []
+          size: 100,
+        },
+      ]
+    : []
   const subscriptionAdminColumns: ColumnDef<UsageLog>[] = isAdmin
     ? [
         {
           id: 'subscription_base_quota',
           header: t('Charge Before Subscription Markup'),
           cell: ({ row }) => {
-            const value = parseLogOther(row.original.other)?.admin_info?.subscription_base_quota
+            const value = parseLogOther(row.original.other)?.admin_info
+              ?.subscription_base_quota
             return value == null ? '—' : formatLogQuota(value)
           },
           size: 180,
         },
-
       ]
     : []
 
@@ -1023,6 +1020,38 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
         const segments = buildDetailSegments(log, other, t, isAdmin)
         const primary = segments[0]
         const hasMore = segments.length > 1
+        let primaryClass = 'text-foreground'
+        if (primary?.muted) {
+          primaryClass = 'text-muted-foreground/60'
+        } else if (primary?.danger) {
+          primaryClass = 'text-red-600 dark:text-red-400'
+        }
+        let summary: ReactNode
+        if (primary) {
+          summary = (
+            <span
+              className={cn(
+                'truncate leading-snug group-hover:underline',
+                primaryClass
+              )}
+            >
+              {primary.text}
+              {hasMore && (
+                <span className='text-muted-foreground/40 ml-0.5'>
+                  +{segments.length - 1}
+                </span>
+              )}
+            </span>
+          )
+        } else if (log.content) {
+          summary = (
+            <span className='text-muted-foreground truncate group-hover:underline'>
+              {log.content}
+            </span>
+          )
+        } else {
+          summary = <span className='text-muted-foreground/40'>—</span>
+        }
 
         return (
           <>
@@ -1032,31 +1061,7 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
               onClick={() => setDialogOpen(true)}
               title={t('Click to view full details')}
             >
-              {primary ? (
-                <span
-                  className={cn(
-                    'truncate leading-snug group-hover:underline',
-                    primary.muted
-                      ? 'text-muted-foreground/60'
-                      : primary.danger
-                        ? 'text-red-600 dark:text-red-400'
-                        : 'text-foreground'
-                  )}
-                >
-                  {primary.text}
-                  {hasMore && (
-                    <span className='text-muted-foreground/40 ml-0.5'>
-                      +{segments.length - 1}
-                    </span>
-                  )}
-                </span>
-              ) : log.content ? (
-                <span className='text-muted-foreground truncate group-hover:underline'>
-                  {log.content}
-                </span>
-              ) : (
-                <span className='text-muted-foreground/40'>—</span>
-              )}
+              {summary}
             </button>
             <DetailsDialog
               log={log}

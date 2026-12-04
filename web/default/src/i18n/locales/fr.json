@@ -7637,6 +7637,8 @@
     "View all": "View all",
     "View all currently available models": "Voir tous les modèles actuellement disponibles",
     "View all models": "Voir tous les modèles",
+    "View all users' task and drawing logs on the Task Logs page.": "Consulter les journaux de tâches et de dessin de tous les utilisateurs sur la page Journaux de tâches.",
+    "View all users' usage logs and statistics on the Usage Logs page.": "Consulter les journaux d’utilisation et les statistiques de tous les utilisateurs sur la page Journaux d’utilisation.",
     "View and copy the API keys of {{username}}": "Voir et copier les clés API de {{username}}",
     "View API Keys": "Voir les clés API",
     "View channel lists and details without secrets.": "Afficher les listes et détails des canaux sans secrets.",

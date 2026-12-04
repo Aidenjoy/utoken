@@ -7637,6 +7637,8 @@
     "View all": "すべて表示",
     "View all currently available models": "現在利用可能なすべてのモデルを表示",
     "View all models": "すべてのモデルを見る",
+    "View all users' task and drawing logs on the Task Logs page.": "タスクログページで全ユーザーのタスクログと描画ログを表示します。",
+    "View all users' usage logs and statistics on the Usage Logs page.": "利用履歴ページで全ユーザーの利用履歴と統計を表示します。",
     "View and copy the API keys of {{username}}": "{{username}} の API キーを表示・コピー",
     "View API Keys": "APIキーを表示",
     "View channel lists and details without secrets.": "シークレットを含まないチャネル一覧と詳細を表示します。",

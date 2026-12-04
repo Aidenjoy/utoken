@@ -7637,6 +7637,8 @@
     "View all": "View all",
     "View all currently available models": "查看目前可用的所有模型",
     "View all models": "查看全部模型",
+    "View all users' task and drawing logs on the Task Logs page.": "在任務日誌頁面查看所有使用者的任務與繪圖日誌。",
+    "View all users' usage logs and statistics on the Usage Logs page.": "在使用日誌頁面查看所有使用者的使用日誌與統計。",
     "View and copy the API keys of {{username}}": "View and copy the API keys of {{username}}",
     "View API Keys": "檢視 API 金鑰",
     "View channel lists and details without secrets.": "查看不含金鑰的渠道列表和詳情。",

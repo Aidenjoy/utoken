@@ -18,6 +18,8 @@ const (
 	ActionMenuTokenRates     = "token_rates"
 	ActionMenuAgents         = "agents"
 	ActionMenuUserBilling    = "user_billing"
+	ActionMenuUsageLogs      = "usage_logs"
+	ActionMenuTaskLogs       = "task_logs"
 	ActionMenuChannelBilling = "channel_billing"
 	ActionMenuCostCalculator = "cost_calculator"
 	ActionMenuRedemption     = "redemption"
@@ -45,6 +47,8 @@ var (
 	MenuTokenRates     = Permission{Resource: ResourceMenu, Action: ActionMenuTokenRates}
 	MenuAgents         = Permission{Resource: ResourceMenu, Action: ActionMenuAgents}
 	MenuUserBilling    = Permission{Resource: ResourceMenu, Action: ActionMenuUserBilling}
+	MenuUsageLogs      = Permission{Resource: ResourceMenu, Action: ActionMenuUsageLogs}
+	MenuTaskLogs       = Permission{Resource: ResourceMenu, Action: ActionMenuTaskLogs}
 	MenuChannelBilling = Permission{Resource: ResourceMenu, Action: ActionMenuChannelBilling}
 	MenuCostCalculator = Permission{Resource: ResourceMenu, Action: ActionMenuCostCalculator}
 	MenuRedemption     = Permission{Resource: ResourceMenu, Action: ActionMenuRedemption}
@@ -75,7 +79,7 @@ func AllSettingsPermissions() []Permission {
 }
 
 func init() {
-	// 前 12 个主菜单与现状 AdminAuth 语义一致：默认授予管理员角色，超管可按用户取消勾选。
+	// 主菜单权限除系统信息外默认授予管理员角色，超管可按用户取消勾选。
 	// 系统信息与系统设置各子菜单默认不授予（现状即超管专属），需超管逐项授权。
 	RegisterResource(ResourceDefinition{
 		Resource: ResourceMenu,
@@ -127,6 +131,18 @@ func init() {
 				Action:         ActionMenuUserBilling,
 				LabelKey:       "User Billing",
 				DescriptionKey: "Open User Billing and review recharge, consumption, and usage log records.",
+				DefaultRoles:   []string{BuiltInRoleAdmin},
+			},
+			{
+				Action:         ActionMenuUsageLogs,
+				LabelKey:       "Usage Logs",
+				DescriptionKey: "View all users' usage logs and statistics on the Usage Logs page.",
+				DefaultRoles:   []string{BuiltInRoleAdmin},
+			},
+			{
+				Action:         ActionMenuTaskLogs,
+				LabelKey:       "Task Logs",
+				DescriptionKey: "View all users' task and drawing logs on the Task Logs page.",
 				DefaultRoles:   []string{BuiltInRoleAdmin},
 			},
 			{

@@ -433,11 +433,11 @@ func SetApiRouter(router *gin.Engine) {
 			redemptionRoute.DELETE("/:id", controller.DeleteRedemption)
 		}
 		logRoute := apiRouter.Group("/log")
-		logRoute.GET("/", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUserBilling), controller.GetAllLogs)
-		logRoute.GET("/stat", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUserBilling), controller.GetLogsStat)
+		logRoute.GET("/", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUsageLogs), controller.GetAllLogs)
+		logRoute.GET("/stat", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUsageLogs), controller.GetLogsStat)
 		logRoute.GET("/self/stat", middleware.UserAuth(), controller.GetLogsSelfStat)
 		logRoute.GET("/channel_affinity_usage_cache", middleware.AdminAuth(), middleware.RequirePermission(authz.SettingsModels), controller.GetChannelAffinityUsageCacheStats)
-		logRoute.GET("/search", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUserBilling), controller.SearchAllLogs)
+		logRoute.GET("/search", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUsageLogs), controller.SearchAllLogs)
 		logRoute.GET("/self", middleware.UserAuth(), controller.GetUserLogs)
 		logRoute.GET("/self/search", middleware.UserAuth(), middleware.SearchRateLimit(), controller.SearchUserLogs)
 		// 使用日志详情的请求/返回体快照（按需拉取，不进列表 payload），可见范围在 controller 内强制。
@@ -541,14 +541,14 @@ func SetApiRouter(router *gin.Engine) {
 
 		mjRoute := apiRouter.Group("/mj")
 		mjRoute.GET("/self", middleware.UserAuth(), controller.GetUserMidjourney)
-		mjRoute.GET("/", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUserBilling), controller.GetAllMidjourney)
+		mjRoute.GET("/", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuTaskLogs), controller.GetAllMidjourney)
 
 		taskRoute := apiRouter.Group("/task")
 		{
 			taskRoute.GET("/self", middleware.UserAuth(), controller.GetUserTask)
-			taskRoute.GET("/", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUserBilling), controller.GetAllTask)
+			taskRoute.GET("/", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuTaskLogs), controller.GetAllTask)
 			// 管理员手动补录：重新回源上游并结算单个任务（找回被超时清扫丢弃的结果）。
-			taskRoute.POST("/:task_id/refetch", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUserBilling), controller.AdminRefetchTask)
+			taskRoute.POST("/:task_id/refetch", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuTaskLogs), controller.AdminRefetchTask)
 		}
 
 		vendorRoute := apiRouter.Group("/vendors")
