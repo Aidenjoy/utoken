@@ -34,9 +34,9 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/about", controller.GetAbout)
 		//apiRouter.GET("/midjourney", controller.GetMidjourney)
 		apiRouter.GET("/home_page_content", controller.GetHomePageContent)
-		pricingCORS := middleware.PricingCORS()
-		apiRouter.GET("/pricing", pricingCORS, middleware.HeaderNavModuleAuth("pricing"), controller.GetPricing)
-		apiRouter.OPTIONS("/pricing", pricingCORS, func(c *gin.Context) {
+		publicReadCORS := middleware.PublicReadCORS()
+		apiRouter.GET("/pricing", publicReadCORS, middleware.HeaderNavModuleAuth("pricing"), controller.GetPricing)
+		apiRouter.OPTIONS("/pricing", publicReadCORS, func(c *gin.Context) {
 			c.Status(http.StatusNoContent)
 		})
 		perfMetricsRoute := apiRouter.Group("/perf-metrics")
@@ -465,9 +465,13 @@ func SetApiRouter(router *gin.Engine) {
 			channelBillingRoute.POST("/prices", controller.SaveChannelUpstreamPrices)
 		}
 
-		apiRouter.GET("/v2/releases/latest", controller.LatestReleaseFiles)
-		apiRouter.GET("/v2/releases/lates", controller.LatestReleaseFiles)
-		apiRouter.GET("/v2/releases/check", controller.CheckReleaseFile)
+		apiRouter.GET("/v2/releases/latest", publicReadCORS, controller.LatestReleaseFiles)
+		apiRouter.GET("/v2/releases/lates", publicReadCORS, controller.LatestReleaseFiles)
+		apiRouter.GET("/v2/releases/check", publicReadCORS, controller.CheckReleaseFile)
+		releasePreflight := func(c *gin.Context) { c.Status(http.StatusNoContent) }
+		apiRouter.OPTIONS("/v2/releases/latest", publicReadCORS, releasePreflight)
+		apiRouter.OPTIONS("/v2/releases/lates", publicReadCORS, releasePreflight)
+		apiRouter.OPTIONS("/v2/releases/check", publicReadCORS, releasePreflight)
 		releaseFiles := apiRouter.Group("/v2/admin/releases", middleware.AdminAuth(), middleware.RequirePermission(authz.SettingsOperations))
 		releaseFiles.GET("", controller.ListReleaseFiles)
 		releaseFiles.POST("", controller.SaveReleaseFile)

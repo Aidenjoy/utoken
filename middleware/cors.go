@@ -15,8 +15,8 @@ func CORS() gin.HandlerFunc {
 	return cors.New(config)
 }
 
-// PricingCORS 允许外部页面读取价格接口，跨域请求无需携带登录 Cookie。
-func PricingCORS() gin.HandlerFunc {
+// PublicReadCORS 允许外部页面读取公开只读接口（价格、安装包发布），跨域请求无需携带登录 Cookie。
+func PublicReadCORS() gin.HandlerFunc {
 	config := cors.DefaultConfig()
 	config.AllowAllOrigins = true
 	config.AllowMethods = []string{"GET", "OPTIONS"}
