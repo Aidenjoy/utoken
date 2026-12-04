@@ -66,9 +66,10 @@ func TestUserLogResponseStripsUpstreamAndChannelFields(t *testing.T) {
 	require.True(t, ok)
 	otherMap, err := common.StrToMap(other)
 	require.NoError(t, err)
-	for _, key := range []string{"channel_id", "channel_name", "channel_type", "request_url", "request_conversion", "is_model_mapped", "upstream_model_name", "model_price", "model_ratio", "group_ratio", "discount"} {
+	for _, key := range []string{"channel_id", "channel_name", "channel_type", "request_url", "request_conversion", "is_model_mapped", "upstream_model_name", "model_price", "model_ratio", "group_ratio"} {
 		assert.NotContains(t, otherMap, key)
 	}
+	assert.EqualValues(t, 0.8, otherMap["discount"], "用户自身零售折扣必须保留，供「折扣」列展示")
 	assert.Equal(t, "public-task", otherMap["task_id"])
 	assert.NotContains(t, recorder.Body.String(), "internal-upstream.example.com")
 	assert.NotContains(t, recorder.Body.String(), "internal-channel")
