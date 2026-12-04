@@ -465,6 +465,15 @@ func SetApiRouter(router *gin.Engine) {
 			channelBillingRoute.POST("/prices", controller.SaveChannelUpstreamPrices)
 		}
 
+		apiRouter.GET("/v2/releases/latest", controller.LatestReleaseFiles)
+		apiRouter.GET("/v2/releases/lates", controller.LatestReleaseFiles)
+		apiRouter.GET("/v2/releases/check", controller.CheckReleaseFile)
+		releaseFiles := apiRouter.Group("/v2/admin/releases", middleware.AdminAuth(), middleware.RequirePermission(authz.SettingsOperations))
+		releaseFiles.GET("", controller.ListReleaseFiles)
+		releaseFiles.POST("", controller.SaveReleaseFile)
+		releaseFiles.PUT("/:id", controller.SaveReleaseFile)
+		releaseFiles.DELETE("/:id", controller.DeleteReleaseFile)
+
 		systemTaskRoute := apiRouter.Group("/system-task")
 		systemTaskRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.SettingsOperations))
 		{
