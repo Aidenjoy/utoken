@@ -301,6 +301,17 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionAdminRoute.DELETE("/user_subscriptions/:id", controller.AdminDeleteUserSubscription)
 		}
 
+		// Discount templates: reusable per-model discount presets applied to users
+		discountTemplateRoute := apiRouter.Group("/discount_template")
+		discountTemplateRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.MenuDiscountTemplates))
+		{
+			discountTemplateRoute.GET("/", controller.AdminListDiscountTemplates)
+			discountTemplateRoute.GET("/all", controller.AdminListAllDiscountTemplates)
+			discountTemplateRoute.POST("/", controller.AdminCreateDiscountTemplate)
+			discountTemplateRoute.PUT("/:id", controller.AdminUpdateDiscountTemplate)
+			discountTemplateRoute.DELETE("/:id", controller.AdminDeleteDiscountTemplate)
+		}
+
 		// User groups: admin-defined user sets for batch per-model discounts
 		userGroupRoute := apiRouter.Group("/user_group")
 		userGroupRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUserGroups))

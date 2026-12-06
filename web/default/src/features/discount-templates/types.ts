@@ -1,0 +1,57 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+export interface DiscountTemplate {
+  id: number
+  name: string
+  /** JSON map of model name (or `prefix*`) → ratio in (0,1]. */
+  discounts: string
+  remark: string
+  created_by: number
+  created_at: number
+  updated_at: number
+}
+
+export interface ApiResponse<T = unknown> {
+  success: boolean
+  message?: string
+  data?: T
+}
+
+export interface GetDiscountTemplatesResponse {
+  success: boolean
+  message?: string
+  data?: {
+    items: DiscountTemplate[]
+    total: number
+    page: number
+    page_size: number
+  }
+}
+
+export interface DiscountTemplatePayload {
+  name: string
+  discounts: Record<string, number>
+  remark: string
+}
+
+export type DiscountTemplatesDialogType =
+  | 'create'
+  | 'edit'
+  | 'duplicate'
+  | 'delete'

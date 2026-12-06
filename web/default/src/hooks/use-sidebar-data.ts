@@ -123,6 +123,7 @@ const ADMIN_MENU_PERMISSION_BY_URL: Record<string, string> = {
   '/redemption-codes': ADMIN_MENU_ACTIONS.REDEMPTION,
   '/subscriptions': ADMIN_MENU_ACTIONS.SUBSCRIPTIONS,
   '/subscription-billing': ADMIN_MENU_ACTIONS.SUBSCRIPTIONS,
+  '/discount-templates': ADMIN_MENU_ACTIONS.DISCOUNT_TEMPLATES,
   '/system-info': ADMIN_MENU_ACTIONS.SYSTEM_INFO,
 }
 
@@ -571,6 +572,12 @@ export function useSidebarData(): SidebarData {
           title: t('Subscriptions'),
           url: '/subscriptions',
           icon: CreditCard,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Discount Templates'),
+          url: '/discount-templates',
+          icon: Layers,
           requiredRole: ROLE.ADMIN,
         },
         {

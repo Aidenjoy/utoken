@@ -45,6 +45,7 @@ export const ADMIN_MENU_ACTIONS = {
   COST_CALCULATOR: 'cost_calculator',
   REDEMPTION: 'redemption',
   SUBSCRIPTIONS: 'subscriptions',
+  DISCOUNT_TEMPLATES: 'discount_templates',
   SYSTEM_INFO: 'system_info',
 } as const
 

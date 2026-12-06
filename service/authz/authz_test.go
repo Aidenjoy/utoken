@@ -80,6 +80,7 @@ func TestCatalogMatchesAdministratorMenuOrder(t *testing.T) {
 		ActionMenuCostCalculator,
 		ActionMenuRedemption,
 		ActionMenuSubscriptions,
+		ActionMenuDiscountTemplates,
 		ActionMenuSystemInfo,
 	}, menuActions)
 

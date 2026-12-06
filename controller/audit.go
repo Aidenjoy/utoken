@@ -73,6 +73,10 @@ var auditContentTemplates = map[string]string{
 	"subscription.plan_reset":      "Reset active subscriptions for plan ${plan_id}",
 	"subscription.user_plan_reset": "Reset active plan ${plan_id} subscriptions for user ${target_user_id}",
 
+	"discount_template.create": "Created discount template ${name} (ID: ${id}, ${models} models)",
+	"discount_template.update": "Updated discount template ${name} (ID: ${id}, ${models} models)",
+	"discount_template.delete": "Deleted discount template ${name} (ID: ${id})",
+
 	"billing.adjust_mark": "Marked quota adjust record (log ${log_id}, ${quota}) as ${mark}",
 }
 

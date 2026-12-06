@@ -25,6 +25,7 @@ const (
 	ActionMenuCostCalculator = "cost_calculator"
 	ActionMenuRedemption     = "redemption"
 	ActionMenuSubscriptions  = "subscriptions"
+	ActionMenuDiscountTemplates= "discount_templates"
 	ActionMenuSystemInfo     = "system_info"
 )
 
@@ -55,6 +56,7 @@ var (
 	MenuCostCalculator = Permission{Resource: ResourceMenu, Action: ActionMenuCostCalculator}
 	MenuRedemption     = Permission{Resource: ResourceMenu, Action: ActionMenuRedemption}
 	MenuSubscriptions  = Permission{Resource: ResourceMenu, Action: ActionMenuSubscriptions}
+	MenuDiscountTemplates= Permission{Resource: ResourceMenu, Action: ActionMenuDiscountTemplates}
 	MenuSystemInfo     = Permission{Resource: ResourceMenu, Action: ActionMenuSystemInfo}
 
 	SettingsSite       = Permission{Resource: ResourceSettings, Action: ActionSettingsSite}
@@ -175,6 +177,12 @@ func init() {
 				Action:         ActionMenuSubscriptions,
 				LabelKey:       "Subscriptions",
 				DescriptionKey: "Open Subscriptions and manage plans and user subscriptions.",
+				DefaultRoles:   []string{BuiltInRoleAdmin},
+			},
+			{
+				Action:         ActionMenuDiscountTemplates,
+				LabelKey:       "Discount Templates",
+				DescriptionKey: "Open Discount Templates and create, edit, or delete reusable per-model discount presets.",
 				DefaultRoles:   []string{BuiltInRoleAdmin},
 			},
 			{

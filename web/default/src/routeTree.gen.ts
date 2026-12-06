@@ -40,6 +40,7 @@ import { Route as AuthenticatedSystemSettingsRouteRouteImport } from './routes/_
 import { Route as PricingModelIdIndexRouteImport } from './routes/pricing/$modelId/index'
 import { Route as AuthenticatedWalletIndexRouteImport } from './routes/_authenticated/wallet/index'
 import { Route as AuthenticatedUsersIndexRouteImport } from './routes/_authenticated/users/index'
+import { Route as AuthenticatedDiscountTemplatesIndexRouteImport } from './routes/_authenticated/discount-templates/index'
 import { Route as AuthenticatedUserGroupsIndexRouteImport } from './routes/_authenticated/user-groups/index'
 import { Route as AuthenticatedUsageLogsIndexRouteImport } from './routes/_authenticated/usage-logs/index'
 import { Route as AuthenticatedTokenRatesIndexRouteImport } from './routes/_authenticated/token-rates/index'
@@ -266,6 +267,12 @@ const AuthenticatedUsersIndexRoute = AuthenticatedUsersIndexRouteImport.update({
   path: '/users/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedDiscountTemplatesIndexRoute =
+  AuthenticatedDiscountTemplatesIndexRouteImport.update({
+    id: '/discount-templates/',
+    path: '/discount-templates/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedUserGroupsIndexRoute =
   AuthenticatedUserGroupsIndexRouteImport.update({
     id: '/user-groups/',
@@ -758,6 +765,7 @@ export interface FileRoutesByFullPath {
   '/token-rates/': typeof AuthenticatedTokenRatesIndexRoute
   '/usage-logs/': typeof AuthenticatedUsageLogsIndexRoute
   '/user-groups/': typeof AuthenticatedUserGroupsIndexRoute
+  '/discount-templates/': typeof AuthenticatedDiscountTemplatesIndexRoute
   '/users/': typeof AuthenticatedUsersIndexRoute
   '/wallet/': typeof AuthenticatedWalletIndexRoute
   '/pricing/$modelId/': typeof PricingModelIdIndexRoute
@@ -857,6 +865,7 @@ export interface FileRoutesByTo {
   '/token-rates': typeof AuthenticatedTokenRatesIndexRoute
   '/usage-logs': typeof AuthenticatedUsageLogsIndexRoute
   '/user-groups': typeof AuthenticatedUserGroupsIndexRoute
+  '/discount-templates': typeof AuthenticatedDiscountTemplatesIndexRoute
   '/users': typeof AuthenticatedUsersIndexRoute
   '/wallet': typeof AuthenticatedWalletIndexRoute
   '/pricing/$modelId': typeof PricingModelIdIndexRoute
@@ -960,6 +969,7 @@ export interface FileRoutesById {
   '/_authenticated/token-rates/': typeof AuthenticatedTokenRatesIndexRoute
   '/_authenticated/usage-logs/': typeof AuthenticatedUsageLogsIndexRoute
   '/_authenticated/user-groups/': typeof AuthenticatedUserGroupsIndexRoute
+  '/_authenticated/discount-templates/': typeof AuthenticatedDiscountTemplatesIndexRoute
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
   '/_authenticated/wallet/': typeof AuthenticatedWalletIndexRoute
   '/pricing/$modelId/': typeof PricingModelIdIndexRoute
@@ -1063,6 +1073,7 @@ export interface FileRouteTypes {
     | '/token-rates/'
     | '/usage-logs/'
     | '/user-groups/'
+    | '/discount-templates/'
     | '/users/'
     | '/wallet/'
     | '/pricing/$modelId/'
@@ -1162,6 +1173,7 @@ export interface FileRouteTypes {
     | '/token-rates'
     | '/usage-logs'
     | '/user-groups'
+    | '/discount-templates'
     | '/users'
     | '/wallet'
     | '/pricing/$modelId'
@@ -1264,6 +1276,7 @@ export interface FileRouteTypes {
     | '/_authenticated/token-rates/'
     | '/_authenticated/usage-logs/'
     | '/_authenticated/user-groups/'
+    | '/_authenticated/discount-templates/'
     | '/_authenticated/users/'
     | '/_authenticated/wallet/'
     | '/pricing/$modelId/'
@@ -1527,6 +1540,13 @@ declare module '@tanstack/react-router' {
       path: '/user-groups'
       fullPath: '/user-groups/'
       preLoaderRoute: typeof AuthenticatedUserGroupsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/discount-templates/': {
+      id: '/_authenticated/discount-templates/'
+      path: '/discount-templates'
+      fullPath: '/discount-templates/'
+      preLoaderRoute: typeof AuthenticatedDiscountTemplatesIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/users/': {
@@ -2194,6 +2214,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedTokenRatesIndexRoute: typeof AuthenticatedTokenRatesIndexRoute
   AuthenticatedUsageLogsIndexRoute: typeof AuthenticatedUsageLogsIndexRoute
   AuthenticatedUserGroupsIndexRoute: typeof AuthenticatedUserGroupsIndexRoute
+  AuthenticatedDiscountTemplatesIndexRoute: typeof AuthenticatedDiscountTemplatesIndexRoute
   AuthenticatedUsersIndexRoute: typeof AuthenticatedUsersIndexRoute
   AuthenticatedWalletIndexRoute: typeof AuthenticatedWalletIndexRoute
 }
