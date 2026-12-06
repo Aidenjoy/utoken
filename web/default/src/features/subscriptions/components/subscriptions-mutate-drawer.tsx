@@ -349,13 +349,15 @@ export function SubscriptionsMutateDrawer({
                   name='total_amount'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>
-                        {t('Quota (points)')}
-                      </FormLabel>
+                      <FormLabel>{t('Quota (points)')}</FormLabel>
                       <FormControl>
                         <Input
                           {...field}
-                          value={pointsRatio > 0 ? Number((planPrice * pointsRatio).toFixed(6)) : field.value}
+                          value={
+                            pointsRatio > 0
+                              ? Number((planPrice * pointsRatio).toFixed(6))
+                              : field.value
+                          }
                           readOnly={pointsRatio > 0}
                           type='number'
                           min={0}
@@ -390,11 +392,15 @@ export function SubscriptionsMutateDrawer({
                         min={0}
                         max={1000000}
                         step='0.00000001'
-                        onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
+                        onChange={(e) =>
+                          field.onChange(parseFloat(e.target.value) || 0)
+                        }
                       />
                     </FormControl>
                     <FormDescription>
-                      {t('Points per unit of plan price. For example, price 30 and ratio 2 grant 60 points. Set 0 to enter quota manually.')}
+                      {t(
+                        'Points per unit of plan price. For example, price 30 and ratio 2 grant 60 points. Set 0 to enter quota manually.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -420,7 +426,9 @@ export function SubscriptionsMutateDrawer({
                       />
                     </FormControl>
                     <FormDescription>
-                      {t('Subscription quota markup: 30 means 1.3 times the original charge. 0 means no markup. Applies to new purchases only.')}
+                      {t(
+                        'Subscription quota markup: 30 means 1.3 times the original charge. 0 means no markup. Applies to new purchases only.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

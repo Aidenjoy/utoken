@@ -16,11 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
-import { getPricing } from '@/features/pricing/api'
+import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { useStatus } from '@/hooks/use-status'
 import { getModuleAccessFromStatus } from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
@@ -32,16 +31,11 @@ export function Ecosystem() {
   const access = getModuleAccessFromStatus(status, 'pricing')
   const canBrowse =
     !!status && access.enabled && (!access.requireAuth || isAuthenticated)
-  const pricing = useQuery({
-    queryKey: ['pricing'],
-    queryFn: getPricing,
-    staleTime: 5 * 60 * 1000,
-    enabled: canBrowse,
-  })
+  const pricing = usePricingData({ enabled: canBrowse })
   // 目录未开放或需要登录时，不在公开首页请求受保护的数据。
-  if (!canBrowse || pricing.isPending) return null
+  if (!canBrowse || pricing.isLoading) return null
 
-  const vendors = pricing.data?.success ? pricing.data.vendors : []
+  const vendors = pricing.vendors
   const names = [
     ...new Set(vendors.map((vendor) => vendor.name).filter(Boolean)),
   ].slice(0, 8)

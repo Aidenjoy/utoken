@@ -35,8 +35,8 @@ import {
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { useSystemConfig } from '@/hooks/use-system-config'
-import { formatQuota, formatSubscriptionPoints } from '@/lib/format'
 import { formatLocalCurrencyAmount } from '@/lib/currency'
+import { formatQuota, formatSubscriptionPoints } from '@/lib/format'
 import { DEFAULT_CURRENCY_CONFIG } from '@/stores/system-config-store'
 
 import {
@@ -99,7 +99,10 @@ export function SubscriptionPurchaseDialog(props: Props) {
     selectedEpayMethod ||
     t('Select payment method')
   const totalAmount = Number(plan.total_amount || 0)
-  const price = formatLocalCurrencyAmount(Number(plan.price_amount || 0), { digitsLarge: 2, digitsSmall: 2 })
+  const price = formatLocalCurrencyAmount(Number(plan.price_amount || 0), {
+    digitsLarge: 2,
+    digitsSmall: 2,
+  })
   const quotaPerUnit =
     currency?.quotaPerUnit && currency.quotaPerUnit > 0
       ? currency.quotaPerUnit

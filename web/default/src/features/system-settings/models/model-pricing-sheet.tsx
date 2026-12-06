@@ -790,10 +790,7 @@ export const ModelPricingEditorPanel = forwardRef<
                                 placeholder='0'
                                 value={wanPrices[res]}
                                 onChange={(event) =>
-                                  handleWanPriceChange(
-                                    res,
-                                    event.target.value
-                                  )
+                                  handleWanPriceChange(res, event.target.value)
                                 }
                               />
                               <InputGroupAddon align='inline-end'>

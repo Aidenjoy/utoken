@@ -56,8 +56,8 @@ import type {
   PlanRecord,
   UserSubscriptionRecord,
 } from '@/features/subscriptions/types'
-import { formatSubscriptionPoints } from '@/lib/format'
 import { formatLocalCurrencyAmount } from '@/lib/currency'
+import { formatSubscriptionPoints } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import type { PaymentMethod, TopupInfo } from '../types'
@@ -511,7 +511,10 @@ export function SubscriptionPlansCard({
               const plan = p?.plan
               if (!plan) return null
               const totalAmount = Number(plan.total_amount || 0)
-              const price = formatLocalCurrencyAmount(Number(plan.price_amount || 0), { digitsLarge: 2, digitsSmall: 2 })
+              const price = formatLocalCurrencyAmount(
+                Number(plan.price_amount || 0),
+                { digitsLarge: 2, digitsSmall: 2 }
+              )
               const isPopular = index === 0 && plans.length > 1
               const limit = Number(plan.max_purchase_per_user || 0)
               const count = planPurchaseCountMap.get(plan.id) || 0
