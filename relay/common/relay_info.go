@@ -120,16 +120,16 @@ type RelayInfo struct {
 	// ResponseSnapshot 上游原始响应体（生图 JSON-as-stream 路径填写）：客户端
 	// 断开时 handler 停写，旁路捕获只剩心跳评论，协议快照以此为权威「输出
 	// 参数」，避免计费成功但日志响应为空。
-	ResponseSnapshot []byte
-	ClientWs           *websocket.Conn
-	TargetWs           *websocket.Conn
-	InputAudioFormat   string
-	OutputAudioFormat  string
-	RealtimeTools      []dto.RealTimeTool
-	IsFirstRequest     bool
-	AudioUsage         bool
-	ReasoningEffort    string
-	UserSetting        dto.UserSetting
+	ResponseSnapshot  []byte
+	ClientWs          *websocket.Conn
+	TargetWs          *websocket.Conn
+	InputAudioFormat  string
+	OutputAudioFormat string
+	RealtimeTools     []dto.RealTimeTool
+	IsFirstRequest    bool
+	AudioUsage        bool
+	ReasoningEffort   string
+	UserSetting       dto.UserSetting
 	// ModelDiscounts 是管理员为本用户配置的按模型折扣 JSON（随用户快照下发，空=无折扣）。
 	ModelDiscounts string
 	// UserModelDiscount 为本次请求模型命中的折扣比例（1=原价），预扣与结算共用同一值，
