@@ -112,6 +112,7 @@ user.telegram_id_empty: "Telegram ID is empty!"
 user.telegram_not_bound: "This Telegram account is not bound"
 user.linux_do_id_empty: "Linux DO ID is empty!"
 user.quota_change_zero: "Quota change amount cannot be zero"
+user.quota_mark_invalid: "Funding type does not match the operation: increases can only be offline recharge, decreases only offline refund"
 
 # Quota messages
 quota.negative: "Quota cannot be negative!"

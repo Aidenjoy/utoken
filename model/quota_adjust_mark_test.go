@@ -3,9 +3,87 @@ package model
 import (
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// TestAdjustMarkFromParamsGuardsDirection 锁定调额时当场定性的解析规则：
+// 性质随审计日志落库，方向必须与额度符号一致，非法值退回未标记（测试额度），
+// 保证脏数据不会把平台赠送错记成真实收入。
+func TestAdjustMarkFromParamsGuardsDirection(t *testing.T) {
+	cases := []struct {
+		name   string
+		action string
+		params map[string]interface{}
+		want   string
+	}{
+		{
+			name:   "increase classified as offline recharge",
+			action: "user.quota_add",
+			params: map[string]interface{}{"quota_value": 100, "mark": QuotaAdjustMarkOfflineRecharge},
+			want:   QuotaAdjustMarkOfflineRecharge,
+		},
+		{
+			name:   "decrease classified as offline refund",
+			action: "user.quota_subtract",
+			params: map[string]interface{}{"quota_value": 40, "mark": QuotaAdjustMarkOfflineRefund},
+			want:   QuotaAdjustMarkOfflineRefund,
+		},
+		{
+			name:   "increase cannot be an offline refund",
+			action: "user.quota_add",
+			params: map[string]interface{}{"quota_value": 100, "mark": QuotaAdjustMarkOfflineRefund},
+			want:   "",
+		},
+		{
+			name:   "decrease cannot be an offline recharge",
+			action: "user.quota_subtract",
+			params: map[string]interface{}{"quota_value": 40, "mark": QuotaAdjustMarkOfflineRecharge},
+			want:   "",
+		},
+		{
+			name:   "no mark stays a test grant",
+			action: "user.quota_add",
+			params: map[string]interface{}{"quota_value": 100},
+			want:   "",
+		},
+		{
+			name:   "unknown mark stays a test grant",
+			action: "user.quota_add",
+			params: map[string]interface{}{"quota_value": 100, "mark": "bogus"},
+			want:   "",
+		},
+		{
+			name:   "override delta keeps its sign guard",
+			action: "user.quota_override",
+			params: map[string]interface{}{"from_value": 10, "to_value": 60, "mark": QuotaAdjustMarkOfflineRecharge},
+			want:   QuotaAdjustMarkOfflineRecharge,
+		},
+		{
+			name:   "override downwards cannot be a recharge",
+			action: "user.quota_override",
+			params: map[string]interface{}{"from_value": 60, "to_value": 10, "mark": QuotaAdjustMarkOfflineRecharge},
+			want:   "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row := &manageAuditRow{
+				Id:        1,
+				CreatedAt: common.GetTimestamp(),
+				Username:  "admin",
+				Other: common.MapToJsonStr(map[string]interface{}{
+					"op": map[string]interface{}{"action": tc.action, "params": tc.params},
+				}),
+			}
+			record := parseManageAuditRow(row)
+			require.NotNil(t, record)
+			assert.Equal(t, tc.want, record.Mark)
+		})
+	}
+}
 
 // lastAdjustLogId 返回最近一条指定 action 的调额审计日志行 ID，
 // 供测试对刚落库的调额行打线下标记。
@@ -24,7 +102,7 @@ func lastAdjustLogId(t *testing.T, action string) int {
 
 // TestMarkQuotaAdjustOfflineLifecycle 锁定线下标记的完整生命周期与守卫：
 // 标记方向必须与调额符号一致（调增只能标线下充值、调减只能标线下退款），
-// 空 mark 撤销标记恢复为测试额度增减，非调额日志行不得被标记。
+// 空 mark 显式改回测试额度增减，非调额日志行不得被标记。
 func TestMarkQuotaAdjustOfflineLifecycle(t *testing.T) {
 	setupTransferFixture(t)
 	user := seedWalletUser(t, 501, 0)
@@ -60,12 +138,44 @@ func TestMarkQuotaAdjustOfflineLifecycle(t *testing.T) {
 	assert.Equal(t, "root", marks[subLogId].MarkedBy, "latest marker wins")
 	assert.Positive(t, marks[addLogId].MarkedAt)
 
-	// 撤销标记：删行后恢复未标记
+	// 撤销标记：落一行空标记显式改回测试额度，覆盖日志内记录的原始性质
 	require.NoError(t, MarkQuotaAdjustOffline(subLogId, "", "admin"))
 	marks, err = GetQuotaAdjustMarks([]int{addLogId, subLogId})
 	require.NoError(t, err)
-	require.Len(t, marks, 1)
-	assert.NotContains(t, marks, subLogId)
+	require.Contains(t, marks, subLogId)
+	assert.Empty(t, marks[subLogId].Mark, "revert must persist an explicit test-quota override")
+	assert.Equal(t, "admin", marks[subLogId].MarkedBy)
+}
+
+// TestMarkQuotaAdjustOfflineRevertOverridesAuditParams 锁定「调额时定性 + 事后撤销」的组合：
+// 性质随审计日志 params 落库后，账单中心的撤销必须真的把该行改回测试额度，
+// 而不是回落到日志里记录的线下性质。
+func TestMarkQuotaAdjustOfflineRevertOverridesAuditParams(t *testing.T) {
+	setupTransferFixture(t)
+	user := seedWalletUser(t, 501, 0)
+	admin := seedWalletUser(t, 900, 0)
+
+	seedAdjustAudit(t, admin.Id, "user.quota_add", map[string]interface{}{
+		"target_user_id": user.Id,
+		"quota_value":    80,
+		"mark":           QuotaAdjustMarkOfflineRecharge,
+	})
+	logId := lastAdjustLogId(t, "user.quota_add")
+
+	records, stat, err := GetBillingRechargeRecords(BillingScope{Mode: BillingScopeAll}, BillingScope{Mode: BillingScopeNone}, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	assert.Equal(t, QuotaAdjustMarkOfflineRecharge, records[0].Mark, "classification comes from the audit log itself")
+	assert.Equal(t, 80, stat.OfflineInflowQuota)
+	assert.Equal(t, 0, stat.TestQuotaTotal)
+
+	require.NoError(t, MarkQuotaAdjustOffline(logId, "", "root"))
+	records, stat, err = GetBillingRechargeRecords(BillingScope{Mode: BillingScopeAll}, BillingScope{Mode: BillingScopeNone}, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	assert.Empty(t, records[0].Mark)
+	assert.Equal(t, 0, stat.OfflineInflowQuota)
+	assert.Equal(t, 80, stat.TestQuotaTotal, "reverted row is a test-quota grant again")
 }
 
 // TestBillingRechargeStatRoutesAdjustsByMark 锁定调额行按线下标记分流的统计口径：

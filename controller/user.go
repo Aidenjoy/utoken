@@ -1525,12 +1525,34 @@ type ManageRequest struct {
 	Action string `json:"action"`
 	Value  int    `json:"value"`
 	Mode   string `json:"mode"`
+	// Mark 是调额时当场选择的资金性质：offline_recharge / offline_refund，
+	// 空串 = 测试额度。随审计日志落库，账单中心可事后更正。
+	Mark string `json:"mark"`
+}
+
+// normalizeQuotaAdjustMark 校验调额模式与资金性质是否自洽：线下充值只能是调增、
+// 线下退款只能是调减，覆盖模式不参与外部资金定性。返回空串表示按测试额度记账。
+func normalizeQuotaAdjustMark(mode, mark string) (string, error) {
+	if mark == "" {
+		return "", nil
+	}
+	switch mode {
+	case "add":
+		if mark == model.QuotaAdjustMarkOfflineRecharge {
+			return mark, nil
+		}
+	case "subtract":
+		if mark == model.QuotaAdjustMarkOfflineRefund {
+			return mark, nil
+		}
+	}
+	return "", errors.New("funding mark does not match the adjust mode")
 }
 
 // ManageUser Only admin user can do this
 func ManageUser(c *gin.Context) {
 	var req ManageRequest
-	err := json.NewDecoder(c.Request.Body).Decode(&req)
+	err := common.DecodeJson(c.Request.Body, &req)
 
 	if err != nil {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
@@ -1606,6 +1628,11 @@ func ManageUser(c *gin.Context) {
 		}
 		user.Role = common.RoleCommonUser
 	case "add_quota":
+		mark, err := normalizeQuotaAdjustMark(req.Mode, req.Mark)
+		if err != nil {
+			common.ApiErrorI18n(c, i18n.MsgUserQuotaMarkInvalid)
+			return
+		}
 		switch req.Mode {
 		case "add":
 			if req.Value <= 0 {
@@ -1616,10 +1643,14 @@ func ManageUser(c *gin.Context) {
 				common.ApiError(c, err)
 				return
 			}
-			recordManageAuditFor(c, user.Id, "user.quota_add", map[string]interface{}{
+			params := map[string]interface{}{
 				"quota":       logger.LogQuota(req.Value),
 				"quota_value": req.Value,
-			})
+			}
+			if mark != "" {
+				params["mark"] = mark
+			}
+			recordManageAuditFor(c, user.Id, "user.quota_add", params)
 		case "subtract":
 			if req.Value <= 0 {
 				common.ApiErrorI18n(c, i18n.MsgUserQuotaChangeZero)
@@ -1629,10 +1660,14 @@ func ManageUser(c *gin.Context) {
 				common.ApiError(c, err)
 				return
 			}
-			recordManageAuditFor(c, user.Id, "user.quota_subtract", map[string]interface{}{
+			params := map[string]interface{}{
 				"quota":       logger.LogQuota(req.Value),
 				"quota_value": req.Value,
-			})
+			}
+			if mark != "" {
+				params["mark"] = mark
+			}
+			recordManageAuditFor(c, user.Id, "user.quota_subtract", params)
 		case "override":
 			oldQuota := user.Quota
 			if err := model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("quota", req.Value).Error; err != nil {

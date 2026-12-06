@@ -23,7 +23,7 @@ type TopUp struct {
 	// 入账时直接计入企业额度池而非个人钱包。下单后成员关系变化不影响路由
 	//（回调重试/退企后仍按快照入账）；0=入个人钱包（含存量订单）。
 	OrgId        int    `json:"org_id" gorm:"type:int;index;default:0"`
-	CreateTime   int64  `json:"create_time"`
+	CreateTime   int64  `json:"create_time" gorm:"index"`
 	CompleteTime int64  `json:"complete_time"`
 	Status       string `json:"status"`
 }

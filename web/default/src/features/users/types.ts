@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
+import type { QuotaAdjustMark } from '@/features/billing/types'
 import type { AdminPermissionMatrix } from '@/lib/admin-permissions'
 
 // ============================================================================
@@ -149,6 +150,8 @@ export interface ManageUserQuotaPayload {
   action: 'add_quota'
   mode: QuotaAdjustMode
   value: number
+  /** Funding nature chosen at adjust time; omitted means a test-quota change. */
+  mark?: QuotaAdjustMark
 }
 
 // ============================================================================

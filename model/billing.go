@@ -266,6 +266,7 @@ func collectOnlineTopupRecords(userScope BillingScope, startTimestamp, endTimest
 			Source:        BillingSourceOnlineTopup,
 			CreatedAt:     createdAt,
 			UserId:        topUp.UserId,
+			OrgId:         topUp.OrgId,
 			Quota:         topUpGrantedQuota(topUp),
 			Money:         topUp.Money,
 			PaymentMethod: topUp.PaymentMethod,
@@ -335,7 +336,25 @@ func parseManageAuditRow(row *manageAuditRow) *BillingRechargeRecord {
 		targetUserId, _ := paramInt(params, "target_user_id")
 		record.UserId = targetUserId
 	}
+	record.Mark = adjustMarkFromParams(quota, params)
 	return record
+}
+
+// adjustMarkFromParams 读取调额时当场选择的资金性质。性质随审计日志落库，
+// 因此在 logs.id 恒为 0 的 ClickHouse 上同样可用；quota_adjust_marks 仍可事后覆盖。
+// 方向必须与额度符号一致，非法值一律退回未标记（测试额度），避免脏数据错记真实收入。
+func adjustMarkFromParams(quota int, params map[string]interface{}) string {
+	switch paramString(params, "mark") {
+	case QuotaAdjustMarkOfflineRecharge:
+		if quota > 0 {
+			return QuotaAdjustMarkOfflineRecharge
+		}
+	case QuotaAdjustMarkOfflineRefund:
+		if quota < 0 {
+			return QuotaAdjustMarkOfflineRefund
+		}
+	}
+	return ""
 }
 
 // LookupQuotaAdjustRecord 按审计日志行 ID 取单条调额记录及其带符号额度，

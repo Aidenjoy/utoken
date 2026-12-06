@@ -289,3 +289,61 @@ export interface BillingHistoryResponse {
 export interface CompleteOrderRequest {
   trade_no: string
 }
+
+/** One funding row of the wallet: granted / used / remaining / requests. */
+export interface WalletFundingBucket {
+  granted: number
+  used: number
+  remaining: number
+  requests: number
+}
+
+/** Real money row: online payments + marked offline recharge + redemption codes. */
+export interface WalletRechargeBucket extends WalletFundingBucket {
+  online_quota: number
+  offline_quota: number
+  redemption_quota: number
+  refund_quota: number
+  online_count: number
+  redemption_count: number
+}
+
+/** Admin-granted trial quota row (unmarked quota adjustments). */
+export interface WalletTestBucket extends WalletFundingBucket {
+  adjust_count: number
+  net_quota: number
+}
+
+/** Coupon row, additionally carrying validity information. */
+export interface WalletCouponBucket extends WalletFundingBucket {
+  usable_count: number
+  total_count: number
+  expired_count: number
+  expired_quota: number
+  revoked_quota: number
+  next_expires_at: number
+}
+
+/**
+ * Three-way split of the wallet. `recharge.remaining + test.remaining +
+ * other_delta` always equals `wallet_balance`.
+ */
+export interface WalletFundingSummary {
+  recharge: WalletRechargeBucket
+  test: WalletTestBucket
+  coupon: WalletCouponBucket
+  wallet_balance: number
+  other_delta: number
+  wallet_used: number
+  request_count: number
+  subscription_request_count: number
+  wallet_requests: number
+  coupon_requests: number
+  subscription_requests: number
+}
+
+export interface WalletFundingSummaryResponse {
+  success: boolean
+  message: string
+  data?: WalletFundingSummary
+}

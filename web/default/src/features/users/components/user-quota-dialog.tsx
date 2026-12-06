@@ -24,12 +24,36 @@ import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  QUOTA_ADJUST_MARK_OFFLINE_RECHARGE,
+  QUOTA_ADJUST_MARK_OFFLINE_REFUND,
+  type QuotaAdjustMark,
+} from '@/features/billing/types'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { formatQuota, parseQuotaFromDollars } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { adjustUserQuota } from '../api'
 import type { QuotaAdjustMode } from '../types'
+
+const MODE_LABELS: Record<QuotaAdjustMode, string> = {
+  add: 'Add',
+  subtract: 'Subtract',
+  override: 'Override',
+}
+
+const FUNDING_LABELS: Record<string, string> = {
+  '': 'Test Quota',
+  [QUOTA_ADJUST_MARK_OFFLINE_RECHARGE]: 'Offline Recharge',
+  [QUOTA_ADJUST_MARK_OFFLINE_REFUND]: 'Offline Refund',
+}
+
+// 覆盖模式不参与外部资金定性；增加只能选线下充值，减少只能选线下退款。
+const FUNDING_OPTIONS: Record<QuotaAdjustMode, QuotaAdjustMark[]> = {
+  add: ['', QUOTA_ADJUST_MARK_OFFLINE_RECHARGE],
+  subtract: ['', QUOTA_ADJUST_MARK_OFFLINE_REFUND],
+  override: [],
+}
 
 interface UserQuotaDialogProps {
   open: boolean
@@ -42,6 +66,7 @@ interface UserQuotaDialogProps {
 export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const { t } = useTranslation()
   const [mode, setMode] = useState<QuotaAdjustMode>('add')
+  const [mark, setMark] = useState<QuotaAdjustMark>('')
   const [amount, setAmount] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -51,6 +76,9 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
 
   const amountValue = parseFloat(amount) || 0
   const quotaValue = parseQuotaFromDollars(Math.abs(amountValue))
+
+  // 覆盖模式不参与外部资金定性；增加只能选线下充值，减少只能选线下退款。
+  const fundingOptions = FUNDING_OPTIONS[mode]
 
   const getPreviewText = () => {
     const current = props.currentQuota
@@ -82,11 +110,13 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
         action: 'add_quota',
         mode,
         value: mode === 'override' ? value : Math.abs(value),
+        mark: fundingOptions.includes(mark) ? mark : '',
       })
       if (result.success) {
         toast.success(t('Quota adjusted successfully'))
         setAmount('')
         setMode('add')
+        setMark('')
         props.onOpenChange(false)
         props.onSuccess()
       } else {
@@ -102,6 +132,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const handleCancel = () => {
     setAmount('')
     setMode('add')
+    setMark('')
     props.onOpenChange(false)
   }
 
@@ -146,18 +177,43 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
                 )}
                 onClick={() => {
                   setMode(m)
+                  setMark('')
                   setAmount('')
                 }}
               >
-                {m === 'add'
-                  ? t('Add')
-                  : m === 'subtract'
-                    ? t('Subtract')
-                    : t('Override')}
+                {t(MODE_LABELS[m])}
               </Button>
             ))}
           </div>
         </div>
+
+        {fundingOptions.length > 0 && (
+          <div className='space-y-2'>
+            <Label>{t('Funding Type')}</Label>
+            <div className='flex flex-wrap gap-1'>
+              {fundingOptions.map((option) => (
+                <Button
+                  key={option || 'test'}
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className={cn(
+                    mark === option &&
+                      'bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground'
+                  )}
+                  onClick={() => setMark(option)}
+                >
+                  {t(FUNDING_LABELS[option])}
+                </Button>
+              ))}
+            </div>
+            <div className='text-muted-foreground text-xs'>
+              {t(
+                'Offline recharge and refund count as real top-ups; test quota is a trial grant. This decides which wallet row the amount lands in.'
+              )}
+            </div>
+          </div>
+        )}
 
         <div className='space-y-2'>
           <Label>
