@@ -136,9 +136,7 @@ const BILLING_SECTIONS = [
     titleKey: 'Site Discount',
     build: (settings: BillingSettings) => (
       <PublicDiscountSection
-        defaultValues={{
-          publicDiscount: settings['billing_setting.public_discount'] ?? 1,
-        }}
+        legacyDiscount={settings['billing_setting.public_discount'] ?? 1}
       />
     ),
   },

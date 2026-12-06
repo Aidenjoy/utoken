@@ -50,6 +50,8 @@ export type PricingModel = {
   supported_endpoint_types?: string[]
   key?: string
   group_ratio?: Record<string, number>
+  /** 网站按模型折扣（展示用），由 usePricingData 从 public_model_discounts 解析附加；1 = 原价 */
+  site_discount?: number
   /** Billing mode (e.g. "tiered_expr") used to flag dynamic pricing */
   billing_mode?: string
   /** Raw expression describing dynamic / tiered billing */
@@ -103,7 +105,8 @@ export type PricingData = {
   usable_group: Record<string, { desc: string; ratio: number }>
   supported_endpoint: Record<string, string>
   auto_groups: string[]
-  public_discount?: number
+  /** 网站按模型折扣，仅含真正打折（<1）的模型；个人折扣不下发 */
+  public_model_discounts?: Record<string, number>
 }
 
 export type TokenUnit = 'M' | 'K'

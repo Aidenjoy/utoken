@@ -54,6 +54,7 @@ const defaultBillingSettings: BillingSettings = {
   'billing_setting.seedance_config': '{}',
   'billing_setting.seedream_config': '{}',
   'billing_setting.public_discount': 1,
+  'billing_setting.public_model_discounts': '{}',
   'tool_price_setting.prices': '{}',
   TopupGroupRatio: '',
   GroupRatio: '',

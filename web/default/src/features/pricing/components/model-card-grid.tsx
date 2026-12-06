@@ -38,7 +38,6 @@ export interface ModelCardGridProps {
   tokenUnit?: TokenUnit
   showRechargePrice?: boolean
   selectedGroup?: string
-  publicDiscount?: number
 }
 
 export function ModelCardGrid(props: ModelCardGridProps) {
@@ -86,7 +85,7 @@ export function ModelCardGrid(props: ModelCardGridProps) {
             showRechargePrice={props.showRechargePrice}
             selectedGroup={props.selectedGroup}
             perf={perfMap.get(model.model_name || '')}
-            discount={sanitizeDiscountRatio(props.publicDiscount)}
+            discount={sanitizeDiscountRatio(model.site_discount)}
             onClick={() => props.onModelClick(model.model_name || '')}
           />
         ))}

@@ -286,6 +286,7 @@ export type BillingSettings = {
   'billing_setting.seedance_config': string
   'billing_setting.seedream_config': string
   'billing_setting.public_discount': number
+  'billing_setting.public_model_discounts': string
   'tool_price_setting.prices': string
   TopupGroupRatio: string
   GroupRatio: string

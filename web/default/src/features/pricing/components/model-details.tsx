@@ -1098,11 +1098,10 @@ function GroupPricingSection(props: {
   usdExchangeRate: number
   tokenUnit: TokenUnit
   showRechargePrice?: boolean
-  publicDiscount?: number
 }) {
   const { t } = useTranslation()
   const showRechargePrice = props.showRechargePrice ?? false
-  const discount = sanitizeDiscountRatio(props.publicDiscount)
+  const discount = sanitizeDiscountRatio(props.model.site_discount)
   const discounted = (original: string, withDiscount: string) =>
     discount < 1 ? (
       <DiscountedPrice
@@ -1660,7 +1659,6 @@ export interface ModelDetailsContentProps {
   usdExchangeRate: number
   tokenUnit: TokenUnit
   showRechargePrice?: boolean
-  publicDiscount?: number
 }
 
 export function ModelDetailsContent(props: ModelDetailsContentProps) {
@@ -1675,7 +1673,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
     <div className='@container/details space-y-4'>
       <ModelHeader
         model={props.model}
-        discount={sanitizeDiscountRatio(props.publicDiscount)}
+        discount={sanitizeDiscountRatio(props.model.site_discount)}
       />
 
       <Tabs defaultValue='overview' className='gap-4'>
@@ -1706,7 +1704,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
               usdExchangeRate={props.usdExchangeRate}
               tokenUnit={props.tokenUnit}
               showRechargePrice={showRechargePrice}
-              discount={sanitizeDiscountRatio(props.publicDiscount)}
+              discount={sanitizeDiscountRatio(props.model.site_discount)}
             />
             {isDynamic && (
               <DynamicPricingBreakdown billingExpr={props.model.billing_expr} />
@@ -1720,7 +1718,6 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
               usdExchangeRate={props.usdExchangeRate}
               tokenUnit={props.tokenUnit}
               showRechargePrice={showRechargePrice}
-              publicDiscount={props.publicDiscount}
             />
           </section>
 
@@ -1790,7 +1787,6 @@ export function ModelDetails() {
     isLoading,
     priceRate,
     usdExchangeRate,
-    publicDiscount,
   } = usePricingData()
 
   const tokenUnit: TokenUnit =
@@ -1870,7 +1866,6 @@ export function ModelDetails() {
           usdExchangeRate={usdExchangeRate ?? 1}
           tokenUnit={tokenUnit}
           showRechargePrice={search.rechargePrice ?? false}
-          publicDiscount={publicDiscount}
           endpointMap={
             (endpointMap as Record<
               string,

@@ -38,7 +38,6 @@ type PriceOverviewTableProps = {
   priceRate: number
   usdExchangeRate: number
   variant: PriceOverviewVariant
-  publicDiscount?: number
 }
 
 type VendorGroup = {
@@ -188,11 +187,7 @@ function BillingRows(props: { rows: OverviewPriceRow[] }) {
   )
 }
 
-function ModelName(props: {
-  model: PricingModel
-  special: boolean
-  discount: number
-}) {
+function ModelName(props: { model: PricingModel; special: boolean }) {
   const { t } = useTranslation()
   const iconKey = props.model.icon || props.model.vendor_icon
   return (
@@ -201,7 +196,10 @@ function ModelName(props: {
       <div className='min-w-0'>
         <div className='flex items-start gap-1 font-mono text-[13px] font-semibold'>
           <span className='min-w-0 break-all'>{props.model.model_name}</span>
-          <DiscountBadge ratio={props.discount} className='-mt-0.5 shrink-0' />
+          <DiscountBadge
+            ratio={sanitizeDiscountRatio(props.model.site_discount)}
+            className='-mt-0.5 shrink-0'
+          />
         </div>
         {props.special && (
           <div className='text-muted-foreground mt-0.5 text-xs'>
@@ -237,14 +235,13 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
   }
 
   const groups = groupByVendor(props.models)
-  // 展示统一用网站公开折扣，个人折扣仅在计费链路生效。
-  const discount = sanitizeDiscountRatio(props.publicDiscount)
+  // 网站折扣按模型取值，个人折扣仅在计费链路生效。
   const getInfo = (model: PricingModel) =>
     getModelOverviewPriceInfo(model, {
       priceRate: props.priceRate,
       usdExchangeRate: props.usdExchangeRate,
       translate: t,
-      discount,
+      discount: sanitizeDiscountRatio(model.site_discount),
     })
   const rowValue = (rows: OverviewPriceRow[], field: OverviewPriceField) =>
     rows.find((row) => row.field === field)
@@ -367,7 +364,6 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
                     <ModelName
                       model={row.model}
                       special={row.info.isSpecialExpression}
-                      discount={discount}
                     />
                   </td>
                 )}
@@ -451,11 +447,7 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
                 <div className='text-muted-foreground mb-1.5'>
                   <VendorLabel group={group} />
                 </div>
-                <ModelName
-                  model={model}
-                  special={info.isSpecialExpression}
-                  discount={discount}
-                />
+                <ModelName model={model} special={info.isSpecialExpression} />
                 <div className='mt-3'>
                   {props.variant === 'video' ? (
                     <BillingRows rows={info.rows} />

@@ -16,26 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm, type Resolver } from 'react-hook-form'
+import { Search, Undo2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
-import { z } from 'zod'
 
 import { Button } from '@/components/ui/button'
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import { Slider } from '@/components/ui/slider'
-import { DiscountedPrice } from '@/features/pricing/components/discounted-price'
-import { formatBillingCurrencyFromUSD } from '@/lib/currency'
+import { Skeleton } from '@/components/ui/skeleton'
+import { DiscountBadge } from '@/features/pricing/components/discounted-price'
+import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
+import { sanitizeDiscountRatio } from '@/features/pricing/lib/effective-discount'
+import type { PricingModel } from '@/features/pricing/types'
+import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
 import { SettingsForm } from '../components/settings-form-layout'
@@ -43,191 +35,278 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 
-const createSchema = (t: (key: string) => string) =>
-  z.object({
-    percent: z.coerce
-      .number()
-      .min(0.1, t('Discount percent must be between 0.1 and 100'))
-      .max(100, t('Discount percent must be between 0.1 and 100')),
-  })
+const isValidPercent = (percent: number) =>
+  Number.isFinite(percent) && percent >= 0.1 && percent <= 100
 
-type Values = z.infer<ReturnType<typeof createSchema>>
+const initialPercentOf = (model: PricingModel) =>
+  Math.round(sanitizeDiscountRatio(model.site_discount) * 10000) / 100
 
-const PRESET_PERCENTS = [100, 95, 90, 85, 80, 70, 50]
-
-/** Sample per-1M-token prices (USD) used only for the live preview. */
-const PREVIEW_ROWS = [
-  { labelKey: 'Input', usd: 5 },
-  { labelKey: 'Output', usd: 25 },
-  { labelKey: 'Cached', usd: 0.5 },
-]
-
-const formatPreviewPrice = (usd: number) =>
-  formatBillingCurrencyFromUSD(usd, { abbreviate: false })
-
-export function PublicDiscountSection(props: {
-  defaultValues: { publicDiscount: number }
-}) {
+/** 网站折扣按模型配置：列出全部已定价模型，逐行设置折扣百分比，默认 100%（原价）。 */
+export function PublicDiscountSection(props: { legacyDiscount: number }) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
+  const { models, isLoading } = usePricingData()
 
-  const form = useForm<Values>({
-    resolver: zodResolver(createSchema(t)) as unknown as Resolver<Values>,
-    defaultValues: {
-      percent: Math.round(props.defaultValues.publicDiscount * 10000) / 100,
-    },
-  })
+  const [search, setSearch] = useState('')
+  const [onlyDiscounted, setOnlyDiscounted] = useState(false)
+  // 只记录被修改的行；未修改的行回落到当前生效折扣（含旧版全站折扣回落）。
+  const [edits, setEdits] = useState<Record<string, number>>({})
+  const [bulkPercent, setBulkPercent] = useState('')
 
-  const { isDirty, isSubmitting } = form.formState
-  const percent = form.watch('percent')
-  const previewRatio =
-    Number.isFinite(percent) && percent > 0 && percent <= 100
-      ? percent / 100
-      : 1
-  const sliderPercent = Number.isFinite(percent)
-    ? Math.min(100, Math.max(1, percent))
-    : 100
-  const isSaving = updateOption.isPending || isSubmitting
+  const sortedModels = useMemo(
+    () => [...models].sort((a, b) => a.model_name.localeCompare(b.model_name)),
+    [models]
+  )
 
-  async function onSubmit(values: Values) {
-    const ratio = Math.round((values.percent / 100) * 10000) / 10000
-    if (ratio === props.defaultValues.publicDiscount) {
-      toast.info(t('No changes to save'))
-      return
+  const currentPercentOf = (model: PricingModel) =>
+    edits[model.model_name] ?? initialPercentOf(model)
+
+  const filteredModels = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    return sortedModels.filter((model) => {
+      if (query && !model.model_name.toLowerCase().includes(query)) return false
+      if (onlyDiscounted) {
+        const percent = edits[model.model_name] ?? initialPercentOf(model)
+        if (!isValidPercent(percent) || percent >= 100) return false
+      }
+      return true
+    })
+  }, [sortedModels, search, onlyDiscounted, edits])
+
+  const isDirty = sortedModels.some(
+    (model) =>
+      edits[model.model_name] !== undefined &&
+      edits[model.model_name] !== initialPercentOf(model)
+  )
+  const hasInvalid = sortedModels.some(
+    (model) => !isValidPercent(currentPercentOf(model))
+  )
+  const discountedCount = sortedModels.filter((model) => {
+    const percent = currentPercentOf(model)
+    return isValidPercent(percent) && percent < 100
+  }).length
+  const isSaving = updateOption.isPending
+
+  async function handleSave() {
+    if (!isDirty || hasInvalid) return
+    const discounts: Record<string, number> = {}
+    for (const model of sortedModels) {
+      discounts[model.model_name] =
+        Math.round((currentPercentOf(model) / 100) * 10000) / 10000
     }
     await updateOption.mutateAsync({
-      key: 'billing_setting.public_discount',
-      value: String(ratio),
+      key: 'billing_setting.public_model_discounts',
+      value: JSON.stringify(discounts),
     })
-    form.reset(values)
+    // 旧版全站统一折扣退役为 1，避免后续新增模型回落到旧值。
+    if (props.legacyDiscount < 1) {
+      await updateOption.mutateAsync({
+        key: 'billing_setting.public_discount',
+        value: '1',
+      })
+    }
+    setEdits({})
+  }
+
+  function applyBulkPercent() {
+    const percent = Number(bulkPercent)
+    if (!isValidPercent(percent) || filteredModels.length === 0) return
+    setEdits((prev) => {
+      const next = { ...prev }
+      for (const model of filteredModels) {
+        next[model.model_name] = percent
+      }
+      return next
+    })
+  }
+
+  function setRowPercent(modelName: string, raw: string) {
+    setEdits((prev) => ({
+      ...prev,
+      [modelName]: raw === '' ? Number.NaN : Number(raw),
+    }))
+  }
+
+  function revertRow(modelName: string) {
+    setEdits((prev) => {
+      const next = { ...prev }
+      delete next[modelName]
+      return next
+    })
   }
 
   return (
     <SettingsSection title={t('Site Discount')}>
-      <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)} autoComplete='off'>
-          <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            onReset={() => form.reset()}
-            isSaving={isSaving}
-            isSaveDisabled={!isDirty}
-            isResetDisabled={!isDirty}
-            saveLabel='Save public discount'
-          />
+      <SettingsForm
+        onSubmit={(event) => {
+          event.preventDefault()
+          void handleSave()
+        }}
+        autoComplete='off'
+      >
+        <SettingsPageFormActions
+          onSave={() => void handleSave()}
+          onReset={() => setEdits({})}
+          isSaving={isSaving}
+          isSaveDisabled={!isDirty || hasInvalid}
+          isResetDisabled={!isDirty}
+          saveLabel='Save public discount'
+        />
 
-          <div className='grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]'>
-            <FormField
-              control={form.control}
-              name='percent'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Discount percent')}</FormLabel>
-                  <FormControl>
-                    <div className='flex items-center gap-4'>
-                      <div className='relative w-28 shrink-0'>
+        <p className='text-muted-foreground text-sm leading-relaxed'>
+          {t(
+            'Each model can have its own site discount. 100% means no discount.'
+          )}
+        </p>
+
+        <div className='flex flex-wrap items-center gap-2'>
+          <div className='relative min-w-48 flex-1'>
+            <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2' />
+            <Input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder={t('Search models')}
+              className='pl-8'
+              disabled={isSaving}
+            />
+          </div>
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            aria-pressed={onlyDiscounted}
+            disabled={isSaving}
+            onClick={() => setOnlyDiscounted((value) => !value)}
+            className={cn(
+              'rounded-full',
+              onlyDiscounted && 'border-primary/60 bg-primary/10 text-primary'
+            )}
+          >
+            {t('Only discounted')}
+          </Button>
+          <span className='text-muted-foreground text-xs tabular-nums'>
+            {t('{{count}} models', { count: sortedModels.length })}
+            {' · '}
+            {t('{{count}} discounted', { count: discountedCount })}
+          </span>
+        </div>
+
+        <div className='flex flex-wrap items-center gap-2'>
+          <Input
+            type='number'
+            min={0.1}
+            max={100}
+            step={0.1}
+            value={bulkPercent}
+            onChange={(event) => setBulkPercent(event.target.value)}
+            placeholder='100'
+            aria-label={t('Bulk discount percent')}
+            className='w-24'
+            disabled={isSaving}
+          />
+          <span className='text-muted-foreground text-sm'>%</span>
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            disabled={
+              isSaving ||
+              !isValidPercent(Number(bulkPercent)) ||
+              filteredModels.length === 0
+            }
+            onClick={applyBulkPercent}
+          >
+            {t('Apply to listed models')}
+          </Button>
+        </div>
+
+        <div className='overflow-hidden rounded-lg border'>
+          <div className='bg-muted/45 text-muted-foreground grid grid-cols-[minmax(0,1fr)_10rem] items-center gap-3 border-b px-4 py-2 text-xs font-medium'>
+            <span>{t('Model')}</span>
+            <span>{t('Discount percent')}</span>
+          </div>
+          <div className='max-h-[32rem] overflow-y-auto'>
+            {isLoading && (
+              <div className='space-y-2 p-4'>
+                {Array.from({ length: 6 }, (_, index) => (
+                  <Skeleton key={index} className='h-9 w-full' />
+                ))}
+              </div>
+            )}
+            {!isLoading && filteredModels.length === 0 && (
+              <p className='text-muted-foreground px-4 py-10 text-center text-sm'>
+                {sortedModels.length === 0
+                  ? t('No Models Found')
+                  : t('No models match your current filters.')}
+              </p>
+            )}
+            {!isLoading &&
+              filteredModels.map((model) => {
+                const percent = currentPercentOf(model)
+                const valid = isValidPercent(percent)
+                const iconKey = model.icon || model.vendor_icon
+                return (
+                  <div
+                    key={model.model_name}
+                    className='hover:bg-muted/30 grid grid-cols-[minmax(0,1fr)_10rem] items-center gap-3 border-b px-4 py-2 last:border-b-0'
+                  >
+                    <div className='flex min-w-0 items-center gap-2'>
+                      {iconKey && getLobeIcon(iconKey, 16)}
+                      <span className='truncate font-mono text-sm'>
+                        {model.model_name}
+                      </span>
+                      <DiscountBadge
+                        ratio={valid ? percent / 100 : 1}
+                        className='shrink-0'
+                      />
+                    </div>
+                    <div className='flex items-center gap-1'>
+                      <div className='relative w-24'>
                         <Input
                           type='number'
                           min={0.1}
                           max={100}
                           step={0.1}
-                          className='pr-7'
+                          value={Number.isFinite(percent) ? percent : ''}
+                          onChange={(event) =>
+                            setRowPercent(model.model_name, event.target.value)
+                          }
+                          aria-label={t('Discount percent')}
+                          aria-invalid={!valid}
                           disabled={isSaving}
-                          {...field}
+                          className={cn('pr-7', !valid && 'border-destructive')}
                         />
                         <span className='text-muted-foreground pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-sm'>
                           %
                         </span>
                       </div>
-                      <Slider
-                        className='min-w-24 flex-1'
-                        min={1}
-                        max={100}
-                        step={1}
-                        value={[sliderPercent]}
-                        disabled={isSaving}
-                        aria-label={t('Discount percent')}
-                        onValueChange={(value) =>
-                          field.onChange(
-                            Array.isArray(value) ? value[0] : value
-                          )
-                        }
-                      />
+                      {edits[model.model_name] !== undefined && (
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='icon'
+                          className='size-7 shrink-0'
+                          title={t('Revert change')}
+                          aria-label={t('Revert change')}
+                          disabled={isSaving}
+                          onClick={() => revertRow(model.model_name)}
+                        >
+                          <Undo2 className='size-3.5' />
+                        </Button>
+                      )}
                     </div>
-                  </FormControl>
-                  <FormDescription>
-                    {t(
-                      '100% means no public discount. Below 100%, users are charged that percentage of the original price.'
-                    )}
-                  </FormDescription>
-                  <FormMessage />
-
-                  <div className='flex flex-wrap gap-1.5 pt-1'>
-                    {PRESET_PERCENTS.map((preset) => (
-                      <Button
-                        key={preset}
-                        type='button'
-                        size='sm'
-                        variant='outline'
-                        disabled={isSaving}
-                        aria-pressed={Math.abs(percent - preset) < 0.001}
-                        onClick={() => field.onChange(preset)}
-                        className={cn(
-                          'h-7 rounded-full px-3 text-xs tabular-nums',
-                          Math.abs(percent - preset) < 0.001 &&
-                            'border-primary/60 bg-primary/10 text-primary'
-                        )}
-                      >
-                        {preset}%
-                      </Button>
-                    ))}
                   </div>
-                </FormItem>
-              )}
-            />
-
-            <div className='bg-muted/20 h-fit rounded-lg border p-4'>
-              <div className='flex items-baseline justify-between gap-2'>
-                <span className='text-sm font-medium'>{t('Preview')}</span>
-                <span className='text-muted-foreground text-xs'>
-                  {t('Per 1M tokens')}
-                </span>
-              </div>
-              <div className='mt-3 space-y-2.5'>
-                {PREVIEW_ROWS.map((row) => (
-                  <div
-                    key={row.labelKey}
-                    className='flex items-baseline justify-between gap-3'
-                  >
-                    <span className='text-muted-foreground text-sm'>
-                      {t(row.labelKey)}
-                    </span>
-                    <span className='font-mono text-sm font-semibold tabular-nums'>
-                      <DiscountedPrice
-                        ratio={previewRatio}
-                        original={formatPreviewPrice(row.usd)}
-                        discounted={formatPreviewPrice(row.usd * previewRatio)}
-                      />
-                    </span>
-                  </div>
-                ))}
-              </div>
-              <p className='text-muted-foreground mt-3 text-xs leading-relaxed'>
-                {previewRatio < 1
-                  ? t(
-                      'Applies to every model for users without a personal discount for that model.'
-                    )
-                  : t('No public discount is applied at 100%.')}
-              </p>
-            </div>
+                )
+              })}
           </div>
+        </div>
 
-          <p className='text-muted-foreground text-sm leading-relaxed'>
-            {t(
-              'A personal per-model discount always takes priority over the public discount.'
-            )}
-          </p>
-        </SettingsForm>
-      </Form>
+        <p className='text-muted-foreground text-sm leading-relaxed'>
+          {t(
+            'A personal per-model discount always takes priority over the public discount.'
+          )}
+        </p>
+      </SettingsForm>
     </SettingsSection>
   )
 }

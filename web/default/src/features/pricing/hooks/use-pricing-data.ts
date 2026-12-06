@@ -52,6 +52,7 @@ export function usePricingData(options?: { enabled?: boolean }) {
     if (!data?.data || !data?.vendors) return []
 
     const vendorMap = new Map(data.vendors.map((v) => [v.id, v]))
+    const siteDiscounts = data.public_model_discounts ?? {}
 
     return data.data.map((model) => {
       const vendor = model.vendor_id
@@ -64,6 +65,8 @@ export function usePricingData(options?: { enabled?: boolean }) {
         vendor_icon: vendor?.icon,
         vendor_description: vendor?.description,
         group_ratio: data.group_ratio,
+        // 网站折扣按模型解析；个人折扣仅在计费链路生效，不影响展示。
+        site_discount: sanitizeDiscountRatio(siteDiscounts[model.model_name]),
       }
     })
   }, [data])
@@ -75,7 +78,6 @@ export function usePricingData(options?: { enabled?: boolean }) {
     usableGroup: data?.usable_group ?? {},
     endpointMap: data?.supported_endpoint ?? {},
     autoGroups: data?.auto_groups ?? [],
-    publicDiscount: sanitizeDiscountRatio(data?.public_discount),
     isLoading,
     error,
     refetch,

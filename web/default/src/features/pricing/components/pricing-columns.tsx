@@ -62,7 +62,6 @@ export interface PricingColumnsOptions {
   usdExchangeRate?: number
   showRechargePrice?: boolean
   selectedGroup?: string
-  publicDiscount?: number
 }
 
 export function usePricingColumns(
@@ -75,12 +74,9 @@ export function usePricingColumns(
     usdExchangeRate = 1,
     showRechargePrice = false,
     selectedGroup,
-    publicDiscount,
   } = options
 
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
-  // 展示统一用网站公开折扣，个人折扣仅在计费链路生效。
-  const discount = sanitizeDiscountRatio(publicDiscount)
 
   return [
     // Model column
@@ -92,6 +88,8 @@ export function usePricingColumns(
       ),
       cell: ({ row }) => {
         const model = row.original
+        // 网站折扣按模型取值，个人折扣仅在计费链路生效。
+        const discount = sanitizeDiscountRatio(model.site_discount)
         const modelIconKey = model.icon || model.vendor_icon
         const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 14) : null
 
@@ -153,6 +151,7 @@ export function usePricingColumns(
       ),
       cell: ({ row }) => {
         const model = row.original
+        const discount = sanitizeDiscountRatio(model.site_discount)
         const dynamicSummary = getDynamicPricingSummary(model, {
           tokenUnit,
           showRechargePrice,
@@ -399,6 +398,7 @@ export function usePricingColumns(
       header: t('Cached'),
       cell: ({ row }) => {
         const model = row.original
+        const discount = sanitizeDiscountRatio(model.site_discount)
         const dynamicSummary = getDynamicPricingSummary(model, {
           tokenUnit,
           showRechargePrice,
