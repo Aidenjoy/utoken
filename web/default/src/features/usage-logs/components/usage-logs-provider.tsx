@@ -19,9 +19,17 @@ For commercial licensing, please contact support@quantumnous.com
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, type ReactNode } from 'react'
 
+import type { LogsScope } from '@/hooks/use-admin'
+
 import type { ChannelAffinityInfo } from '../types'
 
+export type UsageLogsBasePath = '/usage-logs' | '/admin-logs'
+
 interface UsageLogsContextValue {
+  basePath: UsageLogsBasePath
+  // 管理端独立日志页（/admin-logs/*）强制 admin 视角；个人/代理商页恒为 null，
+  // 回落到 useLogsScope 的 agent/self 判定。
+  scopeOverride: LogsScope | null
   selectedUserId: number | null
   setSelectedUserId: (userId: number | null) => void
   userInfoDialogOpen: boolean
@@ -38,7 +46,15 @@ const UsageLogsContext = createContext<UsageLogsContextValue | undefined>(
   undefined
 )
 
-export function UsageLogsProvider({ children }: { children: ReactNode }) {
+export function UsageLogsProvider({
+  children,
+  basePath = '/usage-logs',
+  scopeOverride = null,
+}: {
+  children: ReactNode
+  basePath?: UsageLogsBasePath
+  scopeOverride?: LogsScope | null
+}) {
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null)
   const [userInfoDialogOpen, setUserInfoDialogOpen] = useState(false)
   const [affinityTarget, setAffinityTarget] =
@@ -49,6 +65,8 @@ export function UsageLogsProvider({ children }: { children: ReactNode }) {
   return (
     <UsageLogsContext.Provider
       value={{
+        basePath,
+        scopeOverride,
         selectedUserId,
         setSelectedUserId,
         userInfoDialogOpen,

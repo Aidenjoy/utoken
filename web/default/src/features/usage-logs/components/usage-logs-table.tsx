@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -30,7 +30,10 @@ import {
 } from '@/components/data-table'
 import { useMediaQuery } from '@/hooks'
 import { useLogsScope } from '@/hooks/use-admin'
-import { useTableUrlState } from '@/hooks/use-table-url-state'
+import {
+  useTableUrlState,
+  type NavigateFn,
+} from '@/hooks/use-table-url-state'
 import { cn } from '@/lib/utils'
 
 import {
@@ -40,13 +43,13 @@ import {
 } from '../constants'
 import { useColumnsByCategory } from '../lib/columns'
 import { parseLogOther } from '../lib/format'
+import type { UsageLogsSearch } from '../lib/search-schema'
 import { fetchLogsByCategory } from '../lib/utils'
 import type { LogCategory, LogsScope } from '../types'
 import { CommonLogsFilterBar } from './common-logs-filter-bar'
 import { TaskLogsFilterBar } from './task-logs-filter-bar'
 import { UsageLogsMobileList } from './usage-logs-mobile-card'
-
-const route = getRouteApi('/_authenticated/usage-logs/$section')
+import { useUsageLogsContext } from './usage-logs-provider'
 
 const logTypeRowTint: Record<number, string> = {
   [LOG_TYPE_ENUM.ERROR]: 'bg-rose-50/40 dark:bg-rose-950/20',
@@ -117,10 +120,15 @@ interface UsageLogsTableProps {
 
 export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const { t } = useTranslation()
-  const scope = useLogsScope(logCategory)
+  const { scopeOverride } = useUsageLogsContext()
+  const personalScope = useLogsScope()
+  const scope = scopeOverride ?? personalScope
   const isAdmin = scope === 'admin'
   const isMobile = useMediaQuery('(max-width: 640px)')
-  const searchParams = route.useSearch()
+  const searchParams = useSearch({ strict: false }) as UsageLogsSearch
+  // 表格组件同时服务 /usage-logs 与 /admin-logs 两条路由，无法绑定单一路由的
+  // 严格导航类型；两条路由共用同一 search schema，运行时合并语义一致。
+  const navigateSearch = useNavigate() as NavigateFn
 
   const {
     columnFilters,
@@ -129,8 +137,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     onPaginationChange,
     ensurePageInRange,
   } = useTableUrlState({
-    search: route.useSearch(),
-    navigate: route.useNavigate(),
+    search: searchParams,
+    navigate: navigateSearch,
     pagination: { defaultPage: 1, defaultPageSize: isMobile ? 20 : 100 },
     globalFilter: { enabled: false },
     columnFilters: [

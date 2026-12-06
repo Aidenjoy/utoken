@@ -39,6 +39,8 @@ import { Route as authForgotPasswordRouteImport } from './routes/(auth)/forgot-p
 import { Route as AuthenticatedSystemSettingsRouteRouteImport } from './routes/_authenticated/system-settings/route'
 import { Route as PricingModelIdIndexRouteImport } from './routes/pricing/$modelId/index'
 import { Route as AuthenticatedWalletIndexRouteImport } from './routes/_authenticated/wallet/index'
+import { Route as AuthenticatedAdminLogsIndexRouteImport } from './routes/_authenticated/admin-logs/index'
+import { Route as AuthenticatedAdminLogsSectionRouteImport } from './routes/_authenticated/admin-logs/$section'
 import { Route as AuthenticatedUsersIndexRouteImport } from './routes/_authenticated/users/index'
 import { Route as AuthenticatedDiscountTemplatesIndexRouteImport } from './routes/_authenticated/discount-templates/index'
 import { Route as AuthenticatedUserGroupsIndexRouteImport } from './routes/_authenticated/user-groups/index'
@@ -267,6 +269,18 @@ const AuthenticatedUsersIndexRoute = AuthenticatedUsersIndexRouteImport.update({
   path: '/users/',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedAdminLogsIndexRoute =
+  AuthenticatedAdminLogsIndexRouteImport.update({
+    id: '/admin-logs/',
+    path: '/admin-logs/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedAdminLogsSectionRoute =
+  AuthenticatedAdminLogsSectionRouteImport.update({
+    id: '/admin-logs/$section',
+    path: '/admin-logs/$section',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedDiscountTemplatesIndexRoute =
   AuthenticatedDiscountTemplatesIndexRouteImport.update({
     id: '/discount-templates/',
@@ -714,6 +728,7 @@ export interface FileRoutesByFullPath {
   '/rankings/': typeof RankingsIndexRoute
   '/setup/': typeof SetupIndexRoute
   '/user/reset': typeof authUserResetRoute
+  '/admin-logs/$section': typeof AuthenticatedAdminLogsSectionRoute
   '/agent/codes': typeof AuthenticatedAgentCodesRoute
   '/agent/enterprises': typeof AuthenticatedAgentEnterprisesRoute
   '/agent/members': typeof AuthenticatedAgentMembersRoute
@@ -740,6 +755,7 @@ export interface FileRoutesByFullPath {
   '/viral-hero/detail-page': typeof AuthenticatedViralHeroDetailPageRoute
   '/viral-hero/hero-design': typeof AuthenticatedViralHeroHeroDesignRoute
   '/viral-hero/hero-set': typeof AuthenticatedViralHeroHeroSetRoute
+  '/admin-logs/': typeof AuthenticatedAdminLogsIndexRoute
   '/agents/': typeof AuthenticatedAgentsIndexRoute
   '/asset-library/': typeof AuthenticatedAssetLibraryIndexRoute
   '/asset-sync/': typeof AuthenticatedAssetSyncIndexRoute
@@ -815,6 +831,7 @@ export interface FileRoutesByTo {
   '/rankings': typeof RankingsIndexRoute
   '/setup': typeof SetupIndexRoute
   '/user/reset': typeof authUserResetRoute
+  '/admin-logs/$section': typeof AuthenticatedAdminLogsSectionRoute
   '/agent/codes': typeof AuthenticatedAgentCodesRoute
   '/agent/enterprises': typeof AuthenticatedAgentEnterprisesRoute
   '/agent/members': typeof AuthenticatedAgentMembersRoute
@@ -840,6 +857,7 @@ export interface FileRoutesByTo {
   '/viral-hero/detail-page': typeof AuthenticatedViralHeroDetailPageRoute
   '/viral-hero/hero-design': typeof AuthenticatedViralHeroHeroDesignRoute
   '/viral-hero/hero-set': typeof AuthenticatedViralHeroHeroSetRoute
+  '/admin-logs': typeof AuthenticatedAdminLogsIndexRoute
   '/agents': typeof AuthenticatedAgentsIndexRoute
   '/asset-library': typeof AuthenticatedAssetLibraryIndexRoute
   '/asset-sync': typeof AuthenticatedAssetSyncIndexRoute
@@ -918,6 +936,7 @@ export interface FileRoutesById {
   '/rankings/': typeof RankingsIndexRoute
   '/setup/': typeof SetupIndexRoute
   '/(auth)/user/reset': typeof authUserResetRoute
+  '/_authenticated/admin-logs/$section': typeof AuthenticatedAdminLogsSectionRoute
   '/_authenticated/agent/codes': typeof AuthenticatedAgentCodesRoute
   '/_authenticated/agent/enterprises': typeof AuthenticatedAgentEnterprisesRoute
   '/_authenticated/agent/members': typeof AuthenticatedAgentMembersRoute
@@ -944,6 +963,7 @@ export interface FileRoutesById {
   '/_authenticated/viral-hero/detail-page': typeof AuthenticatedViralHeroDetailPageRoute
   '/_authenticated/viral-hero/hero-design': typeof AuthenticatedViralHeroHeroDesignRoute
   '/_authenticated/viral-hero/hero-set': typeof AuthenticatedViralHeroHeroSetRoute
+  '/_authenticated/admin-logs/': typeof AuthenticatedAdminLogsIndexRoute
   '/_authenticated/agents/': typeof AuthenticatedAgentsIndexRoute
   '/_authenticated/asset-library/': typeof AuthenticatedAssetLibraryIndexRoute
   '/_authenticated/asset-sync/': typeof AuthenticatedAssetSyncIndexRoute
@@ -1022,6 +1042,7 @@ export interface FileRouteTypes {
     | '/rankings/'
     | '/setup/'
     | '/user/reset'
+    | '/admin-logs/$section'
     | '/agent/codes'
     | '/agent/enterprises'
     | '/agent/members'
@@ -1048,6 +1069,7 @@ export interface FileRouteTypes {
     | '/viral-hero/detail-page'
     | '/viral-hero/hero-design'
     | '/viral-hero/hero-set'
+    | '/admin-logs/'
     | '/agents/'
     | '/asset-library/'
     | '/asset-sync/'
@@ -1123,6 +1145,7 @@ export interface FileRouteTypes {
     | '/rankings'
     | '/setup'
     | '/user/reset'
+    | '/admin-logs/$section'
     | '/agent/codes'
     | '/agent/enterprises'
     | '/agent/members'
@@ -1148,6 +1171,7 @@ export interface FileRouteTypes {
     | '/viral-hero/detail-page'
     | '/viral-hero/hero-design'
     | '/viral-hero/hero-set'
+    | '/admin-logs'
     | '/agents'
     | '/asset-library'
     | '/asset-sync'
@@ -1225,6 +1249,7 @@ export interface FileRouteTypes {
     | '/rankings/'
     | '/setup/'
     | '/(auth)/user/reset'
+    | '/_authenticated/admin-logs/$section'
     | '/_authenticated/agent/codes'
     | '/_authenticated/agent/enterprises'
     | '/_authenticated/agent/members'
@@ -1251,6 +1276,7 @@ export interface FileRouteTypes {
     | '/_authenticated/viral-hero/detail-page'
     | '/_authenticated/viral-hero/hero-design'
     | '/_authenticated/viral-hero/hero-set'
+    | '/_authenticated/admin-logs/'
     | '/_authenticated/agents/'
     | '/_authenticated/asset-library/'
     | '/_authenticated/asset-sync/'
@@ -1717,6 +1743,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAssetLibraryIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/admin-logs/': {
+      id: '/_authenticated/admin-logs/'
+      path: '/admin-logs'
+      fullPath: '/admin-logs/'
+      preLoaderRoute: typeof AuthenticatedAdminLogsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/agents/': {
       id: '/_authenticated/agents/'
       path: '/agents'
@@ -1897,6 +1930,13 @@ declare module '@tanstack/react-router' {
       path: '/agent/enterprises'
       fullPath: '/agent/enterprises'
       preLoaderRoute: typeof AuthenticatedAgentEnterprisesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/admin-logs/$section': {
+      id: '/_authenticated/admin-logs/$section'
+      path: '/admin-logs/$section'
+      fullPath: '/admin-logs/$section'
+      preLoaderRoute: typeof AuthenticatedAdminLogsSectionRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/agent/codes': {
@@ -2190,6 +2230,8 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedViralHeroDetailPageRoute: typeof AuthenticatedViralHeroDetailPageRoute
   AuthenticatedViralHeroHeroDesignRoute: typeof AuthenticatedViralHeroHeroDesignRoute
   AuthenticatedViralHeroHeroSetRoute: typeof AuthenticatedViralHeroHeroSetRoute
+  AuthenticatedAdminLogsSectionRoute: typeof AuthenticatedAdminLogsSectionRoute
+  AuthenticatedAdminLogsIndexRoute: typeof AuthenticatedAdminLogsIndexRoute
   AuthenticatedAgentsIndexRoute: typeof AuthenticatedAgentsIndexRoute
   AuthenticatedAssetLibraryIndexRoute: typeof AuthenticatedAssetLibraryIndexRoute
   AuthenticatedAssetSyncIndexRoute: typeof AuthenticatedAssetSyncIndexRoute
@@ -2253,6 +2295,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedViralHeroDetailPageRoute: AuthenticatedViralHeroDetailPageRoute,
   AuthenticatedViralHeroHeroDesignRoute: AuthenticatedViralHeroHeroDesignRoute,
   AuthenticatedViralHeroHeroSetRoute: AuthenticatedViralHeroHeroSetRoute,
+  AuthenticatedAdminLogsSectionRoute: AuthenticatedAdminLogsSectionRoute,
+  AuthenticatedAdminLogsIndexRoute: AuthenticatedAdminLogsIndexRoute,
   AuthenticatedAgentsIndexRoute: AuthenticatedAgentsIndexRoute,
   AuthenticatedAssetLibraryIndexRoute: AuthenticatedAssetLibraryIndexRoute,
   AuthenticatedAssetSyncIndexRoute: AuthenticatedAssetSyncIndexRoute,

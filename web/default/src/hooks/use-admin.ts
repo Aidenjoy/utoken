@@ -16,8 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { LogCategory } from '@/features/usage-logs/types'
-import { ADMIN_MENU_ACTIONS, hasPermission } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
 /**
  * Hook for checking admin privileges
@@ -53,25 +51,17 @@ export function useIsAgent(): boolean {
 }
 
 /**
- * Effective visibility scope for the logs/billing features:
- * - `admin`: full cross-user visibility (role >= ADMIN plus the matching
- *   `usage_logs`/`task_logs` menu permission; super admin always passes)
+ * Effective visibility scope for the personal logs/billing pages:
  * - `agent`: scoped to the agent's own members (+ self), server-enforced
  * - `self`: only the current user's own records
- * An admin without the permission falls back to the same view as a regular
- * user, so the personal logs pages never call admin-only endpoints.
+ * The personal pages never return `admin`, even for super admins: full
+ * cross-user visibility (including upstream cost snapshots) lives exclusively
+ * on the dedicated admin pages (/admin-logs/*), which pass `scopeOverride`.
  */
 export type LogsScope = 'admin' | 'agent' | 'self'
 
-export function useLogsScope(logCategory: LogCategory = 'common'): LogsScope {
+export function useLogsScope(): LogsScope {
   const { user } = useAuthStore((state) => state.auth)
-  const action =
-    logCategory === 'common'
-      ? ADMIN_MENU_ACTIONS.USAGE_LOGS
-      : ADMIN_MENU_ACTIONS.TASK_LOGS
-  if ((user?.role ?? 0) >= ROLE.ADMIN && hasPermission(user, 'menu', action)) {
-    return 'admin'
-  }
   if (user?.is_agent === true) return 'agent'
   return 'self'
 }
