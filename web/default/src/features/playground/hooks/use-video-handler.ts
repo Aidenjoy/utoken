@@ -57,7 +57,9 @@ function isTaskUnreachableError(error: unknown): boolean {
   const status = (error as { response?: { status?: number } })?.response?.status
   if (status === 404 || status === 400) return true
   const message = error instanceof Error ? error.message : String(error)
-  return message.includes('task_not_exist') || message.includes('task not found')
+  return (
+    message.includes('task_not_exist') || message.includes('task not found')
+  )
 }
 
 /**

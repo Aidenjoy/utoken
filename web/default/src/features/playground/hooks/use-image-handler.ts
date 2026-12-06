@@ -110,10 +110,7 @@ function normalizeGeneratedImages(
 // `{ error: { message } }`, while gateway middleware answers with `{ message }`.
 // A proxy-generated 504 carries an HTML body instead: surface a readable
 // gateway-timeout hint rather than the raw axios status line.
-function imageErrorMessage(
-  error: unknown,
-  t: (key: string) => string
-): string {
+function imageErrorMessage(error: unknown, t: (key: string) => string): string {
   const axiosErr = error as {
     response?: {
       status?: number
