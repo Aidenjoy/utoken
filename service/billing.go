@@ -16,6 +16,8 @@ const (
 	// BillingSourceOrganization 表示本次消费扣的是企业（组织）额度池，
 	// 而非成员个人钱包或订阅。
 	BillingSourceOrganization = "organization"
+	// BillingSourceCoupon 表示本次消费扣的是管理员发放的代金券。
+	BillingSourceCoupon = "coupon"
 )
 
 // PreConsumeBilling 根据用户计费偏好创建 BillingSession 并执行预扣费。
@@ -74,6 +76,8 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 				// 企业计费不动成员个人钱包，因此跳过基于钱包余额的提醒；
 				// 企业池阈值/日用量预警由 checkAndSendOrgQuotaNotify 负责。
 				checkAndSendOrgQuotaNotify(relayInfo)
+			case BillingSourceCoupon:
+				// 券计费不动钱包，跳过钱包余额提醒，避免误报。
 			default:
 				checkAndSendQuotaNotify(relayInfo, actualQuota-preConsumed, preConsumed)
 			}

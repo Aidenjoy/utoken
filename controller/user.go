@@ -478,6 +478,9 @@ func GetUser(c *gin.Context) {
 		return
 	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
+	if attachErr := model.AttachCouponQuotaUsed([]*model.User{user}); attachErr != nil {
+		common.SysError("failed to attach coupon quota used: " + attachErr.Error())
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -633,6 +636,9 @@ func GetSelf(c *gin.Context) {
 	selfModelDiscounts := model.FilterDiscountsToOnlineModels(common.ParseModelDiscounts(user.ModelDiscounts))
 
 	// 构建响应数据，包含用户信息和权限
+	if attachErr := model.AttachCouponQuotaUsed([]*model.User{user}); attachErr != nil {
+		common.SysError("failed to attach coupon quota used: " + attachErr.Error())
+	}
 	responseData := map[string]interface{}{
 		"id":                         user.Id,
 		"username":                   user.Username,
@@ -665,6 +671,7 @@ func GetSelf(c *gin.Context) {
 		"org_role":                   orgRole,
 		"org_quota_limit":            orgQuotaLimit,
 		"org_quota_used":             orgQuotaUsed,
+		"coupon_quota_used":          user.CouponQuotaUsed,
 		// has_model_discount 仅告知本人“是否配有模型折扣”，前端据此决定使用日志
 		// 原价/折扣两列是否默认显示。
 		"has_model_discount": common.HasEffectiveModelDiscount(selfModelDiscounts),

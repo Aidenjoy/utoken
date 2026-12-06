@@ -42,9 +42,12 @@ export const ADMIN_MENU_ACTIONS = {
   USAGE_LOGS: 'usage_logs',
   TASK_LOGS: 'task_logs',
   CHANNEL_BILLING: 'channel_billing',
+  UPSTREAM_DISCOUNTS: 'upstream_discounts',
   COST_CALCULATOR: 'cost_calculator',
+  OPERATIONS_WORKBENCH: 'operations_workbench',
   REDEMPTION: 'redemption',
   SUBSCRIPTIONS: 'subscriptions',
+  COUPONS: 'coupons',
   DISCOUNT_TEMPLATES: 'discount_templates',
   SYSTEM_INFO: 'system_info',
 } as const

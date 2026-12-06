@@ -213,8 +213,9 @@ type TaskPrivateData struct {
 	// DeletedAt 是公开协议删除标记；保留本地任务行用于计费与审计，但不再对外返回。
 	DeletedAt int64 `json:"deleted_at,omitempty"`
 	// 计费上下文：用于异步退款/差额结算（轮询阶段读取）
-	BillingSource  string              `json:"billing_source,omitempty"`  // "wallet"、"subscription" 或 "organization"
+	BillingSource  string              `json:"billing_source,omitempty"`  // "wallet"、"subscription"、"organization" 或 "coupon"
 	SubscriptionId int                 `json:"subscription_id,omitempty"` // 订阅 ID，用于订阅退款
+	CouponId       int                 `json:"coupon_id,omitempty"`       // 代金券 ID，用于券差额结算/退款
 	OrgId          int                 `json:"org_id,omitempty"`          // 企业 ID，用于企业池差额结算/退款
 	TokenId        int                 `json:"token_id,omitempty"`        // 令牌 ID，用于令牌额度退款
 	NodeName       string              `json:"node_name,omitempty"`       // 发起任务的节点名，轮询结算阶段据此归属日志而非最后查询节点

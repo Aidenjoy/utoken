@@ -120,6 +120,7 @@ func GetLogsStat(c *gin.Context) {
 		"data": gin.H{
 			"quota":              stat.Quota,
 			"subscription_quota": stat.SubscriptionQuota,
+			"coupon_quota":       stat.CouponQuota,
 			"rpm":                stat.Rpm,
 			"tpm":                stat.Tpm,
 		},
@@ -148,6 +149,7 @@ func GetLogsSelfStat(c *gin.Context) {
 		"data": gin.H{
 			"quota":              quotaNum.Quota,
 			"subscription_quota": quotaNum.SubscriptionQuota,
+			"coupon_quota":       quotaNum.CouponQuota,
 			"rpm":                quotaNum.Rpm,
 			"tpm":                quotaNum.Tpm,
 			//"token": tokenNum,

@@ -190,12 +190,13 @@ export function ConsumptionTable({
         accessorKey: 'type',
         header: t('Type'),
         cell: ({ row }) => {
-          if (row.original.type === 100)
-            {return (
+          if (row.original.type === 100) {
+            return (
               <StatusBadge variant='neutral' copyable={false}>
                 {t('Subscription Purchase')}
               </StatusBadge>
-            )}
+            )
+          }
           const isRefund = row.original.type === LOG_TYPE_REFUND
           return (
             <StatusBadge
@@ -330,6 +331,11 @@ export function ConsumptionTable({
       label: t('Consumed'),
       value: formatLogQuota(stat?.consume_quota ?? 0),
       accent: 'bg-rose-500/65',
+    },
+    {
+      label: t('Coupon Consumption'),
+      value: formatLogQuota(stat?.coupon_quota ?? 0),
+      accent: 'bg-amber-500/70',
     },
     {
       label: t('Refunded'),

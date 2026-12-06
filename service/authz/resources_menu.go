@@ -10,23 +10,26 @@ const (
 
 // 管理员主菜单 action，声明顺序与左侧菜单顺序一致（Catalog 按注册顺序输出）。
 const (
-	ActionMenuChannels       = "channels"
-	ActionMenuAssetSync      = "asset_sync"
-	ActionMenuModels         = "models"
-	ActionMenuUsers          = "users"
-	ActionMenuOrganizations  = "organizations"
-	ActionMenuUserGroups     = "user_groups"
-	ActionMenuTokenRates     = "token_rates"
-	ActionMenuAgents         = "agents"
-	ActionMenuUserBilling    = "user_billing"
-	ActionMenuUsageLogs      = "usage_logs"
-	ActionMenuTaskLogs       = "task_logs"
-	ActionMenuChannelBilling = "channel_billing"
-	ActionMenuCostCalculator = "cost_calculator"
-	ActionMenuRedemption     = "redemption"
-	ActionMenuSubscriptions  = "subscriptions"
-	ActionMenuDiscountTemplates= "discount_templates"
-	ActionMenuSystemInfo     = "system_info"
+	ActionMenuChannels            = "channels"
+	ActionMenuAssetSync           = "asset_sync"
+	ActionMenuModels              = "models"
+	ActionMenuUsers               = "users"
+	ActionMenuOrganizations       = "organizations"
+	ActionMenuUserGroups          = "user_groups"
+	ActionMenuTokenRates          = "token_rates"
+	ActionMenuAgents              = "agents"
+	ActionMenuUserBilling         = "user_billing"
+	ActionMenuUsageLogs           = "usage_logs"
+	ActionMenuTaskLogs            = "task_logs"
+	ActionMenuChannelBilling      = "channel_billing"
+	ActionMenuUpstreamDiscounts   = "upstream_discounts"
+	ActionMenuCostCalculator      = "cost_calculator"
+	ActionMenuOperationsWorkbench = "operations_workbench"
+	ActionMenuRedemption          = "redemption"
+	ActionMenuSubscriptions       = "subscriptions"
+	ActionMenuCoupons             = "coupons"
+	ActionMenuDiscountTemplates   = "discount_templates"
+	ActionMenuSystemInfo          = "system_info"
 )
 
 // 系统设置子菜单 action，声明顺序与系统设置侧栏顺序一致。
@@ -41,23 +44,26 @@ const (
 )
 
 var (
-	MenuChannels       = Permission{Resource: ResourceMenu, Action: ActionMenuChannels}
-	MenuAssetSync      = Permission{Resource: ResourceMenu, Action: ActionMenuAssetSync}
-	MenuModels         = Permission{Resource: ResourceMenu, Action: ActionMenuModels}
-	MenuUsers          = Permission{Resource: ResourceMenu, Action: ActionMenuUsers}
-	MenuOrganizations  = Permission{Resource: ResourceMenu, Action: ActionMenuOrganizations}
-	MenuUserGroups     = Permission{Resource: ResourceMenu, Action: ActionMenuUserGroups}
-	MenuTokenRates     = Permission{Resource: ResourceMenu, Action: ActionMenuTokenRates}
-	MenuAgents         = Permission{Resource: ResourceMenu, Action: ActionMenuAgents}
-	MenuUserBilling    = Permission{Resource: ResourceMenu, Action: ActionMenuUserBilling}
-	MenuUsageLogs      = Permission{Resource: ResourceMenu, Action: ActionMenuUsageLogs}
-	MenuTaskLogs       = Permission{Resource: ResourceMenu, Action: ActionMenuTaskLogs}
-	MenuChannelBilling = Permission{Resource: ResourceMenu, Action: ActionMenuChannelBilling}
-	MenuCostCalculator = Permission{Resource: ResourceMenu, Action: ActionMenuCostCalculator}
-	MenuRedemption     = Permission{Resource: ResourceMenu, Action: ActionMenuRedemption}
-	MenuSubscriptions  = Permission{Resource: ResourceMenu, Action: ActionMenuSubscriptions}
-	MenuDiscountTemplates= Permission{Resource: ResourceMenu, Action: ActionMenuDiscountTemplates}
-	MenuSystemInfo     = Permission{Resource: ResourceMenu, Action: ActionMenuSystemInfo}
+	MenuChannels            = Permission{Resource: ResourceMenu, Action: ActionMenuChannels}
+	MenuAssetSync           = Permission{Resource: ResourceMenu, Action: ActionMenuAssetSync}
+	MenuModels              = Permission{Resource: ResourceMenu, Action: ActionMenuModels}
+	MenuUsers               = Permission{Resource: ResourceMenu, Action: ActionMenuUsers}
+	MenuOrganizations       = Permission{Resource: ResourceMenu, Action: ActionMenuOrganizations}
+	MenuUserGroups          = Permission{Resource: ResourceMenu, Action: ActionMenuUserGroups}
+	MenuTokenRates          = Permission{Resource: ResourceMenu, Action: ActionMenuTokenRates}
+	MenuAgents              = Permission{Resource: ResourceMenu, Action: ActionMenuAgents}
+	MenuUserBilling         = Permission{Resource: ResourceMenu, Action: ActionMenuUserBilling}
+	MenuUsageLogs           = Permission{Resource: ResourceMenu, Action: ActionMenuUsageLogs}
+	MenuTaskLogs            = Permission{Resource: ResourceMenu, Action: ActionMenuTaskLogs}
+	MenuChannelBilling      = Permission{Resource: ResourceMenu, Action: ActionMenuChannelBilling}
+	MenuUpstreamDiscounts   = Permission{Resource: ResourceMenu, Action: ActionMenuUpstreamDiscounts}
+	MenuCostCalculator      = Permission{Resource: ResourceMenu, Action: ActionMenuCostCalculator}
+	MenuOperationsWorkbench = Permission{Resource: ResourceMenu, Action: ActionMenuOperationsWorkbench}
+	MenuRedemption          = Permission{Resource: ResourceMenu, Action: ActionMenuRedemption}
+	MenuSubscriptions       = Permission{Resource: ResourceMenu, Action: ActionMenuSubscriptions}
+	MenuCoupons             = Permission{Resource: ResourceMenu, Action: ActionMenuCoupons}
+	MenuDiscountTemplates   = Permission{Resource: ResourceMenu, Action: ActionMenuDiscountTemplates}
+	MenuSystemInfo          = Permission{Resource: ResourceMenu, Action: ActionMenuSystemInfo}
 
 	SettingsSite       = Permission{Resource: ResourceSettings, Action: ActionSettingsSite}
 	SettingsAuth       = Permission{Resource: ResourceSettings, Action: ActionSettingsAuth}
@@ -162,9 +168,21 @@ func init() {
 				DefaultRoles:   []string{BuiltInRoleAdmin},
 			},
 			{
+				Action:         ActionMenuUpstreamDiscounts,
+				LabelKey:       "Upstream Discounts",
+				DescriptionKey: "Open Upstream Discounts and set per-channel, per-model purchase discounts used to snapshot upstream costs.",
+				DefaultRoles:   []string{BuiltInRoleAdmin},
+			},
+			{
 				Action:         ActionMenuCostCalculator,
 				LabelKey:       "Cost Calculator",
 				DescriptionKey: "Open the Cost Calculator and estimate language, image, and video model costs.",
+				DefaultRoles:   []string{BuiltInRoleAdmin},
+			},
+			{
+				Action:         ActionMenuOperationsWorkbench,
+				LabelKey:       "Operations Workbench",
+				DescriptionKey: "Open the Operations Workbench and review platform recharge, consumption, upstream cost, and profit.",
 				DefaultRoles:   []string{BuiltInRoleAdmin},
 			},
 			{
@@ -177,6 +195,12 @@ func init() {
 				Action:         ActionMenuSubscriptions,
 				LabelKey:       "Subscriptions",
 				DescriptionKey: "Open Subscriptions and manage plans and user subscriptions.",
+				DefaultRoles:   []string{BuiltInRoleAdmin},
+			},
+			{
+				Action:         ActionMenuCoupons,
+				LabelKey:       "Coupons",
+				DescriptionKey: "Open Coupons and grant, revoke, and inspect user coupons.",
 				DefaultRoles:   []string{BuiltInRoleAdmin},
 			},
 			{

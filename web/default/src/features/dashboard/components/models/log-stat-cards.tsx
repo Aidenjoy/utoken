@@ -58,7 +58,7 @@ function formatStatNumber(value: number, locale: Intl.LocalesArgument) {
 }
 
 export function LogStatCards(props: LogStatCardsProps) {
-  const { i18n } = useTranslation()
+  const { t, i18n } = useTranslation()
   const statCardsConfig = useModelStatCardsConfig()
   const user = useAuthStore((state) => state.auth.user)
   const isAdmin = !!(user?.role && user.role >= 10)
@@ -66,6 +66,7 @@ export function LogStatCards(props: LogStatCardsProps) {
     totalQuota: number
     totalCount: number
     totalTokens: number
+    totalCoupon: number
   } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
@@ -137,6 +138,10 @@ export function LogStatCards(props: LogStatCardsProps) {
       fullValue: formatted.fullValue,
       desc: config.description,
       icon: config.icon,
+      couponDetail:
+        config.key === 'quota' && (stats?.totalCoupon ?? 0) > 0
+          ? `${t('Coupon Consumption')}: ${formatQuota(stats?.totalCoupon ?? 0)}`
+          : null,
     }
   })
 
@@ -187,6 +192,11 @@ export function LogStatCards(props: LogStatCardsProps) {
                   <div className='text-muted-foreground/60 mt-1 hidden text-xs md:block'>
                     {it.desc}
                   </div>
+                  {it.couponDetail && (
+                    <div className='text-muted-foreground/60 mt-0.5 hidden text-xs md:block'>
+                      {it.couponDetail}
+                    </div>
+                  )}
                 </>
               )}
             </div>

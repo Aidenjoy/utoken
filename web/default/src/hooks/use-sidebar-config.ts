@@ -67,6 +67,7 @@ const DEFAULT_SIDEBAR_MODULES: SidebarModulesAdminConfig = {
     user: true,
     setting: true,
     subscription: true,
+    coupon: true,
     organization: true,
   },
 }
@@ -136,6 +137,7 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/redemption-codes': { section: 'admin', module: 'redemption' },
   '/subscriptions': { section: 'admin', module: 'subscription' },
   '/subscription-billing': { section: 'admin', module: 'subscription' },
+  '/coupons': { section: 'admin', module: 'coupon' },
   '/discount-templates': { section: 'admin', module: 'user' },
   '/system-settings': { section: 'admin', module: 'setting' },
   '/system-settings/site': { section: 'admin', module: 'setting' },

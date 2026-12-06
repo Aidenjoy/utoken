@@ -100,6 +100,13 @@ export function CommonLogsStats() {
         accent='bg-sky-500/70'
       />
       <StatBadge
+        label={t('Coupon Consumption')}
+        value={
+          sensitiveVisible ? formatLogQuota(stats?.coupon_quota || 0) : '••••'
+        }
+        accent='bg-amber-500/70'
+      />
+      <StatBadge
         label={t('Subscription Points')}
         value={
           sensitiveVisible

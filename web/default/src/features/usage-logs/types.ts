@@ -218,6 +218,7 @@ export interface LogOtherData {
   is_system_prompt_overwritten?: boolean
   po?: string[]
   billing_source?: string
+  coupon_id?: number
   group?: string
   // Organization pool billing (see model/log.go RecordConsumeLogParams)
   org_id?: number
@@ -273,6 +274,7 @@ export interface LogOtherData {
 export interface LogStatistics {
   subscription_quota: number
   quota: number
+  coupon_quota?: number
   rpm: number
   tpm: number
 }
@@ -458,6 +460,7 @@ export interface UserInfo {
   display_name?: string
   quota: number
   used_quota: number
+  coupon_quota_used?: number
   request_count: number
   group?: string
   aff_code?: string

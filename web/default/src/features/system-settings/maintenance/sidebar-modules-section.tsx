@@ -166,6 +166,10 @@ export function SidebarModulesSection({
         title: t('Subscription Management'),
         description: t('Manage subscription plans and pricing.'),
       },
+      coupon: {
+        title: t('Coupons'),
+        description: t('Grant and revoke user coupons with expiry.'),
+      },
     },
   }
   const formDefaults = useMemo(() => config, [config])

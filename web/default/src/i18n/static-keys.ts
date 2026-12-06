@@ -298,6 +298,12 @@ export const STATIC_I18N_KEYS = [
   'Quota must be a positive number',
   'Successfully created {{count}} redemption codes',
 
+  // Coupons (dynamic labelKey)
+  'Active',
+  'Expired',
+  'Used Up',
+  'Revoked',
+
   // Home page (constants-driven labels)
   'Cost Tracking',
   'Model Access',

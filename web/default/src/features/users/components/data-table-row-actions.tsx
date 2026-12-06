@@ -32,6 +32,7 @@ import {
   Percent,
   Mail,
   Handshake,
+  TicketPercent,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -65,6 +66,7 @@ import type { User, ManageUserAction } from '../types'
 import { UserAgentBindDialog } from './dialogs/user-agent-bind-dialog'
 import { UserApiKeysDialog } from './dialogs/user-api-keys-dialog'
 import { UserBindingDialog } from './dialogs/user-binding-dialog'
+import { UserCouponsDialog } from './dialogs/user-coupons-dialog'
 import { UserEmailBindDialog } from './dialogs/user-email-bind-dialog'
 import { UserModelDiscountDialog } from './dialogs/user-model-discount-dialog'
 import { useUsers } from './users-provider'
@@ -81,6 +83,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const [resetTwoFAOpen, setResetTwoFAOpen] = useState(false)
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false)
   const [subscriptionsDialogOpen, setSubscriptionsDialogOpen] = useState(false)
+  const [couponsDialogOpen, setCouponsDialogOpen] = useState(false)
   const [apiKeysDialogOpen, setApiKeysDialogOpen] = useState(false)
   const [discountDialogOpen, setDiscountDialogOpen] = useState(false)
   const [emailBindOpen, setEmailBindOpen] = useState(false)
@@ -259,6 +262,18 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             <DropdownMenuItem
               onSelect={(event) => {
                 event.preventDefault()
+                setCouponsDialogOpen(true)
+              }}
+            >
+              {t('Manage Coupons')}
+              <DropdownMenuShortcut>
+                <TicketPercent size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault()
                 setDiscountDialogOpen(true)
               }}
               disabled={!canManageRow}
@@ -387,6 +402,13 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
       <UserSubscriptionsDialog
         open={subscriptionsDialogOpen}
         onOpenChange={setSubscriptionsDialogOpen}
+        user={{ id: user.id, username: user.username }}
+        onSuccess={triggerRefresh}
+      />
+
+      <UserCouponsDialog
+        open={couponsDialogOpen}
+        onOpenChange={setCouponsDialogOpen}
         user={{ id: user.id, username: user.username }}
         onSuccess={triggerRefresh}
       />

@@ -179,14 +179,16 @@ export function useUsersColumns(): ColumnDef<User>[] {
         const orgCapped = isOrgMember && orgLimit > 0
         const orgRemaining = orgCapped ? Math.max(0, orgLimit - orgUsed) : 0
         // used_quota 是用户终生总消费（含企业代付部分的镜像记录，与
-        // org_members.quota_used 相等），个人钱包消费需减去企业已用，
+        // org_members.quota_used 相等），个人钱包消费需减去企业已用与券消耗，
         // 否则个人总额会被企业消费虚增（没充过钱的成员会显示成 +¥4.21）。
+        // 总额口径保持含券：walletTotal 把券消耗加回，仅在 tooltip 拆分展示。
+        const couponUsed = user.coupon_quota_used ?? 0
         const walletUsed = Math.max(
           0,
-          user.used_quota - (isOrgMember ? orgUsed : 0)
+          user.used_quota - (isOrgMember ? orgUsed : 0) - couponUsed
         )
         const walletRemaining = user.quota
-        const walletTotal = walletUsed + walletRemaining
+        const walletTotal = walletUsed + couponUsed + walletRemaining
         // 企业成员按"企业子额度 + 个人钱包"合并口径展示，与非企业用户
         // "前面剩余、后面总额"的规则一致；总额位用"企业额度+个人额度"
         // 展示构成（如 ¥200+¥100，个人钱包为 0 时即 ¥100+¥0）。
@@ -194,13 +196,16 @@ export function useUsersColumns(): ColumnDef<User>[] {
         const remaining = walletRemaining + (orgCapped ? orgRemaining : 0)
         const total = walletTotal + (orgCapped ? orgLimit : 0)
         const percentage = total > 0 ? (remaining / total) * 100 : 0
-        const totalLabel = !isOrgMember
-          ? formatQuota(total)
-          : orgCapped
-            ? `${formatQuota(orgLimit)}+${formatQuota(walletTotal)}`
-            : walletTotal > 0
-              ? `${t('Unlimited')}+${formatQuota(walletTotal)}`
-              : t('Unlimited')
+        let totalLabel = formatQuota(total)
+        if (isOrgMember) {
+          if (orgCapped) {
+            totalLabel = `${formatQuota(orgLimit)}+${formatQuota(walletTotal)}`
+          } else if (walletTotal > 0) {
+            totalLabel = `${t('Unlimited')}+${formatQuota(walletTotal)}`
+          } else {
+            totalLabel = t('Unlimited')
+          }
+        }
 
         if (!isOrgMember && total === 0) {
           return (
@@ -236,6 +241,16 @@ export function useUsersColumns(): ColumnDef<User>[] {
                 <div>
                   {t('Used:')} {formatQuota(used)}
                 </div>
+                {couponUsed > 0 && (
+                  <>
+                    <div>
+                      {t('Wallet')}: {formatQuota(walletUsed)}
+                    </div>
+                    <div>
+                      {t('Coupon')}: {formatQuota(couponUsed)}
+                    </div>
+                  </>
+                )}
                 <div>
                   {t('Remaining:')} {formatQuota(remaining)}
                 </div>

@@ -90,6 +90,11 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	if relayInfo.UsePrice {
 		return nil
 	}
+	// 券计费在会话结束时由 PostWssConsumeQuota -> SettleBilling 一次性结算，
+	// 这里不能再按段扣钱包，否则既误查钱包余额又与券结算重复扣费。
+	if relayInfo.BillingSource == BillingSourceCoupon {
+		return nil
+	}
 	userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
 	if err != nil {
 		return err

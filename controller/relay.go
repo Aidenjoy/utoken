@@ -688,6 +688,7 @@ func RelayTask(c *gin.Context) {
 		task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
 		task.PrivateData.BillingSource = relayInfo.BillingSource
 		task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
+		task.PrivateData.CouponId = relayInfo.CouponId
 		task.PrivateData.SubscriptionGrossProfitPercent = relayInfo.SubscriptionGrossProfitPercent
 		task.PrivateData.SubscriptionPointsRatio = relayInfo.SubscriptionPointsRatio
 		task.PrivateData.OrgId = relayInfo.OrgId

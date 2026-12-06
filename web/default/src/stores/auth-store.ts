@@ -36,6 +36,8 @@ export interface AuthUser {
   group?: string
   quota?: number
   used_quota?: number
+  /** Lifetime coupon consumption, already included in `used_quota`. */
+  coupon_quota_used?: number
   request_count?: number
   aff_code?: string
   aff_count?: number

@@ -87,6 +87,7 @@ type BillingConsumptionStat struct {
 	RequestCount int64 `json:"request_count"`
 	ConsumeQuota int64 `json:"consume_quota"`
 	RefundQuota  int64 `json:"refund_quota"`
+	CouponQuota  int64 `json:"coupon_quota"`
 	TotalTokens  int64 `json:"total_tokens"`
 	BalanceQuota int   `json:"balance_quota"`
 }
@@ -681,14 +682,16 @@ func GetBillingConsumption(userScope, orgScope BillingScope, startTimestamp, end
 		RequestCount int64 `gorm:"column:request_count"`
 		ConsumeQuota int64 `gorm:"column:consume_quota"`
 		RefundQuota  int64 `gorm:"column:refund_quota"`
+		CouponQuota  int64 `gorm:"column:coupon_quota"`
 		TotalTokens  int64 `gorm:"column:total_tokens"`
 	}{}
 	if err = tx.Session(&gorm.Session{}).Select(
 		"COALESCE(SUM(CASE WHEN type = ? THEN 1 ELSE 0 END), 0) request_count, "+
 			"COALESCE(SUM(CASE WHEN type = ? THEN quota ELSE 0 END), 0) consume_quota, "+
 			"COALESCE(SUM(CASE WHEN type = ? THEN quota ELSE 0 END), 0) refund_quota, "+
+			"COALESCE(SUM(CASE WHEN type = ? AND replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) coupon_quota, "+
 			"COALESCE(SUM(CASE WHEN type = ? THEN prompt_tokens + completion_tokens ELSE 0 END), 0) total_tokens",
-		LogTypeConsume, LogTypeConsume, LogTypeRefund, LogTypeConsume,
+		LogTypeConsume, LogTypeConsume, LogTypeRefund, LogTypeConsume, `%"billing_source":"coupon"%`, LogTypeConsume,
 	).Scan(&statRow).Error; err != nil {
 		return nil, 0, stat, nil, nil, err
 	}
@@ -696,6 +699,7 @@ func GetBillingConsumption(userScope, orgScope BillingScope, startTimestamp, end
 		RequestCount: statRow.RequestCount,
 		ConsumeQuota: statRow.ConsumeQuota,
 		RefundQuota:  statRow.RefundQuota,
+		CouponQuota:  statRow.CouponQuota,
 		TotalTokens:  statRow.TotalTokens,
 	}
 	balance, balanceErr := computeBillingBalance(userScope, orgScope)

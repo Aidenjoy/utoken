@@ -425,6 +425,7 @@ func GetAgentLogsStat(c *gin.Context) {
 		"data": gin.H{
 			"quota":              stat.Quota,
 			"subscription_quota": stat.SubscriptionQuota,
+			"coupon_quota":       stat.CouponQuota,
 			"rpm":                stat.Rpm,
 			"tpm":                stat.Tpm,
 		},

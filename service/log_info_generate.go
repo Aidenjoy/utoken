@@ -195,12 +195,15 @@ func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other map[string]interf
 	if relayInfo == nil || other == nil {
 		return
 	}
-	// billing_source: "wallet" or "subscription"
+	// billing_source: "wallet" / "subscription" / "organization" / "coupon"
 	if relayInfo.BillingSource != "" {
 		other["billing_source"] = relayInfo.BillingSource
 	}
 	if relayInfo.UserSetting.BillingPreference != "" {
 		other["billing_preference"] = relayInfo.UserSetting.BillingPreference
+	}
+	if relayInfo.BillingSource == BillingSourceCoupon && relayInfo.CouponId != 0 {
+		other["coupon_id"] = relayInfo.CouponId
 	}
 	if relayInfo.BillingSource == "subscription" {
 		// 套餐计价快照只放在 admin_info，普通用户日志由现有脱敏逻辑剥离。

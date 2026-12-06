@@ -301,6 +301,18 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionAdminRoute.DELETE("/user_subscriptions/:id", controller.AdminDeleteUserSubscription)
 		}
 
+		// Coupon (admin-granted vouchers): self view + admin management
+		couponRoute := apiRouter.Group("/coupon")
+		couponRoute.GET("/self", middleware.UserAuth(), controller.GetCouponSelf)
+		couponAdminRoute := apiRouter.Group("/coupon/admin")
+		couponAdminRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.MenuCoupons))
+		{
+			couponAdminRoute.GET("/coupons", controller.AdminListCoupons)
+			couponAdminRoute.POST("/coupons", controller.AdminCreateCoupons)
+			couponAdminRoute.POST("/coupons/:id/revoke", controller.AdminRevokeCoupon)
+			couponAdminRoute.GET("/coupons/:id/records", controller.AdminListCouponRecords)
+		}
+
 		// Discount templates: reusable per-model discount presets applied to users
 		discountTemplateRoute := apiRouter.Group("/discount_template")
 		discountTemplateRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.MenuDiscountTemplates))

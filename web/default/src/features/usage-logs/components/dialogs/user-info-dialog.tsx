@@ -122,6 +122,12 @@ export function UserInfoDialog({
               label={t('Used Quota')}
               value={formatQuota(userInfo.used_quota)}
             />
+            {(userInfo.coupon_quota_used ?? 0) > 0 && (
+              <InfoItem
+                label={t('Coupon Consumption')}
+                value={formatQuota(userInfo.coupon_quota_used ?? 0)}
+              />
+            )}
           </div>
 
           {/* Statistics */}

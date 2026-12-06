@@ -104,6 +104,7 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	tokenConsumed := s.tokenConsumed
 	extraReserved := s.extraReserved
 	subscriptionId := s.relayInfo.SubscriptionId
+	couponId := s.relayInfo.CouponId
 	funding := s.funding
 
 	gopool.Go(func() {
@@ -114,6 +115,11 @@ func (s *BillingSession) Refund(c *gin.Context) {
 		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 {
 			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
 				common.SysLog("error refunding subscription extra reserved quota: " + err.Error())
+			}
+		}
+		if extraReserved > 0 && funding.Source() == BillingSourceCoupon && couponId > 0 {
+			if _, err := model.SettleCouponDelta(couponId, "", -int64(extraReserved)); err != nil {
+				common.SysLog("error refunding coupon extra reserved quota: " + err.Error())
 			}
 		}
 		// 2) 退还令牌额度
@@ -146,6 +152,10 @@ func (s *BillingSession) needsRefundLocked() bool {
 	}
 	// 订阅可能在 tokenConsumed=0 时仍预扣了额度
 	if sub, ok := s.funding.(*SubscriptionFunding); ok && sub.preConsumed > 0 {
+		return true
+	}
+	// 券同理
+	if coupon, ok := s.funding.(*CouponFunding); ok && coupon.preConsumed > 0 {
 		return true
 	}
 	// 企业额度池同理：信任旁路关闭后 consumed 与 tokenConsumed 同步，
@@ -224,12 +234,24 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		s.relayInfo.SubscriptionPointsRatio = sub.PointsRatio
 		logger.LogInfo(c, fmt.Sprintf("subscription preconsume subscription=%d gross_profit_percent=%.2f charged_quota=%d", sub.subscriptionId, sub.GrossProfitPercent, effectiveQuota))
 	}
+	// 券同样先预扣（整笔判定可能不适用），再扣令牌；令牌失败时退还券预扣。
+	coupon, isCoupon := s.funding.(*CouponFunding)
+	if isCoupon {
+		if err := coupon.PreConsume(effectiveQuota); err != nil {
+			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+		}
+	}
 	// ---- 1) 预扣令牌额度 ----
 	if effectiveQuota > 0 && !isSubscription {
 		if err := PreConsumeTokenQuota(s.relayInfo, effectiveQuota); err != nil {
 			if isSubscription {
 				if refundErr := sub.Refund(); refundErr != nil {
 					common.SysError(fmt.Sprintf("subscription token preconsume rollback failed user=%d subscription=%d: %v", s.relayInfo.UserId, sub.subscriptionId, refundErr))
+				}
+			}
+			if isCoupon {
+				if refundErr := coupon.Refund(); refundErr != nil {
+					common.SysError(fmt.Sprintf("coupon token preconsume rollback failed user=%d coupon=%d: %v", s.relayInfo.UserId, coupon.couponId, refundErr))
 				}
 			}
 			return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
@@ -241,7 +263,7 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 
 	// ---- 2) 预扣资金来源 ----
 	var fundingErr error
-	if !isSubscription {
+	if !isSubscription && !isCoupon {
 		fundingErr = s.funding.PreConsume(effectiveQuota)
 	}
 	if err := fundingErr; err != nil {
@@ -298,6 +320,17 @@ func (s *BillingSession) reserveFunding(delta int) error {
 			)
 		}
 		return nil
+	case *CouponFunding:
+		if err := model.ReserveCouponDelta(funding.couponId, int64(delta)); err != nil {
+			return types.NewErrorWithStatusCode(
+				fmt.Errorf("优惠券额度不足: %s", err.Error()),
+				types.ErrorCodeInsufficientUserQuota,
+				http.StatusForbidden,
+				types.ErrOptionWithSkipRetry(),
+				types.ErrOptionWithNoRecordErrorLog(),
+			)
+		}
+		return nil
 	case *OrganizationFunding:
 		// 补扣同样走 ConsumeOrgQuota：企业池余额与成员子额度在单个事务内一起校验，
 		// 避免流式请求追加预扣时绕过子额度上限。
@@ -325,6 +358,10 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 	case *SubscriptionFunding:
 		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
 			common.SysLog("error rolling back subscription funding reserve: " + err.Error())
+		}
+	case *CouponFunding:
+		if _, err := model.SettleCouponDelta(funding.couponId, "", -int64(delta)); err != nil {
+			common.SysLog("error rolling back coupon funding reserve: " + err.Error())
 		}
 	case *OrganizationFunding:
 		if err := model.RefundOrgQuota(funding.orgId, funding.userId, delta); err != nil {
@@ -393,6 +430,10 @@ func (s *BillingSession) shouldTrust(c *gin.Context) bool {
 		// 企业计费必须关闭信任旁路：旁路会把 effectiveQuota 置 0，从而跳过
 		// ConsumeOrgQuota 里的成员子额度校验，成员就能超额消费企业池。
 		return false
+	case BillingSourceCoupon:
+		// 券必须预扣：整笔余额判定和 request_id 幂等记录都依赖实际预扣，
+		// 旁路置 0 会让券永远不被选中。
+		return false
 	default:
 		return false
 	}
@@ -452,6 +493,12 @@ func (s *BillingSession) syncRelayInfo() {
 		info.SubscriptionPreConsumed = 0
 	}
 
+	if coupon, ok := s.funding.(*CouponFunding); ok {
+		info.CouponId = coupon.couponId
+	} else {
+		info.CouponId = 0
+	}
+
 	// 企业维度归属：供消费日志 other 与 quota_data 使用。
 	if org, ok := s.funding.(*OrganizationFunding); ok {
 		info.OrgId = org.OrgId()
@@ -498,6 +545,27 @@ func newBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	// 非企业成员路径完全不受影响。
 	if orgSession, orgErr, handled := tryOrganizationBilling(c, relayInfo, preConsumedQuota); handled {
 		return orgSession, orgErr
+	}
+
+	// 优惠券优先于个人计费偏好：券是带有效期的赠送额度，先过期先用。
+	// 没有可用券（无券/模型不匹配/整笔余额不足）时无感回退到订阅/钱包偏好。
+	if preConsumedQuota > 0 {
+		couponSession := &BillingSession{
+			relayInfo: relayInfo,
+			funding: &CouponFunding{
+				requestId: relayInfo.RequestId,
+				userId:    relayInfo.UserId,
+				modelName: relayInfo.OriginModelName,
+				relayInfo: relayInfo,
+			},
+		}
+		apiErr := couponSession.preConsume(c, preConsumedQuota)
+		if apiErr == nil {
+			return couponSession, nil
+		}
+		if !errors.Is(apiErr, model.ErrCouponNotApplicable) {
+			return nil, apiErr
+		}
 	}
 
 	// 钱包路径需要先检查用户额度

@@ -53,6 +53,7 @@ type User struct {
 	OrgName                  string         `json:"org_name" gorm:"-"`                                    // 所属企业展示名（列表返回时回填，不落库）
 	OrgQuotaLimit            int            `json:"org_quota_limit" gorm:"-"`                             // 企业子额度上限（列表返回时回填，0=不限，不落库）
 	OrgQuotaUsed             int            `json:"org_quota_used" gorm:"-"`                              // 企业子额度已用（列表返回时回填，不落库）
+	CouponQuotaUsed          int            `json:"coupon_quota_used" gorm:"-"`                           // 终生优惠券消耗（列表/详情返回时按日志回填，不落库）
 	DeletedAt                gorm.DeletedAt `gorm:"index"`
 	LinuxDOId                string         `json:"linux_do_id" gorm:"column:linux_do_id;index"`
 	Setting                  string         `json:"setting" gorm:"type:text;column:setting"`
@@ -421,6 +422,11 @@ func GetAllUsers(pageInfo *common.PageInfo) (users []*User, total int64, err err
 		return nil, 0, err
 	}
 
+	// 券消耗回填失败只降级为 0，不阻断用户列表（日志库可能独立部署/暂不可用）。
+	if attachErr := AttachCouponQuotaUsed(users); attachErr != nil {
+		common.SysError("failed to attach coupon quota used: " + attachErr.Error())
+	}
+
 	if err = AttachAgentOwners(users); err != nil {
 		return nil, 0, err
 	}
@@ -523,6 +529,11 @@ func SearchUsers(keyword string, group string, role *int, status *int, agentKeyw
 
 	if err = AttachOrgMemberQuotas(users); err != nil {
 		return nil, 0, err
+	}
+
+	// 券消耗回填失败只降级为 0，不阻断用户列表（日志库可能独立部署/暂不可用）。
+	if attachErr := AttachCouponQuotaUsed(users); attachErr != nil {
+		common.SysError("failed to attach coupon quota used: " + attachErr.Error())
 	}
 
 	if err = AttachAgentOwners(users); err != nil {
@@ -653,6 +664,23 @@ func AttachOrgMemberQuotas(users []*User) error {
 			u.OrgQuotaLimit = m.QuotaLimit
 			u.OrgQuotaUsed = m.QuotaUsed
 		}
+	}
+	return nil
+}
+
+// AttachCouponQuotaUsed 回填用户终生优惠券消耗（消费日志聚合），供列表与详情
+// 把券消耗从钱包口径中单列；总额口径不变。
+func AttachCouponQuotaUsed(users []*User) error {
+	userIds := make([]int, 0, len(users))
+	for _, u := range users {
+		userIds = append(userIds, u.Id)
+	}
+	sums, err := SumCouponQuotaByUserIds(userIds)
+	if err != nil {
+		return err
+	}
+	for _, u := range users {
+		u.CouponQuotaUsed = sums[u.Id]
 	}
 	return nil
 }
