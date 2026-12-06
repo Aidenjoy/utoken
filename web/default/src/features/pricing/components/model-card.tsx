@@ -41,6 +41,7 @@ import {
   seedanceTierEnteredPricePer1M,
 } from '../lib/seed-price'
 import type { PricingModel, TokenUnit } from '../types'
+import { DiscountBadge, DiscountedPrice } from './discounted-price'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
 
 export interface ModelCardProps {
@@ -52,6 +53,7 @@ export interface ModelCardProps {
   showRechargePrice?: boolean
   selectedGroup?: string
   perf?: ModelPerfBadgeData
+  discount?: number
 }
 
 export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
@@ -61,6 +63,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const priceRate = props.priceRate ?? 1
   const usdExchangeRate = props.usdExchangeRate ?? 1
   const showRechargePrice = props.showRechargePrice ?? false
+  const discount = props.discount ?? 1
   const isTokenBased = isTokenBasedModel(props.model)
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
   const tags = parseTags(props.model.tags)
@@ -86,7 +89,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           (entry) => entry.withoutVideo !== null || entry.withVideo !== null
         )
     : []
-  const formatSeedanceUnit = (unit: number) =>
+  const formatSeedanceUnit = (unit: number, unitDiscount = 1) =>
     formatDynamicUnitPrice(unit, {
       tokenUnit,
       showRechargePrice,
@@ -96,6 +99,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         props.model,
         props.selectedGroup
       ),
+      discount: unitDiscount,
     })
   const seedModeLabel = seedreamPrices
     ? t('Seedream')
@@ -112,6 +116,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           props.model,
           props.selectedGroup
         ),
+        discount,
       })
     : null
 
@@ -131,7 +136,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <span className='min-w-0'>
           <span className='text-amber-700 dark:text-amber-300'>
             {t('Special billing expression')}
-          </span>
+          </span>{' '}
+          <DiscountBadge ratio={discount} />
           <code className='text-muted-foreground/70 mt-0.5 line-clamp-1 block font-mono text-[11px] break-all'>
             {dynamicSummary.rawExpression}
           </code>
@@ -140,14 +146,19 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     } else if (dynamicSummary.primaryEntries.length > 0) {
       priceSummary = (
         <>
-          {dynamicSummary.primaryEntries.map((entry) => (
+          {dynamicSummary.primaryEntries.map((entry, index) => (
             <span
               key={entry.key}
               className='text-muted-foreground whitespace-nowrap'
             >
               {t(entry.shortLabel)}{' '}
               <span className='text-foreground font-mono font-semibold'>
-                {entry.formatted}
+                <DiscountedPrice
+                  ratio={discount}
+                  original={entry.originalFormatted}
+                  discounted={entry.formatted}
+                  showBadge={index === 0}
+                />
               </span>
               /{tokenUnitLabel}
             </span>
@@ -164,21 +175,34 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   } else if (wanTiers) {
     priceSummary = (
       <>
-        {wanTiers.map((tier) => (
+        {wanTiers.map((tier, index) => (
           <span
             key={tier.resolution}
             className='text-muted-foreground whitespace-nowrap'
           >
             {tier.resolution}{' '}
             <span className='text-foreground font-mono font-semibold'>
-              {formatUnitPrice(
-                props.model,
-                tier.pricePerSecond,
-                showRechargePrice,
-                priceRate,
-                usdExchangeRate,
-                props.selectedGroup
-              )}
+              <DiscountedPrice
+                ratio={discount}
+                original={formatUnitPrice(
+                  props.model,
+                  tier.pricePerSecond,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup
+                )}
+                discounted={formatUnitPrice(
+                  props.model,
+                  tier.pricePerSecond,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup,
+                  discount
+                )}
+                showBadge={index === 0}
+              />
             </span>
             / {t('second')}
           </span>
@@ -191,28 +215,53 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <span className='text-muted-foreground whitespace-nowrap'>
           {t('Input image price')}{' '}
           <span className='text-foreground font-mono font-semibold'>
-            {formatUnitPrice(
-              props.model,
-              seedreamPrices.inputImage,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              props.selectedGroup
-            )}
+            <DiscountedPrice
+              ratio={discount}
+              original={formatUnitPrice(
+                props.model,
+                seedreamPrices.inputImage,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup
+              )}
+              discounted={formatUnitPrice(
+                props.model,
+                seedreamPrices.inputImage,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup,
+                discount
+              )}
+            />
           </span>
           / {t('Image')}
         </span>
         <span className='text-muted-foreground whitespace-nowrap'>
           {t('Output image price')}{' '}
           <span className='text-foreground font-mono font-semibold'>
-            {formatUnitPrice(
-              props.model,
-              seedreamPrices.outputImage,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              props.selectedGroup
-            )}
+            <DiscountedPrice
+              ratio={discount}
+              original={formatUnitPrice(
+                props.model,
+                seedreamPrices.outputImage,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup
+              )}
+              discounted={formatUnitPrice(
+                props.model,
+                seedreamPrices.outputImage,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup,
+                discount
+              )}
+              showBadge={false}
+            />
           </span>
           / {t('Image')}
         </span>
@@ -221,7 +270,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   } else if (seedanceEntries.length > 0) {
     priceSummary = (
       <>
-        {seedanceEntries.map(({ tier, withoutVideo, withVideo }) => (
+        {seedanceEntries.map(({ tier, withoutVideo, withVideo }, index) => (
           <span
             key={tier.resolution}
             className='text-muted-foreground whitespace-nowrap'
@@ -231,7 +280,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               <>
                 {t('Without video input')}{' '}
                 <span className='text-foreground font-mono font-semibold'>
-                  {formatSeedanceUnit(withoutVideo)}
+                  <DiscountedPrice
+                    ratio={discount}
+                    original={formatSeedanceUnit(withoutVideo)}
+                    discounted={formatSeedanceUnit(withoutVideo, discount)}
+                    showBadge={index === 0}
+                  />
                 </span>
               </>
             )}
@@ -242,7 +296,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               <>
                 {t('With video input')}{' '}
                 <span className='text-foreground font-mono font-semibold'>
-                  {formatSeedanceUnit(withVideo)}
+                  <DiscountedPrice
+                    ratio={discount}
+                    original={formatSeedanceUnit(withVideo)}
+                    discounted={formatSeedanceUnit(withVideo, discount)}
+                    showBadge={false}
+                  />
                 </span>
               </>
             )}
@@ -257,30 +316,57 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <span className='text-muted-foreground whitespace-nowrap'>
           {t('Input')}{' '}
           <span className='text-foreground font-mono font-semibold'>
-            {formatPrice(
-              props.model,
-              'input',
-              tokenUnit,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              props.selectedGroup
-            )}
+            <DiscountedPrice
+              ratio={discount}
+              original={formatPrice(
+                props.model,
+                'input',
+                tokenUnit,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup
+              )}
+              discounted={formatPrice(
+                props.model,
+                'input',
+                tokenUnit,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup,
+                discount
+              )}
+            />
           </span>
           /{tokenUnitLabel}
         </span>
         <span className='text-muted-foreground whitespace-nowrap'>
           {t('Output')}{' '}
           <span className='text-foreground font-mono font-semibold'>
-            {formatPrice(
-              props.model,
-              'output',
-              tokenUnit,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              props.selectedGroup
-            )}
+            <DiscountedPrice
+              ratio={discount}
+              original={formatPrice(
+                props.model,
+                'output',
+                tokenUnit,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup
+              )}
+              discounted={formatPrice(
+                props.model,
+                'output',
+                tokenUnit,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup,
+                discount
+              )}
+              showBadge={false}
+            />
           </span>
           /{tokenUnitLabel}
         </span>
@@ -288,15 +374,29 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           <span className='text-muted-foreground/60 whitespace-nowrap'>
             {t('Cached')}{' '}
             <span className='font-mono'>
-              {formatPrice(
-                props.model,
-                'cache',
-                tokenUnit,
-                showRechargePrice,
-                priceRate,
-                usdExchangeRate,
-                props.selectedGroup
-              )}
+              <DiscountedPrice
+                ratio={discount}
+                original={formatPrice(
+                  props.model,
+                  'cache',
+                  tokenUnit,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup
+                )}
+                discounted={formatPrice(
+                  props.model,
+                  'cache',
+                  tokenUnit,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup,
+                  discount
+                )}
+                showBadge={false}
+              />
             </span>
           </span>
         )}
@@ -306,13 +406,24 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     priceSummary = (
       <span className='text-muted-foreground whitespace-nowrap'>
         <span className='text-foreground font-mono font-semibold'>
-          {formatRequestPrice(
-            props.model,
-            showRechargePrice,
-            priceRate,
-            usdExchangeRate,
-            props.selectedGroup
-          )}
+          <DiscountedPrice
+            ratio={discount}
+            original={formatRequestPrice(
+              props.model,
+              showRechargePrice,
+              priceRate,
+              usdExchangeRate,
+              props.selectedGroup
+            )}
+            discounted={formatRequestPrice(
+              props.model,
+              showRechargePrice,
+              priceRate,
+              usdExchangeRate,
+              props.selectedGroup,
+              discount
+            )}
+          />
         </span>{' '}
         / {t('request')}
       </span>

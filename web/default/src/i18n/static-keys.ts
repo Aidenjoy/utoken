@@ -710,4 +710,8 @@ export const STATIC_I18N_KEYS = [
   'Video',
   'Audio',
   'File',
+
+  // Public model discount (section title and save label passed to t at runtime)
+  'Public Model Discount',
+  'Save public discount',
 ] as const

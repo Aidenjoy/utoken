@@ -86,8 +86,15 @@ export function PricePage() {
   const [category, setCategory] = useState<PriceCategory>('all')
   const [vendor, setVendor] = useState(FILTER_ALL)
   const [visibleCount, setVisibleCount] = useState(DEFAULT_PRICING_PAGE_SIZE)
-  const { models, vendors, isLoading, priceRate, usdExchangeRate } =
-    usePricingData()
+  const {
+    models,
+    vendors,
+    isLoading,
+    priceRate,
+    usdExchangeRate,
+    publicDiscount,
+    modelDiscounts,
+  } = usePricingData()
 
   const filteredModels = useMemo(() => {
     let result = filterByVendor(models, vendor)
@@ -138,6 +145,8 @@ export function PricePage() {
         priceRate={priceRate}
         usdExchangeRate={usdExchangeRate}
         variant='text'
+        publicDiscount={publicDiscount}
+        modelDiscounts={modelDiscounts}
       />
     )
   } else {
@@ -149,6 +158,8 @@ export function PricePage() {
           priceRate={priceRate}
           usdExchangeRate={usdExchangeRate}
           variant={section.variant}
+          publicDiscount={publicDiscount}
+          modelDiscounts={modelDiscounts}
         />
       </section>
     ))

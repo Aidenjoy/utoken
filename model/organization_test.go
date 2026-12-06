@@ -75,6 +75,7 @@ func reloadOrg(t *testing.T, id int) *Organization {
 // 同时校验 JSON 线格式：清零后字段名仍在（值为 0，与超管响应结构一致），真实成本/费率值不再出现在序列化结果里，
 // 因此企业管理员或代理商即便 F12 抓包也无法反推上游采购成本与毛利。
 func TestStripInternalRateFieldsHidesCostKeepsSaleDiscount(t *testing.T) {
+	setupOnlineModels(t, []Ability{{Group: "default", Model: "gpt-4o", ChannelId: 1, Enabled: true}}, nil)
 	org := &Organization{
 		TokenRate:        1.16,
 		ExpectedDiscount: 0.91,

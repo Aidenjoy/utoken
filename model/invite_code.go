@@ -418,10 +418,7 @@ func ListAgentMembers(agentId int, pageInfo *common.PageInfo) (members []*AgentM
 	}
 	for i := range users {
 		u := &users[i]
-		discounts := common.ParseModelDiscounts(u.ModelDiscounts)
-		if discounts == nil {
-			discounts = map[string]float64{}
-		}
+		discounts := FilterDiscountsToOnlineModels(common.ParseModelDiscounts(u.ModelDiscounts))
 		members = append(members, &AgentMember{
 			UserId:         u.Id,
 			Username:       u.Username,

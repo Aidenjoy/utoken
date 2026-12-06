@@ -23,6 +23,7 @@ import {
   getDynamicDisplayGroupRatio,
   getDynamicPricingSummary,
 } from './dynamic-price'
+import { sanitizeDiscountRatio } from './effective-discount'
 import { isTokenBasedModel } from './model-helpers'
 import {
   formatPrice,
@@ -54,6 +55,10 @@ export type OverviewPriceRow = {
   /** Already localized unit suffix, e.g. "/ 1M tokens" */
   sub: string | null
   value: string | null
+  /** Discounted price string; present only when an effective discount < 1 applies */
+  discountedValue?: string | null
+  /** Effective discount ratio behind discountedValue */
+  discount?: number
 }
 
 export type ModelOverviewPriceInfo = {
@@ -66,6 +71,7 @@ type OverviewPriceOptions = {
   priceRate?: number
   usdExchangeRate?: number
   translate?: (key: string) => string
+  discount?: number
 }
 
 const SEEDANCE_VARIANT_LABELS: {
@@ -96,36 +102,62 @@ export function getModelOverviewPriceInfo(
   const priceRate = options.priceRate ?? 1
   const usdExchangeRate = options.usdExchangeRate ?? 1
   const translate = options.translate ?? ((key: string) => key)
+  const discount = sanitizeDiscountRatio(options.discount)
+  const hasDiscount = discount < 1
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
   const tokenSub = `/ ${tokenUnitLabel} tokens`
   const rows: OverviewPriceRow[] = []
   let isSpecialExpression = false
+
+  const pushRow = (row: OverviewPriceRow, discountedValue: string | null) => {
+    rows.push(
+      hasDiscount && discountedValue !== null
+        ? { ...row, discountedValue, discount }
+        : row
+    )
+  }
 
   const dynamicOptions = {
     tokenUnit,
     priceRate,
     usdExchangeRate,
     groupRatioMultiplier: getDynamicDisplayGroupRatio(model),
+    discount,
   }
 
   const wanTiers = getWanTiers(model)
   if (wanTiers) {
     for (const tier of wanTiers) {
-      rows.push({
-        field: 'item',
-        labelKey: 'Video generation',
-        labelPrefix: tier.resolution,
-        sub: `/ ${translate('second')}`,
-        value: stripTrailingZeros(
-          formatUnitPrice(
-            model,
-            tier.pricePerSecond,
-            false,
-            priceRate,
-            usdExchangeRate
-          )
-        ),
-      })
+      pushRow(
+        {
+          field: 'item',
+          labelKey: 'Video generation',
+          labelPrefix: tier.resolution,
+          sub: `/ ${translate('second')}`,
+          value: stripTrailingZeros(
+            formatUnitPrice(
+              model,
+              tier.pricePerSecond,
+              false,
+              priceRate,
+              usdExchangeRate
+            )
+          ),
+        },
+        hasDiscount
+          ? stripTrailingZeros(
+              formatUnitPrice(
+                model,
+                tier.pricePerSecond,
+                false,
+                priceRate,
+                usdExchangeRate,
+                undefined,
+                discount
+              )
+            )
+          : null
+      )
     }
     return { rows, isSpecialExpression }
   }
@@ -136,15 +168,20 @@ export function getModelOverviewPriceInfo(
       for (const { variant, labelKey } of SEEDANCE_VARIANT_LABELS) {
         const unit = seedanceTierEnteredPricePer1M(tier, variant)
         if (unit === null) continue
-        rows.push({
-          field: 'item',
-          labelKey,
-          labelPrefix: tier.resolution,
-          sub: tokenSub,
-          value: stripTrailingZeros(
-            formatDynamicUnitPrice(unit, dynamicOptions)
-          ),
-        })
+        pushRow(
+          {
+            field: 'item',
+            labelKey,
+            labelPrefix: tier.resolution,
+            sub: tokenSub,
+            value: stripTrailingZeros(
+              formatDynamicUnitPrice(unit, { ...dynamicOptions, discount: 1 })
+            ),
+          },
+          hasDiscount
+            ? stripTrailingZeros(formatDynamicUnitPrice(unit, dynamicOptions))
+            : null
+        )
       }
     }
     if (rows.length > 0) return { rows, isSpecialExpression }
@@ -154,12 +191,15 @@ export function getModelOverviewPriceInfo(
   if (dynamicSummary) {
     isSpecialExpression = dynamicSummary.isSpecialExpression
     for (const entry of dynamicSummary.entries) {
-      rows.push({
-        field: fieldForDynamicEntry(entry.field),
-        labelKey: entry.label,
-        sub: tokenSub,
-        value: stripTrailingZeros(entry.formatted),
-      })
+      pushRow(
+        {
+          field: fieldForDynamicEntry(entry.field),
+          labelKey: entry.label,
+          sub: tokenSub,
+          value: stripTrailingZeros(entry.originalFormatted),
+        },
+        hasDiscount ? stripTrailingZeros(entry.formatted) : null
+      )
     }
     return { rows, isSpecialExpression }
   }
@@ -168,96 +208,188 @@ export function getModelOverviewPriceInfo(
     const seedreamPrices = getSeedreamPrices(model)
     if (seedreamPrices) {
       const imageSub = `/ ${translate('per image')}`
-      rows.push({
-        field: 'input',
-        labelKey: 'Input image price',
-        sub: imageSub,
-        value: stripTrailingZeros(
-          formatUnitPrice(
-            model,
-            seedreamPrices.inputImage,
-            false,
-            priceRate,
-            usdExchangeRate
-          )
-        ),
-      })
-      rows.push({
-        field: 'output',
-        labelKey: 'Output image price',
-        sub: imageSub,
-        value: stripTrailingZeros(
-          formatUnitPrice(
-            model,
-            seedreamPrices.outputImage,
-            false,
-            priceRate,
-            usdExchangeRate
-          )
-        ),
-      })
+      pushRow(
+        {
+          field: 'input',
+          labelKey: 'Input image price',
+          sub: imageSub,
+          value: stripTrailingZeros(
+            formatUnitPrice(
+              model,
+              seedreamPrices.inputImage,
+              false,
+              priceRate,
+              usdExchangeRate
+            )
+          ),
+        },
+        hasDiscount
+          ? stripTrailingZeros(
+              formatUnitPrice(
+                model,
+                seedreamPrices.inputImage,
+                false,
+                priceRate,
+                usdExchangeRate,
+                undefined,
+                discount
+              )
+            )
+          : null
+      )
+      pushRow(
+        {
+          field: 'output',
+          labelKey: 'Output image price',
+          sub: imageSub,
+          value: stripTrailingZeros(
+            formatUnitPrice(
+              model,
+              seedreamPrices.outputImage,
+              false,
+              priceRate,
+              usdExchangeRate
+            )
+          ),
+        },
+        hasDiscount
+          ? stripTrailingZeros(
+              formatUnitPrice(
+                model,
+                seedreamPrices.outputImage,
+                false,
+                priceRate,
+                usdExchangeRate,
+                undefined,
+                discount
+              )
+            )
+          : null
+      )
       return { rows, isSpecialExpression }
     }
   }
 
   if (isTokenBasedModel(model)) {
-    rows.push({
-      field: 'input',
-      labelKey: 'Input',
-      sub: tokenSub,
-      value: stripTrailingZeros(
-        formatPrice(
-          model,
-          'input',
-          tokenUnit,
-          false,
-          priceRate,
-          usdExchangeRate
-        )
-      ),
-    })
-    rows.push({
-      field: 'output',
-      labelKey: 'Output',
-      sub: tokenSub,
-      value: stripTrailingZeros(
-        formatPrice(
-          model,
-          'output',
-          tokenUnit,
-          false,
-          priceRate,
-          usdExchangeRate
-        )
-      ),
-    })
-    if (model.cache_ratio != null) {
-      rows.push({
-        field: 'cached',
-        labelKey: 'Cached',
+    pushRow(
+      {
+        field: 'input',
+        labelKey: 'Input',
         sub: tokenSub,
         value: stripTrailingZeros(
           formatPrice(
             model,
-            'cache',
+            'input',
             tokenUnit,
             false,
             priceRate,
             usdExchangeRate
           )
         ),
-      })
+      },
+      hasDiscount
+        ? stripTrailingZeros(
+            formatPrice(
+              model,
+              'input',
+              tokenUnit,
+              false,
+              priceRate,
+              usdExchangeRate,
+              undefined,
+              discount
+            )
+          )
+        : null
+    )
+    pushRow(
+      {
+        field: 'output',
+        labelKey: 'Output',
+        sub: tokenSub,
+        value: stripTrailingZeros(
+          formatPrice(
+            model,
+            'output',
+            tokenUnit,
+            false,
+            priceRate,
+            usdExchangeRate
+          )
+        ),
+      },
+      hasDiscount
+        ? stripTrailingZeros(
+            formatPrice(
+              model,
+              'output',
+              tokenUnit,
+              false,
+              priceRate,
+              usdExchangeRate,
+              undefined,
+              discount
+            )
+          )
+        : null
+    )
+    if (model.cache_ratio != null) {
+      pushRow(
+        {
+          field: 'cached',
+          labelKey: 'Cached',
+          sub: tokenSub,
+          value: stripTrailingZeros(
+            formatPrice(
+              model,
+              'cache',
+              tokenUnit,
+              false,
+              priceRate,
+              usdExchangeRate
+            )
+          ),
+        },
+        hasDiscount
+          ? stripTrailingZeros(
+              formatPrice(
+                model,
+                'cache',
+                tokenUnit,
+                false,
+                priceRate,
+                usdExchangeRate,
+                undefined,
+                discount
+              )
+            )
+          : null
+      )
     }
     return { rows, isSpecialExpression }
   }
 
-  rows.push({
-    field: 'item',
-    labelKey: 'Per Request',
-    sub: `/ ${translate('request')}`,
-    value: stripTrailingZeros(
-      formatRequestPrice(model, false, priceRate, usdExchangeRate)
-    ),
-  })
+  pushRow(
+    {
+      field: 'item',
+      labelKey: 'Per Request',
+      sub: `/ ${translate('request')}`,
+      value: stripTrailingZeros(
+        formatRequestPrice(model, false, priceRate, usdExchangeRate)
+      ),
+    },
+    hasDiscount
+      ? stripTrailingZeros(
+          formatRequestPrice(
+            model,
+            false,
+            priceRate,
+            usdExchangeRate,
+            undefined,
+            discount
+          )
+        )
+      : null
+  )
   return { rows, isSpecialExpression }
 }

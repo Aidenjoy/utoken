@@ -247,10 +247,7 @@ func GetAgentOrganizationModelDiscounts(c *gin.Context) {
 	if !ok {
 		return
 	}
-	discounts := common.ParseModelDiscounts(org.ModelDiscounts)
-	if discounts == nil {
-		discounts = map[string]float64{}
-	}
+	discounts := model.FilterDiscountsToOnlineModels(common.ParseModelDiscounts(org.ModelDiscounts))
 	common.ApiSuccess(c, gin.H{
 		"discounts": discounts,
 		"floors":    agentFloorsFromContext(c),

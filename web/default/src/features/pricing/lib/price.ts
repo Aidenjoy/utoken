@@ -20,6 +20,7 @@ import { formatCurrencyFromUSD } from '@/lib/currency'
 
 import { QUOTA_TYPE_VALUES, TOKEN_UNIT_DIVISORS } from '../constants'
 import type { PricingModel, TokenUnit, PriceType } from '../types'
+import { sanitizeDiscountRatio } from './effective-discount'
 import { getConfiguredGroupRatio, getDisplayGroupRatio } from './model-helpers'
 
 // ----------------------------------------------------------------------------
@@ -148,7 +149,8 @@ export function formatPrice(
   showWithRecharge = false,
   priceRate = 1,
   usdExchangeRate = 1,
-  selectedGroup?: string
+  selectedGroup?: string,
+  discount = 1
 ): string {
   if (model.quota_type === QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
@@ -163,6 +165,7 @@ export function formatPrice(
     priceRate,
     usdExchangeRate
   )
+  priceInUSD *= sanitizeDiscountRatio(discount)
 
   const price = priceInUSD / TOKEN_UNIT_DIVISORS[tokenUnit]
   return formatCurrencyFromUSD(price, {
@@ -183,7 +186,8 @@ export function formatGroupPrice(
   showWithRecharge = false,
   priceRate = 1,
   usdExchangeRate = 1,
-  groupRatio: Record<string, number>
+  groupRatio: Record<string, number>,
+  discount = 1
 ): string {
   if (model.quota_type === QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
@@ -198,6 +202,7 @@ export function formatGroupPrice(
     priceRate,
     usdExchangeRate
   )
+  priceInUSD *= sanitizeDiscountRatio(discount)
 
   const price = priceInUSD / TOKEN_UNIT_DIVISORS[tokenUnit]
   return formatCurrencyFromUSD(price, {
@@ -216,7 +221,8 @@ export function formatFixedPrice(
   showWithRecharge = false,
   priceRate = 1,
   usdExchangeRate = 1,
-  groupRatio: Record<string, number>
+  groupRatio: Record<string, number>,
+  discount = 1
 ): string {
   if (model.quota_type !== QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
@@ -231,6 +237,7 @@ export function formatFixedPrice(
     priceRate,
     usdExchangeRate
   )
+  priceInUSD *= sanitizeDiscountRatio(discount)
 
   return formatCurrencyFromUSD(priceInUSD, {
     digitsLarge: 4,
@@ -247,7 +254,8 @@ export function formatRequestPrice(
   showWithRecharge = false,
   priceRate = 1,
   usdExchangeRate = 1,
-  selectedGroup?: string
+  selectedGroup?: string,
+  discount = 1
 ): string {
   if (model.quota_type !== QUOTA_TYPE_VALUES.REQUEST) {
     return '-'
@@ -258,7 +266,8 @@ export function formatRequestPrice(
     showWithRecharge,
     priceRate,
     usdExchangeRate,
-    selectedGroup
+    selectedGroup,
+    discount
   )
 }
 
@@ -271,7 +280,8 @@ export function formatUnitPriceWithRatio(
   groupRatio: number,
   showWithRecharge = false,
   priceRate = 1,
-  usdExchangeRate = 1
+  usdExchangeRate = 1,
+  discount = 1
 ): string {
   let priceInUSD = unitPriceInUSD * groupRatio
   priceInUSD = applyRechargeRate(
@@ -280,6 +290,7 @@ export function formatUnitPriceWithRatio(
     priceRate,
     usdExchangeRate
   )
+  priceInUSD *= sanitizeDiscountRatio(discount)
   return formatCurrencyFromUSD(priceInUSD, {
     digitsLarge: 4,
     digitsSmall: 4,
@@ -297,13 +308,15 @@ export function formatUnitPrice(
   showWithRecharge = false,
   priceRate = 1,
   usdExchangeRate = 1,
-  selectedGroup?: string
+  selectedGroup?: string,
+  discount = 1
 ): string {
   return formatUnitPriceWithRatio(
     unitPriceInUSD,
     getDisplayGroupRatio(model, selectedGroup),
     showWithRecharge,
     priceRate,
-    usdExchangeRate
+    usdExchangeRate,
+    discount
   )
 }

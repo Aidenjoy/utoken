@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"sync"
@@ -60,6 +61,7 @@ var (
 	// 缓存映射：模型名 -> 启用分组 / 计费类型
 	modelEnableGroups     = make(map[string][]string)
 	modelQuotaTypeMap     = make(map[string]int)
+	onlineModelNames      []string
 	modelEnableGroupsLock = sync.RWMutex{}
 )
 
@@ -375,10 +377,14 @@ func updatePricing() {
 	modelEnableGroupsLock.Lock()
 	modelEnableGroups = make(map[string][]string)
 	modelQuotaTypeMap = make(map[string]int)
+	onlineModelNames = make([]string, 0, len(pricingMap))
 	for _, p := range pricingMap {
 		modelEnableGroups[p.ModelName] = p.EnableGroup
 		modelQuotaTypeMap[p.ModelName] = p.QuotaType
+		onlineModelNames = append(onlineModelNames, p.ModelName)
 	}
+	// 排序供折扣通配键做前缀存在性二分查找，见 FilterDiscountsToOnlineModels。
+	sort.Strings(onlineModelNames)
 	modelEnableGroupsLock.Unlock()
 
 	lastGetPricingTime = time.Now()

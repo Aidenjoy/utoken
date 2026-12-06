@@ -26,11 +26,7 @@ import (
 // agentFloorsFromContext 取出当前代理商的授权配置 {模型名: 折扣下限}。
 // 永不返回 nil：调用方直接把它当 map 遍历/查键，省去逐处判空。
 func agentFloorsFromContext(c *gin.Context) map[string]float64 {
-	floors := common.ParseModelDiscounts(c.GetString("agent_model_discounts"))
-	if floors == nil {
-		floors = map[string]float64{}
-	}
-	return floors
+	return model.FilterDiscountsToOnlineModels(common.ParseModelDiscounts(c.GetString("agent_model_discounts")))
 }
 
 // GetAgentProfile 我的授权配置与导流概览统计。
@@ -209,10 +205,7 @@ func GetAgentMemberModelDiscounts(c *gin.Context) {
 	if !ok {
 		return
 	}
-	discounts := common.ParseModelDiscounts(user.ModelDiscounts)
-	if discounts == nil {
-		discounts = map[string]float64{}
-	}
+	discounts := model.FilterDiscountsToOnlineModels(common.ParseModelDiscounts(user.ModelDiscounts))
 	common.ApiSuccess(c, gin.H{
 		"discounts": discounts,
 		"floors":    agentFloorsFromContext(c),

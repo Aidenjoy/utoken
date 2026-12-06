@@ -32,6 +32,7 @@ import {
   getDynamicDisplayGroupRatio,
   getDynamicPricingSummary,
 } from '../lib/dynamic-price'
+import { resolveEffectiveDiscount } from '../lib/effective-discount'
 import { parseTags } from '../lib/filters'
 import { isTokenBasedModel } from '../lib/model-helpers'
 import {
@@ -49,6 +50,7 @@ import {
   isWanBillingModel,
 } from '../lib/seed-price'
 import type { PricingModel, TokenUnit } from '../types'
+import { DiscountBadge, DiscountedPrice } from './discounted-price'
 
 // ----------------------------------------------------------------------------
 // Pricing Table Columns
@@ -60,6 +62,8 @@ export interface PricingColumnsOptions {
   usdExchangeRate?: number
   showRechargePrice?: boolean
   selectedGroup?: string
+  publicDiscount?: number
+  modelDiscounts?: Record<string, number>
 }
 
 export function usePricingColumns(
@@ -72,6 +76,8 @@ export function usePricingColumns(
     usdExchangeRate = 1,
     showRechargePrice = false,
     selectedGroup,
+    publicDiscount,
+    modelDiscounts,
   } = options
 
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
@@ -141,6 +147,11 @@ export function usePricingColumns(
       ),
       cell: ({ row }) => {
         const model = row.original
+        const discount = resolveEffectiveDiscount(
+          model.model_name || '',
+          modelDiscounts,
+          publicDiscount
+        )
         const dynamicSummary = getDynamicPricingSummary(model, {
           tokenUnit,
           showRechargePrice,
@@ -150,6 +161,7 @@ export function usePricingColumns(
             model,
             selectedGroup
           ),
+          discount,
         })
 
         if (dynamicSummary) {
@@ -157,7 +169,8 @@ export function usePricingColumns(
             return (
               <div className='max-w-full min-w-0'>
                 <div className='text-xs font-medium text-amber-700 dark:text-amber-300'>
-                  {t('Special billing expression')}
+                  {t('Special billing expression')}{' '}
+                  <DiscountBadge ratio={discount} />
                 </div>
                 <div className='text-muted-foreground text-[11px]'>
                   {t('Unable to parse structured pricing')}
@@ -186,7 +199,12 @@ export function usePricingColumns(
                     {index > 0 && (
                       <span className='text-muted-foreground/40 mx-1'>/</span>
                     )}
-                    {stripTrailingZeros(entry.formatted)}
+                    <DiscountedPrice
+                      ratio={discount}
+                      original={stripTrailingZeros(entry.originalFormatted)}
+                      discounted={stripTrailingZeros(entry.formatted)}
+                      showBadge={index === 0}
+                    />
                   </span>
                 ))}
               </span>
@@ -207,7 +225,7 @@ export function usePricingColumns(
 
         if (wanTiers) {
           const tierPrices = wanTiers.map((tier) => tier.pricePerSecond)
-          const formatWanPrice = (price: number) =>
+          const formatWanPrice = (price: number, wanDiscount = 1) =>
             stripTrailingZeros(
               formatUnitPrice(
                 model,
@@ -215,7 +233,8 @@ export function usePricingColumns(
                 showRechargePrice,
                 priceRate,
                 usdExchangeRate,
-                selectedGroup
+                selectedGroup,
+                wanDiscount
               )
             )
           const minPrice = formatWanPrice(Math.min(...tierPrices))
@@ -224,11 +243,23 @@ export function usePricingColumns(
           return (
             <div className='max-w-full min-w-0'>
               <span className='font-mono text-sm tabular-nums'>
-                {minPrice}
+                <DiscountedPrice
+                  ratio={discount}
+                  original={minPrice}
+                  discounted={formatWanPrice(Math.min(...tierPrices), discount)}
+                />
                 {maxPrice !== minPrice && (
                   <>
                     <span className='text-muted-foreground/40 mx-1'>–</span>
-                    {maxPrice}
+                    <DiscountedPrice
+                      ratio={discount}
+                      original={maxPrice}
+                      discounted={formatWanPrice(
+                        Math.max(...tierPrices),
+                        discount
+                      )}
+                      showBadge={false}
+                    />
                   </>
                 )}
               </span>
@@ -241,33 +272,42 @@ export function usePricingColumns(
         }
 
         if (seedreamPrices) {
-          const inputImage = stripTrailingZeros(
-            formatUnitPrice(
-              model,
-              seedreamPrices.inputImage,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              selectedGroup
+          const formatSeedreamPrice = (price: number, seedDiscount = 1) =>
+            stripTrailingZeros(
+              formatUnitPrice(
+                model,
+                price,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                selectedGroup,
+                seedDiscount
+              )
             )
-          )
-          const outputImage = stripTrailingZeros(
-            formatUnitPrice(
-              model,
-              seedreamPrices.outputImage,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              selectedGroup
-            )
-          )
+          const inputImage = formatSeedreamPrice(seedreamPrices.inputImage)
+          const outputImage = formatSeedreamPrice(seedreamPrices.outputImage)
 
           return (
             <div className='max-w-full min-w-0'>
               <span className='font-mono text-sm tabular-nums'>
-                {inputImage}
+                <DiscountedPrice
+                  ratio={discount}
+                  original={inputImage}
+                  discounted={formatSeedreamPrice(
+                    seedreamPrices.inputImage,
+                    discount
+                  )}
+                />
                 <span className='text-muted-foreground/40 mx-1'>/</span>
-                {outputImage}
+                <DiscountedPrice
+                  ratio={discount}
+                  original={outputImage}
+                  discounted={formatSeedreamPrice(
+                    seedreamPrices.outputImage,
+                    discount
+                  )}
+                  showBadge={false}
+                />
               </span>
               <div className='text-muted-foreground/50 text-[10px]'>
                 / {t('Image')}
@@ -277,36 +317,38 @@ export function usePricingColumns(
         }
 
         if (isTokenBased) {
-          const inputPrice = stripTrailingZeros(
-            formatPrice(
-              model,
-              'input',
-              tokenUnit,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              selectedGroup
+          const formatTokenPrice = (type: 'input' | 'output', d = 1) =>
+            stripTrailingZeros(
+              formatPrice(
+                model,
+                type,
+                tokenUnit,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                selectedGroup,
+                d
+              )
             )
-          )
-          const outputPrice = stripTrailingZeros(
-            formatPrice(
-              model,
-              'output',
-              tokenUnit,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              selectedGroup
-            )
-          )
+          const inputPrice = formatTokenPrice('input')
+          const outputPrice = formatTokenPrice('output')
           const tierCount = getSeedanceTiers(model)?.length ?? 0
 
           return (
             <div className='max-w-full min-w-0'>
               <span className='font-mono text-sm tabular-nums'>
-                {inputPrice}
+                <DiscountedPrice
+                  ratio={discount}
+                  original={inputPrice}
+                  discounted={formatTokenPrice('input', discount)}
+                />
                 <span className='text-muted-foreground/40 mx-1'>/</span>
-                {outputPrice}
+                <DiscountedPrice
+                  ratio={discount}
+                  original={outputPrice}
+                  discounted={formatTokenPrice('output', discount)}
+                  showBadge={false}
+                />
               </span>
               <div className='text-muted-foreground/50 text-[10px]'>
                 / {tokenUnitLabel} tokens
@@ -329,7 +371,22 @@ export function usePricingColumns(
 
         return (
           <div className='max-w-full min-w-0'>
-            <span className='font-mono text-sm tabular-nums'>{price}</span>
+            <span className='font-mono text-sm tabular-nums'>
+              <DiscountedPrice
+                ratio={discount}
+                original={price}
+                discounted={stripTrailingZeros(
+                  formatRequestPrice(
+                    model,
+                    showRechargePrice,
+                    priceRate,
+                    usdExchangeRate,
+                    selectedGroup,
+                    discount
+                  )
+                )}
+              />
+            </span>
             <div className='text-muted-foreground/50 text-[10px]'>
               / {t('request')}
             </div>
@@ -346,6 +403,11 @@ export function usePricingColumns(
       header: t('Cached'),
       cell: ({ row }) => {
         const model = row.original
+        const discount = resolveEffectiveDiscount(
+          model.model_name || '',
+          modelDiscounts,
+          publicDiscount
+        )
         const dynamicSummary = getDynamicPricingSummary(model, {
           tokenUnit,
           showRechargePrice,
@@ -355,6 +417,7 @@ export function usePricingColumns(
             model,
             selectedGroup
           ),
+          discount,
         })
 
         if (dynamicSummary) {
@@ -376,7 +439,12 @@ export function usePricingColumns(
           return (
             <div className='max-w-full min-w-0'>
               <span className='font-mono text-sm tabular-nums'>
-                {stripTrailingZeros(cacheEntry.formatted)}
+                <DiscountedPrice
+                  ratio={discount}
+                  original={stripTrailingZeros(cacheEntry.originalFormatted)}
+                  discounted={stripTrailingZeros(cacheEntry.formatted)}
+                  showBadge={false}
+                />
               </span>
               <div className='text-muted-foreground/50 text-[10px]'>
                 / {tokenUnitLabel}
@@ -411,7 +479,23 @@ export function usePricingColumns(
         return (
           <div className='max-w-full min-w-0'>
             <span className='font-mono text-sm tabular-nums'>
-              {cachedPrice}
+              <DiscountedPrice
+                ratio={discount}
+                original={cachedPrice}
+                discounted={stripTrailingZeros(
+                  formatPrice(
+                    model,
+                    'cache',
+                    tokenUnit,
+                    showRechargePrice,
+                    priceRate,
+                    usdExchangeRate,
+                    selectedGroup,
+                    discount
+                  )
+                )}
+                showBadge={false}
+              />
             </span>
             <div className='text-muted-foreground/50 text-[10px]'>
               / {tokenUnitLabel}

@@ -61,7 +61,14 @@ func decodeOrgPayload(t *testing.T, body []byte) map[string]any {
 // 这守护"企业管理员/代理商 ≠ 超管"的费率口径不变量：即便 F12 抓包也拿不到上游采购成本与毛利。
 func TestOrganizationRateFieldsHiddenFromOrgAdminAndAgent(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Organization{}, &model.OrgMember{}, &model.Agent{}))
+	require.NoError(t, db.AutoMigrate(&model.Organization{}, &model.OrgMember{}, &model.Agent{},
+		&model.Ability{}, &model.Model{}, &model.Vendor{}))
+	// 折扣只下发在线模型，先让 gpt-4o 在模型广场口径下在线
+	require.NoError(t, db.Create(&model.Ability{
+		Group: model.DefaultUserGroup, Model: "gpt-4o", ChannelId: 1, Enabled: true,
+	}).Error)
+	model.InvalidatePricingCache()
+	t.Cleanup(model.InvalidatePricingCache)
 
 	// 直销企业（agent_id=0）供企业管理员 vs 超管对比
 	directOrg := seedRateOrganization(t, db, 1, 0)

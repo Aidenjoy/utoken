@@ -285,6 +285,7 @@ export type BillingSettings = {
   'billing_setting.wan_config': string
   'billing_setting.seedance_config': string
   'billing_setting.seedream_config': string
+  'billing_setting.public_discount': number
   'tool_price_setting.prices': string
   TopupGroupRatio: string
   GroupRatio: string

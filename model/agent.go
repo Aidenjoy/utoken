@@ -77,10 +77,7 @@ type Agent struct {
 // syncResponseFields 把落库文本同步到 JSON 响应视图字段（授权折扣 + 可见菜单）。
 // 凡是写出 Agent 之前都要调一次，否则响应里会是上一版的配置。
 func (a *Agent) syncResponseFields() {
-	floors := a.ModelFloors()
-	if floors == nil {
-		floors = map[string]float64{}
-	}
+	floors := FilterDiscountsToOnlineModels(a.ModelFloors())
 	a.ModelDiscountMap = floors
 	a.MenuVisibilityList = ParseAgentMenuVisibility(a.MenuVisibility)
 }

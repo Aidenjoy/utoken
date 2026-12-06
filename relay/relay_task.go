@@ -19,6 +19,7 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -202,7 +203,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 
 	// 任务的模型名可能到提交阶段才确定（由 action 推导），因此重新解析用户折扣，
 	// 避免沿用 NewRelayInfo 时（模型名可能为空）的结果。
-	info.UserModelDiscount = common.ResolveUserModelDiscount(info.ModelDiscounts, modelName)
+	info.UserModelDiscount = common.ResolveEffectiveModelDiscount(info.ModelDiscounts, modelName, billing_setting.GetPublicModelDiscount())
 
 	// 5. 计费估算：让适配器根据用户请求提供 OtherRatios（时长、分辨率等）
 	//    必须在 ModelPriceHelperPerCall 之后调用（它会重建 PriceData）。

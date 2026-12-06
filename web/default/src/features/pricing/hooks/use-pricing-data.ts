@@ -20,14 +20,19 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getPricing } from '../api'
+import { sanitizeDiscountRatio } from '../lib/effective-discount'
 
 export function usePricingData(options?: { enabled?: boolean }) {
   const { status } = useStatus()
+  // 折扣随登录身份变化（个人折扣仅登录用户可见），queryKey 带上用户 id，
+  // 避免登录/登出后命中另一身份的 5 分钟新鲜缓存。
+  const userId = useAuthStore((s) => s.auth.user?.id)
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['pricing'],
+    queryKey: ['pricing', userId ?? 'anonymous'],
     queryFn: getPricing,
     staleTime: 5 * 60 * 1000,
     enabled: options?.enabled ?? true,
@@ -70,6 +75,8 @@ export function usePricingData(options?: { enabled?: boolean }) {
     usableGroup: data?.usable_group ?? {},
     endpointMap: data?.supported_endpoint ?? {},
     autoGroups: data?.auto_groups ?? [],
+    publicDiscount: sanitizeDiscountRatio(data?.public_discount),
+    modelDiscounts: data?.model_discounts ?? {},
     isLoading,
     error,
     refetch,

@@ -58,7 +58,13 @@ func ParseModelDiscounts(discountsJSON string) map[string]float64 {
 // 用于前端「原价/折扣」两列的默认可见性。折扣恒为 1 等同原价，
 // 两列只会一直显示「原价 = 费用、折扣 = 100%」，因此不算“有折扣”。
 func HasModelDiscounts(discountsJSON string) bool {
-	for _, ratio := range ParseModelDiscounts(discountsJSON) {
+	return HasEffectiveModelDiscount(ParseModelDiscounts(discountsJSON))
+}
+
+// HasEffectiveModelDiscount 是 HasModelDiscounts 的 map 版本，供已解析（且可能已按
+// 在线模型过滤）的折扣集合复用同一口径。
+func HasEffectiveModelDiscount(discounts map[string]float64) bool {
+	for _, ratio := range discounts {
 		if isValidModelDiscount(ratio) && ratio < NoModelDiscount {
 			return true
 		}
@@ -97,6 +103,19 @@ func ResolveUserModelDiscount(discountsJSON, modelName string) float64 {
 		}
 	}
 	return bestRatio
+}
+
+// ResolveEffectiveModelDiscount 返回模型最终生效的折扣：用户按模型折扣优先，
+// 该模型未配置（或显式 1.0）时回落到平台公开折扣。publicDiscount 由调用方
+// 从 setting 读取传入（common 不依赖 setting）；非法公开折扣按原价处理。
+func ResolveEffectiveModelDiscount(discountsJSON, modelName string, publicDiscount float64) float64 {
+	if user := ResolveUserModelDiscount(discountsJSON, modelName); user < NoModelDiscount {
+		return user
+	}
+	if isValidModelDiscount(publicDiscount) {
+		return publicDiscount
+	}
+	return NoModelDiscount
 }
 
 // NormalizeModelDiscounts 校验并规范化管理员提交的折扣配置：

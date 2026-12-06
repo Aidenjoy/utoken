@@ -36,6 +36,9 @@ type BillingSetting struct {
 	WanConfig      map[string]string `json:"wan_config"`
 	SeedanceConfig map[string]string `json:"seedance_config"`
 	SeedreamConfig map[string]string `json:"seedream_config"`
+	// PublicDiscount 平台公开折扣 (0,1]，1 = 不打折；用户按模型折扣优先，
+	// 未配置的模型回落到该值。DB 键 billing_setting.public_discount。
+	PublicDiscount float64 `json:"public_discount"`
 }
 
 var billingSetting = BillingSetting{
@@ -44,6 +47,7 @@ var billingSetting = BillingSetting{
 	WanConfig:      make(map[string]string),
 	SeedanceConfig: make(map[string]string),
 	SeedreamConfig: make(map[string]string),
+	PublicDiscount: 1,
 }
 
 // SeedanceResolutionPrice 是 seedance 单模型单分辨率档的单价（元/百万 token，

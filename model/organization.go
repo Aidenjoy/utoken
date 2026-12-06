@@ -122,11 +122,7 @@ type Organization struct {
 
 // syncResponseFields 把落库文本同步到 JSON 响应视图字段。凡是写出 Organization 之前都要调一次。
 func (o *Organization) syncResponseFields() {
-	floors := common.ParseModelDiscounts(o.ModelDiscounts)
-	if floors == nil {
-		floors = map[string]float64{}
-	}
-	o.ModelDiscountMap = floors
+	o.ModelDiscountMap = FilterDiscountsToOnlineModels(common.ParseModelDiscounts(o.ModelDiscounts))
 }
 
 // StripInternalRateFields 隐藏企业内部费率建模三件套：token_rate（=期望折扣/采购折扣）、

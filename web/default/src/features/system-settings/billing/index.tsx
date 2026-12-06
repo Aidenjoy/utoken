@@ -53,6 +53,7 @@ const defaultBillingSettings: BillingSettings = {
   'billing_setting.wan_config': '{}',
   'billing_setting.seedance_config': '{}',
   'billing_setting.seedream_config': '{}',
+  'billing_setting.public_discount': 1,
   'tool_price_setting.prices': '{}',
   TopupGroupRatio: '',
   GroupRatio: '',

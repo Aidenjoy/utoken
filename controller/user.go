@@ -623,17 +623,14 @@ func GetSelf(c *gin.Context) {
 	if agent, agentErr := model.GetAgentByUserId(id); agentErr == nil && agent != nil && agent.Status == model.AgentStatusEnabled {
 		isAgent = true
 		if floors := agent.ModelFloors(); floors != nil {
-			agentModelDiscounts = floors
+			agentModelDiscounts = model.FilterDiscountsToOnlineModels(floors)
 		}
 		agentMenuVisibility = agent.MenuVisibilityList
 	}
 
 	// 本人按模型折扣明细：个人资料页徽章按模型列出自己的折扣，仅下发给本人。
 	// 无折扣时下发空对象，前端据此隐藏徽章。
-	selfModelDiscounts := map[string]float64{}
-	if parsed := common.ParseModelDiscounts(user.ModelDiscounts); parsed != nil {
-		selfModelDiscounts = parsed
-	}
+	selfModelDiscounts := model.FilterDiscountsToOnlineModels(common.ParseModelDiscounts(user.ModelDiscounts))
 
 	// 构建响应数据，包含用户信息和权限
 	responseData := map[string]interface{}{
@@ -670,7 +667,7 @@ func GetSelf(c *gin.Context) {
 		"org_quota_used":             orgQuotaUsed,
 		// has_model_discount 仅告知本人“是否配有模型折扣”，前端据此决定使用日志
 		// 原价/折扣两列是否默认显示。
-		"has_model_discount": common.HasModelDiscounts(user.ModelDiscounts),
+		"has_model_discount": common.HasEffectiveModelDiscount(selfModelDiscounts),
 		// model_discounts 是本人按模型折扣明细 {模型名: 付费倍率}，供个人资料页
 		// 徽章展示；他人视角的接口不下发该字段。
 		"model_discounts": selfModelDiscounts,
@@ -1366,10 +1363,7 @@ func GetUserModelDiscounts(c *gin.Context) {
 		return
 	}
 
-	discounts := common.ParseModelDiscounts(user.ModelDiscounts)
-	if discounts == nil {
-		discounts = map[string]float64{}
-	}
+	discounts := model.FilterDiscountsToOnlineModels(common.ParseModelDiscounts(user.ModelDiscounts))
 	common.ApiSuccess(c, gin.H{"discounts": discounts})
 }
 

@@ -112,11 +112,15 @@ func AdminListAgents(c *gin.Context) {
 	common.ApiSuccess(c, pageInfo)
 }
 
-// AdminListServableModels 返回当前全平台可服务的模型名，供提升代理商时的授权模型
-// 下拉选择。这里取 abilities 的启用模型全集而不是 /api/pricing：pricing 会按调用者
-// 的可用分组过滤，管理员也会漏掉仅在其他分组启用的模型，下拉就会缺项。
+// AdminListServableModels 返回当前全平台在线的模型名，供提升代理商时的授权模型清单。
+// 这里取模型广场口径（abilities 启用 + 模型上架）而不是 /api/pricing：pricing 会按调用者
+// 的可用分组过滤，管理员也会漏掉仅在其他分组启用的模型，清单就会缺项。
 func AdminListServableModels(c *gin.Context) {
-	models := model.GetEnabledModels()
+	pricing := model.GetPricing()
+	models := make([]string, 0, len(pricing))
+	for _, p := range pricing {
+		models = append(models, p.ModelName)
+	}
 	sort.Strings(models)
 	common.ApiSuccess(c, models)
 }

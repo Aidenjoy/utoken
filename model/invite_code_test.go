@@ -325,6 +325,10 @@ func TestInviteCodeRegistrationBinding(t *testing.T) {
 // 并回填成功充值面值与当前按模型折扣（非成功状态的充值不计入）。
 func TestListAgentMembers(t *testing.T) {
 	setupInviteFixture(t)
+	setupOnlineModels(t, []Ability{
+		{Group: "default", Model: "gpt-4o", ChannelId: 1, Enabled: true},
+		{Group: "default", Model: "claude-3-5-sonnet", ChannelId: 2, Enabled: true},
+	}, nil)
 	seedAgent(t, 1, 11, `{"gpt-4o":0.8}`)
 	seedAgent(t, 2, 12, `{"claude-3-5-sonnet":0.9}`)
 

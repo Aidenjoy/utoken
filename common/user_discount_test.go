@@ -138,6 +138,97 @@ func TestResolveUserModelDiscount(t *testing.T) {
 	}
 }
 
+// TestResolveEffectiveModelDiscount 锁定「用户折扣优先、按模型回落公开折扣」语义：
+// 用户命中 <1 的折扣时不被公开折扣覆盖（不取最小值）；该模型未配置或显式 1.0
+// 才享受公开折扣；公开折扣非法或未设置时按原价。
+func TestResolveEffectiveModelDiscount(t *testing.T) {
+	tests := []struct {
+		name           string
+		discountsJSON  string
+		modelName      string
+		publicDiscount float64
+		want           float64
+	}{
+		{
+			name:           "无用户折扣享受公开折扣",
+			discountsJSON:  "",
+			modelName:      "gpt-4o",
+			publicDiscount: 0.8,
+			want:           0.8,
+		},
+		{
+			name:           "用户折扣优先于更深的公开折扣",
+			discountsJSON:  `{"gpt-4o":0.9}`,
+			modelName:      "gpt-4o",
+			publicDiscount: 0.5,
+			want:           0.9,
+		},
+		{
+			name:           "用户折扣优先于更浅的公开折扣",
+			discountsJSON:  `{"gpt-4o":0.5}`,
+			modelName:      "gpt-4o",
+			publicDiscount: 0.8,
+			want:           0.5,
+		},
+		{
+			name:           "用户配置了其它模型，本模型回落公开折扣",
+			discountsJSON:  `{"claude*":0.5}`,
+			modelName:      "gpt-4o",
+			publicDiscount: 0.8,
+			want:           0.8,
+		},
+		{
+			name:           "用户通配命中优先于公开折扣",
+			discountsJSON:  `{"gpt*":0.7}`,
+			modelName:      "gpt-4o",
+			publicDiscount: 0.8,
+			want:           0.7,
+		},
+		{
+			name:           "用户显式 1.0 等同未配置，享受公开折扣",
+			discountsJSON:  `{"gpt-4o":1}`,
+			modelName:      "gpt-4o",
+			publicDiscount: 0.8,
+			want:           0.8,
+		},
+		{
+			name:           "公开折扣未设置按原价",
+			discountsJSON:  "",
+			modelName:      "gpt-4o",
+			publicDiscount: 1,
+			want:           NoModelDiscount,
+		},
+		{
+			name:           "公开折扣为 0 非法按原价",
+			discountsJSON:  "",
+			modelName:      "gpt-4o",
+			publicDiscount: 0,
+			want:           NoModelDiscount,
+		},
+		{
+			name:           "公开折扣大于 1 非法按原价",
+			discountsJSON:  "",
+			modelName:      "gpt-4o",
+			publicDiscount: 1.5,
+			want:           NoModelDiscount,
+		},
+		{
+			name:           "公开折扣 NaN 非法按原价",
+			discountsJSON:  "",
+			modelName:      "gpt-4o",
+			publicDiscount: math.NaN(),
+			want:           NoModelDiscount,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ResolveEffectiveModelDiscount(tt.discountsJSON, tt.modelName, tt.publicDiscount)
+			assert.InDelta(t, tt.want, got, 1e-9)
+		})
+	}
+}
+
 // TestIsValidModelDiscount 直接校验取值边界：JSON 无法表达 NaN/Inf，
 // 但历史脏数据或反序列化旁路可能带进来，必须在进入乘法前拦掉。
 func TestIsValidModelDiscount(t *testing.T) {
