@@ -545,7 +545,7 @@ function ModelBackendDetailsSection(props: { model: PricingModel }) {
 // Model header (always visible above the detail sections)
 // ----------------------------------------------------------------------------
 
-function ModelHeader(props: { model: PricingModel }) {
+function ModelHeader(props: { model: PricingModel; discount: number }) {
   const { t } = useTranslation()
   const model = props.model
   const modelIconKey = model.icon || model.vendor_icon
@@ -560,9 +560,15 @@ function ModelHeader(props: { model: PricingModel }) {
     <header className='pb-4'>
       <div className='flex items-center gap-2.5'>
         {modelIcon}
-        <h1 className='font-mono text-xl font-bold tracking-tight sm:text-2xl'>
-          {model.model_name}
-        </h1>
+        <span className='flex min-w-0 items-center gap-1'>
+          <h1 className='font-mono text-xl font-bold tracking-tight sm:text-2xl'>
+            {model.model_name}
+          </h1>
+          <DiscountBadge
+            ratio={props.discount}
+            className='mt-1 shrink-0 self-start'
+          />
+        </span>
         <CopyButton
           value={model.model_name || ''}
           className='size-6'
@@ -636,17 +642,12 @@ function PriceSection(props: {
 }) {
   const { t } = useTranslation()
   const discount = props.discount ?? 1
-  const discounted = (
-    original: string,
-    withDiscount: string,
-    showBadge = false
-  ) =>
+  const discounted = (original: string, withDiscount: string) =>
     discount < 1 ? (
       <DiscountedPrice
         ratio={discount}
         original={original}
         discounted={withDiscount}
-        showBadge={showBadge}
       />
     ) : (
       original
@@ -729,8 +730,7 @@ function PriceSection(props: {
           <SectionTitle>{t('Base Price')}</SectionTitle>
           <div className='rounded-lg border border-amber-200/70 bg-amber-50/70 p-3 dark:border-amber-500/20 dark:bg-amber-500/10'>
             <div className='text-sm font-medium text-amber-800 dark:text-amber-200'>
-              {t('Special billing expression')}{' '}
-              <DiscountBadge ratio={discount} />
+              {t('Special billing expression')}
             </div>
             <p className='text-muted-foreground mt-1 text-xs'>
               {t('Unable to parse structured pricing')}
@@ -753,7 +753,7 @@ function PriceSection(props: {
         <SectionTitle>{t('Base Price')}</SectionTitle>
         {dynamicSummary.primaryEntries.length > 0 ? (
           <div className='grid grid-cols-2 gap-2'>
-            {dynamicSummary.primaryEntries.map((entry, index) => (
+            {dynamicSummary.primaryEntries.map((entry) => (
               <div
                 key={entry.key}
                 className='bg-muted/20 rounded-lg border p-3'
@@ -762,11 +762,7 @@ function PriceSection(props: {
                   {t(entry.shortLabel)}
                 </div>
                 <div className='text-foreground mt-1 font-mono text-base font-semibold tabular-nums'>
-                  {discounted(
-                    entry.originalFormatted,
-                    entry.formatted,
-                    index === 0
-                  )}
+                  {discounted(entry.originalFormatted, entry.formatted)}
                   <span className='text-muted-foreground/40 ml-1 text-xs font-normal'>
                     / {tokenUnitLabel}
                   </span>
@@ -834,8 +830,7 @@ function PriceSection(props: {
                     props.priceRate,
                     props.usdExchangeRate,
                     discount
-                  ),
-                  true
+                  )
                 )}
                 <span className='text-muted-foreground/40 ml-1 text-xs font-normal'>
                   / {t('second')}
@@ -859,7 +854,7 @@ function PriceSection(props: {
               label: t('Output image price'),
               price: seedreamPrices.outputImage,
             },
-          ].map((item, index) => (
+          ].map((item) => (
             <div key={item.label} className='bg-muted/20 rounded-lg border p-3'>
               <div className='text-muted-foreground text-xs'>{item.label}</div>
               <div className='text-foreground mt-1 font-mono text-base font-semibold tabular-nums'>
@@ -878,8 +873,7 @@ function PriceSection(props: {
                     props.priceRate,
                     props.usdExchangeRate,
                     discount
-                  ),
-                  index === 0
+                  )
                 )}
                 <span className='text-muted-foreground/40 ml-1 text-xs font-normal'>
                   / {t('Image')}
@@ -918,8 +912,7 @@ function PriceSection(props: {
                 props.usdExchangeRate,
                 baseGroupRatioMap,
                 discount
-              ),
-              true
+              )
             )}
           </span>
         </div>
@@ -928,7 +921,7 @@ function PriceSection(props: {
   }
 
   const secondaryItems = secondaryPriceTypes.filter((p) => p.available)
-  const renderPrice = (type: PriceType, showBadge = false) => (
+  const renderPrice = (type: PriceType) => (
     <>
       {discounted(
         formatGroupPrice(
@@ -951,8 +944,7 @@ function PriceSection(props: {
           props.usdExchangeRate,
           baseGroupRatioMap,
           discount
-        ),
-        showBadge
+        )
       )}
       <span className='text-muted-foreground/40 ml-1 text-xs font-normal'>
         / {tokenUnitLabel}
@@ -964,11 +956,11 @@ function PriceSection(props: {
     <section>
       <SectionTitle>{t('Base Price')}</SectionTitle>
       <div className='grid grid-cols-2 gap-2'>
-        {primaryPriceTypes.map((item, index) => (
+        {primaryPriceTypes.map((item) => (
           <div key={item.type} className='bg-muted/20 rounded-lg border p-3'>
             <div className='text-muted-foreground text-xs'>{item.label}</div>
             <div className='text-foreground mt-1 font-mono text-base font-semibold tabular-nums'>
-              {renderPrice(item.type, index === 0)}
+              {renderPrice(item.type)}
             </div>
           </div>
         ))}
@@ -1111,17 +1103,12 @@ function GroupPricingSection(props: {
   const { t } = useTranslation()
   const showRechargePrice = props.showRechargePrice ?? false
   const discount = sanitizeDiscountRatio(props.publicDiscount)
-  const discounted = (
-    original: string,
-    withDiscount: string,
-    showBadge = false
-  ) =>
+  const discounted = (original: string, withDiscount: string) =>
     discount < 1 ? (
       <DiscountedPrice
         ratio={discount}
         original={original}
         discounted={withDiscount}
-        showBadge={showBadge}
       />
     ) : (
       original
@@ -1183,8 +1170,7 @@ function GroupPricingSection(props: {
           <AutoGroupChain model={props.model} autoGroups={props.autoGroups} />
           <div className='rounded-lg border border-amber-200/70 bg-amber-50/70 p-3 dark:border-amber-500/20 dark:bg-amber-500/10'>
             <div className='text-sm font-medium text-amber-800 dark:text-amber-200'>
-              {t('Special billing expression')}{' '}
-              <DiscountBadge ratio={discount} />
+              {t('Special billing expression')}
             </div>
             <p className='text-muted-foreground mt-1 text-xs'>
               {t(
@@ -1278,7 +1264,7 @@ function GroupPricingSection(props: {
                       cellClassName: 'text-muted-foreground py-2.5',
                       cell: (tier) => tier.label || t('Default'),
                     },
-                    ...priceFields.map((fieldEntry, fieldIndex) => ({
+                    ...priceFields.map((fieldEntry) => ({
                       id: fieldEntry.field,
                       header: t(fieldEntry.shortLabel),
                       className: `${thClass} text-right`,
@@ -1290,8 +1276,7 @@ function GroupPricingSection(props: {
                             ?.get(fieldEntry.field) ?? '-',
                           formattedPricesByTier
                             .get(tier)
-                            ?.get(fieldEntry.field) ?? '-',
-                          fieldIndex === 0
+                            ?.get(fieldEntry.field) ?? '-'
                         ),
                     })),
                   ]}
@@ -1358,8 +1343,7 @@ function GroupPricingSection(props: {
                             props.priceRate,
                             props.usdExchangeRate,
                             discount
-                          ),
-                          true
+                          )
                         ),
                     },
                   ]}
@@ -1422,8 +1406,7 @@ function GroupPricingSection(props: {
                     props.priceRate,
                     props.usdExchangeRate,
                     discount
-                  ),
-                  true
+                  )
                 ),
             },
             {
@@ -1512,8 +1495,7 @@ function GroupPricingSection(props: {
                       cell: (tier: SeedanceTierPrice) =>
                         discounted(
                           formatTier(tier, 'withoutVideo', ratio),
-                          formatTier(tier, 'withoutVideo', ratio, discount),
-                          true
+                          formatTier(tier, 'withoutVideo', ratio, discount)
                         ),
                     },
                     {
@@ -1540,11 +1522,7 @@ function GroupPricingSection(props: {
     )
   }
 
-  const renderGroupPrice = (
-    group: string,
-    type: PriceType,
-    showBadge = false
-  ) =>
+  const renderGroupPrice = (group: string, type: PriceType) =>
     discounted(
       formatGroupPrice(
         props.model,
@@ -1566,10 +1544,9 @@ function GroupPricingSection(props: {
         props.usdExchangeRate,
         props.groupRatio,
         discount
-      ),
-      showBadge
+      )
     )
-  const renderFixedGroupPrice = (group: string, showBadge = false) =>
+  const renderFixedGroupPrice = (group: string) =>
     discounted(
       formatFixedPrice(
         props.model,
@@ -1587,8 +1564,7 @@ function GroupPricingSection(props: {
         props.usdExchangeRate,
         props.groupRatio,
         discount
-      ),
-      showBadge
+      )
     )
 
   return (
@@ -1623,8 +1599,7 @@ function GroupPricingSection(props: {
                   header: t('Input'),
                   className: `${thClass} text-right`,
                   cellClassName: 'py-2.5 text-right font-mono',
-                  cell: (group: string) =>
-                    renderGroupPrice(group, 'input', true),
+                  cell: (group: string) => renderGroupPrice(group, 'input'),
                 },
                 {
                   id: 'output',
@@ -1647,7 +1622,7 @@ function GroupPricingSection(props: {
                   header: t('Price'),
                   className: `${thClass} text-right`,
                   cellClassName: 'py-2.5 text-right font-mono',
-                  cell: (group: string) => renderFixedGroupPrice(group, true),
+                  cell: (group: string) => renderFixedGroupPrice(group),
                 },
               ]),
         ]}
@@ -1698,7 +1673,10 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
 
   return (
     <div className='@container/details space-y-4'>
-      <ModelHeader model={props.model} />
+      <ModelHeader
+        model={props.model}
+        discount={sanitizeDiscountRatio(props.publicDiscount)}
+      />
 
       <Tabs defaultValue='overview' className='gap-4'>
         <TabsList className='bg-muted/60 grid w-full grid-cols-3 gap-1 rounded-lg p-1 group-data-horizontal/tabs:h-auto'>

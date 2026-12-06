@@ -47,11 +47,11 @@ export interface DiscountedPriceProps {
   ratio: number
   original: string
   discounted: string
-  showBadge?: boolean
   className?: string
 }
 
-/** E-commerce style sale row: tag, red sale price, struck list price on one baseline. */
+/** E-commerce style sale row: red sale price + struck list price on one baseline.
+ * The discount badge lives next to the model name, not on individual price rows. */
 export function DiscountedPrice(props: DiscountedPriceProps) {
   if (props.ratio >= 1) return props.original
   return (
@@ -61,7 +61,6 @@ export function DiscountedPrice(props: DiscountedPriceProps) {
         props.className
       )}
     >
-      {props.showBadge !== false && <DiscountBadge ratio={props.ratio} />}
       <span className='font-semibold text-red-600 tabular-nums dark:text-red-400'>
         {props.discounted}
       </span>

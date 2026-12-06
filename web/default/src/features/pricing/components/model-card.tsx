@@ -136,8 +136,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <span className='min-w-0'>
           <span className='text-amber-700 dark:text-amber-300'>
             {t('Special billing expression')}
-          </span>{' '}
-          <DiscountBadge ratio={discount} />
+          </span>
           <code className='text-muted-foreground/70 mt-0.5 line-clamp-1 block font-mono text-[11px] break-all'>
             {dynamicSummary.rawExpression}
           </code>
@@ -146,7 +145,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     } else if (dynamicSummary.primaryEntries.length > 0) {
       priceSummary = (
         <>
-          {dynamicSummary.primaryEntries.map((entry, index) => (
+          {dynamicSummary.primaryEntries.map((entry) => (
             <span
               key={entry.key}
               className='text-muted-foreground whitespace-nowrap'
@@ -157,7 +156,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                   ratio={discount}
                   original={entry.originalFormatted}
                   discounted={entry.formatted}
-                  showBadge={index === 0}
                 />
               </span>
               /{tokenUnitLabel}
@@ -175,7 +173,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   } else if (wanTiers) {
     priceSummary = (
       <>
-        {wanTiers.map((tier, index) => (
+        {wanTiers.map((tier) => (
           <span
             key={tier.resolution}
             className='text-muted-foreground whitespace-nowrap'
@@ -201,7 +199,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                   props.selectedGroup,
                   discount
                 )}
-                showBadge={index === 0}
               />
             </span>
             / {t('second')}
@@ -260,7 +257,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 props.selectedGroup,
                 discount
               )}
-              showBadge={false}
             />
           </span>
           / {t('Image')}
@@ -270,7 +266,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   } else if (seedanceEntries.length > 0) {
     priceSummary = (
       <>
-        {seedanceEntries.map(({ tier, withoutVideo, withVideo }, index) => (
+        {seedanceEntries.map(({ tier, withoutVideo, withVideo }) => (
           <span
             key={tier.resolution}
             className='text-muted-foreground whitespace-nowrap'
@@ -284,7 +280,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                     ratio={discount}
                     original={formatSeedanceUnit(withoutVideo)}
                     discounted={formatSeedanceUnit(withoutVideo, discount)}
-                    showBadge={index === 0}
                   />
                 </span>
               </>
@@ -300,7 +295,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                     ratio={discount}
                     original={formatSeedanceUnit(withVideo)}
                     discounted={formatSeedanceUnit(withVideo, discount)}
-                    showBadge={false}
                   />
                 </span>
               </>
@@ -365,7 +359,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 props.selectedGroup,
                 discount
               )}
-              showBadge={false}
             />
           </span>
           /{tokenUnitLabel}
@@ -395,7 +388,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                   props.selectedGroup,
                   discount
                 )}
-                showBadge={false}
               />
             </span>
           </span>
@@ -448,8 +440,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             )}
           </div>
           <div className='min-w-0'>
-            <h3 className='text-foreground truncate font-mono text-[15px] leading-tight font-bold'>
-              {props.model.model_name}
+            <h3 className='text-foreground flex min-w-0 items-center gap-1 font-mono text-[15px] leading-tight font-bold'>
+              <span className='truncate'>{props.model.model_name}</span>
+              <DiscountBadge
+                ratio={discount}
+                className='-mt-0.5 shrink-0 self-start'
+              />
             </h3>
             <div className='mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs sm:mt-1 sm:gap-x-3'>
               {priceSummary}

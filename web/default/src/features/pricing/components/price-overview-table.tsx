@@ -29,7 +29,7 @@ import {
   type OverviewPriceRow,
 } from '../lib/overview-price'
 import type { PricingModel } from '../types'
-import { DiscountedPrice } from './discounted-price'
+import { DiscountBadge, DiscountedPrice } from './discounted-price'
 
 export type PriceOverviewVariant = 'text' | 'image' | 'video'
 
@@ -134,7 +134,6 @@ function PriceValue(props: {
   unit?: string | null
   discountedValue?: string | null
   discount?: number
-  showBadge?: boolean
 }) {
   if (!props.value) return <span className='text-muted-foreground/40'>—</span>
   const discounted =
@@ -148,7 +147,6 @@ function PriceValue(props: {
           ratio={props.discount ?? 1}
           original={props.value}
           discounted={props.discountedValue ?? props.value}
-          showBadge={props.showBadge}
           className='font-semibold tabular-nums'
         />
       ) : (
@@ -169,7 +167,7 @@ function BillingRows(props: { rows: OverviewPriceRow[] }) {
   const { t } = useTranslation()
   return (
     <div className='space-y-1.5'>
-      {props.rows.map((row, index) => (
+      {props.rows.map((row) => (
         <div
           key={`${row.labelPrefix ?? ''}-${row.labelKey}`}
           className='flex items-baseline justify-between gap-4'
@@ -183,7 +181,6 @@ function BillingRows(props: { rows: OverviewPriceRow[] }) {
             unit={row.sub}
             discountedValue={row.discountedValue}
             discount={row.discount}
-            showBadge={index === 0}
           />
         </div>
       ))}
@@ -191,15 +188,20 @@ function BillingRows(props: { rows: OverviewPriceRow[] }) {
   )
 }
 
-function ModelName(props: { model: PricingModel; special: boolean }) {
+function ModelName(props: {
+  model: PricingModel
+  special: boolean
+  discount: number
+}) {
   const { t } = useTranslation()
   const iconKey = props.model.icon || props.model.vendor_icon
   return (
     <div className='flex min-w-0 items-center gap-2.5'>
       {iconKey && getLobeIcon(iconKey, 18)}
       <div className='min-w-0'>
-        <div className='font-mono text-[13px] font-semibold break-all'>
-          {props.model.model_name}
+        <div className='flex items-start gap-1 font-mono text-[13px] font-semibold'>
+          <span className='min-w-0 break-all'>{props.model.model_name}</span>
+          <DiscountBadge ratio={props.discount} className='-mt-0.5 shrink-0' />
         </div>
         {props.special && (
           <div className='text-muted-foreground mt-0.5 text-xs'>
@@ -365,6 +367,7 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
                     <ModelName
                       model={row.model}
                       special={row.info.isSpecialExpression}
+                      discount={discount}
                     />
                   </td>
                 )}
@@ -406,7 +409,6 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
                             unit={tier.withVideo?.sub}
                             discountedValue={tier.withVideo?.discountedValue}
                             discount={tier.withVideo?.discount}
-                            showBadge={false}
                           />
                         </td>
                       </>
@@ -414,7 +416,7 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
                   </>
                 )}
                 {!tier &&
-                  columns.map((column, columnIndex) => {
+                  columns.map((column) => {
                     const priceRow = rowValue(row.info.rows, column.field)
                     return (
                       <td
@@ -426,7 +428,6 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
                           unit={priceRow?.sub}
                           discountedValue={priceRow?.discountedValue}
                           discount={priceRow?.discount}
-                          showBadge={columnIndex === 0}
                         />
                       </td>
                     )
@@ -450,13 +451,17 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
                 <div className='text-muted-foreground mb-1.5'>
                   <VendorLabel group={group} />
                 </div>
-                <ModelName model={model} special={info.isSpecialExpression} />
+                <ModelName
+                  model={model}
+                  special={info.isSpecialExpression}
+                  discount={discount}
+                />
                 <div className='mt-3'>
                   {props.variant === 'video' ? (
                     <BillingRows rows={info.rows} />
                   ) : (
                     <div className='space-y-1.5'>
-                      {columns.map((column, columnIndex) => {
+                      {columns.map((column) => {
                         const priceRow = rowValue(info.rows, column.field)
                         return (
                           <div
@@ -471,7 +476,6 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
                               unit={priceRow?.sub}
                               discountedValue={priceRow?.discountedValue}
                               discount={priceRow?.discount}
-                              showBadge={columnIndex === 0}
                             />
                           </div>
                         )

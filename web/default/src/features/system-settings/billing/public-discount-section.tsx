@@ -193,7 +193,7 @@ export function PublicDiscountSection(props: {
                 </span>
               </div>
               <div className='mt-3 space-y-2.5'>
-                {PREVIEW_ROWS.map((row, index) => (
+                {PREVIEW_ROWS.map((row) => (
                   <div
                     key={row.labelKey}
                     className='flex items-baseline justify-between gap-3'
@@ -206,7 +206,6 @@ export function PublicDiscountSection(props: {
                         ratio={previewRatio}
                         original={formatPreviewPrice(row.usd)}
                         discounted={formatPreviewPrice(row.usd * previewRatio)}
-                        showBadge={index === 0}
                       />
                     </span>
                   </div>

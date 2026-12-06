@@ -98,8 +98,14 @@ export function usePricingColumns(
         return (
           <div className='flex max-w-full min-w-0 items-center gap-2'>
             {modelIcon}
-            <span className='truncate font-mono text-sm font-medium'>
-              {model.model_name}
+            <span className='flex min-w-0 items-center gap-1'>
+              <span className='truncate font-mono text-sm font-medium'>
+                {model.model_name}
+              </span>
+              <DiscountBadge
+                ratio={discount}
+                className='-mt-0.5 shrink-0 self-start'
+              />
             </span>
           </div>
         )
@@ -164,8 +170,7 @@ export function usePricingColumns(
             return (
               <div className='max-w-full min-w-0'>
                 <div className='text-xs font-medium text-amber-700 dark:text-amber-300'>
-                  {t('Special billing expression')}{' '}
-                  <DiscountBadge ratio={discount} />
+                  {t('Special billing expression')}
                 </div>
                 <div className='text-muted-foreground text-[11px]'>
                   {t('Unable to parse structured pricing')}
@@ -198,7 +203,6 @@ export function usePricingColumns(
                       ratio={discount}
                       original={stripTrailingZeros(entry.originalFormatted)}
                       discounted={stripTrailingZeros(entry.formatted)}
-                      showBadge={index === 0}
                     />
                   </span>
                 ))}
@@ -253,7 +257,6 @@ export function usePricingColumns(
                         Math.max(...tierPrices),
                         discount
                       )}
-                      showBadge={false}
                     />
                   </>
                 )}
@@ -301,7 +304,6 @@ export function usePricingColumns(
                     seedreamPrices.outputImage,
                     discount
                   )}
-                  showBadge={false}
                 />
               </span>
               <div className='text-muted-foreground/50 text-[10px]'>
@@ -342,7 +344,6 @@ export function usePricingColumns(
                   ratio={discount}
                   original={outputPrice}
                   discounted={formatTokenPrice('output', discount)}
-                  showBadge={false}
                 />
               </span>
               <div className='text-muted-foreground/50 text-[10px]'>
@@ -433,7 +434,6 @@ export function usePricingColumns(
                   ratio={discount}
                   original={stripTrailingZeros(cacheEntry.originalFormatted)}
                   discounted={stripTrailingZeros(cacheEntry.formatted)}
-                  showBadge={false}
                 />
               </span>
               <div className='text-muted-foreground/50 text-[10px]'>
@@ -484,7 +484,6 @@ export function usePricingColumns(
                     discount
                   )
                 )}
-                showBadge={false}
               />
             </span>
             <div className='text-muted-foreground/50 text-[10px]'>
