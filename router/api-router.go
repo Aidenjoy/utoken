@@ -301,6 +301,21 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionAdminRoute.DELETE("/user_subscriptions/:id", controller.AdminDeleteUserSubscription)
 		}
 
+		// User groups: admin-defined user sets for batch per-model discounts
+		userGroupRoute := apiRouter.Group("/user_group")
+		userGroupRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUserGroups))
+		{
+			userGroupRoute.GET("/", controller.AdminListUserGroups)
+			userGroupRoute.POST("/", controller.AdminCreateUserGroup)
+			userGroupRoute.PUT("/:id", controller.AdminUpdateUserGroup)
+			userGroupRoute.DELETE("/:id", controller.AdminDeleteUserGroup)
+			userGroupRoute.GET("/:id/members", controller.AdminListUserGroupMembers)
+			userGroupRoute.POST("/:id/members", controller.AdminAddUserGroupMembers)
+			userGroupRoute.POST("/:id/members/remove", controller.AdminRemoveUserGroupMembers)
+			userGroupRoute.GET("/:id/model_discounts", controller.AdminGetUserGroupModelDiscounts)
+			userGroupRoute.PUT("/:id/model_discounts", controller.AdminUpdateUserGroupModelDiscounts)
+		}
+
 		// Subscription payment callbacks (no auth)
 		apiRouter.POST("/subscription/epay/notify", anonymousRequestBodyLimit, controller.SubscriptionEpayNotify)
 		apiRouter.GET("/subscription/epay/notify", controller.SubscriptionEpayNotify)

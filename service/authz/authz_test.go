@@ -70,6 +70,7 @@ func TestCatalogMatchesAdministratorMenuOrder(t *testing.T) {
 		ActionMenuModels,
 		ActionMenuUsers,
 		ActionMenuOrganizations,
+		ActionMenuUserGroups,
 		ActionMenuTokenRates,
 		ActionMenuAgents,
 		ActionMenuUserBilling,
