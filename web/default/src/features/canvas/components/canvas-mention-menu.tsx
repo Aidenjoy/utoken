@@ -63,10 +63,7 @@ export function CanvasMentionMenu(props: {
       if (!anchor) return
       const rect = anchor.getBoundingClientRect()
       const width = rect.width
-      const natural = Math.min(
-        MENU_MAX_HEIGHT,
-        items.length * ITEM_HEIGHT + 8
-      )
+      const natural = Math.min(MENU_MAX_HEIGHT, items.length * ITEM_HEIGHT + 8)
       const spaceAbove = rect.top - VIEWPORT_MARGIN
       const spaceBelow = window.innerHeight - rect.bottom - VIEWPORT_MARGIN
       const showAbove = spaceAbove >= natural || spaceAbove >= spaceBelow

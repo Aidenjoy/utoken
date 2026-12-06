@@ -65,21 +65,87 @@ interface DirectorCameraPreset {
 
 // 机位预设（移植 BeefTV director-camera-presets：相对主体的偏移 + 焦距）
 const DIRECTOR_CAMERA_PRESETS: DirectorCameraPreset[] = [
-  { id: 'current', labelKey: 'Current view', offset: [0, 0, 0], focalLength: 35 },
-  { id: 'front-medium', labelKey: 'Front medium', offset: [0, 0.2, 4.5], focalLength: 50 },
-  { id: 'front-close', labelKey: 'Front close-up', offset: [0, 0.25, 2.1], focalLength: 70 },
-  { id: 'front-wide', labelKey: 'Front wide', offset: [0, 1.2, 9], focalLength: 28 },
-  { id: 'side-follow', labelKey: 'Side follow', offset: [4.5, 0.2, -1.3], focalLength: 50 },
-  { id: 'side-close', labelKey: 'Side close', offset: [2.2, 0.2, -0.3], focalLength: 70 },
-  { id: 'back-medium', labelKey: 'Back medium', offset: [0, 0.2, -4.5], focalLength: 50 },
+  {
+    id: 'current',
+    labelKey: 'Current view',
+    offset: [0, 0, 0],
+    focalLength: 35,
+  },
+  {
+    id: 'front-medium',
+    labelKey: 'Front medium',
+    offset: [0, 0.2, 4.5],
+    focalLength: 50,
+  },
+  {
+    id: 'front-close',
+    labelKey: 'Front close-up',
+    offset: [0, 0.25, 2.1],
+    focalLength: 70,
+  },
+  {
+    id: 'front-wide',
+    labelKey: 'Front wide',
+    offset: [0, 1.2, 9],
+    focalLength: 28,
+  },
+  {
+    id: 'side-follow',
+    labelKey: 'Side follow',
+    offset: [4.5, 0.2, -1.3],
+    focalLength: 50,
+  },
+  {
+    id: 'side-close',
+    labelKey: 'Side close',
+    offset: [2.2, 0.2, -0.3],
+    focalLength: 70,
+  },
+  {
+    id: 'back-medium',
+    labelKey: 'Back medium',
+    offset: [0, 0.2, -4.5],
+    focalLength: 50,
+  },
   { id: 'top-wide', labelKey: 'Top wide', offset: [0, 8, 3], focalLength: 28 },
   { id: 'top-45', labelKey: 'Top 45°', offset: [0, 5, 5], focalLength: 35 },
-  { id: 'low-up', labelKey: 'Low angle up', offset: [0, -0.7, 3.3], focalLength: 50 },
-  { id: 'low-wide', labelKey: 'Low angle wide', offset: [0, -0.6, 5], focalLength: 24 },
-  { id: 'shoulder-left', labelKey: 'Over shoulder left', offset: [-0.9, 0.1, -1.3], focalLength: 50 },
-  { id: 'shoulder-right', labelKey: 'Over shoulder right', offset: [0.9, 0.1, -1.3], focalLength: 50 },
-  { id: 'bird-eye', labelKey: 'Bird eye', offset: [0, 12, 0.05], focalLength: 28 },
-  { id: 'dutch', labelKey: 'Dutch angle', offset: [0, 0.2, 4.5], focalLength: 50, roll: Math.PI / 8 },
+  {
+    id: 'low-up',
+    labelKey: 'Low angle up',
+    offset: [0, -0.7, 3.3],
+    focalLength: 50,
+  },
+  {
+    id: 'low-wide',
+    labelKey: 'Low angle wide',
+    offset: [0, -0.6, 5],
+    focalLength: 24,
+  },
+  {
+    id: 'shoulder-left',
+    labelKey: 'Over shoulder left',
+    offset: [-0.9, 0.1, -1.3],
+    focalLength: 50,
+  },
+  {
+    id: 'shoulder-right',
+    labelKey: 'Over shoulder right',
+    offset: [0.9, 0.1, -1.3],
+    focalLength: 50,
+  },
+  {
+    id: 'bird-eye',
+    labelKey: 'Bird eye',
+    offset: [0, 12, 0.05],
+    focalLength: 28,
+  },
+  {
+    id: 'dutch',
+    labelKey: 'Dutch angle',
+    offset: [0, 0.2, 4.5],
+    focalLength: 50,
+    roll: Math.PI / 8,
+  },
 ]
 
 const DEFAULT_DIRECTOR_STATE: Required<
@@ -202,7 +268,8 @@ export function CanvasDirectorWorkspace(props: CanvasDirectorWorkspaceProps) {
   const get = <K extends keyof typeof DEFAULT_DIRECTOR_STATE>(
     key: K
   ): (typeof DEFAULT_DIRECTOR_STATE)[K] =>
-    (stateRef.current[key] ?? DEFAULT_DIRECTOR_STATE[key]) as (typeof DEFAULT_DIRECTOR_STATE)[K]
+    (stateRef.current[key] ??
+      DEFAULT_DIRECTOR_STATE[key]) as (typeof DEFAULT_DIRECTOR_STATE)[K]
 
   // 打开期间的所有调整合并为单步撤销
   React.useEffect(() => {
@@ -223,7 +290,11 @@ export function CanvasDirectorWorkspace(props: CanvasDirectorWorkspaceProps) {
       if (viewMode === 'director') {
         const subjectWorld = new THREE.Vector3()
         engine.subject.getWorldPosition(subjectWorld)
-        engine.controls.target.set(subjectWorld.x, subjectWorld.y + 1, subjectWorld.z)
+        engine.controls.target.set(
+          subjectWorld.x,
+          subjectWorld.y + 1,
+          subjectWorld.z
+        )
       }
     }
   }, [viewMode])
@@ -304,7 +375,10 @@ export function CanvasDirectorWorkspace(props: CanvasDirectorWorkspaceProps) {
       roughness: 0.45,
       metalness: 0.1,
     })
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.34, 0.85, 8, 16), bodyMat)
+    const body = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.34, 0.85, 8, 16),
+      bodyMat
+    )
     body.position.y = 0.95
     body.castShadow = true
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.23, 24, 16), bodyMat)
@@ -351,7 +425,10 @@ export function CanvasDirectorWorkspace(props: CanvasDirectorWorkspaceProps) {
       side: THREE.BackSide,
       fog: false,
     })
-    const panoMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), panoMat)
+    const panoMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 48, 32),
+      panoMat
+    )
     panoMesh.visible = false
     scene.add(panoMesh)
 
@@ -359,9 +436,30 @@ export function CanvasDirectorWorkspace(props: CanvasDirectorWorkspaceProps) {
     const gizmoScene = new THREE.Scene()
     const axisLen = 1.1
     gizmoScene.add(
-      new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), axisLen, 0xff5f6d, 0.28, 0.16),
-      new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(), axisLen, 0x4ade80, 0.28, 0.16),
-      new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(), axisLen, 0x60a5fa, 0.28, 0.16)
+      new THREE.ArrowHelper(
+        new THREE.Vector3(1, 0, 0),
+        new THREE.Vector3(),
+        axisLen,
+        0xff5f6d,
+        0.28,
+        0.16
+      ),
+      new THREE.ArrowHelper(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(),
+        axisLen,
+        0x4ade80,
+        0.28,
+        0.16
+      ),
+      new THREE.ArrowHelper(
+        new THREE.Vector3(0, 0, 1),
+        new THREE.Vector3(),
+        axisLen,
+        0x60a5fa,
+        0.28,
+        0.16
+      )
     )
     const gizmoCam = new THREE.PerspectiveCamera(50, 1, 0.1, 20)
 
@@ -536,7 +634,9 @@ export function CanvasDirectorWorkspace(props: CanvasDirectorWorkspaceProps) {
       scene.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.Sprite) {
           obj.geometry?.dispose()
-          const materials = Array.isArray(obj.material) ? obj.material : [obj.material]
+          const materials = Array.isArray(obj.material)
+            ? obj.material
+            : [obj.material]
           materials.forEach((material) => {
             const mat = material as THREE.MeshBasicMaterial
             mat.map?.dispose()
@@ -653,7 +753,8 @@ export function CanvasDirectorWorkspace(props: CanvasDirectorWorkspaceProps) {
     if (!engine) return
     const color = new THREE.Color(state.skyColor ?? '#060608')
     engine.scene.background = color
-    if (engine.scene.fog instanceof THREE.Fog) engine.scene.fog.color.copy(color)
+    if (engine.scene.fog instanceof THREE.Fog)
+      engine.scene.fog.color.copy(color)
   }, [state.skyColor])
 
   const addCamera = (preset: DirectorCameraPreset) => {
@@ -808,7 +909,8 @@ export function CanvasDirectorWorkspace(props: CanvasDirectorWorkspaceProps) {
   else if (saveState === 'dirty') saveLabel = t('Unsaved changes')
   const panelBg = theme.toolbar.panel
   const border = `1px solid ${theme.toolbar.border}`
-  const sectionTitle = 'px-3 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wide'
+  const sectionTitle =
+    'px-3 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wide'
 
   const renderSlider = (
     label: string,
@@ -1202,7 +1304,10 @@ export function CanvasDirectorWorkspace(props: CanvasDirectorWorkspaceProps) {
                     </button>
                   </div>
                 ) : (
-                  <p className='text-[11px]' style={{ color: theme.node.muted }}>
+                  <p
+                    className='text-[11px]'
+                    style={{ color: theme.node.muted }}
+                  >
                     {t('No panorama added yet')}
                   </p>
                 )}
@@ -1300,9 +1405,7 @@ export function CanvasDirectorWorkspace(props: CanvasDirectorWorkspaceProps) {
                   )}
                   {renderSlider(
                     t('Roll'),
-                    Math.round(
-                      ((selectedCamera.roll ?? 0) * 180) / Math.PI
-                    ),
+                    Math.round(((selectedCamera.roll ?? 0) * 180) / Math.PI),
                     -45,
                     45,
                     1,

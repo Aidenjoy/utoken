@@ -18,18 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 // ===== 文件夹浏览 / 生成任务面板 / 项目回收站（移植 BeefTV folder browser、active task panel、recycle bin） =====
 
-import {
-  FolderOpen,
-  Loader2,
-  Locate,
-  RotateCcw,
-  Trash2,
-  X,
-} from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { FolderOpen, Loader2, Locate, RotateCcw, Trash2, X } from 'lucide-react'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
-
-import { useQuery } from '@tanstack/react-query'
 
 import {
   getCanvasRecycleProjects,
@@ -38,8 +30,8 @@ import {
 } from '../api'
 import type { CanvasTheme } from '../canvas-theme'
 import { CANVAS_NODE_TITLE_KEYS, type CanvasNode } from '../types'
-import { CanvasModal } from './canvas-modal'
 import { useCanvasMenuDismiss } from './canvas-menu-utils'
+import { CanvasModal } from './canvas-modal'
 
 export function CanvasFolderBrowser(props: {
   theme: CanvasTheme
@@ -99,30 +91,30 @@ export function CanvasFolderBrowser(props: {
             )
           }
           return (
-          <button
-            key={item.id}
-            type='button'
-            onClick={() => onLocate(item.id)}
-            className='flex flex-col gap-1.5 rounded-xl p-2 text-left transition-colors'
-            style={{ border: `1px solid ${theme.node.stroke}` }}
-            aria-label={t('Locate {{title}}', { title: item.title })}
-          >
-            <div
-              className='flex h-24 items-center justify-center overflow-hidden rounded-lg'
-              style={{ background: 'rgba(0,0,0,.25)' }}
+            <button
+              key={item.id}
+              type='button'
+              onClick={() => onLocate(item.id)}
+              className='flex flex-col gap-1.5 rounded-xl p-2 text-left transition-colors'
+              style={{ border: `1px solid ${theme.node.stroke}` }}
+              aria-label={t('Locate {{title}}', { title: item.title })}
             >
-              {preview}
-            </div>
-            <span
-              className='truncate text-xs font-medium'
-              style={{ color: theme.node.text }}
-            >
-              {item.title}
-            </span>
-            <span className='text-[10px]' style={{ color: theme.node.muted }}>
-              {t(CANVAS_NODE_TITLE_KEYS[item.type])}
-            </span>
-          </button>
+              <div
+                className='flex h-24 items-center justify-center overflow-hidden rounded-lg'
+                style={{ background: 'rgba(0,0,0,.25)' }}
+              >
+                {preview}
+              </div>
+              <span
+                className='truncate text-xs font-medium'
+                style={{ color: theme.node.text }}
+              >
+                {item.title}
+              </span>
+              <span className='text-[10px]' style={{ color: theme.node.muted }}>
+                {t(CANVAS_NODE_TITLE_KEYS[item.type])}
+              </span>
+            </button>
           )
         })}
       </div>
@@ -182,7 +174,10 @@ export function CanvasTaskPanel(props: {
         </button>
       </div>
       {tasks.length === 0 && (
-        <p className='px-3 py-4 text-center text-xs' style={{ color: theme.node.muted }}>
+        <p
+          className='px-3 py-4 text-center text-xs'
+          style={{ color: theme.node.muted }}
+        >
           {t('No running generation tasks')}
         </p>
       )}
@@ -207,9 +202,12 @@ export function CanvasTaskPanel(props: {
               >
                 {task.node.title}
               </p>
-              <p className='truncate text-[10px]' style={{ color: theme.node.muted }}>
-                {task.canvasTitle} · {t(CANVAS_NODE_TITLE_KEYS[task.node.type])} ·{' '}
-                {t('{{seconds}}s elapsed', { seconds })}
+              <p
+                className='truncate text-[10px]'
+                style={{ color: theme.node.muted }}
+              >
+                {task.canvasTitle} · {t(CANVAS_NODE_TITLE_KEYS[task.node.type])}{' '}
+                · {t('{{seconds}}s elapsed', { seconds })}
               </p>
             </div>
             <button
@@ -277,7 +275,12 @@ export function CanvasRecycleBin(props: {
   }
 
   return (
-    <CanvasModal theme={theme} title={t('Recycle bin')} onClose={onClose} width={640}>
+    <CanvasModal
+      theme={theme}
+      title={t('Recycle bin')}
+      onClose={onClose}
+      width={640}
+    >
       <div className='flex flex-col gap-3 p-4'>
         <div className='flex items-center gap-2'>
           <label
@@ -295,7 +298,10 @@ export function CanvasRecycleBin(props: {
             />
             {t('Select all')}
           </label>
-          <span className='ml-auto text-[11px]' style={{ color: theme.node.muted }}>
+          <span
+            className='ml-auto text-[11px]'
+            style={{ color: theme.node.muted }}
+          >
             {t('{{count}} projects', { count: items.length })}
           </span>
         </div>
@@ -372,13 +378,18 @@ export function CanvasRecycleBin(props: {
             style={{ background: 'rgba(239,68,68,.12)' }}
           >
             <p className='flex-1 text-xs' style={{ color: theme.node.text }}>
-              {t('Permanently delete selected projects? This cannot be undone.')}
+              {t(
+                'Permanently delete selected projects? This cannot be undone.'
+              )}
             </p>
             <button
               type='button'
               onClick={() => setConfirming(false)}
               className='h-7 rounded-lg px-2.5 text-[11px]'
-              style={{ border: `1px solid ${theme.node.stroke}`, color: theme.node.muted }}
+              style={{
+                border: `1px solid ${theme.node.stroke}`,
+                color: theme.node.muted,
+              }}
             >
               {t('Cancel')}
             </button>
@@ -400,7 +411,10 @@ export function CanvasRecycleBin(props: {
               disabled={busy || selected.length === 0}
               onClick={() => setConfirming(true)}
               className='flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs disabled:opacity-40'
-              style={{ border: `1px solid ${theme.node.stroke}`, color: theme.accent.danger }}
+              style={{
+                border: `1px solid ${theme.node.stroke}`,
+                color: theme.accent.danger,
+              }}
               aria-label={t('Delete forever')}
             >
               <Trash2 aria-hidden='true' className='size-3.5' />
@@ -411,7 +425,10 @@ export function CanvasRecycleBin(props: {
               disabled={busy || selected.length === 0}
               onClick={() => void run('restore')}
               className='flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium disabled:opacity-40'
-              style={{ background: theme.accent.primary, color: theme.accent.onPrimary }}
+              style={{
+                background: theme.accent.primary,
+                color: theme.accent.onPrimary,
+              }}
               aria-label={t('Restore selected')}
             >
               {busy ? (

@@ -549,7 +549,11 @@ export function collectUpstreamTexts(
     const node = nodeMap.get(current.id)
     if (!node) continue
     if (node.type === 'text') {
-      const content = (node.metadata.content ?? node.metadata.prompt ?? '').trim()
+      const content = (
+        node.metadata.content ??
+        node.metadata.prompt ??
+        ''
+      ).trim()
       if (content) {
         result.push({
           id: node.id,

@@ -57,10 +57,7 @@ import {
   CanvasCreateList,
   type CanvasCreateCommandId,
 } from './canvas-create-menu'
-import {
-  CanvasNodeToolbar,
-  type CanvasNodeToolId,
-} from './canvas-node-toolbar'
+import { CanvasNodeToolbar, type CanvasNodeToolId } from './canvas-node-toolbar'
 import { CanvasScriptTable } from './canvas-script-table'
 
 // ===== 画布节点卡片（移植自 BeefTV canvas-node：外置标题/四角缩放/连接轨/全类型渲染） =====
@@ -862,7 +859,12 @@ export const CanvasNodeView = React.memo(function CanvasNodeView(
       )
     }
 
-    if (node.type === 'upscale' && !hasMedia && !loading && status !== 'error') {
+    if (
+      node.type === 'upscale' &&
+      !hasMedia &&
+      !loading &&
+      status !== 'error'
+    ) {
       const imageCount =
         references.filter(
           (ref) =>
@@ -1094,36 +1096,39 @@ export const CanvasNodeView = React.memo(function CanvasNodeView(
           node.type === 'video' ||
           node.type === 'upscale' ||
           node.type === 'drawing') && (
-        <div aria-hidden='true' className='pointer-events-none absolute inset-0'>
-          {[1, 2].map((layer) => {
-            const entry = history[history.length - 1 - layer]
-            if (!entry) return null
-            return (
-              <div
-                key={entry.id}
-                className='absolute inset-0 overflow-hidden rounded-[14px]'
-                style={{
-                  background: theme.node.panel,
-                  boxShadow: `0 0 0 1px ${theme.node.stroke}`,
-                  transform: `translate(${layer * 7}px, ${layer * 7}px) scale(${1 - layer * 0.008})`,
-                  zIndex: -1,
-                }}
-              >
-                <img
-                  src={entry.url}
-                  alt=''
-                  draggable={false}
-                  className='size-full object-cover'
-                />
+          <div
+            aria-hidden='true'
+            className='pointer-events-none absolute inset-0'
+          >
+            {[1, 2].map((layer) => {
+              const entry = history[history.length - 1 - layer]
+              if (!entry) return null
+              return (
                 <div
-                  className='absolute inset-0'
-                  style={{ background: `rgba(0,0,0,${0.28 + layer * 0.18})` }}
-                />
-              </div>
-            )
-          })}
-        </div>
-      )}
+                  key={entry.id}
+                  className='absolute inset-0 overflow-hidden rounded-[14px]'
+                  style={{
+                    background: theme.node.panel,
+                    boxShadow: `0 0 0 1px ${theme.node.stroke}`,
+                    transform: `translate(${layer * 7}px, ${layer * 7}px) scale(${1 - layer * 0.008})`,
+                    zIndex: -1,
+                  }}
+                >
+                  <img
+                    src={entry.url}
+                    alt=''
+                    draggable={false}
+                    className='size-full object-cover'
+                  />
+                  <div
+                    className='absolute inset-0'
+                    style={{ background: `rgba(0,0,0,${0.28 + layer * 0.18})` }}
+                  />
+                </div>
+              )
+            })}
+          </div>
+        )}
       {/* 外置标题（随缩放反向补偿，保持可读） */}
       <div
         className='absolute -top-7 left-0 flex items-center gap-1.5'
@@ -1216,47 +1221,47 @@ export const CanvasNodeView = React.memo(function CanvasNodeView(
             node.type === 'video' ||
             node.type === 'upscale' ||
             node.type === 'drawing') && (
-          <div
-            data-no-drag
-            className='absolute top-2 left-2 z-20 flex items-center gap-0.5 rounded-lg bg-black/55 px-1 py-0.5 text-white backdrop-blur-sm'
-            onPointerDown={(event) => event.stopPropagation()}
-          >
-            <button
-              type='button'
-              disabled={historyIndex <= 0}
-              onClick={() =>
-                patchMetadata({
-                  url: history[historyIndex - 1].url,
-                  historyIndex: historyIndex - 1,
-                })
-              }
-              className='flex size-5 items-center justify-center rounded disabled:opacity-35'
-              aria-label={t('Previous version')}
-              title={t('Previous version')}
+            <div
+              data-no-drag
+              className='absolute top-2 left-2 z-20 flex items-center gap-0.5 rounded-lg bg-black/55 px-1 py-0.5 text-white backdrop-blur-sm'
+              onPointerDown={(event) => event.stopPropagation()}
             >
-              <ChevronLeft aria-hidden='true' className='size-3' />
-            </button>
-            <History aria-hidden='true' className='size-3' />
-            <span className='text-[10px] tabular-nums'>
-              {historyIndex + 1}/{history.length}
-            </span>
-            <button
-              type='button'
-              disabled={historyIndex >= history.length - 1}
-              onClick={() =>
-                patchMetadata({
-                  url: history[historyIndex + 1].url,
-                  historyIndex: historyIndex + 1,
-                })
-              }
-              className='flex size-5 items-center justify-center rounded disabled:opacity-35'
-              aria-label={t('Next version')}
-              title={t('Next version')}
-            >
-              <ChevronRight aria-hidden='true' className='size-3' />
-            </button>
-          </div>
-        )}
+              <button
+                type='button'
+                disabled={historyIndex <= 0}
+                onClick={() =>
+                  patchMetadata({
+                    url: history[historyIndex - 1].url,
+                    historyIndex: historyIndex - 1,
+                  })
+                }
+                className='flex size-5 items-center justify-center rounded disabled:opacity-35'
+                aria-label={t('Previous version')}
+                title={t('Previous version')}
+              >
+                <ChevronLeft aria-hidden='true' className='size-3' />
+              </button>
+              <History aria-hidden='true' className='size-3' />
+              <span className='text-[10px] tabular-nums'>
+                {historyIndex + 1}/{history.length}
+              </span>
+              <button
+                type='button'
+                disabled={historyIndex >= history.length - 1}
+                onClick={() =>
+                  patchMetadata({
+                    url: history[historyIndex + 1].url,
+                    historyIndex: historyIndex + 1,
+                  })
+                }
+                className='flex size-5 items-center justify-center rounded disabled:opacity-35'
+                aria-label={t('Next version')}
+                title={t('Next version')}
+              >
+                <ChevronRight aria-hidden='true' className='size-3' />
+              </button>
+            </div>
+          )}
         {renderBody()}
       </div>
 

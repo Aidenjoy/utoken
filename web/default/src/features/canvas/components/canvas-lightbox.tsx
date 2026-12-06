@@ -16,14 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  Columns2,
-  Download,
-  Info,
-  ZoomIn,
-  ZoomOut,
-  X,
-} from 'lucide-react'
+import { Columns2, Download, Info, ZoomIn, ZoomOut, X } from 'lucide-react'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -72,7 +65,10 @@ export function CanvasLightbox(props: {
       event.preventDefault()
       event.stopPropagation()
       setZoom((prev) =>
-        Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, prev * (event.deltaY > 0 ? 1 / 1.15 : 1.15)))
+        Math.min(
+          MAX_ZOOM,
+          Math.max(MIN_ZOOM, prev * (event.deltaY > 0 ? 1 / 1.15 : 1.15))
+        )
       )
     }
     stage.addEventListener('wheel', handleWheel, { passive: false })
@@ -85,8 +81,7 @@ export function CanvasLightbox(props: {
   const isVideo = node.type === 'video'
   const isAudio = node.type === 'audio'
   const isImage = !isVideo && !isAudio
-  const compareEntry =
-    compareIndex !== null ? history[compareIndex] : undefined
+  const compareEntry = compareIndex !== null ? history[compareIndex] : undefined
 
   const resetView = () => {
     setZoom(1)
@@ -107,7 +102,12 @@ export function CanvasLightbox(props: {
       )
     } else if (isAudio) {
       media = (
-        <audio src={src} controls autoPlay={!label} className='w-full max-w-md' />
+        <audio
+          src={src}
+          controls
+          autoPlay={!label}
+          className='w-full max-w-md'
+        />
       )
     } else {
       media = (
@@ -142,9 +142,13 @@ export function CanvasLightbox(props: {
   if (node.metadata.prompt) {
     infoRows.push({ label: t('Prompt'), value: node.metadata.prompt })
   }
-  if (node.metadata.size) infoRows.push({ label: t('Image size'), value: node.metadata.size })
+  if (node.metadata.size)
+    infoRows.push({ label: t('Image size'), value: node.metadata.size })
   if (node.metadata.aspectRatio) {
-    infoRows.push({ label: t('Aspect ratio'), value: node.metadata.aspectRatio })
+    infoRows.push({
+      label: t('Aspect ratio'),
+      value: node.metadata.aspectRatio,
+    })
   }
   if (node.metadata.resolution) {
     infoRows.push({ label: t('Resolution'), value: node.metadata.resolution })
@@ -164,7 +168,10 @@ export function CanvasLightbox(props: {
       value: String(node.metadata.generationId),
     })
   }
-  infoRows.push({ label: t('Status'), value: t(node.metadata.status ?? 'idle') })
+  infoRows.push({
+    label: t('Status'),
+    value: t(node.metadata.status ?? 'idle'),
+  })
 
   return (
     <div
@@ -224,7 +231,11 @@ export function CanvasLightbox(props: {
               )
             }
             className='flex size-8 items-center justify-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20'
-            style={compareIndex !== null ? { background: 'rgba(255,255,255,.3)' } : undefined}
+            style={
+              compareIndex !== null
+                ? { background: 'rgba(255,255,255,.3)' }
+                : undefined
+            }
             aria-label={t('Compare versions')}
             title={t('Compare versions')}
           >
@@ -269,7 +280,10 @@ export function CanvasLightbox(props: {
         <div
           ref={stageRef}
           className='flex min-h-0 min-w-0 flex-1 items-center justify-center gap-3 overflow-hidden'
-          style={{ cursor: isImage && zoom > 1 ? 'grab' : 'default', touchAction: 'none' }}
+          style={{
+            cursor: isImage && zoom > 1 ? 'grab' : 'default',
+            touchAction: 'none',
+          }}
           onPointerDown={(event) => {
             if (!isImage || zoom <= 1 || compareEntry) return
             event.currentTarget.setPointerCapture(event.pointerId)
@@ -300,7 +314,10 @@ export function CanvasLightbox(props: {
         >
           {compareEntry
             ? [
-                mediaElement(compareEntry.url, t('Version {{n}}', { n: (compareIndex ?? 0) + 1 })),
+                mediaElement(
+                  compareEntry.url,
+                  t('Version {{n}}', { n: (compareIndex ?? 0) + 1 })
+                ),
                 mediaElement(url, t('Current version')),
               ]
             : mediaElement(url)}

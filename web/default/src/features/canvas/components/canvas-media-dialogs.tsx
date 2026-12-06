@@ -30,9 +30,13 @@ function loadImage(url: string): Promise<HTMLImageElement> {
     const img = new Image()
     img.crossOrigin = 'anonymous'
     img.addEventListener('load', () => resolve(img), { once: true })
-    img.addEventListener('error', () => reject(new Error('image load failed')), {
-      once: true,
-    })
+    img.addEventListener(
+      'error',
+      () => reject(new Error('image load failed')),
+      {
+        once: true,
+      }
+    )
     img.src = url
   })
 }
@@ -143,7 +147,12 @@ export function CanvasCropDialog(props: {
   }
 
   return (
-    <CanvasModal theme={theme} title={t('Crop image')} onClose={onClose} width={680}>
+    <CanvasModal
+      theme={theme}
+      title={t('Crop image')}
+      onClose={onClose}
+      width={680}
+    >
       <div className='flex flex-col gap-3 p-4'>
         <div className='flex flex-wrap items-center gap-1.5'>
           {CROP_ASPECTS.map((aspect) => (
@@ -173,7 +182,10 @@ export function CanvasCropDialog(props: {
         <div
           ref={stageRef}
           className='relative w-full cursor-crosshair overflow-hidden rounded-xl select-none'
-          style={{ border: `1px solid ${theme.node.stroke}`, touchAction: 'none' }}
+          style={{
+            border: `1px solid ${theme.node.stroke}`,
+            touchAction: 'none',
+          }}
           onPointerDown={(event) => {
             if (!img) return
             event.currentTarget.setPointerCapture(event.pointerId)
@@ -231,7 +243,10 @@ export function CanvasCropDialog(props: {
             type='button'
             onClick={onClose}
             className='h-8 rounded-lg px-3 text-xs'
-            style={{ border: `1px solid ${theme.node.stroke}`, color: theme.node.muted }}
+            style={{
+              border: `1px solid ${theme.node.stroke}`,
+              color: theme.node.muted,
+            }}
           >
             {t('Cancel')}
           </button>
@@ -240,10 +255,15 @@ export function CanvasCropDialog(props: {
             disabled={busy || !rect || rect.w < 8 || rect.h < 8}
             onClick={() => void apply()}
             className='flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium disabled:opacity-40'
-            style={{ background: theme.accent.primary, color: theme.accent.onPrimary }}
+            style={{
+              background: theme.accent.primary,
+              color: theme.accent.onPrimary,
+            }}
             aria-label={t('Apply crop')}
           >
-            {busy && <Loader2 aria-hidden='true' className='size-3.5 animate-spin' />}
+            {busy && (
+              <Loader2 aria-hidden='true' className='size-3.5 animate-spin' />
+            )}
             {t('Apply crop')}
           </button>
         </div>
@@ -309,7 +329,12 @@ export function CanvasSplitDialog(props: {
   }
 
   return (
-    <CanvasModal theme={theme} title={t('Split into grid')} onClose={onClose} width={620}>
+    <CanvasModal
+      theme={theme}
+      title={t('Split into grid')}
+      onClose={onClose}
+      width={620}
+    >
       <div className='flex flex-col gap-3 p-4'>
         <div className='flex items-center gap-1.5'>
           {[2, 3, 4].map((size) => (
@@ -327,7 +352,10 @@ export function CanvasSplitDialog(props: {
               {size}×{size}
             </button>
           ))}
-          <span className='ml-auto text-[11px]' style={{ color: theme.node.muted }}>
+          <span
+            className='ml-auto text-[11px]'
+            style={{ color: theme.node.muted }}
+          >
             {t('{{count}} pieces', { count: grid * grid })}
           </span>
         </div>
@@ -365,7 +393,10 @@ export function CanvasSplitDialog(props: {
             type='button'
             onClick={onClose}
             className='h-8 rounded-lg px-3 text-xs'
-            style={{ border: `1px solid ${theme.node.stroke}`, color: theme.node.muted }}
+            style={{
+              border: `1px solid ${theme.node.stroke}`,
+              color: theme.node.muted,
+            }}
           >
             {t('Cancel')}
           </button>
@@ -374,10 +405,15 @@ export function CanvasSplitDialog(props: {
             disabled={busy || !img}
             onClick={() => void apply()}
             className='flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium disabled:opacity-40'
-            style={{ background: theme.accent.primary, color: theme.accent.onPrimary }}
+            style={{
+              background: theme.accent.primary,
+              color: theme.accent.onPrimary,
+            }}
             aria-label={t('Apply split')}
           >
-            {busy && <Loader2 aria-hidden='true' className='size-3.5 animate-spin' />}
+            {busy && (
+              <Loader2 aria-hidden='true' className='size-3.5 animate-spin' />
+            )}
             {t('Apply split')}
           </button>
         </div>
@@ -431,7 +467,12 @@ export function CanvasFrameDialog(props: {
   }
 
   return (
-    <CanvasModal theme={theme} title={t('Extract frame')} onClose={onClose} width={680}>
+    <CanvasModal
+      theme={theme}
+      title={t('Extract frame')}
+      onClose={onClose}
+      width={680}
+    >
       <div className='flex flex-col gap-3 p-4'>
         <video
           ref={videoRef}
@@ -462,7 +503,10 @@ export function CanvasFrameDialog(props: {
             type='button'
             onClick={() => void seekTo(0)}
             className='h-7 rounded-md px-2.5 text-[11px]'
-            style={{ border: `1px solid ${theme.node.stroke}`, color: theme.node.text }}
+            style={{
+              border: `1px solid ${theme.node.stroke}`,
+              color: theme.node.text,
+            }}
             aria-label={t('First frame')}
           >
             {t('First frame')}
@@ -471,12 +515,18 @@ export function CanvasFrameDialog(props: {
             type='button'
             onClick={() => void seekTo(duration - 0.05)}
             className='h-7 rounded-md px-2.5 text-[11px]'
-            style={{ border: `1px solid ${theme.node.stroke}`, color: theme.node.text }}
+            style={{
+              border: `1px solid ${theme.node.stroke}`,
+              color: theme.node.text,
+            }}
             aria-label={t('Last frame')}
           >
             {t('Last frame')}
           </button>
-          <span className='ml-auto text-[11px] tabular-nums' style={{ color: theme.node.muted }}>
+          <span
+            className='ml-auto text-[11px] tabular-nums'
+            style={{ color: theme.node.muted }}
+          >
             {time.toFixed(2)}s / {duration.toFixed(2)}s
           </span>
         </div>
@@ -485,7 +535,10 @@ export function CanvasFrameDialog(props: {
             type='button'
             onClick={onClose}
             className='h-8 rounded-lg px-3 text-xs'
-            style={{ border: `1px solid ${theme.node.stroke}`, color: theme.node.muted }}
+            style={{
+              border: `1px solid ${theme.node.stroke}`,
+              color: theme.node.muted,
+            }}
           >
             {t('Cancel')}
           </button>
@@ -494,10 +547,15 @@ export function CanvasFrameDialog(props: {
             disabled={busy || !duration}
             onClick={() => void capture()}
             className='flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium disabled:opacity-40'
-            style={{ background: theme.accent.primary, color: theme.accent.onPrimary }}
+            style={{
+              background: theme.accent.primary,
+              color: theme.accent.onPrimary,
+            }}
             aria-label={t('Save current frame as image node')}
           >
-            {busy && <Loader2 aria-hidden='true' className='size-3.5 animate-spin' />}
+            {busy && (
+              <Loader2 aria-hidden='true' className='size-3.5 animate-spin' />
+            )}
             {t('Save current frame as image node')}
           </button>
         </div>

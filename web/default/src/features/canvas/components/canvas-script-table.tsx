@@ -151,10 +151,7 @@ export function CanvasScriptTable(props: CanvasScriptTableProps) {
   const headerCell = 'px-2 py-1.5 text-left text-[10px] font-semibold'
 
   return (
-    <div
-      className='flex size-full min-h-0 flex-col'
-      data-canvas-no-zoom
-    >
+    <div className='flex size-full min-h-0 flex-col' data-canvas-no-zoom>
       {/* 头部：标题 + 统计 + 上传/放大/更多 */}
       <div className='flex shrink-0 items-center gap-2 px-3 pt-2.5 pb-1.5'>
         <Clapperboard

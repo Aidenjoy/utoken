@@ -171,7 +171,10 @@ export function CanvasUpscalePanel(props: CanvasUpscalePanelProps) {
             : t('No upscale model available')}
         </button>
       </div>
-      <p className='text-[10px] leading-relaxed' style={{ color: theme.node.faint }}>
+      <p
+        className='text-[10px] leading-relaxed'
+        style={{ color: theme.node.faint }}
+      >
         {t(
           'Each connected image is enhanced with the settings above and saved as a new image node.'
         )}

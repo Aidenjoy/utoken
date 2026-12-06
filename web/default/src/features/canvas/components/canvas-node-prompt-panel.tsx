@@ -163,7 +163,14 @@ const VIDEO_ASPECT_OPTIONS = [
   '21:9',
 ]
 const VIDEO_RESOLUTION_OPTIONS = ['480p', '720p', '1080p']
-const AUDIO_VOICE_OPTIONS = ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer']
+const AUDIO_VOICE_OPTIONS = [
+  'alloy',
+  'echo',
+  'fable',
+  'onyx',
+  'nova',
+  'shimmer',
+]
 const AUDIO_FORMAT_OPTIONS = ['mp3', 'opus', 'aac', 'flac', 'wav']
 const AUDIO_SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
@@ -347,7 +354,8 @@ export function CanvasNodePromptPanel(props: CanvasNodePromptPanelProps) {
   // 其余供应商（如方舟 seedream）协议无此参数，不展示点了不生效的档位
   const imageModelLower = (modelName ?? '').toLowerCase()
   const qualitySupported =
-    imageModelLower.includes('gpt-image') || imageModelLower.includes('dall-e-3')
+    imageModelLower.includes('gpt-image') ||
+    imageModelLower.includes('dall-e-3')
   const backgroundSupported = imageModelLower.includes('gpt-image')
   const qualityLabel =
     IMAGE_QUALITY_OPTIONS.find((option) => option.value === imageQuality)
@@ -622,7 +630,9 @@ export function CanvasNodePromptPanel(props: CanvasNodePromptPanelProps) {
                   ? { 'data-canvas-text-ref': ref.id }
                   : {})}
                 title={
-                  ref.text ? `${ref.title}\n${ref.text.slice(0, 80)}` : ref.title
+                  ref.text
+                    ? `${ref.title}\n${ref.text.slice(0, 80)}`
+                    : ref.title
                 }
                 className='group/tile relative flex size-11 shrink-0 items-center justify-center rounded-[10px]'
                 style={{
@@ -631,7 +641,7 @@ export function CanvasNodePromptPanel(props: CanvasNodePromptPanelProps) {
                 }}
               >
                 {tileIcon}
-                <span className='absolute -left-1 -top-1 flex size-4 items-center justify-center rounded-full bg-black text-[9px] font-semibold text-white transition-opacity group-hover/tile:opacity-0'>
+                <span className='absolute -top-1 -left-1 flex size-4 items-center justify-center rounded-full bg-black text-[9px] font-semibold text-white transition-opacity group-hover/tile:opacity-0'>
                   {ordinal}
                 </span>
                 <button
@@ -640,7 +650,7 @@ export function CanvasNodePromptPanel(props: CanvasNodePromptPanelProps) {
                   aria-label={t('Remove reference {{title}}', {
                     title: ref.title,
                   })}
-                  className='absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full border border-current opacity-0 transition-opacity group-hover/tile:opacity-100'
+                  className='absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border border-current opacity-0 transition-opacity group-hover/tile:opacity-100'
                   style={{ background: theme.node.panel }}
                 >
                   <X aria-hidden='true' className='size-3' />
@@ -871,8 +881,10 @@ export function CanvasNodePromptPanel(props: CanvasNodePromptPanelProps) {
                     <div className='grid grid-cols-5 gap-1.5'>
                       {IMAGE_RATIO_OPTIONS.map((ratio) => {
                         const [rw, rh] = ratio.split(':').map(Number)
-                        const glyphW = rw >= rh ? 18 : Math.round((18 * rw) / rh)
-                        const glyphH = rw >= rh ? Math.round((18 * rh) / rw) : 18
+                        const glyphW =
+                          rw >= rh ? 18 : Math.round((18 * rw) / rh)
+                        const glyphH =
+                          rw >= rh ? Math.round((18 * rh) / rw) : 18
                         const selected = imageRatio === ratio
                         return (
                           <button
@@ -944,7 +956,9 @@ export function CanvasNodePromptPanel(props: CanvasNodePromptPanelProps) {
                           <button
                             key={ratio}
                             type='button'
-                            onClick={() => onPatchMetadata({ aspectRatio: ratio })}
+                            onClick={() =>
+                              onPatchMetadata({ aspectRatio: ratio })
+                            }
                             className='flex h-14 flex-col items-center justify-center gap-1 rounded-lg transition-colors'
                             style={
                               selected
@@ -1003,7 +1017,9 @@ export function CanvasNodePromptPanel(props: CanvasNodePromptPanelProps) {
                       step={1}
                       value={videoDuration}
                       onChange={(event) =>
-                        onPatchMetadata({ duration: Number(event.target.value) })
+                        onPatchMetadata({
+                          duration: Number(event.target.value),
+                        })
                       }
                       aria-label={t('Video duration')}
                       className='w-full cursor-pointer'
@@ -1017,7 +1033,8 @@ export function CanvasNodePromptPanel(props: CanvasNodePromptPanelProps) {
                       { value: 'off', label: t('Off') },
                     ],
                     videoAudio ? 'on' : 'off',
-                    (value) => onPatchMetadata({ generateAudio: value === 'on' })
+                    (value) =>
+                      onPatchMetadata({ generateAudio: value === 'on' })
                   )}
                   {renderSegments(
                     t('Generation count'),

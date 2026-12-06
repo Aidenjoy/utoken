@@ -73,13 +73,16 @@ import { CanvasMenuPanel } from './components/canvas-menu'
 import { modKey } from './components/canvas-menu-utils'
 import { CanvasMiniMap } from './components/canvas-mini-map'
 import { CanvasNodeView, type CanvasNodePatch } from './components/canvas-node'
-import { CanvasNodePromptPanel, type CanvasNodeReference } from './components/canvas-node-prompt-panel'
-import type { CanvasNodeToolId } from './components/canvas-node-toolbar'
 import {
   CanvasNodeInfoModal,
   CanvasTextEditModal,
 } from './components/canvas-node-dialogs'
+import {
+  CanvasNodePromptPanel,
+  type CanvasNodeReference,
+} from './components/canvas-node-prompt-panel'
 import { CanvasNodeSearch } from './components/canvas-node-search'
+import type { CanvasNodeToolId } from './components/canvas-node-toolbar'
 import {
   CanvasFolderBrowser,
   CanvasTaskPanel,
@@ -1229,9 +1232,7 @@ export function CanvasEditorPage(props: { projectId: number }) {
                       childType,
                       {
                         x: liveNode.position.x + liveNode.width + 100,
-                        y:
-                          liveNode.position.y +
-                          index * (liveNode.height + 60),
+                        y: liveNode.position.y + index * (liveNode.height + 60),
                       },
                       liveNode.title
                     )
@@ -1565,8 +1566,7 @@ export function CanvasEditorPage(props: { projectId: number }) {
       node.metadata = {
         ...node.metadata,
         url: generation.kind === 'text' ? undefined : generation.resultUrl,
-        content:
-          generation.kind === 'text' ? generation.resultText : undefined,
+        content: generation.kind === 'text' ? generation.resultText : undefined,
         prompt: generation.prompt,
         status: 'success',
         generationId: generation.id,
@@ -1823,11 +1823,7 @@ export function CanvasEditorPage(props: { projectId: number }) {
           const node = createCanvasNode(
             'image',
             {
-              x:
-                source.position.x +
-                source.width +
-                100 +
-                (index % size) * 284,
+              x: source.position.x + source.width + 100 + (index % size) * 284,
               y: source.position.y + Math.floor(index / size) * 284,
             },
             `${t('Split piece')} ${index + 1}`
@@ -1975,7 +1971,16 @@ export function CanvasEditorPage(props: { projectId: number }) {
           return
       }
     },
-    [generate, extractAudio, t, recordHistory, updateActiveTab, patchNode, duplicateNodes, deleteNodes]
+    [
+      generate,
+      extractAudio,
+      t,
+      recordHistory,
+      updateActiveTab,
+      patchNode,
+      duplicateNodes,
+      deleteNodes,
+    ]
   )
 
   const selectedNodes = React.useCallback(() => {
@@ -2004,9 +2009,7 @@ export function CanvasEditorPage(props: { projectId: number }) {
         if (subset.length < 3) return
         const horizontal = mode === 'distributeX'
         const sorted = [...subset].sort((a, b) =>
-          horizontal
-            ? a.position.x - b.position.x
-            : a.position.y - b.position.y
+          horizontal ? a.position.x - b.position.x : a.position.y - b.position.y
         )
         const first = sorted[0]
         const last = sorted.at(-1)
@@ -2060,8 +2063,7 @@ export function CanvasEditorPage(props: { projectId: number }) {
       const subset = selectedNodes()
       if (subset.length < 2) return
       const sorted = [...subset].sort(
-        (a, b) =>
-          a.position.y - b.position.y || a.position.x - b.position.x
+        (a, b) => a.position.y - b.position.y || a.position.x - b.position.x
       )
       const minX = Math.min(...sorted.map((n) => n.position.x))
       const minY = Math.min(...sorted.map((n) => n.position.y))
@@ -2132,8 +2134,7 @@ export function CanvasEditorPage(props: { projectId: number }) {
     const subset = selectedNodes()
     if (subset.length < 2) return
     const sorted = [...subset].sort(
-      (a, b) =>
-        a.position.x - b.position.x || a.position.y - b.position.y
+      (a, b) => a.position.x - b.position.x || a.position.y - b.position.y
     )
     const tab = activeTabOf(docRef.current)
     if (!tab) return
@@ -2456,7 +2457,14 @@ export function CanvasEditorPage(props: { projectId: number }) {
         created.map((child, index) => generate(child, [inputs[index].url]))
       ).finally(() => setBatchUpscaleBusy(false))
     },
-    [t, imageModelConfigured, openSettings, recordHistory, updateActiveTab, generate]
+    [
+      t,
+      imageModelConfigured,
+      openSettings,
+      recordHistory,
+      updateActiveTab,
+      generate,
+    ]
   )
 
   const goHome = React.useCallback(() => {
@@ -2907,8 +2915,7 @@ export function CanvasEditorPage(props: { projectId: number }) {
   const panelNode =
     !focusMode && selection.nodeIds.length === 1
       ? visibleNodes.find(
-          (n) =>
-            n.id === selection.nodeIds[0] && PANEL_NODE_TYPES.has(n.type)
+          (n) => n.id === selection.nodeIds[0] && PANEL_NODE_TYPES.has(n.type)
         )
       : undefined
   const panelWidth = panelNode
@@ -2924,7 +2931,9 @@ export function CanvasEditorPage(props: { projectId: number }) {
   const panelImageCount = panelNode
     ? panelRefs.filter(
         (r) =>
-          (r.type === 'image' || r.type === 'drawing' || r.type === 'upscale') &&
+          (r.type === 'image' ||
+            r.type === 'drawing' ||
+            r.type === 'upscale') &&
           r.url
       ).length + (panelNode.metadata.sourceUrl ? 1 : 0)
     : 0

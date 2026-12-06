@@ -53,7 +53,11 @@ export function encodeWavBuffer(buffer: AudioBuffer): Blob {
   for (let frame = 0; frame < frames; frame++) {
     for (let channel = 0; channel < channels; channel++) {
       const sample = Math.max(-1, Math.min(1, channelData[channel][frame]))
-      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true)
+      view.setInt16(
+        offset,
+        sample < 0 ? sample * 0x8000 : sample * 0x7fff,
+        true
+      )
       offset += 2
     }
   }
