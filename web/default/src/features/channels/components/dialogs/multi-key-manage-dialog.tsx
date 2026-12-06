@@ -36,6 +36,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
   getMultiKeyStatus,
@@ -71,6 +73,10 @@ export function MultiKeyManageDialog({
   const { t } = useTranslation()
   const { currentRow } = useChannels()
   const queryClient = useQueryClient()
+  // 删除密钥会改写密钥内容，仅超级管理员可操作
+  const isRoot = useAuthStore(
+    (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
+  )
 
   // Data state
   const [isLoading, setIsLoading] = useState(false)
@@ -327,7 +333,7 @@ export function MultiKeyManageDialog({
                 </Button>
               )}
 
-              {autoDisabledCount > 0 && (
+              {isRoot && autoDisabledCount > 0 && (
                 <Button
                   variant='destructive'
                   size='sm'

@@ -226,7 +226,8 @@ func FetchUpstreamModels(c *gin.Context) {
 		return
 	}
 
-	channel, err := model.GetChannelById(id, true)
+	// 完整密钥仅超级管理员可见，普通管理员拿到的是不含 key 的渠道数据。
+	channel, err := model.GetChannelById(id, c.GetInt("role") >= common.RoleRootUser)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -234,9 +235,13 @@ func FetchUpstreamModels(c *gin.Context) {
 
 	ids, err := fetchChannelUpstreamModelIDs(channel)
 	if err != nil {
+		errMsg := err.Error()
+		if c.GetInt("role") < common.RoleRootUser {
+			errMsg = common.MaskSensitiveInfo(errMsg)
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
-			"message": fmt.Sprintf("获取模型列表失败: %s", err.Error()),
+			"message": fmt.Sprintf("获取模型列表失败: %s", errMsg),
 		})
 		return
 	}
@@ -275,7 +280,7 @@ func SearchChannels(c *gin.Context) {
 	enableTagMode, _ := strconv.ParseBool(c.Query("tag_mode"))
 	channelData := make([]*model.Channel, 0)
 	if enableTagMode {
-		tags, err := model.SearchTags(keyword, group, modelKeyword, idSort)
+		tags, err := model.SearchTags(keyword, group, modelKeyword, idSort, c.GetInt("role") >= common.RoleRootUser)
 		if err != nil {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
@@ -300,7 +305,7 @@ func SearchChannels(c *gin.Context) {
 			}
 		}
 	} else {
-		channels, err := model.SearchChannels(keyword, group, modelKeyword, idSort, sortOptions)
+		channels, err := model.SearchChannels(keyword, group, modelKeyword, idSort, c.GetInt("role") >= common.RoleRootUser, sortOptions)
 		if err != nil {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
@@ -411,6 +416,10 @@ func GetChannel(c *gin.Context) {
 // GetChannelKey 获取渠道密钥（需要通过安全验证中间件）
 // 此函数依赖 SecureVerificationRequired 中间件，确保用户已通过安全验证
 func GetChannelKey(c *gin.Context) {
+	if c.GetInt("role") < common.RoleRootUser {
+		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
+		return
+	}
 	channelId, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		common.ApiError(c, fmt.Errorf("渠道ID格式错误: %v", err))
@@ -926,6 +935,11 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
+	// 密钥内容仅超级管理员可回写；普通管理员留空 key 时 GORM 跳过该列，其余字段照常编辑。
+	if c.GetInt("role") < common.RoleRootUser && strings.TrimSpace(channel.Key) != "" {
+		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
+		return
+	}
 	clearChannelReadOnlyFields(&channel, requestData)
 
 	// 使用统一的校验函数
@@ -1429,6 +1443,12 @@ func ManageMultiKeys(c *gin.Context) {
 		return
 	}
 
+	// 删除密钥会改写密钥内容，仅超级管理员可操作；启停仅变更状态，管理员保留。
+	if (request.Action == "delete_key" || request.Action == "delete_disabled_keys") && c.GetInt("role") < common.RoleRootUser {
+		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
+		return
+	}
+
 	channel, err := model.GetChannelById(request.ChannelId, true)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
@@ -1508,10 +1528,13 @@ func ManageMultiKeys(c *gin.Context) {
 				}
 			}
 
-			// Create key preview (first 10 chars)
-			keyPreview := key
-			if len(key) > 10 {
-				keyPreview = key[:10] + "..."
+			// 密钥片段仅超级管理员可见
+			keyPreview := ""
+			if c.GetInt("role") >= common.RoleRootUser {
+				keyPreview = key
+				if len(key) > 10 {
+					keyPreview = key[:10] + "..."
+				}
 			}
 
 			allKeyStatusList = append(allKeyStatusList, KeyStatus{

@@ -4709,6 +4709,7 @@
     "Only selected fields will be overwritten. You can re-run the sync wizard if new conflicts appear.": "仅选定的字段将被覆盖。如果出现新的冲突，您可以重新运行同步向导。",
     "Only successful requests": "仅成功的请求",
     "Only successful requests count toward this limit.": "仅成功的请求计入此限制。",
+    "Only super administrators can view or modify channel keys": "仅超级管理员可查看或修改渠道密钥",
     "Only supplied copy is used. Check all text before publishing.": "只使用已填写的文案，发布前请核对全部文字。",
     "Only the current SKU is sent with the selected master.": "每次只发送当前SKU资料与选定母版。",
     "Only the first {{count}} keys are shown": "仅显示前 {{count}} 个密钥",

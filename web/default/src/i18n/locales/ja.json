@@ -4695,6 +4695,7 @@
     "Only selected fields will be overwritten. You can re-run the sync wizard if new conflicts appear.": "選択されたフィールドのみが上書きされます。新しい競合が発生した場合は、同期ウィザードを再実行できます。",
     "Only successful requests": "成功したリクエストのみ",
     "Only successful requests count toward this limit.": "成功したリクエストのみがこの制限にカウントされます。",
+    "Only super administrators can view or modify channel keys": "チャネルキーの閲覧・変更はスーパー管理者のみ可能です",
     "Only supplied copy is used. Check all text before publishing.": "入力した文言のみを使用します。公開前にすべての文字を確認してください。",
     "Only the current SKU is sent with the selected master.": "選択したマスターと現在のSKU情報のみを送信します。",
     "Only the first {{count}} keys are shown": "先頭 {{count}} 件のキーのみ表示しています",

@@ -4695,6 +4695,7 @@
     "Only selected fields will be overwritten. You can re-run the sync wizard if new conflicts appear.": "Seuls les champs sélectionnés seront écrasés. Vous pouvez relancer l'assistant de synchronisation si de nouveaux conflits apparaissent.",
     "Only successful requests": "Uniquement les requêtes réussies",
     "Only successful requests count toward this limit.": "Seules les requêtes réussies comptent pour cette limite.",
+    "Only super administrators can view or modify channel keys": "Seuls les super administrateurs peuvent consulter ou modifier les clés des canaux",
     "Only supplied copy is used. Check all text before publishing.": "Seul votre texte est utilisé. Relisez-le avant publication.",
     "Only the current SKU is sent with the selected master.": "Seules les données du SKU courant accompagnent le modèle choisi.",
     "Only the first {{count}} keys are shown": "Seules les {{count}} premières clés sont affichées",

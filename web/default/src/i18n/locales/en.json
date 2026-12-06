@@ -4695,6 +4695,7 @@
     "Only selected fields will be overwritten. You can re-run the sync wizard if new conflicts appear.": "Only selected fields will be overwritten. You can re-run the sync wizard if new conflicts appear.",
     "Only successful requests": "Only successful requests",
     "Only successful requests count toward this limit.": "Only successful requests count toward this limit.",
+    "Only super administrators can view or modify channel keys": "Only super administrators can view or modify channel keys",
     "Only supplied copy is used. Check all text before publishing.": "Only supplied copy is used. Check all text before publishing.",
     "Only the current SKU is sent with the selected master.": "Only the current SKU is sent with the selected master.",
     "Only the first {{count}} keys are shown": "Only the first {{count}} keys are shown",

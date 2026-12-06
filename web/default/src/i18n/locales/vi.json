@@ -4695,6 +4695,7 @@
     "Only selected fields will be overwritten. You can re-run the sync wizard if new conflicts appear.": "Chỉ các trường được chọn sẽ bị ghi đè. Bạn có thể chạy lại trình hướng dẫn đồng bộ hóa nếu có xung đột mới xuất hiện.",
     "Only successful requests": "Chỉ các yêu cầu thành công",
     "Only successful requests count toward this limit.": "Chỉ những yêu cầu thành công mới được tính vào giới hạn này.",
+    "Only super administrators can view or modify channel keys": "Chỉ quản trị viên cấp cao mới có thể xem hoặc sửa khóa kênh",
     "Only supplied copy is used. Check all text before publishing.": "Chỉ dùng nội dung đã nhập. Kiểm tra toàn bộ chữ trước khi đăng.",
     "Only the current SKU is sent with the selected master.": "Mỗi lần chỉ gửi thông tin SKU hiện tại cùng mẫu gốc đã chọn.",
     "Only the first {{count}} keys are shown": "Chỉ hiển thị {{count}} khóa đầu tiên",

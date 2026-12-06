@@ -4695,6 +4695,7 @@
     "Only selected fields will be overwritten. You can re-run the sync wizard if new conflicts appear.": "Будут перезаписаны только выбранные поля. Вы можете повторно запустить мастер синхронизации, если появятся новые конфликты.",
     "Only successful requests": "Только успешные запросы",
     "Only successful requests count toward this limit.": "Только успешные запросы учитываются в этом лимите.",
+    "Only super administrators can view or modify channel keys": "Только суперадминистраторы могут просматривать и изменять ключи каналов",
     "Only supplied copy is used. Check all text before publishing.": "Используется только ваш текст. Проверьте его перед публикацией.",
     "Only the current SKU is sent with the selected master.": "С выбранным образцом передаются только данные текущего SKU.",
     "Only the first {{count}} keys are shown": "Показаны только первые {{count}} ключей",

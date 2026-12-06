@@ -515,7 +515,7 @@ func GetChannelsByTag(tag string, idSort bool, selectAll bool, sortOptions ...Ch
 	return channels, err
 }
 
-func SearchChannels(keyword string, group string, model string, idSort bool, sortOptions ...ChannelSortOptions) ([]*Channel, error) {
+func SearchChannels(keyword string, group string, model string, idSort bool, matchKey bool, sortOptions ...ChannelSortOptions) ([]*Channel, error) {
 	var channels []*Channel
 	modelsCol := "`models`"
 
@@ -535,9 +535,15 @@ func SearchChannels(keyword string, group string, model string, idSort bool, sor
 	// 构造基础查询
 	baseQuery := DB.Model(&Channel{}).Omit("key")
 
-	// 构造WHERE子句
-	whereClause := "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
-	args := []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%", "%" + model + "%"}
+	// 构造WHERE子句；按完整 key 精确匹配仅对超级管理员开放，避免搜索成为密钥探测手段
+	matchClause := "id = ? OR name LIKE ? OR " + baseURLCol + " LIKE ?"
+	args := []any{common.String2Int(keyword), "%" + keyword + "%", "%" + keyword + "%"}
+	if matchKey {
+		matchClause = "id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?"
+		args = []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%"}
+	}
+	whereClause := "(" + matchClause + ") AND " + modelsCol + " LIKE ?"
+	args = append(args, "%" + model + "%")
 	baseQuery = ApplyChannelGroupFilter(baseQuery.Where(whereClause, args...), group)
 
 	// 执行查询
@@ -1056,7 +1062,7 @@ func GetPaginatedChannelTags(query *gorm.DB, offset int, limit int) ([]*string, 
 	return tags, err
 }
 
-func SearchTags(keyword string, group string, model string, idSort bool) ([]*string, error) {
+func SearchTags(keyword string, group string, model string, idSort bool, matchKey bool) ([]*string, error) {
 	var tags []*string
 	modelsCol := "`models`"
 
@@ -1079,9 +1085,15 @@ func SearchTags(keyword string, group string, model string, idSort bool) ([]*str
 	// 构造基础查询
 	baseQuery := DB.Model(&Channel{}).Omit("key")
 
-	// 构造WHERE子句
-	whereClause := "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
-	args := []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%", "%" + model + "%"}
+	// 构造WHERE子句；按完整 key 精确匹配仅对超级管理员开放，避免搜索成为密钥探测手段
+	matchClause := "id = ? OR name LIKE ? OR " + baseURLCol + " LIKE ?"
+	args := []any{common.String2Int(keyword), "%" + keyword + "%", "%" + keyword + "%"}
+	if matchKey {
+		matchClause = "id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?"
+		args = []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%"}
+	}
+	whereClause := "(" + matchClause + ") AND " + modelsCol + " LIKE ?"
+	args = append(args, "%" + model + "%")
 	baseQuery = ApplyChannelGroupFilter(baseQuery.Where(whereClause, args...), group)
 
 	subQuery := baseQuery.

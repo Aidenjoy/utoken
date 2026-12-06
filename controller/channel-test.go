@@ -862,9 +862,13 @@ func TestChannel(c *gin.Context) {
 	}
 	result := testChannel(requestCtx, channel, testUserID, testModel, endpointType, isStream)
 	if result.localErr != nil {
+		errMsg := result.localErr.Error()
+		if c.GetInt("role") < common.RoleRootUser {
+			errMsg = common.MaskSensitiveInfo(errMsg)
+		}
 		resp := gin.H{
 			"success": false,
-			"message": result.localErr.Error(),
+			"message": errMsg,
 			"time":    0.0,
 		}
 		if result.newAPIError != nil {
@@ -878,9 +882,13 @@ func TestChannel(c *gin.Context) {
 	go channel.UpdateResponseTime(milliseconds)
 	consumedTime := float64(milliseconds) / 1000.0
 	if result.newAPIError != nil {
+		errMsg := result.newAPIError.Error()
+		if c.GetInt("role") < common.RoleRootUser {
+			errMsg = common.MaskSensitiveInfo(errMsg)
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"success":    false,
-			"message":    result.newAPIError.Error(),
+			"message":    errMsg,
 			"time":       consumedTime,
 			"error_code": result.newAPIError.GetErrorCode(),
 		})

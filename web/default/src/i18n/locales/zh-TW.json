@@ -4695,6 +4695,7 @@
     "Only selected fields will be overwritten. You can re-run the sync wizard if new conflicts appear.": "僅選定的欄位將會被覆蓋。如果出現新的衝突，您可以重新執行同步精靈。",
     "Only successful requests": "僅成功的請求",
     "Only successful requests count toward this limit.": "僅成功的請求計入此限制。",
+    "Only super administrators can view or modify channel keys": "僅超級管理員可檢視或修改渠道密鑰",
     "Only supplied copy is used. Check all text before publishing.": "只使用已填寫的文案，發布前請核對全部文字。",
     "Only the current SKU is sent with the selected master.": "每次只傳送目前SKU資料與選定母版。",
     "Only the first {{count}} keys are shown": "僅顯示前 {{count}} 個密鑰",

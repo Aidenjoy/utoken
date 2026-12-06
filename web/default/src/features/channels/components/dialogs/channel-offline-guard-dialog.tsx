@@ -236,9 +236,15 @@ export function ChannelOfflineGuardDialog({
                     </span>
                   </div>
                   <div className='text-muted-foreground shrink-0'>
-                    {token.username && <span>#{token.user_id} {token.username}</span>}
+                    {token.username && (
+                      <span>
+                        #{token.user_id} {token.username}
+                      </span>
+                    )}
                     {token.video_model && (
-                      <span className='ml-2 font-mono'>{token.video_model}</span>
+                      <span className='ml-2 font-mono'>
+                        {token.video_model}
+                      </span>
                     )}
                   </div>
                 </div>

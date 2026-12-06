@@ -19,8 +19,9 @@ func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 		channelRoute.GET("/search", channelReadPermission, controller.SearchChannels)
 
 		channelManageRoute := channelRoute.Group("/", middleware.RequirePermission(authz.MenuChannels))
-		// 渠道菜单授权覆盖整页能力；查看完整密钥仍须通过安全验证并保留审计。
+		// 渠道菜单授权覆盖整页能力；完整密钥仅超级管理员可查看，且须通过安全验证并保留审计。
 		channelManageRoute.POST("/:id/key",
+			middleware.RootAuth(),
 			middleware.CriticalRateLimit(),
 			middleware.DisableCache(),
 			middleware.SecureVerificationRequired(),
