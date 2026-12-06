@@ -181,8 +181,8 @@ func init() {
 			},
 			{
 				Action:         ActionMenuOperationsWorkbench,
-				LabelKey:       "Operations Workbench",
-				DescriptionKey: "Open the Operations Workbench and review platform recharge, consumption, upstream cost, and profit.",
+				LabelKey:       "Operations Dashboard",
+				DescriptionKey: "Open the Operations Dashboard and review platform recharge, consumption, upstream cost, and profit.",
 				DefaultRoles:   []string{BuiltInRoleAdmin},
 			},
 			{

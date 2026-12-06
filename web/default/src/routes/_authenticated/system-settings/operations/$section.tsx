@@ -28,6 +28,9 @@ export const Route = createFileRoute(
   '/_authenticated/system-settings/operations/$section'
 )({
   beforeLoad: ({ params }) => {
+    if (params.section === 'release-files') {
+      throw redirect({ to: '/release-files' })
+    }
     if (params.section === 'monitoring') {
       throw redirect({
         to: '/system-settings/models/$section',

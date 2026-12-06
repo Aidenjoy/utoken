@@ -147,7 +147,7 @@ export function OperationsWorkbench() {
   return (
     <SectionPageLayout>
       <SectionPageLayout.Title>
-        {t('Operations Workbench')}
+        {t('Operations Dashboard')}
       </SectionPageLayout.Title>
       <SectionPageLayout.Content>
         <div className='space-y-3'>

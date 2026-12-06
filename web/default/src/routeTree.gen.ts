@@ -48,6 +48,8 @@ import { Route as AuthenticatedSystemSettingsIndexRouteImport } from './routes/_
 import { Route as AuthenticatedSystemInfoIndexRouteImport } from './routes/_authenticated/system-info/index'
 import { Route as AuthenticatedSubscriptionsIndexRouteImport } from './routes/_authenticated/subscriptions/index'
 import { Route as AuthenticatedSubscriptionBillingIndexRouteImport } from './routes/_authenticated/subscription-billing/index'
+import { Route as AuthenticatedSiteDiscountIndexRouteImport } from './routes/_authenticated/site-discount/index'
+import { Route as AuthenticatedReleaseFilesIndexRouteImport } from './routes/_authenticated/release-files/index'
 import { Route as AuthenticatedRedemptionCodesIndexRouteImport } from './routes/_authenticated/redemption-codes/index'
 import { Route as AuthenticatedPromptsIndexRouteImport } from './routes/_authenticated/prompts/index'
 import { Route as AuthenticatedProfileIndexRouteImport } from './routes/_authenticated/profile/index'
@@ -56,6 +58,7 @@ import { Route as AuthenticatedOrganizationsIndexRouteImport } from './routes/_a
 import { Route as AuthenticatedOrganizationIndexRouteImport } from './routes/_authenticated/organization/index'
 import { Route as AuthenticatedOperationsWorkbenchIndexRouteImport } from './routes/_authenticated/operations-workbench/index'
 import { Route as AuthenticatedModelsIndexRouteImport } from './routes/_authenticated/models/index'
+import { Route as AuthenticatedModelInfoIndexRouteImport } from './routes/_authenticated/model-info/index'
 import { Route as AuthenticatedKeysIndexRouteImport } from './routes/_authenticated/keys/index'
 import { Route as AuthenticatedDiscountTemplatesIndexRouteImport } from './routes/_authenticated/discount-templates/index'
 import { Route as AuthenticatedDirectorIndexRouteImport } from './routes/_authenticated/director/index'
@@ -321,6 +324,18 @@ const AuthenticatedSubscriptionBillingIndexRoute =
     path: '/subscription-billing/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedSiteDiscountIndexRoute =
+  AuthenticatedSiteDiscountIndexRouteImport.update({
+    id: '/site-discount/',
+    path: '/site-discount/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedReleaseFilesIndexRoute =
+  AuthenticatedReleaseFilesIndexRouteImport.update({
+    id: '/release-files/',
+    path: '/release-files/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedRedemptionCodesIndexRoute =
   AuthenticatedRedemptionCodesIndexRouteImport.update({
     id: '/redemption-codes/',
@@ -367,6 +382,12 @@ const AuthenticatedModelsIndexRoute =
   AuthenticatedModelsIndexRouteImport.update({
     id: '/models/',
     path: '/models/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedModelInfoIndexRoute =
+  AuthenticatedModelInfoIndexRouteImport.update({
+    id: '/model-info/',
+    path: '/model-info/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedKeysIndexRoute = AuthenticatedKeysIndexRouteImport.update({
@@ -798,6 +819,7 @@ export interface FileRoutesByFullPath {
   '/director/': typeof AuthenticatedDirectorIndexRoute
   '/discount-templates/': typeof AuthenticatedDiscountTemplatesIndexRoute
   '/keys/': typeof AuthenticatedKeysIndexRoute
+  '/model-info/': typeof AuthenticatedModelInfoIndexRoute
   '/models/': typeof AuthenticatedModelsIndexRoute
   '/operations-workbench/': typeof AuthenticatedOperationsWorkbenchIndexRoute
   '/organization/': typeof AuthenticatedOrganizationIndexRoute
@@ -806,6 +828,8 @@ export interface FileRoutesByFullPath {
   '/profile/': typeof AuthenticatedProfileIndexRoute
   '/prompts/': typeof AuthenticatedPromptsIndexRoute
   '/redemption-codes/': typeof AuthenticatedRedemptionCodesIndexRoute
+  '/release-files/': typeof AuthenticatedReleaseFilesIndexRoute
+  '/site-discount/': typeof AuthenticatedSiteDiscountIndexRoute
   '/subscription-billing/': typeof AuthenticatedSubscriptionBillingIndexRoute
   '/subscriptions/': typeof AuthenticatedSubscriptionsIndexRoute
   '/system-info/': typeof AuthenticatedSystemInfoIndexRoute
@@ -904,6 +928,7 @@ export interface FileRoutesByTo {
   '/director': typeof AuthenticatedDirectorIndexRoute
   '/discount-templates': typeof AuthenticatedDiscountTemplatesIndexRoute
   '/keys': typeof AuthenticatedKeysIndexRoute
+  '/model-info': typeof AuthenticatedModelInfoIndexRoute
   '/models': typeof AuthenticatedModelsIndexRoute
   '/operations-workbench': typeof AuthenticatedOperationsWorkbenchIndexRoute
   '/organization': typeof AuthenticatedOrganizationIndexRoute
@@ -912,6 +937,8 @@ export interface FileRoutesByTo {
   '/profile': typeof AuthenticatedProfileIndexRoute
   '/prompts': typeof AuthenticatedPromptsIndexRoute
   '/redemption-codes': typeof AuthenticatedRedemptionCodesIndexRoute
+  '/release-files': typeof AuthenticatedReleaseFilesIndexRoute
+  '/site-discount': typeof AuthenticatedSiteDiscountIndexRoute
   '/subscription-billing': typeof AuthenticatedSubscriptionBillingIndexRoute
   '/subscriptions': typeof AuthenticatedSubscriptionsIndexRoute
   '/system-info': typeof AuthenticatedSystemInfoIndexRoute
@@ -1014,6 +1041,7 @@ export interface FileRoutesById {
   '/_authenticated/director/': typeof AuthenticatedDirectorIndexRoute
   '/_authenticated/discount-templates/': typeof AuthenticatedDiscountTemplatesIndexRoute
   '/_authenticated/keys/': typeof AuthenticatedKeysIndexRoute
+  '/_authenticated/model-info/': typeof AuthenticatedModelInfoIndexRoute
   '/_authenticated/models/': typeof AuthenticatedModelsIndexRoute
   '/_authenticated/operations-workbench/': typeof AuthenticatedOperationsWorkbenchIndexRoute
   '/_authenticated/organization/': typeof AuthenticatedOrganizationIndexRoute
@@ -1022,6 +1050,8 @@ export interface FileRoutesById {
   '/_authenticated/profile/': typeof AuthenticatedProfileIndexRoute
   '/_authenticated/prompts/': typeof AuthenticatedPromptsIndexRoute
   '/_authenticated/redemption-codes/': typeof AuthenticatedRedemptionCodesIndexRoute
+  '/_authenticated/release-files/': typeof AuthenticatedReleaseFilesIndexRoute
+  '/_authenticated/site-discount/': typeof AuthenticatedSiteDiscountIndexRoute
   '/_authenticated/subscription-billing/': typeof AuthenticatedSubscriptionBillingIndexRoute
   '/_authenticated/subscriptions/': typeof AuthenticatedSubscriptionsIndexRoute
   '/_authenticated/system-info/': typeof AuthenticatedSystemInfoIndexRoute
@@ -1124,6 +1154,7 @@ export interface FileRouteTypes {
     | '/director/'
     | '/discount-templates/'
     | '/keys/'
+    | '/model-info/'
     | '/models/'
     | '/operations-workbench/'
     | '/organization/'
@@ -1132,6 +1163,8 @@ export interface FileRouteTypes {
     | '/profile/'
     | '/prompts/'
     | '/redemption-codes/'
+    | '/release-files/'
+    | '/site-discount/'
     | '/subscription-billing/'
     | '/subscriptions/'
     | '/system-info/'
@@ -1230,6 +1263,7 @@ export interface FileRouteTypes {
     | '/director'
     | '/discount-templates'
     | '/keys'
+    | '/model-info'
     | '/models'
     | '/operations-workbench'
     | '/organization'
@@ -1238,6 +1272,8 @@ export interface FileRouteTypes {
     | '/profile'
     | '/prompts'
     | '/redemption-codes'
+    | '/release-files'
+    | '/site-discount'
     | '/subscription-billing'
     | '/subscriptions'
     | '/system-info'
@@ -1339,6 +1375,7 @@ export interface FileRouteTypes {
     | '/_authenticated/director/'
     | '/_authenticated/discount-templates/'
     | '/_authenticated/keys/'
+    | '/_authenticated/model-info/'
     | '/_authenticated/models/'
     | '/_authenticated/operations-workbench/'
     | '/_authenticated/organization/'
@@ -1347,6 +1384,8 @@ export interface FileRouteTypes {
     | '/_authenticated/profile/'
     | '/_authenticated/prompts/'
     | '/_authenticated/redemption-codes/'
+    | '/_authenticated/release-files/'
+    | '/_authenticated/site-discount/'
     | '/_authenticated/subscription-billing/'
     | '/_authenticated/subscriptions/'
     | '/_authenticated/system-info/'
@@ -1676,6 +1715,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSubscriptionBillingIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/site-discount/': {
+      id: '/_authenticated/site-discount/'
+      path: '/site-discount'
+      fullPath: '/site-discount/'
+      preLoaderRoute: typeof AuthenticatedSiteDiscountIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/release-files/': {
+      id: '/_authenticated/release-files/'
+      path: '/release-files'
+      fullPath: '/release-files/'
+      preLoaderRoute: typeof AuthenticatedReleaseFilesIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/redemption-codes/': {
       id: '/_authenticated/redemption-codes/'
       path: '/redemption-codes'
@@ -1730,6 +1783,13 @@ declare module '@tanstack/react-router' {
       path: '/models'
       fullPath: '/models/'
       preLoaderRoute: typeof AuthenticatedModelsIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/model-info/': {
+      id: '/_authenticated/model-info/'
+      path: '/model-info'
+      fullPath: '/model-info/'
+      preLoaderRoute: typeof AuthenticatedModelInfoIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/keys/': {
@@ -2326,6 +2386,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedDirectorIndexRoute: typeof AuthenticatedDirectorIndexRoute
   AuthenticatedDiscountTemplatesIndexRoute: typeof AuthenticatedDiscountTemplatesIndexRoute
   AuthenticatedKeysIndexRoute: typeof AuthenticatedKeysIndexRoute
+  AuthenticatedModelInfoIndexRoute: typeof AuthenticatedModelInfoIndexRoute
   AuthenticatedModelsIndexRoute: typeof AuthenticatedModelsIndexRoute
   AuthenticatedOperationsWorkbenchIndexRoute: typeof AuthenticatedOperationsWorkbenchIndexRoute
   AuthenticatedOrganizationIndexRoute: typeof AuthenticatedOrganizationIndexRoute
@@ -2334,6 +2395,8 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedProfileIndexRoute: typeof AuthenticatedProfileIndexRoute
   AuthenticatedPromptsIndexRoute: typeof AuthenticatedPromptsIndexRoute
   AuthenticatedRedemptionCodesIndexRoute: typeof AuthenticatedRedemptionCodesIndexRoute
+  AuthenticatedReleaseFilesIndexRoute: typeof AuthenticatedReleaseFilesIndexRoute
+  AuthenticatedSiteDiscountIndexRoute: typeof AuthenticatedSiteDiscountIndexRoute
   AuthenticatedSubscriptionBillingIndexRoute: typeof AuthenticatedSubscriptionBillingIndexRoute
   AuthenticatedSubscriptionsIndexRoute: typeof AuthenticatedSubscriptionsIndexRoute
   AuthenticatedSystemInfoIndexRoute: typeof AuthenticatedSystemInfoIndexRoute
@@ -2397,6 +2460,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedDiscountTemplatesIndexRoute:
     AuthenticatedDiscountTemplatesIndexRoute,
   AuthenticatedKeysIndexRoute: AuthenticatedKeysIndexRoute,
+  AuthenticatedModelInfoIndexRoute: AuthenticatedModelInfoIndexRoute,
   AuthenticatedModelsIndexRoute: AuthenticatedModelsIndexRoute,
   AuthenticatedOperationsWorkbenchIndexRoute:
     AuthenticatedOperationsWorkbenchIndexRoute,
@@ -2407,6 +2471,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedPromptsIndexRoute: AuthenticatedPromptsIndexRoute,
   AuthenticatedRedemptionCodesIndexRoute:
     AuthenticatedRedemptionCodesIndexRoute,
+  AuthenticatedReleaseFilesIndexRoute: AuthenticatedReleaseFilesIndexRoute,
+  AuthenticatedSiteDiscountIndexRoute: AuthenticatedSiteDiscountIndexRoute,
   AuthenticatedSubscriptionBillingIndexRoute:
     AuthenticatedSubscriptionBillingIndexRoute,
   AuthenticatedSubscriptionsIndexRoute: AuthenticatedSubscriptionsIndexRoute,

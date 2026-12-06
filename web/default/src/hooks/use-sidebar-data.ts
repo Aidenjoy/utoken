@@ -35,6 +35,7 @@ import {
   Gift,
   Image as ImageIcon,
   Images,
+  Info,
   Key,
   Layers,
   LayoutDashboard,
@@ -68,6 +69,7 @@ import { ORG_ROLE } from '@/features/organization/types'
 import {
   ADMIN_MENU_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
+  ADMIN_SETTINGS_ACTIONS,
   getFirstGrantedSettingsSection,
   hasAnySettingsPermission,
   hasPermission,
@@ -135,6 +137,14 @@ const ADMIN_MENU_PERMISSION_BY_URL: Record<string, string> = {
   '/system-info': ADMIN_MENU_ACTIONS.SYSTEM_INFO,
 }
 
+// Pages moved out of System Settings into the operations group keep their
+// original settings-section permission rather than a menu permission.
+const SETTINGS_PERMISSION_BY_URL: Record<string, string> = {
+  '/site-discount': ADMIN_SETTINGS_ACTIONS.BILLING,
+  '/model-info': ADMIN_SETTINGS_ACTIONS.MODELS,
+  '/release-files': ADMIN_SETTINGS_ACTIONS.OPERATIONS,
+}
+
 // Menu visibility is only a UX complement to the server-side API enforcement.
 // User managers keep their existing users entry; menu grants apply to admins.
 function gateAdminMenuPermissions(
@@ -143,7 +153,7 @@ function gateAdminMenuPermissions(
 ): SidebarData['navGroups'] {
   if (!user || user.role < ROLE.ADMIN) return navGroups
   return navGroups.map((group) => {
-    if (group.id !== 'admin') return group
+    if (group.id !== 'admin' && group.id !== 'operations') return group
     return {
       ...group,
       items: group.items.filter((item) => {
@@ -151,6 +161,14 @@ function gateAdminMenuPermissions(
         const action = ADMIN_MENU_PERMISSION_BY_URL[url]
         if (action) {
           return hasPermission(user, ADMIN_PERMISSION_RESOURCES.MENU, action)
+        }
+        const settingsAction = SETTINGS_PERMISSION_BY_URL[url]
+        if (settingsAction) {
+          return hasPermission(
+            user,
+            ADMIN_PERMISSION_RESOURCES.SETTINGS,
+            settingsAction
+          )
         }
         if (url.startsWith('/system-settings')) {
           return hasAnySettingsPermission(user)
@@ -494,6 +512,62 @@ export function useSidebarData(): SidebarData {
           },
         ]
       : []),
+    // 运营工作台：分析类高频入口在上，日志居中，低频设置类在下。
+    {
+      id: 'operations',
+      title: t('Operations Workbench'),
+      items: [
+        {
+          title: t('Operations Dashboard'),
+          url: '/operations-workbench',
+          icon: Gauge,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Usage Logs'),
+          url: '/admin-logs/common',
+          icon: FileText,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Task Logs'),
+          url: '/admin-logs/task',
+          activeUrls: ['/admin-logs/drawing'],
+          icon: ListTodo,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Upstream Discounts'),
+          url: '/upstream-discounts',
+          icon: BadgePercent,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Discount Templates'),
+          url: '/discount-templates',
+          icon: Layers,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Site Discount'),
+          url: '/site-discount',
+          icon: Percent,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Model Info'),
+          url: '/model-info',
+          icon: Info,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Release files'),
+          url: '/release-files',
+          icon: Package,
+          requiredRole: ROLE.ADMIN,
+        },
+      ],
+    },
     {
       id: 'admin',
       title: t('Admin'),
@@ -559,34 +633,9 @@ export function useSidebarData(): SidebarData {
           requiredRole: ROLE.ADMIN,
         },
         {
-          title: t('Upstream Discounts'),
-          url: '/upstream-discounts',
-          icon: BadgePercent,
-          requiredRole: ROLE.ADMIN,
-        },
-        {
-          title: t('Usage Logs'),
-          url: '/admin-logs/common',
-          icon: FileText,
-          requiredRole: ROLE.ADMIN,
-        },
-        {
-          title: t('Task Logs'),
-          url: '/admin-logs/task',
-          activeUrls: ['/admin-logs/drawing'],
-          icon: ListTodo,
-          requiredRole: ROLE.ADMIN,
-        },
-        {
           title: t('Cost Calculator'),
           url: '/cost-calculator',
           icon: Calculator,
-          requiredRole: ROLE.ADMIN,
-        },
-        {
-          title: t('Operations Workbench'),
-          url: '/operations-workbench',
-          icon: Gauge,
           requiredRole: ROLE.ADMIN,
         },
         {
@@ -611,12 +660,6 @@ export function useSidebarData(): SidebarData {
           title: t('Coupons'),
           url: '/coupons',
           icon: TicketPercent,
-          requiredRole: ROLE.ADMIN,
-        },
-        {
-          title: t('Discount Templates'),
-          url: '/discount-templates',
-          icon: Layers,
           requiredRole: ROLE.ADMIN,
         },
         {

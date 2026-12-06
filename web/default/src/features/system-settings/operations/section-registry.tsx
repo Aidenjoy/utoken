@@ -26,14 +26,8 @@ import { ResponseCacheSection } from '../maintenance/response-cache-section'
 import { UpdateCheckerSection } from '../maintenance/update-checker-section'
 import type { OperationsSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
-import { ReleaseFilesSection } from './release-files-section'
 
 const OPERATIONS_SECTIONS = [
-  {
-    id: 'release-files',
-    titleKey: 'Release files',
-    build: () => <ReleaseFilesSection />,
-  },
   {
     id: 'behavior',
     titleKey: 'System Behavior',
