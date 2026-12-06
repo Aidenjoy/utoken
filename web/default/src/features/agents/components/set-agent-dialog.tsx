@@ -17,12 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Loader2, Plus, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Check, Loader2, Search } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -33,14 +34,6 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { searchUsers } from '@/features/users/api'
@@ -61,13 +54,14 @@ const MIN_PERCENT = 0.1
 const MAX_PERCENT = 100
 const PERCENT_STEP = 0.1
 const RATIO_PRECISION = 10000
-const DEFAULT_FLOOR_PERCENT = '80'
 
 interface AuthorizationRow {
-  /** 稳定的行 id，避免用模型名当 key（模型名可编辑且可能临时重复） */
+  /** 稳定的行 id，避免用模型名当 key */
   id: string
   model: string
   percent: string
+  /** 勾选即授权该模型；未勾选的行不提交，代理商名下用户也就调不到它 */
+  authorized: boolean
 }
 
 let rowSeq = 0
@@ -126,10 +120,9 @@ function UserIdentity(props: { user: UserIdentityFields }) {
  * the allowlist for every user bound to the agent — models left out simply
  * cannot be called by those users, so at least one row is required.
  *
- * Model names are picked from the pricing list rather than typed: wildcards
- * would over-authorize (a prefix match silently covers models the admin never
- * reviewed), and the picker keeps the list in sync with what is actually
- * served.
+ * Rows are the platform's online models with fixed labels: a model name can
+ * never be re-picked by a stray click, and offline models drop out of the list
+ * on their own. Authorization is a per-row checkbox instead of add/delete.
  */
 export function SetAgentDialog({ open, agent, onOpenChange }: Props) {
   const { t } = useTranslation()
@@ -141,12 +134,13 @@ export function SetAgentDialog({ open, agent, onOpenChange }: Props) {
   const [searching, setSearching] = useState(false)
   const [selected, setSelected] = useState<User | null>(null)
   const [rows, setRows] = useState<AuthorizationRow[]>([])
+  const [modelSearch, setModelSearch] = useState('')
   const [status, setStatus] = useState<number>(AGENT_STATUS.ENABLED)
   const [remark, setRemark] = useState('')
   const [menuKeys, setMenuKeys] = useState<string[]>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  // 候选取全平台启用模型（/api/agent/admin/models），不按调用者分组过滤。
+  // 行目录取全平台在线模型（/api/agent/admin/models），不按调用者分组过滤。
   const servable = useQuery({
     queryKey: ['agent-servable-models'],
     queryFn: listServableModels,
@@ -154,71 +148,52 @@ export function SetAgentDialog({ open, agent, onOpenChange }: Props) {
     enabled: open,
   })
 
-  // 编辑时把清单里已有、但目前已不在启用集合中的模型名并进来，避免老授权行
-  // 变成下拉里选不中的孤儿值。
-  const modelOptions = useMemo(() => {
-    const names = new Set(servable.data?.data ?? [])
-    for (const row of rows) {
-      const model = row.model.trim()
-      if (model) names.add(model)
-    }
-    return [...names]
-      .sort((a, b) => a.localeCompare(b))
-      .map((name) => ({ value: name, label: name }))
-  }, [servable.data, rows])
-
-  // 候选没到位时禁用触发器：一个点不开的空下拉只会让人觉得控件坏了。
-  const modelsDisabled = servable.isPending || modelOptions.length === 0
-
-  // 新建时自动铺满所有启用模型，默认 100%（无折扣），管理员可按需下调或删除。
-  // 只在 servable 首次加载完成时填充一次，避免后续 refetch 覆盖用户已做的调整；
-  // 对话框关闭时重置标记，保证下次打开重新铺满。
-  const hasInitializedForCreate = useRef(false)
+  // 每次打开只铺一次行：模型清单是异步查询，若每次数据到达都重建行，
+  // 会覆盖管理员在加载间隙已做的勾选与下限调整。
+  const initializedRef = useRef(false)
   useEffect(() => {
     if (!open) {
-      hasInitializedForCreate.current = false
+      initializedRef.current = false
       return
     }
     setSelected(null)
     setKeyword('')
     setResults([])
+    setModelSearch('')
     if (agent) {
       setStatus(agent.status)
       setRemark(agent.remark ?? '')
       setMenuKeys(agent.menu_visibility ?? [])
-      setRows(
-        Object.entries(agent.model_discounts ?? {})
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([model, ratio]) => ({
-            id: nextRowId(),
-            model,
-            percent: ratioToPercent(ratio),
-          }))
-      )
-      return
-    }
-    setStatus(AGENT_STATUS.ENABLED)
-    setRemark('')
-    setMenuKeys([])
-    // 已铺满过就不再重填，避免 servable 后台刷新时覆盖用户的调整。
-    if (hasInitializedForCreate.current) return
-    const models = servable.data?.data ?? []
-    if (models.length > 0) {
-      hasInitializedForCreate.current = true
-      setRows(
-        [...models]
-          .sort((a, b) => a.localeCompare(b))
-          .map((model) => ({
-            id: nextRowId(),
-            model,
-            percent: String(MAX_PERCENT),
-          }))
-      )
     } else {
-      // 模型列表还没加载完，先给一行空白引导。
-      setRows([{ id: nextRowId(), model: '', percent: DEFAULT_FLOOR_PERCENT }])
+      setStatus(AGENT_STATUS.ENABLED)
+      setRemark('')
+      setMenuKeys([])
     }
-  }, [open, agent, servable.data])
+    if (initializedRef.current || servable.isPending) return
+    const models = servable.data?.data ?? []
+    if (models.length === 0) return
+    // 编辑时只有已授权模型默认勾选；新建时沿用「全部授权、下限 100%」的既有口径。
+    const floors = agent?.model_discounts ?? {}
+    const names = new Set(models)
+    for (const model of Object.keys(floors)) names.add(model)
+    setRows(
+      [...names]
+        .sort((a, b) => a.localeCompare(b))
+        .map((model) => {
+          const ratio = floors[model]
+          return {
+            id: nextRowId(),
+            model,
+            percent:
+              typeof ratio === 'number' && ratio > 0
+                ? ratioToPercent(ratio)
+                : String(MAX_PERCENT),
+            authorized: agent ? typeof ratio === 'number' : true,
+          }
+        })
+    )
+    initializedRef.current = true
+  }, [open, agent, servable.data, servable.isPending])
 
   // Debounced user search (create mode only).
   useEffect(() => {
@@ -249,17 +224,6 @@ export function SetAgentDialog({ open, agent, onOpenChange }: Props) {
     )
   }
 
-  const addRow = () => {
-    setRows((prev) => [
-      ...prev,
-      { id: nextRowId(), model: '', percent: DEFAULT_FLOOR_PERCENT },
-    ])
-  }
-
-  const removeRow = (id: string) => {
-    setRows((prev) => prev.filter((row) => row.id !== id))
-  }
-
   // 逐个开/关代理商可见菜单；menuKeys 为空时全部隐藏（默认）。
   const setMenuKey = (key: string, visible: boolean) => {
     setMenuKeys((prev) =>
@@ -272,23 +236,19 @@ export function SetAgentDialog({ open, agent, onOpenChange }: Props) {
   }
 
   // 校验与后端 common.NormalizeAgentModelFloors 对齐，但错误就地提示而不是等 400。
-  const seen = new Set<string>()
+  // 只校验已授权行：未勾选的行不提交，其下限填什么都不影响保存。
+  const authorizedRows = rows.filter((row) => row.authorized)
+  // 搜索只影响展示，被过滤掉的行仍按当前勾选状态提交
+  const modelKeyword = modelSearch.trim().toLowerCase()
+  const visibleRows = modelKeyword
+    ? rows.filter((row) => row.model.toLowerCase().includes(modelKeyword))
+    : rows
   let validationError = ''
-  if (rows.length === 0) {
+  if (authorizedRows.length === 0) {
     validationError = t('Authorize at least one model')
   }
-  for (const row of rows) {
+  for (const row of authorizedRows) {
     if (validationError) break
-    const model = row.model.trim()
-    if (!model) {
-      validationError = t('Model name is required')
-      break
-    }
-    if (seen.has(model)) {
-      validationError = t('Duplicate model name')
-      break
-    }
-    seen.add(model)
     const percent = Number.parseFloat(row.percent)
     if (
       row.percent.trim() === '' ||
@@ -311,7 +271,8 @@ export function SetAgentDialog({ open, agent, onOpenChange }: Props) {
     setIsSubmitting(true)
     try {
       const modelDiscounts: Record<string, number> = {}
-      for (const row of rows) {
+      // 100% 也要提交：授权清单同时是白名单，丢键等于取消授权而不是「无折扣」。
+      for (const row of authorizedRows) {
         const percent = Number.parseFloat(row.percent)
         // 百分比 → 小数，按后端精度四舍五入到 4 位，避免 0.8500000000000001 之类的浮点尾巴
         modelDiscounts[row.model.trim()] =
@@ -359,13 +320,9 @@ export function SetAgentDialog({ open, agent, onOpenChange }: Props) {
             {isEdit ? t('Edit Agent') : t('Promote User to Agent')}
           </DialogTitle>
           <DialogDescription>
-            {isEdit
-              ? t(
-                  'Manage the models this agent may resell and the deepest discount allowed for each. Members can only call these models.'
-                )
-              : t(
-                  'All models are pre-filled at 100% (no discount). Adjust the floor for specific models or remove those the agent should not resell.'
-                )}
+            {t(
+              'Manage the models this agent may resell and the deepest discount allowed for each. Members can only call these models.'
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -438,110 +395,94 @@ export function SetAgentDialog({ open, agent, onOpenChange }: Props) {
           )}
 
           <div className='space-y-2'>
-            <div className='flex items-center justify-between gap-2'>
-              <Label>{t('Authorized Models')}</Label>
-              {isEdit && (
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='sm'
-                  className='shrink-0'
-                  onClick={addRow}
-                >
-                  <Plus size={16} />
-                  {t('Add Model')}
-                </Button>
-              )}
-            </div>
+            <Label>{t('Authorized Models')}</Label>
 
-            {rows.length === 0 ? (
-              <div className='border-border/60 bg-muted/20 text-muted-foreground rounded-md border border-dashed py-6 text-center text-sm'>
-                {t('No authorized models')}
-                <div className='mt-1 text-xs'>
-                  {t('The agent cannot resell anything until you add one.')}
-                </div>
+            {servable.isPending && (
+              <div className='text-muted-foreground py-6 text-center text-sm'>
+                {t('Loading...')}
               </div>
-            ) : (
-              <div className='max-h-[360px] space-y-2 overflow-y-auto pr-1'>
+            )}
+
+            {rows.length > 0 && (
+              <>
+                <div className='relative'>
+                  <Search
+                    size={16}
+                    className='text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2'
+                  />
+                  <Input
+                    value={modelSearch}
+                    onChange={(event) => setModelSearch(event.target.value)}
+                    placeholder={t('Search models...')}
+                    className='pl-8'
+                    aria-label={t('Search models...')}
+                  />
+                </div>
                 <div className='text-muted-foreground flex items-center gap-2 px-1 text-xs'>
+                  <span className='w-5' />
                   <span className='flex-1'>{t('Model name')}</span>
                   <span className='w-28 text-right'>{t('Floor (%)')}</span>
                   <span className='w-16 text-right'>{t('Multiplier')}</span>
-                  <span className='w-8' />
                 </div>
-                {rows.map((row) => {
-                  const percent = Number.parseFloat(row.percent)
-                  const ratio = Number.isFinite(percent) ? percent / 100 : null
-                  const isValidPercent =
-                    ratio != null && ratio > 0 && ratio <= 1
-                  return (
-                    <div key={row.id} className='flex items-center gap-2'>
-                      <div className='flex-1'>
-                        <Select
-                          value={row.model === '' ? null : row.model}
-                          onValueChange={(value) =>
-                            updateRow(row.id, { model: value ?? '' })
-                          }
-                          disabled={modelsDisabled}
-                        >
-                          <SelectTrigger
-                            className='w-full min-w-0'
-                            aria-label={t('Model name')}
-                          >
-                            <SelectValue
-                              placeholder={
-                                servable.isPending
-                                  ? t('Loading...')
-                                  : t('Select a model')
-                              }
-                            />
-                          </SelectTrigger>
-                          <SelectContent alignItemWithTrigger={false}>
-                            <SelectGroup>
-                              {modelOptions.map((option) => (
-                                <SelectItem
-                                  key={option.value}
-                                  value={option.value}
-                                >
-                                  {option.label}
-                                </SelectItem>
-                              ))}
-                            </SelectGroup>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className='flex w-28 items-center gap-1'>
-                        <Input
-                          type='number'
-                          min={MIN_PERCENT}
-                          max={MAX_PERCENT}
-                          step={PERCENT_STEP}
-                          value={row.percent}
-                          onChange={(event) =>
-                            updateRow(row.id, { percent: event.target.value })
-                          }
-                          className='text-right font-mono'
-                          aria-label={t('Floor (%)')}
-                        />
-                        <span className='text-muted-foreground text-sm'>%</span>
-                      </div>
-                      <span className='text-muted-foreground w-16 text-right font-mono text-xs tabular-nums'>
-                        {isValidPercent ? `×${formatMultiplier(ratio)}` : '-'}
-                      </span>
-                      <Button
-                        type='button'
-                        variant='ghost'
-                        size='icon-sm'
-                        className='text-destructive hover:text-destructive shrink-0'
-                        onClick={() => removeRow(row.id)}
-                        aria-label={t('Delete')}
-                      >
-                        <Trash2 size={16} />
-                      </Button>
+                <div className='max-h-[360px] space-y-2 overflow-y-auto pr-1'>
+                  {visibleRows.length === 0 ? (
+                    <div className='text-muted-foreground py-6 text-center text-sm'>
+                      {t('No matching model')}
                     </div>
-                  )
-                })}
-              </div>
+                  ) : (
+                    visibleRows.map((row) => {
+                      const percent = Number.parseFloat(row.percent)
+                      const ratio = Number.isFinite(percent)
+                        ? percent / 100
+                        : null
+                      const isValidPercent =
+                        ratio != null && ratio > 0 && ratio <= 1
+                      return (
+                        <div key={row.id} className='flex items-center gap-2'>
+                          <Checkbox
+                            checked={row.authorized}
+                            onCheckedChange={(checked) =>
+                              updateRow(row.id, {
+                                authorized: checked === true,
+                              })
+                            }
+                            aria-label={t('Authorize')}
+                            className='shrink-0'
+                          />
+                          <span className='flex-1 font-mono text-sm break-all'>
+                            {row.model}
+                          </span>
+                          <div className='flex w-28 items-center gap-1'>
+                            <Input
+                              type='number'
+                              min={MIN_PERCENT}
+                              max={MAX_PERCENT}
+                              step={PERCENT_STEP}
+                              value={row.percent}
+                              disabled={!row.authorized}
+                              onChange={(event) =>
+                                updateRow(row.id, {
+                                  percent: event.target.value,
+                                })
+                              }
+                              className='text-right font-mono'
+                              aria-label={t('Floor (%)')}
+                            />
+                            <span className='text-muted-foreground text-sm'>
+                              %
+                            </span>
+                          </div>
+                          <span className='text-muted-foreground w-16 text-right font-mono text-xs tabular-nums'>
+                            {isValidPercent
+                              ? `×${formatMultiplier(ratio)}`
+                              : '-'}
+                          </span>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              </>
             )}
 
             {servable.isError ? (
@@ -564,13 +505,9 @@ export function SetAgentDialog({ open, agent, onOpenChange }: Props) {
             ) : null}
 
             <p className='text-muted-foreground text-xs'>
-              {isEdit
-                ? t(
-                    'The floor is the deepest discount the agent may grant: 80% lets them price the model anywhere from 80% to 100% per member.'
-                  )
-                : t(
-                    '100% means no discount (original price). Lower the floor to allow the agent to offer discounted rates to members.'
-                  )}
+              {t(
+                'The floor is the deepest discount the agent may grant: 80% lets them price the model anywhere from 80% to 100% per member.'
+              )}
             </p>
           </div>
 
