@@ -1523,14 +1523,15 @@ func UpdateUserLastLoginAt(id int) {
 
 // UpdateUserUsedQuotaAndRequestCount 保留普通钱包消费入口，每次调用累计金额和一个请求。
 func UpdateUserUsedQuotaAndRequestCount(id int, quota int) {
-	UpdateUserConsumption(id, quota, false, true)
+	UpdateUserConsumption(id, quota, false, false, true)
 }
 
 // UpdateUserConsumption 按实际资金来源分别统计钱包金额和调用次数。
-// subscription 为真时不累计钱包总用量；countRequest 仅在真实调用完成时为真，差额修正不能计数。
-func UpdateUserConsumption(id int, quota int, subscription bool, countRequest bool) {
+// subscription/organization 为真时不累计钱包总用量（企业池实付不属于个人钱包）；
+// 订阅次数只认订阅，企业付费仅计请求次数。countRequest 仅在真实调用完成时为真，差额修正不能计数。
+func UpdateUserConsumption(id int, quota int, subscription bool, organization bool, countRequest bool) {
 	requestCount, subscriptionCount := 0, 0
-	if subscription {
+	if subscription || organization {
 		quota = 0
 	}
 	if countRequest {

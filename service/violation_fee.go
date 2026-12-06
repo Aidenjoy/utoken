@@ -129,7 +129,7 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 		return false
 	}
 
-	model.UpdateUserConsumption(relayInfo.UserId, feeQuota, relayInfo.BillingSource == BillingSourceSubscription, true)
+	model.UpdateUserConsumption(relayInfo.UserId, feeQuota, relayInfo.BillingSource == BillingSourceSubscription, relayInfo.BillingSource == BillingSourceOrganization, true)
 	if relayInfo.BillingSource != BillingSourceSubscription {
 		model.UpdateChannelUsedQuota(relayInfo.ChannelId, feeQuota)
 	}

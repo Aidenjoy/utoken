@@ -12,6 +12,7 @@ import (
 // QuotaData 柱状图数据
 type QuotaData struct {
 	SubscriptionQuota int    `json:"subscription_quota" gorm:"not null;default:0"`
+	CouponQuota       int    `json:"coupon_quota" gorm:"not null;default:0"`
 	Id                int    `json:"id"`
 	UserID            int    `json:"user_id" gorm:"index"`
 	OrgId             int    `json:"org_id" gorm:"index;default:0"`
@@ -30,10 +31,19 @@ type QuotaData struct {
 	// 因此命中率与节省额度必须单独成列，不能从 logs.other 的 JSON 里反查（三库方言不一致）。
 	CacheHits       int `json:"cache_hits" gorm:"default:0"`
 	CacheSavedQuota int `json:"cache_saved_quota" gorm:"default:0"`
+	// UpstreamPaidQuota 是本聚合行对应请求的上游实付快照合计（带符号，退款冲销为负）。
+	// 与 CacheHits 同理单独成列：logs.other 的 JSON 无法跨三库统一 SUM，运营工作台靠它聚合上游成本。
+	UpstreamPaidQuota int `json:"upstream_paid_quota" gorm:"not null;default:0"`
+	// OrgPaidQuota 是本聚合行里由企业额度池实付的额度合计（带符号，退款冲销为负），
+	// 由日志 other.billing_source=="organization" 判定。OrgId 只表示成员归属：
+	// 企业池不足回落个人钱包的行 OrgId>0 但 OrgPaidQuota=0，个人口径靠
+	// quota-coupon_quota-org_paid_quota 精确剔除池实付，绝不双计。
+	OrgPaidQuota int `json:"org_paid_quota" gorm:"not null;default:0"`
 }
 
 type QuotaDataLogParams struct {
 	SubscriptionQuota int
+	CouponQuota       int
 	UserID            int
 	OrgId             int
 	Username          string
@@ -51,6 +61,11 @@ type QuotaDataLogParams struct {
 	// Adjustment 为 true 表示异步任务差额结算/退款的修正行：只修正提交时刻
 	// 小时桶上的额度与 token，不计请求次数（Count 为 0），Quota 可为负。
 	Adjustment bool
+	// UpstreamPaidQuota 已带符号（退款冲销为负）；缓存命中行恒 0。
+	UpstreamPaidQuota int
+	// OrgPaidQuota 已带符号（退款冲销为负）：仅企业池实付（billing_source=organization）
+	// 非 0；缓存命中行照记（池照样扣费）。
+	OrgPaidQuota int
 }
 
 func UpdateQuotaData() {
@@ -88,9 +103,12 @@ func logQuotaDataCache(quotaData *QuotaData) {
 		cachedQuotaData.Count += count
 		cachedQuotaData.Quota += quota
 		cachedQuotaData.SubscriptionQuota += quotaData.SubscriptionQuota
+		cachedQuotaData.CouponQuota += quotaData.CouponQuota
 		cachedQuotaData.TokenUsed += tokenUsed
 		cachedQuotaData.CacheHits += cacheHits
 		cachedQuotaData.CacheSavedQuota += cacheSavedQuota
+		cachedQuotaData.UpstreamPaidQuota += quotaData.UpstreamPaidQuota
+		cachedQuotaData.OrgPaidQuota += quotaData.OrgPaidQuota
 		quotaData = cachedQuotaData
 	}
 	CacheQuotaData[key] = quotaData
@@ -120,9 +138,12 @@ func LogQuotaData(params QuotaDataLogParams) {
 		Count:             count,
 		Quota:             params.Quota,
 		SubscriptionQuota: params.SubscriptionQuota,
+		CouponQuota:       params.CouponQuota,
 		TokenUsed:         params.TokenUsed,
 		CacheHits:         cacheHits,
 		CacheSavedQuota:   params.CacheSavedQuota,
+		UpstreamPaidQuota: params.UpstreamPaidQuota,
+		OrgPaidQuota:      params.OrgPaidQuota,
 	}
 
 	CacheQuotaDataLock.Lock()
@@ -165,9 +186,12 @@ func increaseQuotaData(quotaData *QuotaData) {
 			"count":              gorm.Expr("count + ?", quotaData.Count),
 			"quota":              gorm.Expr("quota + ?", quotaData.Quota),
 			"subscription_quota": gorm.Expr("subscription_quota + ?", quotaData.SubscriptionQuota),
+			"coupon_quota":       gorm.Expr("coupon_quota + ?", quotaData.CouponQuota),
 			"token_used":         gorm.Expr("token_used + ?", quotaData.TokenUsed),
 			"cache_hits":         gorm.Expr("cache_hits + ?", quotaData.CacheHits),
 			"cache_saved_quota":  gorm.Expr("cache_saved_quota + ?", quotaData.CacheSavedQuota),
+			"upstream_paid_quota": gorm.Expr("upstream_paid_quota + ?", quotaData.UpstreamPaidQuota),
+			"org_paid_quota":      gorm.Expr("org_paid_quota + ?", quotaData.OrgPaidQuota),
 		}).Error
 	if err != nil {
 		common.SysLog(fmt.Sprintf("increaseQuotaData error: %s", err))
@@ -178,7 +202,7 @@ func GetQuotaDataByUsername(username string, startTime int64, endTime int64, gro
 	var quotaDatas []*QuotaData
 	// 从quota_data表中查询数据
 	query := DB.Table("quota_data").
-		Select("user_id, username, model_name, created_at, sum(count) as count, sum(quota) as quota, sum(subscription_quota) as subscription_quota, sum(token_used) as token_used").
+		Select("user_id, username, model_name, created_at, sum(count) as count, sum(quota) as quota, sum(subscription_quota) as subscription_quota, sum(coupon_quota) as coupon_quota, sum(token_used) as token_used").
 		Where("username = ? and created_at >= ? and created_at <= ?", username, startTime, endTime)
 	if group != "" {
 		query = query.Where("use_group = ?", group)
@@ -191,7 +215,7 @@ func GetQuotaDataByUserId(userId int, startTime int64, endTime int64) (quotaData
 	var quotaDatas []*QuotaData
 	// 从quota_data表中查询数据
 	err = DB.Table("quota_data").
-		Select("user_id, username, model_name, created_at, sum(count) as count, sum(quota) as quota, sum(subscription_quota) as subscription_quota, sum(token_used) as token_used").
+		Select("user_id, username, model_name, created_at, sum(count) as count, sum(quota) as quota, sum(subscription_quota) as subscription_quota, sum(coupon_quota) as coupon_quota, sum(token_used) as token_used").
 		Where("user_id = ? and created_at >= ? and created_at <= ?", userId, startTime, endTime).
 		Group("user_id, username, model_name, created_at").
 		Find(&quotaDatas).Error
@@ -202,7 +226,7 @@ func GetQuotaDataByUserId(userId int, startTime int64, endTime int64) (quotaData
 func GetQuotaDataGroupByUser(startTime int64, endTime int64, orgId int) (quotaData []*QuotaData, err error) {
 	var quotaDatas []*QuotaData
 	query := DB.Table("quota_data").
-		Select("username, created_at, sum(count) as count, sum(quota) as quota, sum(subscription_quota) as subscription_quota, sum(token_used) as token_used").
+		Select("username, created_at, sum(count) as count, sum(quota) as quota, sum(subscription_quota) as subscription_quota, sum(coupon_quota) as coupon_quota, sum(token_used) as token_used").
 		Where("created_at >= ? and created_at <= ?", startTime, endTime)
 	if orgId > 0 {
 		query = query.Where("org_id = ?", orgId)
@@ -216,7 +240,7 @@ func GetAllQuotaDates(startTime int64, endTime int64, username string, group str
 		return GetQuotaDataByUsername(username, startTime, endTime, group)
 	}
 	var quotaDatas []*QuotaData
-	query := DB.Table("quota_data").Select("model_name, sum(count) as count, sum(quota) as quota, sum(subscription_quota) as subscription_quota, sum(token_used) as token_used, created_at").Where("created_at >= ? and created_at <= ?", startTime, endTime)
+	query := DB.Table("quota_data").Select("model_name, sum(count) as count, sum(quota) as quota, sum(subscription_quota) as subscription_quota, sum(coupon_quota) as coupon_quota, sum(token_used) as token_used, created_at").Where("created_at >= ? and created_at <= ?", startTime, endTime)
 	if group != "" {
 		query = query.Where("use_group = ?", group)
 	}

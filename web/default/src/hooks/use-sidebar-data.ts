@@ -31,6 +31,7 @@ import {
   FileText,
   FlaskConical,
   FolderSync,
+  Gauge,
   Gift,
   Image as ImageIcon,
   Images,
@@ -580,6 +581,12 @@ export function useSidebarData(): SidebarData {
           title: t('Cost Calculator'),
           url: '/cost-calculator',
           icon: Calculator,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Operations Workbench'),
+          url: '/operations-workbench',
+          icon: Gauge,
           requiredRole: ROLE.ADMIN,
         },
         {

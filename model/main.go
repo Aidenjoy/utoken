@@ -228,7 +228,14 @@ func InitLogDB() (err error) {
 		LOG_DB = DB
 		common.SetLogDatabaseType(common.MainDatabaseType())
 		InitCol()
-		return
+		// 单库部署不走 migrateLOGDB，运营工作台快照回填仍需执行（主库已迁移）。
+		if common.IsMasterNode {
+			if err := backfillQuotaDataPaidColumns(); err != nil {
+				return err
+			}
+			return correctUserUsedQuotaOrgPaid()
+		}
+		return nil
 	}
 	db, dbType, err := chooseDB("LOG_SQL_DSN", true)
 	if err == nil {
@@ -257,7 +264,15 @@ func InitLogDB() (err error) {
 		}
 		common.SysLog("database migration started")
 		err = migrateLOGDB()
-		return err
+		if err != nil {
+			return err
+		}
+		// 日志库迁移完成后回填主库 quota_data 快照列（覆盖 ClickHouse 与关系型日志库），
+		// 再一次性修正历史个人钱包用量里误计的企业池实付。
+		if err := backfillQuotaDataPaidColumns(); err != nil {
+			return err
+		}
+		return correctUserUsedQuotaOrgPaid()
 	} else {
 		common.FatalLog(err)
 	}
