@@ -103,7 +103,7 @@ export function PublicDiscountSection(props: {
   }
 
   return (
-    <SettingsSection title={t('Public Model Discount')}>
+    <SettingsSection title={t('Site Discount')}>
       <Form {...form}>
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)} autoComplete='off'>
           <SettingsPageFormActions

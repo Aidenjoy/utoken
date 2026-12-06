@@ -133,7 +133,7 @@ const BILLING_SECTIONS = [
   },
   {
     id: 'public-discount',
-    titleKey: 'Public Model Discount',
+    titleKey: 'Site Discount',
     build: (settings: BillingSettings) => (
       <PublicDiscountSection
         defaultValues={{
