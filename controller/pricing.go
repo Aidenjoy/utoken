@@ -65,17 +65,25 @@ func GetPricing(c *gin.Context) {
 		}
 	}
 
+	// 模型广场对所有人统一展示网站按模型折扣；个人按模型折扣仅在计费链路生效，不下发。
+	// 只下发真正打折（<1）的模型，未列出的模型即原价。
+	publicModelDiscounts := make(map[string]float64)
+	for _, item := range pricing {
+		if ratio := billing_setting.GetPublicModelDiscountFor(item.ModelName); ratio < 1 {
+			publicModelDiscounts[item.ModelName] = ratio
+		}
+	}
+
 	c.JSON(200, gin.H{
-		"success":            true,
-		"data":               pricing,
-		"vendors":            model.GetVendors(),
-		"group_ratio":        groupRatio,
-		"usable_group":       usableGroup,
-		"supported_endpoint": model.GetSupportedEndpointMap(),
-		"auto_groups":        service.GetUserAutoGroup(group),
-		// 模型广场对所有人统一展示网站公开折扣；个人按模型折扣仅在计费链路生效，不下发。
-		"public_discount": billing_setting.GetPublicModelDiscount(),
-		"pricing_version": "a42d372ccf0b5dd13ecf71203521f9d2",
+		"success":                true,
+		"data":                   pricing,
+		"vendors":                model.GetVendors(),
+		"group_ratio":            groupRatio,
+		"usable_group":           usableGroup,
+		"supported_endpoint":     model.GetSupportedEndpointMap(),
+		"auto_groups":            service.GetUserAutoGroup(group),
+		"public_model_discounts": publicModelDiscounts,
+		"pricing_version":        "a42d372ccf0b5dd13ecf71203521f9d2",
 	})
 }
 

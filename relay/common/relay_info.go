@@ -560,7 +560,7 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 	// 用户按模型折扣：与 UserSetting 同样来自用户快照 context（TokenAuth 写入），
 	// 在此一次性解析，文本/图片与任务（视频）计费路径共用同一折扣值。
 	info.ModelDiscounts = common.GetContextKeyString(c, constant.ContextKeyUserModelDiscounts)
-	info.UserModelDiscount = common.ResolveEffectiveModelDiscount(info.ModelDiscounts, info.OriginModelName, billing_setting.GetPublicModelDiscount())
+	info.UserModelDiscount = common.ResolveEffectiveModelDiscount(info.ModelDiscounts, info.OriginModelName, billing_setting.GetPublicModelDiscountFor(info.OriginModelName))
 
 	return info
 }

@@ -82,7 +82,8 @@ func TestRelayInfoModelDiscountResolution(t *testing.T) {
 }
 
 // TestGenBaseRelayInfoPublicDiscountFallback 锁定请求快照入口的折扣解析：
-// 用户按模型折扣优先，未配置的模型回落平台公开折扣（billing_setting.public_discount）。
+// 用户按模型折扣优先，其次网站按模型折扣（billing_setting.public_model_discounts），
+// 未配置的模型回落旧版全站公开折扣（billing_setting.public_discount）。
 // 预扣费与结算共用这一解析结果，故此处即整条计费链的折扣来源契约。
 func TestGenBaseRelayInfoPublicDiscountFallback(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -96,7 +97,8 @@ func TestGenBaseRelayInfoPublicDiscountFallback(t *testing.T) {
 		require.NoError(t, config.GlobalConfig.LoadFromDB(saved))
 	})
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
-		"billing_setting.public_discount": "0.8",
+		"billing_setting.public_discount":        "0.8",
+		"billing_setting.public_model_discounts": `{"gpt-4o":0.6,"claude-opus-5":1}`,
 	}))
 
 	tests := []struct {
@@ -105,9 +107,11 @@ func TestGenBaseRelayInfoPublicDiscountFallback(t *testing.T) {
 		model     string
 		want      float64
 	}{
-		{"无用户折扣回落公开折扣", "", "gpt-4o", 0.8},
+		{"无用户折扣回落旧版全站折扣", "", "gpt-4o-mini", 0.8},
+		{"网站按模型折扣优先于旧版全站", "", "gpt-4o", 0.6},
+		{"网站按模型显式原价覆盖旧版全站", "", "claude-opus-5", 1},
 		{"用户折扣优先", `{"gpt-4o":0.5}`, "gpt-4o", 0.5},
-		{"配置了其它模型按模型回落", `{"claude*":0.5}`, "gpt-4o", 0.8},
+		{"配置了其它模型按模型回落", `{"claude*":0.5}`, "gpt-4o", 0.6},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -355,6 +355,16 @@ func UpdateOption(c *gin.Context) {
 			common.ApiErrorMsg(c, "公开折扣必须在 0 到 100% 之间（不含 0）")
 			return
 		}
+	case "billing_setting.public_model_discounts":
+		var discounts map[string]float64
+		if err := common.Unmarshal([]byte(option.Value.(string)), &discounts); err != nil {
+			common.ApiErrorMsg(c, "网站折扣配置不是合法的 JSON")
+			return
+		}
+		if _, err := common.NormalizeModelDiscounts(discounts); err != nil {
+			common.ApiError(c, err)
+			return
+		}
 	}
 	err = model.UpdateOption(option.Key, option.Value.(string))
 	if err != nil {
