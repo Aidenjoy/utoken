@@ -34,7 +34,7 @@ export function DiscountBadge(props: DiscountBadgeProps) {
   return (
     <span
       className={cn(
-        'bg-red-500/10 text-red-600 dark:text-red-400 rounded px-1 py-px text-[10px] leading-none font-semibold whitespace-nowrap',
+        'border-red-500/20 bg-red-500/10 text-red-600 dark:text-red-400 rounded-full border px-1.5 py-px text-[10px] leading-none font-semibold whitespace-nowrap',
         props.className
       )}
     >
@@ -51,18 +51,23 @@ export interface DiscountedPriceProps {
   className?: string
 }
 
-/** Struck-through original beside the red discounted price, badge above it. */
+/** E-commerce style sale row: tag, red sale price, struck list price on one baseline. */
 export function DiscountedPrice(props: DiscountedPriceProps) {
   if (props.ratio >= 1) return props.original
   return (
-    <span className={cn('inline-flex items-center gap-1.5', props.className)}>
-      <s className='text-muted-foreground/60 font-normal'>{props.original}</s>
-      <span className='inline-flex flex-col items-start gap-0.5 leading-tight'>
-        {props.showBadge !== false && <DiscountBadge ratio={props.ratio} />}
-        <span className='text-red-600 dark:text-red-400'>
-          {props.discounted}
-        </span>
+    <span
+      className={cn(
+        'inline-flex items-baseline gap-1 whitespace-nowrap',
+        props.className
+      )}
+    >
+      {props.showBadge !== false && <DiscountBadge ratio={props.ratio} />}
+      <span className='font-semibold text-red-600 tabular-nums dark:text-red-400'>
+        {props.discounted}
       </span>
+      <s className='text-muted-foreground/60 text-[0.85em] font-normal tabular-nums'>
+        {props.original}
+      </s>
     </span>
   )
 }
