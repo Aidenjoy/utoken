@@ -336,6 +336,29 @@ export function UsersMutateDrawer({
                   )}
                 />
 
+                {isUpdate && (
+                  <FormField
+                    control={form.control}
+                    name='remark'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Remark')}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            {...field}
+                            placeholder={t('Optional remark')}
+                            rows={3}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Admin notes (only visible to admins)')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
+
                 <FormField
                   control={form.control}
                   name='password'
@@ -432,26 +455,6 @@ export function UsersMutateDrawer({
                         <FormDescription>
                           {formatQuota(parseQuotaFromDollars(field.value || 0))}
                         </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  <FormField
-                    control={form.control}
-                    name='remark'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('Remark')}</FormLabel>
-                        <FormControl>
-                          <Textarea
-                            {...field}
-                            placeholder={t(
-                              'Admin notes (only visible to admins)'
-                            )}
-                            rows={3}
-                          />
-                        </FormControl>
                         <FormMessage />
                       </FormItem>
                     )}
