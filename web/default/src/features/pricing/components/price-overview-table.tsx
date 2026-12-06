@@ -21,7 +21,7 @@ import { useTranslation } from 'react-i18next'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
-import { resolveEffectiveDiscount } from '../lib/effective-discount'
+import { sanitizeDiscountRatio } from '../lib/effective-discount'
 import {
   getModelOverviewPriceInfo,
   type ModelOverviewPriceInfo,
@@ -39,7 +39,6 @@ type PriceOverviewTableProps = {
   usdExchangeRate: number
   variant: PriceOverviewVariant
   publicDiscount?: number
-  modelDiscounts?: Record<string, number>
 }
 
 type VendorGroup = {
@@ -236,16 +235,14 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
   }
 
   const groups = groupByVendor(props.models)
+  // 展示统一用网站公开折扣，个人折扣仅在计费链路生效。
+  const discount = sanitizeDiscountRatio(props.publicDiscount)
   const getInfo = (model: PricingModel) =>
     getModelOverviewPriceInfo(model, {
       priceRate: props.priceRate,
       usdExchangeRate: props.usdExchangeRate,
       translate: t,
-      discount: resolveEffectiveDiscount(
-        model.model_name || '',
-        props.modelDiscounts,
-        props.publicDiscount
-      ),
+      discount,
     })
   const rowValue = (rows: OverviewPriceRow[], field: OverviewPriceField) =>
     rows.find((row) => row.field === field)

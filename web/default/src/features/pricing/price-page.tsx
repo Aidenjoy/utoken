@@ -93,7 +93,6 @@ export function PricePage() {
     priceRate,
     usdExchangeRate,
     publicDiscount,
-    modelDiscounts,
   } = usePricingData()
 
   const filteredModels = useMemo(() => {
@@ -146,7 +145,6 @@ export function PricePage() {
         usdExchangeRate={usdExchangeRate}
         variant='text'
         publicDiscount={publicDiscount}
-        modelDiscounts={modelDiscounts}
       />
     )
   } else {
@@ -159,7 +157,6 @@ export function PricePage() {
           usdExchangeRate={usdExchangeRate}
           variant={section.variant}
           publicDiscount={publicDiscount}
-          modelDiscounts={modelDiscounts}
         />
       </section>
     ))

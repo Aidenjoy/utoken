@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-// Mirrors common/user_discount.go: personal per-model discount wins, else public.
+// 模型广场对所有人统一展示网站公开折扣；个人按模型折扣仅在后端计费链路生效。
 
 export function sanitizeDiscountRatio(value: number | undefined): number {
   if (
@@ -28,43 +28,6 @@ export function sanitizeDiscountRatio(value: number | undefined): number {
     return 1
   }
   return value
-}
-
-export function resolveEffectiveDiscount(
-  modelName: string,
-  userDiscounts: Record<string, number> | undefined,
-  publicDiscount: number | undefined
-): number {
-  const userRatio = resolveUserDiscount(modelName, userDiscounts)
-  if (userRatio < 1) return userRatio
-  return sanitizeDiscountRatio(publicDiscount)
-}
-
-function resolveUserDiscount(
-  modelName: string,
-  discounts: Record<string, number> | undefined
-): number {
-  if (!modelName || !discounts) return 1
-
-  const exact = discounts[modelName]
-  if (exact !== undefined && isValidRatio(exact)) return exact
-
-  let bestPrefix = ''
-  let bestRatio = 1
-  for (const [key, ratio] of Object.entries(discounts)) {
-    if (!key.endsWith('*') || !isValidRatio(ratio)) continue
-    const prefix = key.slice(0, -1)
-    if (prefix === '' || !modelName.startsWith(prefix)) continue
-    if (prefix.length > bestPrefix.length) {
-      bestPrefix = prefix
-      bestRatio = ratio
-    }
-  }
-  return bestRatio
-}
-
-function isValidRatio(value: number): boolean {
-  return Number.isFinite(value) && value > 0 && value <= 1
 }
 
 // One key serves both badge forms: zh reads "{{value}}折", others "{{percent}}% OFF".

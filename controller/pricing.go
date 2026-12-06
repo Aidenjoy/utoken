@@ -43,12 +43,10 @@ func GetPricing(c *gin.Context) {
 		groupRatio[s] = f
 	}
 	var group string
-	var userModelDiscounts map[string]float64
 	if exists {
 		user, err := model.GetUserCache(userId.(int))
 		if err == nil {
 			group = user.Group
-			userModelDiscounts = model.FilterDiscountsToOnlineModels(common.ParseModelDiscounts(user.ModelDiscounts))
 			for g := range groupRatio {
 				ratio, ok := ratio_setting.GetGroupGroupRatio(group, g)
 				if ok {
@@ -75,9 +73,9 @@ func GetPricing(c *gin.Context) {
 		"usable_group":       usableGroup,
 		"supported_endpoint": model.GetSupportedEndpointMap(),
 		"auto_groups":        service.GetUserAutoGroup(group),
-		"public_discount":    billing_setting.GetPublicModelDiscount(),
-		"model_discounts":    userModelDiscounts,
-		"pricing_version":    "a42d372ccf0b5dd13ecf71203521f9d2",
+		// 模型广场对所有人统一展示网站公开折扣；个人按模型折扣仅在计费链路生效，不下发。
+		"public_discount": billing_setting.GetPublicModelDiscount(),
+		"pricing_version": "a42d372ccf0b5dd13ecf71203521f9d2",
 	})
 }
 

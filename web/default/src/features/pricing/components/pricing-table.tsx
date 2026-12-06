@@ -41,7 +41,6 @@ export interface PricingTableProps {
   selectedGroup?: string
   onModelClick?: (modelName: string) => void
   publicDiscount?: number
-  modelDiscounts?: Record<string, number>
 }
 
 export function PricingTable(props: PricingTableProps) {
@@ -69,7 +68,6 @@ export function PricingTable(props: PricingTableProps) {
     showRechargePrice,
     selectedGroup,
     publicDiscount: props.publicDiscount,
-    modelDiscounts: props.modelDiscounts,
   })
 
   const { table } = useDataTable({

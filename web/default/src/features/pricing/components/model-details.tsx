@@ -67,7 +67,7 @@ import {
   getDynamicPricingTiers,
   isDynamicPricingModel,
 } from '../lib/dynamic-price'
-import { resolveEffectiveDiscount } from '../lib/effective-discount'
+import { sanitizeDiscountRatio } from '../lib/effective-discount'
 import { parseTags } from '../lib/filters'
 import { getAvailableGroups, isTokenBasedModel } from '../lib/model-helpers'
 import {
@@ -1107,15 +1107,10 @@ function GroupPricingSection(props: {
   tokenUnit: TokenUnit
   showRechargePrice?: boolean
   publicDiscount?: number
-  modelDiscounts?: Record<string, number>
 }) {
   const { t } = useTranslation()
   const showRechargePrice = props.showRechargePrice ?? false
-  const discount = resolveEffectiveDiscount(
-    props.model.model_name || '',
-    props.modelDiscounts,
-    props.publicDiscount
-  )
+  const discount = sanitizeDiscountRatio(props.publicDiscount)
   const discounted = (
     original: string,
     withDiscount: string,
@@ -1691,7 +1686,6 @@ export interface ModelDetailsContentProps {
   tokenUnit: TokenUnit
   showRechargePrice?: boolean
   publicDiscount?: number
-  modelDiscounts?: Record<string, number>
 }
 
 export function ModelDetailsContent(props: ModelDetailsContentProps) {
@@ -1734,11 +1728,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
               usdExchangeRate={props.usdExchangeRate}
               tokenUnit={props.tokenUnit}
               showRechargePrice={showRechargePrice}
-              discount={resolveEffectiveDiscount(
-                props.model.model_name || '',
-                props.modelDiscounts,
-                props.publicDiscount
-              )}
+              discount={sanitizeDiscountRatio(props.publicDiscount)}
             />
             {isDynamic && (
               <DynamicPricingBreakdown billingExpr={props.model.billing_expr} />
@@ -1753,7 +1743,6 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
               tokenUnit={props.tokenUnit}
               showRechargePrice={showRechargePrice}
               publicDiscount={props.publicDiscount}
-              modelDiscounts={props.modelDiscounts}
             />
           </section>
 
@@ -1824,7 +1813,6 @@ export function ModelDetails() {
     priceRate,
     usdExchangeRate,
     publicDiscount,
-    modelDiscounts,
   } = usePricingData()
 
   const tokenUnit: TokenUnit =
@@ -1905,7 +1893,6 @@ export function ModelDetails() {
           tokenUnit={tokenUnit}
           showRechargePrice={search.rechargePrice ?? false}
           publicDiscount={publicDiscount}
-          modelDiscounts={modelDiscounts}
           endpointMap={
             (endpointMap as Record<
               string,

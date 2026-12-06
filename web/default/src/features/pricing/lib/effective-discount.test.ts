@@ -19,45 +19,9 @@ For commercial licensing, please contact support@quantumnous.com
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import {
-  discountBadgeParts,
-  resolveEffectiveDiscount,
-  sanitizeDiscountRatio,
-} from './effective-discount'
+import { discountBadgeParts, sanitizeDiscountRatio } from './effective-discount'
 
-describe('effective model discount', () => {
-  test('personal discount wins over the public discount in both directions', () => {
-    assert.equal(
-      resolveEffectiveDiscount('gpt-4o', { 'gpt-4o': 0.5 }, 0.8),
-      0.5
-    )
-    assert.equal(
-      resolveEffectiveDiscount('gpt-4o', { 'gpt-4o': 0.9 }, 0.8),
-      0.9
-    )
-  })
-
-  test('models without a personal discount fall back to the public discount', () => {
-    assert.equal(resolveEffectiveDiscount('claude-opus-5', {}, 0.8), 0.8)
-    assert.equal(
-      resolveEffectiveDiscount('claude-opus-5', { 'gpt-4o': 0.5 }, 0.8),
-      0.8
-    )
-    assert.equal(resolveEffectiveDiscount('gpt-4o', undefined, 0.8), 0.8)
-  })
-
-  test('wildcard personal discounts resolve by longest matching prefix', () => {
-    const discounts = { 'gpt-*': 0.9, 'gpt-4*': 0.7, 'gpt-4o': 0.5 }
-    assert.equal(resolveEffectiveDiscount('gpt-4o', discounts, 0.8), 0.5)
-    assert.equal(resolveEffectiveDiscount('gpt-4o-mini', discounts, 0.8), 0.7)
-    assert.equal(resolveEffectiveDiscount('gpt-5', discounts, 0.8), 0.9)
-    assert.equal(resolveEffectiveDiscount('claude-opus-5', discounts, 0.8), 0.8)
-  })
-
-  test('an explicit personal 1.0 still falls back to the public discount', () => {
-    assert.equal(resolveEffectiveDiscount('gpt-4o', { 'gpt-4o': 1 }, 0.8), 0.8)
-  })
-
+describe('public model discount display', () => {
   test('invalid ratios never discount below zero or above full price', () => {
     for (const invalid of [
       0,
@@ -66,14 +30,8 @@ describe('effective model discount', () => {
       Number.NaN,
       Number.POSITIVE_INFINITY,
     ]) {
-      assert.equal(resolveEffectiveDiscount('gpt-4o', {}, invalid), 1)
-      assert.equal(
-        resolveEffectiveDiscount('gpt-4o', { 'gpt-4o': invalid }, 0.8),
-        0.8
-      )
       assert.equal(sanitizeDiscountRatio(invalid), 1)
     }
-    assert.equal(resolveEffectiveDiscount('gpt-4o', {}, undefined), 1)
     assert.equal(sanitizeDiscountRatio(undefined), 1)
     assert.equal(sanitizeDiscountRatio(0.8), 0.8)
     assert.equal(sanitizeDiscountRatio(1), 1)

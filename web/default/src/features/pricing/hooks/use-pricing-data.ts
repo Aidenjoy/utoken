@@ -27,7 +27,7 @@ import { sanitizeDiscountRatio } from '../lib/effective-discount'
 
 export function usePricingData(options?: { enabled?: boolean }) {
   const { status } = useStatus()
-  // 折扣随登录身份变化（个人折扣仅登录用户可见），queryKey 带上用户 id，
+  // 分组价格与可用分组随登录身份变化，queryKey 带上用户 id，
   // 避免登录/登出后命中另一身份的 5 分钟新鲜缓存。
   const userId = useAuthStore((s) => s.auth.user?.id)
 
@@ -76,7 +76,6 @@ export function usePricingData(options?: { enabled?: boolean }) {
     endpointMap: data?.supported_endpoint ?? {},
     autoGroups: data?.auto_groups ?? [],
     publicDiscount: sanitizeDiscountRatio(data?.public_discount),
-    modelDiscounts: data?.model_discounts ?? {},
     isLoading,
     error,
     refetch,

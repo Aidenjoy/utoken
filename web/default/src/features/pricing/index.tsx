@@ -50,7 +50,6 @@ export function Pricing() {
     priceRate,
     usdExchangeRate,
     publicDiscount,
-    modelDiscounts,
   } = usePricingData()
 
   const {
@@ -121,7 +120,6 @@ export function Pricing() {
           showRechargePrice={showRechargePrice}
           selectedGroup={groupFilter}
           publicDiscount={publicDiscount}
-          modelDiscounts={modelDiscounts}
         />
       )
     }
@@ -136,7 +134,6 @@ export function Pricing() {
         selectedGroup={groupFilter}
         onModelClick={handleModelClick}
         publicDiscount={publicDiscount}
-        modelDiscounts={modelDiscounts}
       />
     )
   }
@@ -241,7 +238,6 @@ export function Pricing() {
               tokenUnit={tokenUnit}
               showRechargePrice={showRechargePrice}
               publicDiscount={publicDiscount}
-              modelDiscounts={modelDiscounts}
             />
           )}
         </PageTransition>

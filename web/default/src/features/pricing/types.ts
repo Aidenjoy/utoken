@@ -104,7 +104,6 @@ export type PricingData = {
   supported_endpoint: Record<string, string>
   auto_groups: string[]
   public_discount?: number
-  model_discounts?: Record<string, number>
 }
 
 export type TokenUnit = 'M' | 'K'

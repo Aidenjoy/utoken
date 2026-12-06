@@ -32,7 +32,7 @@ import {
   getDynamicDisplayGroupRatio,
   getDynamicPricingSummary,
 } from '../lib/dynamic-price'
-import { resolveEffectiveDiscount } from '../lib/effective-discount'
+import { sanitizeDiscountRatio } from '../lib/effective-discount'
 import { parseTags } from '../lib/filters'
 import { isTokenBasedModel } from '../lib/model-helpers'
 import {
@@ -63,7 +63,6 @@ export interface PricingColumnsOptions {
   showRechargePrice?: boolean
   selectedGroup?: string
   publicDiscount?: number
-  modelDiscounts?: Record<string, number>
 }
 
 export function usePricingColumns(
@@ -77,10 +76,11 @@ export function usePricingColumns(
     showRechargePrice = false,
     selectedGroup,
     publicDiscount,
-    modelDiscounts,
   } = options
 
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
+  // 展示统一用网站公开折扣，个人折扣仅在计费链路生效。
+  const discount = sanitizeDiscountRatio(publicDiscount)
 
   return [
     // Model column
@@ -147,11 +147,6 @@ export function usePricingColumns(
       ),
       cell: ({ row }) => {
         const model = row.original
-        const discount = resolveEffectiveDiscount(
-          model.model_name || '',
-          modelDiscounts,
-          publicDiscount
-        )
         const dynamicSummary = getDynamicPricingSummary(model, {
           tokenUnit,
           showRechargePrice,
@@ -403,11 +398,6 @@ export function usePricingColumns(
       header: t('Cached'),
       cell: ({ row }) => {
         const model = row.original
-        const discount = resolveEffectiveDiscount(
-          model.model_name || '',
-          modelDiscounts,
-          publicDiscount
-        )
         const dynamicSummary = getDynamicPricingSummary(model, {
           tokenUnit,
           showRechargePrice,
