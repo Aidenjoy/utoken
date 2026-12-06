@@ -24,4 +24,18 @@ func clearChannelReadOnlyFields(channel *PatchChannel, requestData map[string]an
 	if _, ok := requestData["upstream_prices"]; ok {
 		channel.UpstreamPrices = ""
 	}
+	// upstream_discounts 同为平台机密（进货折扣），由专用接口管理，同样清零防注入。
+	if _, ok := requestData["upstream_discounts"]; ok {
+		channel.UpstreamDiscounts = ""
+	}
+	// 上游测试期计数器只由结算钩子原子累加，通用编辑端点清零防回写。
+	if _, ok := requestData["upstream_trial_cost"]; ok {
+		channel.UpstreamTrialCost = 0
+	}
+	if _, ok := requestData["upstream_paid_cost"]; ok {
+		channel.UpstreamPaidCost = 0
+	}
+	if _, ok := requestData["upstream_commercial_at"]; ok {
+		channel.UpstreamCommercialAt = 0
+	}
 }

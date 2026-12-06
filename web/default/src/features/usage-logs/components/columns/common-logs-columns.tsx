@@ -55,6 +55,7 @@ import {
   getFirstResponseTimeColor,
   getResponseTimeColor,
   getTieredBillingSummary,
+  getUpstreamProfit,
   hasAnyCacheTokens,
   parseLogOther,
   isViolationFeeLog,
@@ -380,6 +381,62 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
             return value == null ? '—' : formatLogQuota(value)
           },
           size: 180,
+        },
+      ]
+    : []
+
+  // 上游支付/毛利（仅管理员日志页）：快照缺失显示 —；退款冲销行上游金额为负；
+  // 毛利对订阅/差额结算/非消费行不可比，显示 —（见 getUpstreamProfit）。
+  const upstreamAdminColumns: ColumnDef<UsageLog>[] = isAdmin
+    ? [
+        {
+          id: 'upstream_paid',
+          header: t('Upstream Paid'),
+          meta: { mobileHidden: true },
+          cell: ({ row }) => {
+            const paid = parseLogOther(row.original.other)?.admin_info
+              ?.upstream_paid_quota
+            if (paid == null || !Number.isFinite(paid)) {
+              return <span className='text-muted-foreground/60 text-xs'>—</span>
+            }
+            return (
+              <span
+                className={cn(
+                  'font-mono text-xs tabular-nums',
+                  paid < 0
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-muted-foreground'
+                )}
+              >
+                {formatLogQuota(paid)}
+              </span>
+            )
+          },
+          size: 110,
+        },
+        {
+          id: 'profit',
+          header: t('Profit'),
+          meta: { mobileHidden: true },
+          cell: ({ row }) => {
+            const profit = getUpstreamProfit(row.original)
+            if (profit == null) {
+              return <span className='text-muted-foreground/60 text-xs'>—</span>
+            }
+            return (
+              <span
+                className={cn(
+                  'font-mono text-xs font-medium tabular-nums',
+                  profit < 0
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-emerald-600 dark:text-emerald-400'
+                )}
+              >
+                {formatLogQuota(profit)}
+              </span>
+            )
+          },
+          size: 110,
         },
       ]
     : []
@@ -986,13 +1043,17 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
 
     {
       id: 'quota',
-      accessorFn: (log) => getLogCharges(log).walletQuota,
+      accessorFn: (log) => {
+        const { walletQuota, couponQuota } = getLogCharges(log)
+        return walletQuota + couponQuota
+      },
       header: t('Cost'),
       cell: ({ row }) => {
         const log = row.original
         if (!isDisplayableLogType(log.type)) return null
 
-        const { walletQuota: quota } = getLogCharges(log)
+        const { walletQuota, couponQuota } = getLogCharges(log)
+        const quota = walletQuota + couponQuota
 
         const quotaStr = formatLogQuota(quota)
         const quotaDisplay = splitQuotaDisplay(quotaStr)
@@ -1005,10 +1066,17 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
               )}
               <span>{quotaDisplay.amount}</span>
             </span>
+            {couponQuota > 0 && (
+              <span className='text-muted-foreground text-[10px]'>
+                {t('Coupon')}
+              </span>
+            )}
           </div>
         )
       },
     },
+
+    ...upstreamAdminColumns,
 
     {
       accessorKey: 'content',

@@ -60,6 +60,10 @@ type TaskDto struct {
 	Data        json.RawMessage `json:"data"`
 	// RequestData 用户提交任务时的请求体快照（base64 已截断），见 model.Task.RequestData。
 	RequestData json.RawMessage `json:"request_data,omitempty"`
+	// 上游支付快照（进货成本），仅管理端 DTO；未配置折扣时省略，前端显示「—」。
+	UpstreamPaidQuota *int     `json:"upstream_paid_quota,omitempty"`
+	UpstreamDiscount  *float64 `json:"upstream_discount,omitempty"`
+	BillingSource     string   `json:"billing_source,omitempty"`
 }
 
 // PublicTaskDto 是公开任务查询与外部任务日志的字段白名单。TaskDto 供管理后台

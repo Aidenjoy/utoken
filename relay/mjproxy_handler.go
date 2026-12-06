@@ -242,6 +242,7 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 			tokenName := c.GetString("token_name")
 			logContent := fmt.Sprintf("模型固定价格 %.2f，分组倍率 %.2f，操作 %s", priceData.ModelPrice, priceData.GroupRatioInfo.GroupRatio, constant.MjActionSwapFace)
 			other := service.GenerateMjOtherInfo(info, priceData)
+			service.AttachUpstreamPaidPerCall(other, info.ChannelId, modelName, priceData.ModelPrice)
 			model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
 				ChannelId: info.ChannelId,
 				ModelName: modelName,
@@ -252,7 +253,7 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 				Group:     info.UsingGroup,
 				Other:     other,
 			})
-			model.UpdateUserConsumption(info.UserId, priceData.Quota, info.BillingSource == service.BillingSourceSubscription, true)
+			model.UpdateUserConsumption(info.UserId, priceData.Quota, info.BillingSource == service.BillingSourceSubscription, info.BillingSource == service.BillingSourceOrganization, true)
 			if info.BillingSource != service.BillingSourceSubscription {
 				model.UpdateChannelUsedQuota(info.ChannelId, priceData.Quota)
 			}
@@ -550,6 +551,7 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 			tokenName := c.GetString("token_name")
 			logContent := fmt.Sprintf("模型固定价格 %.2f，分组倍率 %.2f，操作 %s，ID %s", priceData.ModelPrice, priceData.GroupRatioInfo.GroupRatio, midjRequest.Action, midjResponse.Result)
 			other := service.GenerateMjOtherInfo(relayInfo, priceData)
+			service.AttachUpstreamPaidPerCall(other, relayInfo.ChannelId, modelName, priceData.ModelPrice)
 			// 与任务计费日志对齐：计费视图据此折叠失败退款
 			other["is_task"] = true
 			other["task_id"] = midjResponse.Result
@@ -563,7 +565,7 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 				Group:     relayInfo.UsingGroup,
 				Other:     other,
 			})
-			model.UpdateUserConsumption(relayInfo.UserId, priceData.Quota, relayInfo.BillingSource == service.BillingSourceSubscription, true)
+			model.UpdateUserConsumption(relayInfo.UserId, priceData.Quota, relayInfo.BillingSource == service.BillingSourceSubscription, relayInfo.BillingSource == service.BillingSourceOrganization, true)
 			if relayInfo.BillingSource != service.BillingSourceSubscription {
 				model.UpdateChannelUsedQuota(relayInfo.ChannelId, priceData.Quota)
 			}

@@ -513,6 +513,8 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		Group:            info.UsingGroup,
 		Other:            other,
 	})
+	// 渠道测试同样产生真实上游消耗，计入上游测试期成本。
+	model.AccumulateChannelUpstreamCost(channel.Id, info.OriginModelName, usage.PromptTokens, usage.CompletionTokens)
 	common.SysLog(fmt.Sprintf("testing channel #%d, response: \n%s", channel.Id, string(respBody)))
 	return testResult{
 		context:     c,

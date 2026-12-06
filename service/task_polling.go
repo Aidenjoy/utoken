@@ -844,6 +844,9 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 	// RecalculateTaskQuota 不写差额行，tokens 会完全丢失；差额非 0 时原预扣行
 	// 也仍是 0。统一在此补展示字段（不改资金），使日志页原行反映真实消耗。
 	backfillPreConsumeLogUsage(ctx, task, taskResult)
+	// 上游支付快照必须在 adaptor 调整 BillingContext 与差额结算之后计算
+	// （seedance 会按响应分辨率覆盖快照倍率），defer 保证三条路径都覆盖。
+	defer backfillTaskUpstreamPaid(ctx, task, taskResult)
 	// 1. 优先让 adaptor 决定最终额度
 	if actualQuota := adaptor.AdjustBillingOnComplete(task, taskResult); actualQuota > 0 {
 		promptTokens, completionTokens := splitTaskUsageTokens(taskResult)
@@ -892,5 +895,16 @@ func backfillPreConsumeLogUsage(ctx context.Context, task *model.Task, taskResul
 	}
 	if n > 0 {
 		logger.LogInfo(ctx, fmt.Sprintf("任务 %s 回填预扣消费日志 tokens=%d+%d 耗时=%ds 视频秒数=%.2f", task.TaskID, promptTokens, completionTokens, useTime, videoSeconds))
+		// 首次回填才累计上游测试期成本（重放时 n=0），tokens 口径与账单聚合
+		// 一致：upstream 列非 0 优先，否则回退计费 tokens。失败任务从不回填，
+		// 退款/差额结算行不重复累计。
+		costPrompt, costCompletion := promptTokens, completionTokens
+		if upstreamPrompt > 0 {
+			costPrompt = upstreamPrompt
+		}
+		if upstreamCompletion > 0 {
+			costCompletion = upstreamCompletion
+		}
+		model.AccumulateChannelUpstreamCost(task.ChannelId, taskModelName(task), costPrompt, costCompletion)
 	}
 }

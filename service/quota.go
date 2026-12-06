@@ -211,6 +211,15 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	if tieredOk {
 		quota = tieredQuota
 	}
+	// 纯官方价（分组倍率取 1）供上游支付快照；分层命中时用表达式分组前结果。
+	officialInfo := quotaInfo
+	officialInfo.GroupRatio = 1
+	officialInfo.ModelPrice = modelPrice
+	official, _ := calculateAudioQuota(officialInfo)
+	officialQuota := decimal.NewFromInt(int64(official))
+	if tieredOk {
+		officialQuota = decimal.NewFromFloat(tieredResult.ActualQuotaBeforeGroup)
+	}
 	// 用户按模型折扣：实时（WSS）结算同样打折，折前额度记入日志。
 	quota, quotaBeforeDiscount := applyUserModelDiscount(relayInfo, quota)
 	quota = ApplySubscriptionMarkup(relayInfo, quota)
@@ -234,9 +243,12 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 		logger.LogError(ctx, fmt.Sprintf("total tokens is 0, cannot consume quota, userId %d, channelId %d, "+
 			"tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, modelName, relayInfo.FinalPreConsumedQuota))
 	} else {
-		model.UpdateUserConsumption(relayInfo.UserId, quota, relayInfo.BillingSource == BillingSourceSubscription, true)
+		model.UpdateUserConsumption(relayInfo.UserId, quota, relayInfo.BillingSource == BillingSourceSubscription, relayInfo.BillingSource == BillingSourceOrganization, true)
 		if relayInfo.BillingSource != BillingSourceSubscription {
 			model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
+		}
+		if relayInfo.ChannelId > 0 && !relayInfo.CacheHit {
+			model.AccumulateChannelUpstreamCost(relayInfo.ChannelId, modelName, usage.InputTokens, usage.OutputTokens)
 		}
 	}
 
@@ -255,6 +267,9 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	}
 	attachQuotaSaturation(ctx, relayInfo, other)
 	appendModelDiscountInfo(other, relayInfo.ModelDiscountRatio(), quotaBeforeDiscount)
+	if totalTokens > 0 {
+		attachUpstreamPaid(other, relayInfo.ChannelId, modelName, officialQuota)
+	}
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     usage.InputTokens,
@@ -341,6 +356,15 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	if tieredOk {
 		quota = tieredQuota
 	}
+	// 纯官方价（分组倍率取 1）供上游支付快照；分层命中时用表达式分组前结果。
+	officialInfo := quotaInfo
+	officialInfo.GroupRatio = 1
+	officialInfo.ModelPrice = modelPrice
+	official, _ := calculateAudioQuota(officialInfo)
+	officialQuota := decimal.NewFromInt(int64(official))
+	if tieredOk {
+		officialQuota = decimal.NewFromFloat(tieredResult.ActualQuotaBeforeGroup)
+	}
 	// 用户按模型折扣：音频结算同样打折，折前额度记入日志。
 	quota, quotaBeforeDiscount := applyUserModelDiscount(relayInfo, quota)
 	quota = ApplySubscriptionMarkup(relayInfo, quota)
@@ -364,9 +388,12 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		logger.LogError(ctx, fmt.Sprintf("total tokens is 0, cannot consume quota, userId %d, channelId %d, "+
 			"tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, relayInfo.OriginModelName, relayInfo.FinalPreConsumedQuota))
 	} else {
-		model.UpdateUserConsumption(relayInfo.UserId, quota, relayInfo.BillingSource == BillingSourceSubscription, true)
+		model.UpdateUserConsumption(relayInfo.UserId, quota, relayInfo.BillingSource == BillingSourceSubscription, relayInfo.BillingSource == BillingSourceOrganization, true)
 		if relayInfo.BillingSource != BillingSourceSubscription {
 			model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
+		}
+		if relayInfo.ChannelId > 0 && !relayInfo.CacheHit {
+			model.AccumulateChannelUpstreamCost(relayInfo.ChannelId, relayInfo.OriginModelName, usage.PromptTokens, usage.CompletionTokens)
 		}
 	}
 
@@ -385,6 +412,9 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	}
 	attachQuotaSaturation(ctx, relayInfo, other)
 	appendModelDiscountInfo(other, relayInfo.ModelDiscountRatio(), quotaBeforeDiscount)
+	if totalTokens > 0 {
+		attachUpstreamPaid(other, relayInfo.ChannelId, relayInfo.OriginModelName, officialQuota)
+	}
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     usage.PromptTokens,

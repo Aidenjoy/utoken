@@ -13,8 +13,8 @@ func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 	channelRoute := apiRouter.Group("/channel")
 	channelRoute.Use(middleware.AdminAuth())
 	{
-		// 渠道账单需要渠道筛选器，但不能因此获得渠道菜单的其它管理能力。
-		channelReadPermission := middleware.RequireAnyPermission(authz.MenuChannels, authz.MenuChannelBilling)
+		// 渠道账单/上游折扣需要渠道列表与搜索，但不能因此获得渠道菜单的其它管理能力。
+		channelReadPermission := middleware.RequireAnyPermission(authz.MenuChannels, authz.MenuChannelBilling, authz.MenuUpstreamDiscounts)
 		channelRoute.GET("/", channelReadPermission, controller.GetAllChannels)
 		channelRoute.GET("/search", channelReadPermission, controller.SearchChannels)
 

@@ -1,0 +1,342 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+
+	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// seedUpstreamDiscount 配置渠道进货折扣并强制走查库路径（快照读取口径与缓存
+// 路径的一致性由 model 层测试锁定）。
+func seedUpstreamDiscount(t *testing.T, channelId int, modelName string, ratio float64) {
+	t.Helper()
+	prev := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() { common.MemoryCacheEnabled = prev })
+	require.NoError(t, model.SaveChannelUpstreamDiscounts(channelId, model.ChannelUpstreamDiscounts{modelName: ratio}))
+}
+
+func adminInfoOf(t *testing.T, other map[string]interface{}) map[string]interface{} {
+	t.Helper()
+	adminInfo, ok := other["admin_info"].(map[string]interface{})
+	require.True(t, ok, "other 缺少 admin_info: %v", other)
+	return adminInfo
+}
+
+// TestAttachUpstreamPaid 锁定快照写入口径：官方价×折扣、未配置/零官方价不记录、
+// 负官方价（退款冲销）保留符号、既有 admin_info 键不丢失、饱和钳制可审计。
+func TestAttachUpstreamPaid(t *testing.T) {
+	truncate(t)
+	seedChannel(t, 1)
+	seedUpstreamDiscount(t, 1, "test-model", 0.8)
+	seedChannel(t, 2) // 未配置折扣
+
+	t.Run("正常快照", func(t *testing.T) {
+		other := map[string]interface{}{}
+		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(5000))
+		adminInfo := adminInfoOf(t, other)
+		assert.Equal(t, 4000, adminInfo["upstream_paid_quota"])
+		assert.Equal(t, 0.8, adminInfo["upstream_discount"])
+		assert.Equal(t, 5000, adminInfo["upstream_official_quota"])
+	})
+
+	t.Run("未配置折扣不记录", func(t *testing.T) {
+		other := map[string]interface{}{}
+		attachUpstreamPaid(other, 2, "test-model", decimal.NewFromInt(5000))
+		assert.NotContains(t, other, "admin_info")
+	})
+
+	t.Run("未配置模型不记录", func(t *testing.T) {
+		other := map[string]interface{}{}
+		attachUpstreamPaid(other, 1, "other-model", decimal.NewFromInt(5000))
+		assert.NotContains(t, other, "admin_info")
+	})
+
+	t.Run("零官方价不记录", func(t *testing.T) {
+		other := map[string]interface{}{}
+		attachUpstreamPaid(other, 1, "test-model", decimal.Zero)
+		assert.NotContains(t, other, "admin_info")
+	})
+
+	t.Run("退款冲销保留负号", func(t *testing.T) {
+		other := map[string]interface{}{}
+		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(-5000))
+		adminInfo := adminInfoOf(t, other)
+		assert.Equal(t, -4000, adminInfo["upstream_paid_quota"])
+		assert.Equal(t, -5000, adminInfo["upstream_official_quota"])
+	})
+
+	t.Run("保留既有 admin_info 键", func(t *testing.T) {
+		other := map[string]interface{}{
+			"admin_info": map[string]interface{}{"request_url": "https://upstream"},
+		}
+		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(5000))
+		adminInfo := adminInfoOf(t, other)
+		assert.Equal(t, "https://upstream", adminInfo["request_url"])
+		assert.Equal(t, 4000, adminInfo["upstream_paid_quota"])
+	})
+
+	t.Run("nil other 不 panic", func(t *testing.T) {
+		assert.NotPanics(t, func() {
+			attachUpstreamPaid(nil, 1, "test-model", decimal.NewFromInt(5000))
+		})
+	})
+
+	t.Run("超大官方价饱和钳制并审计", func(t *testing.T) {
+		other := map[string]interface{}{}
+		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(1<<40))
+		adminInfo := adminInfoOf(t, other)
+		assert.Equal(t, common.MaxQuota, adminInfo["upstream_paid_quota"])
+		assert.Contains(t, adminInfo, "quota_saturation")
+	})
+}
+
+// TestAttachUpstreamPaidPerCall 锁定按次计费官方价口径：模型固定价格×QuotaPerUnit，
+// 不含分组倍率（0.02 × 500000 = 10000，折扣 0.5 → 上游支付 5000）。
+func TestAttachUpstreamPaidPerCall(t *testing.T) {
+	truncate(t)
+	seedChannel(t, 1)
+	seedUpstreamDiscount(t, 1, "test-model", 0.5)
+
+	other := map[string]interface{}{}
+	AttachUpstreamPaidPerCall(other, 1, "test-model", 0.02)
+	adminInfo := adminInfoOf(t, other)
+	assert.Equal(t, 5000, adminInfo["upstream_paid_quota"])
+	assert.Equal(t, 10000, adminInfo["upstream_official_quota"])
+
+	paid, ratio, ok := UpstreamPaidPerCallSnapshot(1, "test-model", 0.02)
+	require.True(t, ok)
+	assert.Equal(t, 5000, paid)
+	assert.Equal(t, 0.5, ratio)
+
+	_, _, ok = UpstreamPaidPerCallSnapshot(2, "test-model", 0.02)
+	assert.False(t, ok)
+}
+
+// loadOfficialQuotaConfig 保存/恢复全局计费配置与模型倍率，供官方价推导测试。
+func loadOfficialQuotaConfig(t *testing.T, kv map[string]string, modelRatioJSON string) {
+	t.Helper()
+	saved := map[string]string{}
+	require.NoError(t, config.GlobalConfig.SaveToDB(func(key, value string) error {
+		saved[key] = value
+		return nil
+	}))
+	savedRatio := ratio_setting.ModelRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(saved))
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(savedRatio))
+	})
+	require.NoError(t, config.GlobalConfig.LoadFromDB(kv))
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(modelRatioJSON))
+}
+
+// TestComputeTaskOfficialQuota 锁定任务官方价推导：分组倍率取 1、剔除
+// user_discount、保留官方附加倍率；seedance 用结算快照倍率；token 费率缩放
+// 任务用缩放前原始用量；wan 按秒档价且跳过 seconds 键；无法纯算时放弃。
+func TestComputeTaskOfficialQuota(t *testing.T) {
+	loadOfficialQuotaConfig(t, map[string]string{
+		"billing_setting.billing_mode":    `{"wan-official-model":"wan","seedance-official-model":"seedance"}`,
+		"billing_setting.wan_config":      `{"wan-official-model":"{\"480p\":0.04}"}`,
+		"billing_setting.seedance_config": `{"seedance-official-model":"{\"1080p\":{\"with_video\":33.12,\"without_video\":55.44}}"}`,
+	}, `{"test-model":2.5}`)
+
+	t.Run("token 模式剔除分组与用户折扣", func(t *testing.T) {
+		task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		bc := task.PrivateData.BillingContext
+		bc.GroupRatio = 2 // 售价侧分组倍率，不得进入官方价
+		bc.OtherRatios = map[string]float64{"user_discount": 0.5, "size": 2}
+		official, ok := computeTaskOfficialQuota(task, &relaycommon.TaskInfo{TotalTokens: 1000})
+		require.True(t, ok)
+		// 1000 × 2.5 × 2(size) = 5000；分组 2 与 user_discount 0.5 均不参与
+		assert.True(t, decimal.NewFromInt(5000).Equal(official), "got %s", official)
+	})
+
+	t.Run("token 费率缩放任务用原始用量", func(t *testing.T) {
+		task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		task.TokenRateScale = &model.TaskTokenRateScale{Rate: 0.5, OriginalTotalTokens: 2000}
+		official, ok := computeTaskOfficialQuota(task, &relaycommon.TaskInfo{TotalTokens: 1000})
+		require.True(t, ok)
+		assert.True(t, decimal.NewFromInt(5000).Equal(official), "got %s", official)
+	})
+
+	t.Run("seedance 用结算快照倍率", func(t *testing.T) {
+		task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		task.Properties.OriginModelName = "seedance-official-model"
+		bc := task.PrivateData.BillingContext
+		bc.OriginModelName = "seedance-official-model"
+		bc.ModelRatio = 27.72 // 1080p 档价 55.44 / 2，结算时按响应分辨率覆盖
+		official, ok := computeTaskOfficialQuota(task, &relaycommon.TaskInfo{TotalTokens: 1_000_000})
+		require.True(t, ok)
+		assert.True(t, decimal.NewFromInt(27_720_000).Equal(official), "got %s", official)
+	})
+
+	t.Run("wan 按秒档价跳过 seconds 与用户折扣", func(t *testing.T) {
+		task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		task.Properties.OriginModelName = "wan-official-model"
+		bc := task.PrivateData.BillingContext
+		bc.OriginModelName = "wan-official-model"
+		bc.GroupRatio = 3
+		bc.OtherRatios = map[string]float64{"seconds": 5, "user_discount": 0.5, "quality": 2}
+		official, ok := computeTaskOfficialQuota(task, &relaycommon.TaskInfo{Resolution: "480p", Duration: 5})
+		require.True(t, ok)
+		// 5s × $0.04/s × 500000 × 2(quality) = 200000
+		assert.True(t, decimal.NewFromInt(200_000).Equal(official), "got %s", official)
+	})
+
+	t.Run("wan 超长时长钳制", func(t *testing.T) {
+		task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		task.Properties.OriginModelName = "wan-official-model"
+		task.PrivateData.BillingContext.OriginModelName = "wan-official-model"
+		official, ok := computeTaskOfficialQuota(task, &relaycommon.TaskInfo{Resolution: "480p", Duration: 1e9})
+		require.True(t, ok)
+		// 钳制 3600s：3600 × 0.04 × 500000 = 72000000
+		assert.True(t, decimal.NewFromInt(72_000_000).Equal(official), "got %s", official)
+	})
+
+	t.Run("无法纯算时放弃", func(t *testing.T) {
+		perCall := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		perCall.PrivateData.BillingContext.PerCallBilling = true
+		_, ok := computeTaskOfficialQuota(perCall, &relaycommon.TaskInfo{TotalTokens: 1000})
+		assert.False(t, ok, "按次任务提交时已快照")
+
+		noContext := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		noContext.PrivateData.BillingContext = nil
+		_, ok = computeTaskOfficialQuota(noContext, &relaycommon.TaskInfo{TotalTokens: 1000})
+		assert.False(t, ok)
+
+		task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		_, ok = computeTaskOfficialQuota(task, nil)
+		assert.False(t, ok)
+
+		_, ok = computeTaskOfficialQuota(task, &relaycommon.TaskInfo{TotalTokens: 0})
+		assert.False(t, ok)
+
+		task.Properties.OriginModelName = "wan-official-model"
+		task.PrivateData.BillingContext.OriginModelName = "wan-official-model"
+		_, ok = computeTaskOfficialQuota(task, &relaycommon.TaskInfo{Resolution: "", Duration: 5})
+		assert.False(t, ok, "wan 缺分辨率不得兜底最高档")
+		_, ok = computeTaskOfficialQuota(task, &relaycommon.TaskInfo{Resolution: "480p", Duration: 0})
+		assert.False(t, ok)
+		_, ok = computeTaskOfficialQuota(task, &relaycommon.TaskInfo{Resolution: "2k", Duration: 5})
+		assert.False(t, ok, "分辨率不在档价配置内")
+	})
+}
+
+// TestBackfillTaskUpstreamPaid 端到端锁定终态回填：官方价×折扣写入预扣消费行
+// admin_info（保留既有键）并落任务独立列；未配置折扣时两处都不记录。
+func TestBackfillTaskUpstreamPaid(t *testing.T) {
+	truncate(t)
+	loadOfficialQuotaConfig(t, map[string]string{}, `{"test-model":2.5}`)
+	ctx := context.Background()
+
+	seedChannel(t, 1)
+	seedUpstreamDiscount(t, 1, "test-model", 0.8)
+
+	task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+	task.PrivateData.BillingContext.GroupRatio = 2
+	require.NoError(t, model.DB.Create(task).Error)
+
+	other := fmt.Sprintf(`{"task_id":"%s","admin_info":{"keep":"yes"}}`, task.TaskID)
+	pre := &model.Log{Type: model.LogTypeConsume, UserId: 1, ModelName: "test-model", Other: other}
+	require.NoError(t, model.LOG_DB.Create(pre).Error)
+
+	backfillTaskUpstreamPaid(ctx, task, &relaycommon.TaskInfo{TotalTokens: 1000})
+
+	var reloadedPre model.Log
+	require.NoError(t, model.LOG_DB.First(&reloadedPre, pre.Id).Error)
+	otherMap, err := common.StrToMap(reloadedPre.Other)
+	require.NoError(t, err)
+	adminInfo := adminInfoOf(t, otherMap)
+	// 官方价 1000×2.5=2500（分组 2 不参与），上游支付 2500×0.8=2000
+	assert.Equal(t, float64(2000), adminInfo["upstream_paid_quota"])
+	assert.Equal(t, 0.8, adminInfo["upstream_discount"])
+	assert.Equal(t, float64(2500), adminInfo["upstream_official_quota"])
+	assert.Equal(t, "yes", adminInfo["keep"])
+
+	var reloadedTask model.Task
+	require.NoError(t, model.DB.First(&reloadedTask, task.ID).Error)
+	assert.Equal(t, 2000, reloadedTask.UpstreamPaidQuota)
+	assert.Equal(t, 0.8, reloadedTask.UpstreamDiscount)
+}
+
+// TestBackfillTaskUpstreamPaidUnconfigured 未配置折扣：日志与任务列都不记录，
+// 前端显示「—」，不得写 0 冒充免费。
+func TestBackfillTaskUpstreamPaidUnconfigured(t *testing.T) {
+	truncate(t)
+	loadOfficialQuotaConfig(t, map[string]string{}, `{"test-model":2.5}`)
+	ctx := context.Background()
+
+	seedChannel(t, 1)
+	task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+	require.NoError(t, model.DB.Create(task).Error)
+	other := fmt.Sprintf(`{"task_id":"%s"}`, task.TaskID)
+	pre := &model.Log{Type: model.LogTypeConsume, UserId: 1, ModelName: "test-model", Other: other}
+	require.NoError(t, model.LOG_DB.Create(pre).Error)
+
+	backfillTaskUpstreamPaid(ctx, task, &relaycommon.TaskInfo{TotalTokens: 1000})
+
+	var reloadedPre model.Log
+	require.NoError(t, model.LOG_DB.First(&reloadedPre, pre.Id).Error)
+	assert.Equal(t, other, reloadedPre.Other)
+	var reloadedTask model.Task
+	require.NoError(t, model.DB.First(&reloadedTask, task.ID).Error)
+	assert.Equal(t, 0, reloadedTask.UpstreamPaidQuota)
+	assert.Equal(t, 0.0, reloadedTask.UpstreamDiscount)
+}
+
+// TestRefundTaskQuotaUpstreamReversal 锁定按次任务退款冲销：退款日志记负向
+// 上游支付（对账净额归零），任务独立列清零；token 任务失败无真实用量不记录。
+func TestRefundTaskQuotaUpstreamReversal(t *testing.T) {
+	truncate(t)
+	ctx := context.Background()
+
+	seedUser(t, 1, 10000)
+	seedChannel(t, 1)
+	seedUpstreamDiscount(t, 1, "test-model", 0.5)
+
+	t.Run("按次任务负向冲销并清零任务列", func(t *testing.T) {
+		task := makeTask(1, 1, 3000, 0, BillingSourceWallet, 0)
+		task.PrivateData.BillingContext.PerCallBilling = true
+		task.UpstreamPaidQuota = 5000 // 提交快照：0.02×500000×0.5
+		task.UpstreamDiscount = 0.5
+		require.NoError(t, model.DB.Create(task).Error)
+
+		RefundTaskQuota(ctx, task, "task failed")
+
+		log := getLastLog(t)
+		require.NotNil(t, log)
+		require.Equal(t, model.LogTypeRefund, log.Type)
+		otherMap, err := common.StrToMap(log.Other)
+		require.NoError(t, err)
+		adminInfo := adminInfoOf(t, otherMap)
+		assert.Equal(t, float64(-5000), adminInfo["upstream_paid_quota"])
+		assert.Equal(t, float64(-10000), adminInfo["upstream_official_quota"])
+
+		var reloaded model.Task
+		require.NoError(t, model.DB.First(&reloaded, task.ID).Error)
+		assert.Equal(t, 0, reloaded.UpstreamPaidQuota)
+		assert.Equal(t, 0.0, reloaded.UpstreamDiscount)
+	})
+
+	t.Run("token 任务退款不记录上游成本", func(t *testing.T) {
+		task := makeTask(1, 1, 3000, 0, BillingSourceWallet, 0)
+		require.NoError(t, model.DB.Create(task).Error)
+
+		RefundTaskQuota(ctx, task, "task failed")
+
+		log := getLastLog(t)
+		require.NotNil(t, log)
+		require.Equal(t, model.LogTypeRefund, log.Type)
+		assert.NotContains(t, log.Other, "upstream_paid_quota")
+	})
+}

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { api } from '@/lib/api'
+import { api } from "@/lib/api";
 
 import {
   billingScopeToParam,
@@ -30,85 +30,89 @@ import {
   type ChannelBillingQueryParams,
   type ChannelBillingRecord,
   type ChannelBillingStat,
+  type ChannelUpstreamBillingStatus,
+  type ChannelUpstreamRecharge,
+  type ChannelUpstreamReconciliation,
+  type ChannelUpstreamReconcileResult,
   type QuotaAdjustMark,
   type UpstreamPrices,
-} from './types'
+} from "./types";
 
 function toQueryParams(filter: BillingQueryParams): Record<string, string> {
-  const params: Record<string, string> = {}
-  const userIds = billingScopeToParam(filter.userSel)
-  if (userIds) params.user_ids = userIds
-  const orgIds = billingScopeToParam(filter.orgSel)
-  if (orgIds) params.org_ids = orgIds
-  if (filter.start) params.start_timestamp = String(filter.start)
-  if (filter.end) params.end_timestamp = String(filter.end)
-  if (filter.p) params.p = String(filter.p)
-  if (filter.page_size) params.page_size = String(filter.page_size)
-  return params
+  const params: Record<string, string> = {};
+  const userIds = billingScopeToParam(filter.userSel);
+  if (userIds) params.user_ids = userIds;
+  const orgIds = billingScopeToParam(filter.orgSel);
+  if (orgIds) params.org_ids = orgIds;
+  if (filter.start) params.start_timestamp = String(filter.start);
+  if (filter.end) params.end_timestamp = String(filter.end);
+  if (filter.p) params.p = String(filter.p);
+  if (filter.page_size) params.page_size = String(filter.page_size);
+  return params;
 }
 
 // Agents hit the scoped /api/agent/billing/* endpoints (server restricts to the
 // agent's members and drops admin-only fields); admins use /api/billing/*.
 function billingPath(isAgent: boolean, suffix: string): string {
-  return isAgent ? `/api/agent/billing${suffix}` : `/api/billing${suffix}`
+  return isAgent ? `/api/agent/billing${suffix}` : `/api/billing${suffix}`;
 }
 
 export interface BillingRechargeData {
-  records: BillingRechargeRecord[]
-  stat: BillingRechargeStat
+  records: BillingRechargeRecord[];
+  stat: BillingRechargeStat;
 }
 
 export async function getBillingRecharge(
   filter: BillingQueryParams,
-  isAgent = false
+  isAgent = false,
 ): Promise<BillingApiResponse<BillingRechargeData>> {
-  const res = await api.get(billingPath(isAgent, '/recharge'), {
+  const res = await api.get(billingPath(isAgent, "/recharge"), {
     params: toQueryParams(filter),
     disableDuplicate: true,
-  })
-  return res.data
+  });
+  return res.data;
 }
 
 export interface BillingConsumptionData {
-  items: BillingConsumptionRow[]
-  total: number
-  stat: BillingConsumptionStat
-  user_org: Record<string, number>
-  org_names: Record<string, string>
+  items: BillingConsumptionRow[];
+  total: number;
+  stat: BillingConsumptionStat;
+  user_org: Record<string, number>;
+  org_names: Record<string, string>;
 }
 
 export async function getBillingConsumption(
   filter: BillingQueryParams,
-  isAgent = false
+  isAgent = false,
 ): Promise<BillingApiResponse<BillingConsumptionData>> {
-  const res = await api.get(billingPath(isAgent, '/consumption'), {
+  const res = await api.get(billingPath(isAgent, "/consumption"), {
     params: toQueryParams(filter),
     disableDuplicate: true,
-  })
-  return res.data
+  });
+  return res.data;
 }
 
 function triggerBlobDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  document.body.appendChild(anchor)
-  anchor.click()
-  anchor.remove()
-  URL.revokeObjectURL(url)
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
 }
 
 export async function downloadBillingRecharge(
   filter: BillingQueryParams,
-  isAgent = false
+  isAgent = false,
 ): Promise<void> {
-  const res = await api.get(billingPath(isAgent, '/recharge/export'), {
+  const res = await api.get(billingPath(isAgent, "/recharge/export"), {
     params: toQueryParams(filter),
-    responseType: 'blob',
+    responseType: "blob",
     disableDuplicate: true,
-  })
-  triggerBlobDownload(res.data as Blob, 'billing-recharge.csv')
+  });
+  triggerBlobDownload(res.data as Blob, "billing-recharge.csv");
 }
 
 /**
@@ -117,25 +121,25 @@ export async function downloadBillingRecharge(
  */
 export async function markBillingRecharge(
   logId: number,
-  mark: QuotaAdjustMark
+  mark: QuotaAdjustMark,
 ): Promise<BillingApiResponse<{ log_id: number; mark: string }>> {
-  const res = await api.post('/api/billing/recharge/mark', {
+  const res = await api.post("/api/billing/recharge/mark", {
     log_id: logId,
     mark,
-  })
-  return res.data
+  });
+  return res.data;
 }
 
 export async function downloadBillingConsumption(
   filter: BillingQueryParams,
-  isAgent = false
+  isAgent = false,
 ): Promise<void> {
-  const res = await api.get(billingPath(isAgent, '/consumption/export'), {
+  const res = await api.get(billingPath(isAgent, "/consumption/export"), {
     params: toQueryParams(filter),
-    responseType: 'blob',
+    responseType: "blob",
     disableDuplicate: true,
-  })
-  triggerBlobDownload(res.data as Blob, 'billing-consumption.csv')
+  });
+  triggerBlobDownload(res.data as Blob, "billing-consumption.csv");
 }
 
 // ============================================================================
@@ -145,34 +149,34 @@ export async function downloadBillingConsumption(
 // agent-scoped variant and every call hits /api/billing/channel/*.
 
 function toChannelQueryParams(
-  params: ChannelBillingQueryParams
+  params: ChannelBillingQueryParams,
 ): Record<string, string> {
-  const out: Record<string, string> = {}
-  const channelIds = billingScopeToParam(params.channelSel)
-  if (channelIds) out.channel_ids = channelIds
-  const modelNames = billingScopeToParam(params.modelSel)
-  if (modelNames) out.model_names = modelNames
-  if (params.modelType) out.model_type = params.modelType
-  if (params.start) out.start_timestamp = String(params.start)
-  if (params.end) out.end_timestamp = String(params.end)
-  if (params.p) out.p = String(params.p)
-  if (params.page_size) out.page_size = String(params.page_size)
-  return out
+  const out: Record<string, string> = {};
+  const channelIds = billingScopeToParam(params.channelSel);
+  if (channelIds) out.channel_ids = channelIds;
+  const modelNames = billingScopeToParam(params.modelSel);
+  if (modelNames) out.model_names = modelNames;
+  if (params.modelType) out.model_type = params.modelType;
+  if (params.start) out.start_timestamp = String(params.start);
+  if (params.end) out.end_timestamp = String(params.end);
+  if (params.p) out.p = String(params.p);
+  if (params.page_size) out.page_size = String(params.page_size);
+  return out;
 }
 
 export interface ChannelBillingData {
-  records: ChannelBillingRecord[]
-  stat: ChannelBillingStat
+  records: ChannelBillingRecord[];
+  stat: ChannelBillingStat;
 }
 
 export async function fetchChannelBillingRecords(
-  params: ChannelBillingQueryParams
+  params: ChannelBillingQueryParams,
 ): Promise<BillingApiResponse<ChannelBillingData>> {
-  const res = await api.get('/api/billing/channel/records', {
+  const res = await api.get("/api/billing/channel/records", {
     params: toChannelQueryParams(params),
     disableDuplicate: true,
-  })
-  return res.data
+  });
+  return res.data;
 }
 
 /**
@@ -183,71 +187,143 @@ export async function fetchChannelBillingRecords(
 export async function fetchChannelBillingModels(): Promise<
   BillingApiResponse<{ models: string[] }>
 > {
-  const res = await api.get('/api/billing/channel/models', {
+  const res = await api.get("/api/billing/channel/models", {
     disableDuplicate: true,
-  })
-  return res.data
+  });
+  return res.data;
 }
 
 export interface ChannelBillingDetailData {
-  items: ChannelBillingDetailRow[]
-  total: number
+  items: ChannelBillingDetailRow[];
+  total: number;
 }
 
 export async function fetchChannelBillingDetails(
-  params: ChannelBillingQueryParams
+  params: ChannelBillingQueryParams,
 ): Promise<BillingApiResponse<ChannelBillingDetailData>> {
-  const res = await api.get('/api/billing/channel/details', {
+  const res = await api.get("/api/billing/channel/details", {
     params: toChannelQueryParams(params),
     disableDuplicate: true,
-  })
-  return res.data
+  });
+  return res.data;
 }
 
 export async function exportChannelBillingRecords(
-  params: ChannelBillingQueryParams
+  params: ChannelBillingQueryParams,
 ): Promise<void> {
-  const res = await api.get('/api/billing/channel/records/export', {
+  const res = await api.get("/api/billing/channel/records/export", {
     params: toChannelQueryParams(params),
-    responseType: 'blob',
+    responseType: "blob",
     disableDuplicate: true,
-  })
-  triggerBlobDownload(res.data as Blob, 'channel-billing.csv')
+  });
+  triggerBlobDownload(res.data as Blob, "channel-billing.csv");
 }
 
 export async function exportChannelBillingDetails(
-  params: ChannelBillingQueryParams
+  params: ChannelBillingQueryParams,
 ): Promise<void> {
-  const res = await api.get('/api/billing/channel/details/export', {
+  const res = await api.get("/api/billing/channel/details/export", {
     params: toChannelQueryParams(params),
-    responseType: 'blob',
+    responseType: "blob",
     disableDuplicate: true,
-  })
-  triggerBlobDownload(res.data as Blob, 'channel-billing-detail.csv')
+  });
+  triggerBlobDownload(res.data as Blob, "channel-billing-detail.csv");
 }
 
 export interface ChannelPricesData {
-  channel_id: number
-  prices: UpstreamPrices
+  channel_id: number;
+  prices: UpstreamPrices;
 }
 
 export async function fetchChannelPrices(
-  channelId: number
+  channelId: number,
 ): Promise<BillingApiResponse<ChannelPricesData>> {
-  const res = await api.get('/api/billing/channel/prices', {
+  const res = await api.get("/api/billing/channel/prices", {
     params: { channel_id: String(channelId) },
     disableDuplicate: true,
-  })
-  return res.data
+  });
+  return res.data;
 }
 
 export async function saveChannelPrices(
   channelId: number,
-  prices: UpstreamPrices
+  prices: UpstreamPrices,
 ): Promise<BillingApiResponse<null>> {
-  const res = await api.post('/api/billing/channel/prices', {
+  const res = await api.post("/api/billing/channel/prices", {
     channel_id: channelId,
     prices,
-  })
-  return res.data
+  });
+  return res.data;
+}
+
+// ============================================================================
+// Channel Upstream Test Period / Balance
+// ============================================================================
+
+export async function fetchChannelUpstreamBilling(
+  channelId: number,
+): Promise<BillingApiResponse<ChannelUpstreamBillingStatus>> {
+  const res = await api.get("/api/billing/channel/upstream_billing", {
+    params: { channel_id: String(channelId) },
+    disableDuplicate: true,
+  });
+  return res.data;
+}
+
+export async function createChannelUpstreamRecharge(
+  channelId: number,
+  amountUsd: number,
+  note: string,
+): Promise<BillingApiResponse<ChannelUpstreamRecharge>> {
+  const res = await api.post("/api/billing/channel/upstream_billing/recharge", {
+    channel_id: channelId,
+    amount_usd: amountUsd,
+    note,
+  });
+  return res.data;
+}
+
+export async function fetchChannelUpstreamRecharges(
+  channelId: number,
+): Promise<BillingApiResponse<{ items: ChannelUpstreamRecharge[] }>> {
+  const res = await api.get("/api/billing/channel/upstream_billing/recharges", {
+    params: { channel_id: String(channelId) },
+    disableDuplicate: true,
+  });
+  return res.data;
+}
+
+/**
+ * Reconcile (stocktake) the upstream balance. `preview: true` only compares
+ * and never persists; a real submit above tolerance requires a note.
+ */
+export async function reconcileChannelUpstreamBilling(
+  channelId: number,
+  actualBalanceUsd: number,
+  note: string,
+  preview: boolean,
+): Promise<BillingApiResponse<ChannelUpstreamReconcileResult>> {
+  const res = await api.post(
+    "/api/billing/channel/upstream_billing/reconcile",
+    {
+      channel_id: channelId,
+      actual_balance_usd: actualBalanceUsd,
+      note,
+      preview,
+    },
+  );
+  return res.data;
+}
+
+export async function fetchChannelUpstreamReconciliations(
+  channelId: number,
+): Promise<BillingApiResponse<{ items: ChannelUpstreamReconciliation[] }>> {
+  const res = await api.get(
+    "/api/billing/channel/upstream_billing/reconciliations",
+    {
+      params: { channel_id: String(channelId) },
+      disableDuplicate: true,
+    },
+  );
+  return res.data;
 }

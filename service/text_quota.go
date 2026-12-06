@@ -45,6 +45,8 @@ type textQuotaSummary struct {
 	CacheCreationRatio5m     float64
 	CacheCreationRatio1h     float64
 	Quota                    int
+	// OfficialQuota 纯模型官方价（不含分组倍率/附加费/用户折扣），供上游支付快照。
+	OfficialQuota            decimal.Decimal
 	IsClaudeUsageSemantic    bool
 	UsageSemantic            string
 	WebSearchPrice           float64
@@ -253,6 +255,9 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 		if quota, clamp, ok := billing_setting.ComputeSeedreamQuota(summary.ModelName, usage.InputImages, usage.GeneratedImages, summary.GroupRatio); ok {
 			noteQuotaClamp(relayInfo, clamp)
 			summary.Quota = quota
+			if official, _, okOfficial := billing_setting.ComputeSeedreamQuota(summary.ModelName, usage.InputImages, usage.GeneratedImages, 1); okOfficial {
+				summary.OfficialQuota = decimal.NewFromInt(int64(official))
+			}
 			return summary
 		}
 	}
@@ -305,6 +310,7 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 
 		promptQuota := baseTokens.Add(cachedTokensWithRatio).Add(imageTokensWithRatio).Add(cachedCreationTokensWithRatio)
 		completionQuota := dCompletionTokens.Mul(dCompletionRatio)
+		summary.OfficialQuota = promptQuota.Add(completionQuota).Mul(dModelRatio)
 		quotaCalculateDecimal := promptQuota.Add(completionQuota).Mul(ratio)
 		quotaCalculateDecimal = quotaCalculateDecimal.Add(summary.ToolCallSurchargeQuota)
 		quotaCalculateDecimal = quotaCalculateDecimal.Add(audioInputQuota)
@@ -317,6 +323,7 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 		summary.Quota = quota
 		noteQuotaClamp(relayInfo, clamp)
 	} else {
+		summary.OfficialQuota = dModelPrice.Mul(dQuotaPerUnit)
 		quotaCalculateDecimal := dModelPrice.Mul(dQuotaPerUnit).Mul(dGroupRatio)
 		quotaCalculateDecimal = quotaCalculateDecimal.Add(summary.ToolCallSurchargeQuota)
 		quotaCalculateDecimal = quotaCalculateDecimal.Add(audioInputQuota)
@@ -370,6 +377,8 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 			tieredBillingApplied = true
 			tieredResult = tieredRes
 			summary.Quota = composeTieredTextQuota(relayInfo, summary, tieredQuota, tieredRes)
+			// 分层计费的官方价 = 表达式结果（分组倍率前），不含工具附加费。
+			summary.OfficialQuota = decimal.NewFromFloat(tieredRes.ActualQuotaBeforeGroup)
 		}
 	}
 
@@ -409,10 +418,15 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		// 本次不扣费，不应在日志里留下“原价”
 		quotaBeforeDiscount = 0
 	} else {
-		model.UpdateUserConsumption(relayInfo.UserId, summary.Quota, relayInfo.BillingSource == BillingSourceSubscription, true)
+		model.UpdateUserConsumption(relayInfo.UserId, summary.Quota, relayInfo.BillingSource == BillingSourceSubscription, relayInfo.BillingSource == BillingSourceOrganization, true)
 		// 缓存命中不经过渠道选择，ChannelId 为 0，跳过渠道用量累加避免打到不存在的渠道
 		if relayInfo.ChannelId > 0 && relayInfo.BillingSource != BillingSourceSubscription {
 			model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
+		}
+		// 上游测试期成本累计与用户计费来源无关（订阅用户同样消耗上游），
+		// 缓存命中未打上游不累计。
+		if relayInfo.ChannelId > 0 && !relayInfo.CacheHit {
+			model.AccumulateChannelUpstreamCost(relayInfo.ChannelId, summary.ModelName, summary.PromptTokens, summary.CompletionTokens)
 		}
 	}
 
@@ -511,6 +525,10 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 
 	attachQuotaSaturation(ctx, relayInfo, other)
 	appendModelDiscountInfo(other, relayInfo.ModelDiscountRatio(), quotaBeforeDiscount)
+	// 缓存命中未请求上游、零用量未扣费，都不产生上游成本。
+	if !relayInfo.CacheHit && summary.TotalTokens > 0 {
+		attachUpstreamPaid(other, relayInfo.ChannelId, summary.ModelName, summary.OfficialQuota)
+	}
 
 	if relayInfo.CacheHit {
 		other["cache_hit"] = true

@@ -127,6 +127,7 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/organization/settings': { section: 'personal', module: 'organization' },
   '/organizations': { section: 'admin', module: 'organization' },
   '/channels': { section: 'admin', module: 'channel' },
+  '/upstream-discounts': { section: 'admin', module: 'channel' },
   '/models': { section: 'admin', module: 'models' },
   '/models/metadata': { section: 'admin', module: 'models' },
   '/models/deployments': { section: 'admin', module: 'models' },

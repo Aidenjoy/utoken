@@ -104,11 +104,15 @@ type ChannelBillingRecord struct {
 	PromptTokens     int64  `json:"prompt_tokens"`
 	CompletionTokens int64  `json:"completion_tokens"`
 	TotalTokens      int64  `json:"total_tokens"`
-	// EstimatedCostQuota 为按渠道费率卡估算的上游成本（quota 口径）。
+	// EstimatedCostQuota 为按渠道费率卡估算的正式（转商用后）上游成本（quota 口径）。
 	// 未配置该渠道价格时为 0 且 PriceConfigured=false，前端据此区分
 	// 「估算为 0」与「无法估算」，成本估算永远只是参考、token 才是对账主体。
 	EstimatedCostQuota int  `json:"estimated_cost_quota"`
-	PriceConfigured    bool `json:"price_configured"`
+	// TrialCostQuota 为测试期免费成本：行时间早于渠道转正截点（额度模式实际
+	// 转正时刻/时间模式配置时刻）的成本。展示按时间近似，边界请求的精确拆分
+	// 以渠道持久计数器为准（upstream_trial_cost/upstream_paid_cost）。
+	TrialCostQuota  int  `json:"trial_cost_quota"`
+	PriceConfigured bool `json:"price_configured"`
 }
 
 // ChannelBillingStat 筛选范围内的汇总。
@@ -118,6 +122,7 @@ type ChannelBillingStat struct {
 	PromptTokens      int64 `json:"prompt_tokens"`
 	CompletionTokens  int64 `json:"completion_tokens"`
 	EstimatedCost     int64 `json:"estimated_cost_quota"`
+	TrialCost         int64 `json:"trial_cost_quota"`
 	ChannelCount      int   `json:"channel_count"`
 	PricedChannelCnt  int   `json:"priced_channel_count"`
 	UnpricedRecordCnt int64 `json:"unpriced_record_count"`
@@ -198,7 +203,8 @@ func fetchChannelBillingRows(filter ChannelBillingFilter) ([]channelBillingRow, 
 }
 
 // GetChannelBillingRecords 返回「日期 × 渠道 × 模型」聚合行与汇总，
-// 并按渠道费率卡估算成本。排序：日期倒序、渠道升序、模型升序（稳定输出）。
+// 并按渠道费率卡估算成本、按渠道转正截点拆分测试期免费成本与正式成本。
+// 排序：日期倒序、渠道升序、模型升序（稳定输出）。
 func GetChannelBillingRecords(filter ChannelBillingFilter) (records []ChannelBillingRecord, stat ChannelBillingStat, err error) {
 	rows, err := fetchChannelBillingRows(filter)
 	if err != nil {
@@ -229,8 +235,64 @@ func GetChannelBillingRecords(filter ChannelBillingFilter) (records []ChannelBil
 		stat.CompletionTokens += row.CompletionTokens
 		stat.TotalTokens += row.PromptTokens + row.CompletionTokens
 	}
+
+	// 成本估算：逐行按费率卡累计 USD（浮点累加后每桶一次饱和转换，避免逐行
+	// 截断损失精度），并按渠道转正截点分测试期/正式两桶。
+	channelIds := make([]int, 0, len(channelSet))
+	for id := range channelSet {
+		channelIds = append(channelIds, id)
+	}
+	cutoffs, err := channelBillingTrialCutoffs(channelIds)
+	if err != nil {
+		return nil, stat, err
+	}
+	type bucketCost struct {
+		trialUSD float64
+		paidUSD  float64
+		priced   bool
+	}
+	costs := make(map[bucketKey]*bucketCost)
+	pricedChannels := make(map[int]bool)
+	priceCache := make(map[int]ChannelUpstreamPrices)
+	for _, row := range rows {
+		prices, ok := priceCache[row.ChannelId]
+		if !ok {
+			if prices, err = GetChannelUpstreamPricesRaw(row.ChannelId); err != nil {
+				return nil, stat, err
+			}
+			priceCache[row.ChannelId] = prices
+		}
+		if len(prices) == 0 {
+			continue
+		}
+		pricedChannels[row.ChannelId] = true
+		price, ok := prices[row.ModelName]
+		if !ok {
+			continue
+		}
+		day := time.Unix(row.CreatedAt, 0).Truncate(24 * time.Hour).Unix()
+		key := bucketKey{Day: day, ChannelId: row.ChannelId, ModelName: row.ModelName}
+		cost, ok := costs[key]
+		if !ok {
+			cost = &bucketCost{}
+			costs[key] = cost
+		}
+		cost.priced = true
+		usd := float64(row.PromptTokens)/1e6*price.Input + float64(row.CompletionTokens)/1e6*price.Output
+		if row.CreatedAt < cutoffs[row.ChannelId] {
+			cost.trialUSD += usd
+		} else {
+			cost.paidUSD += usd
+		}
+	}
+
 	records = make([]ChannelBillingRecord, 0, len(buckets))
-	for _, record := range buckets {
+	for key, record := range buckets {
+		if cost, ok := costs[key]; ok {
+			record.PriceConfigured = cost.priced
+			record.EstimatedCostQuota = common.QuotaFromFloat(cost.paidUSD * common.QuotaPerUnit)
+			record.TrialCostQuota = common.QuotaFromFloat(cost.trialUSD * common.QuotaPerUnit)
+		}
 		records = append(records, *record)
 	}
 	sort.Slice(records, func(i, j int) bool {
@@ -246,14 +308,11 @@ func GetChannelBillingRecords(filter ChannelBillingFilter) (records []ChannelBil
 	if err := attachChannelBillingNames(records); err != nil {
 		return nil, stat, err
 	}
-	pricedChannels, err := applyChannelUpstreamCost(records)
-	if err != nil {
-		return nil, stat, err
-	}
 	stat.ChannelCount = len(channelSet)
 	stat.PricedChannelCnt = len(pricedChannels)
 	for _, record := range records {
 		stat.EstimatedCost += int64(record.EstimatedCostQuota)
+		stat.TrialCost += int64(record.TrialCostQuota)
 		if !record.PriceConfigured {
 			stat.UnpricedRecordCnt++
 		}
@@ -290,37 +349,6 @@ func attachChannelBillingNames(records []ChannelBillingRecord) error {
 		records[i].ChannelName = nameById[records[i].ChannelId]
 	}
 	return nil
-}
-
-// applyChannelUpstreamCost 按渠道费率卡估算每行成本并就地写入。
-// 返回配置了价格的渠道集合。单价是美元/百万 tokens，成本转 quota 用
-// common.QuotaFromFloat（截断，饱和保护集中在 common/quota_math.go）。
-func applyChannelUpstreamCost(records []ChannelBillingRecord) (map[int]bool, error) {
-	pricedChannels := make(map[int]bool)
-	cache := make(map[int]ChannelUpstreamPrices)
-	for i := range records {
-		record := &records[i]
-		prices, ok := cache[record.ChannelId]
-		if !ok {
-			var err error
-			if prices, err = GetChannelUpstreamPricesRaw(record.ChannelId); err != nil {
-				return nil, err
-			}
-			cache[record.ChannelId] = prices
-		}
-		if len(prices) == 0 {
-			continue
-		}
-		pricedChannels[record.ChannelId] = true
-		price, ok := prices[record.ModelName]
-		if !ok {
-			continue
-		}
-		record.PriceConfigured = true
-		usd := float64(record.PromptTokens)/1e6*price.Input + float64(record.CompletionTokens)/1e6*price.Output
-		record.EstimatedCostQuota = common.QuotaFromFloat(usd * common.QuotaPerUnit)
-	}
-	return pricedChannels, nil
 }
 
 // GetChannelBillingDetails 分页查询对账明细日志（consume+refund 全部行，供审计追溯），

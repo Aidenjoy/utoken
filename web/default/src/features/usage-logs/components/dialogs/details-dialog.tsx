@@ -59,6 +59,8 @@ import {
   getFirstResponseTimeColor,
   getResponseTimeColor,
   renderAuditContent,
+  quotaFundingLabel,
+  getUpstreamProfit,
 } from '../../lib/format'
 import {
   getLogTypeConfig,
@@ -358,12 +360,12 @@ function BillingBreakdown(props: {
     })
   }
 
+  const { walletQuota, couponQuota, subscriptionQuota } = getLogCharges(log)
   rows.push({
     label: t('Total Cost'),
-    value: formatLogQuota(getLogCharges(log).walletQuota),
+    value: formatLogQuota(walletQuota + couponQuota),
   })
 
-  const { subscriptionQuota } = getLogCharges(log)
   if (subscriptionQuota > 0) {
     rows.push({
       label: t('Subscription Points'),
@@ -468,6 +470,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const isTopup = props.log.type === 1
   const isManage = props.log.type === 3
   const isSubscription = other?.billing_source === 'subscription'
+  const isCoupon = other?.billing_source === 'coupon'
   const isTieredBilling =
     isConsume &&
     !isViolation &&
@@ -478,6 +481,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const showAdminIp =
     !!props.log.ip && (showTiming || (props.isAdmin && isTopup))
   const adminInfo = other?.admin_info
+  const upstreamProfit = props.isAdmin ? getUpstreamProfit(props.log) : null
   const topupAuditFields =
     isTopup && props.isAdmin && adminInfo
       ? ([
@@ -547,6 +551,14 @@ export function DetailsDialog(props: DetailsDialogProps) {
     .join(', ')
   const showManageAuditSection =
     isManage && props.isAdmin && (operationText != null || auditRoute != null)
+  // 用户调额行带上资金性质，管理员一眼看出这笔钱进的是充值还是测试口径。
+  const quotaFundingText =
+    isManage &&
+    props.isAdmin &&
+    (other?.op?.action === 'user.quota_add' ||
+      other?.op?.action === 'user.quota_subtract')
+      ? t(quotaFundingLabel(other?.op?.params?.mark))
+      : ''
 
   // Login audit (type=7); visible to the log owner, not admin-only.
   const isLogin = props.log.type === 7
@@ -753,16 +765,45 @@ export function DetailsDialog(props: DetailsDialogProps) {
           </DetailSection>
         )}
 
-        {props.isAdmin && other?.admin_info?.subscription_base_quota != null && (
-          <DetailSection label={t('Subscription Billing')}>
+        {props.isAdmin &&
+          other?.admin_info?.subscription_base_quota != null && (
+            <DetailSection label={t('Subscription Billing')}>
+              <DetailRow
+                label={t('Charge Before Subscription Markup')}
+                value={formatLogQuota(other.admin_info.subscription_base_quota)}
+                mono
+              />
+              <DetailRow
+                label={t('Expected Gross Profit (%)')}
+                value={`${other.admin_info.subscription_gross_profit_percent ?? 0}%`}
+                mono
+              />
+            </DetailSection>
+          )}
+
+        {/* 上游成本快照（仅管理员日志页）：计费时写入，未配置折扣的历史行无此区块 */}
+        {props.isAdmin && adminInfo?.upstream_paid_quota != null && (
+          <DetailSection label={t('Upstream Cost')}>
             <DetailRow
-              label={t('Charge Before Subscription Markup')}
-              value={formatLogQuota(other.admin_info.subscription_base_quota)}
+              label={t('Upstream Discount (%)')}
+              value={formatModelDiscount(adminInfo.upstream_discount)}
+              mono
+            />
+            {adminInfo.upstream_official_quota != null && (
+              <DetailRow
+                label={t('Upstream Official Price')}
+                value={formatLogQuota(adminInfo.upstream_official_quota)}
+                mono
+              />
+            )}
+            <DetailRow
+              label={t('Upstream Paid')}
+              value={formatLogQuota(adminInfo.upstream_paid_quota)}
               mono
             />
             <DetailRow
-              label={t('Expected Gross Profit (%)')}
-              value={`${other.admin_info.subscription_gross_profit_percent ?? 0}%`}
+              label={t('Profit')}
+              value={upstreamProfit == null ? '—' : formatLogQuota(upstreamProfit)}
               mono
             />
           </DetailSection>
@@ -906,6 +947,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
           >
             {operationText != null && (
               <DetailRow label={t('Operation')} value={operationText} />
+            )}
+            {quotaFundingText !== '' && (
+              <DetailRow label={t('Funding Type')} value={quotaFundingText} />
             )}
             {authMethodLabel !== '' && (
               <DetailRow
@@ -1187,6 +1231,13 @@ export function DetailsDialog(props: DetailsDialogProps) {
                 mono
               />
             )}
+          </DetailSection>
+        )}
+
+        {/* Coupon billing details */}
+        {isCoupon && other?.coupon_id != null && (
+          <DetailSection label={t('Coupon Billing')}>
+            <DetailRow label={t('Coupon')} value={`#${other.coupon_id}`} mono />
           </DetailSection>
         )}
 

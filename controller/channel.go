@@ -226,8 +226,7 @@ func FetchUpstreamModels(c *gin.Context) {
 		return
 	}
 
-	// 完整密钥仅超级管理员可见，普通管理员拿到的是不含 key 的渠道数据。
-	channel, err := model.GetChannelById(id, c.GetInt("role") >= common.RoleRootUser)
+	channel, err := model.GetChannelById(id, true)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -397,7 +396,8 @@ func GetChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	channel, err := model.GetChannelById(id, true)
+	// 完整密钥仅超级管理员可见，普通管理员拿到的是不含 key 的渠道数据。
+	channel, err := model.GetChannelById(id, c.GetInt("role") >= common.RoleRootUser)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -620,6 +620,14 @@ func AddChannel(c *gin.Context) {
 	}
 
 	addChannelRequest.Channel.CreatedTime = common.GetTimestamp()
+	// 机密列由专用接口管理：MaskedJSON 无 UnmarshalJSON，创建请求可携带真实值，
+	// 显式清零防止通过创建端点注入费率卡/进货折扣。
+	addChannelRequest.Channel.UpstreamPrices = ""
+	addChannelRequest.Channel.UpstreamDiscounts = ""
+	// 上游测试期计数器只由结算钩子累加，创建请求不得注入初始值。
+	addChannelRequest.Channel.UpstreamTrialCost = 0
+	addChannelRequest.Channel.UpstreamPaidCost = 0
+	addChannelRequest.Channel.UpstreamCommercialAt = 0
 	keys := make([]string, 0)
 	switch addChannelRequest.Mode {
 	case "multi_to_single":
@@ -1442,7 +1450,6 @@ func ManageMultiKeys(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-
 	// 删除密钥会改写密钥内容，仅超级管理员可操作；启停仅变更状态，管理员保留。
 	if (request.Action == "delete_key" || request.Action == "delete_disabled_keys") && c.GetInt("role") < common.RoleRootUser {
 		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)

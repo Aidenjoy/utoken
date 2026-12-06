@@ -704,6 +704,14 @@ func RelayTask(c *gin.Context) {
 			HasVideo:        relayInfo.HasVideoInput,
 		}
 		task.Quota = result.Quota
+		// 按次任务提交即精确计费，上游支付快照随任务落库（管理端任务日志展示）；
+		// token/秒任务留到终态结算回填。消费日志行的快照由 LogTaskConsumption 写入。
+		if task.PrivateData.BillingContext.PerCallBilling {
+			if paid, ratio, ok := service.UpstreamPaidPerCallSnapshot(relayInfo.ChannelId, relayInfo.OriginModelName, relayInfo.PriceData.ModelPrice); ok {
+				task.UpstreamPaidQuota = paid
+				task.UpstreamDiscount = ratio
+			}
+		}
 		task.Data = result.TaskData
 		task.RequestData = snapshotRedactedRequestBody(c)
 		task.Action = relayInfo.Action

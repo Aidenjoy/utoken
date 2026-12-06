@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/rand"
 	"sort"
 	"strings"
@@ -26,6 +27,10 @@ var channel2advancedCustomConfig map[int]*dto.AdvancedCustomConfig
 // （见 dto.ChannelSettings.ResolutionBlacklist），使按分辨率选路时无需在热路径反复
 // 解析 setting JSON。仅收录显式配置了黑名单的渠道；随全量同步刷新。
 var channel2resolutionBlacklist map[int]map[string][]string
+
+// channel2upstreamDiscounts 缓存每个渠道预解析的进货折扣（模型名 → ratio），
+// 计费快照热路径只读 map，无需反复解析 JSON 或查库。随全量同步刷新。
+var channel2upstreamDiscounts map[int]map[string]float64
 var channelSyncLock sync.RWMutex
 
 // InitChannelCache 重建本节点渠道/能力缓存，并广播失效通知让其它节点立即重建。
@@ -45,6 +50,7 @@ func reloadChannelCacheFromDB() {
 	newChannelId2channel := make(map[int]*Channel)
 	newChannel2advancedCustomConfig := make(map[int]*dto.AdvancedCustomConfig)
 	newChannel2resolutionBlacklist := make(map[int]map[string][]string)
+	newChannel2upstreamDiscounts := make(map[int]map[string]float64)
 	var channels []*Channel
 	DB.Find(&channels)
 	for _, channel := range channels {
@@ -57,6 +63,14 @@ func reloadChannelCacheFromDB() {
 		// 预解析分辨率黑名单，避免按分辨率选路时在热路径反复解析 setting JSON。
 		if blacklist := channel.GetSetting().ResolutionBlacklist; len(blacklist) > 0 {
 			newChannel2resolutionBlacklist[channel.Id] = blacklist
+		}
+		if raw := strings.TrimSpace(string(channel.UpstreamDiscounts)); raw != "" {
+			var discounts map[string]float64
+			if err := common.UnmarshalJsonStr(raw, &discounts); err == nil && len(discounts) > 0 {
+				newChannel2upstreamDiscounts[channel.Id] = discounts
+			} else if err != nil {
+				common.SysError(fmt.Sprintf("channel %d upstream_discounts parse failed: %s", channel.Id, err.Error()))
+			}
 		}
 	}
 	var abilities []*Ability
@@ -114,6 +128,7 @@ func reloadChannelCacheFromDB() {
 	channelsIDM = newChannelId2channel
 	channel2advancedCustomConfig = newChannel2advancedCustomConfig
 	channel2resolutionBlacklist = newChannel2resolutionBlacklist
+	channel2upstreamDiscounts = newChannel2upstreamDiscounts
 	channelSyncLock.Unlock()
 	common.SysLog("channels synced from database")
 }
@@ -124,6 +139,33 @@ func SyncChannelCache(frequency int) {
 		common.SysLog("syncing channels from database")
 		reloadChannelCacheFromDB()
 	}
+}
+
+// GetChannelUpstreamDiscountRatio 返回渠道某模型的进货折扣 ratio（计费快照热路径）。
+// 缓存开启时读预解析 map（零 DB、零 JSON 解析）；关闭时回退单列主键查询。
+// 未配置或值非法（NaN/Inf/<=0/>1）返回 false，调用方不记录上游金额。
+func GetChannelUpstreamDiscountRatio(channelId int, modelName string) (float64, bool) {
+	if channelId <= 0 || modelName == "" {
+		return 0, false
+	}
+	var ratio float64
+	var ok bool
+	if common.MemoryCacheEnabled {
+		channelSyncLock.RLock()
+		ratio, ok = channel2upstreamDiscounts[channelId][modelName]
+		channelSyncLock.RUnlock()
+	} else {
+		discounts, err := GetChannelUpstreamDiscountsRaw(channelId)
+		if err != nil {
+			common.SysError(fmt.Sprintf("get channel %d upstream discounts failed: %s", channelId, err.Error()))
+			return 0, false
+		}
+		ratio, ok = discounts[modelName]
+	}
+	if !ok || math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio <= 0 || ratio > 1 {
+		return 0, false
+	}
+	return ratio, true
 }
 
 func GetRandomSatisfiedChannel(group string, model string, retry int, requestPath string, requiredResolution string) (*Channel, error) {

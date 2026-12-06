@@ -28,7 +28,7 @@ import { StatusBadge } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { useIsSuperAdmin } from '@/hooks/use-admin'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
-import { formatTimestampToDate } from '@/lib/format'
+import { formatTimestampToDate, formatLogQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { refetchTaskLog } from '../../api'
@@ -38,6 +38,7 @@ import {
   TASK_STATUS,
 } from '../../constants'
 import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
+import { getTaskUpstreamProfit } from '../../lib/format'
 import type { TaskLog, LogsScope } from '../../types'
 import {
   AudioPreviewDialog,
@@ -330,6 +331,83 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
       },
     },
     createProgressColumn<TaskLog>({ headerLabel: t('Progress') }),
+    // 费用/上游支付/毛利仅管理员日志页展示；快照缺失（未配置折扣/历史任务）显示 —。
+    // 任务毛利按行展示，同一 task_id 的预扣+结算需折叠后才是整单毛利。
+    ...(isAdmin
+      ? ([
+          {
+            id: 'quota',
+            header: t('Cost'),
+            meta: { mobileHidden: true },
+            cell: ({ row }) => {
+              const quota = row.original.quota ?? 0
+              if (quota === 0) {
+                return (
+                  <span className='text-muted-foreground/60 text-xs'>—</span>
+                )
+              }
+              return (
+                <span className='font-mono text-xs tabular-nums'>
+                  {formatLogQuota(quota)}
+                </span>
+              )
+            },
+            size: 110,
+          },
+          {
+            id: 'upstream_paid',
+            header: t('Upstream Paid'),
+            meta: { mobileHidden: true },
+            cell: ({ row }) => {
+              const paid = row.original.upstream_paid_quota
+              if (paid == null || !Number.isFinite(paid)) {
+                return (
+                  <span className='text-muted-foreground/60 text-xs'>—</span>
+                )
+              }
+              return (
+                <span
+                  className={cn(
+                    'font-mono text-xs tabular-nums',
+                    paid < 0
+                      ? 'text-red-600 dark:text-red-400'
+                      : 'text-muted-foreground'
+                  )}
+                >
+                  {formatLogQuota(paid)}
+                </span>
+              )
+            },
+            size: 110,
+          },
+          {
+            id: 'profit',
+            header: t('Profit'),
+            meta: { mobileHidden: true },
+            cell: ({ row }) => {
+              const profit = getTaskUpstreamProfit(row.original)
+              if (profit == null) {
+                return (
+                  <span className='text-muted-foreground/60 text-xs'>—</span>
+                )
+              }
+              return (
+                <span
+                  className={cn(
+                    'font-mono text-xs font-medium tabular-nums',
+                    profit < 0
+                      ? 'text-red-600 dark:text-red-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                  )}
+                >
+                  {formatLogQuota(profit)}
+                </span>
+              )
+            },
+            size: 110,
+          },
+        ] as ColumnDef<TaskLog>[])
+      : []),
     {
       accessorKey: 'fail_reason',
       header: t('Details'),

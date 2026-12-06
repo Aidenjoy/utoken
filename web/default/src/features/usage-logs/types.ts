@@ -146,6 +146,12 @@ export interface LogOtherData {
       original_completion_tokens: number
       original_total_tokens: number
     }
+    // 上游支付快照（进货成本）：计费时写入，查看时不重算。
+    // upstream_paid_quota = 纯模型官方价 × 渠道进货折扣；退款冲销行为负值。
+    // 未配置折扣的模型/历史行缺失三键，前端显示「—」。Admin-only (admin_info)。
+    upstream_paid_quota?: number
+    upstream_discount?: number
+    upstream_official_quota?: number
   }
   // Language-independent operation descriptor (audit/login logs).
   // Frontend renders localized content from action + params via i18n templates.
@@ -342,6 +348,10 @@ export interface TaskLog {
   result_url?: string // task result URL (video address, etc.)
   properties?: TaskProperties
   other?: string
+  // 上游支付快照（仅管理端 TaskDto；未配置折扣时后端省略，显示「—」）。
+  upstream_paid_quota?: number
+  upstream_discount?: number
+  billing_source?: string
   created_at?: number
   updated_at?: number
 }

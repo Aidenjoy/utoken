@@ -18,6 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { StatusBadgeProps } from '@/components/status-badge'
 import {
+  QUOTA_ADJUST_MARK_OFFLINE_RECHARGE,
+  QUOTA_ADJUST_MARK_OFFLINE_REFUND,
+} from '@/features/billing/types'
+import {
   BILLING_PRICING_VARS,
   normalizeTierLabel,
   parseTiersFromExpr,
@@ -25,7 +29,7 @@ import {
 } from '@/features/pricing/lib/billing-expr'
 
 import type { UsageLog } from '../data/schema'
-import type { LogOtherData } from '../types'
+import type { LogOtherData, TaskLog } from '../types'
 
 export { normalizeTierLabel }
 
@@ -432,23 +436,69 @@ export function renderAuditContent(
   if (!op?.action) return null
   const template = AUDIT_TEMPLATES[op.action]
   if (!template) return null
-  return t(template, (op.params ?? {}) as Record<string, unknown>)
+  const text = t(template, (op.params ?? {}) as Record<string, unknown>)
+  if (!QUOTA_ADJUST_ACTIONS.has(op.action)) return text
+  return `${text} · ${t(quotaFundingLabel(op.params?.mark))}`
 }
 
-/** Resolve wallet and subscription charges, including legacy rows stored in quota. */
+/** User quota adjusts carry their funding nature, so the log line states it. */
+const QUOTA_ADJUST_ACTIONS = new Set(['user.quota_add', 'user.quota_subtract'])
+
+const QUOTA_FUNDING_LABELS: Record<string, string> = {
+  '': 'Test Quota',
+  [QUOTA_ADJUST_MARK_OFFLINE_RECHARGE]: 'Offline Recharge',
+  [QUOTA_ADJUST_MARK_OFFLINE_REFUND]: 'Offline Refund',
+}
+
+/** Funding nature of a quota-adjust audit row; anything unrecognized is a test grant. */
+export function quotaFundingLabel(mark: unknown): string {
+  if (typeof mark !== 'string') return QUOTA_FUNDING_LABELS['']
+  return QUOTA_FUNDING_LABELS[mark] ?? QUOTA_FUNDING_LABELS['']
+}
+
+/** Resolve wallet, subscription and coupon charges, including legacy rows stored in quota. */
 export function getLogCharges(log: UsageLog): {
   walletQuota: number
   subscriptionQuota: number
+  couponQuota: number
 } {
   const other = parseLogOther(log.other)
   const subscription =
-    (log.subscription_quota || 0) > 0 || other?.billing_source === 'subscription'
+    (log.subscription_quota || 0) > 0 ||
+    other?.billing_source === 'subscription'
+  const coupon = !subscription && other?.billing_source === 'coupon'
   return {
-    walletQuota: subscription ? 0 : log.quota,
+    walletQuota: subscription || coupon ? 0 : log.quota,
     subscriptionQuota: subscription
       ? log.subscription_quota || log.quota || 0
       : 0,
+    couponQuota: coupon ? log.quota : 0,
   }
 }
 
 export { formatSubscriptionPoints } from '@/lib/format'
+
+/**
+ * 管理员视角的毛利 = 用户实付（钱包+代金券）− 上游支付快照。
+ * 返回 null 表示不可比/未记录（前端显示 —）：无快照、非消费行（退款冲销等）、
+ * TaskSettle 差额行（避免与预扣行双计）、订阅行（积分单位不可比）。
+ */
+export function getUpstreamProfit(log: UsageLog): number | null {
+  const other = parseLogOther(log.other)
+  const paid = other?.admin_info?.upstream_paid_quota
+  if (paid == null || !Number.isFinite(paid)) return null
+  if (log.type !== 2 || log.task_settle) return null
+  const { walletQuota, subscriptionQuota, couponQuota } = getLogCharges(log)
+  if (subscriptionQuota > 0 || other?.billing_source === 'subscription') {
+    return null
+  }
+  return walletQuota + couponQuota - paid
+}
+
+/** 任务毛利 = 任务费用 − 上游支付快照；订阅任务/未记录快照返回 null。 */
+export function getTaskUpstreamProfit(task: TaskLog): number | null {
+  const paid = task.upstream_paid_quota
+  if (paid == null || !Number.isFinite(paid)) return null
+  if (task.billing_source === 'subscription') return null
+  return (task.quota ?? 0) - paid
+}

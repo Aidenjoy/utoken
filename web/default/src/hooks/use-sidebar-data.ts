@@ -558,6 +558,12 @@ export function useSidebarData(): SidebarData {
           requiredRole: ROLE.ADMIN,
         },
         {
+          title: t('Upstream Discounts'),
+          url: '/upstream-discounts',
+          icon: BadgePercent,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
           title: t('Usage Logs'),
           url: '/admin-logs/common',
           icon: FileText,

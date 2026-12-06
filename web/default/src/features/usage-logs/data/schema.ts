@@ -54,6 +54,8 @@ export const usageLogSchema = z.object({
   // API 审计日志（type=8/9）的响应 HTTP 状态码；非 API 行与历史行为 0，
   // 展示层为 0 时回落 other.http_status 兜底。
   http_status: z.number().default(0),
+  // 异步任务差额结算行标记：tokens 为任务全量用量而非差额，利润列对其显示 —。
+  task_settle: z.boolean().default(false),
 })
 
 export type UsageLog = z.infer<typeof usageLogSchema>

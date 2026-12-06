@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 )
 
 // LogTaskConsumption 记录任务消费日志和统计信息（仅记录，不涉及实际扣费）。
@@ -62,6 +63,11 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, taskID stri
 	}
 	attachQuotaSaturation(c, info, other)
 	appendModelDiscountInfo(other, info.ModelDiscountRatio(), info.QuotaBeforeUserDiscount)
+	// 按次任务提交即精确计费，直接快照上游支付；token/秒任务提交只有预估额度，
+	// 快照留到终态结算按真实用量回填（backfillTaskUpstreamPaid）。
+	if info.PriceData.UsePrice || common.StringsContains(constant.TaskPricePatches, info.OriginModelName) {
+		AttachUpstreamPaidPerCall(other, info.ChannelId, info.OriginModelName, info.PriceData.ModelPrice)
+	}
 	model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
 		ChannelId: info.ChannelId,
 		ModelName: info.OriginModelName,
@@ -72,7 +78,7 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, taskID stri
 		Group:     info.UsingGroup,
 		Other:     other,
 	})
-	model.UpdateUserConsumption(info.UserId, info.PriceData.Quota, info.BillingSource == BillingSourceSubscription, true)
+	model.UpdateUserConsumption(info.UserId, info.PriceData.Quota, info.BillingSource == BillingSourceSubscription, info.BillingSource == BillingSourceOrganization, true)
 	if info.BillingSource != BillingSourceSubscription {
 		model.UpdateChannelUsedQuota(info.ChannelId, info.PriceData.Quota)
 	}
@@ -98,10 +104,16 @@ func taskIsSubscription(task *model.Task) bool {
 	return task.PrivateData.BillingSource == BillingSourceSubscription && task.PrivateData.SubscriptionId > 0
 }
 
-// taskAdjustFunding 调整任务的资金来源（钱包、订阅或企业池），delta > 0 表示扣费，delta < 0 表示退还。
-func taskAdjustFunding(task *model.Task, delta int) error {
+// taskIsOrganization 判断任务是否由企业额度池实付（成员回落个人钱包时为 false）。
+func taskIsOrganization(task *model.Task) bool {
+	return task.PrivateData.BillingSource == BillingSourceOrganization
+}
+
+// taskAdjustFunding 调整任务的资金来源（钱包、订阅、企业池或代金券），delta > 0 表示扣费，delta < 0 表示退还。
+// 返回的 QuotaClamp 非 nil 表示券结算发生饱和钳制，调用方须写入日志 admin_info 供审计。
+func taskAdjustFunding(task *model.Task, delta int) (*common.QuotaClamp, error) {
 	if taskIsSubscription(task) {
-		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
+		return nil, model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
 	}
 	if task.PrivateData.BillingSource == BillingSourceOrganization {
 		// 企业计费的差额/退款必须回到企业池并同步成员子额度用量，
@@ -110,24 +122,31 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 		if orgId <= 0 {
 			org, _, err := model.GetActiveOrganizationForUser(task.UserId)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if org != nil {
 				orgId = org.Id
 			}
 		}
 		if orgId <= 0 {
-			return fmt.Errorf("task %s billed by organization but org id unresolved", task.TaskID)
+			return nil, fmt.Errorf("task %s billed by organization but org id unresolved", task.TaskID)
 		}
 		if delta > 0 {
-			return model.ConsumeOrgQuota(orgId, task.UserId, delta)
+			return nil, model.ConsumeOrgQuota(orgId, task.UserId, delta)
 		}
-		return model.RefundOrgQuota(orgId, task.UserId, -delta)
+		return nil, model.RefundOrgQuota(orgId, task.UserId, -delta)
+	}
+	if task.PrivateData.BillingSource == BillingSourceCoupon {
+		if task.PrivateData.CouponId <= 0 {
+			return nil, fmt.Errorf("task %s billed by coupon but coupon id missing", task.TaskID)
+		}
+		// requestId 留空：record.post_delta 只跟踪请求级结算，任务差额单独走券余额。
+		return model.SettleCouponDelta(task.PrivateData.CouponId, "", int64(delta))
 	}
 	if delta > 0 {
-		return model.DecreaseUserQuota(task.UserId, delta, false)
+		return nil, model.DecreaseUserQuota(task.UserId, delta, false)
 	}
-	return model.IncreaseUserQuota(task.UserId, -delta, false)
+	return nil, model.IncreaseUserQuota(task.UserId, -delta, false)
 }
 
 // taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
@@ -157,12 +176,13 @@ func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) {
 // 差额结算的资金调整（补扣/退款）失败会导致账目不平：补扣失败平台少收钱，
 // 退款失败用户被多扣。这类失败通常是瞬时故障（DB 连接抖动、行锁超时），
 // 重试可解决；重试耗尽则记录 recovery 日志，供管理员按 task_id 人工对账。
-func settleTaskFundingWithRetry(ctx context.Context, task *model.Task, delta int) error {
+func settleTaskFundingWithRetry(ctx context.Context, task *model.Task, delta int) (*common.QuotaClamp, error) {
 	const maxAttempts = 3
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		if err := taskAdjustFunding(task, delta); err == nil {
-			return nil
+		clamp, err := taskAdjustFunding(task, delta)
+		if err == nil {
+			return clamp, nil
 		} else {
 			lastErr = err
 		}
@@ -181,13 +201,16 @@ func settleTaskFundingWithRetry(ctx context.Context, task *model.Task, delta int
 		task.TaskID, task.UserId, delta, direction,
 		task.PrivateData.BillingSource, lastErr.Error(),
 	))
-	return lastErr
+	return nil, lastErr
 }
 
 // taskBillingOther 从 task 的 BillingContext 构建日志 Other 字段。
 func taskBillingOther(task *model.Task) map[string]interface{} {
 	other := make(map[string]interface{})
 	other["billing_source"] = task.PrivateData.BillingSource
+	if task.PrivateData.BillingSource == BillingSourceCoupon && task.PrivateData.CouponId > 0 {
+		other["coupon_id"] = task.PrivateData.CouponId
+	}
 	if bc := task.PrivateData.BillingContext; bc != nil {
 		other["model_price"] = bc.ModelPrice
 		if bc.ModelRatio > 0 {
@@ -282,8 +305,9 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string, usage
 		return
 	}
 
-	// 1. 退还资金来源（钱包、订阅或企业池）
-	if err := taskAdjustFunding(task, -quota); err != nil {
+	// 1. 退还资金来源（钱包、订阅、企业池或代金券）
+	clamp, err := taskAdjustFunding(task, -quota)
+	if err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("退还资金来源失败 task %s: %s", task.TaskID, err.Error()))
 		// 归还认领，让后续重试仍能退款；归还失败则登记待人工对账
 		if restoreErr := task.RestoreRefundQuota(quota); restoreErr != nil {
@@ -298,8 +322,8 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string, usage
 	// 2. 退还令牌额度
 	taskAdjustTokenQuota(ctx, task, -quota)
 
-	// 3. 减少已用额度统计（退款不影响请求次数）
-	if !taskIsSubscription(task) {
+	// 3. 减少已用额度统计（退款不影响请求次数；订阅/企业池付费不动个人钱包）
+	if !taskIsSubscription(task) && !taskIsOrganization(task) {
 		model.DecreaseUserUsedQuota(task.UserId, quota)
 	}
 
@@ -308,6 +332,15 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string, usage
 	other["task_id"] = task.TaskID
 	other["reason"] = reason
 	attachTaskLogDiscountOriginal(other, quota)
+	if clamp != nil {
+		attachQuotaSaturationToOther(other, clamp)
+	}
+	// 按次任务退款：负向冲销提交时的上游支付快照，使对账净额归零；
+	// token/秒任务失败时无真实用量，不记录上游成本（显示「—」）。
+	if bc := task.PrivateData.BillingContext; bc != nil && bc.PerCallBilling {
+		official := decimal.NewFromFloat(bc.ModelPrice).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+		attachUpstreamPaid(other, task.ChannelId, taskModelName(task), official.Neg())
+	}
 	refundPromptTokens, refundCompletionTokens := 0, 0
 	if len(usage) >= 2 {
 		refundPromptTokens, refundCompletionTokens = usage[0], usage[1]
@@ -329,6 +362,12 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string, usage
 		QuotaDataCreatedAt: task.SubmitTime,
 		CreatedAt:          task.FinishTime,
 	})
+	// 退款后清除任务上的上游快照（管理端任务日志显示「—」），与日志冲销行对齐。
+	if task.UpstreamPaidQuota != 0 {
+		if err := task.UpdateUpstreamPaid(0, 0); err != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("清除任务上游支付快照失败 task %s: %s", task.TaskID, err.Error()))
+		}
+	}
 }
 
 // CancelVideoTask 用户在任务进入终态前主动取消：CAS 迁到 CANCELLED 并全额退还预扣。
@@ -397,9 +436,13 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 
 	// 调整资金来源（带重试：结算失败意味着平台少收钱或多退款，
 	// 不能只记日志放过，重试耗尽后登记待人工处理的工单）
-	if err := settleTaskFundingWithRetry(ctx, task, quotaDelta); err != nil {
+	fundingClamp, err := settleTaskFundingWithRetry(ctx, task, quotaDelta)
+	if err != nil {
 		logger.LogError(ctx, fmt.Sprintf("差额结算资金调整最终失败 task %s: %s", task.TaskID, err.Error()))
 		return
+	}
+	if fundingClamp != nil {
+		clamps = append(clamps, fundingClamp)
 	}
 
 	// 调整令牌额度
@@ -415,14 +458,14 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	if quotaDelta > 0 {
 		logType = model.LogTypeConsume
 		logQuota = quotaDelta
-		model.UpdateUserConsumption(task.UserId, quotaDelta, taskIsSubscription(task), false)
+		model.UpdateUserConsumption(task.UserId, quotaDelta, taskIsSubscription(task), taskIsOrganization(task), false)
 		if !taskIsSubscription(task) {
 			model.UpdateChannelUsedQuota(task.ChannelId, quotaDelta)
 		}
 	} else {
 		logType = model.LogTypeRefund
 		logQuota = -quotaDelta
-		if !taskIsSubscription(task) {
+		if !taskIsSubscription(task) && !taskIsOrganization(task) {
 			model.DecreaseUserUsedQuota(task.UserId, -quotaDelta)
 		}
 	}
@@ -595,4 +638,132 @@ func computeTaskQuotaByTokens(task *model.Task, totalTokens int) (int, *common.Q
 
 	reason := fmt.Sprintf("token重算：tokens=%d, modelRatio=%.2f, groupRatio=%.2f, otherMultiplier=%.4f", totalTokens, modelRatio, finalGroupRatio, otherMultiplier)
 	return actualQuota, clamp, reason, true
+}
+
+// computeTaskOfficialQuota 从最终 BillingContext 与上游真实用量推导纯模型官方价
+// （分组倍率取 1、剔除 user_discount；秒数/分辨率等官方倍率保留），供上游支付快照。
+// 与 computeTaskQuotaByTokens / ComputeTaskQuotaBySeconds 同构，必须在 adaptor
+// 调整 BillingContext（如 seedance 按响应分辨率覆盖倍率）之后调用。
+// ok=false 表示无法纯算（上下文缺失/按次任务/用量缺失），调用方不记录上游金额。
+func computeTaskOfficialQuota(task *model.Task, taskResult *relaycommon.TaskInfo) (decimal.Decimal, bool) {
+	bc := task.PrivateData.BillingContext
+	if bc == nil || bc.PerCallBilling || taskResult == nil {
+		return decimal.Decimal{}, false
+	}
+	modelName := taskModelName(task)
+
+	// wan 按秒档价：官方价 = 真实秒数 × 响应分辨率档价 × QuotaPerUnit × 官方倍率。
+	if billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeWan {
+		resolution := strings.TrimSpace(taskResult.Resolution)
+		if resolution == "" || taskResult.Duration <= 0 {
+			return decimal.Decimal{}, false
+		}
+		tierPrice, ok := billing_setting.GetWanTierPrice(modelName, resolution)
+		if !ok {
+			return decimal.Decimal{}, false
+		}
+		seconds := taskResult.Duration
+		if seconds > float64(relaycommon.MaxTaskDurationSeconds) {
+			seconds = float64(relaycommon.MaxTaskDurationSeconds)
+		}
+		otherMultiplier := 1.0
+		if priceData := taskBillingContextPriceData(bc); priceData != nil {
+			for key, ratio := range priceData.OtherRatios() {
+				// seconds 已显式计入，user_discount 是售价侧折扣，均剔除
+				if key == "seconds" || key == relaycommon.OtherRatioUserDiscount {
+					continue
+				}
+				otherMultiplier *= ratio
+			}
+		}
+		return decimal.NewFromFloat(seconds).
+			Mul(decimal.NewFromFloat(tierPrice)).
+			Mul(decimal.NewFromFloat(common.QuotaPerUnit)).
+			Mul(decimal.NewFromFloat(otherMultiplier)), true
+	}
+
+	// token 计费：官方价 = 上游真实 tokens × 模型倍率 × 官方倍率。
+	// 被用户 token 费率缩放过的任务（seedance）用缩放前原始 tokens：上游按真实用量收钱。
+	totalTokens := taskResult.TotalTokens
+	if scale := task.TokenRateScale; scale != nil && scale.OriginalTotalTokens > 0 {
+		totalTokens = int(scale.OriginalTotalTokens)
+	}
+	if totalTokens <= 0 {
+		return decimal.Decimal{}, false
+	}
+	modelRatio, hasRatioSetting, _ := ratio_setting.GetModelRatio(modelName)
+	// seedance 绝对单价模式：倍率以结算快照（已按响应分辨率覆盖）为准
+	if bc.ModelRatio > 0 && billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeSeedance {
+		if _, ok := billing_setting.GetSeedanceConfig(modelName); ok {
+			modelRatio = bc.ModelRatio
+			hasRatioSetting = true
+		}
+	}
+	if !hasRatioSetting || modelRatio <= 0 {
+		return decimal.Decimal{}, false
+	}
+	otherMultiplier := 1.0
+	if priceData := taskBillingContextPriceData(bc); priceData != nil {
+		for key, ratio := range priceData.OtherRatios() {
+			if key == relaycommon.OtherRatioUserDiscount {
+				continue
+			}
+			otherMultiplier *= ratio
+		}
+	}
+	return decimal.NewFromInt(int64(totalTokens)).
+		Mul(decimal.NewFromFloat(modelRatio)).
+		Mul(decimal.NewFromFloat(otherMultiplier)), true
+}
+
+// backfillTaskUpstreamPaid 终态结算后把上游支付快照回填进预扣消费日志行
+// （上游对账唯一计入行）并写入任务独立列。按次任务提交时已快照，此处跳过。
+func backfillTaskUpstreamPaid(ctx context.Context, task *model.Task, taskResult *relaycommon.TaskInfo) {
+	officialQuota, ok := computeTaskOfficialQuota(task, taskResult)
+	if !ok {
+		return
+	}
+	paid, ratio, clamp, ok := upstreamPaidSnapshot(task.ChannelId, taskModelName(task), officialQuota)
+	if !ok {
+		return
+	}
+	official, officialClamp := common.QuotaFromDecimalChecked(officialQuota)
+	if clamp == nil {
+		clamp = officialClamp
+	}
+	// 任务独立列是「是否已快照」的一次性 marker：按次任务提交时已快照（非零）则跳过，
+	// 也防止 SUCCESS→SUCCESS 补偿重放重复累加 quota_data 上游成本。
+	firstSnapshot := task.UpstreamPaidQuota == 0
+	if _, err := model.UpdateTaskConsumeLogUpstreamPaid(task.TaskID, paid, ratio, official, clamp); err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("回填任务上游支付快照失败 task %s: %s", task.TaskID, err.Error()))
+	}
+	if err := task.UpdateUpstreamPaid(paid, ratio); err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("写入任务上游支付快照失败 task %s: %s", task.TaskID, err.Error()))
+	}
+	// token/秒计任务提交时还没有快照，预扣的 quota_data 行上游为 0；结算算出快照后
+	// 补一条仅含上游成本的修正行（落到提交小时桶），供运营工作台聚合上游成本。
+	if firstSnapshot && common.DataExportEnabled {
+		username, _ := model.GetUsernameById(task.UserId, false)
+		orgId := 0
+		if resolvedOrgId, _, err := model.GetUserOrgContext(task.UserId); err == nil {
+			orgId = resolvedOrgId
+		}
+		nodeName := task.PrivateData.NodeName
+		if nodeName == "" {
+			nodeName = common.NodeName
+		}
+		model.LogQuotaData(model.QuotaDataLogParams{
+			UserID:            task.UserId,
+			OrgId:             orgId,
+			Username:          username,
+			ModelName:         taskModelName(task),
+			CreatedAt:         task.SubmitTime,
+			UseGroup:          task.Group,
+			TokenID:           task.PrivateData.TokenId,
+			ChannelID:         task.ChannelId,
+			NodeName:          nodeName,
+			Adjustment:        true,
+			UpstreamPaidQuota: paid,
+		})
+	}
 }

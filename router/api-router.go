@@ -501,6 +501,30 @@ func SetApiRouter(router *gin.Engine) {
 			channelBillingRoute.GET("/details/export", controller.ExportChannelBillingDetail)
 			channelBillingRoute.GET("/prices", controller.GetChannelUpstreamPrices)
 			channelBillingRoute.POST("/prices", controller.SaveChannelUpstreamPrices)
+			// 上游测试期额度：状态/充值/对账（盘点）。
+			channelBillingRoute.GET("/upstream_billing", controller.GetChannelUpstreamBilling)
+			channelBillingRoute.POST("/upstream_billing/recharge", controller.CreateChannelUpstreamRecharge)
+			channelBillingRoute.GET("/upstream_billing/recharges", controller.GetChannelUpstreamRecharges)
+			channelBillingRoute.POST("/upstream_billing/reconcile", controller.ReconcileChannelUpstreamBilling)
+			channelBillingRoute.GET("/upstream_billing/reconciliations", controller.GetChannelUpstreamReconciliations)
+		}
+
+		// 上游进货折扣：按渠道×模型配置进货价比例，计费快照上游支付金额。
+		upstreamDiscountRoute := apiRouter.Group("/upstream-discounts")
+		upstreamDiscountRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUpstreamDiscounts))
+		{
+			upstreamDiscountRoute.GET("/", controller.GetChannelUpstreamDiscounts)
+			upstreamDiscountRoute.POST("/", controller.SaveChannelUpstreamDiscounts)
+		}
+
+		// 运营工作台：站长看板（充值三分 / 消耗 / 上游成本 / 利润 / 企业维度 / 增长活动 / 下钻），仅管理员菜单权限。
+		operationsRoute := apiRouter.Group("/operations")
+		operationsRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.MenuOperationsWorkbench))
+		{
+			operationsRoute.GET("/workbench", controller.GetOperationsWorkbench)
+			operationsRoute.GET("/workbench/breakdown", controller.GetOperationsWorkbenchBreakdown)
+			operationsRoute.GET("/workbench/promotion", controller.GetOperationsWorkbenchPromotion)
+			operationsRoute.GET("/workbench/detail", controller.GetOperationsWorkbenchDetail)
 		}
 
 		apiRouter.GET("/v2/releases/latest", publicReadCORS, controller.LatestReleaseFiles)

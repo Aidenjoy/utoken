@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { StatusBadge } from '@/components/status-badge'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { formatModelDiscount } from '@/lib/discount'
 import {
   formatLogQuota,
   formatTimestampToDate,
@@ -28,6 +29,7 @@ import {
 } from '@/lib/format'
 
 import { TASK_ACTIONS, TASK_STATUS } from '../../constants'
+import { getTaskUpstreamProfit } from '../../lib/format'
 import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
 import type { TaskLog } from '../../types'
 import {
@@ -111,6 +113,7 @@ export function TaskDetailsDialog({
   const requestJson =
     prettyJson(task.request_data) || prettyJson(task.properties)
   const responseJson = prettyJson(task.data)
+  const taskProfit = getTaskUpstreamProfit(task)
 
   const basicRows: RelayDetailRow[] = [
     {
@@ -161,6 +164,27 @@ export function TaskDetailsDialog({
     { label: t('User'), value: task.username || String(task.user_id ?? '-') },
     { label: t('Group'), value: task.group || '-' },
     { label: t('Cost'), mono: true, value: formatLogQuota(task.quota ?? 0) },
+    // 上游支付快照仅管理端 TaskDto 携带；用户侧 PublicTaskDto 无这些字段，
+    // 区块整体不渲染（后端剥离是权威闸门）。
+    ...(task.upstream_paid_quota != null
+      ? [
+          {
+            label: t('Upstream Discount (%)'),
+            mono: true,
+            value: formatModelDiscount(task.upstream_discount),
+          },
+          {
+            label: t('Upstream Paid'),
+            mono: true,
+            value: formatLogQuota(task.upstream_paid_quota),
+          },
+          {
+            label: t('Profit'),
+            mono: true,
+            value: taskProfit == null ? '—' : formatLogQuota(taskProfit),
+          },
+        ]
+      : []),
     {
       label: t('Submit Time'),
       mono: true,

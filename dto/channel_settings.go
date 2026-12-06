@@ -2,6 +2,7 @@ package dto
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 )
@@ -105,6 +106,44 @@ const (
 	AssetAuthModeBearer = "bearer"
 )
 
+// 上游测试期模式：额度模式扣完上游赠送额度自动转商用；时间模式到达指定时刻转商用。
+const (
+	UpstreamTestModeQuota = "quota"
+	UpstreamTestModeTime  = "time"
+)
+
+// MaxUpstreamAmountUSD 上游金额输入（测试额度/充值/对账余额）的统一上限，
+// 防止极端输入换算成 quota 后溢出 int64 金额列。
+const MaxUpstreamAmountUSD = 1e9
+
+// UpstreamTestSettings 渠道上游测试期配置（存 settings JSON，管理员在渠道抽屉编辑）。
+// 只影响上游成本核算（渠道账单中心），用户侧扣费完全不变。
+// 运行时累计计数器是 channels 表独立列，不在本配置内，也不可被渠道编辑回写。
+type UpstreamTestSettings struct {
+	Mode          string  `json:"mode,omitempty"`            // ""(不启用) | quota | time
+	TrialQuotaUSD float64 `json:"trial_quota_usd,omitempty"` // 额度模式：上游赠送的测试金额（美元）
+	CommercialAt  int64   `json:"commercial_at,omitempty"`   // 时间模式：转商用时刻（秒级时间戳）
+}
+
+func (s UpstreamTestSettings) Validate() error {
+	switch s.Mode {
+	case "":
+		return nil
+	case UpstreamTestModeQuota:
+		if s.TrialQuotaUSD < 0 || math.IsNaN(s.TrialQuotaUSD) || math.IsInf(s.TrialQuotaUSD, 0) || s.TrialQuotaUSD > MaxUpstreamAmountUSD {
+			return fmt.Errorf("上游测试额度必须是 0 到 %g 之间的有限数（美元）", MaxUpstreamAmountUSD)
+		}
+		return nil
+	case UpstreamTestModeTime:
+		if s.CommercialAt <= 0 {
+			return fmt.Errorf("时间模式必须设置转商用时间")
+		}
+		return nil
+	default:
+		return fmt.Errorf("上游测试期模式无效: %s", s.Mode)
+	}
+}
+
 type ChannelOtherSettings struct {
 	AzureResponsesVersion                 string                `json:"azure_responses_version,omitempty"`
 	VertexKeyType                         VertexKeyType         `json:"vertex_key_type,omitempty"` // "json" or "api_key"
@@ -125,6 +164,7 @@ type ChannelOtherSettings struct {
 	UpstreamModelUpdateLastRemovedModels  []string              `json:"upstream_model_update_last_removed_models,omitempty"`  // 上次检测到的可删除模型
 	UpstreamModelUpdateIgnoredModels      []string              `json:"upstream_model_update_ignored_models,omitempty"`       // 手动忽略的模型
 	AdvancedCustom                        *AdvancedCustomConfig `json:"advanced_custom,omitempty"`
+	UpstreamTest                          UpstreamTestSettings  `json:"upstream_test,omitempty"` // 上游测试期（额度/时间模式），见 UpstreamTestSettings
 
 	// 虚拟人像素材库（asset:// 引用）配置
 	AssetUploadProtocol string `json:"asset_upload_protocol,omitempty"` // ""/relay/ark_official/ecloud/bit_official/xswj_official/byteplus_official/baidu_databuilder/qihoo360

@@ -63,6 +63,18 @@ type Channel struct {
 	// 恒输出空串，读写只走 GetChannelUpstreamPricesRaw/SaveChannelUpstreamPrices。
 	UpstreamPrices MaskedJSON `json:"upstream_prices" gorm:"column:upstream_prices;type:text"`
 
+	// UpstreamDiscounts 是渠道级上游进货折扣（JSON，模型名 → 0~1 ratio），
+	// 计费时按「纯模型官方价 × ratio」快照上游支付金额进日志 admin_info。
+	// 属平台机密：MaskedJSON 掩码 + 专用读写接口，同 UpstreamPrices。
+	UpstreamDiscounts MaskedJSON `json:"upstream_discounts" gorm:"column:upstream_discounts;type:text"`
+
+	// 上游测试期运行时计数器（配置见 dto.UpstreamTestSettings，存 settings JSON）。
+	// 日志有清理与聚合行数上限，累计消耗必须持久化在渠道行上；对账以计数器为权威。
+	// 只由结算钩子原子累加，通用渠道编辑端点清零保护（clearChannelReadOnlyFields）。
+	UpstreamTrialCost    int64 `json:"upstream_trial_cost" gorm:"bigint;default:0"`    // 测试期累计上游成本（quota 口径）
+	UpstreamPaidCost     int64 `json:"upstream_paid_cost" gorm:"bigint;default:0"`     // 转商用后累计上游成本
+	UpstreamCommercialAt int64 `json:"upstream_commercial_at" gorm:"bigint;default:0"` // 额度模式实际转正时刻（0=仍在测试期）
+
 	// cache info
 	Keys []string `json:"-" gorm:"-"`
 }
@@ -134,6 +146,42 @@ func SaveChannelUpstreamPrices(channelId int, prices ChannelUpstreamPrices) erro
 		raw = string(data)
 	}
 	return DB.Table("channels").Where("id = ?", channelId).Update("upstream_prices", raw).Error
+}
+
+// ChannelUpstreamDiscounts 渠道进货折扣：模型名 → ratio（0~1，进货价占官方价的比例）。
+type ChannelUpstreamDiscounts map[string]float64
+
+// GetChannelUpstreamDiscountsRaw 直读渠道进货折扣 JSON（绕过 MaskedJSON 掩码），
+// 未配置时返回 nil。仅限管理端专用接口与计费快照内部使用。
+func GetChannelUpstreamDiscountsRaw(channelId int) (ChannelUpstreamDiscounts, error) {
+	// 历史渠道行该列为 NULL（ALTER TABLE 新增列无默认值），用 sql.NullString 容忍。
+	var raw sql.NullString
+	err := DB.Table("channels").Select("upstream_discounts").Where("id = ?", channelId).Scan(&raw).Error
+	if err != nil {
+		return nil, err
+	}
+	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
+		return nil, nil
+	}
+	var discounts ChannelUpstreamDiscounts
+	if err := common.UnmarshalJsonStr(raw.String, &discounts); err != nil {
+		return nil, err
+	}
+	return discounts, nil
+}
+
+// SaveChannelUpstreamDiscounts 落库渠道进货折扣（nil/空 视为清空）。
+// 用 map 定向更新单列，避免 Save 整行把其他 MaskedJSON/敏感列回写掩码空值。
+func SaveChannelUpstreamDiscounts(channelId int, discounts ChannelUpstreamDiscounts) error {
+	raw := ""
+	if len(discounts) > 0 {
+		data, err := common.Marshal(discounts)
+		if err != nil {
+			return err
+		}
+		raw = string(data)
+	}
+	return DB.Table("channels").Where("id = ?", channelId).Update("upstream_discounts", raw).Error
 }
 
 type ChannelInfo struct {
@@ -1141,6 +1189,9 @@ func (channel *Channel) ValidateSettings() error {
 		if err := channelOtherSettings.AdvancedCustom.Validate(); err != nil {
 			return err
 		}
+	}
+	if err := channelOtherSettings.UpstreamTest.Validate(); err != nil {
+		return err
 	}
 	return nil
 }

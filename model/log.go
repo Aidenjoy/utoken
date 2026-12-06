@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -557,6 +558,18 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		logger.LogError(c, "failed to record log: "+err.Error())
 	}
 	if common.DataExportEnabled {
+		couponQuota := 0
+		if params.Other["billing_source"] == "coupon" {
+			couponQuota = log.Quota
+		}
+		upstreamPaid := 0
+		if !params.CacheHit {
+			upstreamPaid = upstreamPaidFromOther(params.Other)
+		}
+		orgPaid := 0
+		if params.Other["billing_source"] == "organization" {
+			orgPaid = log.Quota
+		}
 		LogQuotaData(QuotaDataLogParams{
 			UserID:            userId,
 			OrgId:             orgId,
@@ -564,6 +577,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			ModelName:         params.ModelName,
 			Quota:             log.Quota,
 			SubscriptionQuota: log.SubscriptionQuota,
+			CouponQuota:       couponQuota,
 			CreatedAt:         createdAt,
 			TokenUsed:         params.PromptTokens + params.CompletionTokens,
 			UseGroup:          params.Group,
@@ -572,6 +586,8 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			NodeName:          common.NodeName,
 			CacheHit:          params.CacheHit,
 			CacheSavedQuota:   params.CacheSavedQuota,
+			UpstreamPaidQuota: upstreamPaid,
+			OrgPaidQuota:      orgPaid,
 		})
 	}
 }
@@ -764,9 +780,20 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		}
 		quota := log.Quota
 		subscriptionQuota := log.SubscriptionQuota
+		couponQuota := 0
+		if params.Other["billing_source"] == "coupon" {
+			couponQuota = log.Quota
+		}
+		orgPaid := 0
+		if params.Other["billing_source"] == "organization" {
+			orgPaid = log.Quota
+		}
 		if params.LogType == LogTypeRefund {
 			quota = -quota
 			subscriptionQuota = -subscriptionQuota
+			couponQuota = -couponQuota
+			// 池实付跟随资金字段取负（退款冲销），与上游快照的预置符号不同。
+			orgPaid = -orgPaid
 		}
 		LogQuotaData(QuotaDataLogParams{
 			UserID:            params.UserId,
@@ -775,6 +802,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 			ModelName:         params.ModelName,
 			Quota:             quota,
 			SubscriptionQuota: subscriptionQuota,
+			CouponQuota:       couponQuota,
 			CreatedAt:         quotaDataCreatedAt,
 			TokenUsed:         params.PromptTokens + params.CompletionTokens,
 			UseGroup:          params.Group,
@@ -782,6 +810,9 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 			ChannelID:         params.ChannelId,
 			NodeName:          nodeName,
 			Adjustment:        true,
+			// 快照已带符号（退款冲销为负），不随上面资金字段二次取负。
+			UpstreamPaidQuota: upstreamPaidFromOther(params.Other),
+			OrgPaidQuota:      orgPaid,
 		})
 	}
 }
@@ -834,6 +865,8 @@ func mergeVideoSecondsIntoOther(otherStr string, seconds float64) string {
 // 在使用日志的消耗行（而非仅结算行）也能看到「原始 tokens / 费率」。
 // videoSeconds > 0 时把上游返回的视频计费秒数写入 other.video_seconds（wan 按秒计费
 // 时 tokens 为 0，秒数是唯一用量展示）。
+// 仅当该行 tokens 仍全为 0 时才回填（SUCCESS→SUCCESS 漏结算补偿会重放本函数），
+// 返回影响行数 >0 即首次回填，调用方据此保证上游成本累计恰好执行一次。
 func UpdateTaskConsumeLogUsage(taskID string, promptTokens, completionTokens, useTime, upstreamPrompt, upstreamCompletion int, videoSeconds float64, scale *TaskTokenRateScale) (int64, error) {
 	if taskID == "" {
 		return 0, nil
@@ -866,7 +899,87 @@ func UpdateTaskConsumeLogUsage(taskID string, promptTokens, completionTokens, us
 		}
 		updates["other"] = otherStr
 	}
-	res := LOG_DB.Model(&Log{}).Where("id = ?", pre.Id).Updates(updates)
+	res := LOG_DB.Model(&Log{}).Where("id = ?", pre.Id).
+		Where("COALESCE(prompt_tokens, 0) = 0 AND COALESCE(completion_tokens, 0) = 0").
+		Where("COALESCE(upstream_prompt_tokens, 0) = 0 AND COALESCE(upstream_completion_tokens, 0) = 0").
+		Updates(updates)
+	return res.RowsAffected, res.Error
+}
+
+// upstreamPaidFromOther 读取日志 other.admin_info.upstream_paid_quota 快照（已带符号）。
+// live 路径为 int；从 JSON 反序列化回来可能是 float64/json.Number，统一走 quota 数学 helper。
+// 无快照（未配置折扣）返回 0，运营工作台据此不计上游成本。
+func upstreamPaidFromOther(other map[string]interface{}) int {
+	adminInfo, _ := other["admin_info"].(map[string]interface{})
+	if adminInfo == nil {
+		return 0
+	}
+	switch v := adminInfo["upstream_paid_quota"].(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return common.QuotaRound(v)
+	case json.Number:
+		f, err := v.Float64()
+		if err != nil {
+			return 0
+		}
+		return common.QuotaRound(f)
+	}
+	return 0
+}
+
+// mergeUpstreamPaidIntoOther 把上游支付快照合并进日志 other 的 admin_info 下，
+// 保留既有键；other 为空或非法时新建对象。合并失败时返回原串，绝不阻断回填。
+// clamp 非 nil 且行内尚无饱和标记时补记审计（提交时已记录的优先保留）。
+func mergeUpstreamPaidIntoOther(otherStr string, paid int, ratio float64, official int, clamp *common.QuotaClamp) string {
+	other := map[string]interface{}{}
+	if strings.TrimSpace(otherStr) != "" {
+		_ = common.UnmarshalJsonStr(otherStr, &other)
+	}
+	adminInfo, _ := other["admin_info"].(map[string]interface{})
+	if adminInfo == nil {
+		adminInfo = map[string]interface{}{}
+	}
+	adminInfo["upstream_paid_quota"] = paid
+	adminInfo["upstream_discount"] = ratio
+	adminInfo["upstream_official_quota"] = official
+	if clamp != nil {
+		if _, exists := adminInfo["quota_saturation"]; !exists {
+			adminInfo["quota_saturation"] = clamp.AuditMap()
+		}
+	}
+	other["admin_info"] = adminInfo
+	data, err := common.Marshal(other)
+	if err != nil {
+		return otherStr
+	}
+	return string(data)
+}
+
+// UpdateTaskConsumeLogUpstreamPaid 把结算时算出的上游支付快照回填到任务预扣
+// 消费日志行（上游对账唯一计入行）的 other.admin_info，不改动资金字段。
+// 与 UpdateTaskConsumeLogUsage 分开调用：快照必须用 adaptor 调整后的最终
+// BillingContext 计算，而 tokens 回填发生在 adaptor 调整之前。
+func UpdateTaskConsumeLogUpstreamPaid(taskID string, paid int, ratio float64, official int, clamp *common.QuotaClamp) (int64, error) {
+	if taskID == "" {
+		return 0, nil
+	}
+	var pre Log
+	err := LOG_DB.Where("type = ?", LogTypeConsume).
+		Where("other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID)).
+		Order("id ASC").
+		First(&pre).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	res := LOG_DB.Model(&Log{}).Where("id = ?", pre.Id).
+		Update("other", mergeUpstreamPaidIntoOther(pre.Other, paid, ratio, official, clamp))
 	return res.RowsAffected, res.Error
 }
 
@@ -1129,10 +1242,12 @@ func GetAgentScopedLogs(userIds []int, logType int, startTimestamp int64, endTim
 	return logs, total, err
 }
 
-// Stat 返回筛选范围内的钱包用量、订阅点数及实时请求速率。
+// Stat 返回筛选范围内的钱包用量、订阅点数、优惠券消耗及实时请求速率。
+// Quota 为含优惠券的总额口径，CouponQuota 单列其中的券消耗供展示拆分。
 type Stat struct {
 	SubscriptionQuota int `json:"subscription_quota"`
 	Quota             int `json:"quota"`
+	CouponQuota       int `json:"coupon_quota"`
 	Rpm               int `json:"rpm"`
 	Tpm               int `json:"tpm"`
 }
@@ -1140,8 +1255,9 @@ type Stat struct {
 // SumUsedQuota 按日志筛选条件分别汇总钱包金额与订阅点数，兼容点数仍存于 quota 的历史日志。
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
 	tx := LOG_DB.Table("logs").Select(`COALESCE(SUM(CASE WHEN subscription_quota > 0 OR replace(COALESCE(other, ''), ' ', '') LIKE ? THEN 0 ELSE quota END), 0) AS quota,
-		COALESCE(SUM(CASE WHEN subscription_quota > 0 THEN subscription_quota WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) AS subscription_quota`,
-		`%"billing_source":"subscription"%`, `%"billing_source":"subscription"%`)
+		COALESCE(SUM(CASE WHEN subscription_quota > 0 THEN subscription_quota WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) AS subscription_quota,
+		COALESCE(SUM(CASE WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) AS coupon_quota`,
+		`%"billing_source":"subscription"%`, `%"billing_source":"subscription"%`, `%"billing_source":"coupon"%`)
 
 	// 为rpm和tpm创建单独的查询
 	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
@@ -1204,8 +1320,9 @@ func SumUsedQuotaByUserIds(userIds []int, logType int, startTimestamp int64, end
 		return stat, nil
 	}
 	tx := LOG_DB.Table("logs").Select(`COALESCE(SUM(CASE WHEN subscription_quota > 0 OR replace(COALESCE(other, ''), ' ', '') LIKE ? THEN 0 ELSE quota END), 0) AS quota,
-		COALESCE(SUM(CASE WHEN subscription_quota > 0 THEN subscription_quota WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) AS subscription_quota`,
-		`%"billing_source":"subscription"%`, `%"billing_source":"subscription"%`).Where("user_id IN ?", userIds)
+		COALESCE(SUM(CASE WHEN subscription_quota > 0 THEN subscription_quota WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) AS subscription_quota,
+		COALESCE(SUM(CASE WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) AS coupon_quota`,
+		`%"billing_source":"subscription"%`, `%"billing_source":"subscription"%`, `%"billing_source":"coupon"%`).Where("user_id IN ?", userIds)
 
 	// 为rpm和tpm创建单独的查询
 	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm").Where("user_id IN ?", userIds)
@@ -1248,6 +1365,33 @@ func SumUsedQuotaByUserIds(userIds []int, logType int, startTimestamp int64, end
 	}
 
 	return stat, nil
+}
+
+// SumCouponQuotaByUserIds 按用户汇总终生优惠券消耗（仅消费日志），供用户列表与
+// 用户信息弹窗把券消耗从钱包口径中单列。userIds 为空时返回空 map（绝不回退全量）。
+func SumCouponQuotaByUserIds(userIds []int) (map[int]int, error) {
+	result := make(map[int]int, len(userIds))
+	if len(userIds) == 0 {
+		return result, nil
+	}
+	var rows []struct {
+		UserId      int `gorm:"column:user_id"`
+		CouponQuota int `gorm:"column:coupon_quota"`
+	}
+	err := LOG_DB.Table("logs").
+		Select("user_id, COALESCE(SUM(quota), 0) AS coupon_quota").
+		Where("user_id IN ?", userIds).
+		Where("type = ?", LogTypeConsume).
+		Where("replace(COALESCE(other, ''), ' ', '') LIKE ?", `%"billing_source":"coupon"%`).
+		Group("user_id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.UserId] = row.CouponQuota
+	}
+	return result, nil
 }
 
 func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string) (token int) {

@@ -109,6 +109,27 @@ func QuotaFromDecimal(d decimal.Decimal) int {
 	return quota
 }
 
+// QuotaFromFloatInt64 converts a quota value to int64, truncating toward zero,
+// with int64 saturation and NaN logging. For 64-bit amount columns (channel
+// upstream cost counters, recharge/reconciliation flows) where the int32
+// quota-column cap does not apply; per-request charges must still use the
+// int32 helpers above.
+func QuotaFromFloatInt64(value float64) int64 {
+	switch {
+	case math.IsNaN(value):
+		SysError("quota conversion (QuotaFromFloatInt64) received NaN, falling back to 0")
+		return 0
+	case value >= float64(math.MaxInt64):
+		SysError(fmt.Sprintf("quota conversion (QuotaFromFloatInt64) overflow: %g clamped to max int64", value))
+		return math.MaxInt64
+	case value <= float64(math.MinInt64):
+		SysError(fmt.Sprintf("quota conversion (QuotaFromFloatInt64) underflow: %g clamped to min int64", value))
+		return math.MinInt64
+	default:
+		return int64(value)
+	}
+}
+
 // QuotaFromDecimalChecked is QuotaFromDecimal but also returns a non-nil
 // *QuotaClamp when the value was clamped, so billing callers can audit it.
 func QuotaFromDecimalChecked(d decimal.Decimal) (int, *QuotaClamp) {

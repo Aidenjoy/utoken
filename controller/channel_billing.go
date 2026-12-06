@@ -8,8 +8,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 
@@ -108,7 +110,7 @@ func ExportChannelBilling(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	header := []string{"日期", "渠道", "模型", "请求数", "上游输入tokens", "上游输出tokens", "上游总tokens", "估算费用", "价格已配置"}
+	header := []string{"日期", "渠道", "模型", "请求数", "上游输入tokens", "上游输出tokens", "上游总tokens", "估算费用(正式)", "测试期免费成本", "价格已配置"}
 	rows := make([][]string, 0, len(records)+1)
 	for _, record := range records {
 		rows = append(rows, []string{
@@ -120,6 +122,7 @@ func ExportChannelBilling(c *gin.Context) {
 			strconv.FormatInt(record.CompletionTokens, 10),
 			strconv.FormatInt(record.TotalTokens, 10),
 			logger.FormatQuota(record.EstimatedCostQuota),
+			logger.FormatQuota(record.TrialCostQuota),
 			strconv.FormatBool(record.PriceConfigured),
 		})
 	}
@@ -130,6 +133,7 @@ func ExportChannelBilling(c *gin.Context) {
 		strconv.FormatInt(stat.CompletionTokens, 10),
 		strconv.FormatInt(stat.TotalTokens, 10),
 		logger.FormatQuota(int(stat.EstimatedCost)),
+		logger.FormatQuota(int(stat.TrialCost)),
 		"",
 	})
 	writeBillingCSV(c, "channel-billing-"+time.Now().Format("20060102-150405")+".csv", header, rows)
@@ -247,4 +251,218 @@ func SaveChannelUpstreamPrices(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": nil})
+}
+
+// ---------------------------------------------------------------------------
+// 上游测试期额度：状态 / 充值 / 对账（盘点）
+// ---------------------------------------------------------------------------
+
+// 对账容差参数：查询上游余额到提交之间用户仍在消耗，容差按近期消耗速率估算
+// 时间差损耗（最近 1 小时成本 / 60 × 5 分钟），并设 $2 下限兜底低流量渠道。
+const (
+	upstreamReconcileToleranceFloorUSD = 2
+	upstreamReconcileRateWindowSeconds = 3600
+	upstreamReconcileLagMinutes        = 5
+)
+
+func parseUpstreamBillingChannelId(c *gin.Context) (int, bool) {
+	channelId, err := strconv.Atoi(c.Query("channel_id"))
+	if err != nil || channelId <= 0 {
+		common.ApiErrorMsg(c, "channel_id 无效")
+		return 0, false
+	}
+	return channelId, true
+}
+
+// validateUpstreamAmountUSD 校验运营者录入的美元金额：有限数且在统一上限内，
+// 防止换算成 quota 后溢出 int64 金额列。
+func validateUpstreamAmountUSD(amount float64, allowZero bool) bool {
+	if math.IsNaN(amount) || math.IsInf(amount, 0) || amount > dto.MaxUpstreamAmountUSD {
+		return false
+	}
+	if allowZero {
+		return amount >= 0
+	}
+	return amount > 0
+}
+
+func validateUpstreamNote(note string) bool {
+	return utf8.RuneCountInString(note) <= 500
+}
+
+// GetChannelUpstreamBilling 返回渠道上游测试期状态与推算余额（对账基准）。
+func GetChannelUpstreamBilling(c *gin.Context) {
+	channelId, ok := parseUpstreamBillingChannelId(c)
+	if !ok {
+		return
+	}
+	status, err := model.GetChannelUpstreamBillingStatus(channelId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": status})
+}
+
+type createChannelUpstreamRechargeRequest struct {
+	ChannelId int     `json:"channel_id"`
+	AmountUSD float64 `json:"amount_usd"`
+	Note      string  `json:"note"`
+}
+
+// CreateChannelUpstreamRecharge 录入转商用后给上游的充值金额，纳入推算余额。
+func CreateChannelUpstreamRecharge(c *gin.Context) {
+	var req createChannelUpstreamRechargeRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorMsg(c, "请求体解析失败")
+		return
+	}
+	if req.ChannelId <= 0 {
+		common.ApiErrorMsg(c, "channel_id 无效")
+		return
+	}
+	if !validateUpstreamAmountUSD(req.AmountUSD, false) {
+		common.ApiErrorMsg(c, "充值金额必须是大于 0 的有限数（美元）")
+		return
+	}
+	if !validateUpstreamNote(req.Note) {
+		common.ApiErrorMsg(c, "备注过长（最多 500 字）")
+		return
+	}
+	status, err := model.GetChannelUpstreamBillingStatus(req.ChannelId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if status.Phase != model.UpstreamPhaseCommercial {
+		common.ApiErrorMsg(c, "渠道尚未转商用，测试期无需录入充值")
+		return
+	}
+	recharge := &model.ChannelUpstreamRecharge{
+		ChannelId:   req.ChannelId,
+		UserId:      c.GetInt("id"),
+		AmountQuota: common.QuotaFromFloatInt64(req.AmountUSD * common.QuotaPerUnit),
+		Note:        strings.TrimSpace(req.Note),
+	}
+	if err := model.CreateChannelUpstreamRecharge(recharge); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": recharge})
+}
+
+// GetChannelUpstreamRecharges 返回渠道充值流水（倒序）。
+func GetChannelUpstreamRecharges(c *gin.Context) {
+	channelId, ok := parseUpstreamBillingChannelId(c)
+	if !ok {
+		return
+	}
+	recharges, err := model.ListChannelUpstreamRecharges(channelId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": gin.H{"items": recharges}})
+}
+
+type reconcileChannelUpstreamRequest struct {
+	ChannelId        int     `json:"channel_id"`
+	ActualBalanceUSD float64 `json:"actual_balance_usd"`
+	Note             string  `json:"note"`
+	Preview          bool    `json:"preview"`
+}
+
+// ReconcileChannelUpstreamBilling 对账（盘点）：录入上游真实余额与本地推算余额
+// 对比。preview=true 只返回对比结果不落库；正式提交时差额超出容差必须填写备注
+//（少了是亏损，多了是溢出），容差随流水快照留档。
+func ReconcileChannelUpstreamBilling(c *gin.Context) {
+	var req reconcileChannelUpstreamRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorMsg(c, "请求体解析失败")
+		return
+	}
+	if req.ChannelId <= 0 {
+		common.ApiErrorMsg(c, "channel_id 无效")
+		return
+	}
+	if !validateUpstreamAmountUSD(req.ActualBalanceUSD, true) {
+		common.ApiErrorMsg(c, "上游余额必须是非负有限数（美元）")
+		return
+	}
+	if !validateUpstreamNote(req.Note) {
+		common.ApiErrorMsg(c, "备注过长（最多 500 字）")
+		return
+	}
+	status, err := model.GetChannelUpstreamBillingStatus(req.ChannelId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if status.Phase == model.UpstreamPhaseDisabled {
+		common.ApiErrorMsg(c, "渠道未启用上游测试期，无法对账")
+		return
+	}
+	if status.Mode == dto.UpstreamTestModeTime && status.Phase == model.UpstreamPhaseTrial {
+		common.ApiErrorMsg(c, "时间模式渠道测试期内上游免费，转商用后才能对账")
+		return
+	}
+	recentCost, err := model.EstimateRecentChannelUpstreamCost(req.ChannelId, upstreamReconcileRateWindowSeconds)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	tolerance := common.QuotaFromFloatInt64(upstreamReconcileToleranceFloorUSD * common.QuotaPerUnit)
+	if lagCost := recentCost / 60 * upstreamReconcileLagMinutes; lagCost > tolerance {
+		tolerance = lagCost
+	}
+	actual := common.QuotaFromFloatInt64(req.ActualBalanceUSD * common.QuotaPerUnit)
+	diff := actual - status.ExpectedBalanceQuota
+	noteRequired := diff > tolerance || diff < -tolerance
+	data := gin.H{
+		"expected_balance_quota": status.ExpectedBalanceQuota,
+		"actual_balance_quota":   actual,
+		"diff_quota":             diff,
+		"tolerance_quota":        tolerance,
+		"note_required":          noteRequired,
+		"phase":                  status.Phase,
+	}
+	if req.Preview {
+		c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": data})
+		return
+	}
+	note := strings.TrimSpace(req.Note)
+	if noteRequired && note == "" {
+		common.ApiErrorMsg(c, "差额超出容差，请填写备注说明原因（少了是亏损，多了是溢出）")
+		return
+	}
+	reconciliation := &model.ChannelUpstreamReconciliation{
+		ChannelId:            req.ChannelId,
+		UserId:               c.GetInt("id"),
+		ActualBalanceQuota:   actual,
+		ExpectedBalanceQuota: status.ExpectedBalanceQuota,
+		DiffQuota:            diff,
+		ToleranceQuota:       tolerance,
+		Note:                 note,
+		Phase:                status.Phase,
+	}
+	if err := model.CreateChannelUpstreamReconciliation(reconciliation); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	data["saved"] = true
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": data})
+}
+
+// GetChannelUpstreamReconciliations 返回渠道对账流水（倒序）。
+func GetChannelUpstreamReconciliations(c *gin.Context) {
+	channelId, ok := parseUpstreamBillingChannelId(c)
+	if !ok {
+		return
+	}
+	reconciliations, err := model.ListChannelUpstreamReconciliations(channelId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": gin.H{"items": reconciliations}})
 }

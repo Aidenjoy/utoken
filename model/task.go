@@ -139,6 +139,12 @@ type Task struct {
 	// 结算写日志时随 other.admin_info 落库，供超管核对「原 tokens → 费率 → 计费 tokens」；
 	// 不进 tasks 表，也不进任务 JSON 响应。
 	TokenRateScale *TaskTokenRateScale `json:"-" gorm:"-"`
+	// UpstreamPaidQuota/UpstreamDiscount 上游支付快照（计费时写入：官方价×渠道进货折扣），
+	// 仅管理端任务日志经 TaskDto 显式输出，json:"-" 防止任何直接序列化泄露。
+	// 用独立列而非 PrivateData JSON：结算/退款定向更新单列，不与在途轮询的
+	// JSON 列写入互相覆盖（同 ResolveAttempts 的考量）。0 表示未记录。
+	UpstreamPaidQuota int     `json:"-" gorm:"column:upstream_paid_quota"`
+	UpstreamDiscount  float64 `json:"-" gorm:"column:upstream_discount"`
 }
 
 // AttachTaskChannelMeta 批量回填任务的渠道名称与渠道信息（展示用，tasks 表只存 channel_id）。
@@ -253,6 +259,17 @@ func (t *Task) IsDeleted() bool {
 func (t *Task) MarkDeleted() error {
 	t.PrivateData.DeletedAt = time.Now().Unix()
 	return DB.Model(t).Update("private_data", t.PrivateData).Error
+}
+
+// UpdateUpstreamPaid 定向更新上游支付快照两列（结算回填/退款清零），
+// 不触碰其他字段，避免覆盖轮询并发写入。paid=0 且 ratio=0 表示清除快照。
+func (t *Task) UpdateUpstreamPaid(paid int, ratio float64) error {
+	t.UpstreamPaidQuota = paid
+	t.UpstreamDiscount = ratio
+	return DB.Model(&Task{}).Where("id = ?", t.ID).Updates(map[string]any{
+		"upstream_paid_quota": paid,
+		"upstream_discount":   ratio,
+	}).Error
 }
 
 // GetResultURL 获取任务结果 URL（视频地址等）。
