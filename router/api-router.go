@@ -72,6 +72,7 @@ func SetApiRouter(router *gin.Engine) {
 		desktopAuth := apiRouter.Group("/desktop-auth")
 		desktopAuth.GET("/authorize", controller.DesktopAuthorize)
 		desktopAuth.POST("/authorize", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.DesktopAuthorizeDecision)
+		desktopAuth.POST("/switch-account", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.DesktopSwitchAccount)
 		desktopAuth.POST("/token", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.DesktopExchange)
 		desktopAuth.GET("/me", controller.DesktopProfile)
 		desktopAuth.GET("/balance", middleware.DesktopBalanceAuth(), controller.DesktopBalance)
