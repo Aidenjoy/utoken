@@ -336,6 +336,7 @@ func InitResources() error {
 
 	// 加载环境变量
 	common.InitEnv()
+	common.SysLog("Application mode: " + common.AppMode())
 
 	logger.SetupLogger()
 

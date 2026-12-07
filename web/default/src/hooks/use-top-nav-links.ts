@@ -39,6 +39,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
+import { isCreativeMode, isCreativeWorkspace } from '@/lib/app-mode'
 import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -257,6 +258,16 @@ export function useTopNavLinks(): TopNavLink[] {
   // About — hidden by default, enable via backend config
   if (modules?.about === true) {
     links.push({ title: t('About'), href: '/about' })
+  }
+
+  if (isCreativeMode()) {
+    return links.filter(
+      (link) =>
+        !link.external &&
+        (link.href === '/' ||
+          isCreativeWorkspace(link.href) ||
+          link.children?.some((child) => isCreativeWorkspace(child.href)))
+    )
   }
 
   // 去除标题与地址完全相同的重复项（例如 pricing 与 rankings 同时开启）。

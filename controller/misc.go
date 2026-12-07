@@ -79,6 +79,7 @@ func GetStatus(c *gin.Context) {
 
 	data := gin.H{
 		"version":                     common.Version,
+		"app_mode":                    common.AppMode(),
 		"start_time":                  common.StartTime,
 		"email_verification":          common.EmailVerificationEnabled,
 		"phone_verification":          common.PhoneVerificationEnabled,

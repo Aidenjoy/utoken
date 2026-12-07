@@ -16,13 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type QueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import {
   createRootRouteWithContext,
+  notFound,
   Outlet,
   redirect,
 } from '@tanstack/react-router'
-import { useEffect } from 'react'
 
 import { NavigationProgress } from '@/components/navigation-progress'
 import { Toaster } from '@/components/ui/sonner'
@@ -32,17 +32,11 @@ import { RootError } from '@/features/errors/auto-reload-error'
 import { NotFoundError } from '@/features/errors/not-found-error'
 import { getSetupStatus } from '@/features/setup/api'
 import { useSystemConfig } from '@/hooks/use-system-config'
+import { CREATIVE_HOME, isCreativePage, loadAppMode } from '@/lib/app-mode'
 
 function RootComponent() {
   // Load system configuration (logo, system name, etc.) from backend
   useSystemConfig({ autoLoad: true })
-
-  useEffect(() => {
-    const aff = new URLSearchParams(window.location.search).get('aff')?.trim()
-    if (aff) {
-      saveAffiliateCode(aff)
-    }
-  }, [])
 
   return (
     <ThemeCustomizationProvider>
@@ -89,8 +83,15 @@ export const Route = createRootRouteWithContext<{
   queryClient: QueryClient
 }>()({
   // 应用初始化与路由解析前统一校验会话
-  beforeLoad: async ({ location }) => {
-    const pathname = location?.pathname || ''
+  beforeLoad: async ({ location, preload }) => {
+    const pathname = location.pathname
+    const appMode = loadAppMode()
+    // Record the invite before the creative home or auth guard redirects.
+    if (!preload) {
+      const aff = new URLSearchParams(location.searchStr).get('aff')?.trim()
+      if (aff) saveAffiliateCode(aff)
+    }
+
     const needsSetupCheck =
       !setupStatusChecked && !pathname.startsWith('/setup')
 
@@ -114,6 +115,12 @@ export const Route = createRootRouteWithContext<{
       }
       setupStatusChecked = true
       setSetupStatusCache(true)
+    }
+    if ((await appMode) === 'creative') {
+      if (pathname === '/' || pathname === '/index.html') {
+        throw redirect({ to: CREATIVE_HOME, search: true, replace: true })
+      }
+      if (!isCreativePage(pathname)) throw notFound()
     }
     // 用户认证状态完全依赖 localStorage 缓存
     // 如果用户有有效 session 但 localStorage 被清空，会被重定向到登录页重新登录

@@ -34,6 +34,7 @@ import {
 import useDialogState from '@/hooks/use-dialog'
 import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
 import { useUserDisplay } from '@/hooks/use-user-display'
+import { isCreativeMode } from '@/lib/app-mode'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -46,6 +47,7 @@ export function ProfileDropdown() {
   const [open, setOpen] = useDialogState()
   const user = useAuthStore((state) => state.auth.user)
   const { displayName, roleLabel } = useUserDisplay(user)
+  const creativeMode = isCreativeMode()
   const isSuperAdmin = user?.role === ROLE.SUPER_ADMIN
   const isWalletVisible = useIsSidebarModuleVisible('/wallet')
   const avatarName = user?.username || displayName
@@ -102,10 +104,12 @@ export function ProfileDropdown() {
 
           <DropdownMenuSeparator />
 
-          <DropdownMenuItem onClick={() => navigate({ to: '/dashboard' })}>
-            <LayoutDashboard className='size-4' />
-            {t('Console')}
-          </DropdownMenuItem>
+          {!creativeMode && (
+            <DropdownMenuItem onClick={() => navigate({ to: '/dashboard' })}>
+              <LayoutDashboard className='size-4' />
+              {t('Console')}
+            </DropdownMenuItem>
+          )}
 
           <DropdownMenuItem onClick={() => navigate({ to: '/profile' })}>
             <User className='size-4' />
@@ -119,7 +123,7 @@ export function ProfileDropdown() {
             </DropdownMenuItem>
           )}
 
-          {isSuperAdmin && (
+          {isSuperAdmin && !creativeMode && (
             <DropdownMenuItem
               onClick={() =>
                 navigate({

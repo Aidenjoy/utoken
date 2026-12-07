@@ -74,6 +74,7 @@ import {
   hasAnySettingsPermission,
   hasPermission,
 } from '@/lib/admin-permissions'
+import { isCreativeMode, isCreativeWorkspace } from '@/lib/app-mode'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore, type AuthUser } from '@/stores/auth-store'
 
@@ -679,13 +680,23 @@ export function useSidebarData(): SidebarData {
     },
   ]
 
-  return {
-    navGroups: gateAdminMenuPermissions(
-      gateAgentMenus(
-        gateOrgMemberMenus(baseNavGroups, isOrgMember),
-        agentVisibleKeys
-      ),
-      user
+  const visibleGroups = gateAdminMenuPermissions(
+    gateAgentMenus(
+      gateOrgMemberMenus(baseNavGroups, isOrgMember),
+      agentVisibleKeys
     ),
+    user
+  )
+  if (!isCreativeMode()) return { navGroups: visibleGroups }
+
+  return {
+    navGroups: visibleGroups
+      .map((group) => ({
+        ...group,
+        items: group.items.filter(
+          (item) => item.url && isCreativeWorkspace(item.url)
+        ),
+      }))
+      .filter((group) => group.items.length > 0),
   }
 }
