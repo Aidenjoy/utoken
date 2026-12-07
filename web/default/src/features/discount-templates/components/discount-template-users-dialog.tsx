@@ -47,7 +47,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { UserPicker } from '@/features/user-groups/components/user-picker'
+import { UserPicker } from '@/features/users/components/user-picker'
 import { formatTimestamp } from '@/lib/format'
 
 import {

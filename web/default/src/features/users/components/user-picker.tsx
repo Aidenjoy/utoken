@@ -37,14 +37,14 @@ export function UserPicker(props: UserPickerProps) {
   const labelCache = useRef(new Map<string, string>())
 
   const { data: initialUsersData } = useQuery({
-    queryKey: ['users', 'group-picker'],
+    queryKey: ['users', 'user-picker'],
     queryFn: () => getUsers({ p: 1, page_size: 100 }),
     enabled: props.enabled,
     staleTime: 30 * 1000,
   })
 
   const { data: searchedUsersData } = useQuery({
-    queryKey: ['users', 'group-picker-search', debouncedSearch],
+    queryKey: ['users', 'user-picker-search', debouncedSearch],
     queryFn: () =>
       searchUsers({ keyword: debouncedSearch, p: 1, page_size: 20 }),
     enabled: props.enabled && debouncedSearch !== '',

@@ -329,8 +329,6 @@ func migrateDB() error {
 		&CouponPreConsumeRecord{},
 		&DiscountTemplate{},
 		&DiscountTemplateUser{},
-		&UserGroup{},
-		&UserGroupMember{},
 		&CustomOAuthProvider{},
 		&UserOAuthBinding{},
 		&PerfMetric{},

@@ -118,7 +118,6 @@ const ADMIN_MENU_PERMISSION_BY_URL: Record<string, string> = {
   '/models/metadata': ADMIN_MENU_ACTIONS.MODELS,
   '/users': ADMIN_MENU_ACTIONS.USERS,
   '/organizations': ADMIN_MENU_ACTIONS.ORGANIZATIONS,
-  '/user-groups': ADMIN_MENU_ACTIONS.USER_GROUPS,
   '/token-rates': ADMIN_MENU_ACTIONS.TOKEN_RATES,
   '/agents': ADMIN_MENU_ACTIONS.AGENTS,
   '/billing': ADMIN_MENU_ACTIONS.USER_BILLING,
@@ -600,12 +599,6 @@ export function useSidebarData(): SidebarData {
           title: t('Organization Management'),
           url: '/organizations',
           icon: Building,
-          requiredRole: ROLE.ADMIN,
-        },
-        {
-          title: t('User Groups'),
-          url: '/user-groups',
-          icon: Layers,
           requiredRole: ROLE.ADMIN,
         },
         {

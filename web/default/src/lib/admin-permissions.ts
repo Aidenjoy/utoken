@@ -35,7 +35,6 @@ export const ADMIN_MENU_ACTIONS = {
   MODELS: 'models',
   USERS: 'users',
   ORGANIZATIONS: 'organizations',
-  USER_GROUPS: 'user_groups',
   TOKEN_RATES: 'token_rates',
   AGENTS: 'agents',
   USER_BILLING: 'user_billing',

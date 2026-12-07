@@ -15,7 +15,6 @@ const (
 	ActionMenuModels              = "models"
 	ActionMenuUsers               = "users"
 	ActionMenuOrganizations       = "organizations"
-	ActionMenuUserGroups          = "user_groups"
 	ActionMenuTokenRates          = "token_rates"
 	ActionMenuAgents              = "agents"
 	ActionMenuUserBilling         = "user_billing"
@@ -49,7 +48,6 @@ var (
 	MenuModels              = Permission{Resource: ResourceMenu, Action: ActionMenuModels}
 	MenuUsers               = Permission{Resource: ResourceMenu, Action: ActionMenuUsers}
 	MenuOrganizations       = Permission{Resource: ResourceMenu, Action: ActionMenuOrganizations}
-	MenuUserGroups          = Permission{Resource: ResourceMenu, Action: ActionMenuUserGroups}
 	MenuTokenRates          = Permission{Resource: ResourceMenu, Action: ActionMenuTokenRates}
 	MenuAgents              = Permission{Resource: ResourceMenu, Action: ActionMenuAgents}
 	MenuUserBilling         = Permission{Resource: ResourceMenu, Action: ActionMenuUserBilling}
@@ -123,12 +121,6 @@ func init() {
 				Action:         ActionMenuOrganizations,
 				LabelKey:       "Organization Management",
 				DescriptionKey: "Open Organization Management and manage enterprises, quotas, rates, and members.",
-				DefaultRoles:   []string{BuiltInRoleAdmin},
-			},
-			{
-				Action:         ActionMenuUserGroups,
-				LabelKey:       "User Groups",
-				DescriptionKey: "Open User Groups and batch-apply per-model discounts to grouped users.",
 				DefaultRoles:   []string{BuiltInRoleAdmin},
 			},
 			{
