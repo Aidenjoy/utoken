@@ -41,6 +41,7 @@ export const ADMIN_MENU_ACTIONS = {
   USAGE_LOGS: 'usage_logs',
   TASK_LOGS: 'task_logs',
   CHANNEL_BILLING: 'channel_billing',
+  SUBSCRIPTION_BILLING: 'subscription_billing',
   UPSTREAM_DISCOUNTS: 'upstream_discounts',
   COST_CALCULATOR: 'cost_calculator',
   OPERATIONS_WORKBENCH: 'operations_workbench',

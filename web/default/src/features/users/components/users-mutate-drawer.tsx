@@ -101,12 +101,11 @@ type UsersMutateDrawerProps = {
 }
 
 // 权限勾选区与侧边栏同序：运营工作台在上、管理员居中、系统设置在下。
-// 移入运营工作台的三个设置页沿用原设置分区权限，故在此以页面名展示。
+// 网站折扣/模型信息/Release files 三个运营页面沿用系统设置分区权限，
+// 勾选点统一放在系统设置组（描述中注明共享页面），避免同一权限两处勾选。
 type PermissionEditorEntry = {
   resource: string
   action: string
-  labelKey?: string
-  descriptionKey?: string
 }
 
 const PERMISSION_EDITOR_GROUPS: {
@@ -139,32 +138,15 @@ const PERMISSION_EDITOR_GROUPS: {
       },
       {
         resource: ADMIN_PERMISSION_RESOURCES.MENU,
+        action: ADMIN_MENU_ACTIONS.SUBSCRIPTION_BILLING,
+      },
+      {
+        resource: ADMIN_PERMISSION_RESOURCES.MENU,
         action: ADMIN_MENU_ACTIONS.UPSTREAM_DISCOUNTS,
       },
       {
         resource: ADMIN_PERMISSION_RESOURCES.MENU,
         action: ADMIN_MENU_ACTIONS.DISCOUNT_TEMPLATES,
-      },
-      {
-        resource: ADMIN_PERMISSION_RESOURCES.SETTINGS,
-        action: ADMIN_SETTINGS_ACTIONS.BILLING,
-        labelKey: 'Site Discount',
-        descriptionKey:
-          'Open the Site Discount page. Shares the Billing & Payment settings permission.',
-      },
-      {
-        resource: ADMIN_PERMISSION_RESOURCES.SETTINGS,
-        action: ADMIN_SETTINGS_ACTIONS.MODELS,
-        labelKey: 'Model Info',
-        descriptionKey:
-          'Open the Model Info page. Shares the Models & Routing settings permission.',
-      },
-      {
-        resource: ADMIN_PERMISSION_RESOURCES.SETTINGS,
-        action: ADMIN_SETTINGS_ACTIONS.OPERATIONS,
-        labelKey: 'Release files',
-        descriptionKey:
-          'Open the Release files page. Shares the Operations settings permission.',
       },
     ],
   },
@@ -192,8 +174,11 @@ const PERMISSION_EDITOR_GROUPS: {
     entries: [
       ADMIN_SETTINGS_ACTIONS.SITE,
       ADMIN_SETTINGS_ACTIONS.AUTH,
+      ADMIN_SETTINGS_ACTIONS.BILLING,
+      ADMIN_SETTINGS_ACTIONS.MODELS,
       ADMIN_SETTINGS_ACTIONS.SECURITY,
       ADMIN_SETTINGS_ACTIONS.CONTENT,
+      ADMIN_SETTINGS_ACTIONS.OPERATIONS,
     ].map((action) => ({
       resource: ADMIN_PERMISSION_RESOURCES.SETTINGS,
       action,
@@ -668,17 +653,11 @@ export function UsersMutateDrawer({
                                             <span className='flex flex-col gap-1'>
                                               <span className='text-sm font-medium'>
                                                 {t(
-                                                  entry.labelKey ??
-                                                    def?.label_key ??
-                                                    entry.action
+                                                  def?.label_key ?? entry.action
                                                 )}
                                               </span>
                                               <span className='text-muted-foreground text-xs'>
-                                                {t(
-                                                  entry.descriptionKey ??
-                                                    def?.description_key ??
-                                                    ''
-                                                )}
+                                                {t(def?.description_key ?? '')}
                                               </span>
                                             </span>
                                           </label>

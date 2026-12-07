@@ -30,14 +30,19 @@ import { useAuthStore } from '@/stores/auth-store'
 export const Route = createFileRoute('/_authenticated/subscription-billing/')({
   beforeLoad: () => {
     const { auth } = useAuthStore.getState()
-    if (!hasAdminMenuPermission(auth.user, ADMIN_MENU_ACTIONS.SUBSCRIPTIONS)) {
+    if (
+      !hasAdminMenuPermission(
+        auth.user,
+        ADMIN_MENU_ACTIONS.SUBSCRIPTION_BILLING
+      )
+    ) {
       throw redirect({ to: '/403' })
     }
   },
   component: SubscriptionBillingPage,
 })
 
-/** Dedicated administrator page; shares subscription-management authorization with its read-only API. */
+/** Dedicated administrator page with its own subscription-billing menu permission. */
 function SubscriptionBillingPage() {
   const { t } = useTranslation()
   return (

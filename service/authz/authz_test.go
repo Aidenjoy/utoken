@@ -34,7 +34,9 @@ func TestInitSeedsBuiltInRolesAndPoliciesOnce(t *testing.T) {
 	require.NoError(t, Init(db))
 
 	var count int64
-	require.NoError(t, db.Model(&model.CasbinRule{}).Count(&count).Error)
+	require.NoError(t, db.Model(&model.CasbinRule{}).
+		Where("ptype = ? AND v0 = ?", "p", RoleSubject(BuiltInRoleAdmin)).
+		Count(&count).Error)
 	assert.Equal(t, int64(len(PermissionsForRole(BuiltInRoleAdmin))), count)
 
 	var roles []model.AuthzRole
@@ -76,6 +78,7 @@ func TestCatalogMatchesAdministratorMenuOrder(t *testing.T) {
 		ActionMenuUsageLogs,
 		ActionMenuTaskLogs,
 		ActionMenuChannelBilling,
+		ActionMenuSubscriptionBilling,
 		ActionMenuUpstreamDiscounts,
 		ActionMenuCostCalculator,
 		ActionMenuOperationsWorkbench,
@@ -284,4 +287,27 @@ func TestInitMigratesLegacyPolicies(t *testing.T) {
 	assert.Equal(t, EffectAllow, migrated[0].V3)
 	assert.Equal(t, UserSubject(43), migrated[1].V0)
 	assert.Equal(t, EffectDeny, migrated[1].V3)
+}
+
+func TestInitMigratesSubscriptionBillingOverridesOnce(t *testing.T) {
+	db := newAuthzTestDB(t)
+	// 订阅账单独立成页面前与订阅管理共用权限：曾被撤销订阅管理的管理员
+	// 不应因新权限默认授予管理员而重新看到账单页。
+	require.NoError(t, db.Create(&model.CasbinRule{
+		Ptype: "p", V0: UserSubject(42), V1: ResourceMenu, V2: ActionMenuSubscriptions, V3: EffectDeny,
+	}).Error)
+
+	require.NoError(t, Init(db))
+	assert.False(t, Can(42, common.RoleAdminUser, MenuSubscriptions))
+	assert.False(t, Can(42, common.RoleAdminUser, MenuSubscriptionBilling))
+	assert.True(t, Can(43, common.RoleAdminUser, MenuSubscriptionBilling))
+
+	// 超管重新勾选订阅账单后覆盖行与基线一致而被删除，
+	// 重启不得把历史撤销再次复制回来。
+	require.NoError(t, SetUserPermissions(42, PermissionsMap{
+		ResourceMenu: {ActionMenuSubscriptions: false, ActionMenuSubscriptionBilling: true},
+	}))
+	require.NoError(t, Init(db))
+	assert.False(t, Can(42, common.RoleAdminUser, MenuSubscriptions))
+	assert.True(t, Can(42, common.RoleAdminUser, MenuSubscriptionBilling))
 }

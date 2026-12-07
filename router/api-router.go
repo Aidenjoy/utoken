@@ -283,10 +283,11 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionRoute.POST("/creem/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestCreemPay)
 			subscriptionRoute.POST("/waffo-pancake/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestWaffoPancakePay)
 		}
+		// 订阅账单独立页面：与订阅管理分开授权（menu/subscription_billing）。
+		apiRouter.GET("/subscription/admin/billing", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuSubscriptionBilling), controller.GetSubscriptionBilling)
 		subscriptionAdminRoute := apiRouter.Group("/subscription/admin")
 		subscriptionAdminRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.MenuSubscriptions))
 		{
-			subscriptionAdminRoute.GET("/billing", controller.GetSubscriptionBilling)
 			subscriptionAdminRoute.GET("/plans", controller.AdminListSubscriptionPlans)
 			subscriptionAdminRoute.POST("/plans", controller.AdminCreateSubscriptionPlan)
 			subscriptionAdminRoute.PUT("/plans/:id", controller.AdminUpdateSubscriptionPlan)

@@ -21,6 +21,7 @@ const (
 	ActionMenuUsageLogs           = "usage_logs"
 	ActionMenuTaskLogs            = "task_logs"
 	ActionMenuChannelBilling      = "channel_billing"
+	ActionMenuSubscriptionBilling = "subscription_billing"
 	ActionMenuUpstreamDiscounts   = "upstream_discounts"
 	ActionMenuCostCalculator      = "cost_calculator"
 	ActionMenuOperationsWorkbench = "operations_workbench"
@@ -54,6 +55,7 @@ var (
 	MenuUsageLogs           = Permission{Resource: ResourceMenu, Action: ActionMenuUsageLogs}
 	MenuTaskLogs            = Permission{Resource: ResourceMenu, Action: ActionMenuTaskLogs}
 	MenuChannelBilling      = Permission{Resource: ResourceMenu, Action: ActionMenuChannelBilling}
+	MenuSubscriptionBilling = Permission{Resource: ResourceMenu, Action: ActionMenuSubscriptionBilling}
 	MenuUpstreamDiscounts   = Permission{Resource: ResourceMenu, Action: ActionMenuUpstreamDiscounts}
 	MenuCostCalculator      = Permission{Resource: ResourceMenu, Action: ActionMenuCostCalculator}
 	MenuOperationsWorkbench = Permission{Resource: ResourceMenu, Action: ActionMenuOperationsWorkbench}
@@ -160,6 +162,12 @@ func init() {
 				DefaultRoles:   []string{BuiltInRoleAdmin},
 			},
 			{
+				Action:         ActionMenuSubscriptionBilling,
+				LabelKey:       "Subscription Bill",
+				DescriptionKey: "Open Subscription Bill and review subscription points, usage, and purchase records.",
+				DefaultRoles:   []string{BuiltInRoleAdmin},
+			},
+			{
 				Action:         ActionMenuUpstreamDiscounts,
 				LabelKey:       "Upstream Discounts",
 				DescriptionKey: "Open Upstream Discounts and set per-channel, per-model purchase discounts used to snapshot upstream costs.",
@@ -225,12 +233,12 @@ func init() {
 			{
 				Action:         ActionSettingsBilling,
 				LabelKey:       "Billing & Payment",
-				DescriptionKey: "Open System Settings - Billing & Payment, including model pricing, group ratios, and payment gateways.",
+				DescriptionKey: "Open System Settings - Billing & Payment (model pricing, group ratios, payment gateways) and the Site Discount page.",
 			},
 			{
 				Action:         ActionSettingsModels,
 				LabelKey:       "Models & Routing",
-				DescriptionKey: "Open System Settings - Models & Routing and read or write its configuration.",
+				DescriptionKey: "Open System Settings - Models & Routing and the Model Info page.",
 			},
 			{
 				Action:         ActionSettingsSecurity,
@@ -245,7 +253,7 @@ func init() {
 			{
 				Action:         ActionSettingsOperations,
 				LabelKey:       "Operations",
-				DescriptionKey: "Open System Settings - Operations and read or write its configuration.",
+				DescriptionKey: "Open System Settings - Operations and the Release files page.",
 			},
 		},
 	})

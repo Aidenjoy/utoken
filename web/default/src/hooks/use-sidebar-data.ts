@@ -130,7 +130,7 @@ const ADMIN_MENU_PERMISSION_BY_URL: Record<string, string> = {
   '/operations-workbench': ADMIN_MENU_ACTIONS.OPERATIONS_WORKBENCH,
   '/redemption-codes': ADMIN_MENU_ACTIONS.REDEMPTION,
   '/subscriptions': ADMIN_MENU_ACTIONS.SUBSCRIPTIONS,
-  '/subscription-billing': ADMIN_MENU_ACTIONS.SUBSCRIPTIONS,
+  '/subscription-billing': ADMIN_MENU_ACTIONS.SUBSCRIPTION_BILLING,
   '/coupons': ADMIN_MENU_ACTIONS.COUPONS,
   '/discount-templates': ADMIN_MENU_ACTIONS.DISCOUNT_TEMPLATES,
   '/system-info': ADMIN_MENU_ACTIONS.SYSTEM_INFO,

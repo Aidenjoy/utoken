@@ -36,6 +36,9 @@ func Init(db *gorm.DB) error {
 		if err := migrateLegacyPolicies(db); err != nil {
 			return err
 		}
+		if err := migrateSubscriptionBillingOverrides(db); err != nil {
+			return err
+		}
 		if err := seedBuiltInRoles(db); err != nil {
 			return err
 		}

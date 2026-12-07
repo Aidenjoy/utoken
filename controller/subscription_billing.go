@@ -11,7 +11,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// GetSubscriptionBilling exposes a read-only, paginated ledger under subscription management permissions.
+// GetSubscriptionBilling exposes a read-only, paginated ledger under the subscription-billing
+// menu permission (standalone page) or the user-billing menu permission (embedded tab).
 // The export uses the same filter/query and never writes any wallet or point balances.
 func GetSubscriptionBilling(c *gin.Context) {
 	f := parseBillingFilter(c)
