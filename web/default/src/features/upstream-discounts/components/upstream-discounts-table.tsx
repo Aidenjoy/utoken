@@ -19,18 +19,27 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { DataTablePage, useDataTable } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { getChannels, searchChannels } from '@/features/channels/api'
+import {
+  getChannelModelKinds,
+  type ChannelModelKind,
+} from '@/features/channels/lib'
 import type { Channel } from '@/features/channels/types'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 
 const route = getRouteApi('/_authenticated/upstream-discounts/')
+// 与渠道页一致：快捷类别/禁用开关生效时拉全量（服务端 page_size 上限 100），
+// 客户端过滤后再分页，保证计数与翻页一致。
+const CLIENT_FILTER_FETCH_SIZE = 100
 
 // 渠道进货折扣列表：复用渠道列表接口（MaskedJSON 掩码保证折扣列不外泄），
 // 行内「配置」进入单渠道模型折扣编辑页。
@@ -53,36 +62,111 @@ export function UpstreamDiscountsTable() {
   })
   const keyword = (globalFilter ?? '').trim()
 
+  // 排序口径与渠道页完全一致：跟随渠道页的 id 排序开关，
+  // 默认走服务端「语言→图片→视频 + 优先级降序 + id 降序」的类别分组排序。
+  const [idSort] = useState(
+    () => localStorage.getItem('channels-id-sort') === 'true'
+  )
+
+  // 快捷类别 / 隐藏禁用开关（与渠道页同款，客户端后置过滤）
+  const [kindFilters, setKindFilters] = useState<ChannelModelKind[]>([])
+  const [hideDisabled, setHideDisabled] = useState(false)
+  const clientFilterActive = kindFilters.length > 0 || hideDisabled
+
+  const toggleKind = (kind: ChannelModelKind, on: boolean) => {
+    setKindFilters((prev) =>
+      on ? [...prev, kind] : prev.filter((k) => k !== kind)
+    )
+  }
+
+  const effectivePage = clientFilterActive ? 1 : pagination.pageIndex + 1
+  const effectivePageSize = clientFilterActive
+    ? CLIENT_FILTER_FETCH_SIZE
+    : pagination.pageSize
+
   const { data, isLoading, isFetching } = useQuery({
     queryKey: [
       'upstream-discount-channels',
-      pagination.pageIndex + 1,
-      pagination.pageSize,
+      effectivePage,
+      effectivePageSize,
       keyword,
+      idSort,
     ],
     queryFn: async () => {
-      const result = keyword
-        ? await searchChannels({
-            keyword,
-            p: pagination.pageIndex + 1,
-            page_size: pagination.pageSize,
-          })
-        : await getChannels({
-            p: pagination.pageIndex + 1,
-            page_size: pagination.pageSize,
-            id_sort: true,
-          })
-      if (!result.success) {
-        toast.error(result.message || t('Failed to load channels'))
+      const fetchPage = (p: number, pageSize: number) =>
+        keyword
+          ? searchChannels({
+              keyword,
+              id_sort: idSort,
+              p,
+              page_size: pageSize,
+            })
+          : getChannels({
+              id_sort: idSort,
+              p,
+              page_size: pageSize,
+            })
+
+      const first = await fetchPage(effectivePage, effectivePageSize)
+      if (!first.success) {
+        toast.error(first.message || t('Failed to load channels'))
         return { items: [] as Channel[], total: 0 }
       }
-      return {
-        items: result.data?.items || [],
-        total: result.data?.total || 0,
+      const total = first.data?.total || 0
+      const items = [...(first.data?.items || [])]
+      if (clientFilterActive) {
+        // 快捷开关在客户端过滤，需要拉全量渠道（服务端 page_size 上限 100）。
+        const pageCount = Math.ceil(total / CLIENT_FILTER_FETCH_SIZE)
+        if (pageCount > 1) {
+          const rest = await Promise.all(
+            Array.from({ length: pageCount - 1 }, (_, i) =>
+              fetchPage(i + 2, CLIENT_FILTER_FETCH_SIZE)
+            )
+          )
+          for (const page of rest) items.push(...(page?.data?.items || []))
+        }
       }
+      return { items, total }
     },
     placeholderData: (previousData) => previousData,
   })
+
+  // 客户端应用类别 / 隐藏禁用过滤，再按当前页切片。
+  const filteredItems = useMemo(() => {
+    const rawItems = data?.items || []
+    if (!clientFilterActive) return rawItems
+    return rawItems.filter((channel) => {
+      if (hideDisabled && channel.status !== 1) return false
+      if (kindFilters.length > 0) {
+        const kinds = getChannelModelKinds(channel)
+        if (!kindFilters.some((k) => kinds.includes(k))) return false
+      }
+      return true
+    })
+  }, [data, clientFilterActive, hideDisabled, kindFilters])
+
+  const pageItems = useMemo(() => {
+    if (!clientFilterActive) return filteredItems
+    const start = pagination.pageIndex * pagination.pageSize
+    return filteredItems.slice(start, start + pagination.pageSize)
+  }, [
+    filteredItems,
+    clientFilterActive,
+    pagination.pageIndex,
+    pagination.pageSize,
+  ])
+
+  const totalCount = clientFilterActive
+    ? filteredItems.length
+    : data?.total || 0
+
+  // 快捷开关开启时跳回第一页，避免停留在越界页码。
+  useEffect(() => {
+    if (clientFilterActive && pagination.pageIndex !== 0) {
+      onPaginationChange((prev) => ({ ...prev, pageIndex: 0 }))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clientFilterActive])
 
   const columns: ColumnDef<Channel>[] = [
     {
@@ -156,7 +240,7 @@ export function UpstreamDiscountsTable() {
   ]
 
   const { table } = useDataTable({
-    data: data?.items || [],
+    data: pageItems,
     columns,
     globalFilter,
     pagination,
@@ -164,7 +248,7 @@ export function UpstreamDiscountsTable() {
     onGlobalFilterChange,
     manualPagination: true,
     manualFiltering: true,
-    totalCount: data?.total || 0,
+    totalCount,
     ensurePageInRange,
   })
 
@@ -182,6 +266,38 @@ export function UpstreamDiscountsTable() {
       applyHeaderSize
       toolbarProps={{
         searchPlaceholder: t('Search channels...'),
+        afterFilters: (
+          <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
+            <label className='text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none'>
+              <Checkbox
+                checked={kindFilters.includes('llm')}
+                onCheckedChange={(v) => toggleKind('llm', v === true)}
+              />
+              {t('Language Model')}
+            </label>
+            <label className='text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none'>
+              <Checkbox
+                checked={kindFilters.includes('image')}
+                onCheckedChange={(v) => toggleKind('image', v === true)}
+              />
+              {t('Image Model')}
+            </label>
+            <label className='text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none'>
+              <Checkbox
+                checked={kindFilters.includes('video')}
+                onCheckedChange={(v) => toggleKind('video', v === true)}
+              />
+              {t('Video Model')}
+            </label>
+            <label className='text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none'>
+              <Checkbox
+                checked={hideDisabled}
+                onCheckedChange={(v) => setHideDisabled(v === true)}
+              />
+              {t('Hide Disabled')}
+            </label>
+          </div>
+        ),
       }}
     />
   )
