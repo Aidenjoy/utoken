@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 
@@ -28,8 +27,9 @@ import (
 //   - 明细视图（GetChannelBillingDetails）另含退款/结算行供审计追溯，其
 //     tokens 展示走 Log.UpstreamTokenUsage（结算行显示 0，表示不计入对账）。
 
-// channelBillingRowCap 聚合前拉取的原始行数上限，防止超大时间范围拖垮数据库。
-// 超限时报错提示缩小范围，而不是静默截断导致对不上账。
+// channelBillingRowCap 聚合结果（日期×渠道×模型×测试期桶）行数上限。
+// 聚合在 SQL 侧 GROUP BY 完成，传回行数只随桶数增长、与原始日志行数无关；
+// 上限仅防异常脏数据撑爆内存，超限报错提示缩小范围，不静默截断导致对不上账。
 const channelBillingRowCap = 100000
 
 // ChannelBillingFilter 渠道账单查询条件。ChannelIds 为空表示全部渠道；
@@ -128,13 +128,17 @@ type ChannelBillingStat struct {
 	UnpricedRecordCnt int64 `json:"unpriced_record_count"`
 }
 
-// channelBillingRow 聚合前的原始行：tokens 的 upstream 回退用 SQL CASE 完成
-// （三库通用），天级分桶在 Go 侧做（FROM_UNIXTIME/to_timestamp 在 SQLite
-// 不可用，跨库日期函数无法统一）。行已按「consume 且非 settle」过滤，无需再判类型。
-type channelBillingRow struct {
-	CreatedAt        int64  `gorm:"column:created_at"`
+// channelBillingBucket SQL 侧按「UTC 天 × 渠道 × 模型 × 测试期标记」GROUP BY
+// 的聚合行。天级分桶用 created_at - created_at % 86400（整数取模在 SQLite/
+// MySQL/PostgreSQL/ClickHouse 通用，避免各自的日期函数差异，且与 Go 侧
+// time.Truncate(24h) 的绝对时间对齐一致）；tokens 的 upstream 回退在 SUM 内
+// 用 CASE 完成。行已按「consume 且非 settle」过滤，无需再判类型。
+type channelBillingBucket struct {
+	Date             int64  `gorm:"column:bucket_day"`
 	ChannelId        int    `gorm:"column:channel_id"`
 	ModelName        string `gorm:"column:model_name"`
+	Trial            int    `gorm:"column:is_trial"`
+	RequestCount     int64  `gorm:"column:request_count"`
 	PromptTokens     int64  `gorm:"column:prompt_tokens"`
 	CompletionTokens int64  `gorm:"column:completion_tokens"`
 }
@@ -177,36 +181,59 @@ func channelBillingTokenExpr(column, upstreamColumn string) string {
 		upstreamColumn, upstreamColumn, column)
 }
 
-func fetchChannelBillingRows(filter ChannelBillingFilter) ([]channelBillingRow, error) {
-	tx := channelBillingBaseQuery(filter, true)
-	var count int64
-	if err := tx.Session(&gorm.Session{}).Count(&count).Error; err != nil {
-		return nil, err
-	}
-	if count > channelBillingRowCap {
-		return nil, fmt.Errorf("查询范围过大（%d 行，上限 %d），请缩小时间范围或指定渠道", count, channelBillingRowCap)
-	}
-	order := "created_at desc, id desc"
-	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		order = clickHouseLogOrder("")
-	}
-	var rows []channelBillingRow
-	err := tx.Select(
-		"created_at, channel_id, model_name, " +
-			channelBillingTokenExpr("prompt_tokens", "upstream_prompt_tokens") + " AS prompt_tokens, " +
-			channelBillingTokenExpr("completion_tokens", "upstream_completion_tokens") + " AS completion_tokens",
-	).Order(order).Limit(channelBillingRowCap).Find(&rows).Error
+// fetchChannelBillingBuckets 在 SQL 侧完成聚合：原始日志行不再进入 Go 内存，
+// 超大时间范围也只传回有限桶行。测试期标记按渠道转正截点在 CASE 内判定，
+// 截点来自 channels 表内部数据，直接内联为整数字面量（无用户输入，无注入面）。
+func fetchChannelBillingBuckets(filter ChannelBillingFilter) ([]channelBillingBucket, error) {
+	cutoffs, err := channelBillingTrialCutoffs(filter.ChannelIds)
 	if err != nil {
 		return nil, err
 	}
-	return rows, nil
+	trialIds := make([]int, 0, len(cutoffs))
+	for id, cutoff := range cutoffs {
+		if cutoff > 0 {
+			trialIds = append(trialIds, id)
+		}
+	}
+	sort.Ints(trialIds)
+	trialExpr := "0"
+	if len(trialIds) > 0 {
+		conds := make([]string, 0, len(trialIds))
+		for _, id := range trialIds {
+			conds = append(conds, fmt.Sprintf("(channel_id = %d AND created_at < %d)", id, cutoffs[id]))
+		}
+		trialExpr = "CASE WHEN " + strings.Join(conds, " OR ") + " THEN 1 ELSE 0 END"
+	}
+	dayExpr := "created_at - (created_at % 86400)"
+	// 无测试期渠道时 is_trial 恒为常量 0，不入 GROUP BY：SQLite 会把分组项
+	// 里的整数字面量解释为列序号（GROUP BY 0 越界报错）。
+	groupExpr := dayExpr + ", channel_id, model_name"
+	if len(trialIds) > 0 {
+		groupExpr += ", " + trialExpr
+	}
+	var buckets []channelBillingBucket
+	err = channelBillingBaseQuery(filter, true).Select(
+		dayExpr+" AS bucket_day, channel_id, model_name, "+trialExpr+" AS is_trial, "+
+			"COUNT(*) AS request_count, "+
+			"SUM("+channelBillingTokenExpr("prompt_tokens", "upstream_prompt_tokens")+") AS prompt_tokens, "+
+			"SUM("+channelBillingTokenExpr("completion_tokens", "upstream_completion_tokens")+") AS completion_tokens",
+	).Group(groupExpr).
+		Limit(channelBillingRowCap + 1).Find(&buckets).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(buckets) > channelBillingRowCap {
+		return nil, fmt.Errorf("查询范围过大（聚合 %d 行，上限 %d），请缩小时间范围或指定渠道", len(buckets), channelBillingRowCap)
+	}
+	return buckets, nil
 }
 
 // GetChannelBillingRecords 返回「日期 × 渠道 × 模型」聚合行与汇总，
 // 并按渠道费率卡估算成本、按渠道转正截点拆分测试期免费成本与正式成本。
-// 排序：日期倒序、渠道升序、模型升序（稳定输出）。
+// 聚合在 SQL 侧完成（见 fetchChannelBillingBuckets），Go 侧只合并测试期/
+// 正式两个子桶并估算成本。排序：日期倒序、渠道升序、模型升序（稳定输出）。
 func GetChannelBillingRecords(filter ChannelBillingFilter) (records []ChannelBillingRecord, stat ChannelBillingStat, err error) {
-	rows, err := fetchChannelBillingRows(filter)
+	buckets, err := fetchChannelBillingBuckets(filter)
 	if err != nil {
 		return nil, stat, err
 	}
@@ -215,37 +242,8 @@ func GetChannelBillingRecords(filter ChannelBillingFilter) (records []ChannelBil
 		ChannelId int
 		ModelName string
 	}
-	buckets := make(map[bucketKey]*ChannelBillingRecord)
+	merged := make(map[bucketKey]*ChannelBillingRecord)
 	channelSet := make(map[int]bool)
-	for _, row := range rows {
-		day := time.Unix(row.CreatedAt, 0).Truncate(24 * time.Hour).Unix()
-		key := bucketKey{Day: day, ChannelId: row.ChannelId, ModelName: row.ModelName}
-		record, ok := buckets[key]
-		if !ok {
-			record = &ChannelBillingRecord{Date: day, ChannelId: row.ChannelId, ModelName: row.ModelName}
-			buckets[key] = record
-		}
-		record.RequestCount++
-		record.PromptTokens += row.PromptTokens
-		record.CompletionTokens += row.CompletionTokens
-		record.TotalTokens += row.PromptTokens + row.CompletionTokens
-		channelSet[row.ChannelId] = true
-		stat.RequestCount++
-		stat.PromptTokens += row.PromptTokens
-		stat.CompletionTokens += row.CompletionTokens
-		stat.TotalTokens += row.PromptTokens + row.CompletionTokens
-	}
-
-	// 成本估算：逐行按费率卡累计 USD（浮点累加后每桶一次饱和转换，避免逐行
-	// 截断损失精度），并按渠道转正截点分测试期/正式两桶。
-	channelIds := make([]int, 0, len(channelSet))
-	for id := range channelSet {
-		channelIds = append(channelIds, id)
-	}
-	cutoffs, err := channelBillingTrialCutoffs(channelIds)
-	if err != nil {
-		return nil, stat, err
-	}
 	type bucketCost struct {
 		trialUSD float64
 		paidUSD  float64
@@ -254,40 +252,57 @@ func GetChannelBillingRecords(filter ChannelBillingFilter) (records []ChannelBil
 	costs := make(map[bucketKey]*bucketCost)
 	pricedChannels := make(map[int]bool)
 	priceCache := make(map[int]ChannelUpstreamPrices)
-	for _, row := range rows {
-		prices, ok := priceCache[row.ChannelId]
+	for _, bucket := range buckets {
+		key := bucketKey{Day: bucket.Date, ChannelId: bucket.ChannelId, ModelName: bucket.ModelName}
+		record, ok := merged[key]
 		if !ok {
-			if prices, err = GetChannelUpstreamPricesRaw(row.ChannelId); err != nil {
+			record = &ChannelBillingRecord{Date: bucket.Date, ChannelId: bucket.ChannelId, ModelName: bucket.ModelName}
+			merged[key] = record
+		}
+		record.RequestCount += bucket.RequestCount
+		record.PromptTokens += bucket.PromptTokens
+		record.CompletionTokens += bucket.CompletionTokens
+		record.TotalTokens += bucket.PromptTokens + bucket.CompletionTokens
+		channelSet[bucket.ChannelId] = true
+		stat.RequestCount += bucket.RequestCount
+		stat.PromptTokens += bucket.PromptTokens
+		stat.CompletionTokens += bucket.CompletionTokens
+		stat.TotalTokens += bucket.PromptTokens + bucket.CompletionTokens
+
+		// 成本估算：单价在渠道×模型内恒定，桶级 tokens 合计乘单价与逐行累加
+		// 等价（浮点累加后每桶一次饱和转换，避免逐桶截断损失精度）；
+		// 测试期/正式按 SQL 侧截点标记分桶。
+		prices, ok := priceCache[bucket.ChannelId]
+		if !ok {
+			if prices, err = GetChannelUpstreamPricesRaw(bucket.ChannelId); err != nil {
 				return nil, stat, err
 			}
-			priceCache[row.ChannelId] = prices
+			priceCache[bucket.ChannelId] = prices
 		}
 		if len(prices) == 0 {
 			continue
 		}
-		pricedChannels[row.ChannelId] = true
-		price, ok := prices[row.ModelName]
+		pricedChannels[bucket.ChannelId] = true
+		price, ok := prices[bucket.ModelName]
 		if !ok {
 			continue
 		}
-		day := time.Unix(row.CreatedAt, 0).Truncate(24 * time.Hour).Unix()
-		key := bucketKey{Day: day, ChannelId: row.ChannelId, ModelName: row.ModelName}
 		cost, ok := costs[key]
 		if !ok {
 			cost = &bucketCost{}
 			costs[key] = cost
 		}
 		cost.priced = true
-		usd := float64(row.PromptTokens)/1e6*price.Input + float64(row.CompletionTokens)/1e6*price.Output
-		if row.CreatedAt < cutoffs[row.ChannelId] {
+		usd := float64(bucket.PromptTokens)/1e6*price.Input + float64(bucket.CompletionTokens)/1e6*price.Output
+		if bucket.Trial == 1 {
 			cost.trialUSD += usd
 		} else {
 			cost.paidUSD += usd
 		}
 	}
 
-	records = make([]ChannelBillingRecord, 0, len(buckets))
-	for key, record := range buckets {
+	records = make([]ChannelBillingRecord, 0, len(merged))
+	for key, record := range merged {
 		if cost, ok := costs[key]; ok {
 			record.PriceConfigured = cost.priced
 			record.EstimatedCostQuota = common.QuotaFromFloat(cost.paidUSD * common.QuotaPerUnit)

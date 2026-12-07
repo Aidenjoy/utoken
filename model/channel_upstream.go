@@ -229,9 +229,10 @@ func ListChannelUpstreamReconciliations(channelId int) ([]ChannelUpstreamReconci
 }
 
 // EstimateRecentChannelUpstreamCost 估算渠道最近 windowSeconds 内的上游成本
-//（quota 口径），供对账容差按消耗速率推算时间差损耗。
+//（quota 口径），供对账容差按消耗速率推算时间差损耗。复用 SQL 侧聚合桶，
+// 单价在渠道×模型内恒定，桶级合计乘单价与逐行累加等价。
 func EstimateRecentChannelUpstreamCost(channelId int, windowSeconds int64) (int64, error) {
-	rows, err := fetchChannelBillingRows(ChannelBillingFilter{
+	buckets, err := fetchChannelBillingBuckets(ChannelBillingFilter{
 		ChannelIds: []int{channelId},
 		Start:      time.Now().Unix() - windowSeconds,
 	})
@@ -242,36 +243,36 @@ func EstimateRecentChannelUpstreamCost(channelId int, windowSeconds int64) (int6
 	if err != nil {
 		return 0, err
 	}
-	var total int64
-	for _, row := range rows {
-		price, ok := prices[row.ModelName]
+	var totalUSD float64
+	for _, bucket := range buckets {
+		price, ok := prices[bucket.ModelName]
 		if !ok {
 			continue
 		}
-		usd := float64(row.PromptTokens)/1e6*price.Input + float64(row.CompletionTokens)/1e6*price.Output
-		total += int64(common.QuotaFromFloat(usd * common.QuotaPerUnit))
+		totalUSD += float64(bucket.PromptTokens)/1e6*price.Input + float64(bucket.CompletionTokens)/1e6*price.Output
 	}
-	return total, nil
+	return int64(common.QuotaFromFloat(totalUSD * common.QuotaPerUnit)), nil
 }
 
 // channelBillingTrialCutoffs 返回各渠道「测试期免费成本」的时间截点：
 // 行 created_at 早于截点记测试期免费成本，否则记正式成本。
 // 额度模式用实际转正时刻（未转正=全部测试期）；时间模式用配置时刻；
 // 未启用=全部正式。展示按时间近似，精确拆分以计数器为准。
+// channelIds 为空表示全部渠道（聚合前构造截点 CASE 时渠道筛选可能缺省）。
 func channelBillingTrialCutoffs(channelIds []int) (map[int]int64, error) {
-	cutoffs := make(map[int]int64, len(channelIds))
-	if len(channelIds) == 0 {
-		return cutoffs, nil
+	tx := DB.Table("channels").Select("id, settings, upstream_commercial_at")
+	if len(channelIds) > 0 {
+		tx = tx.Where("id IN ?", channelIds)
 	}
 	var rows []struct {
 		Id                   int           `gorm:"column:id"`
 		Settings             sql.NullString `gorm:"column:settings"`
 		UpstreamCommercialAt int64         `gorm:"column:upstream_commercial_at"`
 	}
-	if err := DB.Table("channels").Select("id, settings, upstream_commercial_at").
-		Where("id IN ?", channelIds).Find(&rows).Error; err != nil {
+	if err := tx.Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	cutoffs := make(map[int]int64, len(rows))
 	for _, row := range rows {
 		var cfg dto.UpstreamTestSettings
 		if row.Settings.Valid && row.Settings.String != "" {

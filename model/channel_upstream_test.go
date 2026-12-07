@@ -244,3 +244,34 @@ func TestGetChannelBillingRecordsTrialSplit(t *testing.T) {
 	assert.Equal(t, int64(common.QuotaFromFloat(1.0*common.QuotaPerUnit)), stat.TrialCost)
 	assert.Equal(t, int64(common.QuotaFromFloat(2.0*common.QuotaPerUnit)), stat.EstimatedCost)
 }
+
+// TestGetChannelBillingRecordsTrialSplitQuotaMode 锁定额度模式的展示分类：
+// 未转正渠道全部行记测试期免费成本（截点为 MaxInt64）；已转正渠道按实际
+// 转正时刻拆分，同日跨截点的两个子桶合并进同一条记录。
+func TestGetChannelBillingRecordsTrialSplitQuotaMode(t *testing.T) {
+	truncateTables(t)
+	cutoff := int64(1700000000)
+	seedUpstreamTestChannel(t, 1, dto.UpstreamTestSettings{Mode: dto.UpstreamTestModeQuota, TrialQuotaUSD: 10})
+	seedUpstreamTestChannel(t, 2, dto.UpstreamTestSettings{Mode: dto.UpstreamTestModeQuota, TrialQuotaUSD: 10})
+	require.NoError(t, DB.Table("channels").Where("id = ?", 2).
+		Update("upstream_commercial_at", cutoff).Error)
+
+	seedChannelBillingLog(t, &Log{Type: LogTypeConsume, ChannelId: 1, ModelName: "gpt-a", CreatedAt: cutoff - 10, PromptTokens: 1e6})
+	seedChannelBillingLog(t, &Log{Type: LogTypeConsume, ChannelId: 2, ModelName: "gpt-a", CreatedAt: cutoff - 10, PromptTokens: 1e6})
+	seedChannelBillingLog(t, &Log{Type: LogTypeConsume, ChannelId: 2, ModelName: "gpt-a", CreatedAt: cutoff + 10, PromptTokens: 1e6})
+
+	records, _, err := GetChannelBillingRecords(ChannelBillingFilter{})
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+
+	unconverted := findChannelBillingRecord(records, 1, "gpt-a")
+	require.NotNil(t, unconverted)
+	assert.Equal(t, common.QuotaFromFloat(1.0*common.QuotaPerUnit), unconverted.TrialCostQuota)
+	assert.Zero(t, unconverted.EstimatedCostQuota)
+
+	converted := findChannelBillingRecord(records, 2, "gpt-a")
+	require.NotNil(t, converted)
+	assert.Equal(t, int64(2), converted.RequestCount)
+	assert.Equal(t, common.QuotaFromFloat(1.0*common.QuotaPerUnit), converted.TrialCostQuota)
+	assert.Equal(t, common.QuotaFromFloat(1.0*common.QuotaPerUnit), converted.EstimatedCostQuota)
+}
