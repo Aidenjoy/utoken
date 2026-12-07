@@ -8213,6 +8213,16 @@
     "最多上传2张图片（首帧和尾帧）": "Загрузите до 2 изображений (первый и последний кадр)",
     "图片": "Изображение",
     "视频": "Видео",
-    "音频": "Аудио"
+    "音频": "Аудио",
+    "Applied users": "Применённые пользователи",
+    "No applied users": "Нет применённых пользователей",
+    "{{total}} users": "{{total}} пользователей",
+    "Assign users": "Назначить пользователей",
+    "Manage the users this template is applied to.": "Управление пользователями, к которым применён этот шаблон.",
+    "Assigning overwrites the selected users’ discounts with this template. Removing a user resets them to full price.": "Назначение перезаписывает скидки выбранных пользователей этим шаблоном. Удаление пользователя возвращает полную цену.",
+    "Remove user?": "Удалить пользователя?",
+    "Removing {{name}} resets their model discounts to full price.": "Удаление {{name}} сбрасывает его скидки на модели до полной цены.",
+    "Users assigned successfully": "Пользователи успешно назначены",
+    "User removed successfully": "Пользователь успешно удалён"
   }
 }

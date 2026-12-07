@@ -8213,6 +8213,16 @@
     "最多上传2张图片（首帧和尾帧）": "Tải lên tối đa 2 hình ảnh (khung đầu và khung cuối)",
     "图片": "Hình ảnh",
     "视频": "Video",
-    "音频": "Âm thanh"
+    "音频": "Âm thanh",
+    "Applied users": "Người dùng đã áp dụng",
+    "No applied users": "Chưa có người dùng áp dụng",
+    "{{total}} users": "{{total}} người dùng",
+    "Assign users": "Gán người dùng",
+    "Manage the users this template is applied to.": "Quản lý người dùng được áp dụng mẫu này.",
+    "Assigning overwrites the selected users’ discounts with this template. Removing a user resets them to full price.": "Gán sẽ ghi đè giảm giá của người dùng đã chọn bằng mẫu này. Xóa người dùng sẽ khôi phục giá gốc.",
+    "Remove user?": "Xóa người dùng?",
+    "Removing {{name}} resets their model discounts to full price.": "Xóa {{name}} sẽ khôi phục giảm giá theo mô hình của họ về giá gốc.",
+    "Users assigned successfully": "Đã gán người dùng thành công",
+    "User removed successfully": "Đã xóa người dùng thành công"
   }
 }

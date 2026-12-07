@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { Row } from '@tanstack/react-table'
-import { Copy, Pencil, Trash2 } from 'lucide-react'
+import { Copy, Pencil, Trash2, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTableRowActionMenu } from '@/components/data-table/core/row-action-menu'
@@ -60,6 +60,17 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         {t('Duplicate')}
         <DropdownMenuShortcut>
           <Copy size={16} />
+        </DropdownMenuShortcut>
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        onClick={() => {
+          setCurrentRow(template)
+          setOpen('assign-users')
+        }}
+      >
+        {t('Assign users')}
+        <DropdownMenuShortcut>
+          <Users size={16} />
         </DropdownMenuShortcut>
       </DropdownMenuItem>
       <DropdownMenuItem

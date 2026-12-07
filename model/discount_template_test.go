@@ -12,8 +12,10 @@ func setupDiscountTemplates(t *testing.T) {
 	t.Helper()
 	require.NoError(t, DB.AutoMigrate(&DiscountTemplate{}))
 	require.NoError(t, DB.Exec("DELETE FROM discount_templates").Error)
+	require.NoError(t, DB.Exec("DELETE FROM discount_template_users").Error)
 	t.Cleanup(func() {
 		DB.Exec("DELETE FROM discount_templates")
+		DB.Exec("DELETE FROM discount_template_users")
 	})
 }
 

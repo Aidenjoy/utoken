@@ -127,6 +127,9 @@ export function UserModelDiscountDialog({
     if (initializedRef.current) return
     if (isLoading || pricing.isLoading) return
     setRows(buildDiscountRows(onlineModels, data?.data?.discounts ?? {}))
+    const linkedTemplateId = data?.data?.template_id ?? 0
+    setTemplateId(linkedTemplateId > 0 ? String(linkedTemplateId) : '')
+    setTemplateEdited(false)
     initializedRef.current = true
   }, [open, isLoading, pricing.isLoading, data, onlineModels])
 
@@ -180,7 +183,8 @@ export function UserModelDiscountDialog({
     try {
       const result = await updateUserModelDiscounts(
         user.id,
-        discountRowsToMap(rows)
+        discountRowsToMap(rows),
+        templateId && !templateEdited ? Number(templateId) : 0
       )
       if (!result.success) {
         toast.error(result.message || t('Failed to save discounts'))
@@ -192,6 +196,7 @@ export function UserModelDiscountDialog({
         queryKey: ['user-model-discounts', user.id],
       })
       void queryClient.invalidateQueries({ queryKey: ['users'] })
+      void queryClient.invalidateQueries({ queryKey: ['discount-templates'] })
       onSuccess?.()
     } catch (e: unknown) {
       toast.error(

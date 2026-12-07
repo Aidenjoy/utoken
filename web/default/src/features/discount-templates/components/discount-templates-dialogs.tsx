@@ -24,6 +24,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 
 import { deleteDiscountTemplate } from '../api'
 import { DiscountTemplateEditor } from './discount-template-editor'
+import { DiscountTemplateUsersDialog } from './discount-template-users-dialog'
 import { useDiscountTemplates } from './discount-templates-provider'
 
 export function DiscountTemplatesDialogs() {
@@ -74,6 +75,12 @@ export function DiscountTemplatesDialogs() {
           { name: currentRow?.name ?? '' }
         )}
         confirmText={t('Delete')}
+      />
+      <DiscountTemplateUsersDialog
+        open={open === 'assign-users' && !!currentRow}
+        onOpenChange={(isOpen) => !isOpen && setOpen(null)}
+        template={currentRow}
+        onSuccess={triggerRefresh}
       />
     </>
   )

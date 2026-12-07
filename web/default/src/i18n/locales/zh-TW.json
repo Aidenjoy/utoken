@@ -8213,6 +8213,16 @@
     "最多上传2张图片（首帧和尾帧）": "Upload up to 2 images (first and last frame)",
     "图片": "Image",
     "视频": "Video",
-    "音频": "Audio"
+    "音频": "音頻",
+    "Applied users": "已套用使用者",
+    "No applied users": "尚無已套用使用者",
+    "{{total}} users": "{{total}} 位使用者",
+    "Assign users": "指派使用者",
+    "Manage the users this template is applied to.": "管理已套用此範本的使用者。",
+    "Assigning overwrites the selected users’ discounts with this template. Removing a user resets them to full price.": "指派會用此範本覆蓋所選使用者的折扣；移除使用者會將其折扣恢復為原價。",
+    "Remove user?": "移除使用者？",
+    "Removing {{name}} resets their model discounts to full price.": "移除 {{name}} 會將其模型折扣恢復為原價。",
+    "Users assigned successfully": "使用者指派成功",
+    "User removed successfully": "使用者移除成功"
   }
 }

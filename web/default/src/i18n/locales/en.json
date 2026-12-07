@@ -8213,6 +8213,16 @@
     "最多上传2张图片（首帧和尾帧）": "Upload up to 2 images (first and last frame)",
     "图片": "Image",
     "视频": "Video",
-    "音频": "Audio"
+    "音频": "Audio",
+    "Applied users": "Applied users",
+    "No applied users": "No applied users",
+    "{{total}} users": "{{total}} users",
+    "Assign users": "Assign users",
+    "Manage the users this template is applied to.": "Manage the users this template is applied to.",
+    "Assigning overwrites the selected users’ discounts with this template. Removing a user resets them to full price.": "Assigning overwrites the selected users’ discounts with this template. Removing a user resets them to full price.",
+    "Remove user?": "Remove user?",
+    "Removing {{name}} resets their model discounts to full price.": "Removing {{name}} resets their model discounts to full price.",
+    "Users assigned successfully": "Users assigned successfully",
+    "User removed successfully": "User removed successfully"
   }
 }

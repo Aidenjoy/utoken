@@ -323,6 +323,13 @@ func SetApiRouter(router *gin.Engine) {
 			discountTemplateRoute.POST("/", controller.AdminCreateDiscountTemplate)
 			discountTemplateRoute.PUT("/:id", controller.AdminUpdateDiscountTemplate)
 			discountTemplateRoute.DELETE("/:id", controller.AdminDeleteDiscountTemplate)
+			discountTemplateRoute.GET("/:id/users", controller.AdminListDiscountTemplateUsers)
+			// 批量写用户折扣属计费操作，额外要求「用户」菜单权限（与单用户折扣写同权限）。
+			discountTemplateUsersRoute := discountTemplateRoute.Group("/", middleware.RequirePermission(authz.MenuUsers))
+			{
+				discountTemplateUsersRoute.POST("/:id/users", controller.AdminAssignDiscountTemplateUsers)
+				discountTemplateUsersRoute.POST("/:id/users/remove", controller.AdminRemoveDiscountTemplateUsers)
+			}
 		}
 
 		// User groups: admin-defined user sets for batch per-model discounts

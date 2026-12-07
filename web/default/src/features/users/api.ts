@@ -146,7 +146,9 @@ export async function updateUserTokenRate(
  */
 export async function getUserModelDiscounts(
   id: number
-): Promise<ApiResponse<{ discounts: Record<string, number> }>> {
+): Promise<
+  ApiResponse<{ discounts: Record<string, number>; template_id: number }>
+> {
   const res = await api.get(`/api/user/${id}/model_discounts`)
   return res.data
 }
@@ -154,13 +156,21 @@ export async function getUserModelDiscounts(
 /**
  * Replace a user's per-model discounts (admin only). Passing an empty object
  * clears every discount. Only wallet billing is affected; subscription
- * deductions and top-up bonuses stay at full price.
+ * deductions and top-up bonuses stay at full price. A positive templateId
+ * links the user to that template and adopts its current discounts; 0 saves
+ * the submitted values and unlinks any template.
  */
 export async function updateUserModelDiscounts(
   id: number,
-  discounts: Record<string, number>
-): Promise<ApiResponse<{ discounts: Record<string, number> }>> {
-  const res = await api.put(`/api/user/${id}/model_discounts`, { discounts })
+  discounts: Record<string, number>,
+  templateId = 0
+): Promise<
+  ApiResponse<{ discounts: Record<string, number>; template_id: number }>
+> {
+  const res = await api.put(`/api/user/${id}/model_discounts`, {
+    discounts,
+    template_id: templateId,
+  })
   return res.data
 }
 

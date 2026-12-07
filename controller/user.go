@@ -1371,7 +1371,12 @@ func GetUserModelDiscounts(c *gin.Context) {
 	}
 
 	discounts := model.FilterDiscountsToOnlineModels(common.ParseModelDiscounts(user.ModelDiscounts))
-	common.ApiSuccess(c, gin.H{"discounts": discounts})
+	templateId, err := model.GetUserDiscountTemplateId(id)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"discounts": discounts, "template_id": templateId})
 }
 
 // UpdateUserModelDiscounts 保存指定用户的按模型折扣（仅管理员）。
@@ -1383,7 +1388,8 @@ func UpdateUserModelDiscounts(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Discounts map[string]float64 `json:"discounts"`
+		Discounts  map[string]float64 `json:"discounts"`
+		TemplateId int                `json:"template_id"`
 	}
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
@@ -1404,7 +1410,7 @@ func UpdateUserModelDiscounts(c *gin.Context) {
 		return
 	}
 
-	// 空配置落库为空串而不是 "{}"，保持“无折扣”与历史数据一致。
+	// 空配置落库为空串而非 "{}"，与历史“无折扣”数据一致。
 	discountsJSON := ""
 	if len(normalized) > 0 {
 		payload, err := common.Marshal(normalized)
@@ -1414,15 +1420,29 @@ func UpdateUserModelDiscounts(c *gin.Context) {
 		}
 		discountsJSON = string(payload)
 	}
-	if err := model.UpdateUserModelDiscounts(id, discountsJSON); err != nil {
+	// 套用未改动的模板以模板当前折扣为准并建立关联；否则按提交值保存并解除全部关联。
+	effective := normalized
+	linkTemplateId := 0
+	if req.TemplateId > 0 {
+		template, err := model.GetDiscountTemplateById(req.TemplateId)
+		if err != nil {
+			common.ApiErrorMsg(c, "折扣模板不存在")
+			return
+		}
+		discountsJSON = template.Discounts
+		effective = common.ParseModelDiscounts(template.Discounts)
+		linkTemplateId = req.TemplateId
+	}
+	if err := model.SetUserModelDiscountsWithTemplate(id, discountsJSON, linkTemplateId); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 
 	recordManageAuditFor(c, id, "user.model_discounts", map[string]interface{}{
-		"discounts": normalized,
+		"discounts":   effective,
+		"template_id": linkTemplateId,
 	})
-	common.ApiSuccessI18n(c, i18n.MsgUpdateSuccess, gin.H{"discounts": normalized})
+	common.ApiSuccessI18n(c, i18n.MsgUpdateSuccess, gin.H{"discounts": effective, "template_id": linkTemplateId})
 }
 
 func DeleteSelf(c *gin.Context) {

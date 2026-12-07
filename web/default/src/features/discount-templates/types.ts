@@ -25,6 +25,20 @@ export interface DiscountTemplate {
   created_by: number
   created_at: number
   updated_at: number
+  applied_user_count: number
+  applied_users: AppliedUserBrief[]
+}
+
+export interface AppliedUserBrief {
+  id: number
+  username: string
+}
+
+export interface DiscountTemplateUser {
+  user_id: number
+  username: string
+  display_name: string
+  created_at: number
 }
 
 export interface ApiResponse<T = unknown> {
@@ -44,6 +58,17 @@ export interface GetDiscountTemplatesResponse {
   }
 }
 
+export interface GetDiscountTemplateUsersResponse {
+  success: boolean
+  message?: string
+  data?: {
+    items: DiscountTemplateUser[]
+    total: number
+    page: number
+    page_size: number
+  }
+}
+
 export interface DiscountTemplatePayload {
   name: string
   discounts: Record<string, number>
@@ -55,3 +80,4 @@ export type DiscountTemplatesDialogType =
   | 'edit'
   | 'duplicate'
   | 'delete'
+  | 'assign-users'

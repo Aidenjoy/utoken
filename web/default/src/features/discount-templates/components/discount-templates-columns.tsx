@@ -21,6 +21,14 @@ import { useTranslation } from 'react-i18next'
 
 import { StatusBadge } from '@/components/status-badge'
 import { TableId } from '@/components/table-id'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatModelDiscount } from '@/lib/discount'
 import { formatTimestampToDate } from '@/lib/format'
 
 import { parseTemplateDiscounts } from '../lib'
@@ -28,7 +36,8 @@ import type { DiscountTemplate } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
 
 export function useDiscountTemplatesColumns(): ColumnDef<DiscountTemplate>[] {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   return [
     {
       accessorKey: 'id',
@@ -54,7 +63,9 @@ export function useDiscountTemplatesColumns(): ColumnDef<DiscountTemplate>[] {
       cell: ({ row }) => {
         const entries = Object.entries(
           parseTemplateDiscounts(row.original.discounts)
-        ).sort(([a], [b]) => a.localeCompare(b))
+        )
+          .filter(([, ratio]) => ratio < 1)
+          .sort(([a], [b]) => a.localeCompare(b))
         if (entries.length === 0) {
           return (
             <span className='text-muted-foreground text-xs'>
@@ -63,25 +74,76 @@ export function useDiscountTemplatesColumns(): ColumnDef<DiscountTemplate>[] {
           )
         }
         return (
-          <div className='flex flex-wrap items-center gap-1.5'>
-            {entries.slice(0, 3).map(([model, ratio]) => (
-              <StatusBadge
-                key={model}
-                label={`${model} ×${Math.round(ratio * 10000) / 10000}`}
-                variant='info'
-                size='sm'
-                copyable={false}
-              />
-            ))}
-            {entries.length > 3 && (
-              <span className='text-muted-foreground text-xs'>
-                {t('+{{count}} more', { count: entries.length - 3 })}
-              </span>
-            )}
-          </div>
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger render={<span />}>
+                <StatusBadge
+                  label={t('{{total}} discounted', { total: entries.length })}
+                  variant='success'
+                  copyable={false}
+                />
+              </TooltipTrigger>
+              <TooltipContent side='top' className='max-w-xs'>
+                <ul className='space-y-0.5'>
+                  {entries.map(([model, ratio]) => (
+                    <li key={model} className='flex items-center gap-2'>
+                      <span className='font-mono'>{model}</span>
+                      <span className='text-background/70 ml-auto font-mono tabular-nums'>
+                        {formatModelDiscount(ratio, locale)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
         )
       },
-      size: 320,
+      size: 160,
+    },
+    {
+      id: 'applied_users',
+      header: t('Applied users'),
+      cell: ({ row }) => {
+        const count = row.original.applied_user_count
+        if (!count) {
+          return (
+            <span className='text-muted-foreground text-xs'>
+              {t('No applied users')}
+            </span>
+          )
+        }
+        const users = row.original.applied_users ?? []
+        const overflow = count - users.length
+        return (
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger render={<span />}>
+                <StatusBadge
+                  label={t('{{total}} users', { total: count })}
+                  variant='info'
+                  copyable={false}
+                />
+              </TooltipTrigger>
+              <TooltipContent side='top' className='max-w-xs'>
+                <ul className='space-y-0.5'>
+                  {users.map((user) => (
+                    <li key={user.id} className='font-mono'>
+                      {user.username}
+                    </li>
+                  ))}
+                  {overflow > 0 && (
+                    <li className='text-background/70'>
+                      {t('+{{count}} more', { count: overflow })}
+                    </li>
+                  )}
+                </ul>
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )
+      },
+      size: 140,
     },
     {
       accessorKey: 'remark',

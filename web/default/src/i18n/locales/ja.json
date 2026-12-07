@@ -8213,6 +8213,16 @@
     "最多上传2张图片（首帧和尾帧）": "画像は2枚まで（先頭・最終フレーム）",
     "图片": "画像",
     "视频": "動画",
-    "音频": "音声"
+    "音频": "音声",
+    "Applied users": "適用ユーザー",
+    "No applied users": "適用ユーザーなし",
+    "{{total}} users": "{{total}} ユーザー",
+    "Assign users": "ユーザーを割り当て",
+    "Manage the users this template is applied to.": "このテンプレートが適用されているユーザーを管理します。",
+    "Assigning overwrites the selected users’ discounts with this template. Removing a user resets them to full price.": "割り当てると選択したユーザーの割引がこのテンプレートで上書きされます。ユーザーを削除すると定価に戻ります。",
+    "Remove user?": "ユーザーを削除しますか？",
+    "Removing {{name}} resets their model discounts to full price.": "{{name}} を削除すると、そのモデル割引は定価に戻ります。",
+    "Users assigned successfully": "ユーザーを割り当てました",
+    "User removed successfully": "ユーザーを削除しました"
   }
 }

@@ -8213,6 +8213,16 @@
     "最多上传2张图片（首帧和尾帧）": "Télécharger jusqu'à 2 images (première et dernière image)",
     "图片": "Image",
     "视频": "Vidéo",
-    "音频": "Audio"
+    "音频": "Audio",
+    "Applied users": "Utilisateurs appliqués",
+    "No applied users": "Aucun utilisateur appliqué",
+    "{{total}} users": "{{total}} utilisateurs",
+    "Assign users": "Assigner des utilisateurs",
+    "Manage the users this template is applied to.": "Gérer les utilisateurs auxquels ce modèle est appliqué.",
+    "Assigning overwrites the selected users’ discounts with this template. Removing a user resets them to full price.": "L’assignation écrase les remises des utilisateurs sélectionnés avec ce modèle. Retirer un utilisateur rétablit le plein tarif.",
+    "Remove user?": "Retirer l’utilisateur ?",
+    "Removing {{name}} resets their model discounts to full price.": "Retirer {{name}} rétablit ses remises par modèle au plein tarif.",
+    "Users assigned successfully": "Utilisateurs assignés avec succès",
+    "User removed successfully": "Utilisateur retiré avec succès"
   }
 }

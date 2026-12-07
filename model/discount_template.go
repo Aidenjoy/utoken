@@ -9,8 +9,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// DiscountTemplate 是可复用的按模型折扣方案：管理员维护一次，套用到任意用户，
-// 套用只是把数值填进用户折扣编辑器，最终仍写 users.model_discounts。
+// DiscountTemplate 是可复用的按模型折扣方案；套用覆盖 users.model_discounts 并经 DiscountTemplateUser 记录关联。
 type DiscountTemplate struct {
 	Id        int    `json:"id"`
 	Name      string `json:"name" gorm:"type:varchar(64);uniqueIndex"`
@@ -19,6 +18,9 @@ type DiscountTemplate struct {
 	CreatedBy int    `json:"created_by"`
 	CreatedAt int64  `json:"created_at" gorm:"bigint"`
 	UpdatedAt int64  `json:"updated_at" gorm:"bigint"`
+	// 应用用户计数与悬停名单由关联表聚合填充，不落库。
+	AppliedUserCount int64              `json:"applied_user_count" gorm:"-"`
+	AppliedUsers     []AppliedUserBrief `json:"applied_users" gorm:"-"`
 }
 
 func (t *DiscountTemplate) BeforeCreate(tx *gorm.DB) error {
@@ -62,6 +64,9 @@ func ListDiscountTemplates(keyword string, pageInfo *common.PageInfo) error {
 	pageInfo.Total = int(total)
 	for i := range templates {
 		templates[i].Discounts = FilterDiscountsJSONToOnlineModels(templates[i].Discounts)
+	}
+	if err := attachAppliedUsers(templates); err != nil {
+		return err
 	}
 	pageInfo.Items = templates
 	return nil
@@ -107,19 +112,46 @@ func UpdateDiscountTemplate(id int, name string, discounts string, remark string
 	if exists {
 		return errors.New("折扣模板名称已存在")
 	}
-	res := DB.Model(&DiscountTemplate{}).Where("id = ?", id).
-		Updates(map[string]interface{}{
-			"name":       name,
-			"discounts":  discounts,
-			"remark":     remark,
-			"updated_at": common.GetTimestamp(),
-		})
-	if res.Error != nil {
-		return res.Error
+	var linkedUserIds []int
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		var current DiscountTemplate
+		if err := lockForUpdate(tx).Where("id = ?", id).First(&current).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.New("折扣模板不存在")
+			}
+			return err
+		}
+		res := tx.Model(&DiscountTemplate{}).Where("id = ?", id).
+			Updates(map[string]interface{}{
+				"name":       name,
+				"discounts":  discounts,
+				"remark":     remark,
+				"updated_at": common.GetTimestamp(),
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errors.New("折扣模板不存在")
+		}
+		if discounts != current.Discounts {
+			if err := tx.Model(&DiscountTemplateUser{}).
+				Where("template_id = ?", id).
+				Pluck("user_id", &linkedUserIds).Error; err != nil {
+				return err
+			}
+			if len(linkedUserIds) > 0 {
+				if err := tx.Model(&User{}).Where("id IN ?", linkedUserIds).
+					Update("model_discounts", discounts).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	if res.RowsAffected == 0 {
-		return errors.New("折扣模板不存在")
-	}
+	refreshModelDiscountsCacheForUsers(linkedUserIds, discounts)
 	return nil
 }
 
@@ -127,14 +159,19 @@ func DeleteDiscountTemplate(id int) error {
 	if id <= 0 {
 		return errors.New("invalid discount template id")
 	}
-	res := DB.Where("id = ?", id).Delete(&DiscountTemplate{})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return errors.New("折扣模板不存在")
-	}
-	return nil
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("template_id = ?", id).Delete(&DiscountTemplateUser{}).Error; err != nil {
+			return err
+		}
+		res := tx.Where("id = ?", id).Delete(&DiscountTemplate{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errors.New("折扣模板不存在")
+		}
+		return nil
+	})
 }
 
 func DiscountTemplateNameExists(name string, excludeId int) (bool, error) {
