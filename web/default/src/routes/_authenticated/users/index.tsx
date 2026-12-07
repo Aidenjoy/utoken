@@ -33,11 +33,11 @@ const usersSearchSchema = z.object({
   pageSize: z.number().optional().catch(undefined),
   filter: z.string().optional().catch(''),
   status: z
-    .array(z.enum(['-1', '1', '2']))
+    .array(z.enum(['-1', '1', '2', '3']))
     .optional()
     .catch([]),
   role: z
-    .array(z.enum(['1', '10', '100']))
+    .array(z.enum(['1', '5', '10', '100']))
     .optional()
     .catch([]),
   group: z.string().optional().catch(''),
