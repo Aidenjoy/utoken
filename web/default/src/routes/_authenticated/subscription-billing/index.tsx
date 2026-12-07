@@ -43,7 +43,7 @@ function SubscriptionBillingPage() {
   return (
     <SectionPageLayout>
       <SectionPageLayout.Title>
-        {t('Subscription Points Billing')}
+        {t('Subscription Bill')}
       </SectionPageLayout.Title>
       <SectionPageLayout.Content>
         <SubscriptionBilling />

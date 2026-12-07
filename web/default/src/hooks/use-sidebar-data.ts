@@ -511,7 +511,7 @@ export function useSidebarData(): SidebarData {
           },
         ]
       : []),
-    // 运营工作台：分析类高频入口在上，日志居中，低频设置类在下。
+    // 运营工作台：分析类高频入口在上，日志与账单居中，低频设置类在下。
     {
       id: 'operations',
       title: t('Operations Workbench'),
@@ -533,6 +533,24 @@ export function useSidebarData(): SidebarData {
           url: '/admin-logs/task',
           activeUrls: ['/admin-logs/drawing'],
           icon: ListTodo,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('User Billing'),
+          url: '/billing',
+          icon: ReceiptText,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Channel Billing'),
+          url: '/channel-billing',
+          icon: ArrowLeftRight,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Subscription Bill'),
+          url: '/subscription-billing',
+          icon: ReceiptText,
           requiredRole: ROLE.ADMIN,
         },
         {
@@ -614,18 +632,6 @@ export function useSidebarData(): SidebarData {
           requiredRole: ROLE.ADMIN,
         },
         {
-          title: t('User Billing'),
-          url: '/billing',
-          icon: ReceiptText,
-          requiredRole: ROLE.ADMIN,
-        },
-        {
-          title: t('Channel Billing'),
-          url: '/channel-billing',
-          icon: ArrowLeftRight,
-          requiredRole: ROLE.ADMIN,
-        },
-        {
           title: t('Cost Calculator'),
           url: '/cost-calculator',
           icon: Calculator,
@@ -635,12 +641,6 @@ export function useSidebarData(): SidebarData {
           title: t('Redemption Codes'),
           url: '/redemption-codes',
           icon: Ticket,
-          requiredRole: ROLE.ADMIN,
-        },
-        {
-          title: t('Subscription Points Billing'),
-          url: '/subscription-billing',
-          icon: ReceiptText,
           requiredRole: ROLE.ADMIN,
         },
         {
