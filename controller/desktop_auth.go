@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"html"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -22,10 +23,11 @@ import (
 )
 
 const (
-	desktopClientID = "yun-token-desktop"
-	desktopAuthPath = "/api/desktop-auth/authorize"
-	desktopCodeTTL  = time.Minute
-	desktopTokenTTL = 90 * 24 * time.Hour
+	desktopClientID   = "yun-token-desktop"
+	desktopAuthPath   = "/api/desktop-auth/authorize"
+	desktopSwitchPath = "/api/desktop-auth/switch-account"
+	desktopCodeTTL    = time.Minute
+	desktopTokenTTL   = 90 * 24 * time.Hour
 )
 
 var (
@@ -106,9 +108,12 @@ h1{font-size:21px;font-weight:600;letter-spacing:-.01em;line-height:1.3;margin:0
 .lede{font-size:13.5px;line-height:1.6;color:#71717a;margin:0 0 22px}
 .account{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid rgba(24,24,27,.07);background:#fafafa;border-radius:12px;margin-bottom:24px}
 .avatar{width:34px;height:34px;border-radius:50%;background:#18181b;color:#fff;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
-.who{display:flex;flex-direction:column;gap:3px;min-width:0}
+.who{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
 .who strong{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .who span{font-size:12px;line-height:1.4;color:#71717a}
+.switch{display:block;margin:0 0 0 auto;flex:0 0 auto}
+.switch button{border:0;background:none;padding:6px 10px;border-radius:8px;font-family:inherit;font-size:12px;color:#71717a;cursor:pointer;white-space:nowrap;transition:background .15s ease,color .15s ease}
+.switch button:hover{background:#f4f4f5;color:#18181b}
 form,.actions{display:flex;flex-direction:column;gap:9px;margin:0}
 .primary,.ghost{height:44px;border-radius:11px;font-size:14px;font-family:inherit;display:flex;align-items:center;justify-content:center;text-decoration:none;transition:background .15s ease,transform .15s ease}
 .primary{border:0;background:#18181b;color:#fff;font-weight:500;cursor:pointer}
@@ -118,6 +123,7 @@ form,.actions{display:flex;flex-direction:column;gap:9px;margin:0}
 .ghost:hover{background:#f4f4f5}
 .foot{font-size:11.5px;line-height:1.6;color:#a1a1aa;text-align:center;margin:22px 0 0}
 .primary:focus-visible,.ghost:focus-visible{outline:2px solid #18181b;outline-offset:2px}
+.switch button:focus-visible{outline:2px solid #18181b;outline-offset:2px}
 @media (prefers-color-scheme: dark){
 body{background:#09090b;color:#fafafa}
 .card{background:#141416;border-color:rgba(250,250,250,.09);box-shadow:none}
@@ -126,12 +132,15 @@ body{background:#09090b;color:#fafafa}
 .account{background:#1a1a1d;border-color:rgba(250,250,250,.08)}
 .avatar{background:#fafafa;color:#18181b}
 .who span{color:#a1a1aa}
+.switch button{color:#a1a1aa}
+.switch button:hover{background:#26262a;color:#fafafa}
 .primary{background:#fafafa;color:#18181b}
 .primary:hover{background:#e4e4e7}
 .ghost{border-color:rgba(250,250,250,.16);color:#d4d4d8}
 .ghost:hover{background:#1f1f23}
 .foot{color:#71717a}
 .primary:focus-visible,.ghost:focus-visible{outline-color:#fafafa}
+.switch button:focus-visible{outline-color:#fafafa}
 }
 </style>
 </head>
@@ -149,6 +158,16 @@ body{background:#09090b;color:#fafafa}
 <strong>{{.Username}}</strong>
 <span>授权后客户端将获得登录会话与模型密钥</span>
 </div>
+<form class="switch" method="post" action="{{.SwitchPath}}">
+<input type="hidden" name="response_type" value="{{.Authorization.ResponseType}}">
+<input type="hidden" name="client_id" value="{{.Authorization.ClientID}}">
+<input type="hidden" name="redirect_uri" value="{{.Authorization.RedirectURI}}">
+<input type="hidden" name="state" value="{{.Authorization.State}}">
+<input type="hidden" name="code_challenge" value="{{.Authorization.Challenge}}">
+<input type="hidden" name="code_challenge_method" value="{{.Authorization.Method}}">
+<input type="hidden" name="csrf_token" value="{{.Authorization.CSRF}}">
+<button type="submit">切换账号</button>
+</form>
 </div>
 <form method="post" action="{{.AuthorizePath}}">
 <input type="hidden" name="response_type" value="{{.Authorization.ResponseType}}">
@@ -212,9 +231,13 @@ func DesktopAuthorize(c *gin.Context) {
 
 	var output strings.Builder
 	err := desktopAuthorizationPage.Execute(&output, struct {
-		Username, Initial, SystemName, AuthorizePath, LoginPath, RefreshPath string
-		Authorization                                                        desktopAuthorization
-	}{username, initial, systemName, desktopAuthPath, loginPath, c.Request.URL.RequestURI(), a})
+		Username, Initial, SystemName, AuthorizePath, SwitchPath, LoginPath, RefreshPath string
+		Authorization                                                                   desktopAuthorization
+	}{
+		Username: username, Initial: initial, SystemName: systemName,
+		AuthorizePath: desktopAuthPath, SwitchPath: desktopSwitchPath,
+		LoginPath: loginPath, RefreshPath: c.Request.URL.RequestURI(), Authorization: a,
+	})
 	if err != nil {
 		desktopOAuthError(c, http.StatusInternalServerError, "server_error")
 		return
@@ -272,6 +295,41 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 	}
 	// 303 always follows the consent POST with a GET to the registered loopback path.
 	c.Redirect(http.StatusSeeOther, a.RedirectURI+"?"+params.Encode())
+}
+
+// DesktopSwitchAccount 让用户在授权页改用另一个账号：清除浏览器登录态后回到授权页重新登录。
+// 只接受与授权决策相同的表单 POST 和 CSRF 校验，避免被跨站请求强制登出。
+func DesktopSwitchAccount(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Header("X-Frame-Options", "DENY")
+	var a desktopAuthorization
+	if c.ContentType() != "application/x-www-form-urlencoded" || c.ShouldBind(&a) != nil || !a.valid() {
+		desktopOAuthError(c, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	cookie, cookieErr := c.Cookie("session")
+	if _, ok := sessions.Default(c).Get("id").(int); !ok || cookieErr != nil || cookie == "" || !hmac.Equal([]byte(a.CSRF), []byte(a.csrf(cookie))) {
+		desktopOAuthError(c, http.StatusForbidden, "access_denied")
+		return
+	}
+	session := sessions.Default(c)
+	session.Clear()
+	if err := session.Save(); err != nil {
+		desktopOAuthError(c, http.StatusInternalServerError, "server_error")
+		return
+	}
+	// 回到授权页时 session 已清空，页面会提示先登录；同时清掉旧账号的 localStorage 快照，
+	// 否则前端 /sign-in 会因残留 user 直接跳回控制台，无法登录新账号。
+	target := desktopAuthPath + "?" + url.Values{
+		"response_type": {a.ResponseType}, "client_id": {a.ClientID}, "redirect_uri": {a.RedirectURI},
+		"state": {a.State}, "code_challenge": {a.Challenge}, "code_challenge_method": {a.Method},
+	}.Encode()
+	c.Header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+	page := `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>切换账号</title></head><body>` +
+		"<script>(function(){try{localStorage.removeItem('user');localStorage.removeItem('uid');}catch(e){}location.replace(" + strconv.Quote(target) + ");})();</script>" +
+		`<noscript><a href="` + html.EscapeString(target) + `">继续</a></noscript></body></html>`
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(page))
 }
 
 func DesktopExchange(c *gin.Context) {
