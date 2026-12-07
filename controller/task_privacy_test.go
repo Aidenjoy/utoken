@@ -51,26 +51,18 @@ func TestTaskLogResponsesRespectProtocolPermissions(t *testing.T) {
 			},
 		},
 		{
-			name: "regular admin keeps operations fields but not protocol snapshots",
+			// 管理端列表的准入由路由中间件（AdminAuth + task_logs 菜单权限）把关，
+			// 控制器对所有获准管理员返回与超管一致的完整协议快照。
+			name: "admin task list retains protocol snapshots for every authorized admin",
 			role: common.RoleAdminUser,
 			check: func(t *testing.T, body string, item map[string]any) {
 				assert.Equal(t, float64(119), item["user_id"])
 				assert.Equal(t, float64(14), item["channel_id"])
-				assert.Nil(t, item["data"])
-				assert.NotContains(t, item, "request_data")
-				assert.NotContains(t, body, "request_url")
-				assert.NotContains(t, body, "internal-upstream.example.com")
-				assert.NotContains(t, body, "private request")
-			},
-		},
-		{
-			name: "super admin retains protocol snapshots",
-			role: common.RoleRootUser,
-			check: func(t *testing.T, body string, item map[string]any) {
 				assert.NotNil(t, item["data"])
 				assert.NotNil(t, item["request_data"])
 				assert.Contains(t, body, "request_url")
 				assert.Contains(t, body, "internal-upstream.example.com")
+				assert.Contains(t, body, "private request")
 			},
 		},
 	}

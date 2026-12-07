@@ -26,7 +26,6 @@ import { toast } from 'sonner'
 
 import { StatusBadge } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
-import { useIsSuperAdmin } from '@/hooks/use-admin'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatTimestampToDate, formatLogQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -148,8 +147,9 @@ function TaskRefetchCell({ log }: { log: TaskLog }) {
   )
 }
 
-// 仅超级管理员可见：查看单个任务的完整请求/响应数据（含提示词、分辨率、
-// 上游返回、视频地址与 token 消耗）。普通管理员、代理商与自助用户不渲染该按钮。
+// 仅运营工作台（admin 视角）可见：查看单个任务的完整请求/响应数据（含提示词、
+// 分辨率、上游返回、视频地址与 token 消耗），对所有获准进入工作台的角色一致；
+// 常规个人页（self/agent）对所有人都不渲染该按钮。
 // 弹窗本体复用共享 TaskDetailsDialog（与使用日志关联任务的详情同一份代码）。
 function TaskDetailsCell({ log }: { log: TaskLog }) {
   const { t } = useTranslation()
@@ -175,7 +175,6 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
   const isAdmin = scope === 'admin'
   const isAgent = scope === 'agent'
   const { t } = useTranslation()
-  const isSuperAdmin = useIsSuperAdmin()
   const columns: ColumnDef<TaskLog>[] = [
     {
       accessorKey: 'submit_time',
@@ -485,7 +484,8 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
     }
   )
 
-  // Actions column: admins get Re-query, super admins additionally get Details.
+  // Actions column: workbench-only (admin scope); every authorized viewer gets
+  // the same Re-query + Protocol Details affordances as the super admin.
   if (isAdmin) {
     columns.push({
       id: 'actions',
@@ -495,11 +495,11 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
         return (
           <div className='flex items-center gap-3'>
             <TaskRefetchCell log={log} />
-            {isSuperAdmin && <TaskDetailsCell log={log} />}
+            <TaskDetailsCell log={log} />
           </div>
         )
       },
-      size: isSuperAdmin ? 190 : 110,
+      size: 190,
     })
   }
 

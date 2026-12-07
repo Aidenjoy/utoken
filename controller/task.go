@@ -35,11 +35,9 @@ func GetAllTask(c *gin.Context) {
 	items := model.TaskGetAllTasks(pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
 	total := model.TaskCountAllTasks(queryParams)
 	pageInfo.SetTotal(int(total))
-	taskDtos := tasksToDto(items, true)
-	if c.GetInt("role") != common.RoleRootUser {
-		stripTaskProtocolDetails(taskDtos)
-	}
-	pageInfo.SetItems(taskDtos)
+	// 协议快照对所有进入本端点的管理员一致可见：路由已由 AdminAuth + task_logs
+	// 菜单权限门控，与运营工作台任务日志页的可见范围同源。
+	pageInfo.SetItems(tasksToDto(items, true))
 	common.ApiSuccess(c, pageInfo)
 }
 
@@ -96,26 +94,7 @@ func AdminRefetchTask(c *gin.Context) {
 	if latest == nil {
 		latest = task
 	}
-	taskDto := relay.TaskModel2Dto(latest)
-	if c.GetInt("role") != common.RoleRootUser {
-		stripTaskProtocolDetails([]*dto.TaskDto{taskDto})
-	}
-	common.ApiSuccess(c, gin.H{"task": taskDto, "result": summary})
-}
-
-// stripTaskProtocolDetails 允许管理员查看任务列表的运营字段，但协议快照仅超级管理员可见。
-func stripTaskProtocolDetails(tasks []*dto.TaskDto) {
-	for _, task := range tasks {
-		task.Data = nil
-		task.RequestData = nil
-		if properties, ok := task.Properties.(model.Properties); ok {
-			task.Properties = dto.PublicTaskProperties{
-				OriginModelName: properties.OriginModelName,
-			}
-		} else {
-			task.Properties = nil
-		}
-	}
+	common.ApiSuccess(c, gin.H{"task": relay.TaskModel2Dto(latest), "result": summary})
 }
 
 // tasksToPublicDto 构造普通用户或代理商任务日志。网页列表不返回上游协议快照；

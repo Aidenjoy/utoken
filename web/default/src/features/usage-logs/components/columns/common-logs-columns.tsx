@@ -34,7 +34,6 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { useIsSuperAdmin } from '@/hooks/use-admin'
 import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
@@ -303,7 +302,6 @@ function buildTypeDetailSegments(
 export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
   const isAdmin = scope === 'admin'
   const isAgent = scope === 'agent'
-  const isSuperAdmin = useIsSuperAdmin()
   const { t, i18n } = useTranslation()
   // Intl 只认 BCP-47，'zhCN' 直接传给 Intl.NumberFormat 会抛 RangeError。
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -1166,9 +1164,9 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
     },
   })
 
-  // 行尾显式详情按钮：与任务日志口径一致，仅超级管理员可见；其余角色仍可通过
-  // 摘要文本列点开详情，超管在行尾获得与任务日志统一的显式入口。
-  if (isSuperAdmin) {
+  // 行尾显式详情按钮：仅运营工作台（admin 视角）展示，对所有获准进入工作台的角色
+  // 一致；常规个人页（self/agent）对所有人（含超管）都只保留摘要文本列入口。
+  if (isAdmin) {
     columns.push({
       id: 'details_action',
       header: t('Actions'),

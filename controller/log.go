@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 
 	"github.com/gin-gonic/gin"
 )
@@ -159,8 +160,9 @@ func GetLogsSelfStat(c *gin.Context) {
 }
 
 // GetLogBodies 使用日志详情的「传入/传出参数」快照查询：GET /api/log/bodies?request_id=...
-// 协议快照仅超级管理员可见。先按 request_id（已有索引 idx_logs_request_id）定位日志行归属
-// 用户；查不到日志行返回 404，越权返回空数据（不泄露该 request_id 是否有快照）。
+// 协议快照仅对拥有运营工作台使用日志菜单权限的管理员可见。先按 request_id（已有索引
+// idx_logs_request_id）定位日志行；查不到日志行返回 404，越权返回空数据（不泄露该
+// request_id 是否有快照）。
 func GetLogBodies(c *gin.Context) {
 	requestId := c.Query("request_id")
 	if requestId == "" {
@@ -168,7 +170,7 @@ func GetLogBodies(c *gin.Context) {
 		return
 	}
 
-	ownerId, found, err := model.GetLogUserIdByRequestId(requestId)
+	_, found, err := model.GetLogUserIdByRequestId(requestId)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -181,7 +183,7 @@ func GetLogBodies(c *gin.Context) {
 		return
 	}
 
-	if !canViewLogBodies(c, ownerId) {
+	if !canViewLogBodies(c) {
 		// 越权：返回空数据而非 403，不泄露该 request_id 是否存在快照。
 		common.ApiSuccess(c, gin.H{"request_data": "", "response_data": ""})
 		return
@@ -203,7 +205,12 @@ func GetLogBodies(c *gin.Context) {
 	})
 }
 
-// canViewLogBodies 与前端协议详情入口保持同一权限口径：仅超级管理员可查看。
-func canViewLogBodies(c *gin.Context, ownerId int) bool {
-	return c.GetInt("role") == common.RoleRootUser
+// canViewLogBodies 与运营工作台使用日志列表同一权限口径：拥有 usage_logs 菜单
+// 权限的管理员（超管恒通过）可查看协议快照；普通用户与代理商恒回空。
+func canViewLogBodies(c *gin.Context) bool {
+	role := c.GetInt("role")
+	if role < common.RoleAdminUser {
+		return false
+	}
+	return authz.Can(c.GetInt("id"), role, authz.MenuUsageLogs)
 }

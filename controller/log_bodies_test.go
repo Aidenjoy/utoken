@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,11 +43,18 @@ func newLogBodiesContext(requestId string, role int, userId int) (*gin.Context, 
 //   - 日志行 request_id → owner：req-owner(1) / req-member(2) / req-nonmember(3) /
 //     req-nobodies(1，有日志无快照)；
 //   - 前三条各带一份 log_bodies 快照；
-//   - 启用态代理商(user_id=50) + 名下成员 user(id=2, agent_id=agent.Id)，非成员 user(id=3)。
+//   - 启用态代理商(user_id=50) + 名下成员 user(id=2, agent_id=agent.Id)，非成员 user(id=3)；
+//   - 初始化 authz enforcer（管理员默认基线含 usage_logs 菜单），支撑菜单权限口径判定。
 func setupLogBodiesFixtures(t *testing.T) {
 	t.Helper()
 	db := setupModelListControllerTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.LogBody{}, &model.LogBodyArchive{}, &model.Agent{}))
+
+	wasMaster := common.IsMasterNode
+	common.IsMasterNode = true
+	t.Cleanup(func() { common.IsMasterNode = wasMaster })
+	require.NoError(t, db.AutoMigrate(&model.CasbinRule{}, &model.AuthzRole{}))
+	require.NoError(t, authz.Init(db))
 
 	logs := []*model.Log{
 		{UserId: 1, RequestId: "req-owner", Type: model.LogTypeConsume},
@@ -98,8 +106,29 @@ func TestGetLogBodiesSelfGetsEmpty(t *testing.T) {
 	assert.Empty(t, resp.Data.ResponseData)
 }
 
-func TestGetLogBodiesRegularAdminGetsEmpty(t *testing.T) {
+// TestGetLogBodiesAdminWithUsageLogsMenuCanView 锁定拥有 usage_logs 菜单权限的普通管理员
+// （默认基线即含）与超管同口径，可取任意人的协议快照。
+func TestGetLogBodiesAdminWithUsageLogsMenuCanView(t *testing.T) {
 	setupLogBodiesFixtures(t)
+
+	c, w := newLogBodiesContext("req-owner", common.RoleAdminUser, 999)
+	GetLogBodies(c)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp logBodiesResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.True(t, resp.Success)
+	assert.Equal(t, "owner-req", resp.Data.RequestData)
+	assert.Equal(t, "owner-resp", resp.Data.ResponseData)
+}
+
+// TestGetLogBodiesAdminWithoutUsageLogsMenuGetsEmpty 锁定被撤销 usage_logs 菜单权限的
+// 管理员与工作台列表同口径失去快照可见性：越权回空而非 403。
+func TestGetLogBodiesAdminWithoutUsageLogsMenuGetsEmpty(t *testing.T) {
+	setupLogBodiesFixtures(t)
+	require.NoError(t, authz.SetUserPermissions(999, authz.PermissionsMap{
+		authz.ResourceMenu: {authz.ActionMenuUsageLogs: false},
+	}))
 
 	c, w := newLogBodiesContext("req-owner", common.RoleAdminUser, 999)
 	GetLogBodies(c)
