@@ -63,8 +63,12 @@ import {
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import {
+  ADMIN_MENU_ACTIONS,
+  ADMIN_PERMISSION_RESOURCES,
+  ADMIN_SETTINGS_ACTIONS,
   EMPTY_PERMISSION_CATALOG,
   normalizeAdminPermissions,
+  type PermissionActionDef,
 } from '@/lib/admin-permissions'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { formatQuota, parseQuotaFromDollars } from '@/lib/format'
@@ -95,6 +99,102 @@ type UsersMutateDrawerProps = {
   onOpenChange: (open: boolean) => void
   currentRow?: User
 }
+
+// 权限勾选区与侧边栏同序：运营工作台在上、管理员居中、系统设置在下。
+// 移入运营工作台的三个设置页沿用原设置分区权限，故在此以页面名展示。
+type PermissionEditorEntry = {
+  resource: string
+  action: string
+  labelKey?: string
+  descriptionKey?: string
+}
+
+const PERMISSION_EDITOR_GROUPS: {
+  titleKey: string
+  absorbs?: string
+  entries: PermissionEditorEntry[]
+}[] = [
+  {
+    titleKey: 'Operations Workbench',
+    entries: [
+      {
+        resource: ADMIN_PERMISSION_RESOURCES.MENU,
+        action: ADMIN_MENU_ACTIONS.OPERATIONS_WORKBENCH,
+      },
+      {
+        resource: ADMIN_PERMISSION_RESOURCES.MENU,
+        action: ADMIN_MENU_ACTIONS.USAGE_LOGS,
+      },
+      {
+        resource: ADMIN_PERMISSION_RESOURCES.MENU,
+        action: ADMIN_MENU_ACTIONS.TASK_LOGS,
+      },
+      {
+        resource: ADMIN_PERMISSION_RESOURCES.MENU,
+        action: ADMIN_MENU_ACTIONS.UPSTREAM_DISCOUNTS,
+      },
+      {
+        resource: ADMIN_PERMISSION_RESOURCES.MENU,
+        action: ADMIN_MENU_ACTIONS.DISCOUNT_TEMPLATES,
+      },
+      {
+        resource: ADMIN_PERMISSION_RESOURCES.SETTINGS,
+        action: ADMIN_SETTINGS_ACTIONS.BILLING,
+        labelKey: 'Site Discount',
+        descriptionKey:
+          'Open the Site Discount page. Shares the Billing & Payment settings permission.',
+      },
+      {
+        resource: ADMIN_PERMISSION_RESOURCES.SETTINGS,
+        action: ADMIN_SETTINGS_ACTIONS.MODELS,
+        labelKey: 'Model Info',
+        descriptionKey:
+          'Open the Model Info page. Shares the Models & Routing settings permission.',
+      },
+      {
+        resource: ADMIN_PERMISSION_RESOURCES.SETTINGS,
+        action: ADMIN_SETTINGS_ACTIONS.OPERATIONS,
+        labelKey: 'Release files',
+        descriptionKey:
+          'Open the Release files page. Shares the Operations settings permission.',
+      },
+    ],
+  },
+  {
+    titleKey: 'Admin',
+    absorbs: ADMIN_PERMISSION_RESOURCES.MENU,
+    entries: [
+      ADMIN_MENU_ACTIONS.CHANNELS,
+      ADMIN_MENU_ACTIONS.ASSET_SYNC,
+      ADMIN_MENU_ACTIONS.MODELS,
+      ADMIN_MENU_ACTIONS.USERS,
+      ADMIN_MENU_ACTIONS.ORGANIZATIONS,
+      ADMIN_MENU_ACTIONS.USER_GROUPS,
+      ADMIN_MENU_ACTIONS.TOKEN_RATES,
+      ADMIN_MENU_ACTIONS.AGENTS,
+      ADMIN_MENU_ACTIONS.USER_BILLING,
+      ADMIN_MENU_ACTIONS.CHANNEL_BILLING,
+      ADMIN_MENU_ACTIONS.COST_CALCULATOR,
+      ADMIN_MENU_ACTIONS.REDEMPTION,
+      ADMIN_MENU_ACTIONS.SUBSCRIPTIONS,
+      ADMIN_MENU_ACTIONS.COUPONS,
+      ADMIN_MENU_ACTIONS.SYSTEM_INFO,
+    ].map((action) => ({ resource: ADMIN_PERMISSION_RESOURCES.MENU, action })),
+  },
+  {
+    titleKey: 'System Settings',
+    absorbs: ADMIN_PERMISSION_RESOURCES.SETTINGS,
+    entries: [
+      ADMIN_SETTINGS_ACTIONS.SITE,
+      ADMIN_SETTINGS_ACTIONS.AUTH,
+      ADMIN_SETTINGS_ACTIONS.SECURITY,
+      ADMIN_SETTINGS_ACTIONS.CONTENT,
+    ].map((action) => ({
+      resource: ADMIN_PERMISSION_RESOURCES.SETTINGS,
+      action,
+    })),
+  },
+]
 
 export function UsersMutateDrawer({
   open,
@@ -482,53 +582,107 @@ export function UsersMutateDrawer({
                           field.value,
                           permissionCatalog
                         )
+                        const defs = new Map(
+                          permissionCatalog.resources.flatMap((resource) =>
+                            resource.actions.map((action) => [
+                              `${resource.resource}:${action.action}`,
+                              action,
+                            ])
+                          )
+                        )
+                        const covered = new Set(
+                          PERMISSION_EDITOR_GROUPS.flatMap((group) =>
+                            group.entries.map(
+                              (entry) => `${entry.resource}:${entry.action}`
+                            )
+                          )
+                        )
+                        // 后端目录新增的 action 归入对应资源分组，保持可勾选。
+                        const extras: Record<string, PermissionActionDef[]> = {}
+                        for (const resource of permissionCatalog.resources) {
+                          extras[resource.resource] = resource.actions.filter(
+                            (action) =>
+                              !covered.has(
+                                `${resource.resource}:${action.action}`
+                              )
+                          )
+                        }
                         return (
                           <FormItem>
-                            <div className='space-y-3'>
-                              {permissionCatalog.resources.map((resource) => (
-                                <div
-                                  key={resource.resource}
-                                  className='space-y-2 rounded-md border p-3'
-                                >
-                                  <div className='text-sm font-medium'>
-                                    {t(resource.label_key)}
+                            <div className='space-y-4 rounded-md border p-3'>
+                              {PERMISSION_EDITOR_GROUPS.map((group) => {
+                                const entries = [
+                                  ...group.entries,
+                                  ...(group.absorbs
+                                    ? (extras[group.absorbs] ?? []).map(
+                                        (action): PermissionEditorEntry => ({
+                                          resource: group.absorbs as string,
+                                          action: action.action,
+                                        })
+                                      )
+                                    : []),
+                                ].filter((entry) =>
+                                  defs.has(`${entry.resource}:${entry.action}`)
+                                )
+                                if (entries.length === 0) return null
+                                return (
+                                  <div
+                                    key={group.titleKey}
+                                    className='space-y-2'
+                                  >
+                                    <div className='text-muted-foreground text-xs font-medium'>
+                                      {t(group.titleKey)}
+                                    </div>
+                                    <div className='space-y-2'>
+                                      {entries.map((entry) => {
+                                        const def = defs.get(
+                                          `${entry.resource}:${entry.action}`
+                                        )
+                                        return (
+                                          <label
+                                            key={`${entry.resource}:${entry.action}`}
+                                            className='flex items-start gap-3'
+                                          >
+                                            <Checkbox
+                                              checked={
+                                                selected[entry.resource]?.[
+                                                  entry.action
+                                                ] === true
+                                              }
+                                              onCheckedChange={(checked) => {
+                                                field.onChange({
+                                                  ...selected,
+                                                  [entry.resource]: {
+                                                    ...selected[entry.resource],
+                                                    [entry.action]:
+                                                      checked === true,
+                                                  },
+                                                })
+                                              }}
+                                            />
+                                            <span className='flex flex-col gap-1'>
+                                              <span className='text-sm font-medium'>
+                                                {t(
+                                                  entry.labelKey ??
+                                                    def?.label_key ??
+                                                    entry.action
+                                                )}
+                                              </span>
+                                              <span className='text-muted-foreground text-xs'>
+                                                {t(
+                                                  entry.descriptionKey ??
+                                                    def?.description_key ??
+                                                    ''
+                                                )}
+                                              </span>
+                                            </span>
+                                          </label>
+                                        )
+                                      })}
+                                    </div>
                                   </div>
-                                  <div className='space-y-2'>
-                                    {resource.actions.map((option) => (
-                                      <label
-                                        key={option.action}
-                                        className='flex items-start gap-3'
-                                      >
-                                        <Checkbox
-                                          checked={
-                                            selected[resource.resource]?.[
-                                              option.action
-                                            ] === true
-                                          }
-                                          onCheckedChange={(checked) => {
-                                            field.onChange({
-                                              ...selected,
-                                              [resource.resource]: {
-                                                ...selected[resource.resource],
-                                                [option.action]:
-                                                  checked === true,
-                                              },
-                                            })
-                                          }}
-                                        />
-                                        <span className='flex flex-col gap-1'>
-                                          <span className='text-sm font-medium'>
-                                            {t(option.label_key)}
-                                          </span>
-                                          <span className='text-muted-foreground text-xs'>
-                                            {t(option.description_key)}
-                                          </span>
-                                        </span>
-                                      </label>
-                                    ))}
-                                  </div>
-                                </div>
-                              ))}
+                                )
+                              })}
                             </div>
                             <FormMessage />
                           </FormItem>
