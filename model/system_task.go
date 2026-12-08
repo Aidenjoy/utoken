@@ -16,13 +16,14 @@ const (
 	SystemTaskStatusSucceeded SystemTaskStatus = "succeeded"
 	SystemTaskStatusFailed    SystemTaskStatus = "failed"
 
-	SystemTaskTypeLogCleanup      = "log_cleanup"
-	SystemTaskTypeLogBodyArchive  = "log_body_archive"
-	SystemTaskTypeChannelTest     = "channel_test"
-	SystemTaskTypeModelUpdate     = "model_update"
-	SystemTaskTypeMidjourneyPoll  = "midjourney_poll"
-	SystemTaskTypeAsyncTaskPoll   = "async_task_poll"
-	SystemTaskTypeAssetStatusPoll = "asset_status_poll"
+	SystemTaskTypeLogCleanup         = "log_cleanup"
+	SystemTaskTypeLogBodyArchive     = "log_body_archive"
+	SystemTaskTypeLogBodyColdMigrate = "log_body_cold_migrate"
+	SystemTaskTypeChannelTest        = "channel_test"
+	SystemTaskTypeModelUpdate        = "model_update"
+	SystemTaskTypeMidjourneyPoll     = "midjourney_poll"
+	SystemTaskTypeAsyncTaskPoll      = "async_task_poll"
+	SystemTaskTypeAssetStatusPoll    = "asset_status_poll"
 )
 
 var ErrSystemTaskLockLost = errors.New("system task lock lost")
@@ -189,6 +190,43 @@ func ListSystemTasks(limit int) ([]*SystemTask, error) {
 	return tasks, err
 }
 
+// ListSystemTasksByType 返回指定类型的最近任务（任意状态），供冷数据迁移
+// 按模式（migrate/purge）查找最近的检查点任务。
+func ListSystemTasksByType(taskType string, limit int) ([]*SystemTask, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	var tasks []*SystemTask
+	err := DB.Where("type = ?", taskType).Order("id desc").Limit(limit).Find(&tasks).Error
+	return tasks, err
+}
+
+// UpdateSystemTaskPayload 供管理端改写活动任务（pending/running）的 payload，
+// 是暂停/取消/运行中调参的控制通道：执行器每批重读 payload 并立即响应。
+// 任务已终态时返回错误，调用方据此提示「任务已结束」。
+func UpdateSystemTaskPayload(taskID string, payload any) error {
+	payloadText, err := marshalSystemTaskJSON(payload)
+	if err != nil {
+		return err
+	}
+	result := DB.Model(&SystemTask{}).
+		Where("task_id = ? AND status IN ?", taskID, activeSystemTaskStatuses()).
+		Updates(map[string]any{
+			"payload":    payloadText,
+			"updated_at": common.GetTimestamp(),
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return errors.New("system task is not active")
+	}
+	return nil
+}
+
 // GetLatestSystemTask returns the most recent task row of the given type
 // (any status) so the scheduler can decide whether enough time has elapsed
 // since the last run. Returns (nil, nil) when no row exists.
@@ -225,6 +263,13 @@ func GetLatestSystemTasks(taskTypes []string) (map[string]*SystemTask, error) {
 }
 
 func ClaimSystemTask(id int64, taskType string, runnerID string, lockUntil int64) (*SystemTask, bool, error) {
+	return ClaimSystemTaskWithLockGroup(id, taskType, taskType, runnerID, lockUntil)
+}
+
+// ClaimSystemTaskWithLockGroup 与 ClaimSystemTask 相同，但锁按 lockGroup 而非
+// 任务类型持有：不同任务类型声明同一 lockGroup 即互斥（如冷数据迁移与日志体
+// 归档共用 log_body_archive 锁，避免边归档边迁移）。
+func ClaimSystemTaskWithLockGroup(id int64, taskType string, lockGroup string, runnerID string, lockUntil int64) (*SystemTask, bool, error) {
 	now := common.GetTimestamp()
 	var task SystemTask
 	if err := DB.Where("id = ? AND type = ? AND status = ?", id, taskType, SystemTaskStatusPending).First(&task).Error; err != nil {
@@ -234,7 +279,7 @@ func ClaimSystemTask(id int64, taskType string, runnerID string, lockUntil int64
 		return nil, false, err
 	}
 
-	acquired, expiredTaskID, err := acquireSystemTaskLock(taskType, task.TaskID, runnerID, now, lockUntil)
+	acquired, expiredTaskID, err := acquireSystemTaskLock(lockGroup, task.TaskID, runnerID, now, lockUntil)
 	if err != nil || !acquired {
 		return nil, acquired, err
 	}

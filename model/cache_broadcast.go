@@ -17,10 +17,11 @@ const cacheInvalidateChannel = "cluster:cache:invalidate"
 type cacheScope string
 
 const (
-	cacheScopeOptions  cacheScope = "options"  // 系统选项 / 定价（OptionMap、pricingMap）
-	cacheScopeChannels cacheScope = "channels" // 渠道与能力（group2model2channels、channelsIDM 等）
-	cacheScopeAuthz    cacheScope = "authz"    // casbin 权限策略（各节点内存 enforcer）
-	cacheScopeAll      cacheScope = "all"      // 解析失败等兜底：全部重建
+	cacheScopeOptions     cacheScope = "options"      // 系统选项 / 定价（OptionMap、pricingMap）
+	cacheScopeChannels    cacheScope = "channels"     // 渠道与能力（group2model2channels、channelsIDM 等）
+	cacheScopeAuthz       cacheScope = "authz"        // casbin 权限策略（各节点内存 enforcer）
+	cacheScopeColdStorage cacheScope = "cold_storage" // 外接冷库配置（只读回退连接）
+	cacheScopeAll         cacheScope = "all"          // 解析失败等兜底：全部重建
 )
 
 // cacheInvalidateMsg 是广播消息载荷。Node 用于让发布节点忽略自己的消息
@@ -51,6 +52,12 @@ func publishCacheInvalidation(scope cacheScope, keys ...string) {
 // publishOptionInvalidation 广播“系统选项/定价已变更”。
 func publishOptionInvalidation(keys ...string) {
 	publishCacheInvalidation(cacheScopeOptions, keys...)
+}
+
+// publishColdStorageInvalidation 广播“外接冷库配置已变更”，其它节点立即
+// 重建只读回退连接，保证页面保存后全集群即时生效。
+func publishColdStorageInvalidation() {
+	publishCacheInvalidation(cacheScopeColdStorage)
 }
 
 // publishChannelInvalidation 广播“渠道/能力缓存已变更”。
@@ -88,11 +95,14 @@ func applyCacheScope(scope cacheScope) {
 		reloadChannelCacheFromDB()
 	case cacheScopeAuthz:
 		reloadAuthz()
+	case cacheScopeColdStorage:
+		ReloadLogBodyArchiveExternalDB()
 	default: // cacheScopeAll 或未知：全部重建，宁可多做不可遗漏
 		loadOptionsFromDatabase()
 		InvalidatePricingCache()
 		reloadChannelCacheFromDB()
 		reloadAuthz()
+		ReloadLogBodyArchiveExternalDB()
 	}
 }
 

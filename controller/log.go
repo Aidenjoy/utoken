@@ -195,8 +195,13 @@ func GetLogBodies(c *gin.Context) {
 		return
 	}
 	if !ok {
-		// 历史日志或未开启快照：无 bodies 行，返回空（前端 JsonBlock 显示「None」）。
-		common.ApiSuccess(c, gin.H{"request_data": "", "response_data": ""})
+		// 历史日志、未开启快照、或冷数据已迁移/清空/不可读：统一成功回空 + 明确提示，
+		// 绝不报错。message 为英文源串，前端按 i18n key 翻译展示。
+		common.ApiSuccess(c, gin.H{
+			"request_data":  "",
+			"response_data": "",
+			"message":       "No snapshot data. It may have been archived, migrated, or cleaned up.",
+		})
 		return
 	}
 	common.ApiSuccess(c, gin.H{

@@ -28,6 +28,7 @@ import {
   Camera,
   Clapperboard,
   CreditCard,
+  Database,
   FileText,
   FlaskConical,
   FolderSync,
@@ -136,6 +137,7 @@ const ADMIN_MENU_PERMISSION_BY_URL: Record<string, string> = {
   '/site-discount': ADMIN_MENU_ACTIONS.SITE_DISCOUNT,
   '/model-info': ADMIN_MENU_ACTIONS.MODEL_INFO,
   '/release-files': ADMIN_MENU_ACTIONS.RELEASE_FILES,
+  '/cold-storage': ADMIN_MENU_ACTIONS.COLD_STORAGE,
   '/system-info': ADMIN_MENU_ACTIONS.SYSTEM_INFO,
 }
 
@@ -588,6 +590,12 @@ export function useSidebarData(): SidebarData {
           title: t('Release files'),
           url: '/release-files',
           icon: Package,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Cold Storage Migration'),
+          url: '/cold-storage',
+          icon: Database,
           requiredRole: ROLE.ADMIN,
         },
       ],

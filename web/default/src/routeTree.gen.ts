@@ -64,6 +64,7 @@ import { Route as AuthenticatedDirectorIndexRouteImport } from './routes/_authen
 import { Route as AuthenticatedDashboardIndexRouteImport } from './routes/_authenticated/dashboard/index'
 import { Route as AuthenticatedCouponsIndexRouteImport } from './routes/_authenticated/coupons/index'
 import { Route as AuthenticatedCostCalculatorIndexRouteImport } from './routes/_authenticated/cost-calculator/index'
+import { Route as AuthenticatedColdStorageIndexRouteImport } from './routes/_authenticated/cold-storage/index'
 import { Route as AuthenticatedChannelsIndexRouteImport } from './routes/_authenticated/channels/index'
 import { Route as AuthenticatedChannelBillingIndexRouteImport } from './routes/_authenticated/channel-billing/index'
 import { Route as AuthenticatedCanvasIndexRouteImport } from './routes/_authenticated/canvas/index'
@@ -416,6 +417,12 @@ const AuthenticatedCostCalculatorIndexRoute =
   AuthenticatedCostCalculatorIndexRouteImport.update({
     id: '/cost-calculator/',
     path: '/cost-calculator/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedColdStorageIndexRoute =
+  AuthenticatedColdStorageIndexRouteImport.update({
+    id: '/cold-storage/',
+    path: '/cold-storage/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedChannelsIndexRoute =
@@ -806,6 +813,7 @@ export interface FileRoutesByFullPath {
   '/canvas/': typeof AuthenticatedCanvasIndexRoute
   '/channel-billing/': typeof AuthenticatedChannelBillingIndexRoute
   '/channels/': typeof AuthenticatedChannelsIndexRoute
+  '/cold-storage/': typeof AuthenticatedColdStorageIndexRoute
   '/cost-calculator/': typeof AuthenticatedCostCalculatorIndexRoute
   '/coupons/': typeof AuthenticatedCouponsIndexRoute
   '/dashboard/': typeof AuthenticatedDashboardIndexRoute
@@ -914,6 +922,7 @@ export interface FileRoutesByTo {
   '/canvas': typeof AuthenticatedCanvasIndexRoute
   '/channel-billing': typeof AuthenticatedChannelBillingIndexRoute
   '/channels': typeof AuthenticatedChannelsIndexRoute
+  '/cold-storage': typeof AuthenticatedColdStorageIndexRoute
   '/cost-calculator': typeof AuthenticatedCostCalculatorIndexRoute
   '/coupons': typeof AuthenticatedCouponsIndexRoute
   '/dashboard': typeof AuthenticatedDashboardIndexRoute
@@ -1026,6 +1035,7 @@ export interface FileRoutesById {
   '/_authenticated/canvas/': typeof AuthenticatedCanvasIndexRoute
   '/_authenticated/channel-billing/': typeof AuthenticatedChannelBillingIndexRoute
   '/_authenticated/channels/': typeof AuthenticatedChannelsIndexRoute
+  '/_authenticated/cold-storage/': typeof AuthenticatedColdStorageIndexRoute
   '/_authenticated/cost-calculator/': typeof AuthenticatedCostCalculatorIndexRoute
   '/_authenticated/coupons/': typeof AuthenticatedCouponsIndexRoute
   '/_authenticated/dashboard/': typeof AuthenticatedDashboardIndexRoute
@@ -1138,6 +1148,7 @@ export interface FileRouteTypes {
     | '/canvas/'
     | '/channel-billing/'
     | '/channels/'
+    | '/cold-storage/'
     | '/cost-calculator/'
     | '/coupons/'
     | '/dashboard/'
@@ -1246,6 +1257,7 @@ export interface FileRouteTypes {
     | '/canvas'
     | '/channel-billing'
     | '/channels'
+    | '/cold-storage'
     | '/cost-calculator'
     | '/coupons'
     | '/dashboard'
@@ -1357,6 +1369,7 @@ export interface FileRouteTypes {
     | '/_authenticated/canvas/'
     | '/_authenticated/channel-billing/'
     | '/_authenticated/channels/'
+    | '/_authenticated/cold-storage/'
     | '/_authenticated/cost-calculator/'
     | '/_authenticated/coupons/'
     | '/_authenticated/dashboard/'
@@ -1812,6 +1825,13 @@ declare module '@tanstack/react-router' {
       path: '/cost-calculator'
       fullPath: '/cost-calculator/'
       preLoaderRoute: typeof AuthenticatedCostCalculatorIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/cold-storage/': {
+      id: '/_authenticated/cold-storage/'
+      path: '/cold-storage'
+      fullPath: '/cold-storage/'
+      preLoaderRoute: typeof AuthenticatedColdStorageIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/channels/': {
@@ -2360,6 +2380,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedCanvasIndexRoute: typeof AuthenticatedCanvasIndexRoute
   AuthenticatedChannelBillingIndexRoute: typeof AuthenticatedChannelBillingIndexRoute
   AuthenticatedChannelsIndexRoute: typeof AuthenticatedChannelsIndexRoute
+  AuthenticatedColdStorageIndexRoute: typeof AuthenticatedColdStorageIndexRoute
   AuthenticatedCostCalculatorIndexRoute: typeof AuthenticatedCostCalculatorIndexRoute
   AuthenticatedCouponsIndexRoute: typeof AuthenticatedCouponsIndexRoute
   AuthenticatedDashboardIndexRoute: typeof AuthenticatedDashboardIndexRoute
@@ -2432,6 +2453,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedCanvasIndexRoute: AuthenticatedCanvasIndexRoute,
   AuthenticatedChannelBillingIndexRoute: AuthenticatedChannelBillingIndexRoute,
   AuthenticatedChannelsIndexRoute: AuthenticatedChannelsIndexRoute,
+  AuthenticatedColdStorageIndexRoute: AuthenticatedColdStorageIndexRoute,
   AuthenticatedCostCalculatorIndexRoute: AuthenticatedCostCalculatorIndexRoute,
   AuthenticatedCouponsIndexRoute: AuthenticatedCouponsIndexRoute,
   AuthenticatedDashboardIndexRoute: AuthenticatedDashboardIndexRoute,

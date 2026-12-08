@@ -6,6 +6,8 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+
+	"gorm.io/gorm"
 )
 
 // ErrDesktopUsageQuery marks invalid bounded input, not an internal DB failure.
@@ -66,11 +68,23 @@ func GetDesktopUsageLogs(ctx context.Context, userID int, query dto.DesktopUsage
 	previews := make(map[string]inputPreview, len(items))
 	// Stream hot and archived rows so a page does not retain every full request body
 	// in memory, and moving a snapshot out of log_bodies does not remove its preview.
-	for _, bodyModel := range []any{&LogBody{}, &LogBodyArchive{}} {
-		rows, bodyErr := DB.WithContext(ctx).Model(bodyModel).Select("request_id", "request_data").Where("request_id IN ?", requestIDs).Rows()
+	// 冷表可能已被迁移/清空或外接库不可达：任一来源失败只丢预览，绝不丢日志页本身。
+	type bodySource struct {
+		db    *gorm.DB
+		model any
+	}
+	sources := []bodySource{{DB, &LogBody{}}}
+	if logBodyArchiveReadEnabled() {
+		sources = append(sources, bodySource{DB, &LogBodyArchive{}})
+		if logBodyArchiveExternalDB != nil {
+			sources = append(sources, bodySource{logBodyArchiveExternalDB, &LogBodyArchive{}})
+		}
+	}
+	for _, source := range sources {
+		rows, bodyErr := source.db.WithContext(ctx).Model(source.model).Select("request_id", "request_data").Where("request_id IN ?", requestIDs).Rows()
 		if bodyErr != nil {
 			common.SysError("desktop usage input snapshots unavailable: " + bodyErr.Error())
-			return items, total, nil
+			continue
 		}
 		for rows.Next() {
 			var requestID, requestData string
