@@ -39,6 +39,8 @@ export interface ModelDiscountRowsEditorProps {
   emptyTitle: string
   emptyDescription?: string
   className?: string
+  /** 锁定全部行输入与删除（如上游折扣勾选「无折扣」时按原价整表提交） */
+  disabled?: boolean
 }
 
 /**
@@ -130,6 +132,7 @@ export function ModelDiscountRowsEditor(props: ModelDiscountRowsEditorProps) {
                     max={MAX_PERCENT}
                     step={PERCENT_STEP}
                     value={row.percent}
+                    disabled={props.disabled}
                     onChange={(event) =>
                       updateRow(row.id, { percent: event.target.value })
                     }
@@ -149,6 +152,7 @@ export function ModelDiscountRowsEditor(props: ModelDiscountRowsEditorProps) {
                       type='button'
                       variant='ghost'
                       size='icon-sm'
+                      disabled={props.disabled}
                       className='text-destructive hover:text-destructive shrink-0'
                       onClick={() =>
                         props.onRowsChange(

@@ -22,6 +22,7 @@ import { describe, test } from 'node:test'
 import {
   buildDiscountRows,
   discountRowsToMap,
+  isNoDiscountMap,
   validateDiscountRows,
 } from './model-discount-rows'
 
@@ -54,6 +55,23 @@ describe('model discount rows', () => {
       'gpt-4o': 0.85,
     })
     assert.deepEqual(discountRowsToMap(rows), { 'gpt-4o': 0.85 })
+  })
+
+  test('opening and saving untouched rows submits an empty map (stays unconfigured)', () => {
+    const rows = buildDiscountRows(['gpt-4o', 'claude-opus-5'], {})
+    assert.deepEqual(discountRowsToMap(rows), {})
+  })
+
+  test('explicit no-discount map is non-empty with every key at full price', () => {
+    assert.equal(isNoDiscountMap({}), false)
+    assert.equal(isNoDiscountMap({ 'gpt-4o': 0.8 }), false)
+    assert.equal(isNoDiscountMap({ 'gpt-4o': 1, 'claude-opus-5': 0.8 }), false)
+    assert.equal(isNoDiscountMap({ 'gpt-4o': 1, 'claude-opus-5': 1 }), true)
+  })
+
+  test('saved full-price rows redisplay at 100% for the no-discount checkbox', () => {
+    const rows = buildDiscountRows(['gpt-4o'], { 'gpt-4o': 1 })
+    assert.equal(rows[0].percent, '100')
   })
 
   test('percent converts to the backend 4-decimal ratio without float tails', () => {

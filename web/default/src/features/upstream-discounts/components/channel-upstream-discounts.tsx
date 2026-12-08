@@ -27,12 +27,14 @@ import { SectionPageLayout } from '@/components/layout'
 import {
   buildDiscountRows,
   discountRowsToMap,
+  isNoDiscountMap,
   MAX_PERCENT,
   validateDiscountRows,
   type DiscountRow,
 } from '@/components/model-discount-rows'
 import { ModelDiscountRowsEditor } from '@/components/model-discount-rows-editor'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 
 import { getUpstreamDiscounts, saveUpstreamDiscounts } from '../api'
 
@@ -40,9 +42,10 @@ const route = getRouteApi('/_authenticated/upstream-discounts/$channelId')
 
 const BULK_PERCENTS = [95, 90, 85, 80, 50]
 
-// 单渠道进货折扣编辑：行清单 = 渠道在线模型 ∪ 已配置折扣键；停在 100% 的行
-// 不提交（缺失键 = 未配置折扣 = 日志不记录上游金额）。保存后后端广播渠道缓存
-// 失效，计费热路径立即使用新折扣。
+// 单渠道进货折扣编辑：行清单 = 渠道在线模型 ∪ 已配置折扣键；未勾选「无折扣」时
+// 停在 100% 的行不提交（缺失键 = 未配置折扣 = 日志不记录上游金额）；勾选「无折扣」
+// 则整表按全价 1.0 提交，渠道算「已配置」且按原价记录上游成本。保存后后端广播
+// 渠道缓存失效，计费热路径立即使用新折扣。
 export function ChannelUpstreamDiscounts() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -52,6 +55,8 @@ export function ChannelUpstreamDiscounts() {
   const validId = Number.isInteger(id) && id > 0
 
   const [rows, setRows] = useState<DiscountRow[]>([])
+  const [noDiscount, setNoDiscount] = useState(false)
+  const rowsBeforeNoDiscountRef = useRef<DiscountRow[] | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const initializedRef = useRef(false)
 
@@ -74,7 +79,23 @@ export function ChannelUpstreamDiscounts() {
     if (initializedRef.current || !data) return
     initializedRef.current = true
     setRows(buildDiscountRows(data.models, data.discounts))
+    // 已存记录全为全价 1.0 = 显式「无折扣」配置，回显勾选。
+    setNoDiscount(isNoDiscountMap(data.discounts))
   }, [data])
+
+  const toggleNoDiscount = (checked: boolean) => {
+    setNoDiscount(checked)
+    if (checked) {
+      // 锁定前快照行值，取消勾选时恢复，避免误勾丢已编辑的折扣。
+      rowsBeforeNoDiscountRef.current = rows
+      setRows((prev) =>
+        prev.map((row) => ({ ...row, percent: String(MAX_PERCENT) }))
+      )
+    } else if (rowsBeforeNoDiscountRef.current) {
+      setRows(rowsBeforeNoDiscountRef.current)
+      rowsBeforeNoDiscountRef.current = null
+    }
+  }
 
   const validationError = validateDiscountRows(rows, t)
   const canSave =
@@ -84,7 +105,12 @@ export function ChannelUpstreamDiscounts() {
     if (!canSave) return
     setIsSubmitting(true)
     try {
-      const result = await saveUpstreamDiscounts(id, discountRowsToMap(rows))
+      // 勾选「无折扣」：整表按全价 1.0 提交（后端 (0,1] 校验接受 1.0），
+      // 渠道从此算「已配置」，计费按官方价 100% 快照上游成本。
+      const discounts = noDiscount
+        ? Object.fromEntries(rows.map((row) => [row.model.trim(), 1]))
+        : discountRowsToMap(rows)
+      const result = await saveUpstreamDiscounts(id, discounts)
       if (!result.success) {
         toast.error(result.message || t('Failed to save upstream discounts'))
         return
@@ -143,16 +169,19 @@ export function ChannelUpstreamDiscounts() {
       <SectionPageLayout.Actions>{backToList}</SectionPageLayout.Actions>
       <SectionPageLayout.Content>
         <div className='max-w-3xl space-y-4'>
-          <p className='text-muted-foreground text-xs'>
-            {t(
-              'Purchase price = official model price × upstream discount. Rows left at 100% are not stored and no upstream cost is recorded for them.'
-            )}
-          </p>
+          {!noDiscount && (
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Purchase price = official model price × upstream discount. Rows left at 100% are not stored and no upstream cost is recorded for them.'
+              )}
+            </p>
+          )}
 
           <ModelDiscountRowsEditor
             rows={rows}
             onRowsChange={setRows}
             isLoading={isLoading}
+            disabled={noDiscount}
             emptyTitle={t('No models on this channel')}
           />
 
@@ -167,6 +196,7 @@ export function ChannelUpstreamDiscounts() {
                   type='button'
                   variant='outline'
                   size='sm'
+                  disabled={noDiscount}
                   className='h-7 px-2 font-mono text-xs'
                   onClick={() =>
                     setRows((prev) =>
@@ -181,6 +211,7 @@ export function ChannelUpstreamDiscounts() {
                 type='button'
                 variant='ghost'
                 size='sm'
+                disabled={noDiscount}
                 className='h-7 px-2 text-xs'
                 onClick={() =>
                   setRows((prev) =>
@@ -195,6 +226,23 @@ export function ChannelUpstreamDiscounts() {
               </Button>
             </div>
           )}
+
+          <label className='flex cursor-pointer items-start gap-2 text-sm select-none'>
+            <Checkbox
+              checked={noDiscount}
+              disabled={rows.length === 0}
+              onCheckedChange={(v) => toggleNoDiscount(v === true)}
+              className='mt-0.5'
+            />
+            <span>
+              {t('No discount (100% list price)')}
+              <span className='text-muted-foreground block text-xs'>
+                {t(
+                  'Mark this channel as configured with no discount: upstream cost is recorded at 100% of the official price.'
+                )}
+              </span>
+            </span>
+          </label>
 
           {validationError ? (
             <p className='text-destructive text-xs'>{validationError}</p>

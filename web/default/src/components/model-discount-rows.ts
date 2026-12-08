@@ -64,6 +64,15 @@ export function buildDiscountRows(
     })
 }
 
+/**
+ * 显式「无折扣」配置：非空且所有键都是全价 1.0。
+ * 与「未配置」（空 map，不记录上游成本）区分：无折扣仍按原价 100% 记录上游成本。
+ */
+export function isNoDiscountMap(discounts: Record<string, number>): boolean {
+  const values = Object.values(discounts)
+  return values.length > 0 && values.every((value) => value === 1)
+}
+
 /** 停在原价的行不提交：缺失键即原价，避免把 1.0 写进折扣表造成整表膨胀。 */
 export function discountRowsToMap(rows: DiscountRow[]): Record<string, number> {
   const discounts: Record<string, number> = {}

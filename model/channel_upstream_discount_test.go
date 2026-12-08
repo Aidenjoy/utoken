@@ -91,6 +91,34 @@ func TestGetUpstreamDiscountConfiguredChannelIds(t *testing.T) {
 	assert.Empty(t, ids)
 }
 
+// TestUpstreamDiscountNoDiscountConfiguredStatus 锁定显式「无折扣」配置口径：
+// 全价 1.0 的非空折扣记录算「已配置」（列表状态标签与统计口径同源），
+// 空保存（打开配置页未改直接保存的等价载荷）仍算未配置，不得被「保存过就算配置」覆盖。
+func TestUpstreamDiscountNoDiscountConfiguredStatus(t *testing.T) {
+	truncateTables(t)
+	seedChannelBillingChannel(t, 1, "volcengine-ark")
+
+	ids, err := GetUpstreamDiscountConfiguredChannelIds()
+	require.NoError(t, err)
+	assert.Empty(t, ids)
+
+	// 勾选「无折扣」保存：整表按全价 1.0 提交。
+	require.NoError(t, SaveChannelUpstreamDiscounts(1, ChannelUpstreamDiscounts{"doubao-pro": 1}))
+	ids, err = GetUpstreamDiscountConfiguredChannelIds()
+	require.NoError(t, err)
+	assert.Equal(t, []int{1}, ids)
+
+	got, err := GetChannelUpstreamDiscountsRaw(1)
+	require.NoError(t, err)
+	assert.Equal(t, ChannelUpstreamDiscounts{"doubao-pro": 1}, got)
+
+	// 取消勾选后保存：行全部停在 100% 不提交，等价空 map，回到未配置。
+	require.NoError(t, SaveChannelUpstreamDiscounts(1, ChannelUpstreamDiscounts{}))
+	ids, err = GetUpstreamDiscountConfiguredChannelIds()
+	require.NoError(t, err)
+	assert.Empty(t, ids)
+}
+
 // seedDiscountCacheChannel 建渠道及其能力行：reloadChannelCacheFromDB 按能力表
 // 初始化分组 map，缺能力行的分组会触发 nil map（生产由能力同步保证）。
 func seedDiscountCacheChannel(t *testing.T, id int) {
