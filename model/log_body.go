@@ -18,7 +18,7 @@ import (
 //
 // RequestData/ResponseData 刻意不加 gorm type 标签：string 默认映射为
 // MySQL longtext / PostgreSQL text / SQLite text，跨库都是大文本，配合应用层
-// 截断（见 controller 侧 maxRelayBodySnapshotBytes）杜绝字段溢出报错。
+// 截断（见 service/logsnapshot）杜绝字段溢出报错。
 type LogBody struct {
 	Id           int64  `json:"id" gorm:"primary_key;AUTO_INCREMENT"`
 	RequestId    string `json:"request_id" gorm:"type:varchar(64);uniqueIndex"`

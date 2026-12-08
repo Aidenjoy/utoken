@@ -22,6 +22,7 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/logsnapshot"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -714,9 +715,12 @@ func RelayTask(c *gin.Context) {
 			}
 		}
 		task.Data = result.TaskData
-		task.RequestData = snapshotRedactedRequestBody(c)
+		// 快照只处理落库副本：素材引用从原始请求体提取（不受截断影响），
+		// request_data 列是 JSON 列，截断兜底也保证合法 JSON。
+		rawRequest := snapshotRelayRequestBody(c)
+		task.RequestData = logsnapshot.PrepareJSON(rawRequest, maxTaskRequestSnapshotBytes)
 		task.Action = relayInfo.Action
-		assetIDs := middleware.ExtractAssetIDs(task.RequestData)
+		assetIDs := middleware.ExtractAssetIDs(rawRequest)
 		if err := model.RecordAssetInference(task.UserId, task.ChannelId, assetIDs, task.SubmitTime); err != nil {
 			common.SysError("record asset inference error: " + err.Error())
 		}
@@ -732,48 +736,23 @@ func RelayTask(c *gin.Context) {
 	}
 }
 
-// maxTaskRequestSnapshotBytes 传入参数快照的落库上限。RedactBase64 已截断 base64 媒体，
-// 仍设上限兜底（超长 prompt / 大量 URL），超限则放弃快照以免撑爆 tasks 行。
+// maxTaskRequestSnapshotBytes 任务「传入参数」快照的落库上限。tasks.request_data
+// 是 JSON 列且随行频繁读取，上限比 log_bodies 更紧；超限走 logsnapshot.PrepareJSON
+// 结构化截断（保留系统提示词与首尾消息），不再整条放弃快照。
 const maxTaskRequestSnapshotBytes = 256 * 1024
 
-// snapshotRedactedRequestBody 抓取用户提交的原始 JSON 请求体并脱敏后作为「传入参数」快照。
-// 与 task.Data（上游响应快照）对称落库，保证任务 ID 查询结果过期后仍可回溯入参。
-// 仅快照 application/json 请求体（multipart 直传含二进制不入库）；base64 媒体按 DEBUG
-// 日志同一口径截断、URL 原样保留。读取失败/超限时返回 nil（调用方落空列）。
-func snapshotRedactedRequestBody(c *gin.Context) []byte {
-	if !strings.Contains(c.Request.Header.Get("Content-Type"), "application/json") {
-		return nil
-	}
-	storage, err := common.GetBodyStorage(c)
-	if err != nil {
-		return nil
-	}
-	raw, err := storage.Bytes()
-	if err != nil || len(raw) == 0 {
-		return nil
-	}
-	redacted := logger.RedactBase64(raw)
-	if len(redacted) > maxTaskRequestSnapshotBytes {
-		return nil
-	}
-	return redacted
-}
-
-// maxRelayBodySnapshotBytes 使用日志请求/返回体快照的单侧上限（1MB）。语言模型长上下文
-// 足以覆盖（约 25 万 token）；超限即停抄并加截断标记，log_bodies 字段为跨库大文本
-// （MySQL longtext / PG text / SQLite text），不会溢出报错。
-const maxRelayBodySnapshotBytes = 1 << 20
-
-// relaySnapshotTruncMark 快照超限截断处追加的标记，便于前端/排查者一眼看出内容被裁剪。
-const relaySnapshotTruncMark = "...(truncated)"
-
-// relayBodyWriter 包装 gin.ResponseWriter，把写给客户端的响应字节旁路复制进有限大小
-// 缓冲区（仿 middleware/audit.go 的 auditResponseWriter capped-tee）：流式 SSE 逐块累积、
-// 非流式整包、错误体同样入缓冲；超过上限即停抄，避免大响应占用过多内存。
+// relayBodyWriter 包装 gin.ResponseWriter，把写给客户端的响应字节旁路复制进有限
+// 大小缓冲：前 headCap 字节进头部缓冲，其余进只保留最近字节的尾部环形缓冲
+// （SSE 流结尾通常带 usage/终止事件，对查错更有价值）。客户端永远收到全量字节；
+// 超限时 snapshot() 拼装「头部 + 截断标记 + 尾部」，标记含原始总字节数。
 type relayBodyWriter struct {
 	gin.ResponseWriter
-	body    *bytes.Buffer
-	maxSize int
+	body    *bytes.Buffer // 头部缓冲（前 headCap 字节）
+	ring    []byte        // 尾部环形缓冲
+	ringPos int           // 环形缓冲下一写入位置
+	ringLen int           // 环形缓冲有效字节数（≤ len(ring)）
+	headCap int
+	total   int // 写给客户端的响应总字节数
 }
 
 func (w *relayBodyWriter) Write(b []byte) (int, error) {
@@ -787,38 +766,85 @@ func (w *relayBodyWriter) WriteString(s string) (int, error) {
 }
 
 func (w *relayBodyWriter) capture(b []byte) {
-	if w.body.Len() >= w.maxSize {
+	w.total += len(b)
+	if w.body.Len() < w.headCap {
+		remain := w.headCap - w.body.Len()
+		if len(b) <= remain {
+			w.body.Write(b)
+			return
+		}
+		w.body.Write(b[:remain])
+		b = b[remain:]
+	}
+	if len(w.ring) == 0 {
 		return
 	}
-	if remain := w.maxSize - w.body.Len(); len(b) <= remain {
-		w.body.Write(b)
-	} else {
-		w.body.Write(b[:remain])
+	for len(b) > 0 {
+		n := copy(w.ring[w.ringPos:], b)
+		w.ringPos = (w.ringPos + n) % len(w.ring)
+		w.ringLen += n
+		if w.ringLen > len(w.ring) {
+			w.ringLen = len(w.ring)
+		}
+		b = b[n:]
 	}
 }
 
+// snapshot 返回旁路捕获的响应快照：未超头部容量时即完整响应；超限时拼装
+// 头部 + 文本截断标记（含原始字节数）+ 尾部，总长不超过落库上限。
+func (w *relayBodyWriter) snapshot() []byte {
+	if w.total <= w.headCap {
+		return w.body.Bytes()
+	}
+	// 总量未超过 head+ring 容量时，尾部只取超出 head 的部分，避免重复保留。
+	tailWant := w.total - w.headCap
+	if tailWant > w.ringLen {
+		tailWant = w.ringLen
+	}
+	tail := make([]byte, 0, tailWant)
+	if tailWant > 0 {
+		oldest := (w.ringPos - w.ringLen + len(w.ring)) % len(w.ring)
+		idx := (oldest + (w.ringLen - tailWant)) % len(w.ring)
+		for i := 0; i < tailWant; i++ {
+			tail = append(tail, w.ring[idx])
+			idx = (idx + 1) % len(w.ring)
+		}
+	}
+	omitted := w.total - w.headCap - tailWant
+	out := make([]byte, 0, w.body.Len()+len(tail)+128)
+	out = append(out, w.body.Bytes()...)
+	if omitted > 0 {
+		out = append(out, fmt.Sprintf("\n...[snapshot truncated: original_bytes=%d, omitted_bytes=%d]...\n", w.total, omitted)...)
+	}
+	out = append(out, tail...)
+	return out
+}
+
 // newRelayBodyWriter 在同步中继入口包装 c.Writer 并返回捕获器。realtime(WebSocket)
-// 走二进制帧不适用，调用方需自行跳过。
+// 走二进制帧不适用，调用方需自行跳过。头尾容量各占落库上限一半，预留截断标记空间。
 func newRelayBodyWriter(c *gin.Context) *relayBodyWriter {
+	capture := operation_setting.GetLogSnapshotMaxBytes() - 128
+	headCap := capture / 2
 	w := &relayBodyWriter{
 		ResponseWriter: c.Writer,
 		body:           bytes.NewBuffer(nil),
-		maxSize:        maxRelayBodySnapshotBytes,
+		ring:           make([]byte, capture-headCap),
+		headCap:        headCap,
 	}
 	c.Writer = w
 	return w
 }
 
 // saveRelayBodySnapshot 在 Relay handler 返回后把请求/返回体快照异步落库，不阻塞响应。
-// 两侧各自 RedactBase64 + 超限截断（追加 ...(truncated) 标记）；requestId 为空或两体皆空
-// 时 SaveLogBody 自身跳过。缓冲在 handler 返回后不再被写入，异步读取安全。
-// 输出侧优先用 info.ResponseSnapshot（上游原始响应）：客户端断开时旁路捕获
-// 只有心跳评论甚至为空，不能代表真实输出。
+// 两侧各自经 logsnapshot.Prepare 剥离二进制并按配置截断（含「已截断」元信息）；
+// requestId 为空或两体皆空时 SaveLogBody 自身跳过。缓冲在 handler 返回后不再被写入，
+// 异步读取安全。输出侧优先用 info.ResponseSnapshot（上游原始响应）：客户端断开时
+// 旁路捕获只有心跳评论甚至为空，不能代表真实输出。
 func saveRelayBodySnapshot(c *gin.Context, requestId string, w *relayBodyWriter, info *relaycommon.RelayInfo) {
 	if w == nil {
 		return
 	}
-	response := w.body.Bytes()
+	response := w.snapshot()
 	if info != nil && len(info.ResponseSnapshot) > 0 {
 		response = info.ResponseSnapshot
 	}
@@ -833,11 +859,12 @@ func saveRelayBodySnapshotData(c *gin.Context, requestId string, response []byte
 	saveBodySnapshotData(c, requestId, snapshotRelayRequestBody(c), response)
 }
 
-// saveBodySnapshotData 按 request_id 落库请求/响应快照：两侧各自超限截断（追加
-// ...(truncated) 标记；请求侧脱敏由调用方完成），两体皆空跳过，异步写库不阻塞响应。
+// saveBodySnapshotData 按 request_id 落库请求/响应快照：两侧各自经 logsnapshot.Prepare
+// 剥离二进制、超限结构化截断（保留系统提示词与首尾消息，写入截断元信息），
+// 两体皆空跳过，异步写库不阻塞响应。只处理副本，不影响转发与计费。
 func saveBodySnapshotData(c *gin.Context, requestId string, request, response []byte) {
-	reqBody := truncateRelaySnapshot(request)
-	respBody := truncateRelaySnapshot(logger.RedactBase64(response))
+	reqBody := logsnapshot.Prepare(request)
+	respBody := logsnapshot.Prepare(response)
 	if len(reqBody) == 0 && len(respBody) == 0 {
 		return
 	}
@@ -851,10 +878,11 @@ func saveBodySnapshotData(c *gin.Context, requestId string, request, response []
 // apiCallRequestSnapshot 抓取非计费 API 调用审计行的「传入参数」：AK/SK 验签已把原始
 // 请求体放进上下文（素材库 Action）；其余 JSON 请求复用中继的 body 存储；GET/DELETE 等
 // 无 body 请求回退「方法 路径?查询」，保证查询类接口的传入参数不为空。
+// 二进制剥离与截断统一由 saveBodySnapshotData 的 logsnapshot.Prepare 完成。
 func apiCallRequestSnapshot(c *gin.Context) []byte {
 	if raw, ok := c.Get(middleware.ArkRawBodyKey); ok {
 		if b, ok := raw.([]byte); ok && len(b) > 0 {
-			return logger.RedactBase64(b)
+			return b
 		}
 	}
 	if strings.Contains(c.Request.Header.Get("Content-Type"), "application/json") {
@@ -877,13 +905,13 @@ func saveApiCallBodySnapshot(c *gin.Context, requestId string, isQuery bool, w *
 	if w == nil || (isQuery && !common.LogQueryApiCallEnabled) {
 		return
 	}
-	saveBodySnapshotData(c, requestId, apiCallRequestSnapshot(c), w.body.Bytes())
+	saveBodySnapshotData(c, requestId, apiCallRequestSnapshot(c), w.snapshot())
 }
 
-// snapshotRelayRequestBody 抓取使用日志的「传入参数」：仅 application/json 请求体
-// （multipart 直传含二进制不入库），base64 媒体按 DEBUG 日志同口径截断、URL 原样保留。
-// 与任务侧 snapshotRedactedRequestBody 的区别：不在超限时返回 nil，交由 truncateRelaySnapshot
-// 按 maxRelayBodySnapshotBytes 截断加标记（长上下文仍需保留可用前缀）。
+// snapshotRelayRequestBody 抓取使用日志的「传入参数」原始 JSON 请求体：仅
+// application/json 请求体（multipart 直传含二进制不入库）。二进制剥离与超限截断
+// 统一由 logsnapshot.Prepare / PrepareJSON 在落库前处理，这里返回未脱敏原始字节，
+// 供素材引用提取（ExtractAssetIDs）等需要完整原文的路径复用。
 func snapshotRelayRequestBody(c *gin.Context) []byte {
 	if !strings.Contains(c.Request.Header.Get("Content-Type"), "application/json") {
 		return nil
@@ -896,19 +924,7 @@ func snapshotRelayRequestBody(c *gin.Context) []byte {
 	if err != nil || len(raw) == 0 {
 		return nil
 	}
-	return logger.RedactBase64(raw)
-}
-
-// truncateRelaySnapshot 按 maxRelayBodySnapshotBytes 截断快照，超限处追加 ...(truncated) 标记。
-// 截断可能破坏 JSON 合法性，但快照仅供查错、前端 pretty 失败时按原文展示即可。
-func truncateRelaySnapshot(b []byte) []byte {
-	if len(b) <= maxRelayBodySnapshotBytes {
-		return b
-	}
-	out := make([]byte, 0, maxRelayBodySnapshotBytes+len(relaySnapshotTruncMark))
-	out = append(out, b[:maxRelayBodySnapshotBytes]...)
-	out = append(out, relaySnapshotTruncMark...)
-	return out
+	return raw
 }
 
 // respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）

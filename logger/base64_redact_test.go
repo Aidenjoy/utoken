@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -10,22 +11,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const base64Payload = "abcdefghijklmnopqrstuvwxyz0123" // 30 chars, kept in full
-const longBase64 = base64Payload + "MOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMORE"
+const base64Payload = "abcdefghijklmnopqrstuvwxyz0123" // 30 chars
+const longBase64 = base64Payload + "MOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMOREMORE"
 
-func TestRedactBase64KeepsJSONStructure(t *testing.T) {
+func TestRedactBinaryKeepsJSONStructureAndDropsPayload(t *testing.T) {
 	input := []byte(`{"image":["data:image/png;base64,` + longBase64 + `"],"model":"doubao-seedream-5-0","n":1,"temperature":0.7}`)
 
-	out := RedactBase64(input)
+	out := RedactBinary(input)
 
 	var parsed map[string]any
 	require.NoError(t, common.Unmarshal(out, &parsed), "redacted output must stay valid JSON")
 	assert.Equal(t, "doubao-seedream-5-0", parsed["model"])
-	assert.JSONEq(t, `{"image":["data:image/png;base64,`+base64Payload+`..."],"model":"doubao-seedream-5-0","n":1,"temperature":0.7}`, string(out))
+	placeholder := fmt.Sprintf("data:image/png;base64,[binary omitted: ~%d bytes]", len(longBase64)*3/4)
+	assert.JSONEq(t, `{"image":["`+placeholder+`"],"model":"doubao-seedream-5-0","n":1,"temperature":0.7}`, string(out))
+	assert.NotContains(t, string(out), base64Payload, "no payload content may survive redaction")
 }
 
-func TestRedactBase64OnlyTouchesBase64Values(t *testing.T) {
+func TestRedactBinaryOnlyTouchesBase64Values(t *testing.T) {
 	longURL := "https://example.com/img/" + strings.Repeat("a", 400) + ".png"
+	rawPlaceholder := fmt.Sprintf("[base64 omitted: ~%d bytes]", len(longBase64)*3/4)
+	uriPlaceholder := fmt.Sprintf("data:image/jpeg;base64,[binary omitted: ~%d bytes]", len(longBase64)*3/4)
 	cases := []struct {
 		name  string
 		input string
@@ -42,48 +47,43 @@ func TestRedactBase64OnlyTouchesBase64Values(t *testing.T) {
 			want:  `{"prompt":"` + strings.Repeat("a cat ", 60) + `"}`,
 		},
 		{
-			name:  "short data uri untouched",
-			input: `{"image":"data:image/png;base64,` + base64Payload + `","pad":"` + strings.Repeat("x ", 200) + `"}`,
-			want:  `{"image":"data:image/png;base64,` + base64Payload + `","pad":"` + strings.Repeat("x ", 200) + `"}`,
-		},
-		{
 			name:  "object key untouched",
 			input: `{"` + strings.Repeat("A", 300) + `":"value","pad":"` + strings.Repeat("y ", 60) + `"}`,
 			want:  `{"` + strings.Repeat("A", 300) + `":"value","pad":"` + strings.Repeat("y ", 60) + `"}`,
 		},
 		{
-			name:  "raw base64 value truncated",
+			name:  "raw base64 value replaced with size placeholder",
 			input: `{"source":{"type":"base64","media_type":"image/png","data":"` + longBase64 + `"},"pad":"` + strings.Repeat("z ", 20) + `"}`,
-			want:  `{"source":{"type":"base64","media_type":"image/png","data":"` + base64Payload + `..."},"pad":"` + strings.Repeat("z ", 20) + `"}`,
+			want:  `{"source":{"type":"base64","media_type":"image/png","data":"` + rawPlaceholder + `"},"pad":"` + strings.Repeat("z ", 20) + `"}`,
 		},
 		{
 			name:  "escaped quotes preserved",
 			input: `{"prompt":"he said \"hi\" to me ` + strings.Repeat("word ", 60) + `","image":"data:image/jpeg;base64,` + longBase64 + `"}`,
-			want:  `{"prompt":"he said \"hi\" to me ` + strings.Repeat("word ", 60) + `","image":"data:image/jpeg;base64,` + base64Payload + `..."}`,
+			want:  `{"prompt":"he said \"hi\" to me ` + strings.Repeat("word ", 60) + `","image":"` + uriPlaceholder + `"}`,
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, string(RedactBase64([]byte(tc.input))))
+			assert.Equal(t, tc.want, string(RedactBinary([]byte(tc.input))))
 		})
 	}
 }
 
-func TestRedactBase64LeavesSmallAndNonJSONInputAlone(t *testing.T) {
+func TestRedactBinaryLeavesSmallAndNonJSONInputAlone(t *testing.T) {
 	small := []byte(`{"image":"data:image/png;base64,AAAA"}`)
-	assert.Equal(t, string(small), string(RedactBase64(small)), "payloads below the raw-base64 threshold are returned unchanged")
+	assert.Equal(t, string(small), string(RedactBinary(small)), "inputs below the raw-base64 threshold are returned unchanged")
 
 	// 非 JSON（如 SSE 文本）且引号未闭合时，剩余内容必须原样输出。
 	plain := []byte("data: " + strings.Repeat("chunk ", 60) + `{"error":"unterminated`)
-	assert.Equal(t, string(plain), string(RedactBase64(plain)))
+	assert.Equal(t, string(plain), string(RedactBinary(plain)))
 }
 
-func TestRedactBase64DoesNotMutateInput(t *testing.T) {
+func TestRedactBinaryDoesNotMutateInput(t *testing.T) {
 	input := []byte(`{"image":"data:image/png;base64,` + longBase64 + `"}`)
 	original := strings.Clone(string(input))
 
-	_ = RedactBase64(input)
+	_ = RedactBinary(input)
 
 	assert.Equal(t, original, string(input), "the request body sent upstream must stay intact")
 }

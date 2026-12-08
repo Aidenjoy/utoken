@@ -336,7 +336,7 @@ func updateSunoTasks(ctx context.Context, channelId int, taskIds []string, taskM
 	var responseItems dto.TaskResponse[[]dto.SunoDataResponse]
 	err = common.Unmarshal(responseBody, &responseItems)
 	if err != nil {
-		logger.LogError(ctx, fmt.Sprintf("Get Suno Task parse body error2: %v, body: %s", err, string(responseBody)))
+		logger.LogError(ctx, fmt.Sprintf("Get Suno Task parse body error2: %v, body: %s", err, common.LocalLogPreview(string(responseBody))))
 		return err
 	}
 	if !responseItems.IsSuccess() {
@@ -605,7 +605,8 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		return fmt.Errorf("upstream task record not found (HTTP %d) for task %s", resp.StatusCode, taskId)
 	}
 
-	logger.LogDebugJSON(ctx, "updateVideoSingleTask response: %s", responseBody)
+	// 文件日志只记元信息：上游响应正文已落 tasks.data，不再双写。
+	logger.LogDebug(ctx, "updateVideoSingleTask upstream response: %d bytes", len(responseBody))
 
 	// 按用户 token 费率缩放上游响应中的 usage token 数（仅「按 seedance 计费」的
 	// 任务会被改写，其余原样返回）；必须在 ParseTaskResult / ApplyUpstreamTaskResult
@@ -616,8 +617,8 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	// try parse as New API response format
 	var responseItems dto.TaskResponse[model.Task]
 	if err = common.Unmarshal(responseBody, &responseItems); err == nil && responseItems.IsSuccess() {
-		logger.LogDebug(ctx, "updateVideoSingleTask parsed as new api response format: %+v", responseItems)
 		t := responseItems.Data
+		logger.LogDebug(ctx, "updateVideoSingleTask parsed as new api response format: task_id=%s status=%s", t.TaskID, t.Status)
 		taskResult.TaskID = t.TaskID
 		taskResult.Status = string(t.Status)
 		taskResult.Url = t.GetResultURL()
@@ -675,7 +676,7 @@ func ApplyUpstreamTaskResult(ctx context.Context, adaptor TaskPollingAdaptor, ta
 				taskResult = relaycommon.FailTaskInfo("upstream returned error")
 			} else {
 				// unknown error format, log original response
-				logger.LogError(ctx, fmt.Sprintf("Task %s returned empty status with unrecognized error format, response: %s", task.TaskID, string(responseBody)))
+				logger.LogError(ctx, fmt.Sprintf("Task %s returned empty status with unrecognized error format, response: %s", task.TaskID, common.LocalLogPreview(string(responseBody))))
 				taskResult = relaycommon.FailTaskInfo("upstream returned unrecognized message")
 			}
 		}
@@ -719,7 +720,6 @@ func ApplyUpstreamTaskResult(ctx context.Context, adaptor TaskPollingAdaptor, ta
 		}
 		shouldSettle = true
 	case model.TaskStatusFailure:
-		logger.LogJson(ctx, fmt.Sprintf("Task %s failed", task.TaskID), task)
 		task.Status = model.TaskStatusFailure
 		task.Progress = taskcommon.ProgressComplete
 		if task.FinishTime == 0 {

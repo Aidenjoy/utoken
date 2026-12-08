@@ -162,7 +162,8 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 			}
 		}
 
-		logger.LogDebugJSON(c, "Gemini request body: %s", jsonData)
+		// 文件日志只记元信息：请求/响应正文已落 log_bodies，不再双写。
+		logger.LogDebug(c, "Gemini upstream request: %d bytes", len(jsonData))
 
 		body, size, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
 		if err != nil {
@@ -268,7 +269,7 @@ func GeminiEmbeddingHandler(c *gin.Context, info *relaycommon.RelayInfo) (newAPI
 			return newAPIErrorFromParamOverride(err)
 		}
 	}
-	logger.LogDebugJSON(c, "Gemini embedding request body: %s", jsonData)
+	logger.LogDebug(c, "Gemini embedding upstream request: %d bytes", len(jsonData))
 	body, size, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())

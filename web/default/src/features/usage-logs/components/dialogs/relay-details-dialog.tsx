@@ -25,6 +25,7 @@ import {
   Info,
   LogIn,
   Monitor,
+  TriangleAlert,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -153,6 +154,52 @@ export function JsonBlock(props: {
 }
 
 // ============================================================================
+// Snapshot truncation notice — 落库快照被截断时向管理员明示原始规模。
+// ============================================================================
+
+export interface SnapshotTruncation {
+  originalBytes: number | null
+}
+
+// detectSnapshotTruncation 识别后端落库快照的两种截断标记：结构化截断写入
+// _snapshot_truncated 元信息（含 original_bytes），字节兜底（SSE/非 JSON）写入
+// [snapshot truncated: original_bytes=N, ...] 文本标记。返回 null 表示未截断。
+export function detectSnapshotTruncation(
+  text: string
+): SnapshotTruncation | null {
+  if (!text) return null
+  const metaIdx = text.indexOf('"_snapshot_truncated"')
+  if (metaIdx >= 0) {
+    const m = text.slice(metaIdx).match(/"original_bytes"\s*:\s*(\d+)/)
+    return { originalBytes: m ? Number(m[1]) : null }
+  }
+  const marker = text.match(/\[snapshot truncated: original_bytes=(\d+)/)
+  if (marker) return { originalBytes: Number(marker[1]) }
+  return null
+}
+
+function SnapshotTruncationNotice(props: { info: SnapshotTruncation }) {
+  const { t } = useTranslation()
+  const bytes = props.info.originalBytes
+  let size = ''
+  if (bytes != null) {
+    size =
+      bytes >= 1048576
+        ? `${(bytes / 1048576).toFixed(2)} MB`
+        : `${Math.max(1, Math.round(bytes / 1024))} KB`
+  }
+  return (
+    <p className='flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400'>
+      <TriangleAlert className='size-3.5 shrink-0' />
+      <span>
+        {t('Snapshot truncated')}
+        {size && ` · ${t('Original size: {{size}}', { size })}`}
+      </span>
+    </p>
+  )
+}
+
+// ============================================================================
 // Unified relay details dialog
 // ============================================================================
 
@@ -221,6 +268,8 @@ export function RelayDetailsDialog(props: RelayDetailsDialogProps) {
   }
 
   const basicRows = props.basicRows ?? []
+  const requestTruncation = detectSnapshotTruncation(props.requestJson)
+  const responseTruncation = detectSnapshotTruncation(props.responseJson)
 
   return (
     <Dialog
@@ -300,6 +349,9 @@ export function RelayDetailsDialog(props: RelayDetailsDialogProps) {
                 value={props.requestUrl}
               />
             )}
+            {requestTruncation && (
+              <SnapshotTruncationNotice info={requestTruncation} />
+            )}
             <JsonBlock
               json={props.requestJson}
               onCopy={copyToClipboard}
@@ -336,6 +388,9 @@ export function RelayDetailsDialog(props: RelayDetailsDialogProps) {
                 danger
                 value={props.failReason}
               />
+            )}
+            {responseTruncation && (
+              <SnapshotTruncationNotice info={responseTruncation} />
             )}
             <JsonBlock
               json={props.responseJson}

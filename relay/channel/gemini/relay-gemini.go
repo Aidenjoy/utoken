@@ -1507,7 +1507,7 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 	service.CloseResponseBodyGracefully(resp)
-	logger.LogDebugJSON(c, "Gemini response body: %s", responseBody)
+	logger.LogDebug(c, "Gemini upstream response: %d bytes", len(responseBody))
 	var geminiResponse dto.GeminiChatResponse
 	err = common.Unmarshal(responseBody, &geminiResponse)
 	if err != nil {
@@ -1685,7 +1685,7 @@ func GeminiNanoBananaImageHandler(c *gin.Context, info *relaycommon.RelayInfo, r
 	}
 	_ = resp.Body.Close()
 
-	logger.LogDebugJSON(c, "Gemini nanobanana image response body: %s", responseBody)
+	logger.LogDebug(c, "Gemini nanobanana image upstream response: %d bytes", len(responseBody))
 
 	var geminiResponse dto.GeminiChatResponse
 	if jsonErr := common.Unmarshal(responseBody, &geminiResponse); jsonErr != nil {
