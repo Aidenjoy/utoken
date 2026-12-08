@@ -502,3 +502,13 @@ export function getTaskUpstreamProfit(task: TaskLog): number | null {
   if (task.billing_source === 'subscription') return null
   return (task.quota ?? 0) - paid
 }
+
+/**
+ * 请求 ID 的中间省略展示：长 ID 保留前 8 位与后 6 位、中间以 … 代替，
+ * 便于目测比对首尾；完整值由悬停提示展示，复制按钮始终复制完整 ID。
+ * 不超过 16 位的短 ID 原样展示。
+ */
+export function formatRequestIdDisplay(requestId: string): string {
+  if (requestId.length <= 16) return requestId
+  return `${requestId.slice(0, 8)}…${requestId.slice(-6)}`
+}
