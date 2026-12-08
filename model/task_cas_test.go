@@ -57,6 +57,7 @@ func TestMain(m *testing.M) {
 		&SystemInstance{},
 		&SystemTask{},
 		&SystemTaskLock{},
+		&ColdStorageConfig{},
 		&DirectorAsset{},
 		&DirectorUserToken{},
 		&ChannelUpstreamRecharge{},
@@ -96,6 +97,7 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM system_instances")
 		DB.Exec("DELETE FROM system_task_locks")
 		DB.Exec("DELETE FROM system_tasks")
+		DB.Exec("DELETE FROM cold_storage_config")
 		DB.Exec("DELETE FROM channel_upstream_recharges")
 		DB.Exec("DELETE FROM channel_upstream_reconciliations")
 		DB.Exec("DELETE FROM upstream_trial_plans")

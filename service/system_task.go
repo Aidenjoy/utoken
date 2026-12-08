@@ -46,6 +46,13 @@ type ScheduledSystemTaskHandler interface {
 	NewPayload() any
 }
 
+// SystemTaskLockGroupHandler 允许 handler 声明与任务类型不同的锁组：声明同一
+// LockGroup 的类型共用一把 per-group 锁，跨类型互斥（如冷数据迁移与日志体归档）。
+type SystemTaskLockGroupHandler interface {
+	SystemTaskHandler
+	LockGroup() string
+}
+
 var (
 	systemTaskHandlersMu sync.RWMutex
 	systemTaskHandlers   = map[string]SystemTaskHandler{}
@@ -238,7 +245,11 @@ func runSystemTaskClaimPass(runnerID string) {
 		if task == nil {
 			continue
 		}
-		claimedTask, claimed, err := model.ClaimSystemTask(task.ID, handler.Type(), runnerID, systemTaskLockUntil())
+		lockGroup := handler.Type()
+		if grouped, ok := handler.(SystemTaskLockGroupHandler); ok {
+			lockGroup = grouped.LockGroup()
+		}
+		claimedTask, claimed, err := model.ClaimSystemTaskWithLockGroup(task.ID, handler.Type(), lockGroup, runnerID, systemTaskLockUntil())
 		if err != nil {
 			logger.LogWarn(context.Background(), fmt.Sprintf("system task claim failed: %v", err))
 			continue

@@ -550,6 +550,18 @@ func SetApiRouter(router *gin.Engine) {
 			systemTaskRoute.GET("/current", controller.GetCurrentSystemTask)
 			systemTaskRoute.GET("/:task_id", controller.GetSystemTask)
 		}
+		// 冷库配置 + 冷数据迁移（运营工作台）：整页授权，默认仅超管。
+		coldStorageRoute := apiRouter.Group("/cold-storage")
+		coldStorageRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.MenuColdStorage))
+		{
+			coldStorageRoute.GET("/config", controller.GetColdStorageConfig)
+			coldStorageRoute.PUT("/config", controller.SaveColdStorageConfig)
+			coldStorageRoute.POST("/config/test", controller.TestColdStorageConnection)
+			coldStorageRoute.GET("/migration/status", controller.GetColdMigrationStatus)
+			coldStorageRoute.POST("/migration/start", controller.StartColdMigration)
+			coldStorageRoute.POST("/migration/control", controller.ControlColdMigration)
+			coldStorageRoute.POST("/migration/purge", controller.StartColdMigrationPurge)
+		}
 		systemInfoRoute := apiRouter.Group("/system-info")
 		systemInfoRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.MenuSystemInfo))
 		{

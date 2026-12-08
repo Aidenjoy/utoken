@@ -162,6 +162,8 @@ func main() {
 	// switch are enforced inside the runner and each handler's Enabled().
 	controller.RegisterScheduledSystemTasks()
 	service.StartSystemTaskRunner()
+	// 冷数据迁移时间窗恢复器：窗口外收尾的迁移任务在入窗后自动从断点续跑。
+	service.StartLogBodyColdMigrateResumer()
 
 	// 云导演：恢复进程重启前未完成的视频生成任务轮询（异步探测，不阻塞启动）
 	go (&directorService.VideoGenerationService{}).ResumeDirectorPolling()

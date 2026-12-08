@@ -31,6 +31,10 @@ type logBodyArchiveHandler struct{}
 
 func (logBodyArchiveHandler) Type() string { return model.SystemTaskTypeLogBodyArchive }
 
+// LockGroup 与冷数据迁移（log_body_cold_migrate）共用同一把锁：归档写本地冷表、
+// 迁移读本地冷表并可能删除已迁移行，二者绝不并发执行。
+func (logBodyArchiveHandler) LockGroup() string { return model.SystemTaskTypeLogBodyArchive }
+
 func (logBodyArchiveHandler) Enabled() bool { return true }
 
 func (logBodyArchiveHandler) Interval() time.Duration {

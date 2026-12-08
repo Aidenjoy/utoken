@@ -52,6 +52,7 @@ export const ADMIN_MENU_ACTIONS = {
   SITE_DISCOUNT: 'site_discount',
   MODEL_INFO: 'model_info',
   RELEASE_FILES: 'release_files',
+  COLD_STORAGE: 'cold_storage',
   SYSTEM_INFO: 'system_info',
 } as const
 

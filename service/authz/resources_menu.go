@@ -32,6 +32,7 @@ const (
 	ActionMenuSiteDiscount        = "site_discount"
 	ActionMenuModelInfo           = "model_info"
 	ActionMenuReleaseFiles        = "release_files"
+	ActionMenuColdStorage         = "cold_storage"
 	ActionMenuSystemInfo          = "system_info"
 )
 
@@ -69,6 +70,7 @@ var (
 	MenuSiteDiscount        = Permission{Resource: ResourceMenu, Action: ActionMenuSiteDiscount}
 	MenuModelInfo           = Permission{Resource: ResourceMenu, Action: ActionMenuModelInfo}
 	MenuReleaseFiles        = Permission{Resource: ResourceMenu, Action: ActionMenuReleaseFiles}
+	MenuColdStorage         = Permission{Resource: ResourceMenu, Action: ActionMenuColdStorage}
 	MenuSystemInfo          = Permission{Resource: ResourceMenu, Action: ActionMenuSystemInfo}
 
 	SettingsSite       = Permission{Resource: ResourceSettings, Action: ActionSettingsSite}
@@ -232,6 +234,13 @@ func init() {
 				Action:         ActionMenuReleaseFiles,
 				LabelKey:       "Release files",
 				DescriptionKey: "Open the Release files page and manage client release packages without granting the full Operations settings.",
+			},
+			{
+				// 冷库配置与数据迁移涉及外接库凭据与本地数据删除，默认不授予
+				// 管理员角色，仅超管可用，需超管逐项授权。
+				Action:         ActionMenuColdStorage,
+				LabelKey:       "Cold Storage Migration",
+				DescriptionKey: "Open Cold Storage Migration to configure the external cold database, migrate archived log bodies, and optionally purge migrated local rows.",
 			},
 			{
 				Action:         ActionMenuSystemInfo,

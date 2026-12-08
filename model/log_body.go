@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -59,30 +58,18 @@ func (LogBodyArchive) TableName() string {
 	return "log_bodies_archive"
 }
 
-// logBodyArchiveExternalDB 是用户外接的冷数据库（LOG_BODY_ARCHIVE_SQL_DSN，只读回退）。
-// 归档任务始终写本地 log_bodies_archive（与热表同库同事务，保证「先写冷再删热」的原子性）；
+// logBodyArchiveExternalDB 是用户外接的冷数据库（页面「冷库配置」优先，
+// LOG_BODY_ARCHIVE_SQL_DSN 环境变量兜底，只读回退）。归档任务始终写本地
+// log_bodies_archive（与热表同库同事务，保证「先写冷再删热」的原子性）；
 // 用户把冷表数据迁走并清空本地后，本地未命中时回查外接库。未配置或连接失败时为 nil，
 // 读取自动降级为「无数据」，不影响启动与在线请求。
+// 并发访问必须经 getLogBodyArchiveExternalDB()；重建见 log_body_cold.go。
 var logBodyArchiveExternalDB *gorm.DB
 
 // InitLogBodyArchiveExternalDB 在 InitDB/InitLogDB 之后调用（所有节点，含非 Master）。
-// 只做连接，不做迁移：外接库的表结构由用户迁移时自行保证。
+// 只做连接，不做迁移：外接库的表结构由迁移任务自动创建（AutoMigrate）。
 func InitLogBodyArchiveExternalDB() {
-	if os.Getenv("LOG_BODY_ARCHIVE_SQL_DSN") == "" {
-		return
-	}
-	db, _, err := chooseDB("LOG_BODY_ARCHIVE_SQL_DSN", true)
-	if err != nil {
-		common.SysError("external log body archive database unavailable, cold reads will degrade to no data: " + err.Error())
-		return
-	}
-	if sqlDB, dbErr := db.DB(); dbErr == nil {
-		sqlDB.SetMaxIdleConns(2)
-		sqlDB.SetMaxOpenConns(5)
-		sqlDB.SetConnMaxLifetime(time.Minute)
-	}
-	logBodyArchiveExternalDB = db
-	common.SysLog("external log body archive database enabled (read-only fallback)")
+	ReloadLogBodyArchiveExternalDB()
 }
 
 // logBodyArchiveReadEnabled 是冷表读取总开关（LOG_BODY_ARCHIVE_READ_ENABLED，默认开）。
@@ -111,8 +98,8 @@ func GetLogBodyByRequestId(requestId string) (*LogBody, bool, error) {
 	}
 
 	coldDBs := []*gorm.DB{DB}
-	if logBodyArchiveExternalDB != nil {
-		coldDBs = append(coldDBs, logBodyArchiveExternalDB)
+	if externalDB := getLogBodyArchiveExternalDB(); externalDB != nil {
+		coldDBs = append(coldDBs, externalDB)
 	}
 	for _, coldDB := range coldDBs {
 		var archive LogBodyArchive

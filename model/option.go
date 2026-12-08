@@ -212,6 +212,8 @@ func SyncOptions(frequency int) {
 		time.Sleep(time.Duration(frequency) * time.Second)
 		common.SysLog("syncing options from database")
 		loadOptionsFromDatabase()
+		// 外接冷库配置兜底刷新：Redis 广播丢失时，最迟一个轮询周期内生效。
+		RefreshLogBodyArchiveExternalDBIfChanged()
 	}
 }
 

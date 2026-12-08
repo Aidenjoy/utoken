@@ -56,6 +56,7 @@ func TestMain(m *testing.M) {
 		&model.UpstreamTrialPlan{},
 		&model.UpstreamGraduationRecord{},
 		&model.UpstreamAdjustmentRecord{},
+		&model.ColdStorageConfig{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
@@ -85,6 +86,7 @@ func truncate(t *testing.T) {
 		model.DB.Exec("DELETE FROM upstream_trial_plans")
 		model.DB.Exec("DELETE FROM upstream_graduation_records")
 		model.DB.Exec("DELETE FROM upstream_adjustment_records")
+		model.DB.Exec("DELETE FROM cold_storage_config")
 	})
 }
 

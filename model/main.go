@@ -141,17 +141,6 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 			})
 			return db, common.DatabaseTypeClickHouse, err
 		}
-		if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
-			// Use PostgreSQL
-			common.SysLog("using PostgreSQL as database")
-			db, err := gorm.Open(postgres.New(postgres.Config{
-				DSN:                  dsn,
-				PreferSimpleProtocol: true, // disables implicit prepared statement usage
-			}), &gorm.Config{
-				PrepareStmt: true, // precompile SQL
-			})
-			return db, common.DatabaseTypePostgreSQL, err
-		}
 		if strings.HasPrefix(dsn, "local") {
 			common.SysLog("SQL_DSN not set, using SQLite as database")
 			db, err := gorm.Open(sqlite.Open(common.SQLitePath), &gorm.Config{
@@ -159,20 +148,7 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 			})
 			return db, common.DatabaseTypeSQLite, err
 		}
-		// Use MySQL
-		common.SysLog("using MySQL as database")
-		// check parseTime
-		if !strings.Contains(dsn, "parseTime") {
-			if strings.Contains(dsn, "?") {
-				dsn += "&parseTime=true"
-			} else {
-				dsn += "?parseTime=true"
-			}
-		}
-		db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
-			PrepareStmt: true, // precompile SQL
-		})
-		return db, common.DatabaseTypeMySQL, err
+		return openDBByDSN(dsn)
 	}
 	// Use SQLite
 	common.SysLog("SQL_DSN not set, using SQLite as database")
@@ -180,6 +156,39 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 		PrepareStmt: true, // precompile SQL
 	})
 	return db, common.DatabaseTypeSQLite, err
+}
+
+// openDBByDSN 按显式 DSN 打开数据库（PostgreSQL / SQLite / 默认 MySQL），
+// 供 chooseDB 与外接冷库（页面配置或 LOG_BODY_ARCHIVE_SQL_DSN）共用。
+// sqlite:// 前缀后是文件路径（或 :memory:），MySQL DSN 自动补 parseTime。
+func openDBByDSN(dsn string) (*gorm.DB, common.DatabaseType, error) {
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		db, err := gorm.Open(postgres.New(postgres.Config{
+			DSN:                  dsn,
+			PreferSimpleProtocol: true, // disables implicit prepared statement usage
+		}), &gorm.Config{
+			PrepareStmt: true, // precompile SQL
+		})
+		return db, common.DatabaseTypePostgreSQL, err
+	}
+	if strings.HasPrefix(dsn, "sqlite://") {
+		db, err := gorm.Open(sqlite.Open(strings.TrimPrefix(dsn, "sqlite://")), &gorm.Config{
+			PrepareStmt: true, // precompile SQL
+		})
+		return db, common.DatabaseTypeSQLite, err
+	}
+	// check parseTime
+	if !strings.Contains(dsn, "parseTime") {
+		if strings.Contains(dsn, "?") {
+			dsn += "&parseTime=true"
+		} else {
+			dsn += "?parseTime=true"
+		}
+	}
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
+		PrepareStmt: true, // precompile SQL
+	})
+	return db, common.DatabaseTypeMySQL, err
 }
 
 func InitDB() (err error) {
@@ -310,6 +319,7 @@ func migrateDB() error {
 		&Log{},
 		&LogBody{},
 		&LogBodyArchive{},
+		&ColdStorageConfig{},
 		&Midjourney{},
 		&TopUp{},
 		&QuotaData{},
@@ -538,6 +548,7 @@ func migrateDBFast() error {
 		{&Log{}, "Log"},
 		{&LogBody{}, "LogBody"},
 		{&LogBodyArchive{}, "LogBodyArchive"},
+		{&ColdStorageConfig{}, "ColdStorageConfig"},
 		{&Midjourney{}, "Midjourney"},
 		{&TopUp{}, "TopUp"},
 		{&QuotaData{}, "QuotaData"},
