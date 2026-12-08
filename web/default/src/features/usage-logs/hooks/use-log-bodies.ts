@@ -32,6 +32,7 @@ export function useLogBodies(
   requestData: string
   responseData: string
   isLoading: boolean
+  message: string
 } {
   const { data, isLoading } = useQuery({
     queryKey: ['log-bodies', requestId],
@@ -47,5 +48,6 @@ export function useLogBodies(
     requestData: data?.request_data ?? '',
     responseData: data?.response_data ?? '',
     isLoading,
+    message: data?.message ?? '',
   }
 }

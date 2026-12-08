@@ -183,6 +183,8 @@ interface RelayDetailsDialogProps {
   // 传入/传出参数：已 pretty 打印的字符串（空串 → JsonBlock 显示「None」）。
   requestJson: string
   responseJson: string
+  // 无快照时的明确提示（已翻译）：冷数据已归档迁移/清空/不可读时展示，替代无声的「None」。
+  notice?: string
   // 右侧视频预览仅在有可播放结果地址时渲染：resultUrl 为直链 http(s)，
   // videoProxyUrl 为鉴权代理回退（直链过期/报错时切换）。二者皆空则整列不渲染
   // （语言/生图即此路径）。
@@ -268,6 +270,12 @@ export function RelayDetailsDialog(props: RelayDetailsDialogProps) {
                 ))}
               </div>
             </DetailSection>
+          )}
+
+          {props.notice && (
+            <p className='text-muted-foreground rounded-md border border-dashed p-2.5 text-xs'>
+              {props.notice}
+            </p>
           )}
 
           {/* Input parameters */}

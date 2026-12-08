@@ -4618,6 +4618,7 @@
     "No running generation tasks": "実行中の生成タスクはありません",
     "No separate media pricing configured.": "個別のメディア料金は設定されていません。",
     "No shots yet": "ショットはまだありません",
+    "No snapshot data. It may have been archived, migrated, or cleaned up.": "スナップショットデータがありません。アーカイブへ移行済みか、削除された可能性があります。",
     "No status code mappings configured.": "ステータスコードのマッピングが設定されていません。",
     "No stores on this merchant yet. Set a return URL and click Create to mint your first pair.": "このマーチャントにはまだストアがありません。戻り URL を設定し、作成をクリックして最初のペアを作成してください。",
     "No storyboards yet": "まだ絵コンテがありません",

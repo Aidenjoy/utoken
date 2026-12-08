@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
+
+	"github.com/QuantumNous/new-api/common"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -41,8 +44,9 @@ func SaveLogBody(requestId string, request []byte, response []byte) error {
 	return DB.Clauses(clause.OnConflict{DoNothing: true}).Create(body).Error
 }
 
-// LogBodyArchive 是 log_bodies 的永久冷表。归档只把超过热保留期的快照移动到
-// 本表，不按时间清理冷表，也不触碰 logs 计费明细。
+// LogBodyArchive 是 log_bodies 的本地冷表。归档只把超过热保留期的快照移动到本表，
+// 不按时间清理冷表，也不触碰 logs 计费明细。冷数据之后可能被用户迁往外接库
+// （LOG_BODY_ARCHIVE_SQL_DSN）或直接清空/删表：读取链路对此一律降级为「无数据」。
 type LogBodyArchive struct {
 	Id           int64  `json:"id" gorm:"primary_key;AUTO_INCREMENT"`
 	RequestId    string `json:"request_id" gorm:"type:varchar(64);uniqueIndex"`
@@ -55,8 +59,41 @@ func (LogBodyArchive) TableName() string {
 	return "log_bodies_archive"
 }
 
-// GetLogBodyByRequestId 按 request_id 查询快照；热表未命中时回查永久冷表，
-// 因此归档后历史详情仍可读取。不存在时返回 (nil, false, nil)。
+// logBodyArchiveExternalDB 是用户外接的冷数据库（LOG_BODY_ARCHIVE_SQL_DSN，只读回退）。
+// 归档任务始终写本地 log_bodies_archive（与热表同库同事务，保证「先写冷再删热」的原子性）；
+// 用户把冷表数据迁走并清空本地后，本地未命中时回查外接库。未配置或连接失败时为 nil，
+// 读取自动降级为「无数据」，不影响启动与在线请求。
+var logBodyArchiveExternalDB *gorm.DB
+
+// InitLogBodyArchiveExternalDB 在 InitDB/InitLogDB 之后调用（所有节点，含非 Master）。
+// 只做连接，不做迁移：外接库的表结构由用户迁移时自行保证。
+func InitLogBodyArchiveExternalDB() {
+	if os.Getenv("LOG_BODY_ARCHIVE_SQL_DSN") == "" {
+		return
+	}
+	db, _, err := chooseDB("LOG_BODY_ARCHIVE_SQL_DSN", true)
+	if err != nil {
+		common.SysError("external log body archive database unavailable, cold reads will degrade to no data: " + err.Error())
+		return
+	}
+	if sqlDB, dbErr := db.DB(); dbErr == nil {
+		sqlDB.SetMaxIdleConns(2)
+		sqlDB.SetMaxOpenConns(5)
+		sqlDB.SetConnMaxLifetime(time.Minute)
+	}
+	logBodyArchiveExternalDB = db
+	common.SysLog("external log body archive database enabled (read-only fallback)")
+}
+
+// logBodyArchiveReadEnabled 是冷表读取总开关（LOG_BODY_ARCHIVE_READ_ENABLED，默认开）。
+// 关闭后详情/预览只读热表，冷数据一律按「无数据」降级。
+func logBodyArchiveReadEnabled() bool {
+	return common.GetEnvOrDefaultBool("LOG_BODY_ARCHIVE_READ_ENABLED", true)
+}
+
+// GetLogBodyByRequestId 按 request_id 查询快照：热表 → 本地冷表 → 外接冷库（若配置）。
+// 冷数据可能已被迁移、清空（表被删）或外接库不可达：任何冷读失败都只记系统日志并
+// 降级为「无数据」(nil, false, nil)，绝不向接口报错。不存在时同样返回 (nil, false, nil)。
 func GetLogBodyByRequestId(requestId string) (*LogBody, bool, error) {
 	if requestId == "" {
 		return nil, false, nil
@@ -69,22 +106,31 @@ func GetLogBodyByRequestId(requestId string) (*LogBody, bool, error) {
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, false, err
 	}
-
-	var archive LogBodyArchive
-	err = DB.Where("request_id = ?", requestId).First(&archive).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, false, nil
-		}
-		return nil, false, err
+	if !logBodyArchiveReadEnabled() {
+		return nil, false, nil
 	}
-	return &LogBody{
-		Id:           archive.Id,
-		RequestId:    archive.RequestId,
-		RequestData:  archive.RequestData,
-		ResponseData: archive.ResponseData,
-		CreatedAt:    archive.CreatedAt,
-	}, true, nil
+
+	coldDBs := []*gorm.DB{DB}
+	if logBodyArchiveExternalDB != nil {
+		coldDBs = append(coldDBs, logBodyArchiveExternalDB)
+	}
+	for _, coldDB := range coldDBs {
+		var archive LogBodyArchive
+		err := coldDB.Where("request_id = ?", requestId).First(&archive).Error
+		if err == nil {
+			return &LogBody{
+				Id:           archive.Id,
+				RequestId:    archive.RequestId,
+				RequestData:  archive.RequestData,
+				ResponseData: archive.ResponseData,
+				CreatedAt:    archive.CreatedAt,
+			}, true, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			common.SysError("log body archive read failed, degraded to no data: " + err.Error())
+		}
+	}
+	return nil, false, nil
 }
 
 // ArchiveOldLogBodies 将 cutoff 之前的一批快照原子地移动到冷表。每批都在同一

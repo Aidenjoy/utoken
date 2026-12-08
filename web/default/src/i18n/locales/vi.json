@@ -4618,6 +4618,7 @@
     "No running generation tasks": "Không có tác vụ tạo nào đang chạy",
     "No separate media pricing configured.": "Chưa cấu hình giá phương tiện riêng.",
     "No shots yet": "Chưa có cảnh quay",
+    "No snapshot data. It may have been archived, migrated, or cleaned up.": "Không có dữ liệu ảnh chụp. Dữ liệu có thể đã được lưu trữ, di chuyển hoặc xóa.",
     "No status code mappings configured.": "Chưa cấu hình ánh xạ mã trạng thái.",
     "No stores on this merchant yet. Set a return URL and click Create to mint your first pair.": "Merchant này chưa có cửa hàng. Đặt URL trả về và nhấn Tạo để tạo cặp đầu tiên.",
     "No storyboards yet": "Chưa có phân cảnh nào",

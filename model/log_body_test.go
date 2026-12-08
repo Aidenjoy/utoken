@@ -2,11 +2,14 @@ package model
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // TestSaveAndGetLogBody 锁定使用日志请求/返回体快照的存取往返：SaveLogBody 落库后
@@ -232,4 +235,101 @@ func TestArchiveOldLogBodiesFailureKeepsHotRows(t *testing.T) {
 	require.NoError(t, DB.Model(&LogBodyArchive{}).Count(&archiveCount).Error)
 	assert.Equal(t, int64(1), hotCount)
 	assert.Zero(t, archiveCount)
+}
+
+// TestGetLogBodyByRequestIdColdTableDroppedDegrades 锁定冷数据被清空（删表）后的优雅
+// 降级：归档后冷表被删，读取必须返回「无数据」(nil,false,nil) 而非报错；热表读取不受影响。
+func TestGetLogBodyByRequestIdColdTableDroppedDegrades(t *testing.T) {
+	truncateTables(t)
+
+	require.NoError(t, DB.Create(&LogBody{
+		RequestId: "req-cold-gone", RequestData: "cold-req", ResponseData: "cold-resp", CreatedAt: 900,
+	}).Error)
+	archived, err := ArchiveOldLogBodies(context.Background(), 1000, 10)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), archived)
+
+	require.NoError(t, DB.Migrator().DropTable(&LogBodyArchive{}))
+	t.Cleanup(func() { require.NoError(t, DB.AutoMigrate(&LogBodyArchive{})) })
+
+	body, ok, err := GetLogBodyByRequestId("req-cold-gone")
+	require.NoError(t, err)
+	assert.False(t, ok)
+	assert.Nil(t, body)
+
+	// 热表命中不受冷表缺失影响
+	require.NoError(t, SaveLogBody("req-hot-alive", []byte("hot-req"), []byte("hot-resp")))
+	body, ok, err = GetLogBodyByRequestId("req-hot-alive")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "hot-req", body.RequestData)
+}
+
+// TestGetLogBodyByRequestIdExternalArchiveFallback 锁定外接冷库回退：本地冷表未命中时
+// 回查外接库（LOG_BODY_ARCHIVE_SQL_DSN 对应的连接），快照原样取回。
+func TestGetLogBodyByRequestIdExternalArchiveFallback(t *testing.T) {
+	truncateTables(t)
+
+	external, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "cold.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, external.AutoMigrate(&LogBodyArchive{}))
+	require.NoError(t, external.Create(&LogBodyArchive{
+		RequestId: "req-external", RequestData: "ext-req", ResponseData: "ext-resp", CreatedAt: 123,
+	}).Error)
+	saved := logBodyArchiveExternalDB
+	logBodyArchiveExternalDB = external
+	t.Cleanup(func() {
+		logBodyArchiveExternalDB = saved
+		if sqlDB, dbErr := external.DB(); dbErr == nil {
+			require.NoError(t, sqlDB.Close())
+		}
+	})
+
+	body, ok, err := GetLogBodyByRequestId("req-external")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "ext-req", body.RequestData)
+	assert.Equal(t, "ext-resp", body.ResponseData)
+	assert.Equal(t, int64(123), body.CreatedAt)
+}
+
+// TestGetLogBodyByRequestIdExternalUnavailableDegrades 锁定外接冷库不可达时的降级：
+// 连接已关闭、查询必然失败，但读取返回「无数据」，绝不报错。
+func TestGetLogBodyByRequestIdExternalUnavailableDegrades(t *testing.T) {
+	truncateTables(t)
+
+	external, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "cold.db")), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := external.DB()
+	require.NoError(t, err)
+	require.NoError(t, sqlDB.Close())
+	saved := logBodyArchiveExternalDB
+	logBodyArchiveExternalDB = external
+	t.Cleanup(func() { logBodyArchiveExternalDB = saved })
+
+	body, ok, err := GetLogBodyByRequestId("req-any")
+	require.NoError(t, err)
+	assert.False(t, ok)
+	assert.Nil(t, body)
+}
+
+// TestGetLogBodyByRequestIdColdReadDisabled 锁定冷读总开关：LOG_BODY_ARCHIVE_READ_ENABLED=false
+// 时只读热表，冷表已有数据一律按「无数据」降级。
+func TestGetLogBodyByRequestIdColdReadDisabled(t *testing.T) {
+	truncateTables(t)
+	t.Setenv("LOG_BODY_ARCHIVE_READ_ENABLED", "false")
+
+	require.NoError(t, DB.Create(&LogBodyArchive{
+		RequestId: "req-cold-off", RequestData: "cold-req", ResponseData: "cold-resp", CreatedAt: 1,
+	}).Error)
+	body, ok, err := GetLogBodyByRequestId("req-cold-off")
+	require.NoError(t, err)
+	assert.False(t, ok)
+	assert.Nil(t, body)
+
+	require.NoError(t, SaveLogBody("req-hot-on", []byte("hot-req"), nil))
+	body, ok, err = GetLogBodyByRequestId("req-hot-on")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "hot-req", body.RequestData)
 }

@@ -4618,6 +4618,7 @@
     "No running generation tasks": "暂无进行中的生成任务",
     "No separate media pricing configured.": "未配置单独的媒体定价。",
     "No shots yet": "暂无镜头",
+    "No snapshot data. It may have been archived, migrated, or cleaned up.": "无快照数据。可能已归档迁移或被清理。",
     "No status code mappings configured.": "未配置状态码映射。",
     "No stores on this merchant yet. Set a return URL and click Create to mint your first pair.": "此商户暂无店铺。设置返回 URL 后点击创建来生成第一组配对。",
     "No storyboards yet": "暂无分镜",

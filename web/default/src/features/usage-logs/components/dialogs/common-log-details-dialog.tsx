@@ -84,7 +84,7 @@ export function CommonLogDetailsDialog({
   const task =
     open && taskResult && taskResult.id === taskId ? taskResult.value : null
 
-  const { requestData, responseData } = useLogBodies(
+  const { requestData, responseData, message } = useLogBodies(
     log.request_id,
     open && !taskId
   )
@@ -182,6 +182,11 @@ export function CommonLogDetailsDialog({
       requestUrl={other?.request_url}
       requestJson={prettyJson(requestData)}
       responseJson={prettyJson(responseSnapshot)}
+      notice={
+        message && !requestData && !responseSnapshot
+          ? t(message)
+          : undefined
+      }
     />
   )
 }

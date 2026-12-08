@@ -4618,6 +4618,7 @@
     "No running generation tasks": "Нет активных задач генерации",
     "No separate media pricing configured.": "Отдельные цены для медиа не настроены.",
     "No shots yet": "Пока нет кадров",
+    "No snapshot data. It may have been archived, migrated, or cleaned up.": "Нет данных снимка. Возможно, они были архивированы, перенесены или очищены.",
     "No status code mappings configured.": "Сопоставления кодов состояния не настроены.",
     "No stores on this merchant yet. Set a return URL and click Create to mint your first pair.": "У этого продавца пока нет магазинов. Укажите URL возврата и нажмите Создать, чтобы создать первую пару.",
     "No storyboards yet": "Раскадровок пока нет",

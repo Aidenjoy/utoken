@@ -4618,6 +4618,7 @@
     "No running generation tasks": "暫無進行中的生成任務",
     "No separate media pricing configured.": "未設定單獨的媒體定價。",
     "No shots yet": "暫無鏡頭",
+    "No snapshot data. It may have been archived, migrated, or cleaned up.": "無快照資料。可能已封存遷移或被清理。",
     "No status code mappings configured.": "未設定狀態碼映射。",
     "No stores on this merchant yet. Set a return URL and click Create to mint your first pair.": "此商戶暫無店鋪。設定返回 URL 後點擊建立來生成第一組配對。",
     "No storyboards yet": "暫無分鏡",
