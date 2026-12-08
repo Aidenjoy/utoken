@@ -15,7 +15,11 @@ import (
 // 结束条件（手动/到期/额度），触达后自动把该模型折扣改为预填值（默认 1.0）。
 // 额度按官方价金额累计（测试期实付为 0，按实付计永远不会耗尽）。
 // 转正事件 append-only 留档；对历史值的修改以调整记录追加（原值→新值），
-// 展示取链上最新值，绝不覆写原始记录，也不回溯改写已发生的调用日志。
+// 展示取链上最新值，绝不覆写原始记录。已转商渠道可「手工补录」历史优惠
+//（trigger=retro：优惠金额 + 历史转商时间 + 转正折扣），补录优惠与返利同口径
+// 在读时抵扣「上游实收」净值。删除走调整链墓碑（deleted 标记），保留变更痕迹。
+// 计费热路径永不回溯改写日志；历史日志的上游成本修正只走显式「重新计算」
+//（service/upstream_recalc.go，按渠道当前折扣重算上游实付快照）。
 
 // 测试计划结束条件。
 const (
@@ -23,6 +27,9 @@ const (
 	UpstreamTrialEndExpire = "expire"
 	UpstreamTrialEndQuota  = "quota"
 )
+
+// 转正记录触发方式补充：手工补录（已转商渠道补录历史优惠，不走测试计划引擎）。
+const UpstreamGraduationTriggerRetro = "retro"
 
 // 测试计划状态。
 const (
@@ -56,6 +63,9 @@ type UpstreamTrialPlan struct {
 // UpstreamGraduationRecord 转正事件（append-only 原始记录）。
 // QuotaUsed 是转正时刻的官方价累计用量；DiscountBefore 恒 0（测试渠道），
 // DiscountAfter 是转正落到的折扣。后续修改走 UpstreamAdjustmentRecord。
+// 手工补录（Trigger=retro）面向已转商渠道：DiscountBefore 记录补录时渠道
+// 当前折扣，CreditQuota/EffectiveAt/CreditEndAt 描述历史优惠窗口，
+// 不触碰渠道折扣 map（商用折扣以渠道配置为准）。
 type UpstreamGraduationRecord struct {
 	Id             int     `json:"id" gorm:"primaryKey"`
 	ChannelId      int     `json:"channel_id" gorm:"index"`
@@ -65,19 +75,78 @@ type UpstreamGraduationRecord struct {
 	QuotaUsed      int64   `json:"quota_used" gorm:"bigint"`
 	DiscountBefore float64 `json:"discount_before"`
 	DiscountAfter  float64 `json:"discount_after"`
+	CreditQuota    int64   `json:"credit_quota" gorm:"bigint"`
+	EffectiveAt    int64   `json:"effective_at" gorm:"bigint"`
+	CreditEndAt    int64   `json:"credit_end_at" gorm:"bigint"`
 	OperatorId     int     `json:"operator_id"`
 	OperatorName   string  `json:"operator_name" gorm:"size:64"`
 	CreatedAt      int64   `json:"created_at" gorm:"bigint"`
 }
 
+// EffectiveUpstreamGraduation 转正记录的生效值（原始值叠加调整链最新值）。
+// Deleted 为 true 表示链上最新调整是删除墓碑：档案保留留痕，不再生效。
+type EffectiveUpstreamGraduation struct {
+	DiscountAfter float64
+	QuotaUsed     int64
+	CreditQuota   int64
+	EffectiveAt   int64
+	CreditEndAt   int64
+	Deleted       bool
+}
+
+// ResolveUpstreamGraduationEffective 按调整链（id 升序）逐字段叠加生效值。
+// 快照键缺失表示该次调整未修改此字段；deleted 墓碑只看链上最新一条。
+func ResolveUpstreamGraduationEffective(record *UpstreamGraduationRecord, chainAsc []UpstreamAdjustmentRecord) EffectiveUpstreamGraduation {
+	effective := EffectiveUpstreamGraduation{
+		DiscountAfter: record.DiscountAfter,
+		QuotaUsed:     record.QuotaUsed,
+		CreditQuota:   record.CreditQuota,
+		EffectiveAt:   record.EffectiveAt,
+		CreditEndAt:   record.CreditEndAt,
+	}
+	for i := range chainAsc {
+		adjustment := &chainAsc[i]
+		var value struct {
+			DiscountAfter *float64 `json:"discount_after"`
+			QuotaUsed     *int64   `json:"quota_used"`
+			CreditQuota   *int64   `json:"credit_quota"`
+			EffectiveAt   *int64   `json:"effective_at"`
+			CreditEndAt   *int64   `json:"credit_end_at"`
+			Deleted       *bool    `json:"deleted"`
+		}
+		if err := common.UnmarshalJsonStr(adjustment.NewValue, &value); err != nil {
+			continue
+		}
+		if value.DiscountAfter != nil {
+			effective.DiscountAfter = *value.DiscountAfter
+		}
+		if value.QuotaUsed != nil {
+			effective.QuotaUsed = *value.QuotaUsed
+		}
+		if value.CreditQuota != nil {
+			effective.CreditQuota = *value.CreditQuota
+		}
+		if value.EffectiveAt != nil {
+			effective.EffectiveAt = *value.EffectiveAt
+		}
+		if value.CreditEndAt != nil {
+			effective.CreditEndAt = *value.CreditEndAt
+		}
+		effective.Deleted = value.Deleted != nil && *value.Deleted
+	}
+	return effective
+}
+
 // UpstreamAdjustmentRecord 追加式调整链：
 //   - target_type=graduation：target_id=转正记录 id，Old/NewValue 为
-//     {discount_after, quota_used} 快照，最新一条即生效值；
+//     {discount_after, quota_used, credit_quota, effective_at, credit_end_at}
+//     快照（键缺失=该次未修改），最新一条即生效值；NewValue={"deleted":true}
+//     为删除墓碑，记录档案保留留痕但不再生效；
 //   - target_type=rebate 且 target_id=0：记录本身即一条「上游优惠/返利」，
 //     NewValue 为 {amount_quota, start_at, end_at}；target_id>0 表示对某条
 //     返利的修改，同样取链上最新值生效。
 //
-// 返利只影响读时展示的「上游实收」净值，不改写任何已落库的调用日志金额。
+// 返利/补录优惠只影响读时展示的「上游实收」净值，不改写任何已落库的调用日志金额。
 type UpstreamAdjustmentRecord struct {
 	Id           int    `json:"id" gorm:"primaryKey"`
 	ChannelId    int    `json:"channel_id" gorm:"index"`
@@ -239,8 +308,11 @@ func ListUpstreamAdjustments(channelId int) ([]UpstreamAdjustmentRecord, error) 
 	return records, err
 }
 
-// ListEffectiveUpstreamRebates 解析全部生效中的返利窗口：原始记录
-// （target_type=rebate, target_id=0）叠加各自调整链的最新值。
+// ListEffectiveUpstreamRebates 解析全部生效中的优惠窗口：
+//  1. 返利原始记录（target_type=rebate, target_id=0）叠加各自调整链最新值；
+//  2. 转正/补录记录上生效优惠金额>0 且未删除的优惠窗口
+//     （start=effective_at，缺省回退记录创建时刻；end=credit_end_at，缺省至今）。
+//
 // 脏数据（非法 JSON/金额/区间）跳过，不阻断展示。
 func ListEffectiveUpstreamRebates() ([]UpstreamRebateWindow, error) {
 	records := make([]UpstreamAdjustmentRecord, 0)
@@ -283,6 +355,60 @@ func ListEffectiveUpstreamRebates() ([]UpstreamRebateWindow, error) {
 			AmountQuota: value.AmountQuota,
 			StartAt:     value.StartAt,
 			EndAt:       value.EndAt,
+		})
+	}
+	graduationWindows, err := listEffectiveGraduationCreditWindows()
+	if err != nil {
+		return nil, err
+	}
+	return append(windows, graduationWindows...), nil
+}
+
+// listEffectiveGraduationCreditWindows 解析转正/补录记录上的生效优惠窗口。
+// 生效值 = 原始记录叠加 graduation 调整链最新值；删除墓碑记录跳过。
+func listEffectiveGraduationCreditWindows() ([]UpstreamRebateWindow, error) {
+	graduations := make([]UpstreamGraduationRecord, 0)
+	if err := DB.Order("id asc").Find(&graduations).Error; err != nil {
+		return nil, err
+	}
+	if len(graduations) == 0 {
+		return nil, nil
+	}
+	adjustments := make([]UpstreamAdjustmentRecord, 0)
+	if err := DB.Where("target_type = ?", UpstreamAdjustTargetGraduation).
+		Order("id asc").Find(&adjustments).Error; err != nil {
+		return nil, err
+	}
+	chains := make(map[int][]UpstreamAdjustmentRecord)
+	for i := range adjustments {
+		record := &adjustments[i]
+		chains[record.TargetId] = append(chains[record.TargetId], *record)
+	}
+	now := time.Now().Unix()
+	windows := make([]UpstreamRebateWindow, 0)
+	for i := range graduations {
+		record := &graduations[i]
+		effective := ResolveUpstreamGraduationEffective(record, chains[record.Id])
+		if effective.Deleted || effective.CreditQuota <= 0 {
+			continue
+		}
+		startAt := effective.EffectiveAt
+		if startAt <= 0 {
+			startAt = record.CreatedAt
+		}
+		endAt := effective.CreditEndAt
+		if endAt <= 0 {
+			endAt = now
+		}
+		if startAt <= 0 || endAt < startAt {
+			continue
+		}
+		windows = append(windows, UpstreamRebateWindow{
+			ChannelId:   record.ChannelId,
+			RecordId:    record.Id,
+			AmountQuota: effective.CreditQuota,
+			StartAt:     startAt,
+			EndAt:       endAt,
 		})
 	}
 	return windows, nil

@@ -171,3 +171,79 @@ func TestGetTaskConsumeLogUpstreamPaid(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, snapshot.Present)
 }
+
+// TestGraduationCreditWindows 补录优惠窗口口径：生效值=原始记录叠加调整链
+// 最新值；credit_end_at 缺省至今；删除墓碑使窗口失效（档案行保留留痕）；
+// effective_at 缺省回退记录创建时刻。无优惠金额的转正记录不产生窗口。
+func TestGraduationCreditWindows(t *testing.T) {
+	truncateTables(t)
+	now := time.Now().Unix()
+	retro := &UpstreamGraduationRecord{
+		ChannelId:      7,
+		ModelName:      "m",
+		Trigger:        UpstreamGraduationTriggerRetro,
+		DiscountBefore: 0.8,
+		DiscountAfter:  0.8,
+		CreditQuota:    100,
+		EffectiveAt:    now - 7200,
+	}
+	require.NoError(t, CreateUpstreamGraduationRecord(retro))
+	require.NoError(t, CreateUpstreamGraduationRecord(&UpstreamGraduationRecord{
+		ChannelId:     7,
+		ModelName:     "m2",
+		Trigger:       UpstreamTrialEndQuota,
+		DiscountAfter: 1,
+	}))
+
+	windows, err := ListEffectiveUpstreamRebates()
+	require.NoError(t, err)
+	require.Len(t, windows, 1, "无优惠金额的转正记录不产生窗口")
+	assert.Equal(t, retro.Id, windows[0].RecordId)
+	assert.Equal(t, int64(100), windows[0].AmountQuota)
+	assert.Equal(t, now-7200, windows[0].StartAt)
+	assert.GreaterOrEqual(t, windows[0].EndAt, now, "结束时间缺省至今")
+
+	newValue, err := common.Marshal(map[string]any{
+		"credit_quota":  int64(200),
+		"effective_at":  now - 3600,
+		"credit_end_at": now + 3600,
+	})
+	require.NoError(t, err)
+	require.NoError(t, CreateUpstreamAdjustmentRecord(&UpstreamAdjustmentRecord{
+		ChannelId:  7,
+		TargetType: UpstreamAdjustTargetGraduation,
+		TargetId:   retro.Id,
+		NewValue:   string(newValue),
+	}))
+	windows, err = ListEffectiveUpstreamRebates()
+	require.NoError(t, err)
+	require.Len(t, windows, 1)
+	assert.Equal(t, int64(200), windows[0].AmountQuota, "金额取调整链最新值")
+	assert.Equal(t, now-3600, windows[0].StartAt)
+	assert.Equal(t, now+3600, windows[0].EndAt)
+
+	deleted, err := common.Marshal(map[string]any{"deleted": true})
+	require.NoError(t, err)
+	require.NoError(t, CreateUpstreamAdjustmentRecord(&UpstreamAdjustmentRecord{
+		ChannelId:  7,
+		TargetType: UpstreamAdjustTargetGraduation,
+		TargetId:   retro.Id,
+		NewValue:   string(deleted),
+	}))
+	windows, err = ListEffectiveUpstreamRebates()
+	require.NoError(t, err)
+	assert.Empty(t, windows, "删除墓碑使优惠窗口失效")
+
+	fallback := &UpstreamGraduationRecord{
+		ChannelId:   8,
+		ModelName:   "m",
+		Trigger:     UpstreamGraduationTriggerRetro,
+		CreditQuota: 50,
+	}
+	require.NoError(t, CreateUpstreamGraduationRecord(fallback))
+	windows, err = ListEffectiveUpstreamRebates()
+	require.NoError(t, err)
+	require.Len(t, windows, 1)
+	assert.Equal(t, fallback.Id, windows[0].RecordId)
+	assert.Equal(t, fallback.CreatedAt, windows[0].StartAt, "生效时间缺省回退记录创建时刻")
+}

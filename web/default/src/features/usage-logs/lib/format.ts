@@ -361,6 +361,10 @@ const AUDIT_TEMPLATES: Record<string, string> = {
     'Applied upstream model changes to channel (ID: {{id}})',
   'channel.upstream_apply_all':
     'Applied upstream model changes to {{count}} channels',
+  // Upstream discounts: retro credit / graduation deletion / recalculation
+  'upstream.retro_create': 'Recorded a retroactive upstream credit',
+  'upstream.graduation_delete': 'Deleted a graduation record',
+  'upstream.recalculate': 'Recalculated upstream cost snapshots',
   // Redemption codes
   'redemption.create':
     'Created {{count}} redemption codes named {{name}} ({{quota}} each)',

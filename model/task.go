@@ -291,6 +291,22 @@ func (t *Task) ClearUpstreamPaid() error {
 	}).Error
 }
 
+// UpdateTaskUpstreamPaidByTaskID 「重新计算」按对外 task_id 定向修正任务上游
+// 快照：只修正仍持有快照的任务（退款已清除快照的不回写），不触碰其他字段。
+// 返回修正行数（任务不存在或已清快照时为 0）。
+func UpdateTaskUpstreamPaidByTaskID(taskID string, paid int, ratio float64) (int64, error) {
+	if taskID == "" {
+		return 0, nil
+	}
+	res := DB.Model(&Task{}).
+		Where("task_id = ? AND upstream_snapshotted = ?", taskID, true).
+		Updates(map[string]any{
+			"upstream_paid_quota": paid,
+			"upstream_discount":   ratio,
+		})
+	return res.RowsAffected, res.Error
+}
+
 // GetResultURL 获取任务结果 URL（视频地址等）。
 // 旧成功任务把结果地址存在 FailReason 中；非成功任务的 FailReason 是错误信息，不能作为结果地址返回。
 func (t *Task) GetResultURL() string {

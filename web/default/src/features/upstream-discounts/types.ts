@@ -74,16 +74,25 @@ export interface UpstreamGraduationRecord {
   channel_id: number
   model_name: string
   plan_id: number
-  trigger: UpstreamTrialEndCondition
+  // retro = 手工补录（已转商渠道补录历史优惠），其余为自动/手动转正。
+  trigger: UpstreamTrialEndCondition | 'retro'
   quota_used: number
   discount_before: number
   discount_after: number
+  credit_quota: number
+  effective_at: number
+  credit_end_at: number
   operator_id: number
   operator_name: string
   created_at: number
   // 生效值 = 原始值叠加调整链最新值（后端解析）。
   effective_discount_after: number
   effective_quota_used: number
+  effective_credit_quota: number
+  effective_effective_at: number
+  effective_credit_end_at: number
+  // deleted = 调整链最新一条是删除墓碑：档案留痕，不再生效。
+  deleted: boolean
   adjustments: UpstreamAdjustmentRecord[]
 }
 
@@ -147,7 +156,46 @@ export interface GraduationAdjustmentInput {
   record_id: number
   discount_after?: number
   quota_used?: number
+  credit_quota?: number
+  effective_at?: number
+  credit_end_at?: number
   reason: string
+}
+
+export interface RetroGraduationInput {
+  channel_id: number
+  model_name: string
+  credit_quota: number
+  effective_at: number
+  credit_end_at: number
+  discount: number
+}
+
+export interface GraduationDeleteInput {
+  record_id: number
+  reason: string
+}
+
+export interface UpstreamRecalculateInput {
+  channel_id: number
+  start_at: number
+  end_at: number
+  after_id: number
+}
+
+export interface UpstreamRecalcResult {
+  processed: number
+  updated: number
+  tasks_updated: number
+  stats_updated: number
+  has_more: boolean
+  last_id: number
+}
+
+export interface UpstreamRecalculateResponse {
+  success: boolean
+  message?: string
+  data?: UpstreamRecalcResult
 }
 
 export interface UpstreamRebateInput {

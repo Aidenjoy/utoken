@@ -511,12 +511,15 @@ func SetApiRouter(router *gin.Engine) {
 			upstreamDiscountRoute.GET("/", controller.GetChannelUpstreamDiscounts)
 			upstreamDiscountRoute.GET("/status", controller.GetUpstreamDiscountsStatus)
 			upstreamDiscountRoute.POST("/", controller.SaveChannelUpstreamDiscounts)
-			// 测试渠道转正：计划/手动转正/转正记录修改/上游优惠返利。
+			// 测试渠道转正：计划/手动转正/转正记录修改/删除/手工补录/上游优惠返利/重新计算。
 			upstreamDiscountRoute.GET("/trial", controller.GetUpstreamTrialData)
 			upstreamDiscountRoute.POST("/trial-plan", controller.SaveUpstreamTrialPlan)
 			upstreamDiscountRoute.POST("/graduate", controller.GraduateUpstreamTrialModel)
 			upstreamDiscountRoute.POST("/graduation-adjustment", controller.AdjustUpstreamGraduation)
+			upstreamDiscountRoute.POST("/graduation-delete", controller.DeleteUpstreamGraduation)
+			upstreamDiscountRoute.POST("/retro-graduation", controller.CreateUpstreamRetroGraduation)
 			upstreamDiscountRoute.POST("/rebate", controller.SaveUpstreamRebate)
+			upstreamDiscountRoute.POST("/recalculate", controller.RecalculateUpstreamCost)
 		}
 
 		// 运营工作台：站长看板（充值三分 / 消耗 / 上游成本 / 利润 / 企业维度 / 增长活动 / 下钻），仅管理员菜单权限。
