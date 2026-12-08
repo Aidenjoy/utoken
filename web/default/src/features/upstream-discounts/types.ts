@@ -36,3 +36,12 @@ export interface SaveUpstreamDiscountsResponse {
   success: boolean
   message?: string
 }
+
+// 列表状态标签：仅返回已配置渠道的 id 集合，不携带折扣值（平台机密）。
+export interface UpstreamDiscountsStatusResponse {
+  success: boolean
+  message?: string
+  data?: {
+    configured_channel_ids: number[]
+  }
+}

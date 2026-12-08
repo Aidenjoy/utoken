@@ -57,6 +57,24 @@ func GetChannelUpstreamDiscounts(c *gin.Context) {
 	})
 }
 
+// GetUpstreamDiscountsStatus 返回已配置进货折扣的渠道 id 集合，供折扣列表
+// 打「已配置/未配置」标签。渠道列表接口因 MaskedJSON 掩码拿不到配置状态，
+// 这里只暴露 id 集合，不携带任何折扣值。
+func GetUpstreamDiscountsStatus(c *gin.Context) {
+	ids, err := model.GetUpstreamDiscountConfiguredChannelIds()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data": gin.H{
+			"configured_channel_ids": ids,
+		},
+	})
+}
+
 type saveChannelUpstreamDiscountsRequest struct {
 	ChannelId int                           `json:"channel_id"`
 	Discounts model.ChannelUpstreamDiscounts `json:"discounts"`

@@ -60,7 +60,9 @@ export function ChannelUpstreamDiscounts() {
     queryFn: async () => {
       const result = await getUpstreamDiscounts(id)
       if (!result.success || !result.data) {
-        throw new Error(result.message || t('Failed to load upstream discounts'))
+        throw new Error(
+          result.message || t('Failed to load upstream discounts')
+        )
       }
       return result.data
     },
@@ -75,7 +77,8 @@ export function ChannelUpstreamDiscounts() {
   }, [data])
 
   const validationError = validateDiscountRows(rows, t)
-  const canSave = initializedRef.current && validationError === '' && !isSubmitting
+  const canSave =
+    initializedRef.current && validationError === '' && !isSubmitting
 
   const submit = async () => {
     if (!canSave) return
@@ -87,7 +90,13 @@ export function ChannelUpstreamDiscounts() {
         return
       }
       toast.success(t('Upstream discounts saved'))
-      void queryClient.invalidateQueries({ queryKey: ['upstream-discounts', id] })
+      void queryClient.invalidateQueries({
+        queryKey: ['upstream-discounts', id],
+      })
+      // 列表页的「已配置/未配置」标签依赖 status 集合，保存/清空后同步失效。
+      void queryClient.invalidateQueries({
+        queryKey: ['upstream-discounts-status'],
+      })
     } catch (e: unknown) {
       toast.error(
         e instanceof Error ? e.message : t('Failed to save upstream discounts')

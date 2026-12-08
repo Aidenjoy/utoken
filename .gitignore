@@ -58,3 +58,6 @@ __pycache__/
 
 # 小程序（本地开发，不提交）
 utoken-app/
+
+# 测试证据（本地自测产物，不提交）
+test-evidence/

@@ -63,6 +63,34 @@ func TestMaskedJSONHidesUpstreamDiscounts(t *testing.T) {
 	assert.NotContains(t, string(data), `0.8`)
 }
 
+// TestGetUpstreamDiscountConfiguredChannelIds 锁定列表状态标签口径：
+// 只有真实保存过折扣的渠道算「已配置」；NULL（存量行）、空串（清空后）、
+// 空对象都算未配置，且清空后必须从已配置集合中消失。
+func TestGetUpstreamDiscountConfiguredChannelIds(t *testing.T) {
+	truncateTables(t)
+	seedChannelBillingChannel(t, 1, "configured")
+	seedChannelBillingChannel(t, 2, "null-column")
+	seedChannelBillingChannel(t, 3, "empty-string")
+	seedChannelBillingChannel(t, 4, "empty-object")
+
+	require.NoError(t, SaveChannelUpstreamDiscounts(1, ChannelUpstreamDiscounts{"gpt-a": 0.8}))
+	require.NoError(t, DB.Table("channels").Where("id = ?", 2).
+		Update("upstream_discounts", nil).Error)
+	require.NoError(t, DB.Table("channels").Where("id = ?", 3).
+		Update("upstream_discounts", "").Error)
+	require.NoError(t, DB.Table("channels").Where("id = ?", 4).
+		Update("upstream_discounts", "{}").Error)
+
+	ids, err := GetUpstreamDiscountConfiguredChannelIds()
+	require.NoError(t, err)
+	assert.Equal(t, []int{1}, ids)
+
+	require.NoError(t, SaveChannelUpstreamDiscounts(1, nil))
+	ids, err = GetUpstreamDiscountConfiguredChannelIds()
+	require.NoError(t, err)
+	assert.Empty(t, ids)
+}
+
 // seedDiscountCacheChannel 建渠道及其能力行：reloadChannelCacheFromDB 按能力表
 // 初始化分组 map，缺能力行的分组会触发 nil map（生产由能力同步保证）。
 func seedDiscountCacheChannel(t *testing.T, id int) {

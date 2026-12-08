@@ -508,6 +508,7 @@ func SetApiRouter(router *gin.Engine) {
 		upstreamDiscountRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUpstreamDiscounts))
 		{
 			upstreamDiscountRoute.GET("/", controller.GetChannelUpstreamDiscounts)
+			upstreamDiscountRoute.GET("/status", controller.GetUpstreamDiscountsStatus)
 			upstreamDiscountRoute.POST("/", controller.SaveChannelUpstreamDiscounts)
 		}
 

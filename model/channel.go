@@ -170,6 +170,21 @@ func GetChannelUpstreamDiscountsRaw(channelId int) (ChannelUpstreamDiscounts, er
 	return discounts, nil
 }
 
+// GetUpstreamDiscountConfiguredChannelIds 返回已配置进货折扣的渠道 id 列表。
+// 只暴露「是否配置」这一状态，不携带折扣值，供管理端折扣列表打状态标签。
+// 历史行该列可能为 NULL（ALTER TABLE 追加列），空串/空对象同样视为未配置。
+func GetUpstreamDiscountConfiguredChannelIds() ([]int, error) {
+	ids := make([]int, 0)
+	err := DB.Table("channels").
+		Where("upstream_discounts IS NOT NULL AND upstream_discounts <> '' AND upstream_discounts <> '{}'").
+		Order("id").
+		Pluck("id", &ids).Error
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 // SaveChannelUpstreamDiscounts 落库渠道进货折扣（nil/空 视为清空）。
 // 用 map 定向更新单列，避免 Save 整行把其他 MaskedJSON/敏感列回写掩码空值。
 func SaveChannelUpstreamDiscounts(channelId int, discounts ChannelUpstreamDiscounts) error {

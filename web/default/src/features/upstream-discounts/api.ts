@@ -22,6 +22,7 @@ import type {
   GetUpstreamDiscountsResponse,
   SaveUpstreamDiscountsResponse,
   UpstreamDiscountMap,
+  UpstreamDiscountsStatusResponse,
 } from './types'
 
 export async function getUpstreamDiscounts(
@@ -30,6 +31,11 @@ export async function getUpstreamDiscounts(
   const res = await api.get('/api/upstream-discounts', {
     params: { channel_id: channelId },
   })
+  return res.data
+}
+
+export async function getUpstreamDiscountsStatus(): Promise<UpstreamDiscountsStatusResponse> {
+  const res = await api.get('/api/upstream-discounts/status')
   return res.data
 }
 

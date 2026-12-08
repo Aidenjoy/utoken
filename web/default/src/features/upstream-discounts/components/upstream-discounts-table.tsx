@@ -36,12 +36,15 @@ import type { Channel } from '@/features/channels/types'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 
+import { getUpstreamDiscountsStatus } from '../api'
+
 const route = getRouteApi('/_authenticated/upstream-discounts/')
 // 与渠道页一致：快捷类别/禁用开关生效时拉全量（服务端 page_size 上限 100），
 // 客户端过滤后再分页，保证计数与翻页一致。
 const CLIENT_FILTER_FETCH_SIZE = 100
 
 // 渠道进货折扣列表：复用渠道列表接口（MaskedJSON 掩码保证折扣列不外泄），
+// 配置状态走专用 status 接口打「已配置/未配置」标签，
 // 行内「配置」进入单渠道模型折扣编辑页。
 export function UpstreamDiscountsTable() {
   const { t } = useTranslation()
@@ -131,6 +134,25 @@ export function UpstreamDiscountsTable() {
     placeholderData: (previousData) => previousData,
   })
 
+  // 配置状态集合：渠道列表接口拿不到折扣列（MaskedJSON 掩码），
+  // 走专用 status 接口只取「已配置渠道 id」，不携带折扣值。
+  const { data: configuredChannelIds } = useQuery({
+    queryKey: ['upstream-discounts-status'],
+    queryFn: async () => {
+      const result = await getUpstreamDiscountsStatus()
+      if (!result.success) {
+        throw new Error(
+          result.message || t('Failed to load upstream discounts')
+        )
+      }
+      return result.data?.configured_channel_ids || []
+    },
+  })
+  const configuredIdSet = useMemo(
+    () => (configuredChannelIds ? new Set(configuredChannelIds) : null),
+    [configuredChannelIds]
+  )
+
   // 客户端应用类别 / 隐藏禁用过滤，再按当前页切片。
   const filteredItems = useMemo(() => {
     const rawItems = data?.items || []
@@ -217,6 +239,26 @@ export function UpstreamDiscountsTable() {
           />
         )
       },
+    },
+    {
+      id: 'discount_status',
+      header: t('Discount Status'),
+      cell: ({ row }) => {
+        // 状态未加载时显示占位符，避免把已配置渠道误标为「未配置」。
+        if (!configuredIdSet) {
+          return <span className='text-muted-foreground text-xs'>-</span>
+        }
+        const configured = configuredIdSet.has(row.original.id)
+        return (
+          <StatusBadge
+            label={configured ? t('Configured') : t('Not Configured')}
+            variant={configured ? 'success' : 'neutral'}
+            size='sm'
+            copyable={false}
+          />
+        )
+      },
+      size: 110,
     },
     {
       id: 'actions',
