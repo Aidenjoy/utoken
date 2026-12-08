@@ -23,11 +23,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import {
-  DataTablePage,
-  DataTableRow,
-  useDataTable,
-} from '@/components/data-table'
+import { DataTablePage, useDataTable } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -263,22 +259,37 @@ export function UpstreamDiscountsTable() {
         // 测试渠道是已配置的子集（显式全 0 折扣），单独标注上游 0 成本。
         if (trialIdSet.has(row.original.id)) {
           return (
-            <StatusBadge
-              label={t('Test Channel')}
-              variant='warning'
-              size='sm'
-              copyable={false}
-            />
+            <UpstreamDiscountHoverCard
+              channelId={row.original.id}
+              channelName={row.original.name}
+            >
+              <StatusBadge
+                label={t('Test Channel')}
+                variant='warning'
+                size='sm'
+                copyable={false}
+              />
+            </UpstreamDiscountHoverCard>
           )
         }
         const configured = configuredIdSet.has(row.original.id)
-        return (
+        const badge = (
           <StatusBadge
             label={configured ? t('Configured') : t('Not Configured')}
             variant={configured ? 'success' : 'neutral'}
             size='sm'
             copyable={false}
           />
+        )
+        // 浮层只锚定「已配置」徽章本身（下方弹出、左缘对齐），未配置行不弹。
+        if (!configured) return badge
+        return (
+          <UpstreamDiscountHoverCard
+            channelId={row.original.id}
+            channelName={row.original.name}
+          >
+            {badge}
+          </UpstreamDiscountHoverCard>
         )
       },
       size: 110,
@@ -329,29 +340,6 @@ export function UpstreamDiscountsTable() {
       )}
       skeletonKeyPrefix='upstream-discounts-skeleton'
       applyHeaderSize
-      renderRow={(row, helpers) => {
-        const channel = row.original
-        const rowElement = (
-          <DataTableRow
-            key={row.id}
-            row={row}
-            getColumnClassName={(columnId) =>
-              helpers.getCellClassName(columnId)
-            }
-          />
-        )
-        // 仅已配置行（含测试渠道）悬停弹折扣浮层；未配置行原样渲染。
-        if (!configuredIdSet?.has(channel.id)) return rowElement
-        return (
-          <UpstreamDiscountHoverCard
-            key={row.id}
-            channelId={channel.id}
-            channelName={channel.name}
-          >
-            {rowElement}
-          </UpstreamDiscountHoverCard>
-        )
-      }}
       toolbarProps={{
         searchPlaceholder: t('Search channels...'),
         afterFilters: (

@@ -38,9 +38,10 @@ import {
   sortUpstreamDiscountEntries,
 } from '../lib'
 
-// 已配置渠道行的悬停浮层：懒加载单渠道折扣配置（列表接口经 MaskedJSON 掩码
-// 不携带折扣值），复用配置页的 query key，保存后的失效广播同样刷新这里。
-// 300ms 悬停延迟避免划过即弹；浮层可进入（滚动查看长列表），移出后关闭。
+// 已配置渠道「折扣状态」徽章的悬停浮层：懒加载单渠道折扣配置（列表接口经
+// MaskedJSON 掩码不携带折扣值），复用配置页的 query key，保存后的失效广播同样
+// 刷新这里。300ms 悬停延迟避免划过即弹；浮层可进入（滚动查看长列表），移出后关闭。
+// 配色与个人资料页折扣 Tooltip 一致（bg-foreground/text-background 深色底）。
 export function UpstreamDiscountHoverCard({
   channelId,
   channelName,
@@ -76,7 +77,7 @@ export function UpstreamDiscountHoverCard({
 
   let body: ReactNode
   if (isLoading) {
-    body = <p className='text-muted-foreground text-xs'>{t('Loading')}</p>
+    body = <p className='text-background/70 text-xs'>{t('Loading')}</p>
   } else if (isError) {
     body = (
       <p className='text-destructive text-xs'>
@@ -85,7 +86,7 @@ export function UpstreamDiscountHoverCard({
     )
   } else if (entries.length === 0) {
     body = (
-      <p className='text-muted-foreground text-xs'>{t('Not Configured')}</p>
+      <p className='text-background/70 text-xs'>{t('Not Configured')}</p>
     )
   } else {
     body = (
@@ -93,7 +94,7 @@ export function UpstreamDiscountHoverCard({
         {entries.map(([model, ratio]) => (
           <li key={model} className='flex items-center gap-2'>
             <span className='min-w-0 truncate font-mono text-xs'>{model}</span>
-            <span className='text-muted-foreground ml-auto font-mono text-xs tabular-nums'>
+            <span className='text-background/70 ml-auto font-mono text-xs tabular-nums'>
               {formatUpstreamDiscountPercent(ratio, locale)}
             </span>
           </li>
@@ -105,8 +106,12 @@ export function UpstreamDiscountHoverCard({
   return (
     <HoverCard open={open} onOpenChange={(next) => setOpen(next)}>
       <HoverCardTrigger delay={300} render={children} />
-      <HoverCardContent side='bottom' align='start' className='w-80 p-0'>
-        <div className='flex items-center gap-2 border-b px-3 py-2'>
+      <HoverCardContent
+        side='bottom'
+        align='start'
+        className='bg-foreground text-background w-80 p-0'
+      >
+        <div className='border-background/20 flex items-center gap-2 border-b px-3 py-2'>
           <span className='min-w-0 truncate text-xs font-medium'>
             {channelName}
           </span>
