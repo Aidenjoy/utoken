@@ -79,7 +79,7 @@ export interface ChannelDashboardChannelDetail {
   end: number
 }
 
-/** 时间范围（秒级时间戳）；0 表示该侧无界。 */
+/** 时间范围（秒级时间戳），半开区间 [start, end)；0 表示该侧无界。 */
 export interface ChannelRange {
   start: number
   end: number

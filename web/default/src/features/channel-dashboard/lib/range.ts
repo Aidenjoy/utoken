@@ -22,21 +22,31 @@ import dayjs from '@/lib/dayjs'
 
 import type { ChannelRange, ChannelTrendGranularity } from '../types'
 
-export type ChannelRangePreset = 'today' | '7d' | '30d'
+export type ChannelRangePreset = 'today' | '7d' | 'month'
 
-/** 快捷区间（本地日界，与用量日志筛选一致）：今日 / 近 7 天 / 近 30 天。 */
+/** 快捷区间（本地日界，与用量日志筛选一致）：今日 / 近 7 天 / 整月。
+ * end 为开边界（次日 0 点），后端按半开区间 [start, end) 查询。 */
 export function presetRange(
   preset: ChannelRangePreset,
   now: Dayjs = dayjs()
 ): ChannelRange {
-  const end = now.endOf('day').unix()
+  if (preset === 'month') {
+    return monthRange(now)
+  }
+  const end = now.add(1, 'day').startOf('day').unix()
   if (preset === 'today') {
     return { start: now.startOf('day').unix(), end }
   }
-  if (preset === '7d') {
-    return { start: now.subtract(6, 'day').startOf('day').unix(), end }
+  return { start: now.subtract(6, 'day').startOf('day').unix(), end }
+}
+
+/** 整月：[当月 1 号 00:00, 次月 1 号 00:00)，本地时区，半开区间。 */
+export function monthRange(month: Dayjs): ChannelRange {
+  const start = month.startOf('month')
+  return {
+    start: start.unix(),
+    end: start.add(1, 'month').startOf('month').unix(),
   }
-  return { start: now.subtract(29, 'day').startOf('day').unix(), end }
 }
 
 /** Date → 秒级时间戳；缺省为 0（无界）。 */

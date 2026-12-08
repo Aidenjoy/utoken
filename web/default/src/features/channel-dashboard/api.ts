@@ -26,19 +26,29 @@ import type {
 } from './types'
 
 export async function getChannelDashboardOverview(
-  range: ChannelRange
+  range: ChannelRange,
+  channelIds: number[]
 ): Promise<ChannelDashboardOverviewResponse> {
   const res = await api.get('/api/operations/channel-dashboard/overview', {
-    params: { start: range.start, end: range.end },
+    params: {
+      start: range.start,
+      end: range.end,
+      ...(channelIds.length > 0 ? { channel_ids: channelIds.join(',') } : {}),
+    },
   })
   return res.data
 }
 
 export async function getChannelDashboardChannels(
-  range: ChannelRange
+  range: ChannelRange,
+  channelIds: number[]
 ): Promise<ChannelDashboardChannelsResponse> {
   const res = await api.get('/api/operations/channel-dashboard/channels', {
-    params: { start: range.start, end: range.end },
+    params: {
+      start: range.start,
+      end: range.end,
+      ...(channelIds.length > 0 ? { channel_ids: channelIds.join(',') } : {}),
+    },
   })
   return res.data
 }

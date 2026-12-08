@@ -1,6 +1,8 @@
 package dto
 
 // 渠道看板 DTO：回答「向用户收了多少 / 上游付了多少 / 利润多少」。
+// 时间口径为半开区间 [start, end)（SQL created_at >= start AND created_at < end），
+// 整月即 [当月 1 号 00:00, 次月 1 号 00:00)；0 表示该侧无界。
 // 口径唯一出口在 model/channel_dashboard.go：
 // 用户实收 = 消费日志 quota 全口径汇总（含券/订阅/企业池支付部分，退款冲销为负）；
 // 上游实付 = upstream_paid_quota 快照汇总（测试渠道与未配置折扣模型为 0）；
@@ -23,7 +25,7 @@ type ChannelDashboardTrendPoint struct {
 }
 
 // ChannelDashboardOverview 总览：本期合计 + 上一等长周期合计（环比）+ 趋势。
-// Previous 为 null 表示无法计算环比（时间范围无界）。
+// Previous 为 null 表示无法计算环比（时间范围无界或为空）。Start/End 为半开区间边界。
 type ChannelDashboardOverview struct {
 	Current           ChannelDashboardMetrics      `json:"current"`
 	Previous          *ChannelDashboardMetrics     `json:"previous"`

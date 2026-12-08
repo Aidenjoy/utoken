@@ -36,18 +36,18 @@ func channelDashboardMetrics(row model.ChannelDashboardMetricsRow) dto.ChannelDa
 	}
 }
 
-// channelDashboardPrevRange 上一等长周期窗口 [start-duration, start-1]。
-// 仅当 start/end 均有界时可计算环比；prevStart 早于纪元时 clamp 到 0（上期不完整）。
+// channelDashboardPrevRange 上一等长半开窗口 [start-duration, start)。
+// 仅当 start/end 均有界且 end>start 时可计算环比；prevStart 早于纪元时 clamp 到 0（上期不完整）。
 func channelDashboardPrevRange(start, end int64) (prevStart, prevEnd int64, ok bool) {
-	if start <= 0 || end <= 0 || end < start {
+	if start <= 0 || end <= start {
 		return 0, 0, false
 	}
-	duration := end - start + 1
+	duration := end - start
 	prevStart = start - duration
 	if prevStart < 0 {
 		prevStart = 0
 	}
-	return prevStart, start - 1, true
+	return prevStart, start, true
 }
 
 // channelDashboardGranularity 按跨度天数选趋势粒度。
@@ -61,10 +61,11 @@ func channelDashboardGranularity(spanDays int64) string {
 	return "month"
 }
 
-// channelDashboardSpanDays 范围跨度天数；无界范围用日桶首尾推算，无数据按 1 天。
+// channelDashboardSpanDays 范围跨度天数（end 为开边界，不足一天按一天计）；
+// 无界范围用日桶首尾推算，无数据按 1 天。
 func channelDashboardSpanDays(start, end int64, daily []model.ChannelDashboardDailyRow) int64 {
-	if start > 0 && end > 0 && end >= start {
-		return (end-start)/86400 + 1
+	if start > 0 && end > start {
+		return (end - start + 86399) / 86400
 	}
 	if len(daily) == 0 {
 		return 1
@@ -110,10 +111,11 @@ func bucketChannelDashboardTrend(daily []model.ChannelDashboardDailyRow, granula
 }
 
 // GetChannelDashboardOverview 核心指标卡（本期+上期）与收入/成本/利润趋势。
-func GetChannelDashboardOverview(start, end int64) (*dto.ChannelDashboardOverview, error) {
-	key := fmt.Sprintf("channel-dashboard:overview:%d:%d", start, end)
+// 时间为半开区间 [start, end)；channelIDs 为空表示全部渠道（controller 已去重排序）。
+func GetChannelDashboardOverview(start, end int64, channelIDs []int) (*dto.ChannelDashboardOverview, error) {
+	key := fmt.Sprintf("channel-dashboard:overview:%d:%d:%v", start, end, channelIDs)
 	v, err := workbenchCached(key, func() (any, error) {
-		return buildChannelDashboardOverview(start, end)
+		return buildChannelDashboardOverview(start, end, channelIDs)
 	})
 	if err != nil {
 		return nil, err
@@ -121,8 +123,8 @@ func GetChannelDashboardOverview(start, end int64) (*dto.ChannelDashboardOvervie
 	return v.(*dto.ChannelDashboardOverview), nil
 }
 
-func buildChannelDashboardOverview(start, end int64) (*dto.ChannelDashboardOverview, error) {
-	f := model.WorkbenchFilter{Start: start, End: end}
+func buildChannelDashboardOverview(start, end int64, channelIDs []int) (*dto.ChannelDashboardOverview, error) {
+	f := model.WorkbenchFilter{Start: start, End: end, EndExclusive: true, ChannelIDs: channelIDs}
 	current, err := model.GetChannelDashboardTotals(f)
 	if err != nil {
 		return nil, err
@@ -134,7 +136,9 @@ func buildChannelDashboardOverview(start, end int64) (*dto.ChannelDashboardOverv
 		End:               end,
 	}
 	if prevStart, prevEnd, ok := channelDashboardPrevRange(start, end); ok {
-		previous, err := model.GetChannelDashboardTotals(model.WorkbenchFilter{Start: prevStart, End: prevEnd})
+		previous, err := model.GetChannelDashboardTotals(model.WorkbenchFilter{
+			Start: prevStart, End: prevEnd, EndExclusive: true, ChannelIDs: channelIDs,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -156,10 +160,11 @@ func buildChannelDashboardOverview(start, end int64) (*dto.ChannelDashboardOverv
 }
 
 // GetChannelDashboardChannels 渠道明细表（名称/类型 + 核心指标），前端排序分页。
-func GetChannelDashboardChannels(start, end int64) (*dto.ChannelDashboardChannels, error) {
-	key := fmt.Sprintf("channel-dashboard:channels:%d:%d", start, end)
+// 时间为半开区间 [start, end)；channelIDs 为空表示全部渠道。
+func GetChannelDashboardChannels(start, end int64, channelIDs []int) (*dto.ChannelDashboardChannels, error) {
+	key := fmt.Sprintf("channel-dashboard:channels:%d:%d:%v", start, end, channelIDs)
 	v, err := workbenchCached(key, func() (any, error) {
-		return buildChannelDashboardChannels(start, end)
+		return buildChannelDashboardChannels(start, end, channelIDs)
 	})
 	if err != nil {
 		return nil, err
@@ -167,8 +172,10 @@ func GetChannelDashboardChannels(start, end int64) (*dto.ChannelDashboardChannel
 	return v.(*dto.ChannelDashboardChannels), nil
 }
 
-func buildChannelDashboardChannels(start, end int64) (*dto.ChannelDashboardChannels, error) {
-	rows, err := model.GetChannelDashboardByChannel(model.WorkbenchFilter{Start: start, End: end})
+func buildChannelDashboardChannels(start, end int64, channelIDs []int) (*dto.ChannelDashboardChannels, error) {
+	rows, err := model.GetChannelDashboardByChannel(model.WorkbenchFilter{
+		Start: start, End: end, EndExclusive: true, ChannelIDs: channelIDs,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -211,6 +218,7 @@ func buildChannelDashboardChannels(start, end int64) (*dto.ChannelDashboardChann
 }
 
 // GetChannelDashboardChannelDetail 渠道下钻：按模型 + 按天两张小表（前端分页）。
+// 时间为半开区间 [start, end)，与总览/明细表口径一致。
 func GetChannelDashboardChannelDetail(channelID int, start, end int64) (*dto.ChannelDashboardChannelDetail, error) {
 	key := fmt.Sprintf("channel-dashboard:detail:%d:%d:%d", channelID, start, end)
 	v, err := workbenchCached(key, func() (any, error) {
@@ -226,7 +234,7 @@ func buildChannelDashboardChannelDetail(channelID int, start, end int64) (*dto.C
 	if channelID <= 0 {
 		return nil, fmt.Errorf("invalid channel id: %d", channelID)
 	}
-	f := model.WorkbenchFilter{Start: start, End: end, ChannelID: channelID}
+	f := model.WorkbenchFilter{Start: start, End: end, EndExclusive: true, ChannelID: channelID}
 	modelRows, err := model.GetChannelDashboardChannelModels(f)
 	if err != nil {
 		return nil, err

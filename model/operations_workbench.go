@@ -34,12 +34,19 @@ const (
 // WorkbenchFilter 聚合筛选：时间范围 + 下钻维度（0/空表示不限）。
 // 所有工作台查询共用，保证总览与下钻口径一致。
 type WorkbenchFilter struct {
-	Start     int64
-	End       int64
-	UserID    int
-	OrgID     int
-	ModelName string
-	ChannelID int
+	Start int64
+	End   int64
+	// EndExclusive 为 true 时 End 是开区间（created_at < End），
+	// 供渠道看板半开区间 [start, end) 使用；默认 false 保持闭区间（<=），
+	// 兼容运营工作台既有口径。
+	EndExclusive bool
+	UserID       int
+	OrgID        int
+	ModelName    string
+	ChannelID    int
+	// ChannelIDs 多渠道过滤（channel_id IN），空表示不限；与 ChannelID 二选一，
+	// 由调用方保证。单条 GROUP BY 聚合查询即可，不逐渠道查询。
+	ChannelIDs []int
 }
 
 type WorkbenchConsumptionRow struct {
@@ -117,7 +124,11 @@ func applyWorkbenchFilter(query *gorm.DB, f WorkbenchFilter) *gorm.DB {
 		query = query.Where("created_at >= ?", f.Start)
 	}
 	if f.End > 0 {
-		query = query.Where("created_at <= ?", f.End)
+		if f.EndExclusive {
+			query = query.Where("created_at < ?", f.End)
+		} else {
+			query = query.Where("created_at <= ?", f.End)
+		}
 	}
 	if f.UserID > 0 {
 		query = query.Where("user_id = ?", f.UserID)
@@ -130,6 +141,9 @@ func applyWorkbenchFilter(query *gorm.DB, f WorkbenchFilter) *gorm.DB {
 	}
 	if f.ChannelID > 0 {
 		query = query.Where("channel_id = ?", f.ChannelID)
+	}
+	if len(f.ChannelIDs) > 0 {
+		query = query.Where("channel_id IN ?", f.ChannelIDs)
 	}
 	return query
 }

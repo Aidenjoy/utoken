@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestChannelDashboardPrevRange 环比窗口 = 上一等长周期 [start-duration, start-1]；
-// 无界范围不计算环比；上期早于纪元时 clamp 到 0。
+// TestChannelDashboardPrevRange 环比窗口 = 上一等长半开窗口 [start-duration, start)；
+// 无界或空范围不计算环比；上期早于纪元时 clamp 到 0。
 func TestChannelDashboardPrevRange(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -23,17 +23,22 @@ func TestChannelDashboardPrevRange(t *testing.T) {
 	}{
 		{
 			name:  "one day compares to previous day",
-			start: 86400 * 100, end: 86400*101 - 1,
-			wantStart: 86400 * 99, wantEnd: 86400*100 - 1, wantOK: true,
+			start: 86400 * 100, end: 86400 * 101,
+			wantStart: 86400 * 99, wantEnd: 86400 * 100, wantOK: true,
 		},
 		{
 			name:  "seven days compares to previous seven days",
-			start: 86400 * 100, end: 86400*107 - 1,
-			wantStart: 86400 * 93, wantEnd: 86400*100 - 1, wantOK: true,
+			start: 86400 * 100, end: 86400 * 107,
+			wantStart: 86400 * 93, wantEnd: 86400 * 100, wantOK: true,
+		},
+		{
+			name:  "calendar month compares to previous window of equal length",
+			start: 86400 * 100, end: 86400 * 131,
+			wantStart: 86400 * 69, wantEnd: 86400 * 100, wantOK: true,
 		},
 		{
 			name:  "unbounded start has no comparison",
-			start: 0, end: 86400*107 - 1,
+			start: 0, end: 86400 * 107,
 			wantOK: false,
 		},
 		{
@@ -42,9 +47,14 @@ func TestChannelDashboardPrevRange(t *testing.T) {
 			wantOK: false,
 		},
 		{
+			name:  "empty range has no comparison",
+			start: 86400 * 100, end: 86400 * 100,
+			wantOK: false,
+		},
+		{
 			name:  "previous window clamps at epoch",
 			start: 3600, end: 86400,
-			wantStart: 0, wantEnd: 3599, wantOK: true,
+			wantStart: 0, wantEnd: 3600, wantOK: true,
 		},
 	}
 	for _, tc := range cases {
@@ -77,10 +87,13 @@ func TestChannelDashboardGranularity(t *testing.T) {
 	}
 }
 
-// TestChannelDashboardSpanDays 有界范围按边界推算；无界范围用日桶首尾；无数据按 1 天。
+// TestChannelDashboardSpanDays 有界范围按半开边界推算（不足一天按一天）；
+// 无界范围用日桶首尾；无数据按 1 天。
 func TestChannelDashboardSpanDays(t *testing.T) {
 	day := int64(86400)
-	assert.Equal(t, int64(7), channelDashboardSpanDays(day*100, day*107-1, nil))
+	assert.Equal(t, int64(7), channelDashboardSpanDays(day*100, day*107, nil))
+	assert.Equal(t, int64(31), channelDashboardSpanDays(day*100, day*131, nil))
+	assert.Equal(t, int64(1), channelDashboardSpanDays(day*100, day*100+3600, nil))
 	daily := []model.ChannelDashboardDailyRow{{Day: day * 100}, {Day: day * 103}}
 	assert.Equal(t, int64(4), channelDashboardSpanDays(0, 0, daily))
 	assert.Equal(t, int64(1), channelDashboardSpanDays(0, 0, nil))

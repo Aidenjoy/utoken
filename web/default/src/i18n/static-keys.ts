@@ -692,6 +692,9 @@ export const STATIC_I18N_KEYS = [
   'The model that was requested',
   'The upstream channel that served the requests',
 
+  // Channel dashboard range presets (dynamic labelKey in channel-filter-bar)
+  'Full Month',
+
   // Misc
   'Cancel',
   'Status',

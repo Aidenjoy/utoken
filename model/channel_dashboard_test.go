@@ -2,6 +2,7 @@ package model
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -147,4 +148,78 @@ func TestChannelDashboardChannelBriefs(t *testing.T) {
 	empty, err := GetChannelDashboardChannelBriefs(nil)
 	require.NoError(t, err)
 	assert.Empty(t, empty)
+}
+
+// TestChannelDashboardHalfOpenRange 看板时间范围为半开区间 [start, end)：
+// 整月查询含当月最后一个小时桶、绝不混入次月 1 号 0 点行；
+// 默认闭区间语义保持兼容（运营工作台共用 applyWorkbenchFilter）。
+func TestChannelDashboardHalfOpenRange(t *testing.T) {
+	truncateTables(t)
+	monthStart := time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC).Unix()
+	nextMonthStart := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC).Unix()
+	seed := []QuotaData{
+		{UserID: 1, CreatedAt: monthStart, ChannelID: 3, Quota: 100, Count: 1},
+		{UserID: 1, CreatedAt: nextMonthStart - 3600, ChannelID: 3, Quota: 200, Count: 1},
+		{UserID: 1, CreatedAt: nextMonthStart, ChannelID: 3, Quota: 400, Count: 1},
+	}
+	for i := range seed {
+		require.NoError(t, DB.Create(&seed[i]).Error)
+	}
+
+	f := WorkbenchFilter{Start: monthStart, End: nextMonthStart, EndExclusive: true}
+	row, err := GetChannelDashboardTotals(f)
+	require.NoError(t, err)
+	assert.Equal(t, int64(300), row.RevenueQuota)
+	assert.Equal(t, int64(2), row.RequestCount)
+
+	daily, err := GetChannelDashboardDaily(f)
+	require.NoError(t, err)
+	require.Len(t, daily, 2)
+	assert.Equal(t, nextMonthStart-86400, daily[1].Day)
+	assert.Equal(t, int64(200), daily[1].RevenueQuota)
+
+	// 闭区间（默认）仍含 end 当刻行，工作台口径不受影响。
+	inclusive, err := GetChannelDashboardTotals(WorkbenchFilter{Start: monthStart, End: nextMonthStart})
+	require.NoError(t, err)
+	assert.Equal(t, int64(700), inclusive.RevenueQuota)
+}
+
+// TestChannelDashboardChannelIDs 多渠道过滤：单条 IN 聚合查询只统计选中渠道，
+// 可与半开时间区间叠加；空列表表示全部渠道。
+func TestChannelDashboardChannelIDs(t *testing.T) {
+	truncateTables(t)
+	hour := int64(1_700_000_000) - (int64(1_700_000_000) % 3600)
+	seed := []QuotaData{
+		{UserID: 1, CreatedAt: hour, ChannelID: 3, Quota: 1000, Count: 1},
+		{UserID: 1, CreatedAt: hour, ChannelID: 4, Quota: 500, Count: 1},
+		{UserID: 1, CreatedAt: hour, ChannelID: 5, Quota: 700, Count: 1},
+		{UserID: 1, CreatedAt: hour, ChannelID: 0, Quota: 900, Count: 1},
+		{UserID: 1, CreatedAt: hour - 86400, ChannelID: 3, Quota: 999, Count: 1},
+	}
+	for i := range seed {
+		require.NoError(t, DB.Create(&seed[i]).Error)
+	}
+
+	f := WorkbenchFilter{Start: hour, End: hour + 3600, EndExclusive: true, ChannelIDs: []int{3, 4}}
+	row, err := GetChannelDashboardTotals(f)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1500), row.RevenueQuota)
+
+	rows, err := GetChannelDashboardByChannel(f)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	byChannel := make(map[int]ChannelDashboardChannelRow, len(rows))
+	for _, r := range rows {
+		byChannel[r.ChannelID] = r
+	}
+	assert.Equal(t, int64(1000), byChannel[3].RevenueQuota)
+	assert.Equal(t, int64(500), byChannel[4].RevenueQuota)
+
+	single, err := GetChannelDashboardTotals(WorkbenchFilter{Start: hour, End: hour + 3600, EndExclusive: true, ChannelIDs: []int{4}})
+	require.NoError(t, err)
+	assert.Equal(t, int64(500), single.RevenueQuota)
+
+	all, err := GetChannelDashboardByChannel(WorkbenchFilter{Start: hour, End: hour + 3600, EndExclusive: true})
+	require.NoError(t, err)
+	assert.Len(t, all, 3)
 }

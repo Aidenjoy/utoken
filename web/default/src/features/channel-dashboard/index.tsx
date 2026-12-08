@@ -17,13 +17,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
+import type { Dayjs } from 'dayjs'
 import { TriangleAlert } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { SectionPageLayout } from '@/components/layout'
 import { PanelWrapper } from '@/features/dashboard/components/ui/panel-wrapper'
+import dayjs from '@/lib/dayjs'
 
 import { getChannelDashboardChannels, getChannelDashboardOverview } from './api'
 import { ChannelDrilldown } from './components/channel-drilldown'
@@ -32,6 +34,7 @@ import { ChannelStatCards } from './components/channel-stat-cards'
 import { ChannelTable } from './components/channel-table'
 import { ChannelTrendChart } from './components/channel-trend-chart'
 import {
+  monthRange,
   presetRange,
   toUnixSeconds,
   type ChannelRangePreset,
@@ -47,12 +50,25 @@ export function ChannelDashboard() {
   const { t } = useTranslation()
   const [preset, setPreset] = useState<ChannelRangePreset | 'custom'>('7d')
   const [range, setRange] = useState<ChannelRange>(() => presetRange('7d'))
+  const [month, setMonth] = useState<Dayjs>(() => dayjs())
+  const [channelSel, setChannelSel] = useState<string[]>([])
   const [selected, setSelected] = useState<SelectedChannel | null>(null)
 
+  // 渠道 ID 排序后下发：勾选顺序不影响请求参数与查询缓存键。
+  const channelIds = useMemo(
+    () => channelSel.map(Number).sort((a, b) => a - b),
+    [channelSel]
+  )
+
   const overview = useQuery({
-    queryKey: ['channel-dashboard-overview', range.start, range.end],
+    queryKey: [
+      'channel-dashboard-overview',
+      range.start,
+      range.end,
+      channelIds,
+    ],
     queryFn: async () => {
-      const result = await getChannelDashboardOverview(range)
+      const result = await getChannelDashboardOverview(range, channelIds)
       if (!result.success) {
         toast.error(result.message || t('Failed to load records'))
         return undefined
@@ -63,9 +79,14 @@ export function ChannelDashboard() {
   })
 
   const channels = useQuery({
-    queryKey: ['channel-dashboard-channels', range.start, range.end],
+    queryKey: [
+      'channel-dashboard-channels',
+      range.start,
+      range.end,
+      channelIds,
+    ],
     queryFn: async () => {
-      const result = await getChannelDashboardChannels(range)
+      const result = await getChannelDashboardChannels(range, channelIds)
       if (!result.success) {
         toast.error(result.message || t('Failed to load records'))
         return undefined
@@ -81,15 +102,34 @@ export function ChannelDashboard() {
 
   const applyPreset = (next: ChannelRangePreset) => {
     setPreset(next)
-    setRange(presetRange(next))
+    setRange(next === 'month' ? monthRange(month) : presetRange(next))
+  }
+
+  const applyMonth = (next: Dayjs) => {
+    setMonth(next)
+    setPreset('month')
+    setRange(monthRange(next))
   }
 
   const applyCustomRange = (draft: { start?: Date; end?: Date }) => {
     setPreset('custom')
     setRange({
       start: toUnixSeconds(draft.start),
-      end: toUnixSeconds(draft.end),
+      // 自定义选择器终点为闭边界（分钟精度），+1 秒转开边界，保留「含该分钟」语义。
+      end: draft.end ? toUnixSeconds(draft.end) + 1 : 0,
     })
+  }
+
+  const applyChannelSel = (values: string[]) => {
+    setChannelSel(values)
+    // 下钻中的渠道被筛掉时关闭下钻，保持筛选口径一致。
+    if (
+      values.length > 0 &&
+      selected != null &&
+      !values.includes(String(selected.id))
+    ) {
+      setSelected(null)
+    }
   }
 
   const selectChannel = (row: ChannelDashboardChannelRow) => {
@@ -109,8 +149,12 @@ export function ChannelDashboard() {
           <ChannelFilterBar
             preset={preset}
             range={range}
+            month={month}
+            channelSel={channelSel}
             onPresetChange={applyPreset}
+            onMonthChange={applyMonth}
             onCustomRangeChange={applyCustomRange}
+            onChannelSelChange={applyChannelSel}
           />
 
           {exportDisabled && (
