@@ -16,62 +16,62 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { WorkbenchDailyPoint } from '../types'
+import type {
+  ChannelDashboardTrendPoint,
+  ChannelTrendGranularity,
+} from '../types'
 
-export interface WorkbenchTrendLabels {
-  wallet: string
-  orgPool: string
-  coupon: string
-  subscription: string
+export interface ChannelTrendLabels {
+  revenue: string
   upstream: string
   profit: string
 }
 
-export interface WorkbenchTrendValue {
+export interface ChannelTrendValue {
   Time: string
   Series: string
   value: number
 }
 
-/** 后端按 UTC 午夜分桶，展示也必须用 UTC，否则本地时区会把日期错移一天。 */
-export function formatWorkbenchDay(day: number): string {
-  return new Date(day * 1000).toISOString().slice(0, 10)
+/** 后端按 UTC 分桶（天/周一/月首），展示必须用 UTC，否则本地时区会错移日期。 */
+export function formatChannelBucket(
+  bucket: number,
+  granularity: ChannelTrendGranularity
+): string {
+  const iso = new Date(bucket * 1000).toISOString()
+  if (granularity === 'month') return iso.slice(0, 7)
+  return iso.slice(0, 10)
 }
 
-export function buildWorkbenchTrendValues(
-  points: WorkbenchDailyPoint[],
-  labels: WorkbenchTrendLabels
-): WorkbenchTrendValue[] {
-  const values: WorkbenchTrendValue[] = []
+export function buildChannelTrendValues(
+  points: ChannelDashboardTrendPoint[],
+  labels: ChannelTrendLabels,
+  granularity: ChannelTrendGranularity
+): ChannelTrendValue[] {
+  const values: ChannelTrendValue[] = []
   for (const point of points) {
-    const time = formatWorkbenchDay(point.day)
+    const time = formatChannelBucket(point.bucket, granularity)
     values.push(
-      { Time: time, Series: labels.wallet, value: point.wallet_consume },
-      { Time: time, Series: labels.orgPool, value: point.org_pool_consume },
-      { Time: time, Series: labels.coupon, value: point.coupon_consume },
-      {
-        Time: time,
-        Series: labels.subscription,
-        value: point.subscription_consume,
-      },
-      { Time: time, Series: labels.upstream, value: point.upstream_cost },
+      { Time: time, Series: labels.revenue, value: point.revenue_quota },
+      { Time: time, Series: labels.upstream, value: point.upstream_paid_quota },
       { Time: time, Series: labels.profit, value: point.profit }
     )
   }
   return values
 }
 
-export function buildWorkbenchTrendSpec(
-  points: WorkbenchDailyPoint[],
-  labels: WorkbenchTrendLabels,
-  formatValue: (value: number) => string
+export function buildChannelTrendSpec(
+  points: ChannelDashboardTrendPoint[],
+  labels: ChannelTrendLabels,
+  formatValue: (value: number) => string,
+  granularity: ChannelTrendGranularity
 ) {
   return {
     type: 'line' as const,
     data: [
       {
-        id: 'workbenchTrend',
-        values: buildWorkbenchTrendValues(points, labels),
+        id: 'channelDashboardTrend',
+        values: buildChannelTrendValues(points, labels, granularity),
       },
     ],
     xField: 'Time',

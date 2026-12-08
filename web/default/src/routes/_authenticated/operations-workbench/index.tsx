@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
-import { OperationsWorkbench } from '@/features/operations-workbench'
+import { ChannelDashboard } from '@/features/channel-dashboard'
 import {
   ADMIN_MENU_ACTIONS,
   hasAdminMenuPermission,
@@ -39,5 +39,5 @@ export const Route = createFileRoute('/_authenticated/operations-workbench/')({
       throw redirect({ to: '/403' })
     }
   },
-  component: OperationsWorkbench,
+  component: ChannelDashboard,
 })

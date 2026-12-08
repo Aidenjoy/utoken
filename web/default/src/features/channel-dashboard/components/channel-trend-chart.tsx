@@ -22,55 +22,59 @@ import { useTranslation } from 'react-i18next'
 import { PanelWrapper } from '@/features/dashboard/components/ui/panel-wrapper'
 import { formatLogQuota } from '@/lib/format'
 
-import { buildWorkbenchTrendSpec } from '../lib/trend'
-import type { WorkbenchDailyPoint } from '../types'
-import { WorkbenchChart } from './workbench-chart'
+import { granularityLabelKey } from '../lib/range'
+import { buildChannelTrendSpec } from '../lib/trend'
+import type {
+  ChannelDashboardTrendPoint,
+  ChannelTrendGranularity,
+} from '../types'
+import { DashboardChart } from './dashboard-chart'
 
-interface WorkbenchTrendChartProps {
-  points: WorkbenchDailyPoint[]
+interface ChannelTrendChartProps {
+  points: ChannelDashboardTrendPoint[]
+  granularity: ChannelTrendGranularity
   truncated?: boolean
   loading: boolean
 }
 
-export function WorkbenchTrendChart(props: WorkbenchTrendChartProps) {
+export function ChannelTrendChart(props: ChannelTrendChartProps) {
   const { t } = useTranslation()
 
   const spec = useMemo(
     () =>
-      buildWorkbenchTrendSpec(
+      buildChannelTrendSpec(
         props.points,
         {
-          wallet: t('Wallet Consumption'),
-          orgPool: t('Enterprise Pool Consumption'),
-          coupon: t('Coupon Consumption'),
-          subscription: t('Subscription Consumption'),
-          upstream: t('Upstream Cost'),
+          revenue: t('User Revenue'),
+          upstream: t('Upstream Paid'),
           profit: t('Profit'),
         },
-        formatLogQuota
+        formatLogQuota,
+        props.granularity
       ),
-    [props.points, t]
+    [props.points, props.granularity, t]
   )
 
   return (
     <PanelWrapper
-      title={t('Daily Trend')}
+      title={t('Revenue / Cost / Profit Trend')}
       description={t(
-        'Daily profit uses wallet plus enterprise pool consumption minus upstream cost; the profit card uses cash-only consumption.'
+        'Trend granularity: {{granularity}}. Buckets are UTC-aligned; long ranges aggregate to weeks or months automatically.',
+        { granularity: t(granularityLabelKey(props.granularity)) }
       )}
       loading={props.loading}
       empty={props.points.length === 0}
       height='h-72'
       contentClassName='p-2 sm:p-3'
     >
-      <WorkbenchChart
+      <DashboardChart
         spec={spec}
-        chartKey={`trend-${props.points.length}`}
+        chartKey={`channel-trend-${props.granularity}-${props.points.length}`}
         height='h-72'
       />
       {props.truncated && (
         <p className='text-muted-foreground px-2 pt-1 text-xs'>
-          {t('Only the most recent {{count}} days are shown.', {
+          {t('Only the most recent {{count}} trend buckets are shown.', {
             count: props.points.length,
           })}
         </p>

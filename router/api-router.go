@@ -521,6 +521,10 @@ func SetApiRouter(router *gin.Engine) {
 			operationsRoute.GET("/workbench/breakdown", controller.GetOperationsWorkbenchBreakdown)
 			operationsRoute.GET("/workbench/promotion", controller.GetOperationsWorkbenchPromotion)
 			operationsRoute.GET("/workbench/detail", controller.GetOperationsWorkbenchDetail)
+			// 渠道看板：用户实收 / 上游实付 / 利润（口径唯一出口 model/channel_dashboard.go）。
+			operationsRoute.GET("/channel-dashboard/overview", controller.GetChannelDashboardOverview)
+			operationsRoute.GET("/channel-dashboard/channels", controller.GetChannelDashboardChannels)
+			operationsRoute.GET("/channel-dashboard/channel-detail", controller.GetChannelDashboardChannelDetail)
 		}
 
 		apiRouter.GET("/v2/releases/latest", publicReadCORS, controller.LatestReleaseFiles)
