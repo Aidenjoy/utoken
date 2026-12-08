@@ -22,14 +22,14 @@ import { useEffect, useState } from 'react'
 import { useTheme } from '@/context/theme-provider'
 import { VCHART_OPTION } from '@/lib/vchart'
 
-interface WorkbenchChartProps {
+interface DashboardChartProps {
   spec: Record<string, unknown>
   /** 数据身份变化时重建图表，避免 VChart 复用旧 spec 的动画状态。 */
   chartKey: string
   height?: string
 }
 
-export function WorkbenchChart(props: WorkbenchChartProps) {
+export function DashboardChart(props: DashboardChartProps) {
   const { resolvedTheme } = useTheme()
   const [themeReady, setThemeReady] = useState(false)
 

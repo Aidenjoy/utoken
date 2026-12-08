@@ -1,0 +1,80 @@
+package dto
+
+// 渠道看板 DTO：回答「向用户收了多少 / 上游付了多少 / 利润多少」。
+// 口径唯一出口在 model/channel_dashboard.go：
+// 用户实收 = 消费日志 quota 全口径汇总（含券/订阅/企业池支付部分，退款冲销为负）；
+// 上游实付 = upstream_paid_quota 快照汇总（测试渠道与未配置折扣模型为 0）；
+// 利润 = 实收 − 上游实付。利润率由前端按 利润/实收 派生，不在后端重复实现。
+
+// ChannelDashboardMetrics 渠道看板核心指标（额度单位均为 quota）。
+type ChannelDashboardMetrics struct {
+	RevenueQuota      int64 `json:"revenue_quota"`
+	UpstreamPaidQuota int64 `json:"upstream_paid_quota"`
+	Profit            int64 `json:"profit"`
+	RequestCount      int64 `json:"request_count"`
+	TokenUsed         int64 `json:"token_used"`
+}
+
+// ChannelDashboardTrendPoint 趋势点。Bucket 为桶起点秒级时间戳：
+// day=UTC 午夜，week=UTC 周一午夜，month=UTC 月首午夜；前端按 UTC 格式化。
+type ChannelDashboardTrendPoint struct {
+	Bucket int64 `json:"bucket"`
+	ChannelDashboardMetrics
+}
+
+// ChannelDashboardOverview 总览：本期合计 + 上一等长周期合计（环比）+ 趋势。
+// Previous 为 null 表示无法计算环比（时间范围无界）。
+type ChannelDashboardOverview struct {
+	Current           ChannelDashboardMetrics      `json:"current"`
+	Previous          *ChannelDashboardMetrics     `json:"previous"`
+	Trend             []ChannelDashboardTrendPoint `json:"trend"`
+	Granularity       string                       `json:"granularity"`
+	TrendTruncated    bool                         `json:"trend_truncated"`
+	DataExportEnabled bool                         `json:"data_export_enabled"`
+	Start             int64                        `json:"start"`
+	End               int64                        `json:"end"`
+}
+
+// ChannelDashboardChannelRow 渠道明细行（含渠道名与类型，类型值与 channels.type 一致）。
+type ChannelDashboardChannelRow struct {
+	ChannelID   int    `json:"channel_id"`
+	ChannelName string `json:"channel_name"`
+	ChannelType int    `json:"channel_type"`
+	ChannelDashboardMetrics
+}
+
+// ChannelDashboardChannels 渠道明细表数据；排序/分页由前端完成。
+type ChannelDashboardChannels struct {
+	Rows              []ChannelDashboardChannelRow `json:"rows"`
+	Total             int                          `json:"total"`
+	DataExportEnabled bool                         `json:"data_export_enabled"`
+	Start             int64                        `json:"start"`
+	End               int64                        `json:"end"`
+}
+
+// ChannelDashboardModelRow 下钻：渠道内按模型拆分。
+type ChannelDashboardModelRow struct {
+	ModelName string `json:"model_name"`
+	ChannelDashboardMetrics
+}
+
+// ChannelDashboardDailyRow 下钻：渠道内按天拆分（UTC 午夜桶）。
+type ChannelDashboardDailyRow struct {
+	Day int64 `json:"day"`
+	ChannelDashboardMetrics
+}
+
+// ChannelDashboardChannelDetail 渠道下钻数据：按模型 + 按天两张小表。
+// 行集封顶，分页由前端完成；DailyTruncated 表示按天行超出上限被截断（保留最近）。
+type ChannelDashboardChannelDetail struct {
+	ChannelID         int                        `json:"channel_id"`
+	ChannelName       string                     `json:"channel_name"`
+	Models            []ChannelDashboardModelRow `json:"models"`
+	ModelTotal        int                        `json:"model_total"`
+	Daily             []ChannelDashboardDailyRow `json:"daily"`
+	DailyTotal        int                        `json:"daily_total"`
+	DailyTruncated    bool                       `json:"daily_truncated"`
+	DataExportEnabled bool                       `json:"data_export_enabled"`
+	Start             int64                      `json:"start"`
+	End               int64                      `json:"end"`
+}

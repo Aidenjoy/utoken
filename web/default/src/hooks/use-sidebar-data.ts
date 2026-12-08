@@ -526,7 +526,7 @@ export function useSidebarData(): SidebarData {
       title: t('Operations Workbench'),
       items: [
         {
-          title: t('Operations Dashboard'),
+          title: t('Channel Dashboard'),
           url: '/operations-workbench',
           icon: Gauge,
           requiredRole: ROLE.ADMIN,
