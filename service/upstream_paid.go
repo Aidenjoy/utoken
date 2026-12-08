@@ -13,8 +13,9 @@ import (
 // 快照只在计费时写入日志 other.admin_info（普通用户视图自动剥离），查看时不重算，
 // 因此之后修改折扣不会改变历史账目。
 
-// upstreamPaidSnapshot 计算上游支付额度快照。未配置折扣或官方价为零时 ok=false，
-// 调用方不记录上游金额（前端显示「—」）。officialQuota 可为负（退款冲销行）。
+// upstreamPaidSnapshot 计算上游支付额度快照。未配置折扣（缺失键）或官方价为零时
+// ok=false，调用方不记录上游金额（前端显示「—」）；显式 0 = 测试渠道，
+// ok=true 且 paid=0（上游 0 成本，下游计费不受影响）。officialQuota 可为负（退款冲销行）。
 func upstreamPaidSnapshot(channelId int, modelName string, officialQuota decimal.Decimal) (paid int, ratio float64, clamp *common.QuotaClamp, ok bool) {
 	if officialQuota.IsZero() {
 		return 0, 0, nil, false
@@ -22,6 +23,11 @@ func upstreamPaidSnapshot(channelId int, modelName string, officialQuota decimal
 	ratio, ok = model.GetChannelUpstreamDiscountRatio(channelId, modelName)
 	if !ok {
 		return 0, 0, nil, false
+	}
+	// 测试渠道（显式 0）：先走转正引擎——到期/额度触达即转正，
+	// 边界请求按转正后的折扣计价；仍在测试期则维持 0 成本。
+	if ratio == 0 && officialQuota.IsPositive() {
+		ratio = resolveTrialGraduation(channelId, modelName, officialQuota)
 	}
 	paid, clamp = common.QuotaFromDecimalChecked(officialQuota.Mul(decimal.NewFromFloat(ratio)))
 	return paid, ratio, clamp, true
@@ -65,4 +71,21 @@ func UpstreamPaidPerCallSnapshot(channelId int, modelName string, modelPrice flo
 	officialQuota := decimal.NewFromFloat(modelPrice).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
 	paid, ratio, _, ok = upstreamPaidSnapshot(channelId, modelName, officialQuota)
 	return paid, ratio, ok
+}
+
+// AttachUpstreamPaidReversal 退款冲销：把预扣消费日志行上的上游快照按原值
+// 负向写入退款日志 other.admin_info（调用时点口径，之后改折扣不影响历史账）。
+// 无快照（未配置折扣/历史行）时 no-op，绝不按当前配置重算。
+func AttachUpstreamPaidReversal(other map[string]interface{}, snapshot *model.TaskConsumeLogUpstreamSnapshot) {
+	if other == nil || snapshot == nil || !snapshot.Present {
+		return
+	}
+	adminInfo, ok := other["admin_info"].(map[string]interface{})
+	if !ok || adminInfo == nil {
+		adminInfo = map[string]interface{}{}
+		other["admin_info"] = adminInfo
+	}
+	adminInfo["upstream_paid_quota"] = -snapshot.Paid
+	adminInfo["upstream_discount"] = snapshot.Ratio
+	adminInfo["upstream_official_quota"] = -snapshot.Official
 }

@@ -28,6 +28,7 @@ import {
   buildDiscountRows,
   discountRowsToMap,
   isNoDiscountMap,
+  isTrialDiscountMap,
   MAX_PERCENT,
   validateDiscountRows,
   type DiscountRow,
@@ -37,15 +38,17 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 
 import { getUpstreamDiscounts, saveUpstreamDiscounts } from '../api'
+import { UpstreamTrialPanel } from './upstream-trial-panel'
 
 const route = getRouteApi('/_authenticated/upstream-discounts/$channelId')
 
 const BULK_PERCENTS = [95, 90, 85, 80, 50]
 
-// 单渠道进货折扣编辑：行清单 = 渠道在线模型 ∪ 已配置折扣键；未勾选「无折扣」时
-// 停在 100% 的行不提交（缺失键 = 未配置折扣 = 日志不记录上游金额）；勾选「无折扣」
-// 则整表按全价 1.0 提交，渠道算「已配置」且按原价记录上游成本。保存后后端广播
-// 渠道缓存失效，计费热路径立即使用新折扣。
+// 单渠道进货折扣编辑：行清单 = 渠道在线模型 ∪ 已配置折扣键；未勾选任何开关时
+// 停在 100% 的行不提交（缺失键 = 未配置折扣 = 日志不记录上游金额）。
+// 「无折扣」整表按全价 1.0 提交（已配置，按原价记上游成本）；「测试渠道」整表按
+// 0 提交（已配置，上游 0 成本，下游计费不变），两开关互斥。保存后后端广播渠道
+// 缓存失效，计费热路径立即使用新折扣。
 export function ChannelUpstreamDiscounts() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -56,7 +59,8 @@ export function ChannelUpstreamDiscounts() {
 
   const [rows, setRows] = useState<DiscountRow[]>([])
   const [noDiscount, setNoDiscount] = useState(false)
-  const rowsBeforeNoDiscountRef = useRef<DiscountRow[] | null>(null)
+  const [trialChannel, setTrialChannel] = useState(false)
+  const rowsBeforeLockRef = useRef<DiscountRow[] | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const initializedRef = useRef(false)
 
@@ -78,26 +82,42 @@ export function ChannelUpstreamDiscounts() {
   useEffect(() => {
     if (initializedRef.current || !data) return
     initializedRef.current = true
-    setRows(buildDiscountRows(data.models, data.discounts))
-    // 已存记录全为全价 1.0 = 显式「无折扣」配置，回显勾选。
+    // 已存记录全为全价 1.0 = 显式「无折扣」；全为 0 = 显式「测试渠道」。
+    const trial = isTrialDiscountMap(data.discounts)
     setNoDiscount(isNoDiscountMap(data.discounts))
+    setTrialChannel(trial)
+    const built = buildDiscountRows(data.models, data.discounts)
+    // buildDiscountRows 把 0 显示为原价 100，测试渠道回显需强制 0%。
+    setRows(trial ? built.map((row) => ({ ...row, percent: '0' })) : built)
   }, [data])
 
-  const toggleNoDiscount = (checked: boolean) => {
-    setNoDiscount(checked)
-    if (checked) {
-      // 锁定前快照行值，取消勾选时恢复，避免误勾丢已编辑的折扣。
-      rowsBeforeNoDiscountRef.current = rows
-      setRows((prev) =>
-        prev.map((row) => ({ ...row, percent: String(MAX_PERCENT) }))
-      )
-    } else if (rowsBeforeNoDiscountRef.current) {
-      setRows(rowsBeforeNoDiscountRef.current)
-      rowsBeforeNoDiscountRef.current = null
+  // 无折扣/测试渠道互斥锁定：勾选时快照行值并整表置 100%/0%，
+  // 取消勾选恢复快照，避免误勾丢已编辑的折扣。
+  const applyLock = (lock: 'none' | 'noDiscount' | 'trial') => {
+    if (lock !== 'none' && rowsBeforeLockRef.current === null) {
+      rowsBeforeLockRef.current = rows
     }
+    setNoDiscount(lock === 'noDiscount')
+    setTrialChannel(lock === 'trial')
+    if (lock === 'none') {
+      if (rowsBeforeLockRef.current) {
+        setRows(rowsBeforeLockRef.current)
+        rowsBeforeLockRef.current = null
+      } else if (trialChannel) {
+        // 回显的测试渠道（无会话内快照）取消勾选：0% 低于行校验下限，
+        // 恢复原价 100% 默认，避免卡在不可保存状态。
+        setRows((prev) =>
+          prev.map((row) => ({ ...row, percent: String(MAX_PERCENT) }))
+        )
+      }
+      return
+    }
+    const percent = lock === 'trial' ? '0' : String(MAX_PERCENT)
+    setRows((prev) => prev.map((row) => ({ ...row, percent })))
   }
 
-  const validationError = validateDiscountRows(rows, t)
+  // 测试渠道行恒 0%，低于行校验下限是预期语义，跳过逐行校验。
+  const validationError = trialChannel ? '' : validateDiscountRows(rows, t)
   const canSave =
     initializedRef.current && validationError === '' && !isSubmitting
 
@@ -105,11 +125,17 @@ export function ChannelUpstreamDiscounts() {
     if (!canSave) return
     setIsSubmitting(true)
     try {
-      // 勾选「无折扣」：整表按全价 1.0 提交（后端 (0,1] 校验接受 1.0），
-      // 渠道从此算「已配置」，计费按官方价 100% 快照上游成本。
-      const discounts = noDiscount
-        ? Object.fromEntries(rows.map((row) => [row.model.trim(), 1]))
-        : discountRowsToMap(rows)
+      // 勾选「无折扣」整表按全价 1.0 提交；勾选「测试渠道」整表按 0 提交
+      // （后端 [0,1] 校验接受两端），渠道都算「已配置」：前者按原价、后者按 0
+      // 快照上游成本，下游计费均不受影响。
+      let discounts: Record<string, number>
+      if (trialChannel) {
+        discounts = Object.fromEntries(rows.map((row) => [row.model.trim(), 0]))
+      } else if (noDiscount) {
+        discounts = Object.fromEntries(rows.map((row) => [row.model.trim(), 1]))
+      } else {
+        discounts = discountRowsToMap(rows)
+      }
       const result = await saveUpstreamDiscounts(id, discounts)
       if (!result.success) {
         toast.error(result.message || t('Failed to save upstream discounts'))
@@ -122,6 +148,10 @@ export function ChannelUpstreamDiscounts() {
       // 列表页的「已配置/未配置」标签依赖 status 集合，保存/清空后同步失效。
       void queryClient.invalidateQueries({
         queryKey: ['upstream-discounts-status'],
+      })
+      // 转正面板的测试中模型清单来自折扣 map，保存后同步刷新。
+      void queryClient.invalidateQueries({
+        queryKey: ['upstream-trial', id],
       })
     } catch (e: unknown) {
       toast.error(
@@ -169,7 +199,7 @@ export function ChannelUpstreamDiscounts() {
       <SectionPageLayout.Actions>{backToList}</SectionPageLayout.Actions>
       <SectionPageLayout.Content>
         <div className='max-w-3xl space-y-4'>
-          {!noDiscount && (
+          {!noDiscount && !trialChannel && (
             <p className='text-muted-foreground text-xs'>
               {t(
                 'Purchase price = official model price × upstream discount. Rows left at 100% are not stored and no upstream cost is recorded for them.'
@@ -181,7 +211,7 @@ export function ChannelUpstreamDiscounts() {
             rows={rows}
             onRowsChange={setRows}
             isLoading={isLoading}
-            disabled={noDiscount}
+            disabled={noDiscount || trialChannel}
             emptyTitle={t('No models on this channel')}
           />
 
@@ -196,7 +226,7 @@ export function ChannelUpstreamDiscounts() {
                   type='button'
                   variant='outline'
                   size='sm'
-                  disabled={noDiscount}
+                  disabled={noDiscount || trialChannel}
                   className='h-7 px-2 font-mono text-xs'
                   onClick={() =>
                     setRows((prev) =>
@@ -211,7 +241,7 @@ export function ChannelUpstreamDiscounts() {
                 type='button'
                 variant='ghost'
                 size='sm'
-                disabled={noDiscount}
+                disabled={noDiscount || trialChannel}
                 className='h-7 px-2 text-xs'
                 onClick={() =>
                   setRows((prev) =>
@@ -231,7 +261,9 @@ export function ChannelUpstreamDiscounts() {
             <Checkbox
               checked={noDiscount}
               disabled={rows.length === 0}
-              onCheckedChange={(v) => toggleNoDiscount(v === true)}
+              onCheckedChange={(v) =>
+                applyLock(v === true ? 'noDiscount' : 'none')
+              }
               className='mt-0.5'
             />
             <span>
@@ -239,6 +271,23 @@ export function ChannelUpstreamDiscounts() {
               <span className='text-muted-foreground block text-xs'>
                 {t(
                   'Mark this channel as configured with no discount: upstream cost is recorded at 100% of the official price.'
+                )}
+              </span>
+            </span>
+          </label>
+
+          <label className='flex cursor-pointer items-start gap-2 text-sm select-none'>
+            <Checkbox
+              checked={trialChannel}
+              disabled={rows.length === 0}
+              onCheckedChange={(v) => applyLock(v === true ? 'trial' : 'none')}
+              className='mt-0.5'
+            />
+            <span>
+              {t('Test channel (0 upstream cost)')}
+              <span className='text-muted-foreground block text-xs'>
+                {t(
+                  'Mark this channel as a test channel: upstream cost is recorded as 0 and downstream user billing is unchanged.'
                 )}
               </span>
             </span>
@@ -253,6 +302,12 @@ export function ChannelUpstreamDiscounts() {
               {isSubmitting ? t('Saving...') : t('Save')}
             </Button>
           </div>
+
+          {data && (
+            <div className='border-t pt-4'>
+              <UpstreamTrialPanel channelId={id} />
+            </div>
+          )}
         </div>
       </SectionPageLayout.Content>
     </SectionPageLayout>

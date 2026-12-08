@@ -58,10 +58,16 @@ func GetChannelUpstreamDiscounts(c *gin.Context) {
 }
 
 // GetUpstreamDiscountsStatus 返回已配置进货折扣的渠道 id 集合，供折扣列表
-// 打「已配置/未配置」标签。渠道列表接口因 MaskedJSON 掩码拿不到配置状态，
+// 打「已配置/未配置」标签；trial_channel_ids 额外标注显式「测试渠道」
+// （折扣全为 0，上游 0 成本）。渠道列表接口因 MaskedJSON 掩码拿不到配置状态，
 // 这里只暴露 id 集合，不携带任何折扣值。
 func GetUpstreamDiscountsStatus(c *gin.Context) {
 	ids, err := model.GetUpstreamDiscountConfiguredChannelIds()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	trialIds, err := model.GetUpstreamDiscountTrialChannelIds()
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -71,6 +77,7 @@ func GetUpstreamDiscountsStatus(c *gin.Context) {
 		"message": "",
 		"data": gin.H{
 			"configured_channel_ids": ids,
+			"trial_channel_ids":      trialIds,
 		},
 	})
 }
@@ -80,16 +87,17 @@ type saveChannelUpstreamDiscountsRequest struct {
 	Discounts model.ChannelUpstreamDiscounts `json:"discounts"`
 }
 
-// validateChannelUpstreamDiscounts 校验进货折扣：ratio 必须是 (0,1] 的有限数。
-// 0/负值会让上游成本为零或倒贴，>1 意味着进货价高于官方价（口径错误），
-// NaN/Inf 会污染计费快照（同 PriceData.AddOtherRatio 的防御口径）。
+// validateChannelUpstreamDiscounts 校验进货折扣：ratio 必须是 [0,1] 的有限数。
+// 0 = 显式「测试渠道」（上游 0 成本，快照记 0）；负值会让上游成本倒贴，
+// >1 意味着进货价高于官方价（口径错误），NaN/Inf 会污染计费快照
+// （同 PriceData.AddOtherRatio 的防御口径）。
 // 空 map 合法，表示清空配置（此后日志不再记录上游金额）。
 func validateChannelUpstreamDiscounts(discounts model.ChannelUpstreamDiscounts) error {
 	for modelName, ratio := range discounts {
 		if strings.TrimSpace(modelName) == "" {
 			return errors.New("模型名不能为空")
 		}
-		if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio <= 0 || ratio > 1 {
+		if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < 0 || ratio > 1 {
 			return fmt.Errorf("模型 %s 的折扣必须是 0~100%% 之间的比例", modelName)
 		}
 	}

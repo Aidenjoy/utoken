@@ -383,30 +383,33 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
       ]
     : []
 
-  // 上游支付/毛利（仅管理员日志页）：快照缺失显示 —；退款冲销行上游金额为负；
-  // 毛利对订阅/差额结算/非消费行不可比，显示 —（见 getUpstreamProfit）。
+  // 上游实收/毛利（仅管理员日志页）：实收 = 返利净值（读时注入）回退实付快照；
+  // 快照缺失显示 —；退款冲销行上游金额为负；毛利对订阅/差额结算/非消费行
+  // 不可比，显示 —（见 getUpstreamProfit）。
   const upstreamAdminColumns: ColumnDef<UsageLog>[] = isAdmin
     ? [
         {
           id: 'upstream_paid',
-          header: t('Upstream Paid'),
+          header: t('Upstream Received'),
           meta: { mobileHidden: true },
           cell: ({ row }) => {
-            const paid = parseLogOther(row.original.other)?.admin_info
-              ?.upstream_paid_quota
+            const adminInfo = parseLogOther(row.original.other)?.admin_info
+            const paid = adminInfo?.upstream_paid_quota
             if (paid == null || !Number.isFinite(paid)) {
               return <span className='text-muted-foreground/60 text-xs'>—</span>
             }
+            const net = adminInfo?.upstream_net_quota
+            const value = net != null && Number.isFinite(net) ? net : paid
             return (
               <span
                 className={cn(
                   'font-mono text-xs tabular-nums',
-                  paid < 0
+                  value < 0
                     ? 'text-red-600 dark:text-red-400'
                     : 'text-muted-foreground'
                 )}
               >
-                {formatLogQuota(paid)}
+                {formatLogQuota(value)}
               </span>
             )
           },

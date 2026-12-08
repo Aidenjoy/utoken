@@ -729,8 +729,9 @@ func TaskModel2Dto(task *model.Task) *dto.TaskDto {
 		RequestData:   task.RequestData,
 		BillingSource: task.PrivateData.BillingSource,
 	}
-	// ratio>0 表示配置过折扣且已快照（合法折扣 0<r<=1）；退款清零后回到未记录态。
-	if task.UpstreamDiscount > 0 {
+	// 快照标记区分「已记录」与零值：测试渠道 paid=0/ratio=0 也是有效快照。
+	// 历史行无标记列时按 paid/ratio 非零兜底；退款清零后回到未记录态。
+	if task.UpstreamSnapshotted || task.UpstreamPaidQuota != 0 || task.UpstreamDiscount > 0 {
 		paid := task.UpstreamPaidQuota
 		ratio := task.UpstreamDiscount
 		result.UpstreamPaidQuota = &paid

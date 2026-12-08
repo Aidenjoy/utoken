@@ -101,6 +101,58 @@ func TestAttachUpstreamPaid(t *testing.T) {
 	})
 }
 
+// TestTrialChannelZeroUpstreamCostAndUnchangedDownstream 锁定测试渠道两条不变量：
+// 显式 0% 折扣的上游成本快照记 0（有记录，区别于未配置的「—」）；下游钱包/令牌
+// 扣费走真实 PostConsumeQuota，与未配置渠道扣费完全一致（上游折扣不参与售价侧）。
+func TestTrialChannelZeroUpstreamCostAndUnchangedDownstream(t *testing.T) {
+	truncate(t)
+	seedChannel(t, 1) // 测试渠道：显式 0
+	seedChannel(t, 2) // 对照：未配置
+	seedUpstreamDiscount(t, 1, "test-model", 0)
+
+	t.Run("上游成本按 0 快照", func(t *testing.T) {
+		other := map[string]interface{}{}
+		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(5000))
+		adminInfo := adminInfoOf(t, other)
+		assert.Equal(t, 0, adminInfo["upstream_paid_quota"])
+		assert.Equal(t, 0.0, adminInfo["upstream_discount"])
+		assert.Equal(t, 5000, adminInfo["upstream_official_quota"])
+	})
+
+	t.Run("下游扣费与未配置渠道一致", func(t *testing.T) {
+		seedDiscountUser(t, 1, "trial_user", 10000)
+		seedDiscountUser(t, 2, "plain_user", 10000)
+		seedToken(t, 1, 1, "sk-trial", 10000)
+		seedToken(t, 2, 2, "sk-plain", 10000)
+
+		for _, c := range []struct {
+			userId, tokenId, channelId int
+			key                        string
+		}{
+			{1, 1, 1, "sk-trial"},
+			{2, 2, 2, "sk-plain"},
+		} {
+			info := &relaycommon.RelayInfo{
+				UserId:        c.userId,
+				TokenId:       c.tokenId,
+				TokenKey:      c.key,
+				BillingSource: BillingSourceWallet,
+				ChannelMeta:   &relaycommon.ChannelMeta{ChannelId: c.channelId},
+			}
+			require.NoError(t, PostConsumeQuota(info, 3000, 0, false))
+		}
+
+		for _, id := range []int{1, 2} {
+			user, err := model.GetUserById(id, false)
+			require.NoError(t, err)
+			assert.Equal(t, 7000, user.Quota, "user %d 钱包扣费", id)
+			token, err := model.GetTokenById(id)
+			require.NoError(t, err)
+			assert.Equal(t, 7000, token.RemainQuota, "token %d 令牌扣费", id)
+		}
+	})
+}
+
 // TestAttachUpstreamPaidPerCall 锁定按次计费官方价口径：模型固定价格×QuotaPerUnit，
 // 不含分组倍率（0.02 × 500000 = 10000，折扣 0.5 → 上游支付 5000）。
 func TestAttachUpstreamPaidPerCall(t *testing.T) {

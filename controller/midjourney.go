@@ -217,6 +217,14 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 				if err != nil {
 					logger.LogError(ctx, "fail to increase user quota: "+err.Error())
 				}
+				refundOther := map[string]interface{}{
+					"task_id": task.MjId,
+					"reason":  "构图失败",
+				}
+				// 负向冲销提交时的上游支付快照（调用时点原值），使对账净额归零。
+				if snapshot, snapErr := model.GetTaskConsumeLogUpstreamPaid(task.MjId); snapErr == nil {
+					service.AttachUpstreamPaidReversal(refundOther, snapshot)
+				}
 				model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
 					UserId:    task.UserId,
 					LogType:   model.LogTypeRefund,
@@ -224,10 +232,7 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 					ChannelId: task.ChannelId,
 					ModelName: service.CovertMjpActionToModelName(task.Action),
 					Quota:     task.Quota,
-					Other: map[string]interface{}{
-						"task_id": task.MjId,
-						"reason":  "构图失败",
-					},
+					Other:     refundOther,
 				})
 			}
 		}

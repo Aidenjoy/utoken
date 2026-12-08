@@ -119,6 +119,28 @@ func TestUpstreamDiscountNoDiscountConfiguredStatus(t *testing.T) {
 	assert.Empty(t, ids)
 }
 
+// TestUpstreamDiscountTrialConfiguredStatus 锁定「测试渠道」状态口径：
+// 显式全 0 折扣算已配置且进入测试渠道集合；混合折扣只算已配置；
+// 空保存（未勾未改直接保存的等价载荷）两者都不算，0 值不得与未配置混淆。
+func TestUpstreamDiscountTrialConfiguredStatus(t *testing.T) {
+	truncateTables(t)
+	seedChannelBillingChannel(t, 1, "trial")
+	seedChannelBillingChannel(t, 2, "mixed")
+	seedChannelBillingChannel(t, 3, "untouched")
+
+	require.NoError(t, SaveChannelUpstreamDiscounts(1, ChannelUpstreamDiscounts{"doubao-pro": 0, "doubao-lite": 0}))
+	require.NoError(t, SaveChannelUpstreamDiscounts(2, ChannelUpstreamDiscounts{"doubao-pro": 0, "doubao-lite": 0.8}))
+	require.NoError(t, SaveChannelUpstreamDiscounts(3, ChannelUpstreamDiscounts{}))
+
+	ids, err := GetUpstreamDiscountConfiguredChannelIds()
+	require.NoError(t, err)
+	assert.Equal(t, []int{1, 2}, ids)
+
+	trialIds, err := GetUpstreamDiscountTrialChannelIds()
+	require.NoError(t, err)
+	assert.Equal(t, []int{1}, trialIds)
+}
+
 // seedDiscountCacheChannel 建渠道及其能力行：reloadChannelCacheFromDB 按能力表
 // 初始化分组 map，缺能力行的分组会触发 nil map（生产由能力同步保证）。
 func seedDiscountCacheChannel(t *testing.T, id int) {
@@ -131,8 +153,8 @@ func seedDiscountCacheChannel(t *testing.T, id int) {
 }
 
 // TestGetChannelUpstreamDiscountRatio 锁定计费热路径读取口径：缓存开启读预解析
-// map、关闭回退查库，两条路径结果一致；未配置或非法值（<=0 / >1 / NaN / Inf）
-// 一律返回 false，调用方不记录上游金额。
+// map、关闭回退查库，两条路径结果一致；未配置（缺失键）或非法值（<0 / >1 / NaN / Inf）
+// 一律返回 false，调用方不记录上游金额；显式 0 = 测试渠道，返回 (0, true)。
 func TestGetChannelUpstreamDiscountRatio(t *testing.T) {
 	truncateTables(t)
 	seedDiscountCacheChannel(t, 1)
@@ -154,7 +176,7 @@ func TestGetChannelUpstreamDiscountRatio(t *testing.T) {
 		{"configured model", 1, "m-ok", 0.8, true},
 		{"full price ratio 1 allowed", 1, "m-full", 1, true},
 		{"unconfigured model", 1, "m-missing", 0, false},
-		{"zero rejected", 1, "m-zero", 0, false},
+		{"test channel zero allowed", 1, "m-zero", 0, true},
 		{"negative rejected", 1, "m-neg", 0, false},
 		{"above one rejected", 1, "m-over", 0, false},
 		{"unknown channel", 99, "m-ok", 0, false},

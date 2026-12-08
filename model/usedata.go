@@ -1,6 +1,7 @@
 package model
 
 import (
+	"database/sql"
 	"fmt"
 	"sync"
 	"time"
@@ -233,6 +234,20 @@ func GetQuotaDataGroupByUser(startTime int64, endTime int64, orgId int) (quotaDa
 	}
 	err = query.Group("username, created_at").Find(&quotaDatas).Error
 	return quotaDatas, err
+}
+
+// SumQuotaDataUpstreamPaid 汇总渠道在 [start, end] 内的上游实付快照合计
+//（quota 口径，带符号，与运营工作台上游成本同源）。供返利按消耗占比分摊：
+// DataExportEnabled 关闭时 quota_data 无行，合计为 0，调用方据此跳过分摊。
+func SumQuotaDataUpstreamPaid(channelId int, start int64, end int64) (int64, error) {
+	var total sql.NullInt64
+	err := DB.Table("quota_data").
+		Where("channel_id = ? AND created_at >= ? AND created_at <= ?", channelId, start, end).
+		Select("COALESCE(SUM(upstream_paid_quota), 0)").Scan(&total).Error
+	if err != nil {
+		return 0, err
+	}
+	return total.Int64, nil
 }
 
 func GetAllQuotaDates(startTime int64, endTime int64, username string, group string) (quotaData []*QuotaData, err error) {

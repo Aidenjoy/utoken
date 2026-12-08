@@ -710,6 +710,7 @@ func RelayTask(c *gin.Context) {
 			if paid, ratio, ok := service.UpstreamPaidPerCallSnapshot(relayInfo.ChannelId, relayInfo.OriginModelName, relayInfo.PriceData.ModelPrice); ok {
 				task.UpstreamPaidQuota = paid
 				task.UpstreamDiscount = ratio
+				task.UpstreamSnapshotted = true
 			}
 		}
 		task.Data = result.TaskData

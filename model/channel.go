@@ -185,6 +185,43 @@ func GetUpstreamDiscountConfiguredChannelIds() ([]int, error) {
 	return ids, nil
 }
 
+// GetUpstreamDiscountTrialChannelIds 返回显式「测试渠道」的渠道 id 列表：
+// 已配置且折扣值全为 0（上游 0 成本）。与已配置集合同样只暴露 id，不携带折扣值。
+// JSON 解析在 Go 侧完成，避免 SQLite/MySQL/PostgreSQL 的 JSON 函数方言差异。
+func GetUpstreamDiscountTrialChannelIds() ([]int, error) {
+	type configuredRow struct {
+		Id        int    `gorm:"column:id"`
+		Discounts string `gorm:"column:upstream_discounts"`
+	}
+	rows := make([]configuredRow, 0)
+	err := DB.Table("channels").
+		Select("id", "upstream_discounts").
+		Where("upstream_discounts IS NOT NULL AND upstream_discounts <> '' AND upstream_discounts <> '{}'").
+		Order("id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int, 0)
+	for _, row := range rows {
+		var discounts ChannelUpstreamDiscounts
+		if err := common.UnmarshalJsonStr(row.Discounts, &discounts); err != nil || len(discounts) == 0 {
+			continue
+		}
+		allZero := true
+		for _, ratio := range discounts {
+			if ratio != 0 {
+				allZero = false
+				break
+			}
+		}
+		if allZero {
+			ids = append(ids, row.Id)
+		}
+	}
+	return ids, nil
+}
+
 // SaveChannelUpstreamDiscounts 落库渠道进货折扣（nil/空 视为清空）。
 // 用 map 定向更新单列，避免 Save 整行把其他 MaskedJSON/敏感列回写掩码空值。
 func SaveChannelUpstreamDiscounts(channelId int, discounts ChannelUpstreamDiscounts) error {

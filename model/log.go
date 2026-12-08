@@ -983,6 +983,69 @@ func UpdateTaskConsumeLogUpstreamPaid(taskID string, paid int, ratio float64, of
 	return res.RowsAffected, res.Error
 }
 
+// TaskConsumeLogUpstreamSnapshot 任务预扣消费日志行上的上游支付快照（调用时点口径）。
+// Present=false 表示该行从未写过快照（未配置折扣或历史行），退款不得据此冲销。
+type TaskConsumeLogUpstreamSnapshot struct {
+	Paid     int
+	Ratio    float64
+	Official int
+	Present  bool
+}
+
+// GetTaskConsumeLogUpstreamPaid 读取任务预扣消费日志行的上游支付快照。
+// 退款冲销必须以提交/回填时点的快照为准（之后改折扣不影响历史账），
+// 因此精确取回 paid/ratio/official 原值，而不是按当前配置重算。
+func GetTaskConsumeLogUpstreamPaid(taskID string) (*TaskConsumeLogUpstreamSnapshot, error) {
+	if taskID == "" {
+		return &TaskConsumeLogUpstreamSnapshot{}, nil
+	}
+	var pre Log
+	err := LOG_DB.Where("type = ?", LogTypeConsume).
+		Where("other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID)).
+		Order("id ASC").
+		First(&pre).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return &TaskConsumeLogUpstreamSnapshot{}, nil
+		}
+		return nil, err
+	}
+	snapshot := &TaskConsumeLogUpstreamSnapshot{}
+	other := map[string]interface{}{}
+	if strings.TrimSpace(pre.Other) == "" {
+		return snapshot, nil
+	}
+	if err := common.UnmarshalJsonStr(pre.Other, &other); err != nil {
+		return snapshot, nil
+	}
+	adminInfo, _ := other["admin_info"].(map[string]interface{})
+	if adminInfo == nil {
+		return snapshot, nil
+	}
+	if _, exists := adminInfo["upstream_paid_quota"]; !exists {
+		return snapshot, nil
+	}
+	snapshot.Present = true
+	snapshot.Paid = upstreamPaidFromOther(other)
+	switch v := adminInfo["upstream_discount"].(type) {
+	case float64:
+		snapshot.Ratio = v
+	case json.Number:
+		if f, err := v.Float64(); err == nil {
+			snapshot.Ratio = f
+		}
+	}
+	switch v := adminInfo["upstream_official_quota"].(type) {
+	case float64:
+		snapshot.Official = common.QuotaRound(v)
+	case json.Number:
+		if f, err := v.Float64(); err == nil {
+			snapshot.Official = common.QuotaRound(f)
+		}
+	}
+	return snapshot, nil
+}
+
 // applyCommonStatusFilter 按接口成功/失败状态过滤日志（通用日志列表用）。口径与前端
 // deriveCommonLogStatus 一致：http_status>=400 失败；1xx-3xx 成功；http_status=0
 // （非 API 行/历史行）时按 type 兜底——type=5 失败、type=0 未知（两者均不纳入成功/

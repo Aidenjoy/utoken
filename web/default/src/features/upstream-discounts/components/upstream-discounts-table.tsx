@@ -23,7 +23,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { DataTablePage, useDataTable } from '@/components/data-table'
+import {
+  DataTablePage,
+  DataTableRow,
+  useDataTable,
+} from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -37,6 +41,7 @@ import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 
 import { getUpstreamDiscountsStatus } from '../api'
+import { UpstreamDiscountHoverCard } from './upstream-discount-hover-card'
 
 const route = getRouteApi('/_authenticated/upstream-discounts/')
 // 与渠道页一致：快捷类别/禁用开关生效时拉全量（服务端 page_size 上限 100），
@@ -135,8 +140,8 @@ export function UpstreamDiscountsTable() {
   })
 
   // 配置状态集合：渠道列表接口拿不到折扣列（MaskedJSON 掩码），
-  // 走专用 status 接口只取「已配置渠道 id」，不携带折扣值。
-  const { data: configuredChannelIds } = useQuery({
+  // 走专用 status 接口只取「已配置渠道 id」与「测试渠道 id」，不携带折扣值。
+  const { data: discountStatus } = useQuery({
     queryKey: ['upstream-discounts-status'],
     queryFn: async () => {
       const result = await getUpstreamDiscountsStatus()
@@ -145,12 +150,19 @@ export function UpstreamDiscountsTable() {
           result.message || t('Failed to load upstream discounts')
         )
       }
-      return result.data?.configured_channel_ids || []
+      return {
+        configured: result.data?.configured_channel_ids || [],
+        trial: result.data?.trial_channel_ids || [],
+      }
     },
   })
   const configuredIdSet = useMemo(
-    () => (configuredChannelIds ? new Set(configuredChannelIds) : null),
-    [configuredChannelIds]
+    () => (discountStatus ? new Set(discountStatus.configured) : null),
+    [discountStatus]
+  )
+  const trialIdSet = useMemo(
+    () => (discountStatus ? new Set(discountStatus.trial) : null),
+    [discountStatus]
   )
 
   // 客户端应用类别 / 隐藏禁用过滤，再按当前页切片。
@@ -245,8 +257,19 @@ export function UpstreamDiscountsTable() {
       header: t('Discount Status'),
       cell: ({ row }) => {
         // 状态未加载时显示占位符，避免把已配置渠道误标为「未配置」。
-        if (!configuredIdSet) {
+        if (!configuredIdSet || !trialIdSet) {
           return <span className='text-muted-foreground text-xs'>-</span>
+        }
+        // 测试渠道是已配置的子集（显式全 0 折扣），单独标注上游 0 成本。
+        if (trialIdSet.has(row.original.id)) {
+          return (
+            <StatusBadge
+              label={t('Test Channel')}
+              variant='warning'
+              size='sm'
+              copyable={false}
+            />
+          )
         }
         const configured = configuredIdSet.has(row.original.id)
         return (
@@ -306,6 +329,29 @@ export function UpstreamDiscountsTable() {
       )}
       skeletonKeyPrefix='upstream-discounts-skeleton'
       applyHeaderSize
+      renderRow={(row, helpers) => {
+        const channel = row.original
+        const rowElement = (
+          <DataTableRow
+            key={row.id}
+            row={row}
+            getColumnClassName={(columnId) =>
+              helpers.getCellClassName(columnId)
+            }
+          />
+        )
+        // 仅已配置行（含测试渠道）悬停弹折扣浮层；未配置行原样渲染。
+        if (!configuredIdSet?.has(channel.id)) return rowElement
+        return (
+          <UpstreamDiscountHoverCard
+            key={row.id}
+            channelId={channel.id}
+            channelName={channel.name}
+          >
+            {rowElement}
+          </UpstreamDiscountHoverCard>
+        )
+      }}
       toolbarProps={{
         searchPlaceholder: t('Search channels...'),
         afterFilters: (

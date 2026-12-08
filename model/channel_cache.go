@@ -143,7 +143,8 @@ func SyncChannelCache(frequency int) {
 
 // GetChannelUpstreamDiscountRatio 返回渠道某模型的进货折扣 ratio（计费快照热路径）。
 // 缓存开启时读预解析 map（零 DB、零 JSON 解析）；关闭时回退单列主键查询。
-// 未配置或值非法（NaN/Inf/<=0/>1）返回 false，调用方不记录上游金额。
+// 未配置（缺失键）或值非法（NaN/Inf/<0/>1）返回 false，调用方不记录上游金额；
+// 显式 0 = 测试渠道，返回 (0, true)，上游成本按 0 快照。
 func GetChannelUpstreamDiscountRatio(channelId int, modelName string) (float64, bool) {
 	if channelId <= 0 || modelName == "" {
 		return 0, false
@@ -162,7 +163,7 @@ func GetChannelUpstreamDiscountRatio(channelId int, modelName string) (float64, 
 		}
 		ratio, ok = discounts[modelName]
 	}
-	if !ok || math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio <= 0 || ratio > 1 {
+	if !ok || math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < 0 || ratio > 1 {
 		return 0, false
 	}
 	return ratio, true

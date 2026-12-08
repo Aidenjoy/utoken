@@ -23,6 +23,7 @@ import {
   buildDiscountRows,
   discountRowsToMap,
   isNoDiscountMap,
+  isTrialDiscountMap,
   validateDiscountRows,
 } from './model-discount-rows'
 
@@ -67,6 +68,17 @@ describe('model discount rows', () => {
     assert.equal(isNoDiscountMap({ 'gpt-4o': 0.8 }), false)
     assert.equal(isNoDiscountMap({ 'gpt-4o': 1, 'claude-opus-5': 0.8 }), false)
     assert.equal(isNoDiscountMap({ 'gpt-4o': 1, 'claude-opus-5': 1 }), true)
+  })
+
+  test('explicit trial map is non-empty with every key at zero, distinct from unconfigured', () => {
+    assert.equal(isTrialDiscountMap({}), false)
+    assert.equal(isTrialDiscountMap({ 'gpt-4o': 0.8 }), false)
+    assert.equal(
+      isTrialDiscountMap({ 'gpt-4o': 0, 'claude-opus-5': 0.8 }),
+      false
+    )
+    assert.equal(isTrialDiscountMap({ 'gpt-4o': 0, 'claude-opus-5': 0 }), true)
+    assert.equal(isNoDiscountMap({ 'gpt-4o': 0 }), false)
   })
 
   test('saved full-price rows redisplay at 100% for the no-discount checkbox', () => {

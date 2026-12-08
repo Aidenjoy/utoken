@@ -145,6 +145,10 @@ type Task struct {
 	// JSON 列写入互相覆盖（同 ResolveAttempts 的考量）。0 表示未记录。
 	UpstreamPaidQuota int     `json:"-" gorm:"column:upstream_paid_quota"`
 	UpstreamDiscount  float64 `json:"-" gorm:"column:upstream_discount"`
+	// UpstreamSnapshotted 标记快照已写入：测试渠道快照 paid=0 且 ratio=0，
+	// 与「未记录」的零值无法区分，必须靠独立标记（历史行无此列时按
+	// paid/ratio 非零兜底判定）。退款清零时复位。
+	UpstreamSnapshotted bool `json:"-" gorm:"column:upstream_snapshotted"`
 }
 
 // AttachTaskChannelMeta 批量回填任务的渠道名称与渠道信息（展示用，tasks 表只存 channel_id）。
@@ -261,14 +265,29 @@ func (t *Task) MarkDeleted() error {
 	return DB.Model(t).Update("private_data", t.PrivateData).Error
 }
 
-// UpdateUpstreamPaid 定向更新上游支付快照两列（结算回填/退款清零），
-// 不触碰其他字段，避免覆盖轮询并发写入。paid=0 且 ratio=0 表示清除快照。
+// UpdateUpstreamPaid 定向更新上游支付快照（结算回填/按次提交），不触碰其他
+// 字段，避免覆盖轮询并发写入。测试渠道 paid=0/ratio=0 也是有效快照，
+// 由 upstream_snapshotted 标记区分「未记录」。清除快照走 ClearUpstreamPaid。
 func (t *Task) UpdateUpstreamPaid(paid int, ratio float64) error {
 	t.UpstreamPaidQuota = paid
 	t.UpstreamDiscount = ratio
+	t.UpstreamSnapshotted = true
 	return DB.Model(&Task{}).Where("id = ?", t.ID).Updates(map[string]any{
 		"upstream_paid_quota": paid,
 		"upstream_discount":   ratio,
+		"upstream_snapshotted": true,
+	}).Error
+}
+
+// ClearUpstreamPaid 退款后清除上游快照（管理端任务日志回到「—」）。
+func (t *Task) ClearUpstreamPaid() error {
+	t.UpstreamPaidQuota = 0
+	t.UpstreamDiscount = 0
+	t.UpstreamSnapshotted = false
+	return DB.Model(&Task{}).Where("id = ?", t.ID).Updates(map[string]any{
+		"upstream_paid_quota":  0,
+		"upstream_discount":    0,
+		"upstream_snapshotted": false,
 	}).Error
 }
 

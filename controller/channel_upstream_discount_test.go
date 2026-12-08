@@ -11,8 +11,8 @@ import (
 )
 
 // TestValidateChannelUpstreamDiscounts 锁定进货折扣入参边界：ratio 必须是
-// (0,1] 的有限数；0/负值/超 1/NaN/Inf 都会污染计费快照，必须在保存前拒绝。
-// 空 map 合法（清空配置）。
+// [0,1] 的有限数；0 = 显式测试渠道（上游 0 成本）合法，负值/超 1/NaN/Inf
+// 会污染计费快照，必须在保存前拒绝。空 map 合法（清空配置）。
 func TestValidateChannelUpstreamDiscounts(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -24,7 +24,7 @@ func TestValidateChannelUpstreamDiscounts(t *testing.T) {
 		{"正常折扣", model.ChannelUpstreamDiscounts{"gpt-a": 0.8}, false},
 		{"全价 ratio 1 合法", model.ChannelUpstreamDiscounts{"gpt-a": 1}, false},
 		{"极小正折扣合法", model.ChannelUpstreamDiscounts{"gpt-a": 0.0001}, false},
-		{"零折扣拒绝", model.ChannelUpstreamDiscounts{"gpt-a": 0}, true},
+		{"零折扣（测试渠道）合法", model.ChannelUpstreamDiscounts{"gpt-a": 0}, false},
 		{"负折扣拒绝", model.ChannelUpstreamDiscounts{"gpt-a": -0.5}, true},
 		{"超过 1 拒绝", model.ChannelUpstreamDiscounts{"gpt-a": 1.5}, true},
 		{"NaN 拒绝", model.ChannelUpstreamDiscounts{"gpt-a": math.NaN()}, true},

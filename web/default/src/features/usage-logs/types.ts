@@ -152,6 +152,9 @@ export interface LogOtherData {
     upstream_paid_quota?: number
     upstream_discount?: number
     upstream_official_quota?: number
+    // 「上游实收」净值（读时注入，不落库）：返利生效窗口内按上游实付占比
+    // 分摊抵扣后的金额；无返利时后端省略，前端回退展示 upstream_paid_quota。
+    upstream_net_quota?: number
   }
   // Language-independent operation descriptor (audit/login logs).
   // Frontend renders localized content from action + params via i18n templates.
@@ -351,6 +354,8 @@ export interface TaskLog {
   // 上游支付快照（仅管理端 TaskDto；未配置折扣时后端省略，显示「—」）。
   upstream_paid_quota?: number
   upstream_discount?: number
+  // 「上游实收」净值（读时注入）：返利抵扣后金额；无返利时省略，回退实付。
+  upstream_net_quota?: number
   billing_source?: string
   created_at?: number
   updated_at?: number

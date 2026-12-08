@@ -73,6 +73,15 @@ export function isNoDiscountMap(discounts: Record<string, number>): boolean {
   return values.length > 0 && values.every((value) => value === 1)
 }
 
+/**
+ * 显式「测试渠道」配置：非空且所有键都是 0（上游 0 成本）。
+ * 与「未配置」（空 map，不记录上游成本）区分：缺失键才是未配置，显式 0 是测试期。
+ */
+export function isTrialDiscountMap(discounts: Record<string, number>): boolean {
+  const values = Object.values(discounts)
+  return values.length > 0 && values.every((value) => value === 0)
+}
+
 /** 停在原价的行不提交：缺失键即原价，避免把 1.0 写进折扣表造成整表膨胀。 */
 export function discountRowsToMap(rows: DiscountRow[]): Record<string, number> {
   const discounts: Record<string, number> = {}

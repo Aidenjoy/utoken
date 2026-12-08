@@ -36,8 +36,8 @@ import {
   TASK_ACTIONS,
   TASK_STATUS,
 } from '../../constants'
-import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
 import { getTaskUpstreamProfit } from '../../lib/format'
+import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
 import type { TaskLog, LogsScope } from '../../types'
 import {
   AudioPreviewDialog,
@@ -355,7 +355,7 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
           },
           {
             id: 'upstream_paid',
-            header: t('Upstream Paid'),
+            header: t('Upstream Received'),
             meta: { mobileHidden: true },
             cell: ({ row }) => {
               const paid = row.original.upstream_paid_quota
@@ -364,16 +364,19 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
                   <span className='text-muted-foreground/60 text-xs'>—</span>
                 )
               }
+              // 返利净值（读时注入）优先，无返利回退实付快照。
+              const net = row.original.upstream_net_quota
+              const value = net != null && Number.isFinite(net) ? net : paid
               return (
                 <span
                   className={cn(
                     'font-mono text-xs tabular-nums',
-                    paid < 0
+                    value < 0
                       ? 'text-red-600 dark:text-red-400'
                       : 'text-muted-foreground'
                   )}
                 >
-                  {formatLogQuota(paid)}
+                  {formatLogQuota(value)}
                 </span>
               )
             },

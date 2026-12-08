@@ -20,9 +20,14 @@ import { api } from '@/lib/api'
 
 import type {
   GetUpstreamDiscountsResponse,
+  GetUpstreamTrialDataResponse,
+  GraduationAdjustmentInput,
   SaveUpstreamDiscountsResponse,
+  SaveUpstreamTrialPlanInput,
   UpstreamDiscountMap,
   UpstreamDiscountsStatusResponse,
+  UpstreamRebateInput,
+  UpstreamTrialMutationResponse,
 } from './types'
 
 export async function getUpstreamDiscounts(
@@ -47,5 +52,51 @@ export async function saveUpstreamDiscounts(
     channel_id: channelId,
     discounts,
   })
+  return res.data
+}
+
+export async function getUpstreamTrialData(
+  channelId: number
+): Promise<GetUpstreamTrialDataResponse> {
+  const res = await api.get('/api/upstream-discounts/trial', {
+    params: { channel_id: channelId },
+  })
+  return res.data
+}
+
+export async function saveUpstreamTrialPlan(
+  input: SaveUpstreamTrialPlanInput
+): Promise<UpstreamTrialMutationResponse> {
+  const res = await api.post('/api/upstream-discounts/trial-plan', input)
+  return res.data
+}
+
+export async function graduateUpstreamTrialModel(
+  channelId: number,
+  modelName: string,
+  discount: number
+): Promise<UpstreamTrialMutationResponse> {
+  const res = await api.post('/api/upstream-discounts/graduate', {
+    channel_id: channelId,
+    model_name: modelName,
+    discount,
+  })
+  return res.data
+}
+
+export async function adjustUpstreamGraduation(
+  input: GraduationAdjustmentInput
+): Promise<UpstreamTrialMutationResponse> {
+  const res = await api.post(
+    '/api/upstream-discounts/graduation-adjustment',
+    input
+  )
+  return res.data
+}
+
+export async function saveUpstreamRebate(
+  input: UpstreamRebateInput
+): Promise<UpstreamTrialMutationResponse> {
+  const res = await api.post('/api/upstream-discounts/rebate', input)
   return res.data
 }

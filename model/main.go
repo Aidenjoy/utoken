@@ -365,6 +365,9 @@ func migrateDB() error {
 		&PromptTemplate{},
 		&ChannelUpstreamRecharge{},
 		&ChannelUpstreamReconciliation{},
+		&UpstreamTrialPlan{},
+		&UpstreamGraduationRecord{},
+		&UpstreamAdjustmentRecord{},
 	)
 	if err != nil {
 		return err

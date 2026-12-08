@@ -61,6 +61,9 @@ func TestMain(m *testing.M) {
 		&DirectorUserToken{},
 		&ChannelUpstreamRecharge{},
 		&ChannelUpstreamReconciliation{},
+		&UpstreamTrialPlan{},
+		&UpstreamGraduationRecord{},
+		&UpstreamAdjustmentRecord{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
@@ -95,6 +98,9 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM system_tasks")
 		DB.Exec("DELETE FROM channel_upstream_recharges")
 		DB.Exec("DELETE FROM channel_upstream_reconciliations")
+		DB.Exec("DELETE FROM upstream_trial_plans")
+		DB.Exec("DELETE FROM upstream_graduation_records")
+		DB.Exec("DELETE FROM upstream_adjustment_records")
 	})
 }
 

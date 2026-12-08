@@ -335,9 +335,17 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string, usage
 	if clamp != nil {
 		attachQuotaSaturationToOther(other, clamp)
 	}
-	// 按次任务退款：负向冲销提交时的上游支付快照，使对账净额归零；
-	// token/秒任务失败时无真实用量，不记录上游成本（显示「—」）。
-	if bc := task.PrivateData.BillingContext; bc != nil && bc.PerCallBilling {
+	// 上游冲销：优先按预扣消费日志行上的快照原值负向冲销（调用时点口径，
+	// 之后改折扣不影响历史账），覆盖按次任务与已结算回填的 token/秒任务，
+	// 使对账净额归零。无快照（未配置折扣/历史行）时按次任务退回当前配置估算，
+	// token/秒任务不记录上游成本（显示「—」）。
+	snapshot, snapErr := model.GetTaskConsumeLogUpstreamPaid(task.TaskID)
+	if snapErr != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("读取任务上游快照失败 task %s: %s", task.TaskID, snapErr.Error()))
+	}
+	if snapshot != nil && snapshot.Present {
+		AttachUpstreamPaidReversal(other, snapshot)
+	} else if bc := task.PrivateData.BillingContext; bc != nil && bc.PerCallBilling {
 		official := decimal.NewFromFloat(bc.ModelPrice).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
 		attachUpstreamPaid(other, task.ChannelId, taskModelName(task), official.Neg())
 	}
@@ -363,8 +371,9 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string, usage
 		CreatedAt:          task.FinishTime,
 	})
 	// 退款后清除任务上的上游快照（管理端任务日志显示「—」），与日志冲销行对齐。
-	if task.UpstreamPaidQuota != 0 {
-		if err := task.UpdateUpstreamPaid(0, 0); err != nil {
+	// 测试渠道快照 paid=0 也要清除，靠标记判定。
+	if task.UpstreamSnapshotted || task.UpstreamPaidQuota != 0 {
+		if err := task.ClearUpstreamPaid(); err != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("清除任务上游支付快照失败 task %s: %s", task.TaskID, err.Error()))
 		}
 	}
@@ -717,8 +726,13 @@ func computeTaskOfficialQuota(task *model.Task, taskResult *relaycommon.TaskInfo
 }
 
 // backfillTaskUpstreamPaid 终态结算后把上游支付快照回填进预扣消费日志行
-// （上游对账唯一计入行）并写入任务独立列。按次任务提交时已快照，此处跳过。
+// （上游对账唯一计入行）并写入任务独立列。已快照（按次提交/前次结算/
+// SUCCESS→SUCCESS 补偿重放）直接跳过：调用时点快照是权威，不重算不重复
+// 累加 quota_data 上游成本。历史行无标记列时按 paid/ratio 非零兜底。
 func backfillTaskUpstreamPaid(ctx context.Context, task *model.Task, taskResult *relaycommon.TaskInfo) {
+	if task.UpstreamSnapshotted || task.UpstreamPaidQuota != 0 || task.UpstreamDiscount > 0 {
+		return
+	}
 	officialQuota, ok := computeTaskOfficialQuota(task, taskResult)
 	if !ok {
 		return
@@ -731,9 +745,6 @@ func backfillTaskUpstreamPaid(ctx context.Context, task *model.Task, taskResult 
 	if clamp == nil {
 		clamp = officialClamp
 	}
-	// 任务独立列是「是否已快照」的一次性 marker：按次任务提交时已快照（非零）则跳过，
-	// 也防止 SUCCESS→SUCCESS 补偿重放重复累加 quota_data 上游成本。
-	firstSnapshot := task.UpstreamPaidQuota == 0
 	if _, err := model.UpdateTaskConsumeLogUpstreamPaid(task.TaskID, paid, ratio, official, clamp); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("回填任务上游支付快照失败 task %s: %s", task.TaskID, err.Error()))
 	}
@@ -742,7 +753,7 @@ func backfillTaskUpstreamPaid(ctx context.Context, task *model.Task, taskResult 
 	}
 	// token/秒计任务提交时还没有快照，预扣的 quota_data 行上游为 0；结算算出快照后
 	// 补一条仅含上游成本的修正行（落到提交小时桶），供运营工作台聚合上游成本。
-	if firstSnapshot && common.DataExportEnabled {
+	if common.DataExportEnabled {
 		username, _ := model.GetUsernameById(task.UserId, false)
 		orgId := 0
 		if resolvedOrgId, _, err := model.GetUserOrgContext(task.UserId); err == nil {
