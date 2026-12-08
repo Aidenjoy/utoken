@@ -20,6 +20,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { ReleaseFilesPage } from '@/features/operations/release-files-page'
 import {
+  ADMIN_MENU_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
   ADMIN_SETTINGS_ACTIONS,
   hasPermission,
@@ -31,14 +32,20 @@ export const Route = createFileRoute('/_authenticated/release-files/')({
   beforeLoad: () => {
     const { auth } = useAuthStore.getState()
     const user = auth.user
+    // 独立菜单权限或沿用的运营设置分区权限任一命中即可访问。
     if (
       !user ||
       user.role < ROLE.ADMIN ||
-      !hasPermission(
+      (!hasPermission(
         user,
-        ADMIN_PERMISSION_RESOURCES.SETTINGS,
-        ADMIN_SETTINGS_ACTIONS.OPERATIONS
-      )
+        ADMIN_PERMISSION_RESOURCES.MENU,
+        ADMIN_MENU_ACTIONS.RELEASE_FILES
+      ) &&
+        !hasPermission(
+          user,
+          ADMIN_PERMISSION_RESOURCES.SETTINGS,
+          ADMIN_SETTINGS_ACTIONS.OPERATIONS
+        ))
     ) {
       throw redirect({ to: '/403' })
     }

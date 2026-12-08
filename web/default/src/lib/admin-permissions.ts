@@ -49,6 +49,9 @@ export const ADMIN_MENU_ACTIONS = {
   SUBSCRIPTIONS: 'subscriptions',
   COUPONS: 'coupons',
   DISCOUNT_TEMPLATES: 'discount_templates',
+  SITE_DISCOUNT: 'site_discount',
+  MODEL_INFO: 'model_info',
+  RELEASE_FILES: 'release_files',
   SYSTEM_INFO: 'system_info',
 } as const
 

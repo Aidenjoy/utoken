@@ -217,6 +217,11 @@ var optionKeySections = map[string][]authz.Permission{
 	"general_setting.custom_currency_exchange_rate": {authz.SettingsBilling},
 	"general_setting.ping_interval_enabled":         {authz.SettingsModels},
 	"general_setting.ping_interval_seconds":         {authz.SettingsModels},
+
+	// 网站折扣页（运营工作台）只读写这两个公开折扣键：独立菜单权限精确放行，
+	// 不随菜单授权放开整个 billing_setting. 前缀（支付网关等仍归 SettingsBilling）。
+	"billing_setting.public_discount":       {authz.SettingsBilling, authz.MenuSiteDiscount},
+	"billing_setting.public_model_discounts": {authz.SettingsBilling, authz.MenuSiteDiscount},
 }
 
 // optionSectionsForKey 返回允许读写该配置键的子菜单权限集合；空集合表示仅超管可读写。
@@ -232,14 +237,18 @@ func optionSectionsForKey(key string) []authz.Permission {
 	return nil
 }
 
-// grantedSettingsActions 计算当前用户拥有的系统设置子菜单 action 集合。
+// grantedSettingsActions 计算当前用户拥有的系统设置子菜单 action 集合，
+// 外加网站折扣独立菜单权限（仅放行其精确归属的两个公开折扣键）。
 // 超管经 authz.Can 直通，自然得到全部子菜单。
 func grantedSettingsActions(userID int, role int) map[string]bool {
-	granted := make(map[string]bool, len(authz.AllSettingsPermissions()))
+	granted := make(map[string]bool, len(authz.AllSettingsPermissions())+1)
 	for _, permission := range authz.AllSettingsPermissions() {
 		if authz.Can(userID, role, permission) {
 			granted[permission.Action] = true
 		}
+	}
+	if authz.Can(userID, role, authz.MenuSiteDiscount) {
+		granted[authz.ActionMenuSiteDiscount] = true
 	}
 	return granted
 }

@@ -27,6 +27,9 @@ func TestOptionSectionsForKey(t *testing.T) {
 		{name: "site prefix", key: "theme.default", expected: []authz.Permission{authz.SettingsSite}},
 		{name: "models prefix", key: "channel_affinity_setting.enabled", expected: []authz.Permission{authz.SettingsModels}},
 		{name: "exact key beats namespace fallback", key: "general_setting.docs_link", expected: []authz.Permission{authz.SettingsBilling}},
+		{name: "site discount keys shared with dedicated menu", key: "billing_setting.public_discount", expected: []authz.Permission{authz.SettingsBilling, authz.MenuSiteDiscount}},
+		{name: "public model discounts shared with dedicated menu", key: "billing_setting.public_model_discounts", expected: []authz.Permission{authz.SettingsBilling, authz.MenuSiteDiscount}},
+		{name: "other billing namespace keys stay settings-only", key: "billing_setting.future_key", expected: []authz.Permission{authz.SettingsBilling}},
 		{name: "unknown key is root only", key: "FutureSecretSetting", expected: nil},
 		{name: "unclassified general setting is root only", key: "general_setting.future", expected: nil},
 	}
@@ -149,6 +152,100 @@ func TestUpdateOptionRejectsNonRootOutsideGrantedSettings(t *testing.T) {
 			assert.False(t, response.Success)
 		})
 	}
+}
+
+// TestSiteDiscountMenuPermissionScopesOptionKeys 锁定网站折扣独立菜单权限的键边界：
+// 仅放行两个公开折扣键，不随菜单授权放开整个计费分区（支付网关等仍归 SettingsBilling）；
+// 新权限默认不授予管理员角色，老的计费设置授权继续放行这两个键。
+func TestSiteDiscountMenuPermissionScopesOptionKeys(t *testing.T) {
+	setupOptionAuthzTest(t)
+	gin.SetMode(gin.TestMode)
+
+	// 新菜单权限默认未授权：管理员基线不含 site_discount。
+	assert.False(t, authz.Can(42, common.RoleAdminUser, authz.MenuSiteDiscount))
+
+	menuOnly := map[string]bool{authz.ActionMenuSiteDiscount: true}
+	assert.True(t, optionKeyAllowed("billing_setting.public_discount", menuOnly))
+	assert.True(t, optionKeyAllowed("billing_setting.public_model_discounts", menuOnly))
+	for _, key := range []string{
+		"ModelRatio",
+		"QuotaForNewUser",
+		"payment_setting.compliance_confirmed",
+		"billing_setting.future_key",
+		"SystemName",
+		"FutureRootOption",
+	} {
+		assert.False(t, optionKeyAllowed(key, menuOnly), key)
+	}
+
+	// 老授权兼容：仅持计费设置分区权限仍能读写公开折扣键。
+	billingOnly := map[string]bool{authz.ActionSettingsBilling: true}
+	assert.True(t, optionKeyAllowed("billing_setting.public_discount", billingOnly))
+	assert.True(t, optionKeyAllowed("billing_setting.public_model_discounts", billingOnly))
+
+	// 端到端读口径：仅授网站折扣菜单权限的管理员只读到两个公开折扣键。
+	common.OptionMapRWMutex.Lock()
+	original := common.OptionMap
+	common.OptionMap = map[string]string{
+		"billing_setting.public_discount":        "0.9",
+		"billing_setting.public_model_discounts": "{}",
+		"ModelRatio":                             "{}",
+		"SystemName":                             "Example",
+	}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = original
+		common.OptionMapRWMutex.Unlock()
+	})
+
+	require.NoError(t, authz.SetUserPermissions(42, authz.PermissionsMap{
+		authz.ResourceMenu: {authz.ActionMenuSiteDiscount: true},
+	}))
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/option/", nil)
+	ctx.Set("id", 42)
+	ctx.Set("role", common.RoleAdminUser)
+	GetOptions(ctx)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var response struct {
+		Success bool `json:"success"`
+		Data    []struct {
+			Key string `json:"key"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	keys := make(map[string]bool, len(response.Data))
+	for _, option := range response.Data {
+		keys[option.Key] = true
+	}
+	assert.True(t, keys["billing_setting.public_discount"])
+	assert.True(t, keys["billing_setting.public_model_discounts"])
+	assert.False(t, keys["ModelRatio"])
+	assert.False(t, keys["SystemName"])
+	assert.False(t, keys["CompletionRatioMeta"])
+
+	// 写口径：同一授权下改计费定价键仍被拒绝（越权防护不因新菜单权限放宽）。
+	recorder = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(
+		http.MethodPut,
+		"/api/option/",
+		bytes.NewBufferString(`{"key":"ModelRatio","value":"changed"}`),
+	)
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	ctx.Set("id", 42)
+	ctx.Set("role", common.RoleAdminUser)
+	UpdateOption(ctx)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var writeResponse struct {
+		Success bool `json:"success"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &writeResponse))
+	assert.False(t, writeResponse.Success)
 }
 
 func setupOptionAuthzTest(t *testing.T) {

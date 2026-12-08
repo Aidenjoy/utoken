@@ -29,6 +29,9 @@ const (
 	ActionMenuSubscriptions       = "subscriptions"
 	ActionMenuCoupons             = "coupons"
 	ActionMenuDiscountTemplates   = "discount_templates"
+	ActionMenuSiteDiscount        = "site_discount"
+	ActionMenuModelInfo           = "model_info"
+	ActionMenuReleaseFiles        = "release_files"
 	ActionMenuSystemInfo          = "system_info"
 )
 
@@ -63,6 +66,9 @@ var (
 	MenuSubscriptions       = Permission{Resource: ResourceMenu, Action: ActionMenuSubscriptions}
 	MenuCoupons             = Permission{Resource: ResourceMenu, Action: ActionMenuCoupons}
 	MenuDiscountTemplates   = Permission{Resource: ResourceMenu, Action: ActionMenuDiscountTemplates}
+	MenuSiteDiscount        = Permission{Resource: ResourceMenu, Action: ActionMenuSiteDiscount}
+	MenuModelInfo           = Permission{Resource: ResourceMenu, Action: ActionMenuModelInfo}
+	MenuReleaseFiles        = Permission{Resource: ResourceMenu, Action: ActionMenuReleaseFiles}
 	MenuSystemInfo          = Permission{Resource: ResourceMenu, Action: ActionMenuSystemInfo}
 
 	SettingsSite       = Permission{Resource: ResourceSettings, Action: ActionSettingsSite}
@@ -208,6 +214,24 @@ func init() {
 				LabelKey:       "Discount Templates",
 				DescriptionKey: "Open Discount Templates and create, edit, or delete reusable per-model discount presets.",
 				DefaultRoles:   []string{BuiltInRoleAdmin},
+			},
+			{
+				// 网站折扣/模型信息/文件管理原沿用系统设置分区权限（SettingsBilling/
+				// SettingsModels/SettingsOperations），此处补独立菜单权限供运营工作台
+				// 逐项授权；默认不授予，老授权经路由「任一命中」继续有效。
+				Action:         ActionMenuSiteDiscount,
+				LabelKey:       "Site Discount",
+				DescriptionKey: "Open the Site Discount page and manage public model discounts without granting the full Billing & Payment settings.",
+			},
+			{
+				Action:         ActionMenuModelInfo,
+				LabelKey:       "Model Info",
+				DescriptionKey: "Open the Model Info page and manage per-model introduction info without granting the full Models & Routing settings.",
+			},
+			{
+				Action:         ActionMenuReleaseFiles,
+				LabelKey:       "Release files",
+				DescriptionKey: "Open the Release files page and manage client release packages without granting the full Operations settings.",
 			},
 			{
 				Action:         ActionMenuSystemInfo,

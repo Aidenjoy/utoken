@@ -378,16 +378,17 @@ func SetApiRouter(router *gin.Engine) {
 
 		// 语言模型上下文窗口/最大输出 token 配置，供 /v1/modelsinfo 对外读取。
 		modelInfoRoute := apiRouter.Group("/model_info")
-		modelInfoRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.SettingsModels))
+		modelInfoRoute.Use(middleware.AdminAuth(), middleware.RequireAnyPermission(authz.MenuModelInfo, authz.SettingsModels))
 		{
 			modelInfoRoute.GET("", controller.GetModelInfoSettings)
 			modelInfoRoute.PUT("", controller.UpdateModelInfoSettings)
 		}
 
-		// 通用配置读写要求至少一个系统设置子菜单授权，controller 再按键归属过滤，
-		// 确保未授权子菜单的配置既读不到也改不了；未归属键始终仅超管可读写。
+		// 通用配置读写要求至少一个系统设置子菜单授权（或网站折扣独立菜单权限），
+		// controller 再按键归属过滤，确保未授权子菜单的配置既读不到也改不了；
+		// 未归属键始终仅超管可读写。
 		settingsOptionRoute := apiRouter.Group("/option")
-		settingsOptionRoute.Use(middleware.AdminAuth(), middleware.RequireAnyPermission(authz.AllSettingsPermissions()...))
+		settingsOptionRoute.Use(middleware.AdminAuth(), middleware.RequireAnyPermission(append(authz.AllSettingsPermissions(), authz.MenuSiteDiscount)...))
 		{
 			settingsOptionRoute.GET("/", controller.GetOptions)
 			settingsOptionRoute.PUT("/", controller.UpdateOption)
@@ -529,7 +530,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.OPTIONS("/v2/releases/latest", publicReadCORS, releasePreflight)
 		apiRouter.OPTIONS("/v2/releases/lates", publicReadCORS, releasePreflight)
 		apiRouter.OPTIONS("/v2/releases/check", publicReadCORS, releasePreflight)
-		releaseFiles := apiRouter.Group("/v2/admin/releases", middleware.AdminAuth(), middleware.RequirePermission(authz.SettingsOperations))
+		releaseFiles := apiRouter.Group("/v2/admin/releases", middleware.AdminAuth(), middleware.RequireAnyPermission(authz.MenuReleaseFiles, authz.SettingsOperations))
 		releaseFiles.GET("", controller.ListReleaseFiles)
 		releaseFiles.POST("", controller.SaveReleaseFile)
 		releaseFiles.PUT("/:id", controller.SaveReleaseFile)

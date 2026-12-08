@@ -20,6 +20,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { SiteDiscountPage } from '@/features/operations/site-discount-page'
 import {
+  ADMIN_MENU_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
   ADMIN_SETTINGS_ACTIONS,
   hasPermission,
@@ -31,14 +32,20 @@ export const Route = createFileRoute('/_authenticated/site-discount/')({
   beforeLoad: () => {
     const { auth } = useAuthStore.getState()
     const user = auth.user
+    // 独立菜单权限或沿用的计费设置分区权限任一命中即可访问。
     if (
       !user ||
       user.role < ROLE.ADMIN ||
-      !hasPermission(
+      (!hasPermission(
         user,
-        ADMIN_PERMISSION_RESOURCES.SETTINGS,
-        ADMIN_SETTINGS_ACTIONS.BILLING
-      )
+        ADMIN_PERMISSION_RESOURCES.MENU,
+        ADMIN_MENU_ACTIONS.SITE_DISCOUNT
+      ) &&
+        !hasPermission(
+          user,
+          ADMIN_PERMISSION_RESOURCES.SETTINGS,
+          ADMIN_SETTINGS_ACTIONS.BILLING
+        ))
     ) {
       throw redirect({ to: '/403' })
     }

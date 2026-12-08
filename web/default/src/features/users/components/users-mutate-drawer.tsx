@@ -101,8 +101,8 @@ type UsersMutateDrawerProps = {
 }
 
 // 权限勾选区与侧边栏同序：运营工作台在上、管理员居中、系统设置在下。
-// 网站折扣/模型信息/Release files 三个运营页面沿用系统设置分区权限，
-// 勾选点统一放在系统设置组（描述中注明共享页面），避免同一权限两处勾选。
+// 网站折扣/模型信息/文件管理已有独立菜单权限（默认未授权），与沿用的系统设置
+// 分区权限「任一命中」即可访问；系统设置组勾选点保留，继续控制对应设置分区。
 type PermissionEditorEntry = {
   resource: string
   action: string
@@ -147,6 +147,18 @@ const PERMISSION_EDITOR_GROUPS: {
       {
         resource: ADMIN_PERMISSION_RESOURCES.MENU,
         action: ADMIN_MENU_ACTIONS.DISCOUNT_TEMPLATES,
+      },
+      {
+        resource: ADMIN_PERMISSION_RESOURCES.MENU,
+        action: ADMIN_MENU_ACTIONS.SITE_DISCOUNT,
+      },
+      {
+        resource: ADMIN_PERMISSION_RESOURCES.MENU,
+        action: ADMIN_MENU_ACTIONS.MODEL_INFO,
+      },
+      {
+        resource: ADMIN_PERMISSION_RESOURCES.MENU,
+        action: ADMIN_MENU_ACTIONS.RELEASE_FILES,
       },
     ],
   },

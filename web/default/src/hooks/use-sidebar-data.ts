@@ -133,11 +133,15 @@ const ADMIN_MENU_PERMISSION_BY_URL: Record<string, string> = {
   '/subscription-billing': ADMIN_MENU_ACTIONS.SUBSCRIPTION_BILLING,
   '/coupons': ADMIN_MENU_ACTIONS.COUPONS,
   '/discount-templates': ADMIN_MENU_ACTIONS.DISCOUNT_TEMPLATES,
+  '/site-discount': ADMIN_MENU_ACTIONS.SITE_DISCOUNT,
+  '/model-info': ADMIN_MENU_ACTIONS.MODEL_INFO,
+  '/release-files': ADMIN_MENU_ACTIONS.RELEASE_FILES,
   '/system-info': ADMIN_MENU_ACTIONS.SYSTEM_INFO,
 }
 
 // Pages moved out of System Settings into the operations group keep their
-// original settings-section permission rather than a menu permission.
+// original settings-section permission as a legacy grant path: visible when
+// either the dedicated menu permission or the settings permission is granted.
 const SETTINGS_PERMISSION_BY_URL: Record<string, string> = {
   '/site-discount': ADMIN_SETTINGS_ACTIONS.BILLING,
   '/model-info': ADMIN_SETTINGS_ACTIONS.MODELS,
@@ -158,15 +162,18 @@ function gateAdminMenuPermissions(
       items: group.items.filter((item) => {
         const url = item.url ?? ''
         const action = ADMIN_MENU_PERMISSION_BY_URL[url]
-        if (action) {
-          return hasPermission(user, ADMIN_PERMISSION_RESOURCES.MENU, action)
-        }
         const settingsAction = SETTINGS_PERMISSION_BY_URL[url]
-        if (settingsAction) {
-          return hasPermission(
-            user,
-            ADMIN_PERMISSION_RESOURCES.SETTINGS,
-            settingsAction
+        // 独立菜单权限与沿用的系统设置分区权限任一命中即可见（老授权兼容）。
+        if (action || settingsAction) {
+          return (
+            (!!action &&
+              hasPermission(user, ADMIN_PERMISSION_RESOURCES.MENU, action)) ||
+            (!!settingsAction &&
+              hasPermission(
+                user,
+                ADMIN_PERMISSION_RESOURCES.SETTINGS,
+                settingsAction
+              ))
           )
         }
         if (url.startsWith('/system-settings')) {

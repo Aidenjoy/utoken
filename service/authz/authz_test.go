@@ -50,6 +50,10 @@ func TestInitSeedsBuiltInRolesAndPoliciesOnce(t *testing.T) {
 	assert.True(t, Can(2, common.RoleAdminUser, MenuChannels))
 	assert.True(t, Can(2, common.RoleAdminUser, MenuSubscriptions))
 	assert.False(t, Can(2, common.RoleAdminUser, MenuSystemInfo))
+	// 网站折扣/模型信息/文件管理独立菜单权限默认不授予管理员，需超管逐项授权。
+	assert.False(t, Can(2, common.RoleAdminUser, MenuSiteDiscount))
+	assert.False(t, Can(2, common.RoleAdminUser, MenuModelInfo))
+	assert.False(t, Can(2, common.RoleAdminUser, MenuReleaseFiles))
 	for _, permission := range AllSettingsPermissions() {
 		assert.False(t, Can(2, common.RoleAdminUser, permission))
 	}
@@ -86,6 +90,9 @@ func TestCatalogMatchesAdministratorMenuOrder(t *testing.T) {
 		ActionMenuSubscriptions,
 		ActionMenuCoupons,
 		ActionMenuDiscountTemplates,
+		ActionMenuSiteDiscount,
+		ActionMenuModelInfo,
+		ActionMenuReleaseFiles,
 		ActionMenuSystemInfo,
 	}, menuActions)
 
