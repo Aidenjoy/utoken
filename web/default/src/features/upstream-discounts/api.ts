@@ -22,11 +22,15 @@ import type {
   GetUpstreamDiscountsResponse,
   GetUpstreamTrialDataResponse,
   GraduationAdjustmentInput,
+  GraduationDeleteInput,
+  RetroGraduationInput,
   SaveUpstreamDiscountsResponse,
   SaveUpstreamTrialPlanInput,
   UpstreamDiscountMap,
   UpstreamDiscountsStatusResponse,
   UpstreamRebateInput,
+  UpstreamRecalculateInput,
+  UpstreamRecalculateResponse,
   UpstreamTrialMutationResponse,
 } from './types'
 
@@ -98,5 +102,26 @@ export async function saveUpstreamRebate(
   input: UpstreamRebateInput
 ): Promise<UpstreamTrialMutationResponse> {
   const res = await api.post('/api/upstream-discounts/rebate', input)
+  return res.data
+}
+
+export async function createRetroGraduation(
+  input: RetroGraduationInput
+): Promise<UpstreamTrialMutationResponse> {
+  const res = await api.post('/api/upstream-discounts/retro-graduation', input)
+  return res.data
+}
+
+export async function deleteUpstreamGraduation(
+  input: GraduationDeleteInput
+): Promise<UpstreamTrialMutationResponse> {
+  const res = await api.post('/api/upstream-discounts/graduation-delete', input)
+  return res.data
+}
+
+export async function recalculateUpstreamCost(
+  input: UpstreamRecalculateInput
+): Promise<UpstreamRecalculateResponse> {
+  const res = await api.post('/api/upstream-discounts/recalculate', input)
   return res.data
 }

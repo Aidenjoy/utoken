@@ -2,6 +2,7 @@ package model
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -248,6 +249,41 @@ func SumQuotaDataUpstreamPaid(channelId int, start int64, end int64) (int64, err
 		return 0, err
 	}
 	return total.Int64, nil
+}
+
+// ApplyUpstreamPaidDelta 把「重新计算」产生的上游实付修正量落到聚合行。
+// 匹配键与 LogQuotaData 同源（用户×模型×小时×分组×令牌×渠道，不含 org/node）；
+// 同键多行（多节点拆分）时落在首行，保证桶总额一致。DB 无行时回退修正内存
+// 缓存里尚未落库的同键聚合行（当前小时桶），两者都无则跳过（日志已清理且
+// 聚合不存在）。返回修正的行数（0 或 1）。
+func ApplyUpstreamPaidDelta(userID int, username, modelName string, createdAt int64, useGroup string, tokenID, channelID int, delta int) (int, error) {
+	if delta == 0 {
+		return 0, nil
+	}
+	hour := createdAt - createdAt%3600
+	var row QuotaData
+	err := DB.Table("quota_data").
+		Where("user_id = ? AND username = ? AND model_name = ? AND created_at = ? AND use_group = ? AND token_id = ? AND channel_id = ?",
+			userID, username, modelName, hour, useGroup, tokenID, channelID).
+		Order("id").Select("id").First(&row).Error
+	if err == nil {
+		res := DB.Table("quota_data").Where("id = ?", row.Id).
+			Update("upstream_paid_quota", gorm.Expr("upstream_paid_quota + ?", delta))
+		return int(res.RowsAffected), res.Error
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, err
+	}
+	CacheQuotaDataLock.Lock()
+	defer CacheQuotaDataLock.Unlock()
+	for _, cached := range CacheQuotaData {
+		if cached.UserID == userID && cached.Username == username && cached.ModelName == modelName &&
+			cached.CreatedAt == hour && cached.UseGroup == useGroup && cached.TokenID == tokenID && cached.ChannelID == channelID {
+			cached.UpstreamPaidQuota += delta
+			return 1, nil
+		}
+	}
+	return 0, nil
 }
 
 func GetAllQuotaDates(startTime int64, endTime int64, username string, group string) (quotaData []*QuotaData, err error) {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -15,10 +16,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// 测试渠道转正 + 转正记录 + 调整记录 + 上游优惠/返利。
+// 测试渠道转正 + 转正记录（含手工补录）+ 调整记录 + 上游优惠/返利 + 重新计算。
 // 全部挂在进货折扣菜单权限下；金额一律 quota 口径（前端按展示币种换算）。
 // 原始记录 append-only：修改以调整记录追加（原值→新值、原因、操作人、时间），
-// 展示取链上最新值；绝不回溯改写已发生的调用日志金额。
+// 删除走调整链墓碑；展示取链上最新值。计费热路径绝不回溯改写日志，
+// 历史日志上游成本修正只走显式「重新计算」（分批限流、可重入）。
 
 // GetUpstreamTrialData 返回渠道的测试计划、转正记录（含生效值与调整链）、
 // 返利（含生效窗口与调整链）。读取前惰性清扫到期计划（无新请求也按时转正留档）。
@@ -70,35 +72,29 @@ func GetUpstreamTrialData(c *gin.Context) {
 		model.UpstreamGraduationRecord
 		EffectiveDiscountAfter float64                          `json:"effective_discount_after"`
 		EffectiveQuotaUsed     int64                            `json:"effective_quota_used"`
+		EffectiveCreditQuota   int64                            `json:"effective_credit_quota"`
+		EffectiveEffectiveAt   int64                            `json:"effective_effective_at"`
+		EffectiveCreditEndAt   int64                            `json:"effective_credit_end_at"`
+		Deleted                bool                             `json:"deleted"`
 		Adjustments            []model.UpstreamAdjustmentRecord `json:"adjustments"`
 	}
 	graduationViews := make([]graduationView, 0, len(graduations))
 	for _, record := range graduations {
-		view := graduationView{
+		chain := graduationChains[record.Id]
+		if chain == nil {
+			chain = make([]model.UpstreamAdjustmentRecord, 0)
+		}
+		effective := model.ResolveUpstreamGraduationEffective(&record, chain)
+		graduationViews = append(graduationViews, graduationView{
 			UpstreamGraduationRecord: record,
-			EffectiveDiscountAfter:   record.DiscountAfter,
-			EffectiveQuotaUsed:       record.QuotaUsed,
-			Adjustments:              graduationChains[record.Id],
-		}
-		if view.Adjustments == nil {
-			view.Adjustments = make([]model.UpstreamAdjustmentRecord, 0)
-		}
-		for _, adjustment := range view.Adjustments {
-			var value struct {
-				DiscountAfter *float64 `json:"discount_after"`
-				QuotaUsed     *int64   `json:"quota_used"`
-			}
-			if err := common.UnmarshalJsonStr(adjustment.NewValue, &value); err != nil {
-				continue
-			}
-			if value.DiscountAfter != nil {
-				view.EffectiveDiscountAfter = *value.DiscountAfter
-			}
-			if value.QuotaUsed != nil {
-				view.EffectiveQuotaUsed = *value.QuotaUsed
-			}
-		}
-		graduationViews = append(graduationViews, view)
+			EffectiveDiscountAfter:   effective.DiscountAfter,
+			EffectiveQuotaUsed:       effective.QuotaUsed,
+			EffectiveCreditQuota:     effective.CreditQuota,
+			EffectiveEffectiveAt:     effective.EffectiveAt,
+			EffectiveCreditEndAt:     effective.CreditEndAt,
+			Deleted:                  effective.Deleted,
+			Adjustments:              chain,
+		})
 	}
 	type rebateView struct {
 		Id           int                              `json:"id"`
@@ -268,13 +264,17 @@ type graduationAdjustmentRequest struct {
 	RecordId      int      `json:"record_id"`
 	DiscountAfter *float64 `json:"discount_after"`
 	QuotaUsed     *int64   `json:"quota_used"`
+	CreditQuota   *int64   `json:"credit_quota"`
+	EffectiveAt   *int64   `json:"effective_at"`
+	CreditEndAt   *int64   `json:"credit_end_at"`
 	Reason        string   `json:"reason"`
 }
 
-// AdjustUpstreamGraduation 修改转正记录：追加调整记录（原值→新值），不覆写原始行。
-// 若修改了转正后折扣且该值仍是渠道当前生效折扣，同步落地到折扣 map
-// （之后的请求按修正值计费）；模型已重新配置（如新一轮测试）则只修正档案。
-// 已发生的调用日志金额绝不回溯改写。
+// AdjustUpstreamGraduation 修改转正/补录记录：追加调整记录（原值→新值），
+// 不覆写原始行。非补录记录修改了转正后折扣且该值仍是渠道当前生效折扣时，
+// 同步落地到折扣 map（之后的请求按修正值计费）；补录（retro）记录的折扣
+// 仅存档，不触碰渠道当前商用折扣。模型已重新配置（如新一轮测试）则只修正
+// 档案。历史日志金额的回溯修正只走显式「重新计算」。
 func AdjustUpstreamGraduation(c *gin.Context) {
 	var req graduationAdjustmentRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
@@ -285,7 +285,7 @@ func AdjustUpstreamGraduation(c *gin.Context) {
 		common.ApiErrorMsg(c, "record_id 无效或修改原因为空")
 		return
 	}
-	if req.DiscountAfter == nil && req.QuotaUsed == nil {
+	if req.DiscountAfter == nil && req.QuotaUsed == nil && req.CreditQuota == nil && req.EffectiveAt == nil && req.CreditEndAt == nil {
 		common.ApiErrorMsg(c, "未指定任何修改项")
 		return
 	}
@@ -299,49 +299,76 @@ func AdjustUpstreamGraduation(c *gin.Context) {
 		common.ApiErrorMsg(c, "额度使用量不能为负")
 		return
 	}
+	if req.CreditQuota != nil && *req.CreditQuota < 0 {
+		common.ApiErrorMsg(c, "优惠金额不能为负")
+		return
+	}
+	now := time.Now().Unix()
+	if req.EffectiveAt != nil && (*req.EffectiveAt < 0 || *req.EffectiveAt > now) {
+		common.ApiErrorMsg(c, "历史转商时间无效（不能晚于当前时间）")
+		return
+	}
+	if req.CreditEndAt != nil && *req.CreditEndAt < 0 {
+		common.ApiErrorMsg(c, "优惠结束时间无效")
+		return
+	}
 	record, err := model.GetUpstreamGraduationRecord(req.RecordId)
 	if err != nil {
 		common.ApiErrorMsg(c, "转正记录不存在")
 		return
 	}
-	// 生效值 = 原始值叠加既有调整链最新值。
-	effectiveDiscount := record.DiscountAfter
-	effectiveQuotaUsed := record.QuotaUsed
+	// 生效值 = 原始值叠加既有调整链最新值（id desc → 反转为 asc）。
 	adjustments, err := model.ListUpstreamAdjustments(record.ChannelId)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	chain := make([]model.UpstreamAdjustmentRecord, 0)
 	for i := len(adjustments) - 1; i >= 0; i-- {
 		adjustment := adjustments[i]
-		if adjustment.TargetType != model.UpstreamAdjustTargetGraduation || adjustment.TargetId != record.Id {
-			continue
-		}
-		var value struct {
-			DiscountAfter *float64 `json:"discount_after"`
-			QuotaUsed     *int64   `json:"quota_used"`
-		}
-		if err := common.UnmarshalJsonStr(adjustment.NewValue, &value); err != nil {
-			continue
-		}
-		if value.DiscountAfter != nil {
-			effectiveDiscount = *value.DiscountAfter
-		}
-		if value.QuotaUsed != nil {
-			effectiveQuotaUsed = *value.QuotaUsed
+		if adjustment.TargetType == model.UpstreamAdjustTargetGraduation && adjustment.TargetId == record.Id {
+			chain = append(chain, adjustment)
 		}
 	}
-	newDiscount := effectiveDiscount
-	newQuotaUsed := effectiveQuotaUsed
+	effective := model.ResolveUpstreamGraduationEffective(record, chain)
+	if effective.Deleted {
+		common.ApiErrorMsg(c, "记录已删除，不能修改")
+		return
+	}
+	newDiscount := effective.DiscountAfter
+	newQuotaUsed := effective.QuotaUsed
+	newCreditQuota := effective.CreditQuota
+	newEffectiveAt := effective.EffectiveAt
+	newCreditEndAt := effective.CreditEndAt
 	if req.DiscountAfter != nil {
 		newDiscount = *req.DiscountAfter
 	}
 	if req.QuotaUsed != nil {
 		newQuotaUsed = *req.QuotaUsed
 	}
+	if req.CreditQuota != nil {
+		newCreditQuota = *req.CreditQuota
+	}
+	if req.EffectiveAt != nil {
+		newEffectiveAt = *req.EffectiveAt
+	}
+	if req.CreditEndAt != nil {
+		newCreditEndAt = *req.CreditEndAt
+	}
+	startAt := newEffectiveAt
+	if startAt <= 0 {
+		startAt = record.CreatedAt
+	}
+	if newCreditEndAt > 0 && newCreditEndAt < startAt {
+		common.ApiErrorMsg(c, "优惠结束时间不能早于生效时间")
+		return
+	}
 	oldValue, err := common.Marshal(map[string]any{
-		"discount_after": effectiveDiscount,
-		"quota_used":     effectiveQuotaUsed,
+		"discount_after": effective.DiscountAfter,
+		"quota_used":     effective.QuotaUsed,
+		"credit_quota":   effective.CreditQuota,
+		"effective_at":   effective.EffectiveAt,
+		"credit_end_at":  effective.CreditEndAt,
 	})
 	if err != nil {
 		common.ApiError(c, err)
@@ -350,6 +377,9 @@ func AdjustUpstreamGraduation(c *gin.Context) {
 	newValue, err := common.Marshal(map[string]any{
 		"discount_after": newDiscount,
 		"quota_used":     newQuotaUsed,
+		"credit_quota":   newCreditQuota,
+		"effective_at":   newEffectiveAt,
+		"credit_end_at":  newCreditEndAt,
 	})
 	if err != nil {
 		common.ApiError(c, err)
@@ -369,10 +399,10 @@ func AdjustUpstreamGraduation(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if req.DiscountAfter != nil && newDiscount != effectiveDiscount {
+	if record.Trigger != model.UpstreamGraduationTriggerRetro && req.DiscountAfter != nil && newDiscount != effective.DiscountAfter {
 		discounts, err := model.GetChannelUpstreamDiscountsRaw(record.ChannelId)
 		if err == nil {
-			if current, ok := discounts[record.ModelName]; ok && current == effectiveDiscount {
+			if current, ok := discounts[record.ModelName]; ok && current == effective.DiscountAfter {
 				if err := model.UpdateChannelUpstreamDiscountEntry(record.ChannelId, record.ModelName, newDiscount); err != nil {
 					common.SysError(fmt.Sprintf("转正修正落地折扣失败: record_id=%d error=%v", record.Id, err))
 				} else {
@@ -382,6 +412,208 @@ func AdjustUpstreamGraduation(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": adjustment})
+}
+
+type retroGraduationRequest struct {
+	ChannelId   int     `json:"channel_id"`
+	ModelName   string  `json:"model_name"`
+	CreditQuota int64   `json:"credit_quota"`
+	EffectiveAt int64   `json:"effective_at"`
+	CreditEndAt int64   `json:"credit_end_at"`
+	Discount    float64 `json:"discount"`
+}
+
+// CreateUpstreamRetroGraduation 手工补录：给已转商（折扣非 0）的渠道×模型
+// 补录一条历史优惠记录（优惠金额 + 历史转商时间 + 转正折扣）。补录优惠与
+// 返利同口径在读时抵扣「上游实收」净值；不触碰渠道折扣 map，不影响之后的
+// 请求计费。仍在测试期（折扣 0）的模型请走正常转正流程。
+func CreateUpstreamRetroGraduation(c *gin.Context) {
+	var req retroGraduationRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorMsg(c, "请求体解析失败")
+		return
+	}
+	if req.ChannelId <= 0 || strings.TrimSpace(req.ModelName) == "" {
+		common.ApiErrorMsg(c, "channel_id 或 model_name 无效")
+		return
+	}
+	if req.CreditQuota <= 0 {
+		common.ApiErrorMsg(c, "优惠金额必须大于 0")
+		return
+	}
+	if err := validateGraduateDiscount(req.Discount); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	now := time.Now().Unix()
+	if req.EffectiveAt < 0 || req.EffectiveAt > now {
+		common.ApiErrorMsg(c, "历史转商时间无效（不能晚于当前时间）")
+		return
+	}
+	startAt := req.EffectiveAt
+	if startAt <= 0 {
+		startAt = now
+	}
+	if req.CreditEndAt < 0 || (req.CreditEndAt > 0 && req.CreditEndAt < startAt) {
+		common.ApiErrorMsg(c, "优惠结束时间无效（不能早于生效时间）")
+		return
+	}
+	if _, err := model.GetChannelById(req.ChannelId, false); err != nil {
+		common.ApiErrorMsg(c, "渠道不存在")
+		return
+	}
+	discounts, err := model.GetChannelUpstreamDiscountsRaw(req.ChannelId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	current, ok := discounts[req.ModelName]
+	if !ok {
+		common.ApiErrorMsg(c, "该模型未配置进货折扣")
+		return
+	}
+	if current == 0 {
+		common.ApiErrorMsg(c, "该模型仍在测试期，请使用转正流程")
+		return
+	}
+	plan, err := model.GetActiveUpstreamTrialPlan(req.ChannelId, req.ModelName)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if plan != nil {
+		common.ApiErrorMsg(c, "该模型存在生效中的测试计划，请先完成转正")
+		return
+	}
+	record := &model.UpstreamGraduationRecord{
+		ChannelId:      req.ChannelId,
+		ModelName:      req.ModelName,
+		PlanId:         0,
+		Trigger:        model.UpstreamGraduationTriggerRetro,
+		QuotaUsed:      0,
+		DiscountBefore: current,
+		DiscountAfter:  req.Discount,
+		CreditQuota:    req.CreditQuota,
+		EffectiveAt:    req.EffectiveAt,
+		CreditEndAt:    req.CreditEndAt,
+		OperatorId:     c.GetInt("id"),
+		OperatorName:   c.GetString("username"),
+	}
+	if err := model.CreateUpstreamGraduationRecord(record); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": record})
+}
+
+type graduationDeleteRequest struct {
+	RecordId int    `json:"record_id"`
+	Reason   string `json:"reason"`
+}
+
+// DeleteUpstreamGraduation 删除转正/补录记录：追加删除墓碑调整记录
+// （NewValue={"deleted":true}），档案与变更痕迹保留，生效值与优惠窗口
+// 即刻失效。不改动渠道折扣 map；历史日志如需修正走「重新计算」。
+func DeleteUpstreamGraduation(c *gin.Context) {
+	var req graduationDeleteRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorMsg(c, "请求体解析失败")
+		return
+	}
+	if req.RecordId <= 0 || strings.TrimSpace(req.Reason) == "" {
+		common.ApiErrorMsg(c, "record_id 无效或删除原因为空")
+		return
+	}
+	record, err := model.GetUpstreamGraduationRecord(req.RecordId)
+	if err != nil {
+		common.ApiErrorMsg(c, "转正记录不存在")
+		return
+	}
+	adjustments, err := model.ListUpstreamAdjustments(record.ChannelId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	chain := make([]model.UpstreamAdjustmentRecord, 0)
+	for i := len(adjustments) - 1; i >= 0; i-- {
+		adjustment := adjustments[i]
+		if adjustment.TargetType == model.UpstreamAdjustTargetGraduation && adjustment.TargetId == record.Id {
+			chain = append(chain, adjustment)
+		}
+	}
+	effective := model.ResolveUpstreamGraduationEffective(record, chain)
+	if effective.Deleted {
+		common.ApiErrorMsg(c, "记录已删除")
+		return
+	}
+	oldValue, err := common.Marshal(map[string]any{
+		"discount_after": effective.DiscountAfter,
+		"quota_used":     effective.QuotaUsed,
+		"credit_quota":   effective.CreditQuota,
+		"effective_at":   effective.EffectiveAt,
+		"credit_end_at":  effective.CreditEndAt,
+	})
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	newValue, err := common.Marshal(map[string]any{"deleted": true})
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	adjustment := &model.UpstreamAdjustmentRecord{
+		ChannelId:    record.ChannelId,
+		TargetType:   model.UpstreamAdjustTargetGraduation,
+		TargetId:     record.Id,
+		OldValue:     string(oldValue),
+		NewValue:     string(newValue),
+		Reason:       strings.TrimSpace(req.Reason),
+		OperatorId:   c.GetInt("id"),
+		OperatorName: c.GetString("username"),
+	}
+	if err := model.CreateUpstreamAdjustmentRecord(adjustment); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": adjustment})
+}
+
+type upstreamRecalcRequest struct {
+	ChannelId int   `json:"channel_id"`
+	StartAt   int64 `json:"start_at"`
+	EndAt     int64 `json:"end_at"`
+	AfterId   int   `json:"after_id"`
+}
+
+// RecalculateUpstreamCost 重新计算渠道历史日志的上游实收/利润口径：
+// 按渠道当前折扣重算上游实付快照（只改上游成本字段，不动下游计费），
+// 同步任务快照与聚合统计。分批限流、可重入；单次触达上限返回 has_more
+// 与游标，前端带 after_id 续跑。
+func RecalculateUpstreamCost(c *gin.Context) {
+	var req upstreamRecalcRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorMsg(c, "请求体解析失败")
+		return
+	}
+	if req.ChannelId <= 0 {
+		common.ApiErrorMsg(c, "channel_id 无效")
+		return
+	}
+	if req.StartAt < 0 || req.EndAt < 0 || req.AfterId < 0 {
+		common.ApiErrorMsg(c, "时间范围或游标无效")
+		return
+	}
+	if _, err := model.GetChannelById(req.ChannelId, false); err != nil {
+		common.ApiErrorMsg(c, "渠道不存在")
+		return
+	}
+	result, err := service.RecalculateChannelUpstreamCost(req.ChannelId, req.StartAt, req.EndAt, req.AfterId)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": result})
 }
 
 type upstreamRebateRequest struct {

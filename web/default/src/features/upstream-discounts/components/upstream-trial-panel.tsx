@@ -17,7 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { GraduationCap, Plus, Settings2 } from 'lucide-react'
+import {
+  Calculator,
+  GraduationCap,
+  NotebookPen,
+  Plus,
+  Settings2,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -56,6 +62,8 @@ import {
   timestampToDatetimeLocal,
 } from '../lib'
 import type { UpstreamTrialEndCondition, UpstreamTrialPlan } from '../types'
+import { RecalculateDialog } from './recalculate-dialog'
+import { RetroGraduationDialog } from './retro-graduation-dialog'
 import { UpstreamGraduationRecords } from './upstream-graduation-records'
 import { UpstreamRebates } from './upstream-rebates'
 
@@ -425,6 +433,8 @@ export function UpstreamTrialPanel({ channelId }: { channelId: number }) {
     model: string
     percent: number
   } | null>(null)
+  const [retroDialogOpen, setRetroDialogOpen] = useState(false)
+  const [recalcDialogOpen, setRecalcDialogOpen] = useState(false)
 
   const { data, isLoading } = useQuery({
     queryKey: ['upstream-trial', channelId],
@@ -468,6 +478,11 @@ export function UpstreamTrialPanel({ channelId }: { channelId: number }) {
     a.localeCompare(b)
   )
   const planByModel = new Map(data.plans.map((plan) => [plan.model_name, plan]))
+  // 补录候选 = 已转商（折扣非 0）且无生效测试计划的模型。
+  const commercialModels = configuredModels.filter(
+    (model) =>
+      discounts[model] > 0 && planByModel.get(model)?.status !== 'active'
+  )
 
   return (
     <div className='space-y-6'>
@@ -570,7 +585,30 @@ export function UpstreamTrialPanel({ channelId }: { channelId: number }) {
       </section>
 
       <section className='space-y-2'>
-        <h3 className='text-sm font-medium'>{t('Graduation Records')}</h3>
+        <div className='flex items-center justify-between'>
+          <h3 className='text-sm font-medium'>{t('Graduation Records')}</h3>
+          <div className='flex items-center gap-1'>
+            <Button
+              variant='outline'
+              size='sm'
+              className='h-7 px-2 text-xs'
+              disabled={commercialModels.length === 0}
+              onClick={() => setRetroDialogOpen(true)}
+            >
+              <NotebookPen className='size-3.5' />
+              {t('Retro Entry')}
+            </Button>
+            <Button
+              variant='outline'
+              size='sm'
+              className='h-7 px-2 text-xs'
+              onClick={() => setRecalcDialogOpen(true)}
+            >
+              <Calculator className='size-3.5' />
+              {t('Recalculate Data')}
+            </Button>
+          </div>
+        </div>
         <UpstreamGraduationRecords records={data.graduations} />
       </section>
 
@@ -597,6 +635,18 @@ export function UpstreamTrialPanel({ channelId }: { channelId: number }) {
           }}
         />
       )}
+      <RetroGraduationDialog
+        channelId={channelId}
+        models={commercialModels}
+        discounts={discounts}
+        open={retroDialogOpen}
+        onOpenChange={setRetroDialogOpen}
+      />
+      <RecalculateDialog
+        channelId={channelId}
+        open={recalcDialogOpen}
+        onOpenChange={setRecalcDialogOpen}
+      />
     </div>
   )
 }

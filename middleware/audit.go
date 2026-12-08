@@ -94,6 +94,11 @@ var auditRouteActions = map[string]string{
 
 	// 日志
 	"DELETE /api/log/": "log.clear",
+
+	// 上游折扣：手工补录/转正记录删除/重新计算
+	"POST /api/upstream-discounts/retro-graduation":    "upstream.retro_create",
+	"POST /api/upstream-discounts/graduation-delete":   "upstream.graduation_delete",
+	"POST /api/upstream-discounts/recalculate":         "upstream.recalculate",
 }
 
 // beginAdminAudit 在管理/root 写操作进入 handler 前包装 ResponseWriter，
