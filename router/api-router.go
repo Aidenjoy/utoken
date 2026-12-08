@@ -521,6 +521,11 @@ func SetApiRouter(router *gin.Engine) {
 			operationsRoute.GET("/workbench/breakdown", controller.GetOperationsWorkbenchBreakdown)
 			operationsRoute.GET("/workbench/promotion", controller.GetOperationsWorkbenchPromotion)
 			operationsRoute.GET("/workbench/detail", controller.GetOperationsWorkbenchDetail)
+			// 上游对账：模板下载 / 渠道选项 / 上传账单对账 / 结果导出（复用运营工作台权限）。
+			operationsRoute.GET("/upstream-recon/template", controller.GetUpstreamReconTemplate)
+			operationsRoute.GET("/upstream-recon/channels", controller.GetUpstreamReconChannels)
+			operationsRoute.POST("/upstream-recon/run", controller.RunUpstreamRecon)
+			operationsRoute.POST("/upstream-recon/export", controller.ExportUpstreamRecon)
 		}
 
 		apiRouter.GET("/v2/releases/latest", publicReadCORS, controller.LatestReleaseFiles)
