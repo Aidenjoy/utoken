@@ -51,6 +51,7 @@ import {
   createDurationColumn,
   createChannelColumn,
   createProgressColumn,
+  createRequestIdColumn,
 } from './column-helpers'
 
 // Video-generation actions / formatTime 已随弹窗本体迁至 dialogs/task-details-dialog.tsx。
@@ -289,6 +290,16 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
       },
       meta: { mobileTitle: true },
     },
+    // 请求 ID（仅管理员日志页）：任务行没有 request_id，取 task_id 作为
+    // 该行请求的唯一定位字段；长 ID 中间省略，复制按钮复制完整 ID。
+    ...(isAdmin
+      ? [
+          createRequestIdColumn<TaskLog>({
+            accessorFn: (row) => row.task_id,
+            headerLabel: t('Request ID'),
+          }),
+        ]
+      : []),
     {
       id: 'model',
       header: t('Model'),

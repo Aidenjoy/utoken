@@ -73,6 +73,7 @@ import { CommonLogDetailsDialog } from '../dialogs/common-log-details-dialog'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { ModelBadge } from '../model-badge'
 import { useUsageLogsContext } from '../usage-logs-provider'
+import { createRequestIdColumn } from './column-helpers'
 
 interface DetailSegment {
   text: string
@@ -1145,6 +1146,17 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
       maxSize: 200,
     }
   )
+
+  // 请求 ID（仅管理员日志页）：取记录自带的 request_id；长 ID 中间省略，
+  // 悬停显示完整值，复制按钮复制完整 ID。
+  if (isAdmin) {
+    columns.push(
+      createRequestIdColumn<UsageLog>({
+        accessorFn: (row) => row.request_id,
+        headerLabel: t('Request ID'),
+      })
+    )
+  }
 
   columns.push({
     id: 'task_id',
