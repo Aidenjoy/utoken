@@ -601,12 +601,6 @@ export function useSidebarData(): SidebarData {
           icon: Package,
           requiredRole: ROLE.ADMIN,
         },
-        {
-          title: t('Cold Storage Migration'),
-          url: '/cold-storage',
-          icon: Database,
-          requiredRole: ROLE.ADMIN,
-        },
       ],
     },
     {
@@ -677,6 +671,12 @@ export function useSidebarData(): SidebarData {
           title: t('Coupons'),
           url: '/coupons',
           icon: TicketPercent,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Cold Storage Migration'),
+          url: '/cold-storage',
+          icon: Database,
           requiredRole: ROLE.ADMIN,
         },
         {
