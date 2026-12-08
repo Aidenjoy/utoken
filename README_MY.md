@@ -226,6 +226,28 @@ ffmpeg -hide_banner -filters | grep -E ' (ass|drawtext|xfade) '
 ./deploy/stop.sh && ./deploy/start.sh
 ```
 
+# go安装
+# 1. 看一眼现状，记下当前 go 真实路径（回滚要用）
+go version
+readlink -f /usr/bin/go      # 一般是 /usr/lib/golang/bin/go
+uname -m                     # x86_64 = amd64；aarch64 = arm64
+ 
+# 2. 下载官方包（版本号以 go.dev/dl 上最新的 1.26.x 为准）
+cd /tmp
+wget https://go.dev/dl/go1.26.11.linux-amd64.tar.gz
+ 
+# 3. 解压到 /usr/local（会生成 /usr/local/go，不动系统原有目录）
+tar -C /usr/local -xzf go1.26.11.linux-amd64.tar.gz
+/usr/local/go/bin/go version     # 先单独确认新版本能跑
+ 
+# 4. 让系统默认 go 指向新版本
+ln -sf /usr/local/go/bin/go    /usr/bin/go
+ln -sf /usr/local/go/bin/gofmt /usr/bin/gofmt
+ 
+# 5. 验证
+which go && go version          # 必须 go1.26.11
+go env -w GOPROXY=http://mirrors.cloud.aliyuncs.com/goproxy/,direct
+go env GOPROXY                  # 拉不到依赖就设成 https://goproxy.cn,direct
 
 
 # 服务器安装中文字体 — 字幕必需（不装字幕会烧成方块）
