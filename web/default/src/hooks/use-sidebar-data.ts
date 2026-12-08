@@ -47,6 +47,7 @@ import {
   Percent,
   Radio,
   ReceiptText,
+  Scale,
   Scissors,
   ServerCog,
   Settings,
@@ -129,6 +130,8 @@ const ADMIN_MENU_PERMISSION_BY_URL: Record<string, string> = {
   '/admin-logs/drawing': ADMIN_MENU_ACTIONS.TASK_LOGS,
   '/cost-calculator': ADMIN_MENU_ACTIONS.COST_CALCULATOR,
   '/operations-workbench': ADMIN_MENU_ACTIONS.OPERATIONS_WORKBENCH,
+  '/operations-workbench/upstream-recon':
+    ADMIN_MENU_ACTIONS.OPERATIONS_WORKBENCH,
   '/redemption-codes': ADMIN_MENU_ACTIONS.REDEMPTION,
   '/subscriptions': ADMIN_MENU_ACTIONS.SUBSCRIPTIONS,
   '/subscription-billing': ADMIN_MENU_ACTIONS.SUBSCRIPTION_BILLING,
@@ -554,6 +557,12 @@ export function useSidebarData(): SidebarData {
           title: t('Channel Billing'),
           url: '/channel-billing',
           icon: ArrowLeftRight,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Upstream Reconciliation'),
+          url: '/operations-workbench/upstream-recon',
+          icon: Scale,
           requiredRole: ROLE.ADMIN,
         },
         {

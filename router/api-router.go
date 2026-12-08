@@ -531,6 +531,11 @@ func SetApiRouter(router *gin.Engine) {
 			operationsRoute.GET("/channel-dashboard/overview", controller.GetChannelDashboardOverview)
 			operationsRoute.GET("/channel-dashboard/channels", controller.GetChannelDashboardChannels)
 			operationsRoute.GET("/channel-dashboard/channel-detail", controller.GetChannelDashboardChannelDetail)
+			// 上游对账：模板下载 / 渠道选项 / 上传账单对账 / 结果导出（复用运营工作台权限）。
+			operationsRoute.GET("/upstream-recon/template", controller.GetUpstreamReconTemplate)
+			operationsRoute.GET("/upstream-recon/channels", controller.GetUpstreamReconChannels)
+			operationsRoute.POST("/upstream-recon/run", controller.RunUpstreamRecon)
+			operationsRoute.POST("/upstream-recon/export", controller.ExportUpstreamRecon)
 		}
 
 		apiRouter.GET("/v2/releases/latest", publicReadCORS, controller.LatestReleaseFiles)

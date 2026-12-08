@@ -88,6 +88,7 @@ import { Route as AuthenticatedTryOnModelStudioRouteImport } from './routes/_aut
 import { Route as AuthenticatedTryOnFreeRouteImport } from './routes/_authenticated/try-on/free'
 import { Route as AuthenticatedTryOnDuoRouteImport } from './routes/_authenticated/try-on/duo'
 import { Route as AuthenticatedOrganizationSectionRouteImport } from './routes/_authenticated/organization/$section'
+import { Route as AuthenticatedOperationsWorkbenchUpstreamReconRouteImport } from './routes/_authenticated/operations-workbench/upstream-recon'
 import { Route as AuthenticatedModelsSectionRouteImport } from './routes/_authenticated/models/$section'
 import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
 import { Route as AuthenticatedDirectorSettingsRouteImport } from './routes/_authenticated/director/settings'
@@ -560,6 +561,12 @@ const AuthenticatedOrganizationSectionRoute =
     path: '/organization/$section',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedOperationsWorkbenchUpstreamReconRoute =
+  AuthenticatedOperationsWorkbenchUpstreamReconRouteImport.update({
+    id: '/operations-workbench/upstream-recon',
+    path: '/operations-workbench/upstream-recon',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedModelsSectionRoute =
   AuthenticatedModelsSectionRouteImport.update({
     id: '/models/$section',
@@ -790,6 +797,7 @@ export interface FileRoutesByFullPath {
   '/director/settings': typeof AuthenticatedDirectorSettingsRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
+  '/operations-workbench/upstream-recon': typeof AuthenticatedOperationsWorkbenchUpstreamReconRoute
   '/organization/$section': typeof AuthenticatedOrganizationSectionRoute
   '/try-on/duo': typeof AuthenticatedTryOnDuoRoute
   '/try-on/free': typeof AuthenticatedTryOnFreeRoute
@@ -899,6 +907,7 @@ export interface FileRoutesByTo {
   '/director/settings': typeof AuthenticatedDirectorSettingsRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
+  '/operations-workbench/upstream-recon': typeof AuthenticatedOperationsWorkbenchUpstreamReconRoute
   '/organization/$section': typeof AuthenticatedOrganizationSectionRoute
   '/try-on/duo': typeof AuthenticatedTryOnDuoRoute
   '/try-on/free': typeof AuthenticatedTryOnFreeRoute
@@ -1012,6 +1021,7 @@ export interface FileRoutesById {
   '/_authenticated/director/settings': typeof AuthenticatedDirectorSettingsRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/_authenticated/models/$section': typeof AuthenticatedModelsSectionRoute
+  '/_authenticated/operations-workbench/upstream-recon': typeof AuthenticatedOperationsWorkbenchUpstreamReconRoute
   '/_authenticated/organization/$section': typeof AuthenticatedOrganizationSectionRoute
   '/_authenticated/try-on/duo': typeof AuthenticatedTryOnDuoRoute
   '/_authenticated/try-on/free': typeof AuthenticatedTryOnFreeRoute
@@ -1125,6 +1135,7 @@ export interface FileRouteTypes {
     | '/director/settings'
     | '/errors/$error'
     | '/models/$section'
+    | '/operations-workbench/upstream-recon'
     | '/organization/$section'
     | '/try-on/duo'
     | '/try-on/free'
@@ -1234,6 +1245,7 @@ export interface FileRouteTypes {
     | '/director/settings'
     | '/errors/$error'
     | '/models/$section'
+    | '/operations-workbench/upstream-recon'
     | '/organization/$section'
     | '/try-on/duo'
     | '/try-on/free'
@@ -1346,6 +1358,7 @@ export interface FileRouteTypes {
     | '/_authenticated/director/settings'
     | '/_authenticated/errors/$error'
     | '/_authenticated/models/$section'
+    | '/_authenticated/operations-workbench/upstream-recon'
     | '/_authenticated/organization/$section'
     | '/_authenticated/try-on/duo'
     | '/_authenticated/try-on/free'
@@ -1995,6 +2008,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedOrganizationSectionRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/operations-workbench/upstream-recon': {
+      id: '/_authenticated/operations-workbench/upstream-recon'
+      path: '/operations-workbench/upstream-recon'
+      fullPath: '/operations-workbench/upstream-recon'
+      preLoaderRoute: typeof AuthenticatedOperationsWorkbenchUpstreamReconRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/models/$section': {
       id: '/_authenticated/models/$section'
       path: '/models/$section'
@@ -2357,6 +2377,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedDirectorSettingsRoute: typeof AuthenticatedDirectorSettingsRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
   AuthenticatedModelsSectionRoute: typeof AuthenticatedModelsSectionRoute
+  AuthenticatedOperationsWorkbenchUpstreamReconRoute: typeof AuthenticatedOperationsWorkbenchUpstreamReconRoute
   AuthenticatedOrganizationSectionRoute: typeof AuthenticatedOrganizationSectionRoute
   AuthenticatedTryOnDuoRoute: typeof AuthenticatedTryOnDuoRoute
   AuthenticatedTryOnFreeRoute: typeof AuthenticatedTryOnFreeRoute
@@ -2426,6 +2447,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedDirectorSettingsRoute: AuthenticatedDirectorSettingsRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
   AuthenticatedModelsSectionRoute: AuthenticatedModelsSectionRoute,
+  AuthenticatedOperationsWorkbenchUpstreamReconRoute:
+    AuthenticatedOperationsWorkbenchUpstreamReconRoute,
   AuthenticatedOrganizationSectionRoute: AuthenticatedOrganizationSectionRoute,
   AuthenticatedTryOnDuoRoute: AuthenticatedTryOnDuoRoute,
   AuthenticatedTryOnFreeRoute: AuthenticatedTryOnFreeRoute,
