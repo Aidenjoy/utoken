@@ -83,7 +83,7 @@ func GetUpstreamDiscountsStatus(c *gin.Context) {
 }
 
 type saveChannelUpstreamDiscountsRequest struct {
-	ChannelId int                           `json:"channel_id"`
+	ChannelId int                            `json:"channel_id"`
 	Discounts model.ChannelUpstreamDiscounts `json:"discounts"`
 }
 

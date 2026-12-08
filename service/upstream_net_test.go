@@ -195,7 +195,7 @@ func TestUpstreamNetRebateAdjustmentChain(t *testing.T) {
 }
 
 // TestUpstreamNetForTasks 管理端任务列表净值：已快照任务按 SubmitTime 匹配窗口
-//（quota_data 落桶口径）；测试渠道 0 快照与未快照任务不注入。
+// （quota_data 落桶口径）；测试渠道 0 快照与未快照任务不注入。
 func TestUpstreamNetForTasks(t *testing.T) {
 	truncate(t)
 	seedChannel(t, 1)

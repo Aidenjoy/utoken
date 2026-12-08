@@ -185,7 +185,7 @@ func TestGetChannelUpstreamDiscountRatio(t *testing.T) {
 	}
 
 	for _, mode := range []struct {
-		name       string
+		name         string
 		cacheEnabled bool
 	}{
 		{"memory cache", true},

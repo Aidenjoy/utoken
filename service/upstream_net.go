@@ -25,7 +25,7 @@ type upstreamNetCalculator struct {
 }
 
 // net 返回扣除返利分摊后的净值。adjusted=false 表示无需注入净值字段
-//（无快照金额、不在任何窗口、或分摊为 0），前端回退展示实付原值。
+// （无快照金额、不在任何窗口、或分摊为 0），前端回退展示实付原值。
 // 负值行（退款冲销）按同比例对称回补，保证区间净额口径一致。
 func (c *upstreamNetCalculator) net(paid int, at int64) (int, bool) {
 	if paid == 0 || len(c.windows) == 0 {
@@ -88,7 +88,7 @@ func buildUpstreamNetCalculators(channelIds map[int]bool) map[int]*upstreamNetCa
 }
 
 // EnrichLogsUpstreamNet 管理员日志列表读时注入 other.admin_info.upstream_net_quota
-//（仅返利生效且金额有变化的行）。只改内存中的返回对象，不写库。
+// （仅返利生效且金额有变化的行）。只改内存中的返回对象，不写库。
 func EnrichLogsUpstreamNet(logs []*model.Log) {
 	if len(logs) == 0 {
 		return

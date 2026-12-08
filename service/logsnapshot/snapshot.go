@@ -82,7 +82,7 @@ func PrepareJSON(raw []byte, limit int) []byte {
 		previewBytes = len(redacted)
 	}
 	out, err := common.Marshal(map[string]any{
-		metaKey: truncMeta{OriginalBytes: len(raw), Strategy: "preview"},
+		metaKey:   truncMeta{OriginalBytes: len(raw), Strategy: "preview"},
 		"preview": string(redacted[:previewBytes]),
 	})
 	if err != nil {
@@ -185,7 +185,8 @@ func trimMessageArray(elems []json.RawMessage, head, tail int) ([]json.RawMessag
 }
 
 // trimFieldStrings 递归修剪超长字符串字段：只保留开头 maxBytes 字节（退到 UTF-8
-//  rune 边界）并追加字段级截断标记。键名、数字、布尔与短字符串原样保留。
+//
+//	rune 边界）并追加字段级截断标记。键名、数字、布尔与短字符串原样保留。
 func trimFieldStrings(raw json.RawMessage, maxBytes, depth int) json.RawMessage {
 	if depth > maxTrimDepth {
 		return raw

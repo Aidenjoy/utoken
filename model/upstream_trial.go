@@ -101,7 +101,7 @@ type UpstreamRebateWindow struct {
 }
 
 // UpsertUpstreamTrialPlan 保存测试计划：已有行则重置为新一轮 active 测试
-//（用量清零），没有则新建。配置校验在 controller 层完成。
+// （用量清零），没有则新建。配置校验在 controller 层完成。
 func UpsertUpstreamTrialPlan(plan *UpstreamTrialPlan) error {
 	now := time.Now().Unix()
 	return DB.Transaction(func(tx *gorm.DB) error {
@@ -240,7 +240,7 @@ func ListUpstreamAdjustments(channelId int) ([]UpstreamAdjustmentRecord, error) 
 }
 
 // ListEffectiveUpstreamRebates 解析全部生效中的返利窗口：原始记录
-//（target_type=rebate, target_id=0）叠加各自调整链的最新值。
+// （target_type=rebate, target_id=0）叠加各自调整链的最新值。
 // 脏数据（非法 JSON/金额/区间）跳过，不阻断展示。
 func ListEffectiveUpstreamRebates() ([]UpstreamRebateWindow, error) {
 	records := make([]UpstreamAdjustmentRecord, 0)
@@ -289,7 +289,7 @@ func ListEffectiveUpstreamRebates() ([]UpstreamRebateWindow, error) {
 }
 
 // UpdateChannelUpstreamDiscountEntry 定向修改渠道折扣 map 的单个模型键
-//（转正落地），行锁读改写避免并发覆盖其他模型的折扣；不触碰其他列。
+// （转正落地），行锁读改写避免并发覆盖其他模型的折扣；不触碰其他列。
 func UpdateChannelUpstreamDiscountEntry(channelId int, modelName string, ratio float64) error {
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var raw *string

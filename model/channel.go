@@ -643,7 +643,7 @@ func SearchChannels(keyword string, group string, model string, idSort bool, mat
 		args = []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%"}
 	}
 	whereClause := "(" + matchClause + ") AND " + modelsCol + " LIKE ?"
-	args = append(args, "%" + model + "%")
+	args = append(args, "%"+model+"%")
 	baseQuery = ApplyChannelGroupFilter(baseQuery.Where(whereClause, args...), group)
 
 	// 执行查询
@@ -1193,7 +1193,7 @@ func SearchTags(keyword string, group string, model string, idSort bool, matchKe
 		args = []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%"}
 	}
 	whereClause := "(" + matchClause + ") AND " + modelsCol + " LIKE ?"
-	args = append(args, "%" + model + "%")
+	args = append(args, "%"+model+"%")
 	baseQuery = ApplyChannelGroupFilter(baseQuery.Where(whereClause, args...), group)
 
 	subQuery := baseQuery.

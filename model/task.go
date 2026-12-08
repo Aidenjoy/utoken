@@ -273,8 +273,8 @@ func (t *Task) UpdateUpstreamPaid(paid int, ratio float64) error {
 	t.UpstreamDiscount = ratio
 	t.UpstreamSnapshotted = true
 	return DB.Model(&Task{}).Where("id = ?", t.ID).Updates(map[string]any{
-		"upstream_paid_quota": paid,
-		"upstream_discount":   ratio,
+		"upstream_paid_quota":  paid,
+		"upstream_discount":    ratio,
 		"upstream_snapshotted": true,
 	}).Error
 }

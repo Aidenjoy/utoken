@@ -184,13 +184,13 @@ func increaseQuotaData(quotaData *QuotaData) {
 		Where("user_id = ? and org_id = ? and username = ? and model_name = ? and created_at = ? and use_group = ? and token_id = ? and channel_id = ? and node_name = ?",
 			quotaData.UserID, quotaData.OrgId, quotaData.Username, quotaData.ModelName, quotaData.CreatedAt, quotaData.UseGroup, quotaData.TokenID, quotaData.ChannelID, quotaData.NodeName).
 		Updates(map[string]interface{}{
-			"count":              gorm.Expr("count + ?", quotaData.Count),
-			"quota":              gorm.Expr("quota + ?", quotaData.Quota),
-			"subscription_quota": gorm.Expr("subscription_quota + ?", quotaData.SubscriptionQuota),
-			"coupon_quota":       gorm.Expr("coupon_quota + ?", quotaData.CouponQuota),
-			"token_used":         gorm.Expr("token_used + ?", quotaData.TokenUsed),
-			"cache_hits":         gorm.Expr("cache_hits + ?", quotaData.CacheHits),
-			"cache_saved_quota":  gorm.Expr("cache_saved_quota + ?", quotaData.CacheSavedQuota),
+			"count":               gorm.Expr("count + ?", quotaData.Count),
+			"quota":               gorm.Expr("quota + ?", quotaData.Quota),
+			"subscription_quota":  gorm.Expr("subscription_quota + ?", quotaData.SubscriptionQuota),
+			"coupon_quota":        gorm.Expr("coupon_quota + ?", quotaData.CouponQuota),
+			"token_used":          gorm.Expr("token_used + ?", quotaData.TokenUsed),
+			"cache_hits":          gorm.Expr("cache_hits + ?", quotaData.CacheHits),
+			"cache_saved_quota":   gorm.Expr("cache_saved_quota + ?", quotaData.CacheSavedQuota),
 			"upstream_paid_quota": gorm.Expr("upstream_paid_quota + ?", quotaData.UpstreamPaidQuota),
 			"org_paid_quota":      gorm.Expr("org_paid_quota + ?", quotaData.OrgPaidQuota),
 		}).Error
@@ -237,7 +237,7 @@ func GetQuotaDataGroupByUser(startTime int64, endTime int64, orgId int) (quotaDa
 }
 
 // SumQuotaDataUpstreamPaid 汇总渠道在 [start, end] 内的上游实付快照合计
-//（quota 口径，带符号，与运营工作台上游成本同源）。供返利按消耗占比分摊：
+// （quota 口径，带符号，与运营工作台上游成本同源）。供返利按消耗占比分摊：
 // DataExportEnabled 关闭时 quota_data 无行，合计为 0，调用方据此跳过分摊。
 func SumQuotaDataUpstreamPaid(channelId int, start int64, end int64) (int64, error) {
 	var total sql.NullInt64

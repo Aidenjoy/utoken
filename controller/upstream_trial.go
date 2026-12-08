@@ -68,8 +68,8 @@ func GetUpstreamTrialData(c *gin.Context) {
 	}
 	type graduationView struct {
 		model.UpstreamGraduationRecord
-		EffectiveDiscountAfter float64                         `json:"effective_discount_after"`
-		EffectiveQuotaUsed     int64                           `json:"effective_quota_used"`
+		EffectiveDiscountAfter float64                          `json:"effective_discount_after"`
+		EffectiveQuotaUsed     int64                            `json:"effective_quota_used"`
 		Adjustments            []model.UpstreamAdjustmentRecord `json:"adjustments"`
 	}
 	graduationViews := make([]graduationView, 0, len(graduations))
@@ -101,15 +101,15 @@ func GetUpstreamTrialData(c *gin.Context) {
 		graduationViews = append(graduationViews, view)
 	}
 	type rebateView struct {
-		Id           int                             `json:"id"`
-		ChannelId    int                             `json:"channel_id"`
-		Reason       string                          `json:"reason"`
-		OperatorId   int                             `json:"operator_id"`
-		OperatorName string                          `json:"operator_name"`
-		CreatedAt    int64                           `json:"created_at"`
-		AmountQuota  int64                           `json:"amount_quota"`
-		StartAt      int64                           `json:"start_at"`
-		EndAt        int64                           `json:"end_at"`
+		Id           int                              `json:"id"`
+		ChannelId    int                              `json:"channel_id"`
+		Reason       string                           `json:"reason"`
+		OperatorId   int                              `json:"operator_id"`
+		OperatorName string                           `json:"operator_name"`
+		CreatedAt    int64                            `json:"created_at"`
+		AmountQuota  int64                            `json:"amount_quota"`
+		StartAt      int64                            `json:"start_at"`
+		EndAt        int64                            `json:"end_at"`
 		Adjustments  []model.UpstreamAdjustmentRecord `json:"adjustments"`
 	}
 	rebateViews := make([]rebateView, 0, len(rebateOriginals))
@@ -174,7 +174,7 @@ type saveUpstreamTrialPlanRequest struct {
 
 // SaveUpstreamTrialPlan 保存渠道×模型测试计划（重新保存=新一轮测试，用量清零）。
 // 仅对已配置进货折扣的模型可建计划；转正预填折扣必须是 (0,1] 的有限数
-//（0 意味着转正后仍是测试渠道，语义矛盾）。
+// （0 意味着转正后仍是测试渠道，语义矛盾）。
 func SaveUpstreamTrialPlan(c *gin.Context) {
 	var req saveUpstreamTrialPlanRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
@@ -273,7 +273,7 @@ type graduationAdjustmentRequest struct {
 
 // AdjustUpstreamGraduation 修改转正记录：追加调整记录（原值→新值），不覆写原始行。
 // 若修改了转正后折扣且该值仍是渠道当前生效折扣，同步落地到折扣 map
-//（之后的请求按修正值计费）；模型已重新配置（如新一轮测试）则只修正档案。
+// （之后的请求按修正值计费）；模型已重新配置（如新一轮测试）则只修正档案。
 // 已发生的调用日志金额绝不回溯改写。
 func AdjustUpstreamGraduation(c *gin.Context) {
 	var req graduationAdjustmentRequest
