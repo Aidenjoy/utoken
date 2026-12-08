@@ -66,7 +66,7 @@ go build -o new-api
 cp .env.example .env
 redis 需要注意，用户名和密码都写到后面，密码里有冒号必须 URL 编码，把 : 转成 %3A，格式为 redis://:用户名%3A密码
 
-# 启动（后台运行，日志写入 new-api.log）
+# 启动（后台运行，业务日志写入 logs/oneapi-*.log，启动/崩溃错误写入 new-api.err.log）
 ./deploy/start.sh
 
 # 停止服务
@@ -75,8 +75,11 @@ redis 需要注意，用户名和密码都写到后面，密码里有冒号必�
 # 重启服务
 ./deploy/stop.sh && ./deploy/start.sh
 
-# 查看日志
-tail -f new-api.log
+# 查看业务日志（取 logs/ 下最新文件）
+tail -f "$(ls -t logs/oneapi-*.log | head -1)"
+
+# 查看启动/崩溃错误（正常为空）
+tail -f new-api.err.log
 ```
 
 检查运行状态

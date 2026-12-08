@@ -10,7 +10,7 @@ APP_NAME="new-api"
 APP_BIN="./new-api"                  # 编译产物路径（项目根目录）
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"  # 项目根目录
 PID_FILE="$APP_DIR/$APP_NAME.pid"
-LOG_FILE="$APP_DIR/$APP_NAME.log"
+ERR_LOG_FILE="$APP_DIR/$APP_NAME.err.log"
 
 cd "$APP_DIR"
 
@@ -33,8 +33,10 @@ if [ ! -f "$APP_BIN" ]; then
 fi
 
 # ---- 启动 --------------------------------------------------------
+# stdout 丢弃：业务日志由应用写入 logs/ 下的 oneapi-*.log，不再重复落盘。
+# stderr 保留：panic 堆栈与 SetupLogger 之前的标准库日志（正常为空）。
 echo "[INFO] 启动 $APP_NAME ..."
-nohup "$APP_BIN" >> "$LOG_FILE" 2>&1 &
+nohup "$APP_BIN" > /dev/null 2>> "$ERR_LOG_FILE" &
 PID=$!
 echo $PID > "$PID_FILE"
 
@@ -42,9 +44,9 @@ sleep 1
 
 if kill -0 "$PID" 2>/dev/null; then
   echo "[OK] $APP_NAME 启动成功 (PID: $PID)"
-  echo "[INFO] 日志文件: $LOG_FILE"
+  echo "[INFO] 业务日志: $APP_DIR/logs/  错误输出: $ERR_LOG_FILE"
 else
-  echo "[ERROR] $APP_NAME 启动失败，请查看日志: $LOG_FILE"
+  echo "[ERROR] $APP_NAME 启动失败，请查看错误日志: $ERR_LOG_FILE"
   rm -f "$PID_FILE"
   exit 1
 fi
