@@ -158,7 +158,7 @@ func ListCanvasGenerations(userID, projectID, page, pageSize int) ([]*CanvasGene
 // ListPendingCanvasVideoGenerations 查找未完成的画布视频任务（进程重启后恢复轮询）
 func ListPendingCanvasVideoGenerations() ([]*CanvasGeneration, error) {
 	var list []*CanvasGeneration
-	err := DB.Where("kind = ? AND status = ? AND task_id != ''", "video", DirectorGenStatusProcessing).
+	err := scopedPollQuery(DB).Where("kind = ? AND status = ? AND task_id != ''", "video", DirectorGenStatusProcessing).
 		Find(&list).Error
 	return list, err
 }

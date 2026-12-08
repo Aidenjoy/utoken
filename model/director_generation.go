@@ -191,7 +191,7 @@ func ListDirectorVideoGenerations(f DirectorVideoGenerationFilter) ([]*DirectorV
 // ListPendingDirectorVideoGenerations 查找未完成的视频任务（进程重启后恢复轮询）
 func ListPendingDirectorVideoGenerations() ([]*DirectorVideoGeneration, error) {
 	var list []*DirectorVideoGeneration
-	err := DB.Where("status IN ?", []string{DirectorGenStatusPending, DirectorGenStatusProcessing}).
+	err := scopedPollQuery(DB).Where("status IN ?", []string{DirectorGenStatusPending, DirectorGenStatusProcessing}).
 		Where("task_id != ''").
 		Find(&list).Error
 	return list, err

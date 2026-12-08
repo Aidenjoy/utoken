@@ -38,7 +38,9 @@ var channelSyncLock sync.RWMutex
 // 获得跨节点即时同步；周期轮询与订阅端请改用 reloadChannelCacheFromDB 以免回环/风暴。
 func InitChannelCache() {
 	reloadChannelCacheFromDB()
-	publishChannelInvalidation()
+	if !common.CreativeRuntime {
+		publishChannelInvalidation()
+	}
 }
 
 // reloadChannelCacheFromDB 仅在本节点从数据库重建渠道/能力缓存，不广播。

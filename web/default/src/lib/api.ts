@@ -62,10 +62,11 @@ api.get = ((url: string, config: ApiRequestConfig = {}) => {
   if (disableDuplicate) return originalGet(url, config)
 
   const params = config.params ? JSON.stringify(config.params) : '{}'
-  const key = `${url}?${params}`
+  const key = `${getUserId() ?? ""}:${url}?${params}`
 
   // Return existing in-flight request if available
-  if (inFlightGet.has(key)) return inFlightGet.get(key)!
+  const pending = inFlightGet.get(key)
+  if (pending) return pending
 
   // Create new request and clean up after completion
   const req = originalGet(url, config).finally(() => inFlightGet.delete(key))
@@ -160,7 +161,18 @@ export function getCommonHeaders(): Record<string, string> {
 // ============================================================================
 
 // Attach user ID header for all requests
+const creativeSubmission =
+  /^\/api\/(canvas\/generate|director\/((character|scene|prop|storyboard)\/image|storyboard\/video|edit\/render))$/
+
 api.interceptors.request.use((config) => {
+  if (
+    config.method === 'post' &&
+    creativeSubmission.test(config.url ?? '') &&
+    !config.headers.has('Idempotency-Key') &&
+    typeof globalThis.crypto?.randomUUID === 'function'
+  ) {
+    config.headers.set('Idempotency-Key', crypto.randomUUID())
+  }
   const uid = getUserId()
   if (uid) {
     // Custom header for user identification

@@ -295,38 +295,50 @@ func attachTaskLogDiscountOriginal(other map[string]interface{}, logQuota int) {
 // usage 可选传入上游真实 token 用量（prompt, completion）：整单退款日志据此
 // 负向冲销预扣回填行，上游对账才能把失败任务净额归零；调用点无用量时省略。
 func RefundTaskQuota(ctx context.Context, task *model.Task, reason string, usage ...int) {
-	quota, err := task.ClaimRefundQuota()
-	if err != nil {
-		logger.LogError(ctx, fmt.Sprintf("认领退款额度失败 task %s: %s", task.TaskID, err.Error()))
-		return
-	}
-	if quota == 0 {
-		logger.LogInfo(ctx, fmt.Sprintf("任务 %s 的预扣额度已被退款，跳过重复退款", task.TaskID))
-		return
-	}
-
-	// 1. 退还资金来源（钱包、订阅、企业池或代金券）
-	clamp, err := taskAdjustFunding(task, -quota)
-	if err != nil {
-		logger.LogWarn(ctx, fmt.Sprintf("退还资金来源失败 task %s: %s", task.TaskID, err.Error()))
-		// 归还认领，让后续重试仍能退款；归还失败则登记待人工对账
-		if restoreErr := task.RestoreRefundQuota(quota); restoreErr != nil {
-			logger.LogError(ctx, fmt.Sprintf(
-				"[BILLING_RECOVERY] 退款失败且额度认领归还未成功，需人工对账: task_id=%s user_id=%d quota=%d billing_source=%s err=%s",
-				task.TaskID, task.UserId, quota, task.PrivateData.BillingSource, restoreErr.Error(),
-			))
+	var quota int
+	var err error
+	var clamp *common.QuotaClamp
+	if creativeAtomicRefund(task) {
+		quota, err = task.RefundCreativeTask()
+		if err != nil {
+			logger.LogError(ctx, fmt.Sprintf("creative refund task=%s: %v", task.TaskID, err))
 		}
-		return
+		if err != nil || quota == 0 {
+			return
+		}
+	} else {
+		quota, err = task.ClaimRefundQuota()
+		if err != nil {
+			logger.LogError(ctx, fmt.Sprintf("认领退款额度失败 task %s: %s", task.TaskID, err.Error()))
+			return
+		}
+		if quota == 0 {
+			logger.LogInfo(ctx, fmt.Sprintf("任务 %s 的预扣额度已被退款，跳过重复退款", task.TaskID))
+			return
+		}
+
+		// 1. 退还资金来源（钱包、订阅、企业池或代金券）
+		clamp, err = taskAdjustFunding(task, -quota)
+		if err != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("退还资金来源失败 task %s: %s", task.TaskID, err.Error()))
+			// 归还认领，让后续重试仍能退款；归还失败则登记待人工对账
+			if restoreErr := task.RestoreRefundQuota(quota); restoreErr != nil {
+				logger.LogError(ctx, fmt.Sprintf(
+					"[BILLING_RECOVERY] 退款失败且额度认领归还未成功，需人工对账: task_id=%s user_id=%d quota=%d billing_source=%s err=%s",
+					task.TaskID, task.UserId, quota, task.PrivateData.BillingSource, restoreErr.Error(),
+				))
+			}
+			return
+		}
+
+		// 2. 退还令牌额度
+		taskAdjustTokenQuota(ctx, task, -quota)
+
+		// 3. 减少已用额度统计（退款不影响请求次数；订阅/企业池付费不动个人钱包）
+		if !taskIsSubscription(task) && !taskIsOrganization(task) {
+			model.DecreaseUserUsedQuota(task.UserId, quota)
+		}
 	}
-
-	// 2. 退还令牌额度
-	taskAdjustTokenQuota(ctx, task, -quota)
-
-	// 3. 减少已用额度统计（退款不影响请求次数；订阅/企业池付费不动个人钱包）
-	if !taskIsSubscription(task) && !taskIsOrganization(task) {
-		model.DecreaseUserUsedQuota(task.UserId, quota)
-	}
-
 	// 4. 记录日志
 	other := taskBillingOther(task)
 	other["task_id"] = task.TaskID
@@ -766,4 +778,33 @@ func backfillTaskUpstreamPaid(ctx context.Context, task *model.Task, taskResult 
 			UpstreamPaidQuota: paid,
 		})
 	}
+}
+
+// ReplayCreativeRefunds retries interrupted wallet/subscription refunds by task ID.
+// The monetary write and quota claim share one transaction, so replay is safe.
+func ReplayCreativeRefunds(ctx context.Context) {
+	var after int64
+	for {
+		pending, err := model.PendingCreativeRefunds(after, 100)
+		if err != nil {
+			logger.LogError(ctx, fmt.Sprintf("creative refund scan: %v", err))
+			return
+		}
+		for i := range pending {
+			task := &pending[i]
+			after = task.ID
+			if creativeAtomicRefund(task) {
+				RefundTaskQuota(ctx, task, task.FailReason)
+			}
+		}
+		if len(pending) < 100 {
+			return
+		}
+	}
+}
+
+func creativeAtomicRefund(task *model.Task) bool {
+	source := task.PrivateData.BillingSource
+	return common.CreativeRuntime && strings.HasPrefix(task.TaskID, model.CreativeTaskPrefix) &&
+		(source == "" || source == BillingSourceWallet || source == BillingSourceSubscription)
 }

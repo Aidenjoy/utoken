@@ -92,6 +92,26 @@ func (s *VideoGenerationService) SubmitVideoTask(cfg directorCallConfig, req Vid
 
 // QueryVideoTask 查询视频任务，返回 status（processing/success/failed）与视频地址
 func (s *VideoGenerationService) QueryVideoTask(cfg directorCallConfig, taskID string) (string, string, error) {
+	if common.CreativeRuntime {
+		task, found, err := model.GetByTaskId(cfg.UserID, taskID)
+		if err != nil {
+			return "processing", "", err
+		}
+		if !found {
+			return "failed", "", errors.New("视频任务不存在")
+		}
+		switch task.Status {
+		case model.TaskStatusSuccess:
+			if result := task.GetResultURL(); result != "" {
+				return "success", result, nil
+			}
+			return "failed", "", errors.New("任务成功但未返回视频地址")
+		case model.TaskStatusFailure, model.TaskStatusCancelled, model.TaskStatusTimeoutUnresolved:
+			return "failed", "", fmt.Errorf("视频任务状态 %s", task.Status)
+		default:
+			return "processing", "", nil
+		}
+	}
 	url := relayBaseURL() + "/v1/video/generations/" + taskID
 	// 兼容通用任务、OpenAI video 与方舟官方协议三种查询响应，以实际返回为准。
 	var result struct {
@@ -165,22 +185,10 @@ func (s *VideoGenerationService) ResumeDirectorPolling() {
 		if t.StoryboardID == nil || t.TaskID == "" || t.UserID <= 0 {
 			continue
 		}
-		key, keyErr := model.GetDirectorTokenKey(t.UserID, "video")
-		if keyErr != nil {
+		cfg, err := resumeVideoConfig(t.UserID, t.Model)
+		if err != nil {
+			common.SysError(fmt.Sprintf("director recovery gen=%d: %v", t.ID, err))
 			continue
-		}
-		modelName := t.Model
-		if strings.TrimSpace(modelName) == "" {
-			if settings, sErr := model.GetDirectorModelSettings(t.UserID); sErr == nil {
-				modelName = settings.VideoModel
-			}
-		}
-		if strings.TrimSpace(modelName) == "" {
-			continue
-		}
-		cfg := directorCallConfig{APIKey: key, Model: modelName}
-		if _, _, qErr := s.QueryVideoTask(cfg, t.TaskID); qErr != nil {
-			continue // 任务已失效或不可达，跳过
 		}
 		common.SysLog(fmt.Sprintf("云导演恢复视频任务轮询: genId=%d, taskId=%s", t.ID, t.TaskID))
 		projectID := 0
@@ -189,6 +197,17 @@ func (s *VideoGenerationService) ResumeDirectorPolling() {
 		}
 		go s.pollVideoTask(t.ID, cfg, t.TaskID, *t.StoryboardID, t.UserID, projectID)
 	}
+}
+
+// Recovery only reads the persisted task for a creative user. Full mode retains token-authenticated relay polling.
+func resumeVideoConfig(userID int, modelName string) (directorCallConfig, error) {
+	cfg := directorCallConfig{UserID: userID, Model: modelName}
+	if common.CreativeRuntime {
+		return cfg, nil
+	}
+	key, err := model.GetDirectorTokenKey(userID, "video")
+	cfg.APIKey = key
+	return cfg, err
 }
 
 // ============ 生成入口 ============
@@ -363,12 +382,21 @@ func (s *VideoGenerationService) pollVideoTask(genID int, cfg directorCallConfig
 					finalURL = videoURL
 				}
 				now := time.Now().Unix()
-				model.DB.Model(&model.DirectorVideoGeneration{}).Where("id = ?", genID).Updates(map[string]any{
-					"status":       model.DirectorGenStatusSuccess,
-					"video_url":    finalURL,
-					"completed_at": now,
-					"updated_at":   now,
-				})
+				update := model.DB.Model(&model.DirectorVideoGeneration{}).
+					Where("id = ? AND status IN ?", genID, []string{model.DirectorGenStatusPending, model.DirectorGenStatusProcessing}).
+					Updates(map[string]any{
+						"status":       model.DirectorGenStatusSuccess,
+						"video_url":    finalURL,
+						"completed_at": now,
+						"updated_at":   now,
+					})
+				if update.Error != nil {
+					common.SysError(fmt.Sprintf("director video completion failed genId=%d: %v", genID, update.Error))
+					return
+				}
+				if update.RowsAffected == 0 {
+					return
+				}
 				model.DB.Model(&model.DirectorStoryboard{}).Where("id = ?", storyboardID).Updates(map[string]any{
 					"video_url":  finalURL,
 					"status":     "video_done",
@@ -407,7 +435,7 @@ func markVideoGenFailed(genID int, err error) {
 	}
 	common.SysError(fmt.Sprintf("云导演视频生成失败: genId=%d, msg=%s, err=%v", genID, msg, err))
 	now := time.Now().Unix()
-	model.DB.Model(&model.DirectorVideoGeneration{}).Where("id = ?", genID).Updates(map[string]any{
+	model.DB.Model(&model.DirectorVideoGeneration{}).Where("id = ? AND status IN ?", genID, []string{model.DirectorGenStatusPending, model.DirectorGenStatusProcessing}).Updates(map[string]any{
 		"status":       model.DirectorGenStatusFailed,
 		"error_msg":    msg,
 		"completed_at": now,

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -216,6 +217,9 @@ func SyncOptions(frequency int) {
 }
 
 func UpdateOption(key string, value string) error {
+	if common.CreativeRuntime {
+		return fmt.Errorf("creative process cannot write shared options")
+	}
 	// Save to database first
 	option := Option{
 		Key: key,

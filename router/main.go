@@ -18,7 +18,9 @@ func SetRouter(router *gin.Engine, assets WebAssets) {
 	router.GET("/healthz", controller.GetHealth)
 	creativeMode := common.AppMode() == common.AppModeCreative
 	if creativeMode {
-		router.Use(creativeAPIAccess)
+		setCreativeRouter(router)
+		SetWebRouter(router, assets)
+		return
 	}
 	SetApiRouter(router)
 	SetDashboardRouter(router)

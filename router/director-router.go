@@ -1,6 +1,7 @@
 package router
 
 import (
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 
@@ -12,6 +13,9 @@ import (
 func registerDirectorRoutes(apiRouter *gin.RouterGroup) {
 	directorRoute := apiRouter.Group("/director")
 	directorRoute.Use(middleware.UserAuth())
+	if common.CreativeRuntime {
+		directorRoute.Use(creativeSubmit)
+	}
 
 	// 模型设定与内部令牌
 	{

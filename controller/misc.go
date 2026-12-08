@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 
@@ -192,6 +193,20 @@ func GetStatus(c *gin.Context) {
 			})
 		}
 		data["custom_oauth_providers"] = providersInfo
+	}
+	// OAuth callbacks and WebAuthn RP origins belong to the account site.
+	if common.CreativeRuntime {
+		for _, key := range []string{"github_oauth", "linuxdo_oauth", "discord_oauth", "telegram_oauth", "oidc_enabled", "wechat_login", "passkey_login", "oauth_register_enabled"} {
+			data[key] = false
+		}
+		delete(data, "custom_oauth_providers")
+		data["server_address"] = common.CreativeOrigin
+		if name := os.Getenv("CREATIVE_SITE_NAME"); name != "" {
+			data["system_name"] = name
+		}
+		if logo := os.Getenv("CREATIVE_LOGO_URL"); logo != "" {
+			data["logo"] = logo
+		}
 	}
 
 	c.JSON(http.StatusOK, gin.H{

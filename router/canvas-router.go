@@ -1,6 +1,7 @@
 package router
 
 import (
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 
@@ -13,6 +14,9 @@ import (
 func registerCanvasRoutes(apiRouter *gin.RouterGroup) {
 	canvasRoute := apiRouter.Group("/canvas")
 	canvasRoute.Use(middleware.UserAuth())
+	if common.CreativeRuntime {
+		canvasRoute.Use(creativeSubmit)
+	}
 
 	// 画布项目（列表不含文档大字段，进入编辑器才拉取完整文档）
 	{

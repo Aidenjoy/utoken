@@ -287,6 +287,9 @@ func (t *Task) GetResultURL() string {
 // GenerateTaskID 生成对外暴露的 task_xxxx 格式 ID
 func GenerateTaskID() string {
 	key, _ := common.GenerateRandomCharsKey(32)
+	if common.CreativeRuntime {
+		return CreativeTaskPrefix + key
+	}
 	return "task_" + key
 }
 
@@ -456,9 +459,19 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 	return tasks
 }
 
+const CreativeTaskPrefix = "task_creative-"
+
+// scopedPollQuery selects the owner before LIMIT, including timeout and recovery scans.
+func scopedPollQuery(q *gorm.DB) *gorm.DB {
+	if common.CreativeRuntime {
+		return q.Where("task_id LIKE ? ESCAPE '!'", "task!_creative-%")
+	}
+	return q.Where("(task_id IS NULL OR task_id NOT LIKE ? ESCAPE '!')", "task!_creative-%")
+}
+
 func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {
 	var tasks []*Task
-	err := unfinishedTaskQuery(DB).
+	err := scopedPollQuery(unfinishedTaskQuery(DB)).
 		Where("submit_time < ?", cutoffUnix).
 		Order("submit_time").
 		Limit(limit).
@@ -486,7 +499,7 @@ func GetAllUnFinishSyncTasks(limit int) []*Task {
 	var tasks []*Task
 	var err error
 	// get all tasks progress is not 100%
-	err = unfinishedTaskQuery(DB).Limit(limit).Order("id").Find(&tasks).Error
+	err = scopedPollQuery(unfinishedTaskQuery(DB)).Limit(limit).Order("id").Find(&tasks).Error
 	if err != nil {
 		return nil
 	}
@@ -499,7 +512,7 @@ func GetAllUnFinishSyncTasks(limit int) []*Task {
 // the scheduler skips creating a row entirely.
 func HasUnfinishedSyncTasks() bool {
 	var id int64
-	err := unfinishedTaskQuery(DB.Model(&Task{})).
+	err := scopedPollQuery(unfinishedTaskQuery(DB.Model(&Task{}))).
 		Limit(1).
 		Pluck("id", &id).Error
 	return err == nil && id != 0

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -84,6 +85,9 @@ func main() {
 			defer func() {
 				if r := recover(); r != nil {
 					common.SysLog(fmt.Sprintf("InitChannelCache panic: %v, retrying once", r))
+					if common.CreativeRuntime {
+						common.FatalLog("channel cache initialization failed")
+					}
 					// Retry once
 					_, _, fixErr := model.FixAbility()
 					if fixErr != nil {
@@ -108,35 +112,38 @@ func main() {
 	go model.StartCacheSyncSubscriber()
 
 	// 查询类 API 调用审计日志缓冲冲刷：每 2 秒把 Redis/内存队列批量落库
-	model.StartApiCallLogFlusher()
+	if !common.CreativeRuntime {
+		model.StartApiCallLogFlusher()
+	}
 
 	// 周期性重载授权策略，保证多节点/多 master 部署下权限变更能传播到每个实例
 	go authz.StartPolicySync(common.SyncFrequency)
 
 	// 数据看板
-	go model.UpdateQuotaData()
-
-	if os.Getenv("CHANNEL_UPDATE_FREQUENCY") != "" {
-		frequency, err := strconv.Atoi(os.Getenv("CHANNEL_UPDATE_FREQUENCY"))
-		if err != nil {
-			common.FatalLog("failed to parse CHANNEL_UPDATE_FREQUENCY: " + err.Error())
+	go model.UpdateQuotaData() // Flush this process's own usage counters.
+	if !common.CreativeRuntime {
+		if os.Getenv("CHANNEL_UPDATE_FREQUENCY") != "" {
+			frequency, err := strconv.Atoi(os.Getenv("CHANNEL_UPDATE_FREQUENCY"))
+			if err != nil {
+				common.FatalLog("failed to parse CHANNEL_UPDATE_FREQUENCY: " + err.Error())
+			}
+			go controller.AutomaticallyUpdateChannels(frequency)
 		}
-		go controller.AutomaticallyUpdateChannels(frequency)
+
+		// Codex credential auto-refresh check every 10 minutes, refresh when expires within 1 day
+		service.StartCodexCredentialAutoRefreshTask()
+
+		// Subscription quota reset task (daily/weekly/monthly/custom)
+		service.StartSubscriptionQuotaResetTask()
+
+		// Report this process as a system instance so the System Info page can show
+		// all currently alive nodes in multi-instance deployments.
+		service.StartSystemInstanceReporter()
+
+		// Redis 心跳：面向运行时协调的低延迟存活探测（负载、在线判定）。
+		// 与上面的 SystemInstance DB 上报互补，Redis 未启用时自动跳过。
+		service.StartClusterHeartbeat()
 	}
-
-	// Codex credential auto-refresh check every 10 minutes, refresh when expires within 1 day
-	service.StartCodexCredentialAutoRefreshTask()
-
-	// Subscription quota reset task (daily/weekly/monthly/custom)
-	service.StartSubscriptionQuotaResetTask()
-
-	// Report this process as a system instance so the System Info page can show
-	// all currently alive nodes in multi-instance deployments.
-	service.StartSystemInstanceReporter()
-
-	// Redis 心跳：面向运行时协调的低延迟存活探测（负载、在线判定）。
-	// 与上面的 SystemInstance DB 上报互补，Redis 未启用时自动跳过。
-	service.StartClusterHeartbeat()
 
 	// Wire task polling adaptor factory (breaks service -> relay import cycle).
 	// Must run before the system task runner starts: the async_task_poll handler
@@ -160,21 +167,27 @@ func main() {
 	// (DB-lease dedup across masters + run history), then start the runner that
 	// schedules and executes them. Master-only execution and the UpdateTask
 	// switch are enforced inside the runner and each handler's Enabled().
-	controller.RegisterScheduledSystemTasks()
-	service.StartSystemTaskRunner()
+	if common.CreativeRuntime {
+		if err := startCreativeWorkers(); err != nil {
+			common.FatalLog(err)
+		}
+	} else {
+		controller.RegisterScheduledSystemTasks()
+		service.StartSystemTaskRunner()
 
-	// 云导演：恢复进程重启前未完成的视频生成任务轮询（异步探测，不阻塞启动）
-	go (&directorService.VideoGenerationService{}).ResumeDirectorPolling()
-	// 智能画布：同样恢复重启前未完成的画布视频任务轮询
-	go directorService.ResumeCanvasPolling()
+		// 云导演：恢复进程重启前未完成的视频生成任务轮询（异步探测，不阻塞启动）
+		go (&directorService.VideoGenerationService{}).ResumeDirectorPolling()
+		// 智能画布：同样恢复重启前未完成的画布视频任务轮询
+		go directorService.ResumeCanvasPolling()
+	}
 
-	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
+	if !common.CreativeRuntime && os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
 		common.BatchUpdateEnabled = true
 		common.SysLog("batch update enabled with interval " + strconv.Itoa(common.BatchUpdateInterval) + "s")
 		model.InitBatchUpdater()
 	}
 
-	if os.Getenv("ENABLE_PPROF") == "true" {
+	if !common.CreativeRuntime && os.Getenv("ENABLE_PPROF") == "true" {
 		gopool.Go(func() {
 			log.Println(http.ListenAndServe("0.0.0.0:8005", nil))
 		})
@@ -213,6 +226,9 @@ func main() {
 		Secure:   common.SessionCookieSecure,
 		SameSite: http.SameSiteStrictMode,
 	})
+	if common.CreativeRuntime {
+		server.Use(router.CreativeSession())
+	}
 	server.Use(sessions.Sessions("session", store))
 
 	InjectUmamiAnalytics()
@@ -229,7 +245,7 @@ func main() {
 	}
 
 	srv := &http.Server{
-		Addr:    ":" + port,
+		Addr:    net.JoinHostPort(os.Getenv("LISTEN_HOST"), port),
 		Handler: server,
 	}
 
@@ -260,7 +276,9 @@ func main() {
 		model.SaveQuotaDataCache()
 	}
 	// 退出前冲刷查询类审计日志缓冲，尽量不丢未落库的轮询审计行
-	model.FlushApiCallLogBuffer()
+	if !common.CreativeRuntime {
+		model.FlushApiCallLogBuffer()
+	}
 	common.SysLog("server exited")
 }
 
@@ -336,6 +354,11 @@ func InitResources() error {
 
 	// 加载环境变量
 	common.InitEnv()
+	if common.CreativeRuntime {
+		if err := common.InitCreativeOrigins(); err != nil {
+			return err
+		}
+	}
 	common.SysLog("Application mode: " + common.AppMode())
 
 	logger.SetupLogger()
@@ -358,13 +381,22 @@ func InitResources() error {
 		return err
 	}
 
-	model.CheckSetup()
+	if common.CreativeRuntime {
+		if model.GetSetup() == nil {
+			return fmt.Errorf("shared database must be initialized by utoken")
+		}
+		constant.Setup = true
+	} else {
+		model.CheckSetup()
+	}
 
 	// Initialize options, should after model.InitDB()
 	model.InitOptionMap()
 
 	// 清理旧的磁盘缓存文件
-	common.CleanupOldCacheFiles()
+	if !common.CreativeRuntime {
+		common.CleanupOldCacheFiles()
+	}
 
 	// 初始化模型
 	model.GetPricing()
@@ -398,6 +430,9 @@ func InitResources() error {
 	i18n.SetUserLangLoader(model.GetUserLanguage)
 
 	// Load custom OAuth providers from database
+	if common.CreativeRuntime {
+		return nil
+	}
 	err = oauth.LoadCustomProviders()
 	if err != nil {
 		common.SysError("failed to load custom OAuth providers: " + err.Error())

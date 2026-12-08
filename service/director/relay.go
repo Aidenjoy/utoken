@@ -1,8 +1,10 @@
 package director
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -20,6 +22,9 @@ import (
 
 // relayBaseURL 回环地址：默认本机网关监听地址，可用 DIRECTOR_RELAY_BASE 覆盖
 func relayBaseURL() string {
+	if common.CreativeRuntime {
+		return "http://creative.internal"
+	}
 	if base := strings.TrimSpace(os.Getenv("DIRECTOR_RELAY_BASE")); base != "" {
 		return strings.TrimRight(base, "/")
 	}
@@ -35,6 +40,7 @@ func relayBaseURL() string {
 
 // directorCallConfig 一次回环调用所需的鉴权与模型配置
 type directorCallConfig struct {
+	UserID int    // Verified owner for local task snapshots.
 	APIKey string // 用户内部令牌（Bearer）
 	Model  string // 用户模型设定中对应服务的模型名
 }
@@ -73,7 +79,7 @@ func getDirectorConfig(userID int, serviceType string) (directorCallConfig, erro
 	if err != nil {
 		return directorCallConfig{}, err
 	}
-	return directorCallConfig{APIKey: key, Model: modelName}, nil
+	return directorCallConfig{UserID: userID, APIKey: key, Model: modelName}, nil
 }
 
 // directorLLMTimeout 云导演经网关回环调用大模型（/v1/...）的 HTTP 超时。
@@ -150,4 +156,12 @@ func relayGet(cfg directorCallConfig, url string, out any) error {
 		return fmt.Errorf("查询接口返回 %d: %s", resp.StatusCode, truncate(string(respBody), 200))
 	}
 	return common.Unmarshal(respBody, out)
+}
+
+// UsePrivateRelay connects director requests exclusively to the process's private Unix socket.
+func UsePrivateRelay(socket string) {
+	d := net.Dialer{}
+	directorHTTPClient = &http.Client{Timeout: directorLLMTimeout, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return d.DialContext(ctx, "unix", socket) },
+	}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }

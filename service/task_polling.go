@@ -572,6 +572,9 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	if ch.GetBaseURL() != "" {
 		baseURL = ch.GetBaseURL()
 	}
+	if common.IsCreativeAccountEndpoint(baseURL) {
+		return fmt.Errorf("creative task %s: account origin cannot be used as an upstream", taskId)
+	}
 	proxy := ch.GetSetting().Proxy
 
 	task := taskM[taskId]

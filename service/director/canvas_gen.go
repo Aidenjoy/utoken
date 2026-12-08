@@ -78,6 +78,7 @@ func markCanvasGenFailed(genID int, err error) {
 		Updates(map[string]any{
 			"status":       model.DirectorGenStatusFailed,
 			"error_msg":    msg,
+			"result_text":  "",
 			"completed_at": now,
 			"updated_at":   now,
 		})
@@ -89,8 +90,10 @@ func markCanvasGenSuccess(genID int, resultURL string) {
 	res := model.DB.Model(&model.CanvasGeneration{}).
 		Where("id = ? AND status = ?", genID, model.DirectorGenStatusProcessing).
 		Updates(map[string]any{
-			"status":       model.DirectorGenStatusSuccess,
-			"result_url":   resultURL,
+			"status":      model.DirectorGenStatusSuccess,
+			"result_url":  resultURL,
+			"result_text": "", // clear the in-flight video batch checkpoint
+
 			"completed_at": now,
 			"updated_at":   now,
 		})
@@ -340,20 +343,45 @@ func SubmitCanvasVideo(userID int, req CanvasGenRequest) (int, error) {
 				return
 			}
 			taskIDs = append(taskIDs, taskID)
-		}
-		model.DB.Model(&model.CanvasGeneration{}).Where("id = ?", genID).Update("task_id", taskIDs[0])
-		urls := make([]string, 0, len(taskIDs))
-		for _, taskID := range taskIDs {
-			videoURL, ok := pollCanvasVideoTask(videoSvc, genID, cfg, taskID, userID, req.ProjectID)
-			if !ok {
-				return // 失败/超时已落盘；取消时状态守卫兜底
+			// Checkpoint accepted IDs before submitting another billable task. Video
+			// rows do not use result_text for output; existing single-task rows stay readable.
+			checkpoint := ""
+			if count > 1 {
+				encoded, err := common.Marshal(taskIDs)
+				if err != nil {
+					markCanvasGenFailed(genID, err)
+					return
+				}
+				checkpoint = string(encoded)
 			}
-			urls = append(urls, videoURL)
+			saved := model.DB.Model(&model.CanvasGeneration{}).Where("id = ? AND status = ?", genID, model.DirectorGenStatusProcessing).
+				Updates(map[string]any{"task_id": taskIDs[0], "result_text": checkpoint})
+			if saved.Error != nil {
+				common.SysError(fmt.Sprintf("canvas task checkpoint gen=%d task=%s: %v", genID, taskID, saved.Error))
+				return
+			}
+			// MySQL may return zero for an unchanged row, but the checkpoint changes on every submit.
+			if saved.RowsAffected == 0 {
+				return
+			}
 		}
-		markCanvasGenExtras(genID, urls[1:])
-		markCanvasGenSuccess(genID, urls[0])
+		finishCanvasVideos(videoSvc, genID, cfg, taskIDs, userID, req.ProjectID)
 	}(gen.ID)
 	return gen.ID, nil
+}
+
+// finishCanvasVideos projects already-submitted tasks onto one canvas node. Recovery never resubmits.
+func finishCanvasVideos(s *VideoGenerationService, genID int, cfg directorCallConfig, taskIDs []string, userID, projectID int) {
+	urls := make([]string, 0, len(taskIDs))
+	for _, id := range taskIDs {
+		url, ok := pollCanvasVideoTask(s, genID, cfg, id, userID, projectID)
+		if !ok {
+			return
+		}
+		urls = append(urls, url)
+	}
+	markCanvasGenExtras(genID, urls[1:])
+	markCanvasGenSuccess(genID, urls[0])
 }
 
 // pollCanvasVideoTask 后台轮询画布视频任务直至完成或超时，成功返回转存后的视频地址；
@@ -411,30 +439,20 @@ func ResumeCanvasPolling() {
 		if t.UserID <= 0 || t.TaskID == "" {
 			continue
 		}
-		key, keyErr := model.GetDirectorTokenKey(t.UserID, "video")
-		if keyErr != nil {
+		cfg, err := resumeVideoConfig(t.UserID, t.Model)
+		if err != nil {
+			common.SysError(fmt.Sprintf("canvas recovery gen=%d: %v", t.ID, err))
 			continue
-		}
-		modelName := strings.TrimSpace(t.Model)
-		if modelName == "" {
-			if settings, sErr := model.GetDirectorModelSettings(t.UserID); sErr == nil {
-				modelName = settings.VideoModel
-			}
-		}
-		if modelName == "" {
-			continue
-		}
-		cfg := directorCallConfig{APIKey: key, Model: modelName}
-		if _, _, qErr := videoSvc.QueryVideoTask(cfg, t.TaskID); qErr != nil {
-			continue // 任务已失效或不可达，跳过
 		}
 		common.SysLog(fmt.Sprintf("智能画布恢复视频任务轮询: genId=%d, taskId=%s", t.ID, t.TaskID))
-		go func(genID int, callCfg directorCallConfig, resumeTaskID string, resumeUserID, resumeProjectID int) {
-			videoURL, ok := pollCanvasVideoTask(videoSvc, genID, callCfg, resumeTaskID, resumeUserID, resumeProjectID)
-			if ok {
-				markCanvasGenSuccess(genID, videoURL)
+		ids := []string{t.TaskID}
+		if t.ResultText != "" {
+			if err := common.UnmarshalJsonStr(t.ResultText, &ids); err != nil || len(ids) == 0 || ids[0] != t.TaskID {
+				common.SysError(fmt.Sprintf("invalid canvas video checkpoint gen=%d", t.ID))
+				continue
 			}
-		}(t.ID, cfg, t.TaskID, t.UserID, t.ProjectID)
+		}
+		go finishCanvasVideos(videoSvc, t.ID, cfg, ids, t.UserID, t.ProjectID)
 	}
 }
 
