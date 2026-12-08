@@ -374,6 +374,9 @@ func InitResources() error {
 		return err
 	}
 
+	// 外接冷数据库（可选，只读回退）：连接失败只降级冷读，不影响启动。
+	model.InitLogBodyArchiveExternalDB()
+
 	// Initialize Redis
 	err = common.InitRedisClient()
 	if err != nil {

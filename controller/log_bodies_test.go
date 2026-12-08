@@ -21,6 +21,7 @@ type logBodiesResponse struct {
 	Data    struct {
 		RequestData  string `json:"request_data"`
 		ResponseData string `json:"response_data"`
+		Message      string `json:"message"`
 	} `json:"data"`
 }
 
@@ -200,8 +201,8 @@ func TestGetLogBodiesMissingLogReturns404(t *testing.T) {
 	assert.False(t, resp.Success)
 }
 
-// TestGetLogBodiesNoSnapshotReturnsEmpty 锁定历史日志（有日志行、无快照）→ 成功但空数据，
-// 前端 JsonBlock 据此显示「None」。
+// TestGetLogBodiesNoSnapshotReturnsEmpty 锁定历史日志（有日志行、无快照）→ 成功但空数据
+// 且带明确提示（前端据此展示「无快照数据」而非无声的「None」）。
 func TestGetLogBodiesNoSnapshotReturnsEmpty(t *testing.T) {
 	setupLogBodiesFixtures(t)
 
@@ -214,6 +215,27 @@ func TestGetLogBodiesNoSnapshotReturnsEmpty(t *testing.T) {
 	assert.True(t, resp.Success)
 	assert.Empty(t, resp.Data.RequestData)
 	assert.Empty(t, resp.Data.ResponseData)
+	assert.NotEmpty(t, resp.Data.Message)
+}
+
+// TestGetLogBodiesColdTableDroppedReturnsEmpty 锁定冷数据被迁移/清空（冷表被删）后，
+// 详情接口仍成功返回空数据 + 明确提示，绝不报错。
+func TestGetLogBodiesColdTableDroppedReturnsEmpty(t *testing.T) {
+	setupLogBodiesFixtures(t)
+	require.NoError(t, model.DB.Exec("DELETE FROM log_bodies").Error)
+	require.NoError(t, model.DB.Migrator().DropTable(&model.LogBodyArchive{}))
+	t.Cleanup(func() { require.NoError(t, model.DB.AutoMigrate(&model.LogBodyArchive{})) })
+
+	c, w := newLogBodiesContext("req-owner", common.RoleRootUser, 999)
+	GetLogBodies(c)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp logBodiesResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.True(t, resp.Success)
+	assert.Empty(t, resp.Data.RequestData)
+	assert.Empty(t, resp.Data.ResponseData)
+	assert.NotEmpty(t, resp.Data.Message)
 }
 
 // TestGetLogBodiesRequiresRequestId 锁定缺参 → success=false（ApiErrorMsg，200）。

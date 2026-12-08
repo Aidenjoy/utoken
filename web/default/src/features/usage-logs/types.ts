@@ -493,6 +493,8 @@ export interface UserInfo {
 export interface LogBodiesData {
   request_data: string
   response_data: string
+  // 无快照时的明确提示（英文源串，作 i18n key）：历史无快照、冷数据已迁移/清空/不可读。
+  message?: string
 }
 
 export interface GetLogBodiesResponse {

@@ -4652,6 +4652,7 @@
     "No running generation tasks": "Aucune tâche de génération en cours",
     "No separate media pricing configured.": "Aucune tarification multimédia séparée n’est configurée.",
     "No shots yet": "Aucun plan pour le moment",
+    "No snapshot data. It may have been archived, migrated, or cleaned up.": "Aucune donnée d'instantané. Elle a peut-être été archivée, migrée ou supprimée.",
     "No status code mappings configured.": "Aucun mappage de codes de statut configuré.",
     "No stores on this merchant yet. Set a return URL and click Create to mint your first pair.": "Ce marchand n’a pas encore de boutique. Définissez une URL de retour puis cliquez sur Créer pour générer votre première paire.",
     "No storyboards yet": "Aucun storyboard",
