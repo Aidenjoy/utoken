@@ -188,16 +188,3 @@ func FormatLocalCurrency(amount float64) string {
 		return fmt.Sprintf("$%.2f", amount)
 	}
 }
-
-// LogJson 仅供测试使用 only for test
-func LogJson(ctx context.Context, msg string, obj any) {
-	if !common.DebugEnabled {
-		return
-	}
-	jsonStr, err := common.Marshal(obj)
-	if err != nil {
-		LogError(ctx, fmt.Sprintf("json marshal failed: %s", err.Error()))
-		return
-	}
-	LogDebug(ctx, "%s | %s", msg, jsonStr)
-}

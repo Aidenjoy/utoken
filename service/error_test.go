@@ -125,7 +125,9 @@ func TestRelayErrorHandlerKeepsOpenAIErrorMessage(t *testing.T) {
 	require.Equal(t, message, newAPIError.Error())
 }
 
-func TestRelayErrorHandlerKeepsInvalidJSONBodyInDebugLog(t *testing.T) {
+// TestRelayErrorHandlerCapsInvalidJSONBodyInDebugLog 锁定「文件日志只记元信息」：
+// 即使 debug 开启，错误体预览也必须被截断（正文已落库，文件日志不再双写完整 body）。
+func TestRelayErrorHandlerCapsInvalidJSONBodyInDebugLog(t *testing.T) {
 	withDebugEnabled(t, true)
 
 	body := strings.Repeat("e", common.LocalLogContentLimit+256)
@@ -149,8 +151,9 @@ func TestRelayErrorHandlerKeepsInvalidJSONBodyInDebugLog(t *testing.T) {
 	newAPIError := RelayErrorHandler(context.Background(), resp, false)
 
 	require.NotNil(t, newAPIError)
-	require.NotContains(t, logBuffer.String(), "[truncated")
-	require.Contains(t, logBuffer.String(), body)
+	require.Contains(t, logBuffer.String(), "[truncated")
+	require.Contains(t, logBuffer.String(), fmt.Sprintf("original_length=%d", len(body)))
+	require.NotContains(t, logBuffer.String(), strings.Repeat("e", common.LocalLogContentLimit+1))
 }
 
 func withDebugEnabled(t *testing.T, enabled bool) {

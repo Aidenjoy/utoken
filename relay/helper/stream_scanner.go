@@ -240,7 +240,8 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 
 			ticker.Reset(streamingTimeout)
 			data := scanner.Text()
-			logger.LogDebug(c, "stream scanner data: %s", data)
+			// 文件日志只记元信息：SSE 正文已旁路落 log_bodies，不再逐块双写。
+			logger.LogDebug(c, "stream scanner chunk: %d bytes", len(data))
 
 			if len(data) < 6 {
 				continue

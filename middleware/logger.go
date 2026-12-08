@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/gin-gonic/gin"
 )
 
@@ -22,17 +23,25 @@ func SetUpLogger(server *gin.Engine) {
 		SkipPaths: []string{"/healthz"},
 		Formatter: func(param gin.LogFormatterParams) string {
 			var requestID string
+			var model string
 			if param.Keys != nil {
 				requestID, _ = param.Keys[common.RequestIdKey].(string)
+				model, _ = param.Keys[string(constant.ContextKeyOriginalModel)].(string)
 			}
 			tag, _ := param.Keys[RouteTagKey].(string)
 			if tag == "" {
 				tag = "web"
 			}
-			return fmt.Sprintf("[GIN] %s | %s | %s | %3d | %13v | %15s | %7s %s\n",
+			if model == "" {
+				model = "-"
+			}
+			// 访问日志只记元信息（request_id/模型/状态码/耗时），供与数据库日志对账；
+			// 请求/响应正文一律不落文件日志。
+			return fmt.Sprintf("[GIN] %s | %s | %s | %s | %3d | %13v | %15s | %7s %s\n",
 				param.TimeStamp.Format("2006/01/02 - 15:04:05"),
 				tag,
 				requestID,
+				model,
 				param.StatusCode,
 				param.Latency,
 				param.ClientIP,

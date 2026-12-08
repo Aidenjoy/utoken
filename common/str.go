@@ -23,9 +23,11 @@ var (
 
 const LocalLogContentLimit = 2048
 
-// LocalLogPreview limits log-only content unless debug logging is enabled.
+// LocalLogPreview 把仅用于文件日志的内容（错误摘要、上游错误体预览等）无条件
+// 截到 LocalLogContentLimit：文件日志只保留元信息，请求/响应正文已落库，
+// debug 模式也不再把完整正文双写进日志文件。
 func LocalLogPreview(content string) string {
-	if DebugEnabled || len(content) <= LocalLogContentLimit {
+	if len(content) <= LocalLogContentLimit {
 		return content
 	}
 	return fmt.Sprintf("%s... [truncated, original_length=%d, limit=%d]", content[:LocalLogContentLimit], len(content), LocalLogContentLimit)

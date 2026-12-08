@@ -2,24 +2,18 @@ package logger
 
 import (
 	"bytes"
-	"context"
-
-	"github.com/QuantumNous/new-api/common"
+	"fmt"
 )
 
-// 调试日志里的 base64 图片/媒体数据动辄数百 KB，整段写入会瞬间撑爆日志文件。
-// 这里在写日志前把 JSON 中的 base64 数据截断为“前 base64KeepChars 个字符 + 省略号”：
-// 逐个字符串字面量处理，只缩短 base64 值本身，键名、URL、数字与其余字段原样输出，
-// 因此 JSON 结构与字段顺序都不会被破坏。
+// 请求/返回体快照里的 base64 图片/媒体数据动辄数百 KB，整段落库既浪费空间又有
+// 泄露风险。这里在快照落库前把 JSON 中的 base64 数据整体替换为「类型 + 大小」
+// 占位说明，不保留任何载荷内容：逐个字符串字面量处理，键名、URL、数字与其余
+// 字段原样输出，因此 JSON 结构与字段顺序都不会被破坏。
 
 const (
-	// base64KeepChars 是日志中每个 base64 数据保留的开头字符数。
-	base64KeepChars = 30
 	// rawBase64MinChars 是判定裸 base64 数据的最小长度，短于此长度按普通字段保留，
 	// 避免误伤 id、hash 等短字符串。
 	rawBase64MinChars = 256
-	// base64Ellipsis 替代被截断的部分。
-	base64Ellipsis = "..."
 )
 
 var (
@@ -27,10 +21,10 @@ var (
 	base64Marker  = []byte(";base64,")
 )
 
-// RedactBase64 返回 data 的副本，其中所有 base64 媒体数据（data URI，以及长度达到
-// rawBase64MinChars 的纯 base64 字符串）被截断为前 base64KeepChars 个字符加省略号。
-// 入参不会被修改。
-func RedactBase64(data []byte) []byte {
+// RedactBinary 返回 data 的副本，其中所有 base64 媒体数据（data URI，以及长度达到
+// rawBase64MinChars 的纯 base64 字符串）被替换为只含类型与估算字节数的占位说明，
+// 不保留任何载荷内容。入参不会被修改。
+func RedactBinary(data []byte) []byte {
 	if len(data) < rawBase64MinChars {
 		return data
 	}
@@ -51,7 +45,7 @@ func RedactBase64(data []byte) []byte {
 		}
 
 		literal := data[i+1 : closing]
-		// 键名（闭合引号后紧跟 ':'）原样输出，不做截断
+		// 键名（闭合引号后紧跟 ':'）原样输出，不做替换
 		if !isObjectKey(data, closing) {
 			if redacted, keep := redactLiteral(literal); keep {
 				out = append(out, '"')
@@ -66,15 +60,6 @@ func RedactBase64(data []byte) []byte {
 		i = closing + 1
 	}
 	return out
-}
-
-// LogDebugJSON 输出 JSON 调试日志，先截断其中的 base64 媒体数据，避免整张图片写入日志。
-// 格式串只接受一个 %s 参数，即 data。debug 未开启时直接返回，不产生截分开销。
-func LogDebugJSON(ctx context.Context, format string, data []byte) {
-	if !common.DebugEnabled {
-		return
-	}
-	LogDebug(ctx, format, RedactBase64(data))
 }
 
 // closingQuote 返回 open 处引号的闭合引号下标；引号未闭合时 ok 为 false。
@@ -110,14 +95,13 @@ func redactLiteral(literal []byte) ([]byte, bool) {
 		return redacted, true
 	}
 	if len(literal) >= rawBase64MinChars && isBase64Charset(literal) {
-		kept := make([]byte, 0, base64KeepChars+len(base64Ellipsis))
-		kept = append(kept, literal[:base64KeepChars]...)
-		return append(kept, base64Ellipsis...), true
+		return []byte(fmt.Sprintf("[base64 omitted: ~%d bytes]", decodedBase64Bytes(literal))), true
 	}
 	return nil, false
 }
 
-// redactDataURI 保留 data:<mime>;base64, 前缀与载荷开头若干字符，便于识别媒体类型。
+// redactDataURI 保留 data:<mime>;base64, 前缀（媒体类型可识别），载荷整体替换为
+// 估算字节数占位说明，不保留任何内容字符。
 func redactDataURI(literal []byte) ([]byte, bool) {
 	if !bytes.HasPrefix(literal, dataURIPrefix) {
 		return nil, false
@@ -128,13 +112,20 @@ func redactDataURI(literal []byte) ([]byte, bool) {
 	}
 	headEnd := marker + len(base64Marker)
 	payload := literal[headEnd:]
-	if len(payload) <= base64KeepChars {
-		return nil, false
-	}
-	kept := make([]byte, 0, headEnd+base64KeepChars+len(base64Ellipsis))
+	kept := make([]byte, 0, headEnd+40)
 	kept = append(kept, literal[:headEnd]...)
-	kept = append(kept, payload[:base64KeepChars]...)
-	return append(kept, base64Ellipsis...), true
+	kept = append(kept, fmt.Sprintf("[binary omitted: ~%d bytes]", decodedBase64Bytes(payload))...)
+	return kept, true
+}
+
+// decodedBase64Bytes 估算 base64 载荷解码后的字节数（4 字符 ≈ 3 字节，扣除填充）。
+func decodedBase64Bytes(payload []byte) int {
+	padding := 0
+	for len(payload) > 0 && payload[len(payload)-1] == '=' {
+		padding++
+		payload = payload[:len(payload)-1]
+	}
+	return len(payload)*3/4 - padding
 }
 
 // isBase64Charset 判断字符串是否只由 base64（含 URL 安全变体）字符组成，

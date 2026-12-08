@@ -326,11 +326,8 @@ func aliImageHandler(a *Adaptor, c *gin.Context, resp *http.Response, info *rela
 		}
 	}
 
-	if a.IsSyncImageModel {
-		logger.LogDebugJSON(c, "ali_sync_image_result: %s", originRespBody)
-	} else {
-		logger.LogDebugJSON(c, "ali_async_image_result: %s", originRespBody)
-	}
+	// 文件日志只记元信息：响应正文已落 log_bodies，不再双写。
+	logger.LogDebug(c, "ali image upstream response: %d bytes (sync=%t)", len(originRespBody), a.IsSyncImageModel)
 
 	imageResponses := responseAli2OpenAIImage(c, aliResponse, originRespBody, info, responseFormat)
 	if aliResponse.Usage.ImageCount != 0 {
