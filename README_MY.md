@@ -198,7 +198,63 @@ TRUST_CONCURRENT_LIMIT=5        # 同用户信任旁路并发上限，防高并�
 > 不接受该风险就保持默认（不设该变量），走实时写库。
 
 
+# 服务器环境
+go
+1. 看一眼现状，记下当前 go 真实路径（回滚要用）
+   go version
+   # 一般是 /usr/lib/golang/bin/go
+   readlink -f /usr/bin/go
+   # x86_64 = amd64；aarch64 = arm64     
+   uname -m
+2. 下载官方包（版本号以 go.dev/dl 上最新的 1.26.x 为准）
+   cd /tmp
+   wget https://go.dev/dl/go1.26.11.linux-amd64.tar.gz
+3. 解压到 /usr/local（会生成 /usr/local/go，不动系统原有目录）
+   tar -C /usr/local -xzf go1.26.11.linux-amd64.tar.gz
+   /usr/local/go/bin/go version
+4. 让系统默认 go 指向新版本
+   ln -sf /usr/local/go/bin/go /usr/bin/go
+   ln -sf /usr/local/go/bin/gofmt /usr/bin/gofmt
+5. 验证
+   which go && go version
+   go env -w GOPROXY=http://mirrors.cloud.aliyuncs.com/goproxy/,direct
+   go env GOPROXY
 
+
+bun
+curl -fsSL https://bun.sh/install | bash
+source ~/.bashrc
+bun --version
+
+
+uv
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+
+node
+1. gitee镜像安装nvm（避开github连不上）
+   git clone https://gitee.com/mirrors/nvm.git ~/.nvm
+   cd ~/.nvm
+   git checkout `git describe --abbrev=0 --tags`
+2. 写入全局环境变量（所有终端生效）
+   echo ". ~/.nvm/nvm.sh" >> /etc/profile
+   source /etc/profile
+3. 设置国内镜像并安装24
+   export NVM_NODEJS_ORG_MIRROR=https://npmmirror.com/mirrors/node
+   nvm install 24
+   nvm use 24
+   nvm alias default 24
+4. 验证
+   node -v
+   npm -v
+
+
+yarn
+启用corepack，生成yarn/pnpm命令
+corepack enable
+source /etc/profile
+yarn --version
+断了的话设置 export COREPACK_NPM_REGISTRY="https://registry.npmmirror.com"
 
 
 # 服务器安装 ffmpeg — 剪辑合成必需
@@ -225,29 +281,6 @@ ffmpeg -hide_banner -filters | grep -E ' (ass|drawtext|xfade) '
 # 重启服务生效
 ./deploy/stop.sh && ./deploy/start.sh
 ```
-
-# go安装
-# 1. 看一眼现状，记下当前 go 真实路径（回滚要用）
-go version
-readlink -f /usr/bin/go      # 一般是 /usr/lib/golang/bin/go
-uname -m                     # x86_64 = amd64；aarch64 = arm64
- 
-# 2. 下载官方包（版本号以 go.dev/dl 上最新的 1.26.x 为准）
-cd /tmp
-wget https://go.dev/dl/go1.26.11.linux-amd64.tar.gz
- 
-# 3. 解压到 /usr/local（会生成 /usr/local/go，不动系统原有目录）
-tar -C /usr/local -xzf go1.26.11.linux-amd64.tar.gz
-/usr/local/go/bin/go version     # 先单独确认新版本能跑
- 
-# 4. 让系统默认 go 指向新版本
-ln -sf /usr/local/go/bin/go    /usr/bin/go
-ln -sf /usr/local/go/bin/gofmt /usr/bin/gofmt
- 
-# 5. 验证
-which go && go version          # 必须 go1.26.11
-go env -w GOPROXY=http://mirrors.cloud.aliyuncs.com/goproxy/,direct
-go env GOPROXY                  # 拉不到依赖就设成 https://goproxy.cn,direct
 
 
 # 服务器安装中文字体 — 字幕必需（不装字幕会烧成方块）
