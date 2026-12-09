@@ -2,10 +2,13 @@ package controller
 
 import (
 	"encoding/json"
+	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/director"
 
 	"github.com/gin-gonic/gin"
 )
@@ -65,7 +68,6 @@ func DirectorSaveEditProject(c *gin.Context) {
 
 // DirectorSubmitEditRender 提交剪辑云端渲染（异步 ffmpeg，轮询 editProject 获取状态）
 func DirectorSubmitEditRender(c *gin.Context) {
-	userId := c.GetInt("id")
 	var req struct {
 		EpisodeID int `json:"episodeId"`
 	}
@@ -76,7 +78,7 @@ func DirectorSubmitEditRender(c *gin.Context) {
 	if !directorOwnedEpisodeID(c, req.EpisodeID) {
 		return
 	}
-	projectID, err := directorEditSvc.SubmitEditRender(userId, req.EpisodeID)
+	projectID, err := directorEditSvc.SubmitEditRender(req.EpisodeID)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -94,6 +96,10 @@ func DirectorGetEditRenderProgress(c *gin.Context) {
 	ep, err := model.GetDirectorEditProjectByID(projectID)
 	if err != nil || !directorOwned(c, ep.UserID) {
 		common.ApiErrorMsg(c, "剪辑工程不存在")
+		return
+	}
+	if ep.IsRenderQueued() {
+		common.ApiSuccess(c, director.EditRenderProgress{Stage: "queued", Detail: "排队等待渲染资源"})
 		return
 	}
 	common.ApiSuccess(c, directorEditSvc.GetEditRenderProgress(projectID))
@@ -124,4 +130,27 @@ func DirectorCorrectSubtitles(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, gin.H{"subtitles": subtitles})
+}
+
+// DirectorGetEditFile redirects an authenticated owner to a signed TOS object URL.
+func DirectorGetEditFile(c *gin.Context) {
+	projectID, _ := strconv.Atoi(c.Param("id"))
+	userID := c.GetInt("id")
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("Referrer-Policy", "no-referrer")
+	if projectID <= 0 || userID <= 0 {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	user, err := model.GetUserById(userID, false)
+	if err != nil || user.Status != common.UserStatusEnabled {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	location, err := director.SignEditFile(userID, projectID, c.Param("digest"), c.Query("download") == "1", c.Request.Method)
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	c.Redirect(http.StatusTemporaryRedirect, location)
 }

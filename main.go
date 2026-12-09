@@ -354,6 +354,7 @@ func InitResources() error {
 
 	// 加载环境变量
 	common.InitEnv()
+	directorService.ConfigureEditRendering()
 	if common.CreativeRuntime {
 		if err := common.InitCreativeOrigins(); err != nil {
 			return err

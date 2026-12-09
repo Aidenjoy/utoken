@@ -8,17 +8,16 @@ import (
 // 批量任务并发队列：限制同类上游服务的在途请求数，
 // 批量提交时先发送限额内的请求，有完成的再发送排队中的，避免触发上游 429 突发限流。
 const (
-	llmConcurrentLimit    = 2 // 文本模型并发上限
-	imageConcurrentLimit  = 2 // 图片生成并发上限
-	videoConcurrentLimit  = 2 // 视频生成并发上限
-	renderConcurrentLimit = 1 // 剪辑渲染并发上限（ffmpeg 重编码 CPU 密集，本地串行）
+	llmConcurrentLimit   = 2 // 文本模型并发上限
+	imageConcurrentLimit = 2 // 图片生成并发上限
+	videoConcurrentLimit = 2 // 视频生成并发上限
 )
 
 var (
 	llmSem    = make(chan struct{}, llmConcurrentLimit)
 	imageSem  = make(chan struct{}, imageConcurrentLimit)
 	videoSem  = make(chan struct{}, videoConcurrentLimit)
-	renderSem = make(chan struct{}, renderConcurrentLimit)
+	renderSem = make(chan struct{}, editRenderConcurrency)
 )
 
 // acquireLLMSlot / releaseLLMSlot 文本模型调用槽位

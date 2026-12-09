@@ -11,6 +11,9 @@ import (
 // registerDirectorRoutes 云导演（Cloud Director）业务路由，所有登录用户可用。
 // 内部 AI 调用经用户专属令牌回环网关 /v1/* 端点，计费计到调用者本人账户。
 func registerDirectorRoutes(apiRouter *gin.RouterGroup) {
+	// Browser video and download requests carry a session cookie, without an API user header.
+	apiRouter.GET("/director/edit/file/:id/:digest", middleware.TryUserAuth(), controller.DirectorGetEditFile)
+	apiRouter.HEAD("/director/edit/file/:id/:digest", middleware.TryUserAuth(), controller.DirectorGetEditFile)
 	directorRoute := apiRouter.Group("/director")
 	directorRoute.Use(middleware.UserAuth())
 	if common.CreativeRuntime {

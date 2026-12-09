@@ -260,12 +260,19 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		return nil, service.TaskErrorWrapper(err, "build_request_failed", http.StatusInternalServerError)
 	}
 
-	// 9. 发送请求
+	// 9. 创作请求在发送前登记对账记录。跨过该边界后不能自动切换渠道重发。
+	if common.CreativeRuntime {
+		if err := service.RecordCreativeVideoSubmission(c, info, string(platform), "dispatching", "", 0); err != nil {
+			return nil, service.TaskErrorWrapperLocal(err, "creative_submission_journal_failed", http.StatusServiceUnavailable)
+		}
+		c.Set("creative_video_dispatched", true)
+	}
 	resp, err := adaptor.DoRequest(c, info, requestBody)
 	if err != nil {
 		return nil, service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError)
 	}
 	if resp != nil && resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
 		responseBody, _ := io.ReadAll(resp.Body)
 		return nil, service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode)
 	}
@@ -274,6 +281,15 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	upstreamTaskID, taskData, taskErr := adaptor.DoResponse(c, resp, info)
 	if taskErr != nil {
 		return nil, taskErr
+	}
+	if common.CreativeRuntime {
+		if upstreamTaskID == "" {
+			return nil, service.TaskErrorWrapperLocal(fmt.Errorf("upstream returned no task ID"), "creative_submission_unresolved", http.StatusBadGateway)
+		}
+		if err := service.RecordCreativeVideoSubmission(c, info, string(platform), "accepted", upstreamTaskID, 0); err != nil {
+			// A known task ID can still be persisted in MySQL even when Redis is temporarily unavailable.
+			common.SysError(fmt.Sprintf("creative video accepted journal write failed task=%s upstream=%s: %v", info.PublicTaskID, upstreamTaskID, err))
+		}
 	}
 
 	// 11. 提交后计费调整：让适配器根据上游实际返回调整 OtherRatios

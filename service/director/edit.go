@@ -149,6 +149,7 @@ func (s *EditService) GetEditProject(episodeID int) (project model.DirectorEditP
 	if err != nil {
 		return
 	}
+	p.Progress = max(0, p.Progress)
 	return *p, true, nil
 }
 
@@ -189,8 +190,18 @@ func (s *EditService) SaveEditProject(userID, episodeID int, name, timeline stri
 		updates["output_url"] = ""
 		updates["error_msg"] = ""
 	}
-	if err = project.Update(updates); err != nil {
-		return *project, err
+	result := model.DB.Model(project).Where("status <> ?", model.DirectorEditStatusRendering).Updates(updates)
+	if result.Error != nil {
+		return *project, result.Error
+	}
+	if result.RowsAffected == 0 {
+		current, err := model.GetDirectorEditProjectByID(project.ID)
+		if err != nil {
+			return *project, err
+		}
+		if current.Status == model.DirectorEditStatusRendering {
+			return *current, errors.New("正在渲染中，请等待渲染完成后再保存")
+		}
 	}
 	project.Name = name
 	project.Timeline = timeline
@@ -205,13 +216,7 @@ func (s *EditService) SaveEditProject(userID, episodeID int, name, timeline stri
 // ---------- 渲染 ----------
 
 // SubmitEditRender 提交云端渲染任务（异步执行 ffmpeg filter_complex）
-func (s *EditService) SubmitEditRender(userID, episodeID int) (int, error) {
-	if _, err := ffmpegPath(); err != nil {
-		return 0, err
-	}
-	if _, err := model.GetDirectorEpisodeByID(episodeID); err != nil {
-		return 0, errors.New("分集不存在")
-	}
+func (s *EditService) SubmitEditRender(episodeID int) (int, error) {
 	project, found, err := s.GetEditProject(episodeID)
 	if err != nil {
 		return 0, err
@@ -227,13 +232,30 @@ func (s *EditService) SubmitEditRender(userID, episodeID int) (int, error) {
 		return 0, err
 	}
 	if project.Status == model.DirectorEditStatusRendering {
-		return 0, errors.New("该工程正在渲染中，请勿重复提交")
+		return project.ID, nil
 	}
-	if err = model.DB.Model(&model.DirectorEditProject{}).Where("id = ?", project.ID).
-		Updates(map[string]any{"status": model.DirectorEditStatusRendering, "error_msg": ""}).Error; err != nil {
+	queued, err := model.QueueEditRender(project, common.CreativeRuntime)
+	if err != nil {
 		return 0, err
 	}
-	go s.runEditRender(project.ID, userID)
+	if !queued {
+		current, err := model.GetDirectorEditProjectByID(project.ID)
+		if err != nil {
+			return 0, err
+		}
+		if current.Status == model.DirectorEditStatusRendering && current.Timeline == project.Timeline {
+			return current.ID, nil
+		}
+		return 0, errors.New("剪辑工程已变化，请重新提交")
+	}
+	if common.CreativeRuntime {
+		select {
+		case editRenderWake <- struct{}{}:
+		default:
+		}
+	} else {
+		go s.runEditRender(project.ID)
+	}
 	return project.ID, nil
 }
 

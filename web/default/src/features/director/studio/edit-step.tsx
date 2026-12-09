@@ -459,8 +459,9 @@ export function EditStep(props: EditStepProps) {
     currentClip,
   ])
   React.useEffect(() => {
-    if (bgmRef.current)
+    if (bgmRef.current) {
       bgmRef.current.volume = Math.min(timeline.audio.bgmVolume, 1)
+    }
   }, [timeline.audio.bgmVolume])
   React.useEffect(() => {
     applyVoiceVolume()
@@ -685,7 +686,18 @@ export function EditStep(props: EditStepProps) {
                     {previewMode === 'output' && (
                       <a
                         className='pointer-events-auto absolute top-1/2 right-2.5 flex size-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md'
-                        href={editProject.outputUrl}
+                        href={
+                          editProject.outputUrl.startsWith(
+                            '/api/director/edit/file/'
+                          )
+                            ? `${editProject.outputUrl}?download=1`
+                            : editProject.outputUrl
+                        }
+                        download={
+                          editProject.outputUrl.startsWith('/api/local-file/')
+                            ? 'video.mp4'
+                            : undefined
+                        }
                         target='_blank'
                         rel='noreferrer'
                         title={t('Download output')}

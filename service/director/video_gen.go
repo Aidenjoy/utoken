@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 )
 
 // VideoGenRequest 视频生成请求参数
@@ -332,7 +333,9 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 		go func(genID int) {
 			acquireVideoSlot()
 			defer releaseVideoSlot()
-			taskID, subErr := s.SubmitVideoTask(cfg, VideoGenRequest{
+			submitCfg := cfg
+			submitCfg.VideoSubmission = fmt.Sprintf("director:%d:0", genID)
+			taskID, subErr := s.SubmitVideoTask(submitCfg, VideoGenRequest{
 				Prompt:          prompt,
 				FirstFrameURL:   reqFirstURL,
 				LastFrameURL:    lastFrameURL,
@@ -346,7 +349,14 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 				markVideoGenFailed(genID, subErr)
 				return
 			}
-			model.DB.Model(&model.DirectorVideoGeneration{}).Where("id = ?", genID).Update("task_id", taskID)
+			checkpoint := model.DB.Model(&model.DirectorVideoGeneration{}).Where("id = ? AND status = ?", genID, model.DirectorGenStatusProcessing).Update("task_id", taskID)
+			if checkpoint.Error != nil || checkpoint.RowsAffected != 1 {
+				common.SysError(fmt.Sprintf("director task checkpoint gen=%d task=%s: %v", genID, taskID, checkpoint.Error))
+				return
+			}
+			if common.CreativeRuntime {
+				service.AckCreativeVideoSubmission(taskID)
+			}
 			s.pollVideoTask(genID, cfg, taskID, storyboardID, userID, projectID)
 		}(gen.ID)
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 )
 
 // ===== 云导演：网关回环调用 =====
@@ -40,9 +41,10 @@ func relayBaseURL() string {
 
 // directorCallConfig 一次回环调用所需的鉴权与模型配置
 type directorCallConfig struct {
-	UserID int    // Verified owner for local task snapshots.
-	APIKey string // 用户内部令牌（Bearer）
-	Model  string // 用户模型设定中对应服务的模型名
+	VideoSubmission string // Private relay generation reference for reconciliation.
+	UserID          int    // Verified owner for local task snapshots.
+	APIKey          string // 用户内部令牌（Bearer）
+	Model           string // 用户模型设定中对应服务的模型名
 }
 
 // getDirectorTextConfig 文本服务回环配置（未设置文本模型时报错引导）
@@ -119,6 +121,9 @@ func relayPostRaw(cfg directorCallConfig, path string, body any) ([]byte, error)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+	if common.CreativeRuntime && cfg.VideoSubmission != "" {
+		req.Header.Set(service.CreativeVideoSubmissionHeader, cfg.VideoSubmission)
+	}
 	resp, err := directorHTTPClient.Do(req)
 	if err != nil {
 		common.SysError(fmt.Sprintf("云导演请求失败: url=%s, err=%v", url, err))

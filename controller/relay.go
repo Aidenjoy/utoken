@@ -603,10 +603,17 @@ func RelayTask(c *gin.Context) {
 		return
 	}
 
+	var reply *creativeTaskReply
+	if common.CreativeRuntime {
+		reply = &creativeTaskReply{ResponseWriter: c.Writer, status: http.StatusOK}
+		c.Writer = reply
+		defer func() { c.Writer = reply.ResponseWriter }()
+	}
+
 	var result *relay.TaskSubmitResult
 	var taskErr *dto.TaskError
 	defer func() {
-		if taskErr != nil && relayInfo.Billing != nil {
+		if taskErr != nil && relayInfo.Billing != nil && result == nil {
 			relayInfo.Billing.Refund(c)
 		}
 	}()
@@ -665,6 +672,11 @@ func RelayTask(c *gin.Context) {
 				channelErr)
 		}
 
+		if c.GetBool("creative_video_dispatched") {
+			common.SysError(fmt.Sprintf("creative video reconciliation required task=%s channel=%d request=%s code=%s",
+				relayInfo.PublicTaskID, channel.Id, relayInfo.RequestId, taskErr.Code))
+			break
+		}
 		if !shouldRetryTaskRelay(c, channel.Id, taskErr, common.RetryTimes-retryParam.GetRetry()) {
 			break
 		}
@@ -680,7 +692,8 @@ func RelayTask(c *gin.Context) {
 	if taskErr == nil {
 		result.Quota = service.ApplySubscriptionMarkup(relayInfo, result.Quota)
 		relayInfo.PriceData.Quota = result.Quota
-		if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
+		settleErr := service.SettleBilling(c, relayInfo, result.Quota)
+		if settleErr != nil {
 			common.SysError("settle task billing error: " + settleErr.Error())
 		}
 
@@ -722,10 +735,35 @@ func RelayTask(c *gin.Context) {
 		// 消费日志带 task_id，计费视图据此折叠后续结算/退款
 		service.LogTaskConsumption(c, relayInfo, task.TaskID)
 		if insertErr := task.Insert(); insertErr != nil {
-			common.SysError("insert task error: " + insertErr.Error())
+			common.SysError(fmt.Sprintf("insert task error task=%s: %v", task.TaskID, insertErr))
+			if reply != nil {
+				taskErr = service.TaskErrorWrapperLocal(insertErr, "creative_submission_unresolved", http.StatusServiceUnavailable)
+			}
+		}
+		if reply != nil {
+			status := "persisted"
+			if taskErr != nil {
+				status = "persist_failed"
+			} else if settleErr != nil {
+				status = "settle_failed"
+			}
+			if status != "persisted" {
+				common.SysError(fmt.Sprintf("creative video reconciliation required task=%s status=%s channel=%d request=%s",
+					task.TaskID, status, task.ChannelId, relayInfo.RequestId))
+			}
+			if err := service.RecordCreativeVideoSubmission(c, relayInfo, string(result.Platform), status, result.UpstreamTaskID, result.Quota); err != nil {
+				common.SysError(fmt.Sprintf("creative video journal update failed task=%s: %v", task.TaskID, err))
+			}
 		}
 	}
 
+	if reply != nil {
+		c.Writer = reply.ResponseWriter
+		if taskErr == nil {
+			c.Writer.WriteHeader(reply.status)
+			_, _ = c.Writer.Write(reply.body.Bytes())
+		}
+	}
 	if taskErr != nil {
 		respondTaskError(c, taskErr)
 	}
@@ -1003,3 +1041,15 @@ func shouldRetryTaskRelay(c *gin.Context, channelId int, taskErr *dto.TaskError,
 	}
 	return true
 }
+
+// creativeTaskReply keeps the adaptor response private until the accepted task can be recovered from MySQL.
+type creativeTaskReply struct {
+	gin.ResponseWriter
+	status int
+	body   bytes.Buffer
+}
+
+func (w *creativeTaskReply) WriteHeader(code int)              { w.status = code }
+func (w *creativeTaskReply) WriteHeaderNow()                   {}
+func (w *creativeTaskReply) Write(p []byte) (int, error)       { return w.body.Write(p) }
+func (w *creativeTaskReply) WriteString(s string) (int, error) { return w.body.WriteString(s) }

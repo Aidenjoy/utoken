@@ -3,7 +3,6 @@ package controller
 import (
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -316,12 +315,7 @@ func CanvasUpload(c *gin.Context) {
 			return
 		}
 		defer lf.Close()
-		content, rErr := io.ReadAll(lf)
-		if rErr != nil {
-			common.ApiError(c, rErr)
-			return
-		}
-		localURL, sErr := common.SaveUploadLocal(content, header.Filename, userID)
+		localURL, sErr := common.SaveUploadLocalReader(lf, header.Filename, userID)
 		if sErr != nil {
 			common.ApiError(c, sErr)
 			return

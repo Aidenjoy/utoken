@@ -1,7 +1,9 @@
 package common
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,6 +29,11 @@ var localUploadExts = map[string]bool{
 
 // SaveUploadLocal 落盘上传文件并返回站内访问 URL（扩展名白名单校验）
 func SaveUploadLocal(content []byte, filename string, userID int) (string, error) {
+	return SaveUploadLocalReader(bytes.NewReader(content), filename, userID)
+}
+
+// SaveUploadLocalReader streams an upload into a new file owned by userID.
+func SaveUploadLocalReader(content io.Reader, filename string, userID int) (string, error) {
 	ext := strings.ToLower(filepath.Ext(filename))
 	if !localUploadExts[ext] {
 		return "", fmt.Errorf("unsupported file type: %s", ext)
@@ -35,8 +42,19 @@ func SaveUploadLocal(content []byte, filename string, userID int) (string, error
 		return "", err
 	}
 	name := fmt.Sprintf("%d_%s%s", userID, uuid.NewString(), ext)
-	if err := os.WriteFile(filepath.Join(LocalUploadDir, name), content, 0o644); err != nil {
+	path := filepath.Join(LocalUploadDir, name)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return "", err
+	}
+	_, writeErr := io.Copy(file, content)
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = os.Remove(path)
+		if writeErr != nil {
+			return "", writeErr
+		}
+		return "", closeErr
 	}
 	return "/api/local-file/" + name, nil
 }

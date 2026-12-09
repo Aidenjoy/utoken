@@ -2,9 +2,10 @@ package director
 
 import (
 	"bufio"
-	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"gorm.io/gorm"
 )
 
 // 剪辑渲染依赖的进阶滤镜能力检测（精简版 ffmpeg 可能缺少 xfade/colortemperature 等）
@@ -384,21 +386,6 @@ func buildEditASS(path string, subtitles []editSubtitle, width, height int) erro
 	return os.WriteFile(path, []byte(sb.String()), 0644)
 }
 
-// ffprobeHasAudio 探测视频文件是否包含音频流
-func ffprobeHasAudio(ffmpeg, filePath string) bool {
-	ffprobe := filepath.Join(filepath.Dir(ffmpeg), "ffprobe")
-	if _, err := os.Stat(ffprobe); err != nil {
-		if p, lookErr := exec.LookPath("ffprobe"); lookErr == nil {
-			ffprobe = p
-		} else {
-			return true // 无 ffprobe 时按有音轨处理，交给 ffmpeg 报错
-		}
-	}
-	out, err := exec.Command(ffprobe, "-v", "error", "-select_streams", "a:0",
-		"-show_entries", "stream=codec_type", "-of", "csv=p=0", filePath).Output()
-	return err == nil && strings.Contains(string(out), "audio")
-}
-
 // EditRenderProgress 剪辑渲染实时进度（终态保留供前端最后一次轮询）。
 // Redis 开启时写入共享缓存，使负载均衡下任意节点的轮询都能看到渲染节点写入的进度；
 // 未开启时退化为进程内 sync.Map（单机）。
@@ -458,20 +445,22 @@ func (s *EditService) GetEditRenderProgress(projectID int) EditRenderProgress {
 }
 
 // runEditRender 后台执行剪辑渲染：构建 filter_complex_script → ffmpeg → 转存回写
-func (s *EditService) runEditRender(projectID, userID int) {
+func (s *EditService) runEditRender(projectID int) {
 	renderStart := time.Now()
 	setEditRenderProgress(projectID, "queued", 0, "排队等待渲染资源")
 	acquireRenderSlot()
 	defer releaseRenderSlot()
 	setEditRenderProgress(projectID, "preparing", 0, "准备渲染环境")
 
+	ctx, cancel := context.WithTimeout(context.Background(), editRenderTimeout)
+	defer cancel()
 	fail := func(err error) {
 		common.SysError(fmt.Sprintf("云导演剪辑渲染失败: projectId=%d, err=%v", projectID, err))
 		setEditRenderProgress(projectID, "failed", 0, "渲染失败："+err.Error())
-		model.DB.Model(&model.DirectorEditProject{}).Where("id = ?", projectID).Updates(map[string]any{
-			"status":    model.DirectorEditStatusFailed,
-			"error_msg": err.Error(),
-		})
+		if dbErr := model.DB.Model(&model.DirectorEditProject{}).Where("id = ? AND status = ?", projectID, model.DirectorEditStatusRendering).
+			Updates(map[string]any{"status": model.DirectorEditStatusFailed, "error_msg": err.Error(), "progress": 0}).Error; dbErr != nil {
+			common.SysError(fmt.Sprintf("剪辑渲染失败状态写入失败: projectId=%d, err=%v", projectID, dbErr))
+		}
 	}
 
 	project, err := model.GetDirectorEditProjectByID(projectID)
@@ -479,6 +468,7 @@ func (s *EditService) runEditRender(projectID, userID int) {
 		fail(err)
 		return
 	}
+	userID := project.UserID
 	episode, err := model.GetDirectorEpisodeByID(project.EpisodeID)
 	if err != nil {
 		fail(err)
@@ -494,9 +484,29 @@ func (s *EditService) runEditRender(projectID, userID int) {
 		return
 	}
 
+	ffmpeg, err := ffmpegPath()
+	if err != nil {
+		fail(err)
+		return
+	}
 	detectEditFilters()
 	detectFFmpegFilters()
-	ffmpeg, _ := ffmpegPath()
+	if len(tl.Subtitles) > 0 && !ffmpegHasAss {
+		fail(fmt.Errorf("FFmpeg 缺少 ass 字幕滤镜"))
+		return
+	}
+	for i, clip := range tl.Clips {
+		if i+1 < len(tl.Clips) && xfadeTransitions[strings.TrimSpace(clip.Transition.Type)] && clip.Transition.Duration > 0 && !ffmpegHasXfade {
+			fail(fmt.Errorf("FFmpeg 缺少 xfade 转场滤镜"))
+			return
+		}
+		filter := clip.Filter
+		applyPreset(&filter)
+		if filter.Temperature > 0 && !ffmpegHasColorTemp {
+			fail(fmt.Errorf("FFmpeg 缺少 colortemperature 滤镜"))
+			return
+		}
+	}
 	// 输出画幅：剪辑级设置优先（横屏素材可单独导出横屏成片），未设置时跟随分集
 	ratio := strings.TrimSpace(tl.AspectRatio)
 	if ratio == "" {
@@ -504,61 +514,148 @@ func (s *EditService) runEditRender(projectID, userID int) {
 	}
 	outW, outH := outputSize(ratio, episode.Resolution)
 
-	workDir, err := os.MkdirTemp("", "director-edit-*")
+	var workDir string
+	if common.CreativeRuntime {
+		// This path belongs to the lease owner. An interrupted job's scratch files can be removed on takeover.
+		workDir = filepath.Join("upload", "edit-work", strconv.Itoa(projectID))
+		if err = os.RemoveAll(workDir); err == nil {
+			err = os.MkdirAll(workDir, 0700)
+		}
+	} else {
+		workDir, err = os.MkdirTemp("", "director-edit-*")
+	}
+	if err == nil {
+		workDir, err = filepath.Abs(workDir)
+	}
 	if err != nil {
 		fail(err)
 		return
 	}
 	defer os.RemoveAll(workDir)
 
-	// 1. 下载全部片段源视频并探测音轨
-	var args []string
-	// -nostats -progress pipe:1：进度键值对输出到 stdout，供实时解析（stderr 只留错误日志）
-	args = append(args, "-y", "-nostats", "-progress", "pipe:1")
-	clipHasAudio := make([]bool, len(tl.Clips))
+	// 1. 固定素材内容版本，缓存键覆盖当前工程时间轴、素材内容和输出规格。
+	fingerprint := sha256.New()
+	fmt.Fprintf(fingerprint, "edit-v1:%d:%dx%d:%q", project.ID, outW, outH, project.Timeline)
+	type stagedMedia struct{ path, digest string }
+	staged := make(map[string]stagedMedia)
+	input := func(rawURL, name string) (string, error) {
+		if media, ok := staged[rawURL]; ok {
+			fmt.Fprint(fingerprint, media.digest)
+			return media.path, nil
+		}
+		path, digest, err := editInput(ctx, userID, rawURL, filepath.Join(workDir, name))
+		if err == nil {
+			fmt.Fprint(fingerprint, digest)
+			staged[rawURL] = stagedMedia{path, digest}
+		}
+		return path, err
+	}
+	clipPaths := make([]string, len(tl.Clips))
+	stickerPaths := make([]string, len(tl.Stickers))
 	for i, c := range tl.Clips {
-		clipPath, err := materializeToLocal(c.SrcURL, workDir, fmt.Sprintf("clip_%03d.mp4", i))
+		clipPaths[i], err = input(c.SrcURL, fmt.Sprintf("clip_%03d", i))
 		if err != nil {
-			fail(fmt.Errorf("片段%d 视频下载失败: %w", i+1, err))
+			fail(fmt.Errorf("片段%d: %w", i+1, err))
 			return
 		}
-		args = append(args, "-i", clipPath)
-		clipHasAudio[i] = ffprobeHasAudio(ffmpeg, clipPath)
-		setEditRenderProgress(projectID, "preparing", (i+1)*25/len(tl.Clips), fmt.Sprintf("下载素材 %d/%d", i+1, len(tl.Clips)))
+	}
+	for k, sticker := range tl.Stickers {
+		if sticker.Width <= 0 || sticker.End <= sticker.Start {
+			continue
+		}
+		stickerPaths[k], err = input(sticker.URL, fmt.Sprintf("sticker_%03d.png", k))
+		if err != nil {
+			fail(fmt.Errorf("贴纸%d: %w", k+1, err))
+			return
+		}
+	}
+	var bgmPath string
+	if strings.TrimSpace(tl.Audio.BgmURL) != "" {
+		bgmPath, err = input(tl.Audio.BgmURL, "bgm")
+		if err != nil {
+			fail(fmt.Errorf("背景音乐: %w", err))
+			return
+		}
+	}
+	finish := func(url, mode string, duration float64) {
+		if err := finishEditRender(project, episode, url, int(math.Round(duration))); err != nil {
+			fail(err)
+			return
+		}
+		setEditRenderProgress(projectID, "done", 100, "渲染完成")
+		common.SysLog(fmt.Sprintf("剪辑渲染完成: projectId=%d, mode=%s, cost=%s", projectID, mode, time.Since(renderStart)))
+	}
+	expectedDuration := tl.totalDuration()
+	for _, group := range groupClips(tl.Clips) {
+		expectedDuration -= group.transition
+	}
+	// 2. 验证已有成片仍可读取，必要时才解析媒体和启动编码器。
+	output, err := newEditOutput(userID, projectID, fmt.Sprintf("%x", fingerprint.Sum(nil)))
+	if err != nil {
+		fail(err)
+		return
+	}
+	if output.tos != nil {
+		defer output.tos.Close()
+	}
+	found, err := output.exists(ctx)
+	if err != nil {
+		fail(fmt.Errorf("检查已有成片失败: %w", err))
+		return
+	}
+	if found {
+		finish(output.url, "cache", expectedDuration)
+		return
+	}
+
+	// 3. 仅对当前工程无任何时间轴效果且规格匹配的源视频跳过编码。
+	args := []string{"-y", "-nostdin", "-loglevel", "error", "-nostats", "-progress", "pipe:1",
+		"-filter_complex_threads", strconv.Itoa(editRenderThreads)}
+	clipHasAudio := make([]bool, len(tl.Clips))
+	fileInput := []string{"-protocol_whitelist", "file", "-format_whitelist", editDemuxers}
+	for i, path := range clipPaths {
+		probe, err := probeEditInput(ctx, ffmpeg, path)
+		if err != nil {
+			fail(fmt.Errorf("片段%d: %w", i+1, err))
+			return
+		}
+		if canReuseEditSource(tl, probe, path, outW, outH) {
+			source := tl.Clips[0].SrcURL
+			if (strings.HasPrefix(path, common.LocalUploadDir+string(os.PathSeparator)) && output.tos == nil) ||
+				strings.HasPrefix(source, editFileRoute) {
+				finish(source, "source", expectedDuration)
+				return
+			}
+			setEditRenderProgress(projectID, "uploading", 96, "上传成片")
+			if err := output.store(ctx, path); err != nil {
+				fail(fmt.Errorf("转存源视频失败: %w", err))
+				return
+			}
+			finish(output.url, "source-copy", expectedDuration)
+			return
+		}
+		for _, stream := range probe.Streams {
+			clipHasAudio[i] = clipHasAudio[i] || stream.Type == "audio"
+		}
+		args = append(args, fileInput...)
+		args = append(args, "-threads", strconv.Itoa(editRenderThreads), "-i", path)
 	}
 	inputCount := len(tl.Clips)
-
-	// 2. 贴纸图片输入（无限循环帧）
 	stickerInputIdx := make([]int, len(tl.Stickers))
-	for k, st := range tl.Stickers {
-		ext := filepath.Ext(st.URL)
-		if ext == "" || len(ext) > 5 {
-			ext = ".png"
-		}
-		stPath, err := materializeToLocal(st.URL, workDir, fmt.Sprintf("sticker_%03d%s", k, ext))
-		if err != nil {
-			fail(fmt.Errorf("贴纸%d 下载失败: %w", k+1, err))
-			return
+	for k, path := range stickerPaths {
+		if path == "" {
+			continue
 		}
 		stickerInputIdx[k] = inputCount
-		// -loop 1 是无限图片流，必须用 -t 截断到贴纸结束时间，否则滤镜图永不 EOF、ffmpeg 无限编码
-		stDur := st.End
-		if stDur <= 0 {
-			stDur = 1
-		}
-		args = append(args, "-loop", "1", "-framerate", "24", "-t", fmt.Sprintf("%.3f", stDur), "-i", stPath)
+		args = append(args, fileInput...)
+		args = append(args, "-f", "image2", "-loop", "1", "-framerate", "24", "-t",
+			fmt.Sprintf("%.3f", tl.Stickers[k].End), "-i", path)
 		inputCount++
 	}
-
-	// 3. BGM 输入（循环至视频总长）
 	bgmIdx := -1
-	if strings.TrimSpace(tl.Audio.BgmURL) != "" {
-		bgmPath, err := materializeToLocal(tl.Audio.BgmURL, workDir, "bgm"+filepath.Ext(tl.Audio.BgmURL))
-		if err != nil {
-			fail(fmt.Errorf("背景音乐下载失败: %w", err))
-			return
-		}
+	if bgmPath != "" {
 		bgmIdx = inputCount
+		args = append(args, fileInput...)
 		args = append(args, "-stream_loop", "-1", "-i", bgmPath)
 		inputCount++
 	}
@@ -623,6 +720,14 @@ func (s *EditService) runEditRender(projectID, userID int) {
 		groupA = append(groupA, fmt.Sprintf("[ga%d]", gi))
 	}
 
+	if len(groups) > 1 {
+		for i, group := range groupV {
+			tag := fmt.Sprintf("[xsrc%d]", i)
+			filters = append(filters, fmt.Sprintf("%sfps=24,format=yuv420p,settb=1/24%s", group, tag))
+			groupV[i] = tag
+		}
+	}
+
 	// 组间串联：xfade 转场链（无转场能力的 ffmpeg 已在分组时降级为整组 concat）
 	mainV, mainA := groupV[0], groupA[0]
 	totalDuration := groups[0].duration
@@ -667,7 +772,7 @@ func (s *EditService) runEditRender(projectID, userID int) {
 	}
 
 	// 8. 字幕烧录（ass 能力不可用时跳过并告警）
-	if len(tl.Subtitles) > 0 && ffmpegHasAss {
+	if len(tl.Subtitles) > 0 {
 		assPath := filepath.Join(workDir, "edit_subtitle.ass")
 		if err = buildEditASS(assPath, tl.Subtitles, outW, outH); err != nil {
 			fail(err)
@@ -680,8 +785,6 @@ func (s *EditService) runEditRender(projectID, userID int) {
 		}
 		filters = append(filters, fmt.Sprintf("[%s]%s[vout]", cur, assFilter))
 		cur = "vout"
-	} else if len(tl.Subtitles) > 0 {
-		common.SysLog(fmt.Sprintf("云导演剪辑渲染: ffmpeg 缺少 ass 滤镜，本次渲染跳过字幕烧录, projectId=%d", projectID))
 	}
 	finalV := cur
 
@@ -713,14 +816,12 @@ func (s *EditService) runEditRender(projectID, userID int) {
 	args = append(args,
 		"-filter_complex_script", scriptPath,
 		"-map", "["+finalV+"]", "-map", "["+finalA+"]",
-		"-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+		"-c:v", "libx264", "-threads:v", strconv.Itoa(editRenderThreads), "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
 		"-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", outPath)
 	common.SysLog(fmt.Sprintf("云导演剪辑渲染开始: projectId=%d, clips=%d, size=%dx%d", projectID, len(tl.Clips), outW, outH))
-	// 超时兜底：防止滤镜图异常导致 ffmpeg 永久卡死（卡死还会占住渲染信号量，阻塞后续所有任务）
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, ffmpeg, args...)
-	var stderr bytes.Buffer
+	bindEditProcessLifetime(cmd)
+	var stderr editErrorTail
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -733,9 +834,10 @@ func (s *EditService) runEditRender(projectID, userID int) {
 	}
 	// 流式读取 -progress 输出：out_time_us/out_time_ms 单位均为微秒，映射到 30-95%
 	scanner := bufio.NewScanner(stdout)
+	lastPercent := 30
 	for scanner.Scan() {
 		line := scanner.Text()
-		if !strings.HasPrefix(line, "out_time") {
+		if !strings.HasPrefix(line, "out_time_us=") {
 			continue
 		}
 		parts := strings.SplitN(line, "=", 2)
@@ -753,60 +855,80 @@ func (s *EditService) runEditRender(projectID, userID int) {
 		if pct < 30 {
 			pct = 30
 		}
-		setEditRenderProgress(projectID, "encoding", pct, "ffmpeg 编码中")
+		if pct > lastPercent {
+			lastPercent = pct
+			setEditRenderProgress(projectID, "encoding", pct, "ffmpeg 编码中")
+		}
+	}
+	if scanner.Err() != nil {
+		// Drain the pipe before Wait even if the progress stream is malformed.
+		_, _ = io.Copy(io.Discard, stdout)
 	}
 	if err = cmd.Wait(); err != nil {
-		fail(fmt.Errorf("ffmpeg 执行失败: %w, 输出: %s", err, ffmpegTail(stderr.Bytes())))
+		if ctx.Err() != nil {
+			fail(fmt.Errorf("剪辑渲染超时: %w", ctx.Err()))
+		} else {
+			fail(fmt.Errorf("ffmpeg 执行失败: %w, 输出: %s", err, string(stderr)))
+		}
 		return
 	}
 
-	// 11. 转存并回写
+	// 11. 同一版本的上传使用确定的对象键，进程重启后可直接使用已上传成片。
 	setEditRenderProgress(projectID, "uploading", 96, "上传成片")
-	data, err := os.ReadFile(outPath)
-	if err != nil {
-		fail(err)
+	if err = output.store(ctx, outPath); err != nil {
+		fail(fmt.Errorf("上传成片失败: %w", err))
 		return
 	}
-	finalURL, err := storeBytesToTOS(data, fmt.Sprintf("edited_%d.mp4", time.Now().UnixNano()), userID, episode.ProjectID)
-	if err != nil {
-		fail(err)
-		return
-	}
-	if err = model.DB.Model(&model.DirectorEditProject{}).Where("id = ?", projectID).Updates(map[string]any{
-		"status":     model.DirectorEditStatusDone,
-		"output_url": finalURL,
-		"error_msg":  "",
-		"progress":   100,
-	}).Error; err != nil {
-		fail(err)
-		return
-	}
-	// 回写分集：时长以剪辑时间轴实际总时长为准，剪辑输出即最终成片
-	model.DB.Model(&model.DirectorEpisode{}).Where("id = ?", episode.ID).Updates(map[string]any{
-		"duration":  int(math.Round(totalDuration)),
-		"video_url": finalURL,
-		"status":    "done",
-	})
+	finish(output.url, "encode", totalDuration)
+}
 
-	// 12. 登记素材库
-	title := project.Name
-	if title == "" || title == "剪辑工程" {
-		title = fmt.Sprintf("%s 剪辑成片", episode.Title)
+// editErrorTail 保留最近的 FFmpeg 错误输出，避免日志洪泛时扩大进程内存。
+type editErrorTail []byte
+
+func (tail *editErrorTail) Write(p []byte) (int, error) {
+	const limit = 4096
+	n := len(p)
+	if n >= limit {
+		*tail = append((*tail)[:0], p[n-limit:]...)
+		return n, nil
 	}
-	episodeID := episode.ID
-	projectIDOwner := episode.ProjectID
-	model.DB.Create(&model.DirectorAsset{
-		CreatedAt: time.Now().Unix(),
-		UpdatedAt: time.Now().Unix(),
-		UserID:    userID,
-		ProjectID: &projectIDOwner,
-		EpisodeID: &episodeID,
-		Name:      title,
-		Type:      "video",
-		Category:  "edited",
-		URL:       finalURL,
-		Duration:  int(math.Round(totalDuration)),
+	if excess := len(*tail) + n - limit; excess > 0 {
+		copy(*tail, (*tail)[excess:])
+		*tail = (*tail)[:len(*tail)-excess]
+	}
+	*tail = append(*tail, p...)
+	return n, nil
+}
+
+// finishEditRender 一次性提交成片、分集与素材登记。同一成片可多次关联到当前草稿。
+func finishEditRender(project *model.DirectorEditProject, episode *model.DirectorEpisode, finalURL string, duration int) error {
+	return model.DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(project).Where("status = ?", model.DirectorEditStatusRendering).Updates(map[string]any{
+			"status": model.DirectorEditStatusDone, "output_url": finalURL, "error_msg": "", "progress": 100,
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return fmt.Errorf("渲染工程状态已变化")
+		}
+		// The legacy episode schema stores the target duration only. The exported
+		// URL and actual duration belong to the edit project and the asset.
+		if err := tx.Model(episode).Update("status", "done").Error; err != nil {
+			return err
+		}
+		var count int64
+		if err := tx.Model(&model.DirectorAsset{}).Where("user_id = ? AND episode_id = ? AND category = ? AND url = ?",
+			project.UserID, episode.ID, "edited", finalURL).Count(&count).Error; err != nil || count != 0 {
+			return err
+		}
+		title := project.Name
+		if title == "" || title == "剪辑工程" {
+			title = fmt.Sprintf("%s 剪辑成片", episode.Title)
+		}
+		return tx.Create(&model.DirectorAsset{
+			UserID: project.UserID, ProjectID: &episode.ProjectID, EpisodeID: &episode.ID,
+			Name: title, Type: "video", Category: "edited", URL: finalURL, Duration: duration,
+		}).Error
 	})
-	setEditRenderProgress(projectID, "done", 100, "渲染完成")
-	common.SysLog(fmt.Sprintf("云导演剪辑渲染完成: projectId=%d, url=%s, cost=%s", projectID, finalURL, time.Since(renderStart).String()))
 }

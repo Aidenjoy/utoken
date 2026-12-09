@@ -12,6 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 )
 
 // ===== 智能画布：节点图片/视频生成 =====
@@ -330,7 +331,9 @@ func SubmitCanvasVideo(userID int, req CanvasGenRequest) (int, error) {
 		// 其余写入 extras 由前端生成兄弟节点（与图片多产出链路一致）
 		taskIDs := make([]string, 0, count)
 		for i := 0; i < count; i++ {
-			taskID, subErr := videoSvc.SubmitVideoTask(cfg, VideoGenRequest{
+			submitCfg := cfg
+			submitCfg.VideoSubmission = fmt.Sprintf("canvas:%d:%d", genID, i)
+			taskID, subErr := videoSvc.SubmitVideoTask(submitCfg, VideoGenRequest{
 				Prompt:          req.Prompt,
 				ReferenceImages: req.ReferenceImages,
 				Duration:        duration,
@@ -363,6 +366,9 @@ func SubmitCanvasVideo(userID int, req CanvasGenRequest) (int, error) {
 			// MySQL may return zero for an unchanged row, but the checkpoint changes on every submit.
 			if saved.RowsAffected == 0 {
 				return
+			}
+			if common.CreativeRuntime {
+				service.AckCreativeVideoSubmission(taskID)
 			}
 		}
 		finishCanvasVideos(videoSvc, genID, cfg, taskIDs, userID, req.ProjectID)

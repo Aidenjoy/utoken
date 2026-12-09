@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -51,16 +52,45 @@ func UploadReaderToTOS(file io.Reader, filename string, userId int, batchID stri
 	if _, ok := GetTOSUploadConfig(); !ok {
 		return "", "", fmt.Errorf("TOS not configured; set TOS_ACCESS_KEY/TOS_SECRET_KEY/TOS_BUCKET")
 	}
-	content, err := io.ReadAll(file)
-	if err != nil {
-		return "", "", fmt.Errorf("read file: %w", err)
+	stream, ok := file.(io.ReadSeeker)
+	if !ok {
+		// The TOS request needs a content length. Spool non-seekable sources
+		// to a temporary file instead of retaining the complete object in memory.
+		tmp, err := os.CreateTemp("", "tos-upload-*")
+		if err != nil {
+			return "", "", err
+		}
+		defer os.Remove(tmp.Name())
+		defer tmp.Close()
+		if _, err := io.Copy(tmp, file); err != nil {
+			return "", "", fmt.Errorf("read upload body: %w", err)
+		}
+		if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+			return "", "", err
+		}
+		stream = tmp
 	}
-	return UploadBytesToTOS(content, filename, userId, batchID)
+	start, err := stream.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return "", "", err
+	}
+	end, err := stream.Seek(0, io.SeekEnd)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err = stream.Seek(start, io.SeekStart); err != nil {
+		return "", "", err
+	}
+	return uploadTOS(stream, end-start, filename, userId, batchID)
 }
 
-// UploadBytesToTOS uploads raw bytes to TOS under the standard
-// {date}/{userId}_{batchId}/{filename} object key layout.
+// UploadBytesToTOS uploads raw bytes under the standard shared object key layout.
 func UploadBytesToTOS(content []byte, filename string, userId int, batchID string) (publicURL, objectKey string, err error) {
+	return uploadTOS(bytes.NewReader(content), int64(len(content)), filename, userId, batchID)
+}
+
+// uploadTOS sends a sized media stream through the existing TOS client and object layout.
+func uploadTOS(content io.Reader, size int64, filename string, userId int, batchID string) (publicURL, objectKey string, err error) {
 	cfg, ok := GetTOSUploadConfig()
 	if !ok {
 		return "", "", fmt.Errorf("TOS not configured; set TOS_ACCESS_KEY/TOS_SECRET_KEY/TOS_BUCKET")
@@ -70,6 +100,8 @@ func UploadBytesToTOS(content []byte, filename string, userId int, batchID strin
 	if err != nil {
 		return "", "", fmt.Errorf("create TOS client: %w", err)
 	}
+
+	defer client.Close()
 
 	if batchID == "" {
 		batchID = uuid.New().String()
@@ -82,10 +114,11 @@ func UploadBytesToTOS(content []byte, filename string, userId int, batchID strin
 
 	_, err = client.PutObjectV2(ctx, &tos.PutObjectV2Input{
 		PutObjectBasicInput: tos.PutObjectBasicInput{
-			Bucket: cfg.Bucket,
-			Key:    objectKey,
+			Bucket:        cfg.Bucket,
+			Key:           objectKey,
+			ContentLength: size,
 		},
-		Content: bytes.NewReader(content),
+		Content: content,
 	})
 	if err != nil {
 		return "", "", fmt.Errorf("upload to TOS: %w", err)

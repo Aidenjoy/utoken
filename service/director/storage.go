@@ -2,7 +2,6 @@ package director
 
 import (
 	"fmt"
-	"io"
 	"mime/multipart"
 	"net/http"
 	"strings"
@@ -43,11 +42,11 @@ func storeRemoteFileToTOS(remoteURL, filename string, userID, projectID int) (st
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("下载远程文件失败: HTTP %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
+	if resp.ContentLength == 0 {
+		return "", fmt.Errorf("空文件内容")
 	}
-	return storeBytesToTOS(data, filename, userID, projectID)
+	url, _, err := common.UploadReaderToTOS(resp.Body, filename, userID, directorBatchID(projectID))
+	return url, err
 }
 
 // storeHeaderToTOS 将用户上传的文件转存到 TOS，返回可公开访问的 URL；
@@ -59,11 +58,7 @@ func storeHeaderToTOS(header *multipart.FileHeader, userID, projectID int) (stri
 	}
 	defer f.Close()
 	if _, ok := common.GetTOSUploadConfig(); !ok {
-		content, rErr := io.ReadAll(f)
-		if rErr != nil {
-			return "", rErr
-		}
-		return common.SaveUploadLocal(content, header.Filename, userID)
+		return common.SaveUploadLocalReader(f, header.Filename, userID)
 	}
 	url, _, err := common.UploadReaderToTOS(f, header.Filename, userID, directorBatchID(projectID))
 	return url, err
