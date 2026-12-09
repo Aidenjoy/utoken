@@ -1,0 +1,50 @@
+--- a/model/task.go
++++ b/model/task.go
+@@ -458,7 +458,7 @@
+ 
+ func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {
+ 	var tasks []*Task
+-	err := unfinishedTaskQuery(DB).
++	err := unfinishedTaskQuery(DB).Where("(task_id IS NULL OR task_id NOT LIKE ? ESCAPE '!')", "task!_creative-%").
+ 		Where("submit_time < ?", cutoffUnix).
+ 		Order("submit_time").
+ 		Limit(limit).
+@@ -486,7 +486,7 @@
+ 	var tasks []*Task
+ 	var err error
+ 	// get all tasks progress is not 100%
+-	err = unfinishedTaskQuery(DB).Limit(limit).Order("id").Find(&tasks).Error
++	err = unfinishedTaskQuery(DB).Where("(task_id IS NULL OR task_id NOT LIKE ? ESCAPE '!')", "task!_creative-%").Limit(limit).Order("id").Find(&tasks).Error
+ 	if err != nil {
+ 		return nil
+ 	}
+@@ -499,7 +499,7 @@
+ // the scheduler skips creating a row entirely.
+ func HasUnfinishedSyncTasks() bool {
+ 	var id int64
+-	err := unfinishedTaskQuery(DB.Model(&Task{})).
++	err := unfinishedTaskQuery(DB.Model(&Task{})).Where("(task_id IS NULL OR task_id NOT LIKE ? ESCAPE '!')", "task!_creative-%").
+ 		Limit(1).
+ 		Pluck("id", &id).Error
+ 	return err == nil && id != 0
+--- a/model/director_generation.go
++++ b/model/director_generation.go
+@@ -192,7 +192,7 @@
+ func ListPendingDirectorVideoGenerations() ([]*DirectorVideoGeneration, error) {
+ 	var list []*DirectorVideoGeneration
+ 	err := DB.Where("status IN ?", []string{DirectorGenStatusPending, DirectorGenStatusProcessing}).
+-		Where("task_id != ''").
++		Where("task_id != ''").Where("(task_id IS NULL OR task_id NOT LIKE ? ESCAPE '!')", "task!_creative-%").
+ 		Find(&list).Error
+ 	return list, err
+ }
+--- a/model/canvas.go
++++ b/model/canvas.go
+@@ -159,6 +159,7 @@
+ func ListPendingCanvasVideoGenerations() ([]*CanvasGeneration, error) {
+ 	var list []*CanvasGeneration
+ 	err := DB.Where("kind = ? AND status = ? AND task_id != ''", "video", DirectorGenStatusProcessing).
++		Where("(task_id IS NULL OR task_id NOT LIKE ? ESCAPE '!')", "task!_creative-%").
+ 		Find(&list).Error
+ 	return list, err
+ }

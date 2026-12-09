@@ -1,0 +1,38 @@
+services:
+  creative:
+    image: ${CREATIVE_IMAGE:?Set the creative image tag}
+    build:
+      context: .
+    restart: unless-stopped
+    init: true
+    cpus: "${CREATIVE_CONTAINER_CPUS:-2.0}"
+    ports:
+      - "127.0.0.1:${CREATIVE_HTTP_PORT:-3001}:3000"
+    volumes:
+      - creative_data:/data
+    environment:
+      APP_MODE: creative
+      SQL_DSN: ${SQL_DSN:?Set the shared MySQL DSN}
+      LOG_SQL_DSN: ${LOG_SQL_DSN:-}
+      REDIS_CONN_STRING: ${REDIS_CONN_STRING:?Set the shared Redis connection}
+      SESSION_SECRET: ${SESSION_SECRET:?Set the shared session secret}
+      CRYPTO_SECRET: ${CRYPTO_SECRET:?Set the shared crypto secret}
+      CREATIVE_BASE_URL: ${CREATIVE_BASE_URL:?Set the creative HTTPS origin}
+      UTOKEN_BASE_URL: ${UTOKEN_BASE_URL:?Set the account HTTPS origin}
+      CREATIVE_RENDER_CONCURRENCY: ${CREATIVE_RENDER_CONCURRENCY:-1}
+      CREATIVE_FFMPEG_THREADS: ${CREATIVE_FFMPEG_THREADS:-2}
+      CREATIVE_RENDER_TIMEOUT_SECONDS: ${CREATIVE_RENDER_TIMEOUT_SECONDS:-900}
+      CREATIVE_RENDER_REQUIRE_TOS: "true"
+      TOS_ACCESS_KEY: ${TOS_ACCESS_KEY:?Set TOS access key}
+      TOS_SECRET_KEY: ${TOS_SECRET_KEY:?Set TOS secret key}
+      TOS_BUCKET: ${TOS_BUCKET:?Set TOS bucket}
+      TOS_ENDPOINT: ${TOS_ENDPOINT:?Set TOS endpoint}
+      TOS_REGION: ${TOS_REGION:?Set TOS region}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  creative_data:

@@ -1,0 +1,15 @@
+{
+  "home": "/canvas",
+  "workspace": [
+    "/canvas(/[0-9]+)?",
+    "/director(/(assets|settings|(drama|ecommerce|ad|daily)(/[0-9]+(/episode/[0-9]+)?)?))?",
+    "/try-on/(model-studio|free|multi|duo)",
+    "/viral-hero/(hero-design|hero-set|detail-page|detail-images)",
+    "/viral-design/(fashion|merchandise|food|packaging)",
+    "/(keys|wallet|profile|console/topup)"
+  ],
+  "access": [
+    "/(sign-in|sign-up|register|forgot-password|reset|user/reset|otp|oauth(/[^/]+)?|setup|user-agreement|privacy-policy)",
+    "/(401|403|404|500|503|errors/(unauthorized|forbidden|not-found|internal-server-error|maintenance-error))"
+  ]
+}
