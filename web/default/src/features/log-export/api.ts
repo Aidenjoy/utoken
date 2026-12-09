@@ -60,8 +60,30 @@ export async function deleteLogExport(
   return res.data
 }
 
-// 同源 Cookie 鉴权，直接链接下载（Content-Disposition 附件）；
+// 下载必须走带 New-Api-User 请求头的 axios：/api/log-export 整组挂 AdminAuth，
+// window.open 直链只带 Cookie 会被鉴权拒绝（401 未提供 New-Api-User）。
 // 磁盘路径由后端按任务行 TaskID 拼接，不接受客户端文件名。
-export function logExportDownloadUrl(taskId: string): string {
-  return `/api/log-export/download?task_id=${encodeURIComponent(taskId)}`
+export async function downloadLogExport(
+  taskId: string,
+  filename: string
+): Promise<void> {
+  const res = await api.get('/api/log-export/download', {
+    params: { task_id: taskId },
+    responseType: 'blob',
+    disableDuplicate: true,
+  })
+  const blob = res.data as Blob
+  // 业务失败（链接过期/文件已清理等）返回 200 + JSON，不能当作 CSV 落盘。
+  if (blob.type.includes('application/json')) {
+    const body = JSON.parse(await blob.text()) as { message?: string }
+    throw new Error(body.message || '')
+  }
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
 }

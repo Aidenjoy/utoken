@@ -17,13 +17,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Download, RotateCcw, Trash2, X } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { formatTimestamp } from '@/lib/format'
 
-import { logExportDownloadUrl } from '../api'
+import { downloadLogExport } from '../api'
 import type { LogExportTask } from '../types'
 
 // 单个导出任务卡片：排队/生成中/完成/失败、行数、文件大小、24h 下载入口、
@@ -45,10 +47,28 @@ export function LogExportTaskCard(props: {
 }) {
   const { t } = useTranslation()
   const task = props.task
+  const [downloading, setDownloading] = useState(false)
   const active = task.status === 'pending' || task.status === 'running'
   const result = task.result
   const expired = result != null && result.expires_at * 1000 <= Date.now()
   const filename = result?.filename || task.payload?.filename || task.task_id
+
+  // 直链 window.open 带不上 New-Api-User 头会被后端 401，改走鉴权 axios 拉 blob。
+  const handleDownload = async () => {
+    setDownloading(true)
+    try {
+      await downloadLogExport(
+        task.task_id,
+        result?.filename || `${task.task_id}.csv`
+      )
+    } catch (e) {
+      toast.error(
+        e instanceof Error && e.message ? e.message : t('Download failed')
+      )
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   return (
     <li className='rounded-lg border p-3 text-sm'>
@@ -129,10 +149,8 @@ export function LogExportTaskCard(props: {
             variant='outline'
             size='sm'
             className='h-7 px-2 text-xs'
-            disabled={expired}
-            onClick={() =>
-              window.open(logExportDownloadUrl(task.task_id), '_blank')
-            }
+            disabled={expired || downloading}
+            onClick={handleDownload}
           >
             <Download className='size-3.5' />
             {expired ? t('Link Expired') : t('Download')}
