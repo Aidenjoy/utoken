@@ -5081,7 +5081,7 @@ export function ChannelMutateDrawer({
                                   </Select>
                                   <FormDescription>
                                     {t(
-                                      "Upstream grants a free test period. Only upstream cost accounting is affected; user billing is unchanged.",
+                                      "Upstream grants a free test period. Only channel cost accounting is affected; user billing is unchanged.",
                                     )}
                                   </FormDescription>
                                   <FormMessage />

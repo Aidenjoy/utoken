@@ -365,6 +365,18 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'upstream.retro_create': 'Recorded a retroactive upstream credit',
   'upstream.graduation_delete': 'Deleted a graduation record',
   'upstream.recalculate': 'Recalculated upstream cost snapshots',
+  // Channel offers: create / adjust / delete / recalculation
+  'channel_discount.create': 'Created a channel offer',
+  'channel_discount.adjust': 'Adjusted a channel offer',
+  'channel_discount.delete': 'Deleted a channel offer',
+  'channel_discount.recalculate':
+    'Recalculated channel receivable and received snapshots',
+  'channel_discount.recalc_control': 'Controlled a channel recalculation job',
+  // Log async export
+  'log_export.create': 'Created a log export task',
+  'log_export.retry': 'Retried a log export task',
+  'log_export.cancel': 'Cancelled a log export task',
+  'log_export.delete': 'Deleted a log export task',
   // Redemption codes
   'redemption.create':
     'Created {{count}} redemption codes named {{name}} ({{quota}} each)',
@@ -483,7 +495,8 @@ export function getLogCharges(log: UsageLog): {
 export { formatSubscriptionPoints } from '@/lib/format'
 
 /**
- * 管理员视角的毛利 = 用户实付（钱包+代金券）− 上游支付快照。
+ * 管理员视角的毛利 = 用户实付（钱包+代金券）− 渠道实收快照
+ * （upstream_paid_quota = 渠道应收 − 优惠余额抵扣）。
  * 返回 null 表示不可比/未记录（前端显示 —）：无快照、非消费行（退款冲销等）、
  * TaskSettle 差额行（避免与预扣行双计）、订阅行（积分单位不可比）。
  */
@@ -499,7 +512,7 @@ export function getUpstreamProfit(log: UsageLog): number | null {
   return walletQuota + couponQuota - paid
 }
 
-/** 任务毛利 = 任务费用 − 上游支付快照；订阅任务/未记录快照返回 null。 */
+/** 任务毛利 = 任务费用 − 渠道实收快照；订阅任务/未记录快照返回 null。 */
 export function getTaskUpstreamProfit(task: TaskLog): number | null {
   const paid = task.upstream_paid_quota
   if (paid == null || !Number.isFinite(paid)) return null

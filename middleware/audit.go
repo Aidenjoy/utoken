@@ -95,10 +95,18 @@ var auditRouteActions = map[string]string{
 	// 日志
 	"DELETE /api/log/": "log.clear",
 
-	// 上游折扣：手工补录/转正记录删除/重新计算
-	"POST /api/upstream-discounts/retro-graduation":    "upstream.retro_create",
-	"POST /api/upstream-discounts/graduation-delete":   "upstream.graduation_delete",
-	"POST /api/upstream-discounts/recalculate":         "upstream.recalculate",
+	// 渠道优惠：创建/调整/删除/重算与任务控制
+	"POST /api/channel-discounts/":                    "channel_discount.create",
+	"POST /api/channel-discounts/adjust":              "channel_discount.adjust",
+	"POST /api/channel-discounts/delete":              "channel_discount.delete",
+	"POST /api/channel-discounts/recalculate":         "channel_discount.recalculate",
+	"POST /api/channel-discounts/recalculate/control": "channel_discount.recalc_control",
+
+	// 日志异步导出：创建/重试/取消/删除
+	"POST /api/log-export/":       "log_export.create",
+	"POST /api/log-export/retry":  "log_export.retry",
+	"POST /api/log-export/cancel": "log_export.cancel",
+	"POST /api/log-export/delete": "log_export.delete",
 }
 
 // beginAdminAudit 在管理/root 写操作进入 handler 前包装 ResponseWriter，

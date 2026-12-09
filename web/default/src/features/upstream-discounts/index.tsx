@@ -27,7 +27,7 @@ export function UpstreamDiscounts() {
   return (
     <SectionPageLayout fixedContent>
       <SectionPageLayout.Title>
-        {t('Upstream Discounts')}
+        {t('Channel Discounts')}
       </SectionPageLayout.Title>
       <SectionPageLayout.Content>
         <UpstreamDiscountsTable />

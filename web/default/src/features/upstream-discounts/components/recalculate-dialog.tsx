@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -26,33 +26,26 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import { recalculateUpstreamCost } from '../api'
+import {
+  controlChannelDiscountRecalc,
+  listChannelDiscountRecalcJobs,
+  startChannelDiscountRecalc,
+} from '../api'
 import { datetimeLocalToTimestamp } from '../lib'
+import { RecalcJobCard } from './recalc-job-card'
 
-// 重新计算数据：按新口径重算历史日志的上游实付快照——落在测试计划/补录
-// 优惠窗口内的行记 0，窗口外按渠道当前折扣重算（只改上游成本口径，不动
-// 下游计费与日志原始内容）。后端分批限流，单次触达上限返回 has_more + 游标，
-// 这里带 after_id 自动续跑直至扫完；可随时停止，重跑幂等。
+const ACTIVE_POLL_INTERVAL_MS = 2000
 
-interface RecalcProgress {
-  processed: number
-  updated: number
-  tasksUpdated: number
-  statsUpdated: number
-}
-
-export function RecalculateDialog({
-  channelId,
-  open,
-  onOpenChange,
-}: {
+// 渠道重算（异步后台任务）：发起（可选写回范围 / 全量重跑）+ 任务列表
+// （进度/计数/跳过清单，活动时 2s 轮询）+ 暂停/取消/断点续跑。
+// 累计始终从渠道第一条日志起，时间范围只限制写回；任务结束刷新余额与日志。
+export function RecalculateDialog(props: {
   channelId: number
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -61,158 +54,196 @@ export function RecalculateDialog({
   const queryClient = useQueryClient()
   const [startAt, setStartAt] = useState('')
   const [endAt, setEndAt] = useState('')
-  const [running, setRunning] = useState(false)
-  const [progress, setProgress] = useState<RecalcProgress | null>(null)
-  const stopRequested = useRef(false)
+  const [starting, setStarting] = useState(false)
+  const [controlling, setControlling] = useState(false)
+  const prevActiveRef = useRef(false)
 
-  const startTs = datetimeLocalToTimestamp(startAt)
-  const endTs = datetimeLocalToTimestamp(endAt)
-  const rangeValid = startTs === 0 || endTs === 0 || endTs >= startTs
+  const { data: jobs } = useQuery({
+    queryKey: ['channel-recalc-jobs', props.channelId],
+    queryFn: async () => {
+      const result = await listChannelDiscountRecalcJobs(props.channelId)
+      if (!result.success) {
+        throw new Error(
+          result.message || t('Failed to load recalculation jobs')
+        )
+      }
+      return result.data ?? []
+    },
+    enabled: props.open,
+    refetchInterval: (query) => {
+      const data = query.state.data
+      const hasActive = (data ?? []).some(
+        (task) => task.status === 'pending' || task.status === 'running'
+      )
+      return hasActive ? ACTIVE_POLL_INTERVAL_MS : false
+    },
+  })
+
+  // 活动任务全部结束后刷新优惠余额与日志金额（重算写回已生效）。
+  useEffect(() => {
+    const nowActive = (jobs ?? []).some(
+      (task) => task.status === 'pending' || task.status === 'running'
+    )
+    if (prevActiveRef.current && !nowActive) {
+      void queryClient.invalidateQueries({
+        queryKey: ['channel-discounts', props.channelId],
+      })
+      void queryClient.invalidateQueries({
+        queryKey: ['channel-discount-credit', props.channelId],
+      })
+      void queryClient.invalidateQueries({ queryKey: ['logs'] })
+    }
+    prevActiveRef.current = nowActive
+  }, [jobs, props.channelId, queryClient])
 
   const openWithDefaults = (next: boolean) => {
-    if (!next && running) return // 运行中不允许直接关闭，先停止
     if (next) {
       setStartAt('')
       setEndAt('')
-      setProgress(null)
-      stopRequested.current = false
     }
-    onOpenChange(next)
+    props.onOpenChange(next)
   }
 
-  const run = async () => {
-    if (running || !rangeValid) return
-    setRunning(true)
-    stopRequested.current = false
-    const totals: RecalcProgress = {
-      processed: 0,
-      updated: 0,
-      tasksUpdated: 0,
-      statsUpdated: 0,
-    }
-    setProgress({ ...totals })
-    let cursor = 0
-    let stopped = false
+  const startTs = datetimeLocalToTimestamp(startAt)
+  const endTs = datetimeLocalToTimestamp(endAt)
+  const rangeValid =
+    (startAt === '') === (endAt === '') && (startTs === 0 || endTs >= startTs)
+  const hasActive = (jobs ?? []).some(
+    (task) => task.status === 'pending' || task.status === 'running'
+  )
+
+  const start = async (restart: boolean) => {
+    if (!rangeValid || starting) return
+    setStarting(true)
     try {
-      for (;;) {
-        const result = await recalculateUpstreamCost({
-          channel_id: channelId,
-          start_at: startTs,
-          end_at: endTs,
-          after_id: cursor,
-        })
-        if (!result.success || !result.data) {
-          toast.error(result.message || t('Failed to recalculate'))
-          return
-        }
-        totals.processed += result.data.processed
-        totals.updated += result.data.updated
-        totals.tasksUpdated += result.data.tasks_updated
-        totals.statsUpdated += result.data.stats_updated
-        setProgress({ ...totals })
-        if (!result.data.has_more) break
-        cursor = result.data.last_id
-        if (stopRequested.current) {
-          stopped = true
-          break
-        }
+      const result = await startChannelDiscountRecalc({
+        channel_id: props.channelId,
+        start_at: startTs,
+        end_at: endTs,
+        restart,
+      })
+      if (!result.success) {
+        toast.error(result.message || t('Failed to start recalculation'))
+        return
       }
-      if (stopped) {
-        toast.info(t('Recalculation stopped'))
-      } else {
-        toast.success(t('Recalculation finished'))
-      }
-      void queryClient.invalidateQueries({ queryKey: ['logs'] })
-      void queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
+      toast.success(t('Recalculation started'))
+      void queryClient.invalidateQueries({
+        queryKey: ['channel-recalc-jobs', props.channelId],
+      })
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : t('Failed to recalculate'))
+      toast.error(
+        e instanceof Error ? e.message : t('Failed to start recalculation')
+      )
     } finally {
-      setRunning(false)
+      setStarting(false)
+    }
+  }
+
+  const control = async (
+    taskId: string,
+    action: 'pause' | 'cancel' | 'resume'
+  ) => {
+    if (controlling) return
+    setControlling(true)
+    try {
+      const result = await controlChannelDiscountRecalc({
+        task_id: taskId,
+        action,
+      })
+      if (!result.success) {
+        toast.error(result.message || t('Failed to control recalculation'))
+        return
+      }
+      void queryClient.invalidateQueries({
+        queryKey: ['channel-recalc-jobs', props.channelId],
+      })
+    } catch (e: unknown) {
+      toast.error(
+        e instanceof Error ? e.message : t('Failed to control recalculation')
+      )
+    } finally {
+      setControlling(false)
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={openWithDefaults}>
-      <DialogContent className='sm:max-w-[460px]'>
+    <Dialog open={props.open} onOpenChange={openWithDefaults}>
+      <DialogContent className='sm:max-w-[640px]'>
         <DialogHeader>
-          <DialogTitle>{t('Recalculate Data')}</DialogTitle>
+          <DialogTitle>{t('Channel Recalculation')}</DialogTitle>
           <DialogDescription>
             {t(
-              'Recalculate upstream cost snapshots in usage and task logs: rows inside trial or retro credit windows become 0, other rows use the current channel discounts. Only upstream cost fields change; user billing amounts and raw log content are never touched.'
+              'Accumulation always starts from the first log of the channel; the time range only limits which rows are written back. Runs in the background and can be paused or resumed.'
             )}
           </DialogDescription>
         </DialogHeader>
         <div className='space-y-4'>
           <div className='grid grid-cols-2 gap-2'>
             <div className='space-y-2'>
-              <Label htmlFor='recalc-start'>{t('Start At')}</Label>
+              <Label htmlFor='channel-recalc-start'>
+                {t('Write-back Start')}
+              </Label>
               <Input
-                id='recalc-start'
+                id='channel-recalc-start'
                 type='datetime-local'
                 value={startAt}
-                disabled={running}
                 onChange={(e) => setStartAt(e.target.value)}
               />
             </div>
             <div className='space-y-2'>
-              <Label htmlFor='recalc-end'>{t('End At')}</Label>
+              <Label htmlFor='channel-recalc-end'>{t('Write-back End')}</Label>
               <Input
-                id='recalc-end'
+                id='channel-recalc-end'
                 type='datetime-local'
                 value={endAt}
-                disabled={running}
                 onChange={(e) => setEndAt(e.target.value)}
               />
             </div>
           </div>
-          <p className='text-muted-foreground text-xs'>
-            {t('Leave empty to cover all history')}
-          </p>
           {!rangeValid && (
             <p className='text-destructive text-xs'>
-              {t('End time must not be earlier than start time')}
+              {t('Range must be paired and end must not be earlier than start')}
             </p>
           )}
-          {progress && (
-            <div className='text-muted-foreground grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg border p-3 text-xs'>
-              <span>
-                {t('Processed')}: {progress.processed}
-              </span>
-              <span>
-                {t('Logs Updated')}: {progress.updated}
-              </span>
-              <span>
-                {t('Tasks Updated')}: {progress.tasksUpdated}
-              </span>
-              <span>
-                {t('Stats Updated')}: {progress.statsUpdated}
-              </span>
-            </div>
-          )}
-        </div>
-        <DialogFooter>
-          <Button
-            variant='outline'
-            onClick={() => onOpenChange(false)}
-            disabled={running}
-          >
-            {t('Cancel')}
-          </Button>
-          {running ? (
+          <div className='flex flex-wrap items-center gap-2'>
             <Button
-              variant='destructive'
-              onClick={() => {
-                stopRequested.current = true
-              }}
+              disabled={!rangeValid || starting || hasActive}
+              onClick={() => void start(false)}
             >
-              {t('Stop')}
+              {starting ? t('Starting...') : t('Start Recalculation')}
             </Button>
-          ) : (
-            <Button onClick={() => void run()} disabled={!rangeValid}>
-              {t('Start Recalculation')}
+            <Button
+              variant='outline'
+              disabled={!rangeValid || starting || hasActive}
+              onClick={() => void start(true)}
+            >
+              {t('Full Restart')}
             </Button>
-          )}
-        </DialogFooter>
+            {hasActive && (
+              <span className='text-muted-foreground text-xs'>
+                {t('A recalculation is already running for this channel')}
+              </span>
+            )}
+          </div>
+          <div className='max-h-[400px] space-y-2 overflow-y-auto'>
+            {(jobs ?? []).length === 0 ? (
+              <p className='text-muted-foreground text-xs'>
+                {t('No recalculation jobs yet')}
+              </p>
+            ) : (
+              <ul className='space-y-2'>
+                {(jobs ?? []).map((task) => (
+                  <RecalcJobCard
+                    key={task.task_id}
+                    task={task}
+                    onControl={(taskId, action) => void control(taskId, action)}
+                    busy={controlling}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
       </DialogContent>
     </Dialog>
   )

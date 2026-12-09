@@ -24,6 +24,9 @@ const (
 	SystemTaskTypeMidjourneyPoll     = "midjourney_poll"
 	SystemTaskTypeAsyncTaskPoll      = "async_task_poll"
 	SystemTaskTypeAssetStatusPoll    = "asset_status_poll"
+	SystemTaskTypeChannelRecalc      = "channel_recalc"
+	SystemTaskTypeLogExport          = "log_export"
+	SystemTaskTypeLogExportCleanup   = "log_export_cleanup"
 )
 
 var ErrSystemTaskLockLost = errors.New("system task lock lost")
@@ -93,6 +96,14 @@ func GenerateSystemTaskID() (string, error) {
 }
 
 func CreateSystemTask(taskType string, payload any, state any) (*SystemTask, error) {
+	return CreateSystemTaskWithActiveKey(taskType, taskType, payload, state)
+}
+
+// CreateSystemTaskWithActiveKey 与 CreateSystemTask 相同，但显式指定活动去重键：
+// 默认键=任务类型（同类型全局仅一个活动任务）；渠道重算用 "channel_recalc:<id>"
+// 按渠道去重（不同渠道可排队）；日志导出用独立随机键（每次导出独立排队）。
+// 键冲突（唯一索引）时返回错误，调用方回查活动任务实现幂等。
+func CreateSystemTaskWithActiveKey(taskType string, activeKey string, payload any, state any) (*SystemTask, error) {
 	taskID, err := GenerateSystemTaskID()
 	if err != nil {
 		return nil, err
@@ -110,7 +121,7 @@ func CreateSystemTask(taskType string, payload any, state any) (*SystemTask, err
 		TaskID:    taskID,
 		Type:      taskType,
 		Status:    SystemTaskStatusPending,
-		ActiveKey: &taskType,
+		ActiveKey: &activeKey,
 		Payload:   payloadText,
 		State:     stateText,
 	}
@@ -119,6 +130,20 @@ func CreateSystemTask(taskType string, payload any, state any) (*SystemTask, err
 		return nil, err
 	}
 	return task, nil
+}
+
+// GetActiveSystemTaskByActiveKey 按活动去重键查找活动任务（pending/running）。
+func GetActiveSystemTaskByActiveKey(activeKey string) (*SystemTask, error) {
+	var task SystemTask
+	err := DB.Where("active_key = ? AND status IN ?", activeKey, activeSystemTaskStatuses()).
+		First(&task).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &task, nil
 }
 
 func GetSystemTaskByTaskID(taskID string) (*SystemTask, error) {
@@ -130,6 +155,15 @@ func GetSystemTaskByTaskID(taskID string) (*SystemTask, error) {
 		return nil, err
 	}
 	return &task, nil
+}
+
+// DeleteSystemTaskByTaskID 删除终态任务行（仅导出任务清理用；活动任务拒绝）。
+// 财务/重算类任务不走此入口，保留审计痕迹。
+func DeleteSystemTaskByTaskID(taskID string) (bool, error) {
+	result := DB.Where("task_id = ? AND status IN ?", taskID,
+		[]string{string(SystemTaskStatusSucceeded), string(SystemTaskStatusFailed)}).
+		Delete(&SystemTask{})
+	return result.RowsAffected > 0, result.Error
 }
 
 func GetActiveSystemTask(taskType string) (*SystemTask, error) {

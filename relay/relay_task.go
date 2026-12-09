@@ -736,6 +736,10 @@ func TaskModel2Dto(task *model.Task) *dto.TaskDto {
 		ratio := task.UpstreamDiscount
 		result.UpstreamPaidQuota = &paid
 		result.UpstreamDiscount = &ratio
+		receivable := task.UpstreamReceivableQuota
+		deducted := task.UpstreamCreditDeducted
+		result.UpstreamReceivableQuota = &receivable
+		result.UpstreamCreditDeducted = &deducted
 	}
 	return result
 }

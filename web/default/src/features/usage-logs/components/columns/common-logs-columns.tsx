@@ -384,14 +384,42 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
       ]
     : []
 
-  // 上游实收/毛利（仅管理员日志页）：实收 = 返利净值（读时注入）回退实付快照；
-  // 快照缺失显示 —；退款冲销行上游金额为负；毛利对订阅/差额结算/非消费行
-  // 不可比，显示 —（见 getUpstreamProfit）。
+  // 渠道应收/实收/毛利（仅管理员日志页）：应收 = tokens × 官方价 × 快照因子
+  // （未优惠窗口内 100% 官方价），历史行缺应收键时回退实收快照；
+  // 实收 = 应收 − 优惠余额抵扣（upstream_paid_quota）；快照缺失显示 —；
+  // 退款冲销行渠道金额为负；毛利对订阅/差额结算/非消费行不可比，显示 —
+  // （见 getUpstreamProfit）。
   const upstreamAdminColumns: ColumnDef<UsageLog>[] = isAdmin
     ? [
         {
+          id: 'channel_receivable',
+          header: t('Channel Receivable'),
+          meta: { mobileHidden: true },
+          cell: ({ row }) => {
+            const adminInfo = parseLogOther(row.original.other)?.admin_info
+            const paid = adminInfo?.upstream_paid_quota
+            const receivable = adminInfo?.channel_receivable_quota ?? paid
+            if (receivable == null || !Number.isFinite(receivable)) {
+              return <span className='text-muted-foreground/60 text-xs'>—</span>
+            }
+            return (
+              <span
+                className={cn(
+                  'font-mono text-xs tabular-nums',
+                  receivable < 0
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-muted-foreground'
+                )}
+              >
+                {formatLogQuota(receivable)}
+              </span>
+            )
+          },
+          size: 110,
+        },
+        {
           id: 'upstream_paid',
-          header: t('Upstream Received'),
+          header: t('Channel Received'),
           meta: { mobileHidden: true },
           cell: ({ row }) => {
             const adminInfo = parseLogOther(row.original.other)?.admin_info
@@ -399,18 +427,16 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
             if (paid == null || !Number.isFinite(paid)) {
               return <span className='text-muted-foreground/60 text-xs'>—</span>
             }
-            const net = adminInfo?.upstream_net_quota
-            const value = net != null && Number.isFinite(net) ? net : paid
             return (
               <span
                 className={cn(
                   'font-mono text-xs tabular-nums',
-                  value < 0
+                  paid < 0
                     ? 'text-red-600 dark:text-red-400'
                     : 'text-muted-foreground'
                 )}
               >
-                {formatLogQuota(value)}
+                {formatLogQuota(paid)}
               </span>
             )
           },

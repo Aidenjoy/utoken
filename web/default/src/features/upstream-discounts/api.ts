@@ -19,19 +19,21 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 
 import type {
+  ChannelDiscountAdjustInput,
+  ChannelDiscountCreateInput,
+  ChannelDiscountDeleteInput,
+  ChannelDiscountMutationResponse,
+  ChannelRecalcControlInput,
+  ChannelRecalcJobsResponse,
+  ChannelRecalcStartInput,
+  ChannelRecalcTaskResponse,
+  GetChannelCreditStatusResponse,
+  GetChannelDiscountsResponse,
   GetUpstreamDiscountsResponse,
   GetUpstreamTrialDataResponse,
-  GraduationAdjustmentInput,
-  GraduationDeleteInput,
-  RetroGraduationInput,
   SaveUpstreamDiscountsResponse,
-  SaveUpstreamTrialPlanInput,
   UpstreamDiscountMap,
   UpstreamDiscountsStatusResponse,
-  UpstreamRebateInput,
-  UpstreamRecalculateInput,
-  UpstreamRecalculateResponse,
-  UpstreamTrialMutationResponse,
 } from './types'
 
 export async function getUpstreamDiscounts(
@@ -59,6 +61,7 @@ export async function saveUpstreamDiscounts(
   return res.data
 }
 
+// 历史档案只读：旧测试计划/转正记录/返利数据保留可查，不再提供写入口。
 export async function getUpstreamTrialData(
   channelId: number
 ): Promise<GetUpstreamTrialDataResponse> {
@@ -68,56 +71,75 @@ export async function getUpstreamTrialData(
   return res.data
 }
 
-export async function saveUpstreamTrialPlan(
-  input: SaveUpstreamTrialPlanInput
-): Promise<UpstreamTrialMutationResponse> {
-  const res = await api.post('/api/upstream-discounts/trial-plan', input)
-  return res.data
-}
+// ============================================================================
+// 渠道优惠（统一优惠记录）
+// ============================================================================
 
-export async function graduateUpstreamTrialChannel(
+export async function getChannelDiscounts(
   channelId: number
-): Promise<UpstreamTrialMutationResponse> {
-  const res = await api.post('/api/upstream-discounts/graduate', {
-    channel_id: channelId,
+): Promise<GetChannelDiscountsResponse> {
+  const res = await api.get('/api/channel-discounts', {
+    params: { channel_id: channelId },
   })
   return res.data
 }
 
-export async function adjustUpstreamGraduation(
-  input: GraduationAdjustmentInput
-): Promise<UpstreamTrialMutationResponse> {
+export async function getChannelDiscountCreditStatus(
+  channelId: number
+): Promise<GetChannelCreditStatusResponse> {
+  const res = await api.get('/api/channel-discounts/credit-status', {
+    params: { channel_id: channelId },
+  })
+  return res.data
+}
+
+export async function createChannelDiscount(
+  input: ChannelDiscountCreateInput
+): Promise<ChannelDiscountMutationResponse> {
+  const res = await api.post('/api/channel-discounts', input)
+  return res.data
+}
+
+export async function adjustChannelDiscount(
+  input: ChannelDiscountAdjustInput
+): Promise<ChannelDiscountMutationResponse> {
+  const res = await api.post('/api/channel-discounts/adjust', input)
+  return res.data
+}
+
+export async function deleteChannelDiscount(
+  input: ChannelDiscountDeleteInput
+): Promise<ChannelDiscountMutationResponse> {
+  const res = await api.post('/api/channel-discounts/delete', input)
+  return res.data
+}
+
+// ============================================================================
+// 渠道重算（异步后台任务）
+// ============================================================================
+
+export async function startChannelDiscountRecalc(
+  input: ChannelRecalcStartInput
+): Promise<ChannelRecalcTaskResponse> {
+  const res = await api.post('/api/channel-discounts/recalculate', input)
+  return res.data
+}
+
+export async function listChannelDiscountRecalcJobs(
+  channelId: number
+): Promise<ChannelRecalcJobsResponse> {
+  const res = await api.get('/api/channel-discounts/recalculate/jobs', {
+    params: { channel_id: channelId },
+  })
+  return res.data
+}
+
+export async function controlChannelDiscountRecalc(
+  input: ChannelRecalcControlInput
+): Promise<ChannelRecalcTaskResponse> {
   const res = await api.post(
-    '/api/upstream-discounts/graduation-adjustment',
+    '/api/channel-discounts/recalculate/control',
     input
   )
-  return res.data
-}
-
-export async function saveUpstreamRebate(
-  input: UpstreamRebateInput
-): Promise<UpstreamTrialMutationResponse> {
-  const res = await api.post('/api/upstream-discounts/rebate', input)
-  return res.data
-}
-
-export async function createRetroGraduation(
-  input: RetroGraduationInput
-): Promise<UpstreamTrialMutationResponse> {
-  const res = await api.post('/api/upstream-discounts/retro-graduation', input)
-  return res.data
-}
-
-export async function deleteUpstreamGraduation(
-  input: GraduationDeleteInput
-): Promise<UpstreamTrialMutationResponse> {
-  const res = await api.post('/api/upstream-discounts/graduation-delete', input)
-  return res.data
-}
-
-export async function recalculateUpstreamCost(
-  input: UpstreamRecalculateInput
-): Promise<UpstreamRecalculateResponse> {
-  const res = await api.post('/api/upstream-discounts/recalculate', input)
   return res.data
 }

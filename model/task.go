@@ -145,6 +145,10 @@ type Task struct {
 	// JSON 列写入互相覆盖（同 ResolveAttempts 的考量）。0 表示未记录。
 	UpstreamPaidQuota int     `json:"-" gorm:"column:upstream_paid_quota"`
 	UpstreamDiscount  float64 `json:"-" gorm:"column:upstream_discount"`
+	// UpstreamReceivableQuota/UpstreamCreditDeducted 渠道应收（官方价×窗口/折扣
+	// 因子）与余额抵扣快照：实收 = 应收 − 抵扣。与实收列同步定向更新。
+	UpstreamReceivableQuota int `json:"-" gorm:"column:upstream_receivable_quota"`
+	UpstreamCreditDeducted  int `json:"-" gorm:"column:upstream_credit_deducted"`
 	// UpstreamSnapshotted 标记快照已写入：测试渠道快照 paid=0 且 ratio=0，
 	// 与「未记录」的零值无法区分，必须靠独立标记（历史行无此列时按
 	// paid/ratio 非零兜底判定）。退款清零时复位。
@@ -268,14 +272,19 @@ func (t *Task) MarkDeleted() error {
 // UpdateUpstreamPaid 定向更新上游支付快照（结算回填/按次提交），不触碰其他
 // 字段，避免覆盖轮询并发写入。测试渠道 paid=0/ratio=0 也是有效快照，
 // 由 upstream_snapshotted 标记区分「未记录」。清除快照走 ClearUpstreamPaid。
-func (t *Task) UpdateUpstreamPaid(paid int, ratio float64) error {
+// receivable/deducted 为渠道应收与余额抵扣快照（实收 = 应收 − 抵扣）。
+func (t *Task) UpdateUpstreamPaid(paid int, ratio float64, receivable int, deducted int) error {
 	t.UpstreamPaidQuota = paid
 	t.UpstreamDiscount = ratio
+	t.UpstreamReceivableQuota = receivable
+	t.UpstreamCreditDeducted = deducted
 	t.UpstreamSnapshotted = true
 	return DB.Model(&Task{}).Where("id = ?", t.ID).Updates(map[string]any{
-		"upstream_paid_quota":  paid,
-		"upstream_discount":    ratio,
-		"upstream_snapshotted": true,
+		"upstream_paid_quota":       paid,
+		"upstream_discount":         ratio,
+		"upstream_receivable_quota": receivable,
+		"upstream_credit_deducted":  deducted,
+		"upstream_snapshotted":      true,
 	}).Error
 }
 
@@ -283,26 +292,32 @@ func (t *Task) UpdateUpstreamPaid(paid int, ratio float64) error {
 func (t *Task) ClearUpstreamPaid() error {
 	t.UpstreamPaidQuota = 0
 	t.UpstreamDiscount = 0
+	t.UpstreamReceivableQuota = 0
+	t.UpstreamCreditDeducted = 0
 	t.UpstreamSnapshotted = false
 	return DB.Model(&Task{}).Where("id = ?", t.ID).Updates(map[string]any{
-		"upstream_paid_quota":  0,
-		"upstream_discount":    0,
-		"upstream_snapshotted": false,
+		"upstream_paid_quota":       0,
+		"upstream_discount":         0,
+		"upstream_receivable_quota": 0,
+		"upstream_credit_deducted":  0,
+		"upstream_snapshotted":      false,
 	}).Error
 }
 
 // UpdateTaskUpstreamPaidByTaskID 「重新计算」按对外 task_id 定向修正任务上游
 // 快照：只修正仍持有快照的任务（退款已清除快照的不回写），不触碰其他字段。
 // 返回修正行数（任务不存在或已清快照时为 0）。
-func UpdateTaskUpstreamPaidByTaskID(taskID string, paid int, ratio float64) (int64, error) {
+func UpdateTaskUpstreamPaidByTaskID(taskID string, paid int, ratio float64, receivable int, deducted int) (int64, error) {
 	if taskID == "" {
 		return 0, nil
 	}
 	res := DB.Model(&Task{}).
 		Where("task_id = ? AND upstream_snapshotted = ?", taskID, true).
 		Updates(map[string]any{
-			"upstream_paid_quota": paid,
-			"upstream_discount":   ratio,
+			"upstream_paid_quota":       paid,
+			"upstream_discount":         ratio,
+			"upstream_receivable_quota": receivable,
+			"upstream_credit_deducted":  deducted,
 		})
 	return res.RowsAffected, res.Error
 }
@@ -445,14 +460,7 @@ func TaskGetAllUserTask(userId int, startIdx int, num int, queryParams SyncTaskQ
 	return tasks
 }
 
-func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*Task {
-	var tasks []*Task
-	var err error
-
-	// 初始化查询构建器
-	query := DB
-
-	// 添加过滤条件
+func applyTaskListFilters(query *gorm.DB, queryParams SyncTaskQueryParams) *gorm.DB {
 	if queryParams.ChannelID != "" {
 		query = query.Where("channel_id = ?", queryParams.ChannelID)
 	}
@@ -481,14 +489,30 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 	if queryParams.EndTimestamp != 0 {
 		query = query.Where("submit_time <= ?", queryParams.EndTimestamp)
 	}
+	return query
+}
 
-	// 获取数据
-	err = query.Order("id desc").Limit(num).Offset(startIdx).Find(&tasks).Error
+func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*Task {
+	var tasks []*Task
+	query := applyTaskListFilters(DB, queryParams)
+	err := query.Order("id desc").Limit(num).Offset(startIdx).Find(&tasks).Error
 	if err != nil {
 		return nil
 	}
 
 	return tasks
+}
+
+// TaskScanForExport 导出专用分批扫描：主键游标 id 升序（afterId 传上一批末行
+// id），与列表筛选同源。只读，不改任何行。
+func TaskScanForExport(queryParams SyncTaskQueryParams, afterId int64, limit int) ([]*Task, error) {
+	tasks := make([]*Task, 0, limit)
+	query := applyTaskListFilters(DB, queryParams).Where("id > ?", afterId)
+	if err := query.Order("id").Limit(limit).Find(&tasks).Error; err != nil {
+		return nil, err
+	}
+	AttachTaskChannelMeta(tasks)
+	return tasks, nil
 }
 
 func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {

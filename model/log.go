@@ -931,10 +931,33 @@ func upstreamPaidFromOther(other map[string]interface{}) int {
 	return 0
 }
 
+// MergeUpstreamSnapshotIntoAdminInfo 把渠道成本快照统一写入 admin_info：
+// upstream_paid_quota（渠道实收）、upstream_discount（快照折扣/窗口因子）、
+// upstream_official_quota（官方价基准）、channel_receivable_quota（渠道应收）、
+// channel_credit_deducted（余额抵扣，0 时清除键）、channel_full_price
+// （未优惠时间窗口内 100% 原价，false 时清除键）。热路径与重算/回填共用，
+// 保证键口径一致。
+func MergeUpstreamSnapshotIntoAdminInfo(adminInfo map[string]interface{}, paid int, ratio float64, official int, receivable int, deducted int, fullPrice bool) {
+	adminInfo["upstream_paid_quota"] = paid
+	adminInfo["upstream_discount"] = ratio
+	adminInfo["upstream_official_quota"] = official
+	adminInfo["channel_receivable_quota"] = receivable
+	if deducted != 0 {
+		adminInfo["channel_credit_deducted"] = deducted
+	} else {
+		delete(adminInfo, "channel_credit_deducted")
+	}
+	if fullPrice {
+		adminInfo["channel_full_price"] = true
+	} else {
+		delete(adminInfo, "channel_full_price")
+	}
+}
+
 // mergeUpstreamPaidIntoOther 把上游支付快照合并进日志 other 的 admin_info 下，
 // 保留既有键；other 为空或非法时新建对象。合并失败时返回原串，绝不阻断回填。
 // clamp 非 nil 且行内尚无饱和标记时补记审计（提交时已记录的优先保留）。
-func mergeUpstreamPaidIntoOther(otherStr string, paid int, ratio float64, official int, clamp *common.QuotaClamp) string {
+func mergeUpstreamPaidIntoOther(otherStr string, paid int, ratio float64, official int, receivable int, deducted int, fullPrice bool, clamp *common.QuotaClamp) string {
 	other := map[string]interface{}{}
 	if strings.TrimSpace(otherStr) != "" {
 		_ = common.UnmarshalJsonStr(otherStr, &other)
@@ -943,9 +966,7 @@ func mergeUpstreamPaidIntoOther(otherStr string, paid int, ratio float64, offici
 	if adminInfo == nil {
 		adminInfo = map[string]interface{}{}
 	}
-	adminInfo["upstream_paid_quota"] = paid
-	adminInfo["upstream_discount"] = ratio
-	adminInfo["upstream_official_quota"] = official
+	MergeUpstreamSnapshotIntoAdminInfo(adminInfo, paid, ratio, official, receivable, deducted, fullPrice)
 	if clamp != nil {
 		if _, exists := adminInfo["quota_saturation"]; !exists {
 			adminInfo["quota_saturation"] = clamp.AuditMap()
@@ -963,7 +984,7 @@ func mergeUpstreamPaidIntoOther(otherStr string, paid int, ratio float64, offici
 // 消费日志行（上游对账唯一计入行）的 other.admin_info，不改动资金字段。
 // 与 UpdateTaskConsumeLogUsage 分开调用：快照必须用 adaptor 调整后的最终
 // BillingContext 计算，而 tokens 回填发生在 adaptor 调整之前。
-func UpdateTaskConsumeLogUpstreamPaid(taskID string, paid int, ratio float64, official int, clamp *common.QuotaClamp) (int64, error) {
+func UpdateTaskConsumeLogUpstreamPaid(taskID string, paid int, ratio float64, official int, receivable int, deducted int, fullPrice bool, clamp *common.QuotaClamp) (int64, error) {
 	if taskID == "" {
 		return 0, nil
 	}
@@ -979,17 +1000,22 @@ func UpdateTaskConsumeLogUpstreamPaid(taskID string, paid int, ratio float64, of
 		return 0, err
 	}
 	res := LOG_DB.Model(&Log{}).Where("id = ?", pre.Id).
-		Update("other", mergeUpstreamPaidIntoOther(pre.Other, paid, ratio, official, clamp))
+		Update("other", mergeUpstreamPaidIntoOther(pre.Other, paid, ratio, official, receivable, deducted, fullPrice, clamp))
 	return res.RowsAffected, res.Error
 }
 
 // TaskConsumeLogUpstreamSnapshot 任务预扣消费日志行上的上游支付快照（调用时点口径）。
 // Present=false 表示该行从未写过快照（未配置折扣或历史行），退款不得据此冲销。
+// Receivable/Deducted 为渠道应收与余额抵扣（老快照缺失时 Receivable 回退 Paid、
+// Deducted=0，冲销口径与改造前一致）。
 type TaskConsumeLogUpstreamSnapshot struct {
-	Paid     int
-	Ratio    float64
-	Official int
-	Present  bool
+	Paid       int
+	Ratio      float64
+	Official   int
+	Receivable int
+	Deducted   int
+	FullPrice  bool
+	Present    bool
 }
 
 // GetTaskConsumeLogUpstreamPaid 读取任务预扣消费日志行的上游支付快照。
@@ -1043,7 +1069,35 @@ func GetTaskConsumeLogUpstreamPaid(taskID string) (*TaskConsumeLogUpstreamSnapsh
 			snapshot.Official = common.QuotaRound(f)
 		}
 	}
+	if receivable, ok := adminInfoQuotaValue(adminInfo, "channel_receivable_quota"); ok {
+		snapshot.Receivable = receivable
+	} else {
+		snapshot.Receivable = snapshot.Paid // 老快照无应收列：实收即应收（无抵扣）
+	}
+	if deducted, ok := adminInfoQuotaValue(adminInfo, "channel_credit_deducted"); ok {
+		snapshot.Deducted = deducted
+	}
+	snapshot.FullPrice, _ = adminInfo["channel_full_price"].(bool)
 	return snapshot, nil
+}
+
+// adminInfoQuotaValue 读取 admin_info 里的 quota 快照值（带符号）。
+// live 路径为 int；JSON 反序列化回来可能是 float64/json.Number，统一走
+// quota 数学 helper；键不存在返回 ok=false，绝不把缺失当 0。
+func adminInfoQuotaValue(adminInfo map[string]interface{}, key string) (int, bool) {
+	switch v := adminInfo[key].(type) {
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case float64:
+		return common.QuotaRound(v), true
+	case json.Number:
+		if f, err := v.Float64(); err == nil {
+			return common.QuotaRound(f), true
+		}
+	}
+	return 0, false
 }
 
 // applyCommonStatusFilter 按接口成功/失败状态过滤日志（通用日志列表用）。口径与前端
@@ -1061,45 +1115,146 @@ func applyCommonStatusFilter(tx *gorm.DB, status string) *gorm.DB {
 	}
 }
 
-func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, upstreamRequestId string, taskID string, status string) (logs []*Log, total int64, err error) {
-	var tx *gorm.DB
-	if logType == LogTypeUnknown {
-		tx = LOG_DB
-	} else {
-		tx = LOG_DB.Where("logs.type = ?", logType)
-	}
+// LogListFilter 管理端日志列表/导出共用的筛选条件（与 GetAllLogs 查询参数同源）。
+type LogListFilter struct {
+	LogType           int
+	StartTimestamp    int64
+	EndTimestamp      int64
+	ModelName         string
+	Username          string
+	TokenName         string
+	Channel           int
+	Group             string
+	RequestId         string
+	UpstreamRequestId string
+	TaskID            string
+	Status            string
+}
 
-	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", modelName); err != nil {
+func applyLogListFilters(tx *gorm.DB, filter LogListFilter) (*gorm.DB, error) {
+	if filter.LogType != LogTypeUnknown {
+		tx = tx.Where("logs.type = ?", filter.LogType)
+	}
+	var err error
+	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", filter.ModelName); err != nil {
+		return nil, err
+	}
+	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", filter.Username); err != nil {
+		return nil, err
+	}
+	if filter.TokenName != "" {
+		tx = tx.Where("logs.token_name = ?", filter.TokenName)
+	}
+	if filter.RequestId != "" {
+		tx = tx.Where("logs.request_id = ?", filter.RequestId)
+	}
+	if filter.UpstreamRequestId != "" {
+		tx = tx.Where("logs.upstream_request_id = ?", filter.UpstreamRequestId)
+	}
+	if filter.StartTimestamp != 0 {
+		tx = tx.Where("logs.created_at >= ?", filter.StartTimestamp)
+	}
+	if filter.EndTimestamp != 0 {
+		tx = tx.Where("logs.created_at <= ?", filter.EndTimestamp)
+	}
+	if filter.Channel != 0 {
+		tx = tx.Where("logs.channel_id = ?", filter.Channel)
+	}
+	if filter.Group != "" {
+		tx = tx.Where("logs."+logGroupCol+" = ?", filter.Group)
+	}
+	if filter.TaskID != "" {
+		tx = tx.Where("logs.other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, filter.TaskID))
+	}
+	return applyCommonStatusFilter(tx, filter.Status), nil
+}
+
+// ScanLogsForExport 导出专用分批扫描：非 ClickHouse 按主键游标（id 升序，
+// afterId 传上一批末行 id）；ClickHouse 无稳定主键，按列表同款稳定排序 +
+// offset 分页（offset 传已扫行数）。只读，不改任何行。
+func ScanLogsForExport(filter LogListFilter, afterId int64, offset int, limit int) ([]*Log, error) {
+	tx, err := applyLogListFilters(LOG_DB.Model(&Log{}), filter)
+	if err != nil {
+		return nil, err
+	}
+	logs := make([]*Log, 0, limit)
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		err = tx.Order(clickHouseLogOrder("logs.")).Limit(limit).Offset(offset).Find(&logs).Error
+	} else {
+		err = tx.Where("logs.id > ?", afterId).Order("logs.id").Limit(limit).Find(&logs).Error
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := attachLogChannelNames(logs); err != nil {
+		return nil, err
+	}
+	return logs, nil
+}
+
+// SumChannelUpstreamSnapshotTail 汇总渠道 id > afterId 的 consume/refund 行
+// 快照合计（应收/抵扣，带符号），供重算收尾在渠道行锁内补齐运行期间热路径
+// 写入的行。无快照的行贡献 0；老快照缺应收列时回退实付。仅支持有主键的
+// 日志库（ClickHouse 无稳定 id，重算整体不支持）。
+func SumChannelUpstreamSnapshotTail(channelId int, afterId int) (int64, int64, error) {
+	var receivableSum, deductedSum int64
+	cursor := afterId
+	for {
+		logs := make([]*Log, 0, 500)
+		err := LOG_DB.Model(&Log{}).
+			Where("channel_id = ? AND type IN (?, ?) AND id > ?", channelId, LogTypeConsume, LogTypeRefund, cursor).
+			Order("id").Limit(500).Find(&logs).Error
+		if err != nil {
+			return 0, 0, err
+		}
+		if len(logs) == 0 {
+			return receivableSum, deductedSum, nil
+		}
+		for _, log := range logs {
+			cursor = log.Id
+			other := map[string]interface{}{}
+			if strings.TrimSpace(log.Other) == "" {
+				continue
+			}
+			if err := common.UnmarshalJsonStr(log.Other, &other); err != nil {
+				continue
+			}
+			adminInfo, _ := other["admin_info"].(map[string]interface{})
+			if adminInfo == nil {
+				continue
+			}
+			receivable, ok := adminInfoQuotaValue(adminInfo, "channel_receivable_quota")
+			if !ok {
+				receivable, ok = adminInfoQuotaValue(adminInfo, "upstream_paid_quota")
+			}
+			if ok {
+				receivableSum += int64(receivable)
+			}
+			if deducted, ok := adminInfoQuotaValue(adminInfo, "channel_credit_deducted"); ok {
+				deductedSum += int64(deducted)
+			}
+		}
+	}
+}
+
+func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, upstreamRequestId string, taskID string, status string) (logs []*Log, total int64, err error) {
+	tx, err := applyLogListFilters(LOG_DB, LogListFilter{
+		LogType:           logType,
+		StartTimestamp:    startTimestamp,
+		EndTimestamp:      endTimestamp,
+		ModelName:         modelName,
+		Username:          username,
+		TokenName:         tokenName,
+		Channel:           channel,
+		Group:             group,
+		RequestId:         requestId,
+		UpstreamRequestId: upstreamRequestId,
+		TaskID:            taskID,
+		Status:            status,
+	})
+	if err != nil {
 		return nil, 0, err
 	}
-	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", username); err != nil {
-		return nil, 0, err
-	}
-	if tokenName != "" {
-		tx = tx.Where("logs.token_name = ?", tokenName)
-	}
-	if requestId != "" {
-		tx = tx.Where("logs.request_id = ?", requestId)
-	}
-	if upstreamRequestId != "" {
-		tx = tx.Where("logs.upstream_request_id = ?", upstreamRequestId)
-	}
-	if startTimestamp != 0 {
-		tx = tx.Where("logs.created_at >= ?", startTimestamp)
-	}
-	if endTimestamp != 0 {
-		tx = tx.Where("logs.created_at <= ?", endTimestamp)
-	}
-	if channel != 0 {
-		tx = tx.Where("logs.channel_id = ?", channel)
-	}
-	if group != "" {
-		tx = tx.Where("logs."+logGroupCol+" = ?", group)
-	}
-	if taskID != "" {
-		tx = tx.Where("logs.other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID))
-	}
-	tx = applyCommonStatusFilter(tx, status)
 	err = tx.Model(&Log{}).Count(&total).Error
 	if err != nil {
 		return nil, 0, err

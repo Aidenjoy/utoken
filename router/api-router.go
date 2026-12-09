@@ -511,15 +511,36 @@ func SetApiRouter(router *gin.Engine) {
 			upstreamDiscountRoute.GET("/", controller.GetChannelUpstreamDiscounts)
 			upstreamDiscountRoute.GET("/status", controller.GetUpstreamDiscountsStatus)
 			upstreamDiscountRoute.POST("/", controller.SaveChannelUpstreamDiscounts)
-			// 测试渠道转正：计划/手动转正/转正记录修改/删除/手工补录/上游优惠返利/重新计算。
+			// 旧测试计划/转正/补录/返利档案（只读留存，写入口已下线）。
 			upstreamDiscountRoute.GET("/trial", controller.GetUpstreamTrialData)
-			upstreamDiscountRoute.POST("/trial-plan", controller.SaveUpstreamTrialPlan)
-			upstreamDiscountRoute.POST("/graduate", controller.GraduateUpstreamTrialChannel)
-			upstreamDiscountRoute.POST("/graduation-adjustment", controller.AdjustUpstreamGraduation)
-			upstreamDiscountRoute.POST("/graduation-delete", controller.DeleteUpstreamGraduation)
-			upstreamDiscountRoute.POST("/retro-graduation", controller.CreateUpstreamRetroGraduation)
-			upstreamDiscountRoute.POST("/rebate", controller.SaveUpstreamRebate)
-			upstreamDiscountRoute.POST("/recalculate", controller.RecalculateUpstreamCost)
+		}
+
+		// 渠道优惠（统一优惠记录）：未优惠时间窗口 + 优惠金额余额抵扣，
+		// append-only 调整链审计；异步重算从渠道第一条日志按序重建口径。
+		channelDiscountRoute := apiRouter.Group("/channel-discounts")
+		channelDiscountRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUpstreamDiscounts))
+		{
+			channelDiscountRoute.GET("/", controller.GetChannelDiscounts)
+			channelDiscountRoute.GET("/credit-status", controller.GetChannelDiscountCreditStatus)
+			channelDiscountRoute.POST("/", controller.CreateChannelDiscount)
+			channelDiscountRoute.POST("/adjust", controller.AdjustChannelDiscount)
+			channelDiscountRoute.POST("/delete", controller.DeleteChannelDiscount)
+			channelDiscountRoute.POST("/recalculate", controller.StartChannelDiscountRecalc)
+			channelDiscountRoute.GET("/recalculate/jobs", controller.ListChannelDiscountRecalcJobs)
+			channelDiscountRoute.POST("/recalculate/control", controller.ControlChannelDiscountRecalc)
+		}
+
+		// 日志异步导出：使用日志/任务日志按筛选生成 CSV，导出任务抽屉
+		// 排队/进度/下载（24h 有效）/重试/删除。权限跟随对应日志菜单。
+		logExportRoute := apiRouter.Group("/log-export")
+		logExportRoute.Use(middleware.AdminAuth(), middleware.RequireAnyPermission(authz.MenuUsageLogs, authz.MenuTaskLogs, authz.MenuOperationsWorkbench))
+		{
+			logExportRoute.POST("/", controller.CreateLogExport)
+			logExportRoute.GET("/", controller.ListLogExports)
+			logExportRoute.GET("/download", controller.DownloadLogExport)
+			logExportRoute.POST("/retry", controller.RetryLogExport)
+			logExportRoute.POST("/cancel", controller.CancelLogExport)
+			logExportRoute.POST("/delete", controller.DeleteLogExport)
 		}
 
 		// 运营工作台：站长看板（充值三分 / 消耗 / 上游成本 / 利润 / 企业维度 / 增长活动 / 下钻），仅管理员菜单权限。

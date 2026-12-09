@@ -38,4 +38,11 @@ func clearChannelReadOnlyFields(channel *PatchChannel, requestData map[string]an
 	if _, ok := requestData["upstream_commercial_at"]; ok {
 		channel.UpstreamCommercialAt = 0
 	}
+	// 渠道优惠余额计数器只由结算热路径/重算收尾写入，通用编辑端点清零防回写。
+	if _, ok := requestData["channel_receivable_total"]; ok {
+		channel.ChannelReceivableTotal = 0
+	}
+	if _, ok := requestData["channel_credit_used_total"]; ok {
+		channel.ChannelCreditUsedTotal = 0
+	}
 }

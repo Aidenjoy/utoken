@@ -38,16 +38,17 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 
 import { getUpstreamDiscounts, saveUpstreamDiscounts } from '../api'
-import { UpstreamTrialPanel } from './upstream-trial-panel'
+import { ChannelCreditPanel } from './channel-credit-panel'
 
 const route = getRouteApi('/_authenticated/upstream-discounts/$channelId')
 
 const BULK_PERCENTS = [95, 90, 85, 80, 50]
 
-// 单渠道进货折扣编辑：行清单 = 渠道在线模型 ∪ 已配置折扣键；未勾选任何开关时
-// 停在 100% 的行不提交（缺失键 = 未配置折扣 = 日志不记录上游金额）。
-// 「无折扣」整表按全价 1.0 提交（已配置，按原价记上游成本）；「测试渠道」整表按
-// 0 提交（已配置，上游 0 成本，下游计费不变），两开关互斥。保存后后端广播渠道
+// 单渠道折扣页：上方「渠道优惠」统一面板（未优惠时间窗口 + 优惠金额余额），
+// 下方进货折扣编辑。行清单 = 渠道在线模型 ∪ 已配置折扣键；未勾选任何开关时
+// 停在 100% 的行不提交（缺失键 = 未配置折扣 = 日志不记录渠道金额）。
+// 「无折扣」整表按全价 1.0 提交（已配置，按原价记渠道应收）；「测试渠道」整表按
+// 0 提交（已配置，渠道应收 0，下游计费不变），两开关互斥。保存后后端广播渠道
 // 缓存失效，计费热路径立即使用新折扣。
 export function ChannelUpstreamDiscounts() {
   const { t } = useTranslation()
@@ -69,9 +70,7 @@ export function ChannelUpstreamDiscounts() {
     queryFn: async () => {
       const result = await getUpstreamDiscounts(id)
       if (!result.success || !result.data) {
-        throw new Error(
-          result.message || t('Failed to load upstream discounts')
-        )
+        throw new Error(result.message || t('Failed to load channel discounts'))
       }
       return result.data
     },
@@ -127,7 +126,7 @@ export function ChannelUpstreamDiscounts() {
     try {
       // 勾选「无折扣」整表按全价 1.0 提交；勾选「测试渠道」整表按 0 提交
       // （后端 [0,1] 校验接受两端），渠道都算「已配置」：前者按原价、后者按 0
-      // 快照上游成本，下游计费均不受影响。
+      // 快照渠道应收，下游计费均不受影响。
       let discounts: Record<string, number>
       if (trialChannel) {
         discounts = Object.fromEntries(rows.map((row) => [row.model.trim(), 0]))
@@ -138,10 +137,10 @@ export function ChannelUpstreamDiscounts() {
       }
       const result = await saveUpstreamDiscounts(id, discounts)
       if (!result.success) {
-        toast.error(result.message || t('Failed to save upstream discounts'))
+        toast.error(result.message || t('Failed to save channel discounts'))
         return
       }
-      toast.success(t('Upstream discounts saved'))
+      toast.success(t('Channel discounts saved'))
       void queryClient.invalidateQueries({
         queryKey: ['upstream-discounts', id],
       })
@@ -149,13 +148,9 @@ export function ChannelUpstreamDiscounts() {
       void queryClient.invalidateQueries({
         queryKey: ['upstream-discounts-status'],
       })
-      // 转正面板的测试中模型清单来自折扣 map，保存后同步刷新。
-      void queryClient.invalidateQueries({
-        queryKey: ['upstream-trial', id],
-      })
     } catch (e: unknown) {
       toast.error(
-        e instanceof Error ? e.message : t('Failed to save upstream discounts')
+        e instanceof Error ? e.message : t('Failed to save channel discounts')
       )
     } finally {
       setIsSubmitting(false)
@@ -177,7 +172,7 @@ export function ChannelUpstreamDiscounts() {
     return (
       <SectionPageLayout>
         <SectionPageLayout.Title>
-          {t('Upstream Discounts')}
+          {t('Channel Discounts')}
         </SectionPageLayout.Title>
         <SectionPageLayout.Actions>{backToList}</SectionPageLayout.Actions>
         <SectionPageLayout.Content>
@@ -193,121 +188,124 @@ export function ChannelUpstreamDiscounts() {
     <SectionPageLayout>
       <SectionPageLayout.Title>
         {data
-          ? `${t('Upstream Discounts')} · ${data.channel_name}`
-          : t('Upstream Discounts')}
+          ? `${t('Channel Discounts')} · ${data.channel_name}`
+          : t('Channel Discounts')}
       </SectionPageLayout.Title>
       <SectionPageLayout.Actions>{backToList}</SectionPageLayout.Actions>
       <SectionPageLayout.Content>
         <div className='max-w-3xl space-y-4'>
-          {!noDiscount && !trialChannel && (
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Purchase price = official model price × upstream discount. Rows left at 100% are not stored and no upstream cost is recorded for them.'
-              )}
-            </p>
-          )}
+          {data && <ChannelCreditPanel channelId={id} />}
 
-          <ModelDiscountRowsEditor
-            rows={rows}
-            onRowsChange={setRows}
-            isLoading={isLoading}
-            disabled={noDiscount || trialChannel}
-            emptyTitle={t('No models on this channel')}
-          />
+          <div className='space-y-4 border-t pt-4'>
+            {!noDiscount && !trialChannel && (
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Purchase price = official model price × channel discount. Rows left at 100% are not stored and no channel cost is recorded for them.'
+                )}
+              </p>
+            )}
 
-          {rows.length > 1 && (
-            <div className='flex flex-wrap items-center gap-2'>
-              <span className='text-muted-foreground text-xs'>
-                {t('Set all rows to')}
-              </span>
-              {BULK_PERCENTS.map((percent) => (
+            <ModelDiscountRowsEditor
+              rows={rows}
+              onRowsChange={setRows}
+              isLoading={isLoading}
+              disabled={noDiscount || trialChannel}
+              emptyTitle={t('No models on this channel')}
+            />
+
+            {rows.length > 1 && (
+              <div className='flex flex-wrap items-center gap-2'>
+                <span className='text-muted-foreground text-xs'>
+                  {t('Set all rows to')}
+                </span>
+                {BULK_PERCENTS.map((percent) => (
+                  <Button
+                    key={percent}
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    disabled={noDiscount || trialChannel}
+                    className='h-7 px-2 font-mono text-xs'
+                    onClick={() =>
+                      setRows((prev) =>
+                        prev.map((row) => ({
+                          ...row,
+                          percent: String(percent),
+                        }))
+                      )
+                    }
+                  >
+                    {percent}%
+                  </Button>
+                ))}
                 <Button
-                  key={percent}
                   type='button'
-                  variant='outline'
+                  variant='ghost'
                   size='sm'
                   disabled={noDiscount || trialChannel}
-                  className='h-7 px-2 font-mono text-xs'
+                  className='h-7 px-2 text-xs'
                   onClick={() =>
                     setRows((prev) =>
-                      prev.map((row) => ({ ...row, percent: String(percent) }))
+                      prev.map((row) => ({
+                        ...row,
+                        percent: String(MAX_PERCENT),
+                      }))
                     )
                   }
                 >
-                  {percent}%
+                  {t('Reset to list price')}
                 </Button>
-              ))}
-              <Button
-                type='button'
-                variant='ghost'
-                size='sm'
-                disabled={noDiscount || trialChannel}
-                className='h-7 px-2 text-xs'
-                onClick={() =>
-                  setRows((prev) =>
-                    prev.map((row) => ({
-                      ...row,
-                      percent: String(MAX_PERCENT),
-                    }))
-                  )
+              </div>
+            )}
+
+            <label className='flex cursor-pointer items-start gap-2 text-sm select-none'>
+              <Checkbox
+                checked={noDiscount}
+                disabled={rows.length === 0}
+                onCheckedChange={(v) =>
+                  applyLock(v === true ? 'noDiscount' : 'none')
                 }
-              >
-                {t('Reset to list price')}
+                className='mt-0.5'
+              />
+              <span>
+                {t('No discount (100% list price)')}
+                <span className='text-muted-foreground block text-xs'>
+                  {t(
+                    'Mark this channel as configured with no discount: channel receivable is recorded at 100% of the official price.'
+                  )}
+                </span>
+              </span>
+            </label>
+
+            <label className='flex cursor-pointer items-start gap-2 text-sm select-none'>
+              <Checkbox
+                checked={trialChannel}
+                disabled={rows.length === 0}
+                onCheckedChange={(v) =>
+                  applyLock(v === true ? 'trial' : 'none')
+                }
+                className='mt-0.5'
+              />
+              <span>
+                {t('Test channel (0 channel cost)')}
+                <span className='text-muted-foreground block text-xs'>
+                  {t(
+                    'Mark this channel as a test channel: channel receivable is recorded as 0 and downstream user billing is unchanged.'
+                  )}
+                </span>
+              </span>
+            </label>
+
+            {validationError ? (
+              <p className='text-destructive text-xs'>{validationError}</p>
+            ) : null}
+
+            <div className='flex items-center gap-2'>
+              <Button disabled={!canSave} onClick={() => void submit()}>
+                {isSubmitting ? t('Saving...') : t('Save')}
               </Button>
             </div>
-          )}
-
-          <label className='flex cursor-pointer items-start gap-2 text-sm select-none'>
-            <Checkbox
-              checked={noDiscount}
-              disabled={rows.length === 0}
-              onCheckedChange={(v) =>
-                applyLock(v === true ? 'noDiscount' : 'none')
-              }
-              className='mt-0.5'
-            />
-            <span>
-              {t('No discount (100% list price)')}
-              <span className='text-muted-foreground block text-xs'>
-                {t(
-                  'Mark this channel as configured with no discount: upstream cost is recorded at 100% of the official price.'
-                )}
-              </span>
-            </span>
-          </label>
-
-          <label className='flex cursor-pointer items-start gap-2 text-sm select-none'>
-            <Checkbox
-              checked={trialChannel}
-              disabled={rows.length === 0}
-              onCheckedChange={(v) => applyLock(v === true ? 'trial' : 'none')}
-              className='mt-0.5'
-            />
-            <span>
-              {t('Test channel (0 upstream cost)')}
-              <span className='text-muted-foreground block text-xs'>
-                {t(
-                  'Mark this channel as a test channel: upstream cost is recorded as 0 and downstream user billing is unchanged.'
-                )}
-              </span>
-            </span>
-          </label>
-
-          {validationError ? (
-            <p className='text-destructive text-xs'>{validationError}</p>
-          ) : null}
-
-          <div className='flex items-center gap-2'>
-            <Button disabled={!canSave} onClick={() => void submit()}>
-              {isSubmitting ? t('Saving...') : t('Save')}
-            </Button>
           </div>
-
-          {data && (
-            <div className='border-t pt-4'>
-              <UpstreamTrialPanel channelId={id} />
-            </div>
-          )}
         </div>
       </SectionPageLayout.Content>
     </SectionPageLayout>
