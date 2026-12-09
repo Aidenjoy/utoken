@@ -466,6 +466,9 @@ func SetApiRouter(router *gin.Engine) {
 			redemptionRoute.DELETE("/:id", controller.DeleteRedemption)
 		}
 		logRoute := apiRouter.Group("/log")
+		// 前端列表请求 /api/log 不带尾斜杠：log-export 同前缀路由拆分路由树节点后，
+		// 根级 /:mode/mj 通配的回溯会吞掉 gin 的尾斜杠重定向，必须显式注册无斜杠路径。
+		logRoute.GET("", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUsageLogs), controller.GetAllLogs)
 		logRoute.GET("/", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUsageLogs), controller.GetAllLogs)
 		logRoute.GET("/stat", middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUsageLogs), controller.GetLogsStat)
 		logRoute.GET("/self/stat", middleware.UserAuth(), controller.GetLogsSelfStat)

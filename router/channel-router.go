@@ -15,8 +15,14 @@ func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 	{
 		// 渠道账单/上游折扣需要渠道列表与搜索，但不能因此获得渠道菜单的其它管理能力。
 		channelReadPermission := middleware.RequireAnyPermission(authz.MenuChannels, authz.MenuChannelBilling, authz.MenuUpstreamDiscounts)
+		// 前端请求 /api/channel 不带尾斜杠：channel-discounts 同前缀路由拆分路由树节点后，
+		// 根级 /:mode/mj 通配的回溯会吞掉 gin 的尾斜杠重定向，必须显式注册无斜杠路径。
+		channelRoute.GET("", channelReadPermission, controller.GetAllChannels)
 		channelRoute.GET("/", channelReadPermission, controller.GetAllChannels)
 		channelRoute.GET("/search", channelReadPermission, controller.SearchChannels)
+		// 新建/更新同样补无斜杠路径；管理权限与下方 channelManageRoute 一致。
+		channelRoute.POST("", middleware.RequirePermission(authz.MenuChannels), controller.AddChannel)
+		channelRoute.PUT("", middleware.RequirePermission(authz.MenuChannels), controller.UpdateChannel)
 
 		channelManageRoute := channelRoute.Group("/", middleware.RequirePermission(authz.MenuChannels))
 		// 渠道菜单授权覆盖整页能力；完整密钥仅超级管理员可查看，且须通过安全验证并保留审计。
