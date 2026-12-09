@@ -25,24 +25,11 @@ import { Button } from '@/components/ui/button'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatTimestamp } from '@/lib/format'
 
+import { isRecalcTaskActive, recalcDisplayStatus } from '../lib'
 import type { ChannelRecalcTask } from '../types'
 
-// 单个重算任务卡片：状态/阶段、进度与计数、累计应收/抵扣、跳过清单，
-// 活动任务可暂停/取消，paused/incomplete 终态可从断点续跑。
-
-const PHASE_META: Record<
-  string,
-  {
-    labelKey: string
-    variant: 'success' | 'warning' | 'danger' | 'info' | 'neutral'
-  }
-> = {
-  running: { labelKey: 'Running', variant: 'info' },
-  paused: { labelKey: 'Paused', variant: 'warning' },
-  cancelled: { labelKey: 'Cancelled', variant: 'neutral' },
-  incomplete: { labelKey: 'Incomplete', variant: 'warning' },
-  completed: { labelKey: 'Completed', variant: 'success' },
-}
+// 单个重算任务卡片：状态/阶段、进度与计数（processed/total）、累计应收/抵扣、
+// 跳过清单、发起人与完成时间；活动任务可暂停/取消，paused/incomplete 可续跑。
 
 export function RecalcJobCard(props: {
   task: ChannelRecalcTask
@@ -52,43 +39,29 @@ export function RecalcJobCard(props: {
   const { t } = useTranslation()
   const [showSkipped, setShowSkipped] = useState(false)
   const task = props.task
-  const active = task.status === 'pending' || task.status === 'running'
+  const active = isRecalcTaskActive(task)
   const phase = task.result?.phase ?? task.state?.phase ?? ''
   const stats = task.result ?? task.state
   const progress = task.state?.progress ?? (phase === 'completed' ? 100 : 0)
   const skipped = stats?.skipped ?? []
   const skippedTotal = stats?.skipped_total ?? 0
-  const phaseMeta = PHASE_META[phase]
+  const total = stats?.total ?? 0
+  const createdBy = task.payload?.created_by ?? stats?.created_by ?? ''
+  const finishedAt = task.result?.finished_at ?? task.state?.finished_at ?? 0
   const startAt = task.payload?.start_at ?? 0
   const endAt = task.payload?.end_at ?? 0
   const canResume = !active && (phase === 'paused' || phase === 'incomplete')
-
-  let badge: {
-    label: string
-    variant: 'success' | 'warning' | 'danger' | 'info' | 'neutral'
-  } | null = null
-  if (task.status === 'failed') {
-    badge = { label: t('Failed'), variant: 'danger' }
-  } else if (active) {
-    badge = {
-      label: task.status === 'pending' ? t('Queued') : t('Running'),
-      variant: 'info',
-    }
-  } else if (phaseMeta) {
-    badge = { label: t(phaseMeta.labelKey), variant: phaseMeta.variant }
-  }
+  const badge = recalcDisplayStatus(task)
 
   return (
     <li className='rounded-lg border p-3 text-sm'>
       <div className='flex flex-wrap items-center gap-2'>
-        {badge && (
-          <StatusBadge
-            label={badge.label}
-            variant={badge.variant}
-            size='sm'
-            copyable={false}
-          />
-        )}
+        <StatusBadge
+          label={t(badge.labelKey)}
+          variant={badge.variant}
+          size='sm'
+          copyable={false}
+        />
         <span className='text-muted-foreground text-xs'>
           {formatTimestamp(task.created_at)}
         </span>
@@ -98,6 +71,16 @@ export function RecalcJobCard(props: {
             ? `${formatTimestamp(startAt)} ~ ${endAt > 0 ? formatTimestamp(endAt) : t('Present')}`
             : t('Full history')}
         </span>
+        {createdBy && (
+          <span className='text-muted-foreground text-xs'>
+            {t('Created By')}: {createdBy}
+          </span>
+        )}
+        {finishedAt > 0 && (
+          <span className='text-muted-foreground text-xs'>
+            {t('Finished At')}: {formatTimestamp(finishedAt)}
+          </span>
+        )}
         <div className='ml-auto flex items-center gap-1'>
           {active && phase !== 'paused' && (
             <>
@@ -147,6 +130,7 @@ export function RecalcJobCard(props: {
           </span>
           <span>
             {t('Processed')}: {stats?.processed ?? 0}
+            {total > 0 ? ` / ${total}` : ''}
           </span>
           <span>
             {t('Updated')}: {stats?.updated ?? 0}

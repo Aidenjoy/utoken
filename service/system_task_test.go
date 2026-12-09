@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -266,5 +267,91 @@ func TestLogBodyArchiveTaskPreservesSnapshots(t *testing.T) {
 		_, found, err := model.GetLogBodyByRequestId(requestID)
 		require.NoError(t, err)
 		assert.True(t, found)
+	}
+}
+
+type stubParallelHandler struct {
+	taskType   string
+	maxRunning int
+	onRun      func(ctx context.Context, task *model.SystemTask, runnerID string)
+}
+
+func (h *stubParallelHandler) Type() string    { return h.taskType }
+func (h *stubParallelHandler) MaxRunning() int { return h.maxRunning }
+func (h *stubParallelHandler) LockGroupForTask(task *model.SystemTask) string {
+	return h.taskType + ":" + task.TaskID
+}
+func (h *stubParallelHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
+	if h.onRun != nil {
+		h.onRun(ctx, task, runnerID)
+	}
+}
+
+// TestSystemTaskClaimPassParallelRespectsMaxRunning 并行类型按全局上限认领：
+// 两个空位只派发两个任务，第三个保持 pending；空位释放后下一轮认领第三个。
+func TestSystemTaskClaimPassParallelRespectsMaxRunning(t *testing.T) {
+	truncate(t)
+
+	release := make(chan struct{})
+	ran := make(chan string, 3)
+	handler := &stubParallelHandler{
+		taskType:   "test_parallel",
+		maxRunning: 2,
+		onRun: func(_ context.Context, task *model.SystemTask, runnerID string) {
+			ran <- task.TaskID
+			<-release
+			_ = model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, nil, "")
+		},
+	}
+	withSystemTaskRegistry(t, handler)
+
+	tasks := make([]*model.SystemTask, 0, 3)
+	for i := range 3 {
+		task, err := model.CreateSystemTaskWithActiveKey(handler.taskType, fmt.Sprintf("test_parallel:%d", i), nil, nil)
+		require.NoError(t, err)
+		tasks = append(tasks, task)
+	}
+
+	runSystemTaskClaimPass("runner-parallel")
+
+	got := map[string]bool{}
+	for range 2 {
+		select {
+		case id := <-ran:
+			got[id] = true
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected two concurrent dispatches within the cap")
+		}
+	}
+	assert.True(t, got[tasks[0].TaskID])
+	assert.True(t, got[tasks[1].TaskID])
+
+	select {
+	case id := <-ran:
+		t.Fatalf("third task dispatched over the concurrency cap: %s", id)
+	default:
+	}
+	third, err := model.GetSystemTaskByTaskID(tasks[2].TaskID)
+	require.NoError(t, err)
+	require.NotNil(t, third)
+	assert.Equal(t, model.SystemTaskStatusPending, third.Status)
+
+	close(release)
+	require.Eventually(t, func() bool {
+		for _, task := range tasks[:2] {
+			reloaded, err := model.GetSystemTaskByTaskID(task.TaskID)
+			if err != nil || reloaded == nil || reloaded.Status != model.SystemTaskStatusSucceeded {
+				return false
+			}
+		}
+		return true
+	}, 2*time.Second, 20*time.Millisecond)
+
+	runSystemTaskClaimPass("runner-parallel")
+	select {
+	case id := <-ran:
+		assert.Equal(t, tasks[2].TaskID, id, "空位释放后认领排队任务")
+	case <-time.After(2 * time.Second):
+		t.Fatal("third task was not claimed after a slot freed")
 	}
 }

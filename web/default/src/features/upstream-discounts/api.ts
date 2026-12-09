@@ -76,8 +76,10 @@ export async function getChannelDiscounts(
 export async function getChannelDiscountCreditStatus(
   channelId: number
 ): Promise<GetChannelCreditStatusResponse> {
+  // 轮询接口：错误由组件单次提示，绝不让全局拦截器每次轮询都弹 toast。
   const res = await api.get('/api/channel-discounts/credit-status', {
     params: { channel_id: channelId },
+    skipErrorHandler: true,
   })
   return res.data
 }
@@ -110,15 +112,21 @@ export async function deleteChannelDiscount(
 export async function startChannelDiscountRecalc(
   input: ChannelRecalcStartInput
 ): Promise<ChannelRecalcTaskResponse> {
-  const res = await api.post('/api/channel-discounts/recalculate', input)
+  // 失败提示由调用方单次弹出：跳过全局拦截器，避免重复 toast。
+  const res = await api.post('/api/channel-discounts/recalculate', input, {
+    skipBusinessError: true,
+    skipErrorHandler: true,
+  })
   return res.data
 }
 
 export async function listChannelDiscountRecalcJobs(
   channelId: number
 ): Promise<ChannelRecalcJobsResponse> {
+  // 轮询接口：404/网络错误时组件停止轮询并单次提示，不刷屏。
   const res = await api.get('/api/channel-discounts/recalculate/jobs', {
     params: { channel_id: channelId },
+    skipErrorHandler: true,
   })
   return res.data
 }
@@ -128,7 +136,8 @@ export async function controlChannelDiscountRecalc(
 ): Promise<ChannelRecalcTaskResponse> {
   const res = await api.post(
     '/api/channel-discounts/recalculate/control',
-    input
+    input,
+    { skipBusinessError: true, skipErrorHandler: true }
   )
   return res.data
 }
