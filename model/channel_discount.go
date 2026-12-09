@@ -9,27 +9,44 @@ import (
 	"gorm.io/gorm"
 )
 
-// 渠道优惠（统一优惠记录）：一条记录描述一段「未优惠时间」（start_at/end_at
-// 成对出现，可过去可未来，窗口内渠道应收按 100% 官方价计）与一笔可选的
-// 「优惠金额」（quota 口径，累加为渠道余额 B，从渠道第一条日志起按序抵扣
-// 渠道应收得到渠道实收，余额不过期）。
+// 渠道优惠（统一优惠记录）：一条记录只能是两种互斥类型之一——
+//   - 未优惠时间（window）：start_at/end_at 成对必填，无金额字段；
+//     窗口内渠道应收按 100% 官方价计，窗口外按渠道进货折扣。
+//   - 充值/作废金额（amount）：金额必填、非 0、带符号（正=对方充值，
+//     负=对方作废/扣回），无时间字段；全部金额记录带符号求和为渠道
+//     余额 B（下限 0），从渠道第一条日志起按序抵扣渠道应收得到渠道
+//     实收，余额不过期。负数只减少可用余额，不产生负实收。
+//
 // 原始记录 append-only：编辑以调整记录追加（原值→新值、原因、操作人），
 // 删除走调整链墓碑（deleted 标记），展示取链上最新值，绝不覆写原始记录。
 // 调整链复用 upstream_adjustment_records（target_type=channel_discount）。
-// 旧测试计划/手工补录经迁移映射为本表记录（legacy_type/legacy_id 留痕），
-// 旧表数据保留不物理删除；返利停用不参与本口径。
+// 旧测试计划/手工补录/返利经迁移拆分为本表逐条记录（legacy_type/legacy_id
+// 留痕），旧表数据保留不物理删除。
 
 // UpstreamAdjustTargetChannelDiscount 调整链目标类型：渠道优惠记录。
 const UpstreamAdjustTargetChannelDiscount = "channel_discount"
 
-// 迁移来源标记（legacy_type）。
+// 记录类型（互斥）：window=未优惠时间，amount=充值/作废金额。
 const (
-	ChannelDiscountLegacyRetro = "retro"
-	ChannelDiscountLegacyTrial = "trial"
+	ChannelDiscountKindWindow = "window"
+	ChannelDiscountKindAmount = "amount"
 )
 
-// ChannelDiscountRecord 渠道优惠原始记录。StartAt/EndAt 同时为 0 表示
-// 无「未优惠时间」窗口（仅优惠金额）；AmountQuota=0 表示无优惠金额（仅窗口）。
+// 迁移来源标记（legacy_type）。retro/trial 为 v1 合并记录兼容标记；
+// v2 拆分迁移按部分留痕（*_window / *_amount），返利映射为金额记录。
+const (
+	ChannelDiscountLegacyRetro        = "retro"
+	ChannelDiscountLegacyTrial        = "trial"
+	ChannelDiscountLegacyRetroWindow  = "retro_window"
+	ChannelDiscountLegacyRetroAmount  = "retro_amount"
+	ChannelDiscountLegacyTrialWindow  = "trial_window"
+	ChannelDiscountLegacyTrialAmount  = "trial_amount"
+	ChannelDiscountLegacyRebateAmount = "rebate_amount"
+)
+
+// ChannelDiscountRecord 渠道优惠原始记录。两种互斥类型：
+// window 记录 StartAt/EndAt 成对 >0 且 AmountQuota=0；
+// amount 记录 AmountQuota≠0（正=充值，负=作废/扣回）且 StartAt=EndAt=0。
 type ChannelDiscountRecord struct {
 	Id           int    `json:"id" gorm:"primaryKey"`
 	ChannelId    int    `json:"channel_id" gorm:"index"`
@@ -52,6 +69,14 @@ type EffectiveChannelDiscount struct {
 	AmountQuota int64
 	Note        string
 	Deleted     bool
+}
+
+// Kind 记录类型（互斥）：金额非 0 即金额记录，否则为未优惠时间记录。
+func (e EffectiveChannelDiscount) Kind() string {
+	if e.AmountQuota != 0 {
+		return ChannelDiscountKindAmount
+	}
+	return ChannelDiscountKindWindow
 }
 
 // ResolveChannelDiscountEffective 按调整链（id 升序）逐字段叠加生效值。
@@ -126,8 +151,9 @@ type ChannelDiscountWindow struct {
 }
 
 // ChannelDiscountCredit 渠道优惠汇总状态（计费热路径只读）：
-// TotalQuota 为全部有效记录优惠金额累加（余额 B，不过期）；Windows 为全部
-// 有效「未优惠时间」窗口（含过去/未来，重算按行时间判定，热路径按当前时间）。
+// TotalQuota 为全部有效金额记录带符号求和后下限取 0（余额 B，不过期）；
+// Windows 为全部有效「未优惠时间」窗口（含过去/未来，重算按行时间判定，
+// 热路径按当前时间）。
 type ChannelDiscountCredit struct {
 	TotalQuota int64
 	Windows    []ChannelDiscountWindow
@@ -153,7 +179,8 @@ func (c ChannelDiscountCredit) RemainingQuota(receivableTotal int64) int64 {
 }
 
 // resolveChannelDiscountCredits 把原始记录 + 调整链解析为各渠道汇总状态。
-// 删除墓碑跳过；脏区间（end<start）跳过窗口但保留金额；金额负值跳过。
+// 删除墓碑跳过；脏区间（end<start）跳过窗口；金额带符号累加（正=充值，
+// 负=作废/扣回），溢出双向饱和，渠道余额 B 下限取 0（负数只减少可用余额）。
 func resolveChannelDiscountCredits(records []ChannelDiscountRecord, chains map[int][]UpstreamAdjustmentRecord) map[int]ChannelDiscountCredit {
 	credits := make(map[int]ChannelDiscountCredit)
 	for i := range records {
@@ -164,8 +191,15 @@ func resolveChannelDiscountCredits(records []ChannelDiscountRecord, chains map[i
 		}
 		credit := credits[record.ChannelId]
 		if effective.AmountQuota > 0 {
-			if effective.AmountQuota > math.MaxInt64-credit.TotalQuota {
+			// 饱和判定用 MaxInt64−正数 / MinInt64−负数，判定式自身不溢出。
+			if credit.TotalQuota > math.MaxInt64-effective.AmountQuota {
 				credit.TotalQuota = math.MaxInt64
+			} else {
+				credit.TotalQuota += effective.AmountQuota
+			}
+		} else if effective.AmountQuota < 0 {
+			if credit.TotalQuota < math.MinInt64-effective.AmountQuota {
+				credit.TotalQuota = math.MinInt64
 			} else {
 				credit.TotalQuota += effective.AmountQuota
 			}
@@ -177,6 +211,12 @@ func resolveChannelDiscountCredits(records []ChannelDiscountRecord, chains map[i
 			})
 		}
 		credits[record.ChannelId] = credit
+	}
+	for channelId, credit := range credits {
+		if credit.TotalQuota < 0 {
+			credit.TotalQuota = 0
+			credits[channelId] = credit
+		}
 	}
 	return credits
 }
@@ -234,7 +274,7 @@ func GetChannelDiscountCredit(channelId int) ChannelDiscountCredit {
 // ChannelCreditStatus 渠道余额状态（管理端展示/对账基准）。
 type ChannelCreditStatus struct {
 	ChannelId       int   `json:"channel_id"`
-	TotalQuota      int64 `json:"total_quota"`      // 优惠金额累加 B
+	TotalQuota      int64 `json:"total_quota"`      // 金额记录带符号求和，下限 0（余额 B）
 	ReceivableTotal int64 `json:"receivable_total"` // 累计渠道应收（第一条日志起）
 	CreditUsedTotal int64 `json:"credit_used_total"`
 	RemainingQuota  int64 `json:"remaining_quota"` // 剩余额度（实时）

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { Archive, Calculator, Plus } from 'lucide-react'
+import { Calculator, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -25,25 +25,24 @@ import { Button } from '@/components/ui/button'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 
 import { getChannelDiscountCreditStatus, getChannelDiscounts } from '../api'
-import type { ChannelDiscountView } from '../types'
+import type { ChannelDiscountKind, ChannelDiscountView } from '../types'
 import { ChannelCreditRecords } from './channel-credit-records'
 import { ChannelDiscountDeleteDialog } from './channel-discount-delete-dialog'
 import { ChannelDiscountDialog } from './channel-discount-dialog'
 import { RecalculateDialog } from './recalculate-dialog'
-import { UpstreamArchiveDialog } from './upstream-archive-dialog'
 
 const CREDIT_POLL_INTERVAL_MS = 5000
 
-// 渠道优惠统一面板：记录清单（未优惠时间窗口 + 可选优惠金额）+ 渠道余额
-// 实时汇总（总额 B / 累计应收 / 已抵扣 / 剩余 = max(0, B − 累计应收)，5s 轮询）。
-// 余额按日志 id 升序统一抵扣渠道应收，不分摊到单条记录、不过期。
+// 渠道优惠统一面板：两种互斥记录逐条平铺（未优惠时间 / 充值作废金额）+
+// 渠道余额实时汇总（余额 B = 带符号金额求和，下限 0；累计应收 / 已抵扣 /
+// 剩余 = max(0, B − 累计应收)，5s 轮询）。余额按日志 id 升序统一抵扣渠道
+// 应收，不分摊到单条记录、不过期。
 export function ChannelCreditPanel(props: { channelId: number }) {
   const { t } = useTranslation()
-  const [adding, setAdding] = useState(false)
+  const [addingKind, setAddingKind] = useState<ChannelDiscountKind | null>(null)
   const [editing, setEditing] = useState<ChannelDiscountView | null>(null)
   const [deleting, setDeleting] = useState<ChannelDiscountView | null>(null)
   const [recalcOpen, setRecalcOpen] = useState(false)
-  const [archiveOpen, setArchiveOpen] = useState(false)
 
   const { data, isLoading } = useQuery({
     queryKey: ['channel-discounts', props.channelId],
@@ -82,10 +81,19 @@ export function ChannelCreditPanel(props: { channelId: number }) {
             variant='outline'
             size='sm'
             className='h-7 px-2 text-xs'
-            onClick={() => setAdding(true)}
+            onClick={() => setAddingKind('window')}
           >
             <Plus className='size-3.5' />
-            {t('Add Offer')}
+            {t('Add No-Discount Time')}
+          </Button>
+          <Button
+            variant='outline'
+            size='sm'
+            className='h-7 px-2 text-xs'
+            onClick={() => setAddingKind('amount')}
+          >
+            <Plus className='size-3.5' />
+            {t('Add Amount')}
           </Button>
           <Button
             variant='outline'
@@ -96,27 +104,18 @@ export function ChannelCreditPanel(props: { channelId: number }) {
             <Calculator className='size-3.5' />
             {t('Recalculate')}
           </Button>
-          <Button
-            variant='ghost'
-            size='sm'
-            className='h-7 px-2 text-xs'
-            onClick={() => setArchiveOpen(true)}
-          >
-            <Archive className='size-3.5' />
-            {t('Historical Archive')}
-          </Button>
         </div>
       </div>
       <p className='text-muted-foreground text-xs'>
         {t(
-          'Requests inside a no-discount window are receivable at 100% of the official price; other requests use the channel purchase discount. Offer amounts accumulate into a credit balance deducted from receivables in log order; the balance never expires.'
+          'Requests inside a no-discount window are receivable at 100% of the official price; other requests use the channel purchase discount. Amount records are signed (positive = upstream recharge, negative = void / clawback); their sum, floored at 0, is the credit balance deducted from receivables in log order, and never expires.'
         )}
       </p>
       {credit && (
         <div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
           <div className='rounded-lg border p-2'>
             <p className='text-muted-foreground text-xs'>
-              {t('Total Offer Amount')}
+              {t('Offer Balance')}
             </p>
             <p className='font-mono text-sm'>
               {formatQuotaWithCurrency(credit.total_quota)}
@@ -158,11 +157,12 @@ export function ChannelCreditPanel(props: { channelId: number }) {
 
       <ChannelDiscountDialog
         channelId={props.channelId}
+        kind={editing ? editing.record_type : (addingKind ?? 'window')}
         record={editing}
-        open={adding || editing !== null}
+        open={addingKind !== null || editing !== null}
         onOpenChange={(open) => {
           if (!open) {
-            setAdding(false)
+            setAddingKind(null)
             setEditing(null)
           }
         }}
@@ -180,11 +180,6 @@ export function ChannelCreditPanel(props: { channelId: number }) {
         channelId={props.channelId}
         open={recalcOpen}
         onOpenChange={setRecalcOpen}
-      />
-      <UpstreamArchiveDialog
-        channelId={props.channelId}
-        open={archiveOpen}
-        onOpenChange={setArchiveOpen}
       />
     </div>
   )

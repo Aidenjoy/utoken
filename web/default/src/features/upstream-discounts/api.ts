@@ -30,7 +30,6 @@ import type {
   GetChannelCreditStatusResponse,
   GetChannelDiscountsResponse,
   GetUpstreamDiscountsResponse,
-  GetUpstreamTrialDataResponse,
   SaveUpstreamDiscountsResponse,
   UpstreamDiscountMap,
   UpstreamDiscountsStatusResponse,
@@ -57,16 +56,6 @@ export async function saveUpstreamDiscounts(
   const res = await api.post('/api/upstream-discounts', {
     channel_id: channelId,
     discounts,
-  })
-  return res.data
-}
-
-// 历史档案只读：旧测试计划/转正记录/返利数据保留可查，不再提供写入口。
-export async function getUpstreamTrialData(
-  channelId: number
-): Promise<GetUpstreamTrialDataResponse> {
-  const res = await api.get('/api/upstream-discounts/trial', {
-    params: { channel_id: channelId },
   })
   return res.data
 }
