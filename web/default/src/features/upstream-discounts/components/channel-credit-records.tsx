@@ -44,14 +44,6 @@ const WINDOW_STATUS_META: Record<
   ended: { labelKey: 'Ended', variant: 'neutral' },
 }
 
-// 迁移来源标签（v2 拆分留痕：retro_*/trial_*/rebate_*，兼容 v1 retro/trial）。
-function legacyLabelKey(legacyType: string): string | null {
-  if (legacyType.startsWith('trial')) return 'Migrated from trial plan'
-  if (legacyType.startsWith('retro')) return 'Migrated from retro entry'
-  if (legacyType.startsWith('rebate')) return 'Migrated from rebate'
-  return null
-}
-
 // 调整链原值/新值是人类可读快照（窗口 / 带符号金额 / 备注 / 删除墓碑），
 // 脏 JSON 原样兜底。
 function formatDiscountValue(json: string, t: (key: string) => string): string {
@@ -104,7 +96,6 @@ export function ChannelCreditRecords(props: {
         const expanded = expandedId === record.id
         const chain = record.adjustments ?? []
         const isWindow = record.record_type === 'window'
-        const legacyLabel = legacyLabelKey(record.legacy_type)
         return (
           <li key={record.id} className='rounded-lg border p-3 text-sm'>
             <div className='flex flex-wrap items-center gap-2'>
@@ -133,14 +124,6 @@ export function ChannelCreditRecords(props: {
                   variant={
                     record.effective_amount_quota >= 0 ? 'success' : 'danger'
                   }
-                  size='sm'
-                  copyable={false}
-                />
-              )}
-              {legacyLabel !== null && (
-                <StatusBadge
-                  label={t(legacyLabel)}
-                  variant='info'
                   size='sm'
                   copyable={false}
                 />
