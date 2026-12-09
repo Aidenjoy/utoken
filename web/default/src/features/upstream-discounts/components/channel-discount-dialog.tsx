@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -87,17 +87,18 @@ export function ChannelDiscountDialog(props: {
         )
       : ''
 
-  const openWithDefaults = (next: boolean) => {
-    if (next) {
-      const record = props.record
-      setStartAt(timestampToDatetimeLocal(record?.effective_start_at ?? 0))
-      setEndAt(timestampToDatetimeLocal(record?.effective_end_at ?? 0))
-      setAmount(amountEchoOf(record))
-      setNote(record?.effective_note ?? '')
-      setReason('')
-    }
-    props.onOpenChange(next)
-  }
+  // 受控打开由父组件翻转 open 触发（编辑/添加入口），不经过 Dialog 的
+  // onOpenChange，回显必须在 open 置真的 effect 里完成。
+  useEffect(() => {
+    if (!props.open) return
+    const record = props.record
+    setStartAt(timestampToDatetimeLocal(record?.effective_start_at ?? 0))
+    setEndAt(timestampToDatetimeLocal(record?.effective_end_at ?? 0))
+    setAmount(amountEchoOf(record))
+    setNote(record?.effective_note ?? '')
+    setReason('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.open])
 
   const startTs = datetimeLocalToTimestamp(startAt)
   const endTs = datetimeLocalToTimestamp(endAt)
@@ -184,7 +185,7 @@ export function ChannelDiscountDialog(props: {
   }
 
   return (
-    <Dialog open={props.open} onOpenChange={openWithDefaults}>
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent className='sm:max-w-[460px]'>
         <DialogHeader>
           <DialogTitle>{isEdit ? t('Edit Offer') : addTitle}</DialogTitle>
