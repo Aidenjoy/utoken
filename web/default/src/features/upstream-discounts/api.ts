@@ -27,7 +27,6 @@ import type {
   ChannelRecalcJobsResponse,
   ChannelRecalcStartInput,
   ChannelRecalcTaskResponse,
-  GetChannelCreditStatusResponse,
   GetChannelDiscountsResponse,
   GetUpstreamDiscountsResponse,
   SaveUpstreamDiscountsResponse,
@@ -69,17 +68,6 @@ export async function getChannelDiscounts(
 ): Promise<GetChannelDiscountsResponse> {
   const res = await api.get('/api/channel-discounts', {
     params: { channel_id: channelId },
-  })
-  return res.data
-}
-
-export async function getChannelDiscountCreditStatus(
-  channelId: number
-): Promise<GetChannelCreditStatusResponse> {
-  // 轮询接口：错误由组件单次提示，绝不让全局拦截器每次轮询都弹 toast。
-  const res = await api.get('/api/channel-discounts/credit-status', {
-    params: { channel_id: channelId },
-    skipErrorHandler: true,
   })
   return res.data
 }

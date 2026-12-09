@@ -18,15 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { Calculator, History, Plus } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 
-import { getChannelDiscountCreditStatus, getChannelDiscounts } from '../api'
-import { shouldToastQueryError } from '../lib'
+import { getChannelDiscounts } from '../api'
 import type { ChannelDiscountKind, ChannelDiscountView } from '../types'
 import { ChannelCreditRecords } from './channel-credit-records'
 import { ChannelDiscountDeleteDialog } from './channel-discount-delete-dialog'
@@ -35,13 +33,9 @@ import { RecalcHistoryDialog } from './recalc-history-dialog'
 import { RecalcProgress } from './recalc-progress'
 import { RecalculateDialog } from './recalculate-dialog'
 
-const CREDIT_POLL_INTERVAL_MS = 5000
-
 // 渠道优惠统一面板：两种互斥记录逐条平铺（未优惠时间 / 充值作废金额）+
-// 渠道余额实时汇总（余额 B = 带符号金额求和，下限 0；累计应收 / 已抵扣 /
-// 剩余 = max(0, B − 累计应收)，5s 轮询）。余额按日志 id 升序统一抵扣渠道
-// 应收，不分摊到单条记录、不过期。
-// 轮询出错（如后端未部署返回 404）立即停止并只提示一次，绝不循环刷屏。
+// 渠道余额汇总（优惠余额 / 已抵扣 / 剩余额度）。数据为进入页面时的快照，
+// 不做轮询实时刷新；重新进入页面或显式操作（增删改记录、重算完成）后才刷新。
 export function ChannelCreditPanel(props: { channelId: number }) {
   const { t } = useTranslation()
   const [addingKind, setAddingKind] = useState<ChannelDiscountKind | null>(null)
@@ -49,7 +43,6 @@ export function ChannelCreditPanel(props: { channelId: number }) {
   const [deleting, setDeleting] = useState<ChannelDiscountView | null>(null)
   const [recalcOpen, setRecalcOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
-  const creditErroredRef = useRef(false)
 
   const { data, isLoading } = useQuery({
     queryKey: ['channel-discounts', props.channelId],
@@ -61,33 +54,11 @@ export function ChannelCreditPanel(props: { channelId: number }) {
       return result.data
     },
     retry: false,
+    // 页面内不轮询；重新进入页面（重新挂载）时始终拉一次最新快照。
+    staleTime: 0,
   })
 
-  // 剩余额度实时口径：独立轻量轮询，记录清单不随之重拉。
-  // 出错即停（404/网络故障不循环重试），错误只提示一次。
-  const { data: liveCredit, error: creditError } = useQuery({
-    queryKey: ['channel-discount-credit', props.channelId],
-    queryFn: async () => {
-      const result = await getChannelDiscountCreditStatus(props.channelId)
-      if (!result.success || !result.data) {
-        throw new Error(result.message || t('Failed to load credit status'))
-      }
-      return result.data
-    },
-    refetchInterval: (query) =>
-      query.state.error != null ? false : CREDIT_POLL_INTERVAL_MS,
-    retry: false,
-  })
-
-  useEffect(() => {
-    const nowErrored = creditError != null
-    if (shouldToastQueryError(creditErroredRef.current, nowErrored)) {
-      toast.error(t('Failed to load credit status'))
-    }
-    creditErroredRef.current = nowErrored
-  }, [creditError, t])
-
-  const credit = liveCredit ?? data?.credit
+  const credit = data?.credit
 
   return (
     <div className='space-y-3'>
@@ -138,21 +109,13 @@ export function ChannelCreditPanel(props: { channelId: number }) {
         )}
       </p>
       {credit && (
-        <div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
+        <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
           <div className='rounded-lg border p-2'>
             <p className='text-muted-foreground text-xs'>
               {t('Offer Balance')}
             </p>
             <p className='font-mono text-sm'>
               {formatQuotaWithCurrency(credit.total_quota)}
-            </p>
-          </div>
-          <div className='rounded-lg border p-2'>
-            <p className='text-muted-foreground text-xs'>
-              {t('Cumulative Receivable')}
-            </p>
-            <p className='font-mono text-sm'>
-              {formatQuotaWithCurrency(credit.receivable_total)}
             </p>
           </div>
           <div className='rounded-lg border p-2'>

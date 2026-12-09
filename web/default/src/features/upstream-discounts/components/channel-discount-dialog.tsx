@@ -162,9 +162,6 @@ export function ChannelDiscountDialog(props: {
       void queryClient.invalidateQueries({
         queryKey: ['channel-discounts', props.channelId],
       })
-      void queryClient.invalidateQueries({
-        queryKey: ['channel-discount-credit', props.channelId],
-      })
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : t('Failed to save offer'))
     } finally {

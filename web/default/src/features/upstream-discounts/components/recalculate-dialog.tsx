@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -49,13 +49,15 @@ export function RecalculateDialog(props: {
   const [endAt, setEndAt] = useState('')
   const [starting, setStarting] = useState(false)
 
-  const openWithDefaults = (next: boolean) => {
-    if (next) {
+  // 受控打开由父组件翻转 open 触发，不经过 Dialog 的 onOpenChange，
+  // 写回范围清空必须在 open 置真的 effect 里完成。
+  useEffect(() => {
+    if (props.open) {
       setStartAt('')
       setEndAt('')
     }
-    props.onOpenChange(next)
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.open])
 
   const startTs = datetimeLocalToTimestamp(startAt)
   const endTs = datetimeLocalToTimestamp(endAt)
@@ -91,7 +93,7 @@ export function RecalculateDialog(props: {
   }
 
   return (
-    <Dialog open={props.open} onOpenChange={openWithDefaults}>
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent className='sm:max-w-[640px]'>
         <DialogHeader>
           <DialogTitle>{t('Channel Recalculation')}</DialogTitle>

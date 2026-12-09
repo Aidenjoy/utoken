@@ -126,12 +126,6 @@ export interface GetChannelDiscountsResponse {
   data?: ChannelDiscountsData
 }
 
-export interface GetChannelCreditStatusResponse {
-  success: boolean
-  message?: string
-  data?: ChannelCreditStatus
-}
-
 export interface ChannelDiscountCreateInput {
   channel_id: number
   // 两个明确入口二选一：window=未优惠时间（起止成对），amount=金额（非 0 带符号）。

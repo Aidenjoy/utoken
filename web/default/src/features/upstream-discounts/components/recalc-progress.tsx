@@ -76,9 +76,6 @@ export function RecalcProgress(props: { channelId: number }) {
       void queryClient.invalidateQueries({
         queryKey: ['channel-discounts', props.channelId],
       })
-      void queryClient.invalidateQueries({
-        queryKey: ['channel-discount-credit', props.channelId],
-      })
       void queryClient.invalidateQueries({ queryKey: ['logs'] })
     }
     prevActiveRef.current = nowActive

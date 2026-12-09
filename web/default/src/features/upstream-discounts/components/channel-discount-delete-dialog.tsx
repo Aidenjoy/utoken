@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -48,10 +48,12 @@ export function ChannelDiscountDeleteDialog(props: {
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  const openWithDefaults = (next: boolean) => {
-    if (next) setReason('')
-    props.onOpenChange(next)
-  }
+  // 受控打开由父组件翻转 open 触发，不经过 AlertDialog 的 onOpenChange，
+  // 原因清空必须在 open 置真的 effect 里完成。
+  useEffect(() => {
+    if (props.open) setReason('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.open])
 
   const submit = async () => {
     if (reason.trim() === '' || submitting) return
@@ -70,9 +72,6 @@ export function ChannelDiscountDeleteDialog(props: {
       void queryClient.invalidateQueries({
         queryKey: ['channel-discounts', props.record.channel_id],
       })
-      void queryClient.invalidateQueries({
-        queryKey: ['channel-discount-credit', props.record.channel_id],
-      })
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : t('Failed to delete offer'))
     } finally {
@@ -81,7 +80,7 @@ export function ChannelDiscountDeleteDialog(props: {
   }
 
   return (
-    <AlertDialog open={props.open} onOpenChange={openWithDefaults}>
+    <AlertDialog open={props.open} onOpenChange={props.onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{t('Delete Offer')}</AlertDialogTitle>
