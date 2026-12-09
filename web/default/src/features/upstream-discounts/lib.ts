@@ -86,3 +86,48 @@ export function datetimeLocalToTimestamp(value: string): number {
   const ms = new Date(value).getTime()
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0
 }
+
+/**
+ * 带符号金额展示：正数显式补 +（充值），负数保留格式化器的 - 号（作废/扣回）。
+ * format 由调用方注入（formatQuotaWithCurrency），保持本模块纯函数可单测。
+ */
+export function formatSignedAmount(
+  quota: number,
+  format: (quota: number) => string
+): string {
+  const text = format(quota)
+  if (quota > 0 && !text.startsWith('+')) return `+${text}`
+  return text
+}
+
+/**
+ * 金额输入校验（amount 类记录）：必填、有限、非 0、绝对值不超上限。
+ * 返回 i18n 键（英文源串），null = 合法。与后端口径一致，不依赖前端隐藏。
+ */
+export function offerAmountInputError(amountText: string): string | null {
+  const value = Number(amountText)
+  if (amountText.trim() === '' || !Number.isFinite(value) || value === 0) {
+    return 'Amount is required and cannot be zero'
+  }
+  if (value > 1e9 || value < -1e9) {
+    return 'Amount exceeds the limit'
+  }
+  return null
+}
+
+/**
+ * 未优惠时间输入校验（window 类记录）：起止成对必填、结束不早于开始。
+ * 返回 i18n 键（英文源串），null = 合法。
+ */
+export function offerWindowInputError(
+  startTs: number,
+  endTs: number
+): string | null {
+  if (startTs <= 0 || endTs <= 0) {
+    return 'Window start and end must be filled in pairs'
+  }
+  if (endTs < startTs) {
+    return 'End time must not be earlier than start time'
+  }
+  return null
+}

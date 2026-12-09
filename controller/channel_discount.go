@@ -17,20 +17,19 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// 渠道优惠（统一优惠记录）管理端：一条记录 = 一段「未优惠时间」（窗口内
-// 渠道应收按 100% 官方价）+ 一笔可选「优惠金额」（累加为渠道余额 B，按日志
-// 顺序抵扣渠道应收得到渠道实收，余额不过期）。
+// 渠道优惠（统一优惠记录）管理端：一条记录只能是两种互斥类型之一——
+// 「未优惠时间」（window：起止成对必填，窗口内渠道应收按 100% 官方价）或
+// 「充值/作废金额」（amount：必填、非 0、带符号，正=对方充值，负=对方
+// 作废/扣回；带符号求和为渠道余额 B，下限 0，按日志顺序抵扣渠道应收得到
+// 渠道实收，余额不过期）。互斥与取值前后端都校验，不依赖前端隐藏字段。
 // 原始记录 append-only：编辑追加调整记录（原值→新值、原因、操作人），
 // 删除走墓碑，复用 upstream_adjustment_records（target_type=channel_discount）。
 // 金额入参为站点展示币种（生产为人民币元），内部按当前汇率换算 quota。
 // 记录变更后 InitChannelCache 广播失效；历史日志金额修正只走显式「重算」。
 
-// validateChannelDiscountWindow 未优惠时间必须成对（同 0=无窗口），
+// validateChannelDiscountWindow 未优惠时间必须成对必填（均 >0），
 // 结束不早于开始；过去/未来均可。
 func validateChannelDiscountWindow(startAt, endAt int64) error {
-	if startAt == 0 && endAt == 0 {
-		return nil
-	}
 	if startAt <= 0 || endAt <= 0 {
 		return errors.New("未优惠时间必须成对填写")
 	}
@@ -40,14 +39,15 @@ func validateChannelDiscountWindow(startAt, endAt int64) error {
 	return nil
 }
 
-// channelDiscountAmountToQuota 展示币种金额 → quota（防御 NaN/Inf/负值/
-// 超大值；汇率非法时拒绝，绝不产生错误口径的余额）。
+// channelDiscountAmountToQuota 展示币种金额 → quota（带符号：正=充值，
+// 负=作废/扣回；防御 NaN/Inf/0/超大值；汇率非法时拒绝，绝不产生错误口径
+// 的余额）。换算后为 0 的极小金额同样拒绝（金额不能为 0）。
 func channelDiscountAmountToQuota(amount float64) (int64, error) {
-	if math.IsNaN(amount) || math.IsInf(amount, 0) || amount < 0 {
-		return 0, errors.New("优惠金额无效")
+	if math.IsNaN(amount) || math.IsInf(amount, 0) || amount == 0 {
+		return 0, errors.New("金额无效：必填且不能为 0")
 	}
-	if amount > 1e9 {
-		return 0, errors.New("优惠金额超出上限")
+	if amount > 1e9 || amount < -1e9 {
+		return 0, errors.New("金额超出上限")
 	}
 	rate := operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate)
 	if rate <= 0 {
@@ -58,7 +58,54 @@ func channelDiscountAmountToQuota(amount float64) (int64, error) {
 		Mul(decimal.NewFromFloat(common.QuotaPerUnit))
 	// 优惠余额是 64 位累计口径（可远超单请求 int32 上限），走 int64 饱和换算。
 	f, _ := quota.Round(0).Float64()
-	return common.QuotaFromFloatInt64(f), nil
+	converted := common.QuotaFromFloatInt64(f)
+	if converted == 0 {
+		return 0, errors.New("金额换算后为 0，请输入更大的金额")
+	}
+	return converted, nil
+}
+
+// validateChannelDiscountCreate 创建入参校验：record_type 明确二选一，
+// 时间记录不能携带金额，金额记录不能携带时间；金额必填非 0 带符号。
+func validateChannelDiscountCreate(req channelDiscountCreateRequest) error {
+	switch req.RecordType {
+	case model.ChannelDiscountKindWindow:
+		if req.Amount != nil {
+			return errors.New("未优惠时间记录不能携带金额")
+		}
+		return validateChannelDiscountWindow(req.StartAt, req.EndAt)
+	case model.ChannelDiscountKindAmount:
+		if req.StartAt != 0 || req.EndAt != 0 {
+			return errors.New("金额记录不能携带未优惠时间")
+		}
+		if req.Amount == nil {
+			return errors.New("金额必填")
+		}
+		_, err := channelDiscountAmountToQuota(*req.Amount)
+		return err
+	default:
+		return errors.New("record_type 必须是 window（未优惠时间）或 amount（金额）")
+	}
+}
+
+// validateChannelDiscountAdjustFields 编辑入参的类型互斥校验：记录类型
+// 创建后不可变更，时间记录只能改起止时间/备注，金额记录只能改金额/备注。
+func validateChannelDiscountAdjustFields(kind string, req channelDiscountAdjustRequest) error {
+	if kind == model.ChannelDiscountKindWindow {
+		if req.Amount != nil {
+			return errors.New("未优惠时间记录只能修改起止时间与备注")
+		}
+		return nil
+	}
+	if req.StartAt != nil || req.EndAt != nil {
+		return errors.New("金额记录只能修改金额与备注")
+	}
+	if req.Amount != nil {
+		if _, err := channelDiscountAmountToQuota(*req.Amount); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // channelDiscountChain 从渠道调整记录（id 升序）中取目标记录的链。
@@ -72,8 +119,9 @@ func channelDiscountChain(adjustments []model.UpstreamAdjustmentRecord, recordId
 	return chain
 }
 
-// GetChannelDiscounts 渠道优惠列表：原始记录 + 生效值 + 窗口状态 + 调整链，
-// 附带渠道余额实时状态（剩余额度 = max(0, B − 累计应收)）。
+// GetChannelDiscounts 渠道优惠列表：逐条平铺展示生效中的记录（原始值叠加
+// 调整链），不按渠道/模型/类型合并；删除墓碑记录不再出现在列表（档案留痕
+// 保留在调整链）。附带渠道余额实时状态（剩余额度 = max(0, B − 累计应收)）。
 func GetChannelDiscounts(c *gin.Context) {
 	channelId, err := strconv.Atoi(c.Query("channel_id"))
 	if err != nil || channelId <= 0 {
@@ -97,12 +145,12 @@ func GetChannelDiscounts(c *gin.Context) {
 	}
 	type discountView struct {
 		model.ChannelDiscountRecord
-		EffectiveStartAt     int64                           `json:"effective_start_at"`
-		EffectiveEndAt       int64                           `json:"effective_end_at"`
-		EffectiveAmountQuota int64                           `json:"effective_amount_quota"`
-		EffectiveNote        string                          `json:"effective_note"`
-		Deleted              bool                            `json:"deleted"`
-		Status               string                          `json:"status"` // none/pending/active/ended
+		RecordType           string                           `json:"record_type"` // window/amount（互斥）
+		EffectiveStartAt     int64                            `json:"effective_start_at"`
+		EffectiveEndAt       int64                            `json:"effective_end_at"`
+		EffectiveAmountQuota int64                            `json:"effective_amount_quota"`
+		EffectiveNote        string                           `json:"effective_note"`
+		Status               string                           `json:"status"` // none/pending/active/ended
 		Adjustments          []model.UpstreamAdjustmentRecord `json:"adjustments"`
 	}
 	now := time.Now().Unix()
@@ -111,8 +159,11 @@ func GetChannelDiscounts(c *gin.Context) {
 		record := &records[i]
 		chain := channelDiscountChain(adjustments, record.Id)
 		effective := model.ResolveChannelDiscountEffective(record, chain)
+		if effective.Deleted {
+			continue
+		}
 		status := "none"
-		if effective.StartAt > 0 && effective.EndAt >= effective.StartAt {
+		if effective.Kind() == model.ChannelDiscountKindWindow && effective.StartAt > 0 && effective.EndAt >= effective.StartAt {
 			switch {
 			case now < effective.StartAt:
 				status = "pending"
@@ -124,11 +175,11 @@ func GetChannelDiscounts(c *gin.Context) {
 		}
 		views = append(views, discountView{
 			ChannelDiscountRecord: *record,
+			RecordType:            effective.Kind(),
 			EffectiveStartAt:      effective.StartAt,
 			EffectiveEndAt:        effective.EndAt,
 			EffectiveAmountQuota:  effective.AmountQuota,
 			EffectiveNote:         effective.Note,
-			Deleted:               effective.Deleted,
 			Status:                status,
 			Adjustments:           chain,
 		})
@@ -166,15 +217,17 @@ func GetChannelDiscountCreditStatus(c *gin.Context) {
 }
 
 type channelDiscountCreateRequest struct {
-	ChannelId int      `json:"channel_id"`
-	StartAt   int64    `json:"start_at"`
-	EndAt     int64    `json:"end_at"`
-	Amount    *float64 `json:"amount"`
-	Note      string   `json:"note"`
+	ChannelId  int      `json:"channel_id"`
+	RecordType string   `json:"record_type"` // window=未优惠时间 / amount=充值作废金额（互斥）
+	StartAt    int64    `json:"start_at"`
+	EndAt      int64    `json:"end_at"`
+	Amount     *float64 `json:"amount"`
+	Note       string   `json:"note"`
 }
 
-// CreateChannelDiscount 添加优惠：未优惠时间成对可选，优惠金额可选（元），
-// 备注可选。窗口与金额至少填一项，否则记录无意义。
+// CreateChannelDiscount 添加优惠：两个明确入口二选一——未优惠时间
+// （起止成对必填）或金额（必填、非 0、带符号），一条记录不能同时含两类
+// 字段（后端强制校验，不依赖前端隐藏）。备注可选。
 func CreateChannelDiscount(c *gin.Context) {
 	var req channelDiscountCreateRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
@@ -189,22 +242,18 @@ func CreateChannelDiscount(c *gin.Context) {
 		common.ApiErrorMsg(c, "渠道不存在")
 		return
 	}
-	if err := validateChannelDiscountWindow(req.StartAt, req.EndAt); err != nil {
+	if err := validateChannelDiscountCreate(req); err != nil {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
 	var amountQuota int64
-	if req.Amount != nil {
+	if req.RecordType == model.ChannelDiscountKindAmount {
 		quota, err := channelDiscountAmountToQuota(*req.Amount)
 		if err != nil {
 			common.ApiErrorMsg(c, err.Error())
 			return
 		}
 		amountQuota = quota
-	}
-	if req.StartAt == 0 && amountQuota == 0 {
-		common.ApiErrorMsg(c, "未优惠时间与优惠金额至少填写一项")
-		return
 	}
 	note := strings.TrimSpace(req.Note)
 	if len(note) > 512 {
@@ -238,8 +287,9 @@ type channelDiscountAdjustRequest struct {
 }
 
 // AdjustChannelDiscount 编辑优惠：追加调整记录（原值→新值、原因、操作人），
-// 不覆写原始行。窗口/金额修正后刷新渠道缓存，影响之后请求的口径；
-// 历史日志金额的回溯修正只走显式「重算」。
+// 不覆写原始行。记录类型创建后不可变更：时间记录只能改起止时间/备注，
+// 金额记录只能改正负金额/备注（后端强制）。修正后刷新渠道缓存，影响之后
+// 请求的口径；历史日志金额的回溯修正只走显式「重算」。
 func AdjustChannelDiscount(c *gin.Context) {
 	var req channelDiscountAdjustRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
@@ -259,6 +309,14 @@ func AdjustChannelDiscount(c *gin.Context) {
 		common.ApiErrorMsg(c, "优惠记录不存在")
 		return
 	}
+	kind := model.ChannelDiscountKindWindow
+	if record.AmountQuota != 0 {
+		kind = model.ChannelDiscountKindAmount
+	}
+	if err := validateChannelDiscountAdjustFields(kind, req); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
 	adjustments, err := model.ListChannelDiscountAdjustments(record.ChannelId)
 	if err != nil {
 		common.ApiError(c, err)
@@ -276,9 +334,11 @@ func AdjustChannelDiscount(c *gin.Context) {
 	if req.EndAt != nil {
 		newEndAt = *req.EndAt
 	}
-	if err := validateChannelDiscountWindow(newStartAt, newEndAt); err != nil {
-		common.ApiErrorMsg(c, err.Error())
-		return
+	if kind == model.ChannelDiscountKindWindow {
+		if err := validateChannelDiscountWindow(newStartAt, newEndAt); err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
 	}
 	newAmountQuota := effective.AmountQuota
 	if req.Amount != nil {

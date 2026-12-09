@@ -511,8 +511,6 @@ func SetApiRouter(router *gin.Engine) {
 			upstreamDiscountRoute.GET("/", controller.GetChannelUpstreamDiscounts)
 			upstreamDiscountRoute.GET("/status", controller.GetUpstreamDiscountsStatus)
 			upstreamDiscountRoute.POST("/", controller.SaveChannelUpstreamDiscounts)
-			// 旧测试计划/转正/补录/返利档案（只读留存，写入口已下线）。
-			upstreamDiscountRoute.GET("/trial", controller.GetUpstreamTrialData)
 		}
 
 		// 渠道优惠（统一优惠记录）：未优惠时间窗口 + 优惠金额余额抵扣，

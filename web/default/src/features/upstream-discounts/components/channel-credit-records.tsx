@@ -25,11 +25,14 @@ import { Button } from '@/components/ui/button'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatTimestamp } from '@/lib/format'
 
+import { formatSignedAmount } from '../lib'
 import type { ChannelDiscountView, ChannelDiscountWindowStatus } from '../types'
 
-// 渠道优惠记录列表：展示生效值（原始值叠加调整链），可展开修改链、
-// 编辑（追加调整记录）、删除（墓碑留痕）。剩余额度为渠道级实时口径，
-// 在面板汇总区展示（余额按日志顺序统一抵扣，不分摊到单条记录）。
+// 渠道优惠记录列表：两种互斥记录逐条平铺（添加几次就是几行，不合并）——
+// 未优惠时间行只展示起止时间，金额行只展示带符号金额（+充值 / -作废）。
+// 每行可展开修改链、编辑（追加调整记录）、删除（墓碑留痕，列表不再出现）。
+// 剩余额度为渠道级实时口径，在面板汇总区展示（余额按日志顺序统一抵扣，
+// 不分摊到单条记录）。
 
 const WINDOW_STATUS_META: Record<
   ChannelDiscountWindowStatus,
@@ -41,7 +44,16 @@ const WINDOW_STATUS_META: Record<
   ended: { labelKey: 'Ended', variant: 'neutral' },
 }
 
-// 调整链原值/新值是人类可读快照（窗口 / 金额 / 备注 / 删除墓碑），脏 JSON 原样兜底。
+// 迁移来源标签（v2 拆分留痕：retro_*/trial_*/rebate_*，兼容 v1 retro/trial）。
+function legacyLabelKey(legacyType: string): string | null {
+  if (legacyType.startsWith('trial')) return 'Migrated from trial plan'
+  if (legacyType.startsWith('retro')) return 'Migrated from retro entry'
+  if (legacyType.startsWith('rebate')) return 'Migrated from rebate'
+  return null
+}
+
+// 调整链原值/新值是人类可读快照（窗口 / 带符号金额 / 备注 / 删除墓碑），
+// 脏 JSON 原样兜底。
 function formatDiscountValue(json: string, t: (key: string) => string): string {
   try {
     const value = JSON.parse(json) as {
@@ -60,8 +72,10 @@ function formatDiscountValue(json: string, t: (key: string) => string): string {
           : t('Present')
       parts.push(`${formatTimestamp(value.start_at)} ~ ${end}`)
     }
-    if (typeof value.amount_quota === 'number' && value.amount_quota > 0) {
-      parts.push(formatQuotaWithCurrency(value.amount_quota))
+    if (typeof value.amount_quota === 'number' && value.amount_quota !== 0) {
+      parts.push(
+        formatSignedAmount(value.amount_quota, formatQuotaWithCurrency)
+      )
     }
     if (typeof value.note === 'string' && value.note !== '') {
       parts.push(value.note)
@@ -89,35 +103,43 @@ export function ChannelCreditRecords(props: {
       {props.records.map((record) => {
         const expanded = expandedId === record.id
         const chain = record.adjustments ?? []
-        const statusMeta = WINDOW_STATUS_META[record.status]
-        const hasWindow = record.effective_start_at > 0
+        const isWindow = record.record_type === 'window'
+        const legacyLabel = legacyLabelKey(record.legacy_type)
         return (
-          <li
-            key={record.id}
-            className={`rounded-lg border p-3 text-sm ${record.deleted ? 'opacity-60' : ''}`}
-          >
+          <li key={record.id} className='rounded-lg border p-3 text-sm'>
             <div className='flex flex-wrap items-center gap-2'>
-              <StatusBadge
-                label={t(statusMeta.labelKey)}
-                variant={statusMeta.variant}
-                size='sm'
-                copyable={false}
-              />
-              {record.deleted && (
+              {isWindow ? (
+                <>
+                  <StatusBadge
+                    label={t('No-Discount Time')}
+                    variant='info'
+                    size='sm'
+                    copyable={false}
+                  />
+                  <StatusBadge
+                    label={t(WINDOW_STATUS_META[record.status].labelKey)}
+                    variant={WINDOW_STATUS_META[record.status].variant}
+                    size='sm'
+                    copyable={false}
+                  />
+                </>
+              ) : (
                 <StatusBadge
-                  label={t('Record Deleted')}
-                  variant='danger'
+                  label={
+                    record.effective_amount_quota >= 0
+                      ? t('Recharge')
+                      : t('Void / Clawback')
+                  }
+                  variant={
+                    record.effective_amount_quota >= 0 ? 'success' : 'danger'
+                  }
                   size='sm'
                   copyable={false}
                 />
               )}
-              {record.legacy_type !== '' && (
+              {legacyLabel !== null && (
                 <StatusBadge
-                  label={
-                    record.legacy_type === 'trial'
-                      ? t('Migrated from trial plan')
-                      : t('Migrated from retro entry')
-                  }
+                  label={t(legacyLabel)}
                   variant='info'
                   size='sm'
                   copyable={false}
@@ -147,43 +169,40 @@ export function ChannelCreditRecords(props: {
                     {t('Adjustment History')} ({chain.length})
                   </Button>
                 )}
-                {!record.deleted && (
-                  <>
-                    <Button
-                      variant='ghost'
-                      size='sm'
-                      className='h-7 px-2 text-xs'
-                      onClick={() => props.onEdit(record)}
-                    >
-                      <Pencil className='size-3.5' />
-                      {t('Edit')}
-                    </Button>
-                    <Button
-                      variant='ghost'
-                      size='sm'
-                      className='text-destructive h-7 px-2 text-xs'
-                      onClick={() => props.onDelete(record)}
-                    >
-                      <Trash2 className='size-3.5' />
-                      {t('Delete')}
-                    </Button>
-                  </>
-                )}
+                <Button
+                  variant='ghost'
+                  size='sm'
+                  className='h-7 px-2 text-xs'
+                  onClick={() => props.onEdit(record)}
+                >
+                  <Pencil className='size-3.5' />
+                  {t('Edit')}
+                </Button>
+                <Button
+                  variant='ghost'
+                  size='sm'
+                  className='text-destructive h-7 px-2 text-xs'
+                  onClick={() => props.onDelete(record)}
+                >
+                  <Trash2 className='size-3.5' />
+                  {t('Delete')}
+                </Button>
               </div>
             </div>
             <div className='text-muted-foreground mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs'>
-              <span>
-                {t('No-Discount Window')}:{' '}
-                {hasWindow
-                  ? `${formatTimestamp(record.effective_start_at)} ~ ${formatTimestamp(record.effective_end_at)}`
-                  : '—'}
-              </span>
-              <span>
-                {t('Offer Amount')}:{' '}
-                {record.effective_amount_quota > 0
-                  ? formatQuotaWithCurrency(record.effective_amount_quota)
-                  : '—'}
-              </span>
+              {isWindow ? (
+                <span>
+                  {t('No-Discount Window')}:{' '}
+                  {`${formatTimestamp(record.effective_start_at)} ~ ${formatTimestamp(record.effective_end_at)}`}
+                </span>
+              ) : (
+                <span className='font-mono'>
+                  {formatSignedAmount(
+                    record.effective_amount_quota,
+                    formatQuotaWithCurrency
+                  )}
+                </span>
+              )}
               {record.effective_note !== '' && (
                 <span>
                   {t('Note')}: {record.effective_note}

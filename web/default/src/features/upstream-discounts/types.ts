@@ -51,8 +51,11 @@ export interface UpstreamDiscountsStatusResponse {
 }
 
 // ============================================================================
-// 渠道优惠（统一优惠记录）：未优惠时间窗口 + 可选优惠金额（余额抵扣）
+// 渠道优惠（统一优惠记录）：两种互斥类型——未优惠时间（window）/
+// 充值作废金额（amount，带符号：正=充值，负=作废/扣回）
 // ============================================================================
+
+export type ChannelDiscountKind = 'window' | 'amount'
 
 // 原始记录 append-only；生效值 = 原始值叠加调整链最新值（后端解析）。
 export interface ChannelDiscountRecord {
@@ -62,9 +65,23 @@ export interface ChannelDiscountRecord {
   end_at: number
   amount_quota: number
   note: string
-  // 迁移来源：retro=手工补录 / trial=测试计划；''=手工新建。
+  // 迁移来源：retro_*/trial_*/rebate_*（v2 拆分留痕），retro/trial 为
+  // v1 兼容标记；''=手工新建。
   legacy_type: string
   legacy_id: number
+  operator_id: number
+  operator_name: string
+  created_at: number
+}
+
+export interface UpstreamAdjustmentRecord {
+  id: number
+  channel_id: number
+  target_type: 'graduation' | 'rebate' | 'channel_discount'
+  target_id: number
+  old_value: string
+  new_value: string
+  reason: string
   operator_id: number
   operator_name: string
   created_at: number
@@ -76,13 +93,13 @@ export type ChannelDiscountWindowStatus =
   | 'active'
   | 'ended'
 
+// 列表逐条平铺生效中的记录（删除墓碑不出现），不按渠道/模型/类型合并。
 export interface ChannelDiscountView extends ChannelDiscountRecord {
+  record_type: ChannelDiscountKind
   effective_start_at: number
   effective_end_at: number
   effective_amount_quota: number
   effective_note: string
-  // deleted = 调整链最新一条是删除墓碑：档案留痕，不再生效。
-  deleted: boolean
   status: ChannelDiscountWindowStatus
   adjustments: UpstreamAdjustmentRecord[]
 }
@@ -117,9 +134,11 @@ export interface GetChannelCreditStatusResponse {
 
 export interface ChannelDiscountCreateInput {
   channel_id: number
-  start_at: number
-  end_at: number
-  // 站点展示币种金额（元），后端按当前汇率换算 quota；省略 = 无金额。
+  // 两个明确入口二选一：window=未优惠时间（起止成对），amount=金额（非 0 带符号）。
+  record_type: ChannelDiscountKind
+  start_at?: number
+  end_at?: number
+  // 站点展示币种金额（元），正=对方充值，负=对方作废/扣回；后端按汇率换算 quota。
   amount?: number
   note?: string
 }
@@ -230,94 +249,4 @@ export interface ChannelRecalcJobsResponse {
   success: boolean
   message?: string
   data?: ChannelRecalcTask[]
-}
-
-// ============================================================================
-// 历史档案（只读）：旧测试计划 / 转正记录 / 上游返利，数据保留不再变更
-// ============================================================================
-
-export type UpstreamTrialEndCondition = 'manual' | 'expire' | 'quota'
-
-export interface UpstreamTrialPlan {
-  id: number
-  channel_id: number
-  model_name: string
-  end_condition: UpstreamTrialEndCondition
-  expire_at: number
-  quota_limit: number
-  graduate_discount: number
-  status: 'active' | 'graduated'
-  quota_used: number
-  graduated_at: number
-  created_at: number
-  updated_at: number
-}
-
-export interface UpstreamGraduationRecord {
-  id: number
-  channel_id: number
-  model_name: string
-  plan_id: number
-  // retro = 手工补录（已转商渠道补录历史优惠），其余为自动/手动转正。
-  trigger: UpstreamTrialEndCondition | 'retro'
-  quota_used: number
-  discount_before: number
-  discount_after: number
-  credit_quota: number
-  effective_at: number
-  credit_end_at: number
-  operator_id: number
-  operator_name: string
-  created_at: number
-  // 生效值 = 原始值叠加调整链最新值（后端解析）。
-  effective_discount_after: number
-  effective_quota_used: number
-  effective_credit_quota: number
-  effective_effective_at: number
-  effective_credit_end_at: number
-  // deleted = 调整链最新一条是删除墓碑：档案留痕，不再生效。
-  deleted: boolean
-  adjustments: UpstreamAdjustmentRecord[]
-}
-
-export interface UpstreamAdjustmentRecord {
-  id: number
-  channel_id: number
-  target_type: 'graduation' | 'rebate' | 'channel_discount'
-  target_id: number
-  old_value: string
-  new_value: string
-  reason: string
-  operator_id: number
-  operator_name: string
-  created_at: number
-}
-
-export interface UpstreamRebate {
-  id: number
-  channel_id: number
-  reason: string
-  operator_id: number
-  operator_name: string
-  created_at: number
-  // 生效窗口（原始记录叠加调整链最新值，后端解析）。
-  amount_quota: number
-  start_at: number
-  end_at: number
-  adjustments: UpstreamAdjustmentRecord[]
-}
-
-export interface UpstreamTrialData {
-  channel_id: number
-  channel_name: string
-  models: string[]
-  plans: UpstreamTrialPlan[]
-  graduations: UpstreamGraduationRecord[]
-  rebates: UpstreamRebate[]
-}
-
-export interface GetUpstreamTrialDataResponse {
-  success: boolean
-  message?: string
-  data?: UpstreamTrialData
 }

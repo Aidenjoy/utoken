@@ -22,7 +22,10 @@ import { describe, test } from 'node:test'
 import {
   datetimeLocalToTimestamp,
   displayAmountToQuota,
+  formatSignedAmount,
   formatUpstreamDiscountPercent,
+  offerAmountInputError,
+  offerWindowInputError,
   quotaToDisplayAmount,
   sortUpstreamDiscountEntries,
   timestampToDatetimeLocal,
@@ -106,6 +109,82 @@ describe('timestamp ↔ datetime-local conversion (rebate period input)', () => 
     assert.equal(
       datetimeLocalToTimestamp(value),
       1_700_000_000 - (1_700_000_000 % 60)
+    )
+  })
+})
+
+describe('signed offer amount display (recharge / void-clawback)', () => {
+  const format = (quota: number) => (quota < 0 ? `-¥${-quota}` : `¥${quota}`)
+
+  test('positive amounts get an explicit + sign (recharge)', () => {
+    assert.equal(formatSignedAmount(200, format), '+¥200')
+  })
+
+  test('negative amounts keep the minus sign (void / clawback)', () => {
+    assert.equal(formatSignedAmount(-50, format), '-¥50')
+  })
+
+  test('zero is not prefixed', () => {
+    assert.equal(formatSignedAmount(0, format), '¥0')
+  })
+
+  test('an already-signed formatter output is not double-prefixed', () => {
+    assert.equal(
+      formatSignedAmount(200, () => '+¥200'),
+      '+¥200'
+    )
+  })
+})
+
+describe('offer input validation (mutually exclusive record kinds)', () => {
+  test('amount is required, finite and non-zero; sign is allowed', () => {
+    assert.equal(offerAmountInputError('200'), null)
+    assert.equal(offerAmountInputError('-50'), null)
+    assert.equal(
+      offerAmountInputError(''),
+      'Amount is required and cannot be zero'
+    )
+    assert.equal(
+      offerAmountInputError('0'),
+      'Amount is required and cannot be zero'
+    )
+    assert.equal(
+      offerAmountInputError('abc'),
+      'Amount is required and cannot be zero'
+    )
+    assert.equal(
+      offerAmountInputError('Infinity'),
+      'Amount is required and cannot be zero'
+    )
+  })
+
+  test('amount magnitude is bounded in both directions', () => {
+    assert.equal(
+      offerAmountInputError('1000000001'),
+      'Amount exceeds the limit'
+    )
+    assert.equal(
+      offerAmountInputError('-1000000001'),
+      'Amount exceeds the limit'
+    )
+    assert.equal(offerAmountInputError('1000000000'), null)
+    assert.equal(offerAmountInputError('-1000000000'), null)
+  })
+
+  test('window start and end are required in pairs and ordered', () => {
+    assert.equal(offerWindowInputError(1000, 2000), null)
+    assert.equal(offerWindowInputError(1000, 1000), null)
+    assert.equal(
+      offerWindowInputError(0, 2000),
+      'Window start and end must be filled in pairs'
+    )
+    assert.equal(
+      offerWindowInputError(1000, 0),
+      'Window start and end must be filled in pairs'
+    )
+    assert.equal(
+      offerWindowInputError(2000, 1000),
+      'End time must not be earlier than start time'
     )
   })
 })

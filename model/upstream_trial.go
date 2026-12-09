@@ -8,9 +8,10 @@ import (
 
 // 旧「测试期转正 / 手工补录 / 上游优惠返利」档案模型（只读留存）。
 // 新口径统一为「渠道优惠」（model/channel_discount.go）：未优惠时间窗口内
-// 按官方价 100% 计渠道应收，优惠金额累加为余额 B 抵扣渠道实收。旧表数据
-// 不物理删除：可映射记录由数据迁移写入新表（legacy_type/legacy_id 标记），
-// 其余（按模型记录、返利）仅档案留存，经只读接口追溯。写入口已全部下线。
+// 按官方价 100% 计渠道应收，充值/作废金额带符号累加为余额 B 抵扣渠道实收。
+// 旧表数据不物理删除：可映射记录由数据迁移拆分为新表逐条记录
+// （legacy_type/legacy_id 标记），其余（按模型记录等）仅原表留存并写迁移
+// 日志。历史档案只读接口与写入口均已下线，UI 不再展示旧分组。
 
 // 测试计划结束条件（历史档案字段）。
 const (
@@ -136,7 +137,8 @@ func ResolveUpstreamGraduationEffective(record *UpstreamGraduationRecord, chainA
 //     为删除墓碑（历史档案）；
 //   - target_type=rebate 且 target_id=0：记录本身即一条「上游优惠/返利」，
 //     NewValue 为 {amount_quota, start_at, end_at}；target_id>0 表示对某条
-//     返利的修改（历史档案，返利口径已停用，仅留存可查）。
+//     返利的修改（历史档案，写入口已下线；生效金额经迁移映射为渠道优惠
+//     金额记录，旧窗口不参与新口径）。
 type UpstreamAdjustmentRecord struct {
 	Id           int    `json:"id" gorm:"primaryKey"`
 	ChannelId    int    `json:"channel_id" gorm:"index"`
@@ -150,26 +152,7 @@ type UpstreamAdjustmentRecord struct {
 	CreatedAt    int64  `json:"created_at" gorm:"bigint"`
 }
 
-func ListUpstreamTrialPlans(channelId int) ([]UpstreamTrialPlan, error) {
-	plans := make([]UpstreamTrialPlan, 0)
-	err := DB.Where("channel_id = ?", channelId).Order("model_name").Find(&plans).Error
-	return plans, err
-}
-
-func ListUpstreamGraduationRecords(channelId int) ([]UpstreamGraduationRecord, error) {
-	records := make([]UpstreamGraduationRecord, 0)
-	err := DB.Where("channel_id = ?", channelId).Order("id desc").Limit(200).Find(&records).Error
-	return records, err
-}
-
 func CreateUpstreamAdjustmentRecord(record *UpstreamAdjustmentRecord) error {
 	record.CreatedAt = time.Now().Unix()
 	return DB.Create(record).Error
-}
-
-// ListUpstreamAdjustments 返回渠道全部调整链记录（含返利原始记录），倒序。
-func ListUpstreamAdjustments(channelId int) ([]UpstreamAdjustmentRecord, error) {
-	records := make([]UpstreamAdjustmentRecord, 0)
-	err := DB.Where("channel_id = ?", channelId).Order("id desc").Limit(500).Find(&records).Error
-	return records, err
 }
