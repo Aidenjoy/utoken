@@ -56,32 +56,6 @@ func TestUpstreamTrialPlanRoundReset(t *testing.T) {
 	assert.Equal(t, plan.Id, active.Id)
 }
 
-// TestUpdateChannelUpstreamDiscountEntryPreservesOtherModels 转正落地只改目标
-// 模型键，其他模型的折扣不受影响（行锁读改写，不整表覆盖）。
-func TestUpdateChannelUpstreamDiscountEntryPreservesOtherModels(t *testing.T) {
-	truncateTables(t)
-	ch := &Channel{Id: 1, Name: "test_channel", Key: "sk-test", Status: common.ChannelStatusEnabled}
-	require.NoError(t, DB.Create(ch).Error)
-	require.NoError(t, SaveChannelUpstreamDiscounts(1, ChannelUpstreamDiscounts{
-		"model-a": 0.5,
-		"model-b": 0,
-	}))
-
-	require.NoError(t, UpdateChannelUpstreamDiscountEntry(1, "model-b", 0.8))
-	discounts, err := GetChannelUpstreamDiscountsRaw(1)
-	require.NoError(t, err)
-	assert.Equal(t, 0.5, discounts["model-a"])
-	assert.Equal(t, 0.8, discounts["model-b"])
-
-	// 空配置渠道补写单键也成立
-	ch2 := &Channel{Id: 2, Name: "test_channel_2", Key: "sk-test", Status: common.ChannelStatusEnabled}
-	require.NoError(t, DB.Create(ch2).Error)
-	require.NoError(t, UpdateChannelUpstreamDiscountEntry(2, "model-c", 1.0))
-	discounts, err = GetChannelUpstreamDiscountsRaw(2)
-	require.NoError(t, err)
-	assert.Equal(t, 1.0, discounts["model-c"])
-}
-
 // TestListEffectiveUpstreamRebatesChain 返利生效值=原始记录叠加调整链最新值；
 // 脏数据（非法 JSON/非正金额/倒置区间）跳过，不阻断展示。
 func TestListEffectiveUpstreamRebatesChain(t *testing.T) {
@@ -172,36 +146,35 @@ func TestGetTaskConsumeLogUpstreamPaid(t *testing.T) {
 	assert.False(t, snapshot.Present)
 }
 
-// TestGraduationCreditWindows 补录优惠窗口口径：生效值=原始记录叠加调整链
-// 最新值；credit_end_at 缺省至今；删除墓碑使窗口失效（档案行保留留痕）；
-// effective_at 缺省回退记录创建时刻。无优惠金额的转正记录不产生窗口。
-func TestGraduationCreditWindows(t *testing.T) {
+// TestGraduationZeroCostWindows 补录/转正优惠窗口口径（0 成本判定用）：
+// 生效值=原始记录叠加调整链最新值；credit_end_at 缺省为开放窗口（EndAt=0）；
+// 删除墓碑使窗口失效（档案行保留留痕）；effective_at 缺省回退记录创建时刻；
+// 补录记录即使优惠金额为 0 也产生窗口（金额仅存档）；无优惠字段的普通转正
+// 记录不产生窗口；历史按模型记录保留模型范围。
+func TestGraduationZeroCostWindows(t *testing.T) {
 	truncateTables(t)
 	now := time.Now().Unix()
 	retro := &UpstreamGraduationRecord{
-		ChannelId:      7,
-		ModelName:      "m",
-		Trigger:        UpstreamGraduationTriggerRetro,
-		DiscountBefore: 0.8,
-		DiscountAfter:  0.8,
-		CreditQuota:    100,
-		EffectiveAt:    now - 7200,
+		ChannelId:   7,
+		ModelName:   "",
+		Trigger:     UpstreamGraduationTriggerRetro,
+		CreditQuota: 0,
+		EffectiveAt: now - 7200,
 	}
 	require.NoError(t, CreateUpstreamGraduationRecord(retro))
 	require.NoError(t, CreateUpstreamGraduationRecord(&UpstreamGraduationRecord{
 		ChannelId:     7,
-		ModelName:     "m2",
+		ModelName:     "",
 		Trigger:       UpstreamTrialEndQuota,
-		DiscountAfter: 1,
+		DiscountAfter: 0,
 	}))
 
-	windows, err := ListEffectiveUpstreamRebates()
+	windows, err := ListChannelUpstreamZeroCostWindows(7)
 	require.NoError(t, err)
-	require.Len(t, windows, 1, "无优惠金额的转正记录不产生窗口")
-	assert.Equal(t, retro.Id, windows[0].RecordId)
-	assert.Equal(t, int64(100), windows[0].AmountQuota)
+	require.Len(t, windows, 1, "无优惠字段的普通转正记录不产生窗口")
+	assert.Equal(t, "", windows[0].ModelName)
 	assert.Equal(t, now-7200, windows[0].StartAt)
-	assert.GreaterOrEqual(t, windows[0].EndAt, now, "结束时间缺省至今")
+	assert.Equal(t, int64(0), windows[0].EndAt, "结束时间缺省为开放窗口")
 
 	newValue, err := common.Marshal(map[string]any{
 		"credit_quota":  int64(200),
@@ -215,11 +188,10 @@ func TestGraduationCreditWindows(t *testing.T) {
 		TargetId:   retro.Id,
 		NewValue:   string(newValue),
 	}))
-	windows, err = ListEffectiveUpstreamRebates()
+	windows, err = ListChannelUpstreamZeroCostWindows(7)
 	require.NoError(t, err)
 	require.Len(t, windows, 1)
-	assert.Equal(t, int64(200), windows[0].AmountQuota, "金额取调整链最新值")
-	assert.Equal(t, now-3600, windows[0].StartAt)
+	assert.Equal(t, now-3600, windows[0].StartAt, "生效时间取调整链最新值")
 	assert.Equal(t, now+3600, windows[0].EndAt)
 
 	deleted, err := common.Marshal(map[string]any{"deleted": true})
@@ -230,7 +202,7 @@ func TestGraduationCreditWindows(t *testing.T) {
 		TargetId:   retro.Id,
 		NewValue:   string(deleted),
 	}))
-	windows, err = ListEffectiveUpstreamRebates()
+	windows, err = ListChannelUpstreamZeroCostWindows(7)
 	require.NoError(t, err)
 	assert.Empty(t, windows, "删除墓碑使优惠窗口失效")
 
@@ -241,9 +213,61 @@ func TestGraduationCreditWindows(t *testing.T) {
 		CreditQuota: 50,
 	}
 	require.NoError(t, CreateUpstreamGraduationRecord(fallback))
-	windows, err = ListEffectiveUpstreamRebates()
+	windows, err = ListChannelUpstreamZeroCostWindows(8)
 	require.NoError(t, err)
 	require.Len(t, windows, 1)
-	assert.Equal(t, fallback.Id, windows[0].RecordId)
+	assert.Equal(t, "m", windows[0].ModelName, "历史按模型记录保留模型范围")
 	assert.Equal(t, fallback.CreatedAt, windows[0].StartAt, "生效时间缺省回退记录创建时刻")
+
+	// 其他渠道不受影响
+	windows, err = ListChannelUpstreamZeroCostWindows(9)
+	require.NoError(t, err)
+	assert.Empty(t, windows)
+}
+
+// TestChannelTrialPlanZeroCostWindows 测试计划轮次窗口：active 计划从本轮
+// updated_at 起开放至今（重新保存=新一轮，不回溯上一轮之前的商用行）；
+// graduated 计划窗口为 created_at → graduated_at。
+func TestChannelTrialPlanZeroCostWindows(t *testing.T) {
+	truncateTables(t)
+	plan := &UpstreamTrialPlan{
+		ChannelId:    1,
+		ModelName:    "",
+		EndCondition: UpstreamTrialEndQuota,
+		QuotaLimit:   10000,
+	}
+	require.NoError(t, UpsertUpstreamTrialPlan(plan))
+
+	windows, err := ListChannelUpstreamZeroCostWindows(1)
+	require.NoError(t, err)
+	require.Len(t, windows, 1)
+	assert.Equal(t, "", windows[0].ModelName)
+	assert.Equal(t, plan.UpdatedAt, windows[0].StartAt)
+	assert.Equal(t, int64(0), windows[0].EndAt, "active 计划开放至今")
+
+	graduatedAt := time.Now().Unix()
+	won, err := ClaimUpstreamTrialPlanGraduation(plan.Id, graduatedAt)
+	require.NoError(t, err)
+	require.True(t, won)
+	windows, err = ListChannelUpstreamZeroCostWindows(1)
+	require.NoError(t, err)
+	require.Len(t, windows, 1)
+	assert.Equal(t, plan.CreatedAt, windows[0].StartAt)
+	assert.Equal(t, graduatedAt, windows[0].EndAt)
+
+	// 重新保存 = 新一轮：窗口起点回到本轮 updated_at
+	round2 := &UpstreamTrialPlan{
+		ChannelId:    1,
+		ModelName:    "",
+		EndCondition: UpstreamTrialEndExpire,
+		ExpireAt:     time.Now().Unix() + 3600,
+	}
+	require.NoError(t, UpsertUpstreamTrialPlan(round2))
+	windows, err = ListChannelUpstreamZeroCostWindows(1)
+	require.NoError(t, err)
+	require.Len(t, windows, 1)
+	reloaded, err := GetUpstreamTrialPlan(plan.Id)
+	require.NoError(t, err)
+	assert.Equal(t, reloaded.UpdatedAt, windows[0].StartAt)
+	assert.Equal(t, int64(0), windows[0].EndAt)
 }

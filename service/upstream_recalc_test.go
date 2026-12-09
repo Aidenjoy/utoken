@@ -144,6 +144,91 @@ func TestRecalculateChannelUpstreamCost(t *testing.T) {
 	assert.EqualValues(t, 8000, info["upstream_paid_quota"])
 }
 
+// TestRecalculateZeroCostWindows 重算新口径：落在渠道 0 成本窗口（测试计划
+// 轮次 / 补录优惠窗口）内的行重算为 0（退款冲销对称），窗口外按渠道当前折扣
+// 重算；渠道级窗口覆盖全部模型，历史按模型窗口仅对该模型生效；重复执行幂等。
+func TestRecalculateZeroCostWindows(t *testing.T) {
+	truncate(t)
+	now := time.Now().Unix()
+
+	// 渠道 1：已转正的渠道级计划，窗口 [now-3600, now-1800]
+	seedChannel(t, 1)
+	require.NoError(t, model.SaveChannelUpstreamDiscounts(1, model.ChannelUpstreamDiscounts{"m": 0.8}))
+	plan := &model.UpstreamTrialPlan{ChannelId: 1, ModelName: "", EndCondition: model.UpstreamTrialEndQuota, QuotaLimit: 10000}
+	require.NoError(t, model.UpsertUpstreamTrialPlan(plan))
+	require.NoError(t, model.DB.Model(&model.UpstreamTrialPlan{}).Where("id = ?", plan.Id).
+		Update("created_at", now-3600).Error)
+	won, err := model.ClaimUpstreamTrialPlanGraduation(plan.Id, now-1800)
+	require.NoError(t, err)
+	require.True(t, won)
+
+	inWindow := seedRecalcLog(t, model.LogTypeConsume, 1, "m", now-2700, 20000, 10000, 8000, 0.8, "")
+	outWindow := seedRecalcLog(t, model.LogTypeConsume, 1, "m", now-900, 20000, 10000, 10000, 1, "")
+	refund := seedRecalcLog(t, model.LogTypeRefund, 1, "m", now-2700, -20000, -10000, -8000, 0.8, "")
+
+	result, err := RecalculateChannelUpstreamCost(1, 0, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 3, result.Updated)
+
+	info := recalcAdminInfo(t, inWindow)
+	assert.EqualValues(t, 0, info["upstream_paid_quota"], "计划窗口内重算为 0")
+	assert.EqualValues(t, 0, info["upstream_discount"])
+	assert.EqualValues(t, 10000, info["upstream_official_quota"], "官方价基准不变")
+	var reloaded model.Log
+	require.NoError(t, model.LOG_DB.First(&reloaded, inWindow.Id).Error)
+	assert.Equal(t, 20000, reloaded.Quota, "下游计费金额不变")
+
+	info = recalcAdminInfo(t, outWindow)
+	assert.EqualValues(t, 8000, info["upstream_paid_quota"], "窗口外按渠道当前折扣重算")
+	assert.EqualValues(t, 0.8, info["upstream_discount"])
+
+	info = recalcAdminInfo(t, refund)
+	assert.EqualValues(t, 0, info["upstream_paid_quota"], "窗口内退款冲销对称归零")
+
+	// 幂等：重复执行不再有变化
+	result, err = RecalculateChannelUpstreamCost(1, 0, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 0, result.Updated)
+
+	// 渠道 2：渠道级补录开放窗口（至今），全部模型 0 成本
+	seedChannel(t, 2)
+	require.NoError(t, model.SaveChannelUpstreamDiscounts(2, model.ChannelUpstreamDiscounts{"m": 0.5, "other": 0.5}))
+	require.NoError(t, model.CreateUpstreamGraduationRecord(&model.UpstreamGraduationRecord{
+		ChannelId:   2,
+		ModelName:   "",
+		Trigger:     model.UpstreamGraduationTriggerRetro,
+		EffectiveAt: now - 1200,
+	}))
+	retroM := seedRecalcLog(t, model.LogTypeConsume, 2, "m", now-600, 20000, 10000, 5000, 1, "")
+	retroOther := seedRecalcLog(t, model.LogTypeConsume, 2, "other", now-600, 20000, 10000, 5000, 1, "")
+	result, err = RecalculateChannelUpstreamCost(2, 0, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 2, result.Updated)
+	for _, log := range []*model.Log{retroM, retroOther} {
+		info = recalcAdminInfo(t, log)
+		assert.EqualValues(t, 0, info["upstream_paid_quota"], "渠道级补录窗口覆盖全部模型")
+	}
+
+	// 渠道 3：历史按模型补录窗口仅对该模型生效
+	seedChannel(t, 3)
+	require.NoError(t, model.SaveChannelUpstreamDiscounts(3, model.ChannelUpstreamDiscounts{"m": 0.8, "other": 0.5}))
+	require.NoError(t, model.CreateUpstreamGraduationRecord(&model.UpstreamGraduationRecord{
+		ChannelId:   3,
+		ModelName:   "m",
+		Trigger:     model.UpstreamGraduationTriggerRetro,
+		EffectiveAt: now - 1200,
+	}))
+	legacyM := seedRecalcLog(t, model.LogTypeConsume, 3, "m", now-600, 20000, 10000, 8000, 1, "")
+	legacyOther := seedRecalcLog(t, model.LogTypeConsume, 3, "other", now-600, 20000, 10000, 5000, 0.5, "")
+	result, err = RecalculateChannelUpstreamCost(3, 0, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Updated)
+	info = recalcAdminInfo(t, legacyM)
+	assert.EqualValues(t, 0, info["upstream_paid_quota"])
+	info = recalcAdminInfo(t, legacyOther)
+	assert.EqualValues(t, 5000, info["upstream_paid_quota"], "其他模型不受历史按模型窗口影响")
+}
+
 // TestRecalculateSyncsPendingQuotaDataCache 当前小时桶尚未落库（聚合行只在
 // 内存缓存）时，重算修正量折叠进缓存行，不丢失。
 func TestRecalculateSyncsPendingQuotaDataCache(t *testing.T) {

@@ -2,7 +2,6 @@ package controller
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -168,17 +167,18 @@ type saveUpstreamTrialPlanRequest struct {
 	GraduateDiscount float64 `json:"graduate_discount"`
 }
 
-// SaveUpstreamTrialPlan 保存渠道×模型测试计划（重新保存=新一轮测试，用量清零）。
-// 仅对已配置进货折扣的模型可建计划；转正预填折扣必须是 (0,1] 的有限数
-// （0 意味着转正后仍是测试渠道，语义矛盾）。
+// SaveUpstreamTrialPlan 保存渠道级测试计划（全部模型，重新保存=新一轮测试，
+// 用量清零）。测试期内该渠道所有模型上游成本按 0 计；转正不写折扣，结束后
+// 回落到渠道当前配置的进货折扣。兼容旧客户端：model_name / graduate_discount
+// 仍可传但被忽略。
 func SaveUpstreamTrialPlan(c *gin.Context) {
 	var req saveUpstreamTrialPlanRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
 		common.ApiErrorMsg(c, "请求体解析失败")
 		return
 	}
-	if req.ChannelId <= 0 || strings.TrimSpace(req.ModelName) == "" {
-		common.ApiErrorMsg(c, "channel_id 或 model_name 无效")
+	if req.ChannelId <= 0 {
+		common.ApiErrorMsg(c, "channel_id 无效")
 		return
 	}
 	switch req.EndCondition {
@@ -197,31 +197,23 @@ func SaveUpstreamTrialPlan(c *gin.Context) {
 		common.ApiErrorMsg(c, "结束条件无效")
 		return
 	}
-	if err := validateGraduateDiscount(req.GraduateDiscount); err != nil {
-		common.ApiErrorMsg(c, err.Error())
-		return
-	}
-	discounts, err := model.GetChannelUpstreamDiscountsRaw(req.ChannelId)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if _, ok := discounts[req.ModelName]; !ok {
-		common.ApiErrorMsg(c, "该模型未配置进货折扣，请先设为测试渠道（0%）")
+	if _, err := model.GetChannelById(req.ChannelId, false); err != nil {
+		common.ApiErrorMsg(c, "渠道不存在")
 		return
 	}
 	plan := &model.UpstreamTrialPlan{
 		ChannelId:        req.ChannelId,
-		ModelName:        req.ModelName,
+		ModelName:        "",
 		EndCondition:     req.EndCondition,
 		ExpireAt:         req.ExpireAt,
 		QuotaLimit:       req.QuotaLimit,
-		GraduateDiscount: req.GraduateDiscount,
+		GraduateDiscount: 0,
 	}
 	if err := model.UpsertUpstreamTrialPlan(plan); err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	model.InitChannelCache()
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": plan})
 }
 
@@ -232,28 +224,25 @@ func validateGraduateDiscount(discount float64) error {
 	return nil
 }
 
-type graduateTrialModelRequest struct {
+type graduateTrialChannelRequest struct {
 	ChannelId int     `json:"channel_id"`
-	ModelName string  `json:"model_name"`
-	Discount  float64 `json:"discount"`
+	ModelName string  `json:"model_name"` // 兼容旧客户端，忽略
+	Discount  float64 `json:"discount"`   // 兼容旧客户端，忽略
 }
 
-// GraduateUpstreamTrialModel 手动转正：折扣落地值以操作人输入为准（可覆盖预填）。
-func GraduateUpstreamTrialModel(c *gin.Context) {
-	var req graduateTrialModelRequest
+// GraduateUpstreamTrialChannel 手动转正（渠道级）：结束该渠道全部生效中的
+// 测试计划并留档；不写任何折扣，之后的请求按渠道当前配置的进货折扣计费。
+func GraduateUpstreamTrialChannel(c *gin.Context) {
+	var req graduateTrialChannelRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
 		common.ApiErrorMsg(c, "请求体解析失败")
 		return
 	}
-	if req.ChannelId <= 0 || strings.TrimSpace(req.ModelName) == "" {
-		common.ApiErrorMsg(c, "channel_id 或 model_name 无效")
+	if req.ChannelId <= 0 {
+		common.ApiErrorMsg(c, "channel_id 无效")
 		return
 	}
-	if err := validateGraduateDiscount(req.Discount); err != nil {
-		common.ApiErrorMsg(c, err.Error())
-		return
-	}
-	if err := service.GraduateTrialModel(req.ChannelId, req.ModelName, req.Discount, c.GetInt("id"), c.GetString("username")); err != nil {
+	if err := service.GraduateTrialChannel(req.ChannelId, c.GetInt("id"), c.GetString("username")); err != nil {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
@@ -271,10 +260,10 @@ type graduationAdjustmentRequest struct {
 }
 
 // AdjustUpstreamGraduation 修改转正/补录记录：追加调整记录（原值→新值），
-// 不覆写原始行。非补录记录修改了转正后折扣且该值仍是渠道当前生效折扣时，
-// 同步落地到折扣 map（之后的请求按修正值计费）；补录（retro）记录的折扣
-// 仅存档，不触碰渠道当前商用折扣。模型已重新配置（如新一轮测试）则只修正
-// 档案。历史日志金额的回溯修正只走显式「重新计算」。
+// 不覆写原始行。转正后折扣（discount_after）仅档案修正，不再落地到渠道
+// 折扣 map；优惠窗口（credit_quota/effective_at/credit_end_at）修正后刷新
+// 渠道缓存，影响之后请求的 0 成本判定。历史日志金额的回溯修正只走显式
+// 「重新计算」。
 func AdjustUpstreamGraduation(c *gin.Context) {
 	var req graduationAdjustmentRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
@@ -399,50 +388,36 @@ func AdjustUpstreamGraduation(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if record.Trigger != model.UpstreamGraduationTriggerRetro && req.DiscountAfter != nil && newDiscount != effective.DiscountAfter {
-		discounts, err := model.GetChannelUpstreamDiscountsRaw(record.ChannelId)
-		if err == nil {
-			if current, ok := discounts[record.ModelName]; ok && current == effective.DiscountAfter {
-				if err := model.UpdateChannelUpstreamDiscountEntry(record.ChannelId, record.ModelName, newDiscount); err != nil {
-					common.SysError(fmt.Sprintf("转正修正落地折扣失败: record_id=%d error=%v", record.Id, err))
-				} else {
-					model.InitChannelCache()
-				}
-			}
-		}
-	}
+	model.InitChannelCache()
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": adjustment})
 }
 
 type retroGraduationRequest struct {
 	ChannelId   int     `json:"channel_id"`
-	ModelName   string  `json:"model_name"`
+	ModelName   string  `json:"model_name"` // 兼容旧客户端，忽略（渠道级）
 	CreditQuota int64   `json:"credit_quota"`
 	EffectiveAt int64   `json:"effective_at"`
 	CreditEndAt int64   `json:"credit_end_at"`
-	Discount    float64 `json:"discount"`
+	Discount    float64 `json:"discount"` // 兼容旧客户端，忽略
 }
 
-// CreateUpstreamRetroGraduation 手工补录：给已转商（折扣非 0）的渠道×模型
-// 补录一条历史优惠记录（优惠金额 + 历史转商时间 + 转正折扣）。补录优惠与
-// 返利同口径在读时抵扣「上游实收」净值；不触碰渠道折扣 map，不影响之后的
-// 请求计费。仍在测试期（折扣 0）的模型请走正常转正流程。
+// CreateUpstreamRetroGraduation 手工补录（渠道级）：给已转商的渠道补录一条
+// 历史优惠窗口（生效时间→优惠结束时间），窗口内该渠道全部模型上游成本按 0
+// 计。优惠金额仅存档备查（可选，不参与计费/净值抵扣）；不触碰渠道折扣 map。
+// 存在生效中的渠道级测试计划时请走转正流程。兼容旧客户端：model_name /
+// discount 仍可传但被忽略。
 func CreateUpstreamRetroGraduation(c *gin.Context) {
 	var req retroGraduationRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
 		common.ApiErrorMsg(c, "请求体解析失败")
 		return
 	}
-	if req.ChannelId <= 0 || strings.TrimSpace(req.ModelName) == "" {
-		common.ApiErrorMsg(c, "channel_id 或 model_name 无效")
+	if req.ChannelId <= 0 {
+		common.ApiErrorMsg(c, "channel_id 无效")
 		return
 	}
-	if req.CreditQuota <= 0 {
-		common.ApiErrorMsg(c, "优惠金额必须大于 0")
-		return
-	}
-	if err := validateGraduateDiscount(req.Discount); err != nil {
-		common.ApiErrorMsg(c, err.Error())
+	if req.CreditQuota < 0 {
+		common.ApiErrorMsg(c, "优惠金额不能为负")
 		return
 	}
 	now := time.Now().Unix()
@@ -462,37 +437,23 @@ func CreateUpstreamRetroGraduation(c *gin.Context) {
 		common.ApiErrorMsg(c, "渠道不存在")
 		return
 	}
-	discounts, err := model.GetChannelUpstreamDiscountsRaw(req.ChannelId)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	current, ok := discounts[req.ModelName]
-	if !ok {
-		common.ApiErrorMsg(c, "该模型未配置进货折扣")
-		return
-	}
-	if current == 0 {
-		common.ApiErrorMsg(c, "该模型仍在测试期，请使用转正流程")
-		return
-	}
-	plan, err := model.GetActiveUpstreamTrialPlan(req.ChannelId, req.ModelName)
+	plan, err := model.GetActiveUpstreamTrialPlan(req.ChannelId, "")
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	if plan != nil {
-		common.ApiErrorMsg(c, "该模型存在生效中的测试计划，请先完成转正")
+		common.ApiErrorMsg(c, "该渠道存在生效中的测试计划，请先完成转正")
 		return
 	}
 	record := &model.UpstreamGraduationRecord{
 		ChannelId:      req.ChannelId,
-		ModelName:      req.ModelName,
+		ModelName:      "",
 		PlanId:         0,
 		Trigger:        model.UpstreamGraduationTriggerRetro,
 		QuotaUsed:      0,
-		DiscountBefore: current,
-		DiscountAfter:  req.Discount,
+		DiscountBefore: 0,
+		DiscountAfter:  0,
 		CreditQuota:    req.CreditQuota,
 		EffectiveAt:    req.EffectiveAt,
 		CreditEndAt:    req.CreditEndAt,
@@ -503,6 +464,7 @@ func CreateUpstreamRetroGraduation(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	model.InitChannelCache()
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": record})
 }
 
@@ -513,7 +475,8 @@ type graduationDeleteRequest struct {
 
 // DeleteUpstreamGraduation 删除转正/补录记录：追加删除墓碑调整记录
 // （NewValue={"deleted":true}），档案与变更痕迹保留，生效值与优惠窗口
-// 即刻失效。不改动渠道折扣 map；历史日志如需修正走「重新计算」。
+// 即刻失效（刷新渠道缓存）。不改动渠道折扣 map；历史日志如需修正走
+// 「重新计算」。
 func DeleteUpstreamGraduation(c *gin.Context) {
 	var req graduationDeleteRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
@@ -576,6 +539,7 @@ func DeleteUpstreamGraduation(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	model.InitChannelCache()
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": adjustment})
 }
 

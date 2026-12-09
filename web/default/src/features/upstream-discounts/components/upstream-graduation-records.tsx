@@ -120,7 +120,6 @@ function GraduationAdjustmentDialog({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const display = getCurrencyDisplay()
-  const [percent, setPercent] = useState('')
   const [quotaAmount, setQuotaAmount] = useState('')
   const [creditAmount, setCreditAmount] = useState('')
   const [effectiveAt, setEffectiveAt] = useState('')
@@ -129,14 +128,15 @@ function GraduationAdjustmentDialog({
   const [submitting, setSubmitting] = useState(false)
 
   const isRetro = record.trigger === 'retro'
-  // 补录记录编辑优惠金额与窗口；带优惠金额的转正记录同样可编辑优惠字段。
-  const showCredit = isRetro || record.effective_credit_quota > 0
+  // 补录记录始终编辑优惠窗口（金额仅存档）；带优惠字段的转正记录同样可编辑。
+  const showCredit =
+    isRetro ||
+    record.effective_credit_quota > 0 ||
+    record.effective_effective_at > 0 ||
+    record.effective_credit_end_at > 0
 
   const openWithDefaults = (next: boolean) => {
     if (next) {
-      setPercent(
-        String(Math.round(record.effective_discount_after * 10000) / 100)
-      )
       setQuotaAmount(
         String(
           Math.round(
@@ -158,28 +158,22 @@ function GraduationAdjustmentDialog({
     onOpenChange(next)
   }
 
-  const percentValue = Number(percent)
   const quotaValue = Number(quotaAmount)
   const creditValue = Number(creditAmount)
   const effectiveTs = datetimeLocalToTimestamp(effectiveAt)
   const endTs = datetimeLocalToTimestamp(creditEndAt)
   const now = Math.floor(Date.now() / 1000)
-  const percentValid =
-    percent !== '' &&
-    Number.isFinite(percentValue) &&
-    percentValue > 0 &&
-    percentValue <= 100
   const quotaValid =
     isRetro ||
     (quotaAmount !== '' && Number.isFinite(quotaValue) && quotaValue >= 0)
   const creditValid =
     !showCredit ||
-    (creditAmount !== '' && Number.isFinite(creditValue) && creditValue >= 0)
+    creditAmount === '' ||
+    (Number.isFinite(creditValue) && creditValue >= 0)
   const effectiveValid = effectiveTs <= now
   const windowStart = effectiveTs > 0 ? effectiveTs : record.created_at
   const endValid = endTs === 0 || endTs >= windowStart
   const canSubmit =
-    percentValid &&
     quotaValid &&
     creditValid &&
     effectiveValid &&
@@ -193,13 +187,15 @@ function GraduationAdjustmentDialog({
     try {
       const result = await adjustUpstreamGraduation({
         record_id: record.id,
-        discount_after: percentValue / 100,
         ...(isRetro
           ? {}
           : { quota_used: displayAmountToQuota(quotaValue, display) }),
         ...(showCredit
           ? {
-              credit_quota: displayAmountToQuota(creditValue, display),
+              credit_quota:
+                creditAmount === ''
+                  ? 0
+                  : displayAmountToQuota(creditValue, display),
               effective_at: effectiveTs,
               credit_end_at: endTs,
             }
@@ -239,35 +235,6 @@ function GraduationAdjustmentDialog({
           </DialogDescription>
         </DialogHeader>
         <div className='space-y-4'>
-          <div className='space-y-2'>
-            <Label htmlFor='graduation-adjust-percent'>
-              {t('Discount After')}
-            </Label>
-            <div className='flex items-center gap-2'>
-              <Input
-                id='graduation-adjust-percent'
-                type='number'
-                min={0}
-                max={100}
-                step='any'
-                value={percent}
-                onChange={(e) => setPercent(e.target.value)}
-              />
-              <span className='text-muted-foreground text-sm'>%</span>
-            </div>
-            {!percentValid && percent !== '' && (
-              <p className='text-destructive text-xs'>
-                {t('Discount must be between 0% (exclusive) and 100%')}
-              </p>
-            )}
-            {isRetro && (
-              <p className='text-muted-foreground text-xs'>
-                {t(
-                  'For retro entries the discount is archival only; the channel keeps its current commercial discount.'
-                )}
-              </p>
-            )}
-          </div>
           {!isRetro && (
             <div className='space-y-2'>
               <Label htmlFor='graduation-adjust-quota'>
@@ -297,6 +264,9 @@ function GraduationAdjustmentDialog({
                   value={creditAmount}
                   onChange={(e) => setCreditAmount(e.target.value)}
                 />
+                <p className='text-muted-foreground text-xs'>
+                  {t('Optional; for reference only')}
+                </p>
               </div>
               <div className='grid grid-cols-2 gap-2'>
                 <div className='space-y-2'>
@@ -413,7 +383,7 @@ function GraduationDeleteDialog({
           <AlertDialogTitle>{t('Delete Graduation Record')}</AlertDialogTitle>
           <AlertDialogDescription>
             {t(
-              'Deletion appends a tombstone adjustment; the record stays archived but stops affecting upstream received. Logged call amounts are never rewritten.'
+              'Deletion appends a tombstone adjustment; the record stays archived but its credit window stops applying. Logged call amounts are never rewritten.'
             )}
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -475,6 +445,11 @@ export function UpstreamGraduationRecords({
           const chain = record.adjustments ?? []
           const isRetro = record.trigger === 'retro'
           const creditQuota = record.effective_credit_quota
+          const hasWindow =
+            isRetro ||
+            creditQuota > 0 ||
+            record.effective_effective_at > 0 ||
+            record.effective_credit_end_at > 0
           const windowStart =
             record.effective_effective_at > 0
               ? record.effective_effective_at
@@ -485,7 +460,11 @@ export function UpstreamGraduationRecords({
               className={`rounded-lg border p-3 text-sm ${record.deleted ? 'opacity-60' : ''}`}
             >
               <div className='flex flex-wrap items-center gap-2'>
-                <span className='font-mono text-xs'>{record.model_name}</span>
+                <span className='font-mono text-xs'>
+                  {record.model_name === ''
+                    ? t('All Models')
+                    : record.model_name}
+                </span>
                 <StatusBadge
                   label={triggerLabel(record.trigger, t)}
                   variant={
@@ -559,23 +538,24 @@ export function UpstreamGraduationRecords({
                 )}
                 <span>
                   {t('Discount After')}:{' '}
-                  {formatUpstreamDiscountPercent(
-                    record.effective_discount_after
-                  )}
+                  {record.model_name === ''
+                    ? t('Channel Configured')
+                    : formatUpstreamDiscountPercent(
+                        record.effective_discount_after
+                      )}
                 </span>
+                {hasWindow && (
+                  <span>
+                    {t('Credit Window')}: {formatTimestamp(windowStart)} ~{' '}
+                    {record.effective_credit_end_at > 0
+                      ? formatTimestamp(record.effective_credit_end_at)
+                      : t('Present')}
+                  </span>
+                )}
                 {creditQuota > 0 && (
-                  <>
-                    <span>
-                      {t('Credit Amount')}:{' '}
-                      {formatQuotaWithCurrency(creditQuota)}
-                    </span>
-                    <span>
-                      {t('Credit Window')}: {formatTimestamp(windowStart)} ~{' '}
-                      {record.effective_credit_end_at > 0
-                        ? formatTimestamp(record.effective_credit_end_at)
-                        : t('Present')}
-                    </span>
-                  </>
+                  <span>
+                    {t('Credit Amount')}: {formatQuotaWithCurrency(creditQuota)}
+                  </span>
                 )}
               </div>
               {expanded && chain.length > 0 && (

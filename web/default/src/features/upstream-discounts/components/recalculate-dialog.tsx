@@ -36,9 +36,10 @@ import { Label } from '@/components/ui/label'
 import { recalculateUpstreamCost } from '../api'
 import { datetimeLocalToTimestamp } from '../lib'
 
-// 重新计算数据：按渠道当前折扣重算历史日志的上游实付快照（只改上游成本
-// 口径，不动下游计费与日志原始内容）。后端分批限流，单次触达上限返回
-// has_more + 游标，这里带 after_id 自动续跑直至扫完；可随时停止，重跑幂等。
+// 重新计算数据：按新口径重算历史日志的上游实付快照——落在测试计划/补录
+// 优惠窗口内的行记 0，窗口外按渠道当前折扣重算（只改上游成本口径，不动
+// 下游计费与日志原始内容）。后端分批限流，单次触达上限返回 has_more + 游标，
+// 这里带 after_id 自动续跑直至扫完；可随时停止，重跑幂等。
 
 interface RecalcProgress {
   processed: number
@@ -137,7 +138,7 @@ export function RecalculateDialog({
           <DialogTitle>{t('Recalculate Data')}</DialogTitle>
           <DialogDescription>
             {t(
-              'Recalculate upstream cost snapshots in usage and task logs using the current channel discounts. Only upstream cost fields change; user billing amounts and raw log content are never touched.'
+              'Recalculate upstream cost snapshots in usage and task logs: rows inside trial or retro credit windows become 0, other rows use the current channel discounts. Only upstream cost fields change; user billing amounts and raw log content are never touched.'
             )}
           </DialogDescription>
         </DialogHeader>

@@ -49,9 +49,8 @@ import {
 import { formatTimestamp } from '@/lib/format'
 
 import {
-  getUpstreamDiscounts,
   getUpstreamTrialData,
-  graduateUpstreamTrialModel,
+  graduateUpstreamTrialChannel,
   saveUpstreamTrialPlan,
 } from '../api'
 import {
@@ -67,10 +66,11 @@ import { RetroGraduationDialog } from './retro-graduation-dialog'
 import { UpstreamGraduationRecords } from './upstream-graduation-records'
 import { UpstreamRebates } from './upstream-rebates'
 
-// 测试渠道转正面板：计划（手动/到期/额度三种结束条件，渠道×模型粒度）、
-// 转正记录（可展开调整链、可编辑追加）、上游优惠/返利。
+// 测试渠道转正面板：渠道级测试计划（全部模型，手动/到期/额度三种结束条件）、
+// 转正记录（可展开调整链、可编辑追加）、上游优惠/返利。优惠期内渠道全部模型
+// 上游成本按 0 计；转正不写折扣，结束后按渠道配置的进货折扣计费。
 // 额度按官方价上游成本金额累计（测试期实付恒 0）；转正只影响之后的请求，
-// 已落库的调用日志金额绝不回溯改写。
+// 已落库的调用日志金额绝不回溯改写。历史按模型计划只读兼容展示。
 
 function endConditionLabel(
   condition: string,
@@ -90,13 +90,11 @@ function endConditionLabel(
 
 function PlanDialog({
   channelId,
-  models,
   plan,
   open,
   onOpenChange,
 }: {
   channelId: number
-  models: string[]
   plan: UpstreamTrialPlan | null
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -104,17 +102,14 @@ function PlanDialog({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const display = getCurrencyDisplay()
-  const [model, setModel] = useState('')
   const [endCondition, setEndCondition] =
     useState<UpstreamTrialEndCondition>('manual')
   const [expireAt, setExpireAt] = useState('')
   const [quotaAmount, setQuotaAmount] = useState('')
-  const [percent, setPercent] = useState('100')
   const [submitting, setSubmitting] = useState(false)
 
   const openWithDefaults = (next: boolean) => {
     if (next) {
-      setModel(plan?.model_name ?? models[0] ?? '')
       setEndCondition(plan?.end_condition ?? 'manual')
       setExpireAt(
         plan && plan.expire_at > 0
@@ -130,16 +125,12 @@ function PlanDialog({
             )
           : ''
       )
-      setPercent(
-        plan ? String(Math.round(plan.graduate_discount * 10000) / 100) : '100'
-      )
     }
     onOpenChange(next)
   }
 
   const expireTs = datetimeLocalToTimestamp(expireAt)
   const quotaValue = Number(quotaAmount)
-  const percentValue = Number(percent)
   const conditionValid =
     endCondition === 'manual' ||
     (endCondition === 'expire' && expireTs > 0) ||
@@ -147,13 +138,7 @@ function PlanDialog({
       quotaAmount !== '' &&
       Number.isFinite(quotaValue) &&
       quotaValue > 0)
-  const percentValid =
-    percent !== '' &&
-    Number.isFinite(percentValue) &&
-    percentValue > 0 &&
-    percentValue <= 100
-  const canSubmit =
-    model !== '' && conditionValid && percentValid && !submitting
+  const canSubmit = conditionValid && !submitting
 
   const submit = async () => {
     if (!canSubmit) return
@@ -161,14 +146,12 @@ function PlanDialog({
     try {
       const result = await saveUpstreamTrialPlan({
         channel_id: channelId,
-        model_name: model,
         end_condition: endCondition,
         expire_at: endCondition === 'expire' ? expireTs : 0,
         quota_limit:
           endCondition === 'quota'
             ? displayAmountToQuota(quotaValue, display)
             : 0,
-        graduate_discount: percentValue / 100,
       })
       if (!result.success) {
         toast.error(result.message || t('Failed to save trial plan'))
@@ -202,22 +185,6 @@ function PlanDialog({
           </DialogDescription>
         </DialogHeader>
         <div className='space-y-4'>
-          <div className='space-y-2'>
-            <Label htmlFor='trial-plan-model'>{t('Model')}</Label>
-            <NativeSelect
-              id='trial-plan-model'
-              className='w-full'
-              value={model}
-              disabled={plan !== null}
-              onChange={(e) => setModel(e.target.value)}
-            >
-              {models.map((name) => (
-                <NativeSelectOption key={name} value={name}>
-                  {name}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </div>
           <div className='space-y-2'>
             <Label htmlFor='trial-plan-condition'>{t('End Condition')}</Label>
             <NativeSelect
@@ -270,26 +237,6 @@ function PlanDialog({
               </p>
             </div>
           )}
-          <div className='space-y-2'>
-            <Label htmlFor='trial-plan-percent'>{t('Graduate Discount')}</Label>
-            <div className='flex items-center gap-2'>
-              <Input
-                id='trial-plan-percent'
-                type='number'
-                min={0}
-                max={100}
-                step='any'
-                value={percent}
-                onChange={(e) => setPercent(e.target.value)}
-              />
-              <span className='text-muted-foreground text-sm'>%</span>
-            </div>
-            {!percentValid && percent !== '' && (
-              <p className='text-destructive text-xs'>
-                {t('Discount must be between 0% (exclusive) and 100%')}
-              </p>
-            )}
-          </div>
         </div>
         <DialogFooter>
           <Button
@@ -310,45 +257,22 @@ function PlanDialog({
 
 function GraduateDialog({
   channelId,
-  modelName,
-  defaultPercent,
   open,
   onOpenChange,
 }: {
   channelId: number
-  modelName: string
-  defaultPercent: number
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [percent, setPercent] = useState('100')
   const [submitting, setSubmitting] = useState(false)
 
-  const openWithDefaults = (next: boolean) => {
-    if (next) {
-      setPercent(String(Math.round(defaultPercent * 10000) / 100))
-    }
-    onOpenChange(next)
-  }
-
-  const percentValue = Number(percent)
-  const percentValid =
-    percent !== '' &&
-    Number.isFinite(percentValue) &&
-    percentValue > 0 &&
-    percentValue <= 100
-
   const submit = async () => {
-    if (!percentValid || submitting) return
+    if (submitting) return
     setSubmitting(true)
     try {
-      const result = await graduateUpstreamTrialModel(
-        channelId,
-        modelName,
-        percentValue / 100
-      )
+      const result = await graduateUpstreamTrialChannel(channelId)
       if (!result.success) {
         toast.error(result.message || t('Failed to graduate'))
         return
@@ -358,12 +282,6 @@ function GraduateDialog({
       void queryClient.invalidateQueries({
         queryKey: ['upstream-trial', channelId],
       })
-      void queryClient.invalidateQueries({
-        queryKey: ['upstream-discounts', channelId],
-      })
-      void queryClient.invalidateQueries({
-        queryKey: ['upstream-discounts-status'],
-      })
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : t('Failed to graduate'))
     } finally {
@@ -372,39 +290,16 @@ function GraduateDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={openWithDefaults}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='sm:max-w-[420px]'>
         <DialogHeader>
           <DialogTitle>{t('Graduate Now')}</DialogTitle>
           <DialogDescription>
             {t(
-              'Graduation applies to future requests only; historical logs are never rewritten.'
+              'Graduation ends all active trial plans on this channel. Future requests are billed at the configured channel discounts; historical logs are never rewritten.'
             )}
           </DialogDescription>
         </DialogHeader>
-        <div className='space-y-2'>
-          <Label htmlFor='graduate-percent'>
-            {t('Discount After')} ·{' '}
-            <span className='font-mono'>{modelName}</span>
-          </Label>
-          <div className='flex items-center gap-2'>
-            <Input
-              id='graduate-percent'
-              type='number'
-              min={0}
-              max={100}
-              step='any'
-              value={percent}
-              onChange={(e) => setPercent(e.target.value)}
-            />
-            <span className='text-muted-foreground text-sm'>%</span>
-          </div>
-          {!percentValid && percent !== '' && (
-            <p className='text-destructive text-xs'>
-              {t('Discount must be between 0% (exclusive) and 100%')}
-            </p>
-          )}
-        </div>
         <DialogFooter>
           <Button
             variant='outline'
@@ -413,10 +308,7 @@ function GraduateDialog({
           >
             {t('Cancel')}
           </Button>
-          <Button
-            onClick={() => void submit()}
-            disabled={!percentValid || submitting}
-          >
+          <Button onClick={() => void submit()} disabled={submitting}>
             {submitting ? t('Saving...') : t('Graduate')}
           </Button>
         </DialogFooter>
@@ -429,10 +321,7 @@ export function UpstreamTrialPanel({ channelId }: { channelId: number }) {
   const { t } = useTranslation()
   const [planDialogOpen, setPlanDialogOpen] = useState(false)
   const [editingPlan, setEditingPlan] = useState<UpstreamTrialPlan | null>(null)
-  const [graduating, setGraduating] = useState<{
-    model: string
-    percent: number
-  } | null>(null)
+  const [graduateDialogOpen, setGraduateDialogOpen] = useState(false)
   const [retroDialogOpen, setRetroDialogOpen] = useState(false)
   const [recalcDialogOpen, setRecalcDialogOpen] = useState(false)
 
@@ -449,138 +338,133 @@ export function UpstreamTrialPanel({ channelId }: { channelId: number }) {
     retry: false,
   })
 
-  // 与配置页共享 query key：保存折扣/转正后的失效广播同步刷新这里。
-  const { data: discountData } = useQuery({
-    queryKey: ['upstream-discounts', channelId],
-    queryFn: async () => {
-      const result = await getUpstreamDiscounts(channelId)
-      if (!result.success || !result.data) {
-        throw new Error(
-          result.message || t('Failed to load upstream discounts')
-        )
-      }
-      return result.data
-    },
-    enabled: Number.isInteger(channelId) && channelId > 0,
-    retry: false,
-  })
-
   if (isLoading || !data) {
     return <p className='text-muted-foreground text-xs'>{t('Loading')}</p>
   }
 
-  const discounts = discountData?.discounts ?? {}
-  // 测试中的模型 = 已保存折扣显式为 0；计划候选 = 全部已配置模型。
-  const trialModels = Object.keys(discounts)
-    .filter((model) => discounts[model] === 0)
-    .sort((a, b) => a.localeCompare(b))
-  const configuredModels = Object.keys(discounts).sort((a, b) =>
-    a.localeCompare(b)
-  )
-  const planByModel = new Map(data.plans.map((plan) => [plan.model_name, plan]))
-  // 补录候选 = 已转商（折扣非 0）且无生效测试计划的模型。
-  const commercialModels = configuredModels.filter(
-    (model) =>
-      discounts[model] > 0 && planByModel.get(model)?.status !== 'active'
-  )
+  // 渠道级计划（model_name 空串）唯一；历史按模型计划只读兼容展示。
+  const channelPlan = data.plans.find((plan) => plan.model_name === '') ?? null
+  const legacyPlans = data.plans.filter((plan) => plan.model_name !== '')
+  const hasActivePlan = data.plans.some((plan) => plan.status === 'active')
 
   return (
     <div className='space-y-6'>
       <section className='space-y-2'>
         <div className='flex items-center justify-between'>
           <h3 className='text-sm font-medium'>{t('Trial Plans')}</h3>
-          <Button
-            variant='outline'
-            size='sm'
-            className='h-7 px-2 text-xs'
-            disabled={configuredModels.length === 0}
-            onClick={() => {
-              setEditingPlan(null)
-              setPlanDialogOpen(true)
-            }}
-          >
-            <Plus className='size-3.5' />
-            {t('Add Trial Plan')}
-          </Button>
+          <div className='flex items-center gap-1'>
+            <Button
+              variant='outline'
+              size='sm'
+              className='h-7 px-2 text-xs'
+              disabled={!hasActivePlan}
+              onClick={() => setGraduateDialogOpen(true)}
+            >
+              <GraduationCap className='size-3.5' />
+              {t('Graduate Now')}
+            </Button>
+            <Button
+              variant='outline'
+              size='sm'
+              className='h-7 px-2 text-xs'
+              onClick={() => {
+                setEditingPlan(null)
+                setPlanDialogOpen(true)
+              }}
+            >
+              <Plus className='size-3.5' />
+              {t('Add Trial Plan')}
+            </Button>
+          </div>
         </div>
         <p className='text-muted-foreground text-xs'>
           {t(
-            'Test quota is measured by official-price upstream cost; the trial period itself costs 0.'
+            'Trial plans cover all models on this channel. Upstream cost is 0 during the trial; after graduation, billing falls back to the configured channel discounts.'
           )}
         </p>
-        {trialModels.length === 0 ? (
-          <p className='text-muted-foreground text-xs'>
-            {t('No models in trial (set a model discount to 0% first)')}
-          </p>
+        {channelPlan ? (
+          <div className='flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm'>
+            <span className='text-xs font-medium'>{t('All Models')}</span>
+            {channelPlan.status === 'active' ? (
+              <>
+                <StatusBadge
+                  label={endConditionLabel(channelPlan.end_condition, t)}
+                  variant='info'
+                  size='sm'
+                  copyable={false}
+                />
+                <span className='text-muted-foreground text-xs'>
+                  {channelPlan.end_condition === 'expire' &&
+                    `${t('Expire At')}: ${formatTimestamp(channelPlan.expire_at)}`}
+                  {channelPlan.end_condition === 'quota' &&
+                    `${formatQuotaWithCurrency(channelPlan.quota_used)} / ${formatQuotaWithCurrency(channelPlan.quota_limit)}`}
+                  {channelPlan.end_condition === 'manual' &&
+                    `${t('Quota Used')}: ${formatQuotaWithCurrency(channelPlan.quota_used)}`}
+                </span>
+              </>
+            ) : (
+              <>
+                <StatusBadge
+                  label={t('Graduated')}
+                  variant='neutral'
+                  size='sm'
+                  copyable={false}
+                />
+                {channelPlan.graduated_at > 0 && (
+                  <span className='text-muted-foreground text-xs'>
+                    {formatTimestamp(channelPlan.graduated_at)}
+                  </span>
+                )}
+              </>
+            )}
+            <div className='ml-auto flex items-center gap-1'>
+              <Button
+                variant='ghost'
+                size='sm'
+                className='h-7 px-2 text-xs'
+                onClick={() => {
+                  setEditingPlan(channelPlan)
+                  setPlanDialogOpen(true)
+                }}
+              >
+                <Settings2 className='size-3.5' />
+                {t('Edit')}
+              </Button>
+            </div>
+          </div>
         ) : (
-          <ul className='space-y-2'>
-            {trialModels.map((model) => {
-              const plan = planByModel.get(model)
-              const active = plan?.status === 'active'
-              return (
+          <p className='text-muted-foreground text-xs'>{t('No trial plan')}</p>
+        )}
+        {legacyPlans.length > 0 && (
+          <div className='space-y-2'>
+            <h4 className='text-muted-foreground text-xs font-medium'>
+              {t('Historical per-model plans')}
+            </h4>
+            <ul className='space-y-2'>
+              {legacyPlans.map((plan) => (
                 <li
-                  key={model}
+                  key={plan.id}
                   className='flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm'
                 >
-                  <span className='font-mono text-xs'>{model}</span>
-                  {active && plan ? (
-                    <>
-                      <StatusBadge
-                        label={endConditionLabel(plan.end_condition, t)}
-                        variant='info'
-                        size='sm'
-                        copyable={false}
-                      />
-                      <span className='text-muted-foreground text-xs'>
-                        {plan.end_condition === 'expire' &&
-                          `${t('Expire At')}: ${formatTimestamp(plan.expire_at)}`}
-                        {plan.end_condition === 'quota' &&
-                          `${formatQuotaWithCurrency(plan.quota_used)} / ${formatQuotaWithCurrency(plan.quota_limit)}`}
-                        {plan.end_condition === 'manual' &&
-                          `${t('Quota Used')}: ${formatQuotaWithCurrency(plan.quota_used)}`}
-                      </span>
-                      <span className='text-muted-foreground text-xs'>
-                        {t('Graduate Discount')}:{' '}
-                        {formatUpstreamDiscountPercent(plan.graduate_discount)}
-                      </span>
-                    </>
-                  ) : (
-                    <span className='text-muted-foreground text-xs'>
-                      {t('No trial plan')}
-                    </span>
-                  )}
-                  <div className='ml-auto flex items-center gap-1'>
-                    <Button
-                      variant='ghost'
-                      size='sm'
-                      className='h-7 px-2 text-xs'
-                      onClick={() => {
-                        setEditingPlan(active && plan ? plan : null)
-                        setPlanDialogOpen(true)
-                      }}
-                    >
-                      <Settings2 className='size-3.5' />
-                      {active && plan ? t('Edit') : t('Add Trial Plan')}
-                    </Button>
-                    <Button
-                      variant='outline'
-                      size='sm'
-                      className='h-7 px-2 text-xs'
-                      onClick={() =>
-                        setGraduating({
-                          model,
-                          percent: plan?.graduate_discount ?? 1,
-                        })
-                      }
-                    >
-                      <GraduationCap className='size-3.5' />
-                      {t('Graduate Now')}
-                    </Button>
-                  </div>
+                  <span className='font-mono text-xs'>{plan.model_name}</span>
+                  <StatusBadge
+                    label={
+                      plan.status === 'active'
+                        ? endConditionLabel(plan.end_condition, t)
+                        : t('Graduated')
+                    }
+                    variant={plan.status === 'active' ? 'info' : 'neutral'}
+                    size='sm'
+                    copyable={false}
+                  />
+                  <span className='text-muted-foreground text-xs'>
+                    {t('Graduate Discount')}:{' '}
+                    {formatUpstreamDiscountPercent(plan.graduate_discount)}
+                  </span>
                 </li>
-              )
-            })}
-          </ul>
+              ))}
+            </ul>
+          </div>
         )}
       </section>
 
@@ -592,7 +476,6 @@ export function UpstreamTrialPanel({ channelId }: { channelId: number }) {
               variant='outline'
               size='sm'
               className='h-7 px-2 text-xs'
-              disabled={commercialModels.length === 0}
               onClick={() => setRetroDialogOpen(true)}
             >
               <NotebookPen className='size-3.5' />
@@ -619,26 +502,17 @@ export function UpstreamTrialPanel({ channelId }: { channelId: number }) {
 
       <PlanDialog
         channelId={channelId}
-        models={configuredModels}
         plan={editingPlan}
         open={planDialogOpen}
         onOpenChange={setPlanDialogOpen}
       />
-      {graduating && (
-        <GraduateDialog
-          channelId={channelId}
-          modelName={graduating.model}
-          defaultPercent={graduating.percent}
-          open={graduating !== null}
-          onOpenChange={(open) => {
-            if (!open) setGraduating(null)
-          }}
-        />
-      )}
+      <GraduateDialog
+        channelId={channelId}
+        open={graduateDialogOpen}
+        onOpenChange={setGraduateDialogOpen}
+      />
       <RetroGraduationDialog
         channelId={channelId}
-        models={commercialModels}
-        discounts={discounts}
         open={retroDialogOpen}
         onOpenChange={setRetroDialogOpen}
       />

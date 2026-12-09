@@ -32,74 +32,51 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 
 import { createRetroGraduation } from '../api'
 import { datetimeLocalToTimestamp, displayAmountToQuota } from '../lib'
-import type { UpstreamDiscountMap } from '../types'
 
-// 手工补录：已转商（折扣非 0、无生效测试计划）的渠道×模型补录历史优惠
-// （金额 + 可选历史转商时间 + 转正折扣）。补录优惠与返利同口径在读时抵扣
-// 「上游实收」净值；不触碰渠道折扣 map，不影响之后的请求计费。
+// 手工补录（渠道级）：给已转商的渠道补录历史优惠窗口（生效时间→结束时间），
+// 窗口内该渠道全部模型上游成本按 0 计。优惠金额仅存档备查（可选，不参与
+// 计费）；不触碰渠道折扣 map。历史日志如需按新口径修正走「重新计算」。
 
 export function RetroGraduationDialog({
   channelId,
-  models,
-  discounts,
   open,
   onOpenChange,
 }: {
   channelId: number
-  models: string[]
-  discounts: UpstreamDiscountMap
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const display = getCurrencyDisplay()
-  const [model, setModel] = useState('')
   const [creditAmount, setCreditAmount] = useState('')
   const [effectiveAt, setEffectiveAt] = useState('')
   const [creditEndAt, setCreditEndAt] = useState('')
-  const [percent, setPercent] = useState('100')
   const [submitting, setSubmitting] = useState(false)
 
   const openWithDefaults = (next: boolean) => {
     if (next) {
-      const first = models[0] ?? ''
-      setModel(first)
       setCreditAmount('')
       setEffectiveAt('')
       setCreditEndAt('')
-      setPercent(String(Math.round((discounts[first] ?? 1) * 10000) / 100))
     }
     onOpenChange(next)
   }
 
   const creditValue = Number(creditAmount)
-  const percentValue = Number(percent)
   const effectiveTs = datetimeLocalToTimestamp(effectiveAt)
   const endTs = datetimeLocalToTimestamp(creditEndAt)
   const now = Math.floor(Date.now() / 1000)
   const creditValid =
-    creditAmount !== '' && Number.isFinite(creditValue) && creditValue > 0
-  const percentValid =
-    percent !== '' &&
-    Number.isFinite(percentValue) &&
-    percentValue > 0 &&
-    percentValue <= 100
+    creditAmount === '' || (Number.isFinite(creditValue) && creditValue >= 0)
   const effectiveValid = effectiveTs <= now
   const windowStart = effectiveTs > 0 ? effectiveTs : now
   const endValid = endTs === 0 || endTs >= windowStart
-  const canSubmit =
-    model !== '' &&
-    creditValid &&
-    percentValid &&
-    effectiveValid &&
-    endValid &&
-    !submitting
+  const canSubmit = creditValid && effectiveValid && endValid && !submitting
 
   const submit = async () => {
     if (!canSubmit) return
@@ -107,11 +84,10 @@ export function RetroGraduationDialog({
     try {
       const result = await createRetroGraduation({
         channel_id: channelId,
-        model_name: model,
-        credit_quota: displayAmountToQuota(creditValue, display),
+        credit_quota:
+          creditAmount === '' ? 0 : displayAmountToQuota(creditValue, display),
         effective_at: effectiveTs,
         credit_end_at: endTs,
-        discount: percentValue / 100,
       })
       if (!result.success) {
         toast.error(result.message || t('Failed to save retro credit'))
@@ -138,32 +114,11 @@ export function RetroGraduationDialog({
           <DialogTitle>{t('Add Retro Credit')}</DialogTitle>
           <DialogDescription>
             {t(
-              'Retro credit records a historical upstream coupon for an already-commercial model. It offsets upstream received in the period at read time; channel discounts and logged call amounts are never changed.'
+              'Retro credit records a historical upstream coupon window for this channel. Upstream cost is 0 for all models inside the window; channel discounts and logged call amounts are never changed. Use Recalculate Data to apply the window to historical logs.'
             )}
           </DialogDescription>
         </DialogHeader>
         <div className='space-y-4'>
-          <div className='space-y-2'>
-            <Label htmlFor='retro-model'>{t('Model')}</Label>
-            <NativeSelect
-              id='retro-model'
-              className='w-full'
-              value={model}
-              onChange={(e) => {
-                const next = e.target.value
-                setModel(next)
-                setPercent(
-                  String(Math.round((discounts[next] ?? 1) * 10000) / 100)
-                )
-              }}
-            >
-              {models.map((name) => (
-                <NativeSelectOption key={name} value={name}>
-                  {name}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </div>
           <div className='space-y-2'>
             <Label htmlFor='retro-credit'>
               {t('Credit Amount')} ({getCurrencyLabel()})
@@ -176,6 +131,9 @@ export function RetroGraduationDialog({
               value={creditAmount}
               onChange={(e) => setCreditAmount(e.target.value)}
             />
+            <p className='text-muted-foreground text-xs'>
+              {t('Optional; for reference only')}
+            </p>
           </div>
           <div className='grid grid-cols-2 gap-2'>
             <div className='space-y-2'>
@@ -213,31 +171,6 @@ export function RetroGraduationDialog({
               {t('End time must not be earlier than start time')}
             </p>
           )}
-          <div className='space-y-2'>
-            <Label htmlFor='retro-percent'>{t('Graduate Discount')}</Label>
-            <div className='flex items-center gap-2'>
-              <Input
-                id='retro-percent'
-                type='number'
-                min={0}
-                max={100}
-                step='any'
-                value={percent}
-                onChange={(e) => setPercent(e.target.value)}
-              />
-              <span className='text-muted-foreground text-sm'>%</span>
-            </div>
-            {!percentValid && percent !== '' && (
-              <p className='text-destructive text-xs'>
-                {t('Discount must be between 0% (exclusive) and 100%')}
-              </p>
-            )}
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'For retro entries the discount is archival only; the channel keeps its current commercial discount.'
-              )}
-            </p>
-          </div>
         </div>
         <DialogFooter>
           <Button

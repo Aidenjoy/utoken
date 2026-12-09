@@ -145,16 +145,13 @@ export interface UpstreamTrialMutationResponse {
 
 export interface SaveUpstreamTrialPlanInput {
   channel_id: number
-  model_name: string
   end_condition: UpstreamTrialEndCondition
   expire_at: number
   quota_limit: number
-  graduate_discount: number
 }
 
 export interface GraduationAdjustmentInput {
   record_id: number
-  discount_after?: number
   quota_used?: number
   credit_quota?: number
   effective_at?: number
@@ -164,11 +161,10 @@ export interface GraduationAdjustmentInput {
 
 export interface RetroGraduationInput {
   channel_id: number
-  model_name: string
+  // 优惠金额仅存档备查（可选，不参与计费），空值按 0 提交。
   credit_quota: number
   effective_at: number
   credit_end_at: number
-  discount: number
 }
 
 export interface GraduationDeleteInput {

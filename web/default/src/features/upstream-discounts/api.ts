@@ -75,15 +75,11 @@ export async function saveUpstreamTrialPlan(
   return res.data
 }
 
-export async function graduateUpstreamTrialModel(
-  channelId: number,
-  modelName: string,
-  discount: number
+export async function graduateUpstreamTrialChannel(
+  channelId: number
 ): Promise<UpstreamTrialMutationResponse> {
   const res = await api.post('/api/upstream-discounts/graduate', {
     channel_id: channelId,
-    model_name: modelName,
-    discount,
   })
   return res.data
 }

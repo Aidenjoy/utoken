@@ -13,20 +13,24 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// 上游成本「重新计算」：按渠道当前进货折扣重算历史日志的上游实付快照
+// 上游成本「重新计算」：按新口径重算历史日志的上游实付快照
 // （other.admin_info.upstream_paid_quota / upstream_discount），并同步任务
 // 快照列与 quota_data 聚合列。只改上游成本口径，绝不触碰下游用户计费金额
 // （quota/subscription_quota 等）与日志原始内容。
 //
-// 安全口径：
+// 口径：
 //   - 官方价基准取日志自带的 upstream_official_quota 快照（带符号，退款冲销
 //     为负），无快照/官方价为 0 的行跳过，绝不凭空补记；
-//   - 快照折扣显式 0（测试期免费）的行保持 0，不追溯计费；
-//   - 渠道当前折扣缺失键或为 0（重新测试中）的模型跳过，不把历史商用成本清零；
+//   - 落在渠道 0 成本窗口（测试计划轮次 / 转正与补录优惠窗口，历史按模型
+//     记录仅对该模型生效）内的行重算为 0；
+//   - 窗口外的行按渠道当前进货折扣重算；当前折扣缺失键的行跳过（不凭空
+//     补记），显式 0（重新测试中）的行保持原值，快照折扣为 0 的历史免费行
+//     不追溯计费；
 //   - 每行从官方价基准重算（非增量叠加），天然幂等：重复执行结果一致。
 //
 // 限流：id 游标分批扫描 + 批间休眠 + 单次运行行数上限；超限返回 has_more 与
-// 游标，由调用方续跑。同渠道并发重算拒绝（进程内守卫）。
+// 游标，由调用方续跑。同渠道并发重算拒绝（进程内守卫）。窗口在运行开始时
+// 一次性按渠道限界加载，不随批次扫描全量档案。
 
 const (
 	upstreamRecalcBatchSize  = 250
@@ -67,6 +71,11 @@ func RecalculateChannelUpstreamCost(channelId int, startAt, endAt int64, afterId
 	result := &UpstreamRecalcResult{LastId: afterId}
 	if len(discounts) == 0 {
 		return result, nil
+	}
+	// 渠道 0 成本窗口（测试计划轮次 + 转正/补录优惠窗口）一次性限界加载
+	windows, err := model.ListChannelUpstreamZeroCostWindows(channelId)
+	if err != nil {
+		return nil, err
 	}
 
 	type statKey struct {
@@ -117,20 +126,44 @@ func RecalculateChannelUpstreamCost(channelId int, startAt, endAt int64, afterId
 				continue
 			}
 			ratio, configured := discounts[log.ModelName]
-			if !configured || ratio <= 0 {
+			if !configured {
 				continue
 			}
+			inWindow := false
+			for _, window := range windows {
+				if window.ModelName != "" && window.ModelName != log.ModelName {
+					continue
+				}
+				if log.CreatedAt < window.StartAt {
+					continue
+				}
+				if window.EndAt > 0 && log.CreatedAt > window.EndAt {
+					continue
+				}
+				inWindow = true
+				break
+			}
 			oldRatio := upstreamRecalcRatioValue(adminInfo["upstream_discount"])
-			if oldRatio == 0 {
-				continue // 测试期 0 成本行永不追溯计费
+			var newRatio float64
+			var newPaid int
+			if inWindow {
+				newRatio, newPaid = 0, 0
+			} else {
+				if ratio <= 0 {
+					continue // 当前显式 0（重新测试中）保持原值，不把历史商用成本清零
+				}
+				if oldRatio == 0 {
+					continue // 历史免费行永不追溯计费
+				}
+				newRatio = ratio
+				newPaid = common.QuotaFromDecimal(decimal.NewFromInt(int64(official)).Mul(decimal.NewFromFloat(ratio)))
 			}
 			oldPaid, _ := upstreamRecalcQuotaValue(adminInfo, "upstream_paid_quota")
-			newPaid := common.QuotaFromDecimal(decimal.NewFromInt(int64(official)).Mul(decimal.NewFromFloat(ratio)))
-			if newPaid == oldPaid && oldRatio == ratio {
+			if newPaid == oldPaid && oldRatio == newRatio {
 				continue
 			}
 			adminInfo["upstream_paid_quota"] = newPaid
-			adminInfo["upstream_discount"] = ratio
+			adminInfo["upstream_discount"] = newRatio
 			data, err := common.Marshal(other)
 			if err != nil {
 				continue

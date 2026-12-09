@@ -2,7 +2,6 @@ package model
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"time"
 
@@ -11,15 +10,18 @@ import (
 	"gorm.io/gorm"
 )
 
-// 渠道×模型测试期转正：upstream_discounts 里显式 0（测试渠道）的模型可配置
-// 结束条件（手动/到期/额度），触达后自动把该模型折扣改为预填值（默认 1.0）。
+// 渠道级测试期转正：上游中转站的折扣/优惠券针对渠道全部模型，测试计划
+// 按渠道配置（ModelName 为空串），优惠期内该渠道所有模型上游成本按 0 计。
+// 结束条件（手动/到期/额度）触达后自动转正留档；转正不再写入任何折扣，
+// 优惠期结束后上游计费自然回落到用户在渠道上配置的进货折扣。
 // 额度按官方价金额累计（测试期实付为 0，按实付计永远不会耗尽）。
 // 转正事件 append-only 留档；对历史值的修改以调整记录追加（原值→新值），
 // 展示取链上最新值，绝不覆写原始记录。已转商渠道可「手工补录」历史优惠
-//（trigger=retro：优惠金额 + 历史转商时间 + 转正折扣），补录优惠与返利同口径
-// 在读时抵扣「上游实收」净值。删除走调整链墓碑（deleted 标记），保留变更痕迹。
+//（trigger=retro：优惠窗口 + 可选优惠金额），补录窗口内上游成本同样按 0 计，
+// 金额仅存档不参与计费。删除走调整链墓碑（deleted 标记），保留变更痕迹。
+// 历史按模型创建的计划/补录记录（ModelName 非空）保留原模型范围生效。
 // 计费热路径永不回溯改写日志；历史日志的上游成本修正只走显式「重新计算」
-//（service/upstream_recalc.go，按渠道当前折扣重算上游实付快照）。
+//（service/upstream_recalc.go，窗口内 0、窗口外按渠道当前折扣重算快照）。
 
 // 测试计划结束条件。
 const (
@@ -43,8 +45,11 @@ const (
 	UpstreamAdjustTargetRebate     = "rebate"
 )
 
-// UpstreamTrialPlan 渠道×模型的测试期配置。同一渠道×模型仅一行（唯一索引），
-// 重新配置视为新一轮测试：状态回到 active、累计用量清零；历史在转正记录里。
+// UpstreamTrialPlan 渠道级测试期配置（ModelName 空串 = 全部模型）。
+// 同一渠道×模型仅一行（唯一索引），重新配置视为新一轮测试：状态回到 active、
+// 累计用量清零；历史在转正记录里。历史按模型创建的行（ModelName 非空）
+// 保留只读兼容，仍按原模型范围累计与转正。GraduateDiscount 为历史预填字段，
+// 仅存档展示，转正不再落地任何折扣。
 type UpstreamTrialPlan struct {
 	Id               int     `json:"id" gorm:"primaryKey"`
 	ChannelId        int     `json:"channel_id" gorm:"uniqueIndex:idx_upstream_trial_channel_model,priority:1"`
@@ -61,11 +66,12 @@ type UpstreamTrialPlan struct {
 }
 
 // UpstreamGraduationRecord 转正事件（append-only 原始记录）。
-// QuotaUsed 是转正时刻的官方价累计用量；DiscountBefore 恒 0（测试渠道），
-// DiscountAfter 是转正落到的折扣。后续修改走 UpstreamAdjustmentRecord。
-// 手工补录（Trigger=retro）面向已转商渠道：DiscountBefore 记录补录时渠道
-// 当前折扣，CreditQuota/EffectiveAt/CreditEndAt 描述历史优惠窗口，
-// 不触碰渠道折扣 map（商用折扣以渠道配置为准）。
+// QuotaUsed 是转正时刻的官方价累计用量；DiscountBefore/DiscountAfter 为
+// 历史存档字段：新记录恒 0（转正不再写入折扣，优惠期结束后按渠道配置的
+// 进货折扣计费）。后续修改走 UpstreamAdjustmentRecord。
+// 手工补录（Trigger=retro）面向已转商渠道：EffectiveAt/CreditEndAt 描述
+// 历史优惠窗口（窗口内上游成本按 0 计），CreditQuota 仅存档不参与计费，
+// 不触碰渠道折扣 map。ModelName 空串 = 渠道级（全部模型）。
 type UpstreamGraduationRecord struct {
 	Id             int     `json:"id" gorm:"primaryKey"`
 	ChannelId      int     `json:"channel_id" gorm:"index"`
@@ -146,7 +152,9 @@ func ResolveUpstreamGraduationEffective(record *UpstreamGraduationRecord, chainA
 //     NewValue 为 {amount_quota, start_at, end_at}；target_id>0 表示对某条
 //     返利的修改，同样取链上最新值生效。
 //
-// 返利/补录优惠只影响读时展示的「上游实收」净值，不改写任何已落库的调用日志金额。
+// 返利只影响读时展示的「上游实收」净值，不改写任何已落库的调用日志金额；
+// 转正/补录上的优惠窗口走 0 成本口径（见 UpstreamZeroCostWindow），不再
+// 参与返利的金额分摊。
 type UpstreamAdjustmentRecord struct {
 	Id           int    `json:"id" gorm:"primaryKey"`
 	ChannelId    int    `json:"channel_id" gorm:"index"`
@@ -308,12 +316,10 @@ func ListUpstreamAdjustments(channelId int) ([]UpstreamAdjustmentRecord, error) 
 	return records, err
 }
 
-// ListEffectiveUpstreamRebates 解析全部生效中的优惠窗口：
-//  1. 返利原始记录（target_type=rebate, target_id=0）叠加各自调整链最新值；
-//  2. 转正/补录记录上生效优惠金额>0 且未删除的优惠窗口
-//     （start=effective_at，缺省回退记录创建时刻；end=credit_end_at，缺省至今）。
-//
-// 脏数据（非法 JSON/金额/区间）跳过，不阻断展示。
+// ListEffectiveUpstreamRebates 解析全部生效中的返利窗口：
+// 返利原始记录（target_type=rebate, target_id=0）叠加各自调整链最新值。
+// 转正/补录上的优惠窗口走 0 成本口径（UpstreamZeroCostWindow），不再
+// 参与返利的金额分摊。脏数据（非法 JSON/金额/区间）跳过，不阻断展示。
 func ListEffectiveUpstreamRebates() ([]UpstreamRebateWindow, error) {
 	records := make([]UpstreamAdjustmentRecord, 0)
 	err := DB.Where("target_type = ?", UpstreamAdjustTargetRebate).
@@ -357,16 +363,98 @@ func ListEffectiveUpstreamRebates() ([]UpstreamRebateWindow, error) {
 			EndAt:       value.EndAt,
 		})
 	}
-	graduationWindows, err := listEffectiveGraduationCreditWindows()
-	if err != nil {
-		return nil, err
-	}
-	return append(windows, graduationWindows...), nil
+	return windows, nil
 }
 
-// listEffectiveGraduationCreditWindows 解析转正/补录记录上的生效优惠窗口。
-// 生效值 = 原始记录叠加 graduation 调整链最新值；删除墓碑记录跳过。
-func listEffectiveGraduationCreditWindows() ([]UpstreamRebateWindow, error) {
+// UpstreamZeroCostWindow 优惠期/测试期上游 0 成本窗口。
+// ModelName 空串 = 渠道全部模型（新渠道级记录）；非空 = 历史按模型记录，
+// 仅对该模型生效。EndAt=0 表示开放窗口（至今）。
+type UpstreamZeroCostWindow struct {
+	ChannelId int
+	ModelName string
+	StartAt   int64
+	EndAt     int64
+}
+
+// ChannelUpstreamZeroCost 渠道级上游 0 成本状态（计费热路径只读）。
+// PlanId>0：存在生效中的渠道级测试计划（全部模型 0 成本，用量累计到该计划）；
+// CreditUntil>0：渠道级优惠窗口覆盖当前时刻（unix 秒，开放窗口为 MaxInt64），
+// 热路径按当前时间比较，窗口到期不依赖缓存重建。
+// ModelCreditUntil：历史按模型优惠窗口（仅对该模型生效），同口径时间比较。
+type ChannelUpstreamZeroCost struct {
+	PlanId           int
+	CreditUntil      int64
+	ModelCreditUntil map[string]int64
+}
+
+// applyWindow 把覆盖 now 的优惠窗口折叠进渠道 0 成本状态：渠道级窗口取
+// CreditUntil 最大值，历史按模型窗口记入 ModelCreditUntil（仅对该模型生效）。
+// 开放窗口记 MaxInt64，到期判定交给热路径时间比较，不依赖缓存重建。
+func (s *ChannelUpstreamZeroCost) applyWindow(window UpstreamZeroCostWindow, now int64) {
+	if window.StartAt > now {
+		return
+	}
+	if window.EndAt > 0 && window.EndAt < now {
+		return
+	}
+	endAt := window.EndAt
+	if endAt <= 0 {
+		endAt = math.MaxInt64
+	}
+	if window.ModelName == "" {
+		if endAt > s.CreditUntil {
+			s.CreditUntil = endAt
+		}
+		return
+	}
+	if s.ModelCreditUntil == nil {
+		s.ModelCreditUntil = make(map[string]int64)
+	}
+	if endAt > s.ModelCreditUntil[window.ModelName] {
+		s.ModelCreditUntil[window.ModelName] = endAt
+	}
+}
+
+// graduationZeroCostWindows 从转正/补录记录 + 调整链解析生效优惠窗口。
+// 补录（retro）记录始终产生窗口（优惠金额仅存档）；非补录记录仅在显式
+// 带优惠字段（金额>0 或生效/结束时间已设置）时产生窗口。
+// 生效值 = 原始记录叠加调整链最新值；删除墓碑跳过；脏区间跳过。
+func graduationZeroCostWindows(graduations []UpstreamGraduationRecord, chains map[int][]UpstreamAdjustmentRecord) []UpstreamZeroCostWindow {
+	windows := make([]UpstreamZeroCostWindow, 0)
+	for i := range graduations {
+		record := &graduations[i]
+		effective := ResolveUpstreamGraduationEffective(record, chains[record.Id])
+		if effective.Deleted {
+			continue
+		}
+		if record.Trigger != UpstreamGraduationTriggerRetro &&
+			effective.CreditQuota <= 0 && effective.EffectiveAt <= 0 && effective.CreditEndAt <= 0 {
+			continue
+		}
+		startAt := effective.EffectiveAt
+		if startAt <= 0 {
+			startAt = record.CreatedAt
+		}
+		if startAt <= 0 {
+			continue
+		}
+		endAt := effective.CreditEndAt
+		if endAt > 0 && endAt < startAt {
+			continue
+		}
+		windows = append(windows, UpstreamZeroCostWindow{
+			ChannelId: record.ChannelId,
+			ModelName: record.ModelName,
+			StartAt:   startAt,
+			EndAt:     endAt,
+		})
+	}
+	return windows
+}
+
+// listEffectiveGraduationZeroCostWindows 解析全部渠道的转正/补录优惠窗口
+// （渠道缓存重建用）。记录量级为管理端档案，随全量同步刷新。
+func listEffectiveGraduationZeroCostWindows() ([]UpstreamZeroCostWindow, error) {
 	graduations := make([]UpstreamGraduationRecord, 0)
 	if err := DB.Order("id asc").Find(&graduations).Error; err != nil {
 		return nil, err
@@ -384,62 +472,66 @@ func listEffectiveGraduationCreditWindows() ([]UpstreamRebateWindow, error) {
 		record := &adjustments[i]
 		chains[record.TargetId] = append(chains[record.TargetId], *record)
 	}
-	now := time.Now().Unix()
-	windows := make([]UpstreamRebateWindow, 0)
-	for i := range graduations {
-		record := &graduations[i]
-		effective := ResolveUpstreamGraduationEffective(record, chains[record.Id])
-		if effective.Deleted || effective.CreditQuota <= 0 {
-			continue
-		}
-		startAt := effective.EffectiveAt
-		if startAt <= 0 {
-			startAt = record.CreatedAt
-		}
-		endAt := effective.CreditEndAt
-		if endAt <= 0 {
-			endAt = now
-		}
-		if startAt <= 0 || endAt < startAt {
-			continue
-		}
-		windows = append(windows, UpstreamRebateWindow{
-			ChannelId:   record.ChannelId,
-			RecordId:    record.Id,
-			AmountQuota: effective.CreditQuota,
-			StartAt:     startAt,
-			EndAt:       endAt,
-		})
-	}
-	return windows, nil
+	return graduationZeroCostWindows(graduations, chains), nil
 }
 
-// UpdateChannelUpstreamDiscountEntry 定向修改渠道折扣 map 的单个模型键
-// （转正落地），行锁读改写避免并发覆盖其他模型的折扣；不触碰其他列。
-func UpdateChannelUpstreamDiscountEntry(channelId int, modelName string, ratio float64) error {
-	err := DB.Transaction(func(tx *gorm.DB) error {
-		var raw *string
-		row := struct {
-			UpstreamDiscounts *string `gorm:"column:upstream_discounts"`
-		}{}
-		if err := lockForUpdate(tx).Table("channels").Select("upstream_discounts").
-			Where("id = ?", channelId).Scan(&row).Error; err != nil {
-			return err
+// listChannelGraduationZeroCostWindows 解析单渠道转正/补录记录上的优惠窗口
+//（不含测试计划窗口），查询按渠道限界。
+func listChannelGraduationZeroCostWindows(channelId int) ([]UpstreamZeroCostWindow, error) {
+	graduations, err := ListUpstreamGraduationRecords(channelId)
+	if err != nil {
+		return nil, err
+	}
+	if len(graduations) == 0 {
+		return nil, nil
+	}
+	adjustments, err := ListUpstreamAdjustments(channelId)
+	if err != nil {
+		return nil, err
+	}
+	chains := make(map[int][]UpstreamAdjustmentRecord)
+	for i := len(adjustments) - 1; i >= 0; i-- { // id desc → 反转为 asc，链上最后一条即生效值
+		record := &adjustments[i]
+		if record.TargetType == UpstreamAdjustTargetGraduation {
+			chains[record.TargetId] = append(chains[record.TargetId], *record)
 		}
-		raw = row.UpstreamDiscounts
-		discounts := ChannelUpstreamDiscounts{}
-		if raw != nil && *raw != "" {
-			if err := common.UnmarshalJsonStr(*raw, &discounts); err != nil {
-				return fmt.Errorf("渠道 %d 进货折扣数据损坏: %w", channelId, err)
-			}
+	}
+	return graduationZeroCostWindows(graduations, chains), nil
+}
+
+// ListChannelUpstreamZeroCostWindows 返回渠道全部上游 0 成本窗口：
+// 测试计划轮次（active 计划从本轮 updated_at 起至今；graduated 计划从
+// created_at 到 graduated_at）+ 转正/补录优惠窗口。「重新计算」据此逐行
+// 判定日志是否落在优惠期内。历史按模型记录保留原模型范围。
+func ListChannelUpstreamZeroCostWindows(channelId int) ([]UpstreamZeroCostWindow, error) {
+	plans, err := ListUpstreamTrialPlans(channelId)
+	if err != nil {
+		return nil, err
+	}
+	windows := make([]UpstreamZeroCostWindow, 0, len(plans))
+	for i := range plans {
+		plan := &plans[i]
+		startAt := plan.CreatedAt
+		if plan.Status == UpstreamTrialPlanActive {
+			startAt = plan.UpdatedAt // 重新保存 = 新一轮，本轮起点是 updated_at
 		}
-		discounts[modelName] = ratio
-		data, err := common.Marshal(discounts)
-		if err != nil {
-			return err
+		if startAt <= 0 {
+			continue
 		}
-		return tx.Table("channels").Where("id = ?", channelId).
-			Update("upstream_discounts", string(data)).Error
-	})
-	return err
+		endAt := int64(0)
+		if plan.Status == UpstreamTrialPlanGraduated && plan.GraduatedAt > 0 {
+			endAt = plan.GraduatedAt
+		}
+		windows = append(windows, UpstreamZeroCostWindow{
+			ChannelId: channelId,
+			ModelName: plan.ModelName,
+			StartAt:   startAt,
+			EndAt:     endAt,
+		})
+	}
+	graduationWindows, err := listChannelGraduationZeroCostWindows(channelId)
+	if err != nil {
+		return nil, err
+	}
+	return append(windows, graduationWindows...), nil
 }

@@ -514,7 +514,7 @@ func SetApiRouter(router *gin.Engine) {
 			// 测试渠道转正：计划/手动转正/转正记录修改/删除/手工补录/上游优惠返利/重新计算。
 			upstreamDiscountRoute.GET("/trial", controller.GetUpstreamTrialData)
 			upstreamDiscountRoute.POST("/trial-plan", controller.SaveUpstreamTrialPlan)
-			upstreamDiscountRoute.POST("/graduate", controller.GraduateUpstreamTrialModel)
+			upstreamDiscountRoute.POST("/graduate", controller.GraduateUpstreamTrialChannel)
 			upstreamDiscountRoute.POST("/graduation-adjustment", controller.AdjustUpstreamGraduation)
 			upstreamDiscountRoute.POST("/graduation-delete", controller.DeleteUpstreamGraduation)
 			upstreamDiscountRoute.POST("/retro-graduation", controller.CreateUpstreamRetroGraduation)
