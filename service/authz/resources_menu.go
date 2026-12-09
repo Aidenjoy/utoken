@@ -176,9 +176,10 @@ func init() {
 				DefaultRoles:   []string{BuiltInRoleAdmin},
 			},
 			{
-				Action:         ActionMenuUpstreamDiscounts,
-				LabelKey:       "Upstream Discounts",
-				DescriptionKey: "Open Upstream Discounts and set per-channel, per-model purchase discounts used to snapshot upstream costs.",
+				Action: ActionMenuUpstreamDiscounts,
+				// 标签与侧栏菜单「Channel Discounts（渠道折扣）」同名，避免同一页面两处叫法不一致。
+				LabelKey:       "Channel Discounts",
+				DescriptionKey: "Open Channel Discounts and set per-channel, per-model purchase discounts used to snapshot upstream costs.",
 				DefaultRoles:   []string{BuiltInRoleAdmin},
 			},
 			{

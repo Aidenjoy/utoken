@@ -5065,6 +5065,7 @@
     "Open canvas": "Mở bảng vẽ",
     "Open CC Switch": "Mở công tắc CC",
     "Open Channel Billing and reconcile upstream usage, tokens, and costs.": "Mở Hóa đơn kênh và đối chiếu mức sử dụng, token và chi phí upstream.",
+    "Open Channel Discounts and set per-channel, per-model purchase discounts used to snapshot upstream costs.": "Mở Chiết khấu kênh và đặt chiết khấu nhập theo từng kênh, từng mô hình dùng để chốt chi phí thượng nguồn.",
     "Open Cold Storage Migration to configure the external cold database, migrate archived log bodies, and optionally purge migrated local rows.": "Mở Di chuyển kho lạnh để cấu hình kho lạnh bên ngoài, di chuyển nội dung nhật ký đã lưu trữ và tùy chọn dọn dẹp các dòng cục bộ đã di chuyển.",
     "Open Coupons and grant, revoke, and inspect user coupons.": "Mở trang Voucher để cấp, thu hồi và xem voucher của người dùng.",
     "Open director studio": "Mở studio đạo diễn",

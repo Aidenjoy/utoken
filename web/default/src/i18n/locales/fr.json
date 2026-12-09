@@ -5065,6 +5065,7 @@
     "Open canvas": "Ouvrir le canevas",
     "Open CC Switch": "Ouvrir le commutateur CC",
     "Open Channel Billing and reconcile upstream usage, tokens, and costs.": "Ouvrir Facturation des canaux et rapprocher l’utilisation, les jetons et les coûts en amont.",
+    "Open Channel Discounts and set per-channel, per-model purchase discounts used to snapshot upstream costs.": "Ouvrir Remises canal et définir les remises d’achat par canal et par modèle utilisées pour figer les coûts amont.",
     "Open Cold Storage Migration to configure the external cold database, migrate archived log bodies, and optionally purge migrated local rows.": "Ouvrez Migration du stockage froid pour configurer la base froide externe, migrer les corps de journaux archivés et, en option, purger les lignes locales migrées.",
     "Open Coupons and grant, revoke, and inspect user coupons.": "Ouvrir Coupons pour émettre, révoquer et consulter les coupons des utilisateurs.",
     "Open director studio": "Ouvrir le studio de réalisation",

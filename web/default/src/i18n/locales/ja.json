@@ -5065,6 +5065,7 @@
     "Open canvas": "キャンバスを開く",
     "Open CC Switch": "CC Switch を開く",
     "Open Channel Billing and reconcile upstream usage, tokens, and costs.": "チャネル請求を開き、上流の使用量、トークン、コストを照合します。",
+    "Open Channel Discounts and set per-channel, per-model purchase discounts used to snapshot upstream costs.": "チャネル割引を開き、上流コストのスナップショットに使用するチャネル別・モデル別の仕入れ割引を設定します。",
     "Open Cold Storage Migration to configure the external cold database, migrate archived log bodies, and optionally purge migrated local rows.": "「コールドストレージ移行」を開いて外部コールドデータベースを設定し、アーカイブ済みログ本文を移行し、必要に応じて移行済みローカル行をパージします。",
     "Open Coupons and grant, revoke, and inspect user coupons.": "クーポンページを開き、ユーザークーポンの付与・失効・確認を行います。",
     "Open director studio": "監督スタジオを開く",

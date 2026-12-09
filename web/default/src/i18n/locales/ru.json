@@ -5065,6 +5065,7 @@
     "Open canvas": "Открыть холст",
     "Open CC Switch": "Открыть CC Switch",
     "Open Channel Billing and reconcile upstream usage, tokens, and costs.": "Открыть счета каналов и сверять использование, токены и расходы upstream-провайдеров.",
+    "Open Channel Discounts and set per-channel, per-model purchase discounts used to snapshot upstream costs.": "Открыть «Скидки канала» и задать закупочные скидки по каналам и моделям, используемые для фиксации upstream-затрат.",
     "Open Cold Storage Migration to configure the external cold database, migrate archived log bodies, and optionally purge migrated local rows.": "Откройте «Миграция в холодное хранилище», чтобы настроить внешнюю холодную БД, перенести архивные тела логов и при необходимости очистить перенесённые локальные строки.",
     "Open Coupons and grant, revoke, and inspect user coupons.": "Открыть купоны: выдача, отзыв и просмотр купонов пользователей.",
     "Open director studio": "Открыть студию режиссёра",

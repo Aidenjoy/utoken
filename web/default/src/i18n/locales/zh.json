@@ -5065,6 +5065,7 @@
     "Open canvas": "打开画布",
     "Open CC Switch": "打开 CC Switch",
     "Open Channel Billing and reconcile upstream usage, tokens, and costs.": "打开渠道账单页面，核对上游用量、令牌和成本。",
+    "Open Channel Discounts and set per-channel, per-model purchase discounts used to snapshot upstream costs.": "打开渠道折扣，设置按渠道、按模型的进货折扣，用于固化上游成本快照。",
     "Open Cold Storage Migration to configure the external cold database, migrate archived log bodies, and optionally purge migrated local rows.": "打开「冷库迁移」以配置外接冷库、迁移已归档日志正文，并可选清理已迁移的本地行。",
     "Open Coupons and grant, revoke, and inspect user coupons.": "打开优惠券页面，发放、作废和查看用户优惠券。",
     "Open director studio": "打开导演台",

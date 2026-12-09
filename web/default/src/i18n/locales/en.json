@@ -5065,6 +5065,7 @@
     "Open canvas": "Open canvas",
     "Open CC Switch": "Open CC Switch",
     "Open Channel Billing and reconcile upstream usage, tokens, and costs.": "Open Channel Billing and reconcile upstream usage, tokens, and costs.",
+    "Open Channel Discounts and set per-channel, per-model purchase discounts used to snapshot upstream costs.": "Open Channel Discounts and set per-channel, per-model purchase discounts used to snapshot upstream costs.",
     "Open Cold Storage Migration to configure the external cold database, migrate archived log bodies, and optionally purge migrated local rows.": "Open Cold Storage Migration to configure the external cold database, migrate archived log bodies, and optionally purge migrated local rows.",
     "Open Coupons and grant, revoke, and inspect user coupons.": "Open Coupons and grant, revoke, and inspect user coupons.",
     "Open director studio": "Open director studio",
