@@ -17,13 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Calculator,
-  GraduationCap,
-  NotebookPen,
-  Plus,
-  Settings2,
-} from 'lucide-react'
+import { GraduationCap, NotebookPen, Plus, Settings2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -61,7 +55,6 @@ import {
   timestampToDatetimeLocal,
 } from '../lib'
 import type { UpstreamTrialEndCondition, UpstreamTrialPlan } from '../types'
-import { RecalculateDialog } from './recalculate-dialog'
 import { RetroGraduationDialog } from './retro-graduation-dialog'
 import { UpstreamGraduationRecords } from './upstream-graduation-records'
 import { UpstreamRebates } from './upstream-rebates'
@@ -323,7 +316,6 @@ export function UpstreamTrialPanel({ channelId }: { channelId: number }) {
   const [editingPlan, setEditingPlan] = useState<UpstreamTrialPlan | null>(null)
   const [graduateDialogOpen, setGraduateDialogOpen] = useState(false)
   const [retroDialogOpen, setRetroDialogOpen] = useState(false)
-  const [recalcDialogOpen, setRecalcDialogOpen] = useState(false)
 
   const { data, isLoading } = useQuery({
     queryKey: ['upstream-trial', channelId],
@@ -481,15 +473,6 @@ export function UpstreamTrialPanel({ channelId }: { channelId: number }) {
               <NotebookPen className='size-3.5' />
               {t('Retro Entry')}
             </Button>
-            <Button
-              variant='outline'
-              size='sm'
-              className='h-7 px-2 text-xs'
-              onClick={() => setRecalcDialogOpen(true)}
-            >
-              <Calculator className='size-3.5' />
-              {t('Recalculate Data')}
-            </Button>
           </div>
         </div>
         <UpstreamGraduationRecords records={data.graduations} />
@@ -515,11 +498,6 @@ export function UpstreamTrialPanel({ channelId }: { channelId: number }) {
         channelId={channelId}
         open={retroDialogOpen}
         onOpenChange={setRetroDialogOpen}
-      />
-      <RecalculateDialog
-        channelId={channelId}
-        open={recalcDialogOpen}
-        onOpenChange={setRecalcDialogOpen}
       />
     </div>
   )

@@ -114,7 +114,7 @@ export function RetroGraduationDialog({
           <DialogTitle>{t('Add Retro Credit')}</DialogTitle>
           <DialogDescription>
             {t(
-              'Retro credit records a historical upstream coupon window for this channel. Upstream cost is 0 for all models inside the window; channel discounts and logged call amounts are never changed. Use Recalculate Data to apply the window to historical logs.'
+              'Retro credit records a historical upstream coupon window for this channel. Upstream cost is 0 for all models inside the window; channel discounts and logged call amounts are never changed. Use Recalculate on the channel list to apply the window to historical logs.'
             )}
           </DialogDescription>
         </DialogHeader>
