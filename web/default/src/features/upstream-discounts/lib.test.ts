@@ -23,10 +23,21 @@ import {
   datetimeLocalToTimestamp,
   displayAmountToQuota,
   formatUpstreamDiscountPercent,
+  isRecalcTaskActive,
   quotaToDisplayAmount,
+  RECALC_ACTIVE_POLL_INTERVAL_MS,
+  recalcDisplayStatus,
+  recalcJobsPollIntervalMs,
+  shouldToastQueryError,
   sortUpstreamDiscountEntries,
   timestampToDatetimeLocal,
 } from './lib'
+import type {
+  ChannelRecalcPhase,
+  ChannelRecalcResult,
+  ChannelRecalcState,
+  ChannelRecalcTask,
+} from './types'
 
 describe('upstream discount hover popover helpers', () => {
   test('entries are sorted by model name for the popover list', () => {
@@ -107,5 +118,148 @@ describe('timestamp ↔ datetime-local conversion (rebate period input)', () => 
       datetimeLocalToTimestamp(value),
       1_700_000_000 - (1_700_000_000 % 60)
     )
+  })
+})
+
+describe('recalc job polling, display status and error toast', () => {
+  const job = (overrides: Partial<ChannelRecalcTask>): ChannelRecalcTask => ({
+    id: 1,
+    task_id: 'task-1',
+    type: 'channel_recalc',
+    status: 'succeeded',
+    created_at: 0,
+    updated_at: 0,
+    ...overrides,
+  })
+
+  const result = (phase: ChannelRecalcPhase): ChannelRecalcResult => ({
+    phase,
+    has_more: false,
+    last_id: 0,
+    processed: 0,
+    updated: 0,
+    tasks_updated: 0,
+    stats_updated: 0,
+    receivable_cum: 0,
+    deducted_cum: 0,
+    skipped: [],
+    skipped_total: 0,
+    last_error: '',
+  })
+
+  const state = (phase: ChannelRecalcPhase): ChannelRecalcState => ({
+    phase,
+    last_id: 0,
+    source_max_id: 0,
+    processed: 0,
+    updated: 0,
+    tasks_updated: 0,
+    stats_updated: 0,
+    receivable_cum: 0,
+    deducted_cum: 0,
+    skipped: [],
+    skipped_total: 0,
+    progress: 0,
+    last_error: '',
+    started_at: 0,
+  })
+
+  test('a query error (e.g. 404 on an old backend) stops polling immediately', () => {
+    assert.equal(
+      recalcJobsPollIntervalMs([job({ status: 'running' })], true),
+      false
+    )
+    assert.equal(recalcJobsPollIntervalMs(undefined, true), false)
+  })
+
+  test('no jobs means no polling', () => {
+    assert.equal(recalcJobsPollIntervalMs(undefined, false), false)
+    assert.equal(recalcJobsPollIntervalMs([], false), false)
+  })
+
+  test('queued or running jobs poll at the active interval', () => {
+    assert.equal(
+      recalcJobsPollIntervalMs([job({ status: 'pending' })], false),
+      RECALC_ACTIVE_POLL_INTERVAL_MS
+    )
+    assert.equal(
+      recalcJobsPollIntervalMs([job({ status: 'running' })], false),
+      RECALC_ACTIVE_POLL_INTERVAL_MS
+    )
+    assert.equal(
+      recalcJobsPollIntervalMs(
+        [job({ status: 'succeeded' }), job({ status: 'running' })],
+        false
+      ),
+      RECALC_ACTIVE_POLL_INTERVAL_MS
+    )
+  })
+
+  test('all jobs terminal stops polling', () => {
+    assert.equal(
+      recalcJobsPollIntervalMs(
+        [job({ status: 'succeeded' }), job({ status: 'failed' })],
+        false
+      ),
+      false
+    )
+  })
+
+  test('only pending and running count as active', () => {
+    assert.equal(isRecalcTaskActive(job({ status: 'pending' })), true)
+    assert.equal(isRecalcTaskActive(job({ status: 'running' })), true)
+    assert.equal(isRecalcTaskActive(job({ status: 'succeeded' })), false)
+    assert.equal(isRecalcTaskActive(job({ status: 'failed' })), false)
+  })
+
+  test('framework status wins over the result phase', () => {
+    assert.deepEqual(
+      recalcDisplayStatus(
+        job({ status: 'failed', result: result('completed') })
+      ),
+      { labelKey: 'Failed', variant: 'danger' }
+    )
+    assert.deepEqual(recalcDisplayStatus(job({ status: 'pending' })), {
+      labelKey: 'Queued',
+      variant: 'info',
+    })
+    assert.deepEqual(recalcDisplayStatus(job({ status: 'running' })), {
+      labelKey: 'Running',
+      variant: 'info',
+    })
+  })
+
+  test('terminal jobs are labelled by phase, falling back to state', () => {
+    assert.deepEqual(
+      recalcDisplayStatus(job({ result: result('cancelled') })),
+      { labelKey: 'Cancelled', variant: 'neutral' }
+    )
+    assert.deepEqual(recalcDisplayStatus(job({ result: result('paused') })), {
+      labelKey: 'Paused',
+      variant: 'warning',
+    })
+    assert.deepEqual(
+      recalcDisplayStatus(job({ result: result('incomplete') })),
+      { labelKey: 'Incomplete', variant: 'warning' }
+    )
+    assert.deepEqual(
+      recalcDisplayStatus(job({ result: result('completed') })),
+      { labelKey: 'Completed', variant: 'success' }
+    )
+    assert.deepEqual(recalcDisplayStatus(job({ state: state('paused') })), {
+      labelKey: 'Paused',
+      variant: 'warning',
+    })
+    assert.deepEqual(recalcDisplayStatus(job({})), {
+      labelKey: 'Completed',
+      variant: 'success',
+    })
+  })
+
+  test('error toast fires once on the normal→error transition only', () => {
+    assert.equal(shouldToastQueryError(false, true), true)
+    assert.equal(shouldToastQueryError(true, true), false)
+    assert.equal(shouldToastQueryError(false, false), false)
+    assert.equal(shouldToastQueryError(true, false), false)
   })
 })

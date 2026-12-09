@@ -53,6 +53,15 @@ type SystemTaskLockGroupHandler interface {
 	LockGroup() string
 }
 
+// SystemTaskParallelHandler 允许同一类型并发执行多个任务：每个任务按
+// LockGroupForTask 持有独立锁组（跨节点仍按锁组互斥），同时运行的该类型
+// 任务总数不超过 MaxRunning()。认领 pass 按剩余空位批量认领 pending 任务。
+type SystemTaskParallelHandler interface {
+	SystemTaskHandler
+	MaxRunning() int
+	LockGroupForTask(task *model.SystemTask) string
+}
+
 var (
 	systemTaskHandlersMu sync.RWMutex
 	systemTaskHandlers   = map[string]SystemTaskHandler{}
@@ -226,36 +235,21 @@ func EnqueueSystemTask(taskType string, payload any) (*model.SystemTask, bool, e
 	return task, true, nil
 }
 
-// runSystemTaskClaimPass tries to claim one pending task per registered type
-// and dispatches each claimed task in its own goroutine so a long-running
-// handler (e.g. channel test) never blocks another type (e.g. log cleanup).
+// runSystemTaskClaimPass tries to claim pending tasks and dispatches each
+// claimed task in its own goroutine so a long-running handler (e.g. channel
+// test) never blocks another type (e.g. log cleanup). Serial types claim one
+// earliest pending task per pass; parallel types (SystemTaskParallelHandler)
+// claim up to their remaining concurrency slots with per-task lock groups.
 func runSystemTaskClaimPass(runnerID string) {
 	handlers := registeredSystemTaskHandlers()
-	taskTypes := make([]string, 0, len(handlers))
-	for _, handler := range handlers {
-		taskTypes = append(taskTypes, handler.Type())
-	}
-	pendingTasks, err := model.FindEarliestPendingSystemTasks(taskTypes)
-	if err != nil {
-		logger.LogWarn(context.Background(), fmt.Sprintf("system task runner query failed: %v", err))
-		return
-	}
-	for _, handler := range handlers {
-		task := pendingTasks[handler.Type()]
-		if task == nil {
-			continue
-		}
-		lockGroup := handler.Type()
-		if grouped, ok := handler.(SystemTaskLockGroupHandler); ok {
-			lockGroup = grouped.LockGroup()
-		}
+	dispatch := func(handler SystemTaskHandler, task *model.SystemTask, lockGroup string) {
 		claimedTask, claimed, err := model.ClaimSystemTaskWithLockGroup(task.ID, handler.Type(), lockGroup, runnerID, systemTaskLockUntil())
 		if err != nil {
 			logger.LogWarn(context.Background(), fmt.Sprintf("system task claim failed: %v", err))
-			continue
+			return
 		}
 		if !claimed {
-			continue
+			return
 		}
 		dispatchHandler := handler
 		dispatchTask := claimedTask
@@ -264,6 +258,50 @@ func runSystemTaskClaimPass(runnerID string) {
 				dispatchHandler.Run(ctx, dispatchTask, runnerID)
 			})
 		})
+	}
+
+	serialTypes := make([]string, 0, len(handlers))
+	for _, handler := range handlers {
+		if _, parallel := handler.(SystemTaskParallelHandler); parallel {
+			continue
+		}
+		serialTypes = append(serialTypes, handler.Type())
+	}
+	pendingTasks, err := model.FindEarliestPendingSystemTasks(serialTypes)
+	if err != nil {
+		logger.LogWarn(context.Background(), fmt.Sprintf("system task runner query failed: %v", err))
+		return
+	}
+	for _, handler := range handlers {
+		if parallel, ok := handler.(SystemTaskParallelHandler); ok {
+			running, err := model.CountRunningSystemTasks(handler.Type())
+			if err != nil {
+				logger.LogWarn(context.Background(), fmt.Sprintf("system task running count failed: type=%s err=%v", handler.Type(), err))
+				continue
+			}
+			slots := parallel.MaxRunning() - int(running)
+			if slots <= 0 {
+				continue
+			}
+			pending, err := model.FindPendingSystemTasks(handler.Type(), slots)
+			if err != nil {
+				logger.LogWarn(context.Background(), fmt.Sprintf("system task pending query failed: type=%s err=%v", handler.Type(), err))
+				continue
+			}
+			for _, task := range pending {
+				dispatch(handler, task, parallel.LockGroupForTask(task))
+			}
+			continue
+		}
+		task := pendingTasks[handler.Type()]
+		if task == nil {
+			continue
+		}
+		lockGroup := handler.Type()
+		if grouped, ok := handler.(SystemTaskLockGroupHandler); ok {
+			lockGroup = grouped.LockGroup()
+		}
+		dispatch(handler, task, lockGroup)
 	}
 }
 

@@ -153,6 +153,7 @@ export interface ChannelRecalcPayload {
   start_at: number
   end_at: number
   control: string
+  created_by?: string
 }
 
 export interface ChannelRecalcSkippedRow {
@@ -172,8 +173,11 @@ export type ChannelRecalcPhase =
 
 export interface ChannelRecalcState {
   phase: ChannelRecalcPhase
+  channel_id?: number
+  // last_id = 游标 cursor；source_max_id = 发起时刻 cutoff（进度基准）。
   last_id: number
   source_max_id: number
+  total?: number
   processed: number
   updated: number
   tasks_updated: number
@@ -184,13 +188,17 @@ export interface ChannelRecalcState {
   skipped_total: number
   progress: number
   last_error: string
+  created_by?: string
   started_at: number
+  finished_at?: number
 }
 
 export interface ChannelRecalcResult {
   phase: ChannelRecalcPhase
   has_more: boolean
+  channel_id?: number
   last_id: number
+  total?: number
   processed: number
   updated: number
   tasks_updated: number
@@ -200,6 +208,9 @@ export interface ChannelRecalcResult {
   skipped: ChannelRecalcSkippedRow[]
   skipped_total: number
   last_error: string
+  created_by?: string
+  started_at?: number
+  finished_at?: number
 }
 
 export type ChannelRecalcTask = SystemTask<

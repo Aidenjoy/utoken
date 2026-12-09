@@ -31,20 +31,22 @@ import (
 //     本行抵扣 = min(应收, 余额)；退款冲销行按原消费行快照精确回补抵扣；
 //   - 每行从基准重算（非增量叠加），天然幂等：重复执行结果一致。
 //
-// 限流与断点：id 游标分批（250 行/批 + 批间 100ms）+ 单次运行 5000 行上限；
-// 触顶收尾为 incomplete 并保留断点（累计应收/已抵扣/游标），续跑从断点继续，
-// 累计始终从渠道第一条日志起（UI 时间范围只限制写回，不限制累计）。
-// 同渠道活动任务去重（active_key），跨渠道共用锁组串行执行。
+// 限流与断点：id 游标分批（250 行/批 + 批间 100ms），单次运行连续重放到
+// 渠道最后一条日志，无行数上限、无需前端反复续跑；每批落库断点（累计应收/
+// 已抵扣/游标），暂停/取消/进程重启均从断点继续（租约过期的重算任务自动
+// 重排队续跑）。累计始终从渠道第一条日志起（UI 时间范围只限制写回）。
+// 同渠道活动任务去重（active_key + per-channel 锁组）；跨渠道最多同时
+// 运行 channelRecalcMaxConcurrent 个重算，保护日志库负载。
 // 收尾在渠道行锁内重置计数器，并宽限重读游标之后的新增行快照合计，
 // 覆盖运行期间热路径写入的行（不重不漏）。ClickHouse 日志库无稳定主键，
 // 不支持重算（创建任务时拒绝）。
 
 const (
 	channelRecalcBatchSize     = 250
-	channelRecalcMaxRows       = 5000
 	channelRecalcBatchPause    = 100 * time.Millisecond
 	channelRecalcSkippedLimit  = 200
 	channelRecalcFinalizeGrace = 2 * time.Second
+	channelRecalcMaxConcurrent = 2
 
 	ChannelRecalcControlRun    = "run"
 	ChannelRecalcControlPause  = "pause"
@@ -53,7 +55,7 @@ const (
 	ChannelRecalcPhaseRunning    = "running"
 	ChannelRecalcPhasePaused     = "paused"
 	ChannelRecalcPhaseCancelled  = "cancelled"
-	ChannelRecalcPhaseIncomplete = "incomplete"
+	ChannelRecalcPhaseIncomplete = "incomplete" // 历史断点（旧版单次限额产物），仍可续跑
 	ChannelRecalcPhaseCompleted  = "completed"
 )
 
@@ -61,10 +63,21 @@ type channelRecalcHandler struct{}
 
 func (channelRecalcHandler) Type() string { return model.SystemTaskTypeChannelRecalc }
 
-// LockGroup 全部渠道重算共用一把锁：同一时刻只重算一个渠道，保护日志库负载。
-func (channelRecalcHandler) LockGroup() string { return model.SystemTaskTypeChannelRecalc }
+// MaxRunning 跨渠道全局并发上限：同一时刻最多重算两个渠道。
+func (channelRecalcHandler) MaxRunning() int { return channelRecalcMaxConcurrent }
+
+// LockGroupForTask 每渠道一把锁：同渠道跨节点互斥，不同渠道可并行。
+func (channelRecalcHandler) LockGroupForTask(task *model.SystemTask) string {
+	payload := ChannelRecalcPayload{}
+	if err := task.DecodePayload(&payload); err == nil && payload.ChannelId > 0 {
+		return fmt.Sprintf("channel_recalc:%d", payload.ChannelId)
+	}
+	return model.SystemTaskTypeChannelRecalc
+}
 
 func (channelRecalcHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
+	// 结束后立即唤醒 runner 认领排队中的下一个渠道重算（不必等空闲轮询）。
+	defer notifySystemTaskRunner()
 	runChannelRecalcTask(ctx, task, runnerID)
 }
 
@@ -79,6 +92,7 @@ type ChannelRecalcPayload struct {
 	StartAt   int64  `json:"start_at"`
 	EndAt     int64  `json:"end_at"`
 	Control   string `json:"control"`
+	CreatedBy string `json:"created_by"`
 }
 
 // ChannelRecalcSkippedRow 无法重定价的行（留空，绝不凭空补记）。
@@ -90,12 +104,16 @@ type ChannelRecalcSkippedRow struct {
 	Reason    string `json:"reason"`
 }
 
-// ChannelRecalcState 每批落库的断点：LastId 之前的行已重放，
+// ChannelRecalcState 每批落库的断点：LastId（游标 cursor）之前的行已重放，
+// SourceMaxId（cutoff）是发起时刻的日志最大 id（进度基准，不限制重放范围），
 // ReceivableCum/DeductedCum 是按序重建的累计值，续跑据此继续。
+// Total 为发起时刻 cutoff 内的日志总行数（进度分母，续跑保持不变）。
 type ChannelRecalcState struct {
 	Phase         string                    `json:"phase"`
+	ChannelId     int                       `json:"channel_id"`
 	LastId        int                       `json:"last_id"`
 	SourceMaxId   int                       `json:"source_max_id"`
+	Total         int                       `json:"total"`
 	Processed     int                       `json:"processed"`
 	Updated       int                       `json:"updated"`
 	TasksUpdated  int                       `json:"tasks_updated"`
@@ -106,13 +124,17 @@ type ChannelRecalcState struct {
 	SkippedTotal  int                       `json:"skipped_total"`
 	Progress      int                       `json:"progress"`
 	LastError     string                    `json:"last_error"`
+	CreatedBy     string                    `json:"created_by"`
 	StartedAt     int64                     `json:"started_at"`
+	FinishedAt    int64                     `json:"finished_at"`
 }
 
 type ChannelRecalcResult struct {
 	Phase         string                    `json:"phase"`
 	HasMore       bool                      `json:"has_more"`
+	ChannelId     int                       `json:"channel_id"`
 	LastId        int                       `json:"last_id"`
+	Total         int                       `json:"total"`
 	Processed     int                       `json:"processed"`
 	Updated       int                       `json:"updated"`
 	TasksUpdated  int                       `json:"tasks_updated"`
@@ -122,6 +144,9 @@ type ChannelRecalcResult struct {
 	Skipped       []ChannelRecalcSkippedRow `json:"skipped"`
 	SkippedTotal  int                       `json:"skipped_total"`
 	LastError     string                    `json:"last_error"`
+	CreatedBy     string                    `json:"created_by"`
+	StartedAt     int64                     `json:"started_at"`
+	FinishedAt    int64                     `json:"finished_at"`
 }
 
 // channelRecalcStatKey quota_data 聚合行键（与 LogQuotaData 落桶口径一致）。
@@ -171,6 +196,10 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 	if state.Skipped == nil {
 		state.Skipped = make([]ChannelRecalcSkippedRow, 0)
 	}
+	state.ChannelId = payload.ChannelId
+	if payload.CreatedBy != "" {
+		state.CreatedBy = payload.CreatedBy
+	}
 	state.Phase = ChannelRecalcPhaseRunning
 	state.LastError = ""
 
@@ -193,6 +222,18 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 			return
 		}
 	}
+	if state.Total == 0 && state.SourceMaxId > 0 {
+		// 进度分母：发起时刻 cutoff 内的日志总行数（channel_id 索引计数，
+		// 一次性成本；续跑保持原值，processed/total 即真实进度）。
+		var total int64
+		if err := model.LOG_DB.Model(&model.Log{}).
+			Where("channel_id = ? AND type IN (?, ?) AND id <= ?", payload.ChannelId, model.LogTypeConsume, model.LogTypeRefund, state.SourceMaxId).
+			Count(&total).Error; err != nil {
+			failSystemTask(task, runnerID, err)
+			return
+		}
+		state.Total = int(total)
+	}
 	if err := model.UpdateSystemTaskState(task.TaskID, runnerID, state); err != nil {
 		logSystemTaskLockError(ctx, task, err)
 		return
@@ -200,9 +241,6 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 
 	deltas := make(map[channelRecalcStatKey]int)
 	taskUpdates := make(map[string]channelRecalcTaskUpdate)
-	// 单次运行限额按本次运行计数；state.Processed 是跨续跑累计展示值，
-	// 若用它触顶，续跑会在第一批后立即再次 incomplete。
-	runProcessed := 0
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -243,7 +281,6 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 		for _, log := range logs {
 			state.LastId = log.Id
 			state.Processed++
-			runProcessed++
 			// 差额结算行与缓存命中行不产生上游成本：不参与累计、不写回。
 			if log.TaskSettle || log.CacheHit {
 				continue
@@ -386,26 +423,16 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 			}
 		}
 
-		if state.SourceMaxId > 0 {
+		if state.Total > 0 {
+			state.Progress = state.Processed * 100 / state.Total
+		} else if state.SourceMaxId > 0 {
 			state.Progress = state.LastId * 100 / state.SourceMaxId
-			if state.Progress > 100 {
-				state.Progress = 100
-			}
+		}
+		if state.Progress > 100 {
+			state.Progress = 100
 		}
 		if err := model.UpdateSystemTaskState(task.TaskID, runnerID, state); err != nil {
 			logSystemTaskLockError(ctx, task, err)
-			return
-		}
-		if runProcessed >= channelRecalcMaxRows {
-			var remaining []int
-			if err := model.LOG_DB.Model(&model.Log{}).
-				Where("channel_id = ? AND type IN (?, ?) AND id > ?", payload.ChannelId, model.LogTypeConsume, model.LogTypeRefund, state.LastId).
-				Order("id").Limit(1).Pluck("id", &remaining).Error; err != nil {
-				failSystemTask(task, runnerID, err)
-				return
-			}
-			applyChannelRecalcSideEffects(&state, payload.ChannelId, deltas, taskUpdates)
-			finishChannelRecalc(ctx, task, runnerID, &state, ChannelRecalcPhaseIncomplete, len(remaining) > 0)
 			return
 		}
 		if len(logs) < channelRecalcBatchSize {
@@ -458,6 +485,7 @@ func applyChannelRecalcSideEffects(state *ChannelRecalcState, channelId int, del
 
 func finishChannelRecalc(ctx context.Context, task *model.SystemTask, runnerID string, state *ChannelRecalcState, phase string, hasMore bool) {
 	state.Phase = phase
+	state.FinishedAt = common.GetTimestamp()
 	if err := model.UpdateSystemTaskState(task.TaskID, runnerID, state); err != nil {
 		logSystemTaskLockError(ctx, task, err)
 		return
@@ -465,7 +493,9 @@ func finishChannelRecalc(ctx context.Context, task *model.SystemTask, runnerID s
 	result := ChannelRecalcResult{
 		Phase:         phase,
 		HasMore:       hasMore,
+		ChannelId:     state.ChannelId,
 		LastId:        state.LastId,
+		Total:         state.Total,
 		Processed:     state.Processed,
 		Updated:       state.Updated,
 		TasksUpdated:  state.TasksUpdated,
@@ -475,6 +505,9 @@ func finishChannelRecalc(ctx context.Context, task *model.SystemTask, runnerID s
 		Skipped:       state.Skipped,
 		SkippedTotal:  state.SkippedTotal,
 		LastError:     state.LastError,
+		CreatedBy:     state.CreatedBy,
+		StartedAt:     state.StartedAt,
+		FinishedAt:    state.FinishedAt,
 	}
 	if err := model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, result, ""); err != nil {
 		logSystemTaskLockError(ctx, task, err)
@@ -537,10 +570,11 @@ func channelRecalcRatioValue(raw interface{}) float64 {
 	return 0
 }
 
-// StartChannelRecalc 创建/续跑渠道重算任务。同渠道已有活动任务时原样返回
-// （幂等）。restart=false 时从同渠道同范围最近一次未完成/暂停任务的断点续传；
-// restart=true 从渠道第一条日志全量重跑（写回幂等，重跑只补差）。
-func StartChannelRecalc(channelId int, startAt, endAt int64, restart bool) (*model.SystemTask, error) {
+// StartChannelRecalc 创建/续跑渠道重算任务（只建任务行，立即返回，绝不
+// 在请求内处理数据）。同渠道已有活动任务时原样返回（幂等）。restart=false
+// 时从同渠道同范围最近一次未完成/暂停任务的断点续传；restart=true 从渠道
+// 第一条日志全量重跑（写回幂等，重跑只补差）。
+func StartChannelRecalc(channelId int, startAt, endAt int64, restart bool, createdBy string) (*model.SystemTask, error) {
 	if channelId <= 0 {
 		return nil, errors.New("channel_id 无效")
 	}
@@ -558,7 +592,7 @@ func StartChannelRecalc(channelId int, startAt, endAt int64, restart bool) (*mod
 	if activeTask != nil {
 		return activeTask, nil
 	}
-	payload := ChannelRecalcPayload{ChannelId: channelId, StartAt: startAt, EndAt: endAt, Control: ChannelRecalcControlRun}
+	payload := ChannelRecalcPayload{ChannelId: channelId, StartAt: startAt, EndAt: endAt, Control: ChannelRecalcControlRun, CreatedBy: createdBy}
 	state := ChannelRecalcState{}
 	if !restart {
 		if seed := latestChannelRecalcCheckpoint(channelId, startAt, endAt); seed != nil {
@@ -607,7 +641,7 @@ func latestChannelRecalcCheckpoint(channelId int, startAt, endAt int64) *Channel
 }
 
 // ControlChannelRecalc 暂停/取消活动任务，或从断点续跑。
-func ControlChannelRecalc(taskID string, action string) (*model.SystemTask, error) {
+func ControlChannelRecalc(taskID string, action string, operator string) (*model.SystemTask, error) {
 	task, err := model.GetSystemTaskByTaskID(taskID)
 	if err != nil {
 		return nil, err
@@ -634,7 +668,7 @@ func ControlChannelRecalc(taskID string, action string) (*model.SystemTask, erro
 		if err := task.DecodePayload(&payload); err != nil {
 			return nil, err
 		}
-		return StartChannelRecalc(payload.ChannelId, payload.StartAt, payload.EndAt, false)
+		return StartChannelRecalc(payload.ChannelId, payload.StartAt, payload.EndAt, false, operator)
 	default:
 		return nil, fmt.Errorf("未知重算控制动作: %s", action)
 	}

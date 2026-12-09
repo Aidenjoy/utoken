@@ -180,6 +180,15 @@ func GetActiveSystemTask(taskType string) (*SystemTask, error) {
 	return &task, nil
 }
 
+// CountRunningSystemTasks 统计指定类型正在执行的任务数（并发上限判定用）。
+func CountRunningSystemTasks(taskType string) (int64, error) {
+	var count int64
+	err := DB.Model(&SystemTask{}).
+		Where("type = ? AND status = ?", taskType, SystemTaskStatusRunning).
+		Count(&count).Error
+	return count, err
+}
+
 func FindPendingSystemTasks(taskType string, limit int) ([]*SystemTask, error) {
 	var tasks []*SystemTask
 	if limit <= 0 {
@@ -426,7 +435,27 @@ func RenewSystemTaskLock(taskID string, lockedBy string, lockUntil int64) error 
 	return nil
 }
 
+// MarkSystemTaskLeaseExpired 处理租约过期（执行节点崩溃/重启）的任务。
+// 渠道重算保留断点自动重排队（status 回 pending、active_key 与 state 游标
+// 不变），runner 下一轮认领后从断点续跑；其余类型标记 failed 并释放去重键。
 func MarkSystemTaskLeaseExpired(taskID string) error {
+	var task SystemTask
+	if err := DB.Where("task_id = ? AND status = ?", taskID, SystemTaskStatusRunning).First(&task).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return err
+	}
+	if task.Type == SystemTaskTypeChannelRecalc {
+		return DB.Model(&SystemTask{}).
+			Where("task_id = ? AND status = ?", taskID, SystemTaskStatusRunning).
+			Updates(map[string]any{
+				"status":     SystemTaskStatusPending,
+				"locked_by":  "",
+				"error":      "task lease expired; queued for auto-resume",
+				"updated_at": common.GetTimestamp(),
+			}).Error
+	}
 	result := DB.Model(&SystemTask{}).
 		Where("task_id = ? AND status = ?", taskID, SystemTaskStatusRunning).
 		Updates(map[string]any{

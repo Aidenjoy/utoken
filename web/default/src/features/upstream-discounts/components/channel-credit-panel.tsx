@@ -17,18 +17,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { Archive, Calculator, Plus } from 'lucide-react'
-import { useState } from 'react'
+import { Archive, Calculator, History, Plus } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 
 import { getChannelDiscountCreditStatus, getChannelDiscounts } from '../api'
+import { shouldToastQueryError } from '../lib'
 import type { ChannelDiscountView } from '../types'
 import { ChannelCreditRecords } from './channel-credit-records'
 import { ChannelDiscountDeleteDialog } from './channel-discount-delete-dialog'
 import { ChannelDiscountDialog } from './channel-discount-dialog'
+import { RecalcHistoryDialog } from './recalc-history-dialog'
+import { RecalcProgress } from './recalc-progress'
 import { RecalculateDialog } from './recalculate-dialog'
 import { UpstreamArchiveDialog } from './upstream-archive-dialog'
 
@@ -37,13 +41,16 @@ const CREDIT_POLL_INTERVAL_MS = 5000
 // 渠道优惠统一面板：记录清单（未优惠时间窗口 + 可选优惠金额）+ 渠道余额
 // 实时汇总（总额 B / 累计应收 / 已抵扣 / 剩余 = max(0, B − 累计应收)，5s 轮询）。
 // 余额按日志 id 升序统一抵扣渠道应收，不分摊到单条记录、不过期。
+// 轮询出错（如后端未部署返回 404）立即停止并只提示一次，绝不循环刷屏。
 export function ChannelCreditPanel(props: { channelId: number }) {
   const { t } = useTranslation()
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<ChannelDiscountView | null>(null)
   const [deleting, setDeleting] = useState<ChannelDiscountView | null>(null)
   const [recalcOpen, setRecalcOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState(false)
+  const creditErroredRef = useRef(false)
 
   const { data, isLoading } = useQuery({
     queryKey: ['channel-discounts', props.channelId],
@@ -58,7 +65,8 @@ export function ChannelCreditPanel(props: { channelId: number }) {
   })
 
   // 剩余额度实时口径：独立轻量轮询，记录清单不随之重拉。
-  const { data: liveCredit } = useQuery({
+  // 出错即停（404/网络故障不循环重试），错误只提示一次。
+  const { data: liveCredit, error: creditError } = useQuery({
     queryKey: ['channel-discount-credit', props.channelId],
     queryFn: async () => {
       const result = await getChannelDiscountCreditStatus(props.channelId)
@@ -67,9 +75,18 @@ export function ChannelCreditPanel(props: { channelId: number }) {
       }
       return result.data
     },
-    refetchInterval: CREDIT_POLL_INTERVAL_MS,
+    refetchInterval: (query) =>
+      query.state.error != null ? false : CREDIT_POLL_INTERVAL_MS,
     retry: false,
   })
+
+  useEffect(() => {
+    const nowErrored = creditError != null
+    if (shouldToastQueryError(creditErroredRef.current, nowErrored)) {
+      toast.error(t('Failed to load credit status'))
+    }
+    creditErroredRef.current = nowErrored
+  }, [creditError, t])
 
   const credit = liveCredit ?? data?.credit
 
@@ -95,6 +112,15 @@ export function ChannelCreditPanel(props: { channelId: number }) {
           >
             <Calculator className='size-3.5' />
             {t('Recalculate')}
+          </Button>
+          <Button
+            variant='ghost'
+            size='sm'
+            className='h-7 px-2 text-xs'
+            onClick={() => setHistoryOpen(true)}
+          >
+            <History className='size-3.5' />
+            {t('Recalculation History')}
           </Button>
           <Button
             variant='ghost'
@@ -146,6 +172,7 @@ export function ChannelCreditPanel(props: { channelId: number }) {
           </div>
         </div>
       )}
+      <RecalcProgress channelId={props.channelId} />
       {isLoading ? (
         <p className='text-muted-foreground text-xs'>{t('Loading...')}</p>
       ) : (
@@ -180,6 +207,11 @@ export function ChannelCreditPanel(props: { channelId: number }) {
         channelId={props.channelId}
         open={recalcOpen}
         onOpenChange={setRecalcOpen}
+      />
+      <RecalcHistoryDialog
+        channelId={props.channelId}
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
       />
       <UpstreamArchiveDialog
         channelId={props.channelId}

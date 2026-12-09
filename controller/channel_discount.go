@@ -410,26 +410,27 @@ func DeleteChannelDiscount(c *gin.Context) {
 }
 
 type channelDiscountRecalcRequest struct {
-	ChannelId int    `json:"channel_id"`
-	StartAt   int64  `json:"start_at"`
-	EndAt     int64  `json:"end_at"`
-	Restart   bool   `json:"restart"`
+	ChannelId int   `json:"channel_id"`
+	StartAt   int64 `json:"start_at"`
+	EndAt     int64 `json:"end_at"`
+	Restart   bool  `json:"restart"`
 }
 
-// StartChannelDiscountRecalc 发起异步重算：累计始终从渠道第一条日志起，
-// 时间范围只限制写回。同渠道已有活动任务时幂等返回；restart=true 全量重跑。
+// StartChannelDiscountRecalc 发起异步重算：只创建任务行并立即返回 202 +
+// 任务 id，绝不在请求内处理数据。累计始终从渠道第一条日志起，时间范围只
+// 限制写回。同渠道已有活动任务时幂等返回；restart=true 全量重跑。
 func StartChannelDiscountRecalc(c *gin.Context) {
 	var req channelDiscountRecalcRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
 		common.ApiErrorMsg(c, "请求体解析失败")
 		return
 	}
-	task, err := service.StartChannelRecalc(req.ChannelId, req.StartAt, req.EndAt, req.Restart)
+	task, err := service.StartChannelRecalc(req.ChannelId, req.StartAt, req.EndAt, req.Restart, c.GetString("username"))
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": task.ToResponse()})
+	c.JSON(http.StatusAccepted, gin.H{"success": true, "message": "", "data": task.ToResponse()})
 }
 
 // ListChannelDiscountRecalcJobs 渠道重算任务列表（进度/断点/跳过清单可查询）。
@@ -463,7 +464,7 @@ func ControlChannelDiscountRecalc(c *gin.Context) {
 		common.ApiErrorMsg(c, "请求体解析失败")
 		return
 	}
-	task, err := service.ControlChannelRecalc(req.TaskId, req.Action)
+	task, err := service.ControlChannelRecalc(req.TaskId, req.Action, c.GetString("username"))
 	if err != nil {
 		common.ApiErrorMsg(c, err.Error())
 		return

@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -32,19 +32,12 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import {
-  controlChannelDiscountRecalc,
-  listChannelDiscountRecalcJobs,
-  startChannelDiscountRecalc,
-} from '../api'
+import { startChannelDiscountRecalc } from '../api'
 import { datetimeLocalToTimestamp } from '../lib'
-import { RecalcJobCard } from './recalc-job-card'
 
-const ACTIVE_POLL_INTERVAL_MS = 2000
-
-// 渠道重算（异步后台任务）：发起（可选写回范围 / 全量重跑）+ 任务列表
-// （进度/计数/跳过清单，活动时 2s 轮询）+ 暂停/取消/断点续跑。
-// 累计始终从渠道第一条日志起，时间范围只限制写回；任务结束刷新余额与日志。
+// 渠道重算发起弹窗：只创建后台任务（POST 立即返回 202 + 任务 id），
+// 成功后关闭弹窗；进度在面板内联展示，历史在「重算历史」弹窗查看。
+// 累计始终从渠道第一条日志起，时间范围只限制写回。
 export function RecalculateDialog(props: {
   channelId: number
   open: boolean
@@ -55,46 +48,6 @@ export function RecalculateDialog(props: {
   const [startAt, setStartAt] = useState('')
   const [endAt, setEndAt] = useState('')
   const [starting, setStarting] = useState(false)
-  const [controlling, setControlling] = useState(false)
-  const prevActiveRef = useRef(false)
-
-  const { data: jobs } = useQuery({
-    queryKey: ['channel-recalc-jobs', props.channelId],
-    queryFn: async () => {
-      const result = await listChannelDiscountRecalcJobs(props.channelId)
-      if (!result.success) {
-        throw new Error(
-          result.message || t('Failed to load recalculation jobs')
-        )
-      }
-      return result.data ?? []
-    },
-    enabled: props.open,
-    refetchInterval: (query) => {
-      const data = query.state.data
-      const hasActive = (data ?? []).some(
-        (task) => task.status === 'pending' || task.status === 'running'
-      )
-      return hasActive ? ACTIVE_POLL_INTERVAL_MS : false
-    },
-  })
-
-  // 活动任务全部结束后刷新优惠余额与日志金额（重算写回已生效）。
-  useEffect(() => {
-    const nowActive = (jobs ?? []).some(
-      (task) => task.status === 'pending' || task.status === 'running'
-    )
-    if (prevActiveRef.current && !nowActive) {
-      void queryClient.invalidateQueries({
-        queryKey: ['channel-discounts', props.channelId],
-      })
-      void queryClient.invalidateQueries({
-        queryKey: ['channel-discount-credit', props.channelId],
-      })
-      void queryClient.invalidateQueries({ queryKey: ['logs'] })
-    }
-    prevActiveRef.current = nowActive
-  }, [jobs, props.channelId, queryClient])
 
   const openWithDefaults = (next: boolean) => {
     if (next) {
@@ -108,9 +61,6 @@ export function RecalculateDialog(props: {
   const endTs = datetimeLocalToTimestamp(endAt)
   const rangeValid =
     (startAt === '') === (endAt === '') && (startTs === 0 || endTs >= startTs)
-  const hasActive = (jobs ?? []).some(
-    (task) => task.status === 'pending' || task.status === 'running'
-  )
 
   const start = async (restart: boolean) => {
     if (!rangeValid || starting) return
@@ -130,39 +80,13 @@ export function RecalculateDialog(props: {
       void queryClient.invalidateQueries({
         queryKey: ['channel-recalc-jobs', props.channelId],
       })
+      props.onOpenChange(false)
     } catch (e: unknown) {
       toast.error(
         e instanceof Error ? e.message : t('Failed to start recalculation')
       )
     } finally {
       setStarting(false)
-    }
-  }
-
-  const control = async (
-    taskId: string,
-    action: 'pause' | 'cancel' | 'resume'
-  ) => {
-    if (controlling) return
-    setControlling(true)
-    try {
-      const result = await controlChannelDiscountRecalc({
-        task_id: taskId,
-        action,
-      })
-      if (!result.success) {
-        toast.error(result.message || t('Failed to control recalculation'))
-        return
-      }
-      void queryClient.invalidateQueries({
-        queryKey: ['channel-recalc-jobs', props.channelId],
-      })
-    } catch (e: unknown) {
-      toast.error(
-        e instanceof Error ? e.message : t('Failed to control recalculation')
-      )
-    } finally {
-      setControlling(false)
     }
   }
 
@@ -207,41 +131,18 @@ export function RecalculateDialog(props: {
           )}
           <div className='flex flex-wrap items-center gap-2'>
             <Button
-              disabled={!rangeValid || starting || hasActive}
+              disabled={!rangeValid || starting}
               onClick={() => void start(false)}
             >
               {starting ? t('Starting...') : t('Start Recalculation')}
             </Button>
             <Button
               variant='outline'
-              disabled={!rangeValid || starting || hasActive}
+              disabled={!rangeValid || starting}
               onClick={() => void start(true)}
             >
               {t('Full Restart')}
             </Button>
-            {hasActive && (
-              <span className='text-muted-foreground text-xs'>
-                {t('A recalculation is already running for this channel')}
-              </span>
-            )}
-          </div>
-          <div className='max-h-[400px] space-y-2 overflow-y-auto'>
-            {(jobs ?? []).length === 0 ? (
-              <p className='text-muted-foreground text-xs'>
-                {t('No recalculation jobs yet')}
-              </p>
-            ) : (
-              <ul className='space-y-2'>
-                {(jobs ?? []).map((task) => (
-                  <RecalcJobCard
-                    key={task.task_id}
-                    task={task}
-                    onControl={(taskId, action) => void control(taskId, action)}
-                    busy={controlling}
-                  />
-                ))}
-              </ul>
-            )}
           </div>
         </div>
       </DialogContent>

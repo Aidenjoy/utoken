@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { ChannelRecalcTask } from './types'
 
 /** 进货折扣 map → 按模型名排序的 [model, ratio] 列表（悬停浮层展示用）。 */
 export function sortUpstreamDiscountEntries(
@@ -85,4 +86,62 @@ export function datetimeLocalToTimestamp(value: string): number {
   if (!value) return 0
   const ms = new Date(value).getTime()
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0
+}
+
+// ============================================================================
+// 渠道重算任务：轮询节奏 / 展示状态 / 单次错误提示（纯函数，便于单测）
+// ============================================================================
+
+export const RECALC_ACTIVE_POLL_INTERVAL_MS = 2500
+
+/** 活动任务 = 排队中或执行中（终态后不再轮询）。 */
+export function isRecalcTaskActive(task: ChannelRecalcTask): boolean {
+  return task.status === 'pending' || task.status === 'running'
+}
+
+/**
+ * 轮询节奏：查询出错（如 404/网络故障）立即停止，绝不循环重试刷屏；
+ * 有活动任务时 2.5s 轮询进度；全部终态后停止。
+ */
+export function recalcJobsPollIntervalMs(
+  jobs: ChannelRecalcTask[] | undefined,
+  hasError: boolean
+): number | false {
+  if (hasError) return false
+  return (jobs ?? []).some(isRecalcTaskActive)
+    ? RECALC_ACTIVE_POLL_INTERVAL_MS
+    : false
+}
+
+export type RecalcDisplayStatus = {
+  labelKey: string
+  variant: 'success' | 'warning' | 'danger' | 'info' | 'neutral'
+}
+
+/** 展示状态：框架 status 优先（排队/执行/失败），终态按 phase 细分。 */
+export function recalcDisplayStatus(
+  task: ChannelRecalcTask
+): RecalcDisplayStatus {
+  if (task.status === 'failed') return { labelKey: 'Failed', variant: 'danger' }
+  if (task.status === 'pending') return { labelKey: 'Queued', variant: 'info' }
+  if (task.status === 'running') return { labelKey: 'Running', variant: 'info' }
+  const phase = task.result?.phase ?? task.state?.phase ?? ''
+  switch (phase) {
+    case 'cancelled':
+      return { labelKey: 'Cancelled', variant: 'neutral' }
+    case 'paused':
+      return { labelKey: 'Paused', variant: 'warning' }
+    case 'incomplete':
+      return { labelKey: 'Incomplete', variant: 'warning' }
+    default:
+      return { labelKey: 'Completed', variant: 'success' }
+  }
+}
+
+/** 错误提示只在「正常→出错」跳变时弹一次；持续出错不重复弹。 */
+export function shouldToastQueryError(
+  prevErrored: boolean,
+  nowErrored: boolean
+): boolean {
+  return !prevErrored && nowErrored
 }
