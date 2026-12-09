@@ -74,7 +74,7 @@ function metricColumns<T extends ChannelDashboardMetrics>(
     },
     {
       accessorKey: 'upstream_paid_quota',
-      header: t('Upstream Paid'),
+      header: t('Channel Received'),
       cell: ({ row }) =>
         quotaCell(row.original.upstream_paid_quota, 'text-rose-500'),
       size: 110,

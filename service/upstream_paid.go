@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -9,105 +10,125 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// 上游支付金额快照：进货成本 = 纯模型官方价 × 渠道进货折扣。
-// 官方价不含分组倍率、用户折扣、工具附加费与订阅加价（那些是售价侧概念）；
-// 含模型自身补全/缓存/音频倍率与任务秒数/分辨率倍率（官方价的组成部分）。
-// 渠道级优惠期/测试期（生效中的渠道级测试计划、覆盖当前时刻的渠道级补录
-// 优惠窗口）内，该渠道所有模型上游成本按 0 计；优惠期结束后回落到渠道
-// 配置的进货折扣。快照只在计费时写入日志 other.admin_info（普通用户视图
-// 自动剥离），查看时不重算，因此之后修改折扣不会改变历史账目。
+// 渠道成本快照：渠道应收 = 纯模型官方价 × 因子。官方价不含分组倍率、用户
+// 折扣、工具附加费与订阅加价（那些是售价侧概念）；含模型自身补全/缓存/音频
+// 倍率与任务秒数/分辨率倍率（官方价的组成部分）。
+// 因子口径：请求时刻落在渠道任一「未优惠时间」窗口内按 100% 原价（因子 1），
+// 否则乘以渠道当前进货折扣（缺失键不记录快照）。
+// 渠道实收 = 渠道应收 − 余额抵扣：渠道全部有效优惠记录的金额累加为余额 B，
+// 从渠道第一条日志起按序累计应收，抵扣前余额 = max(0, B − 之前累计应收)，
+// 本行抵扣 = min(应收, 抵扣前余额)，余额不过期。抵扣经渠道行计数器行锁
+// 原子更新（model.ApplyChannelCredit），并发下不超扣不重复扣。
+// 快照只在计费时写入日志 other.admin_info（普通用户视图自动剥离），
+// 查看时不重算；历史日志的口径修正只走显式「重新计算」。
 
-// upstreamPaidSnapshot 计算上游支付额度快照。未配置折扣（缺失键）或官方价为零时
-// ok=false，调用方不记录上游金额（前端显示「—」）；显式 0 = 测试渠道，
-// ok=true 且 paid=0（上游 0 成本，下游计费不受影响）。officialQuota 可为负（退款冲销行）。
-func upstreamPaidSnapshot(channelId int, modelName string, officialQuota decimal.Decimal) (paid int, ratio float64, clamp *common.QuotaClamp, ok bool) {
-	if officialQuota.IsZero() {
-		return 0, 0, nil, false
-	}
-	ratio, ok = model.GetChannelUpstreamDiscountRatio(channelId, modelName)
-	if !ok {
-		return 0, 0, nil, false
-	}
-	// 渠道级优惠期/测试期：全部模型 0 成本。生效中的渠道级计划先累计官方价
-	// 用量并判定结束条件；触达转正的边界请求回落到渠道配置折扣计价。
-	zero := model.GetChannelUpstreamZeroCost(channelId)
-	graduated := false
-	if zero.PlanId > 0 && officialQuota.IsPositive() {
-		graduated = resolveChannelTrialGraduation(channelId, zero.PlanId, officialQuota)
-	}
-	if zero.PlanId > 0 && !graduated {
-		return 0, 0, nil, true
-	}
-	now := time.Now().Unix()
-	if zero.CreditUntil > 0 && now <= zero.CreditUntil {
-		return 0, 0, nil, true
-	}
-	// 历史按模型优惠窗口：仅对该模型生效
-	if until := zero.ModelCreditUntil[modelName]; until > 0 && now <= until {
-		return 0, 0, nil, true
-	}
-	// 兼容历史按模型测试（折扣 map 显式 0）：仍累计用量、到期/额度自动转正
-	// 留档；转正不再写折扣，维持 0 成本直到用户重新配置渠道折扣。
-	if ratio == 0 && officialQuota.IsPositive() {
-		resolveTrialGraduation(channelId, modelName, officialQuota)
-	}
-	paid, clamp = common.QuotaFromDecimalChecked(officialQuota.Mul(decimal.NewFromFloat(ratio)))
-	return paid, ratio, clamp, true
+// UpstreamSnapshot 一次请求的渠道成本快照（写入日志 admin_info / 任务列）。
+type UpstreamSnapshot struct {
+	Paid       int     // 渠道实收 = 应收 − 抵扣
+	Ratio      float64 // 快照因子（窗口内 1，窗口外进货折扣）
+	Receivable int     // 渠道应收（官方价 × 因子，带符号）
+	Deducted   int     // 本行余额抵扣（带符号，退款冲销为负）
+	FullPrice  bool    // 请求时刻在未优惠时间窗口内
+	Clamp      *common.QuotaClamp
 }
 
-// attachUpstreamPaid 把上游支付快照写入 other.admin_info：
-// upstream_paid_quota（上游支付）、upstream_discount（快照时的折扣 ratio）、
-// upstream_official_quota（官方价基准，审计用）。未配置折扣时 no-op。
+// computeUpstreamSnapshot 计算渠道成本快照并原子抵扣余额。未配置折扣
+//（缺失键）且不在窗口内、或官方价为零时 ok=false，调用方不记录上游金额
+//（前端显示「—」）。officialQuota 可为负（退款冲销行）：负值行不抵扣余额，
+// 精确回补走 AttachUpstreamPaidReversal。
+func computeUpstreamSnapshot(channelId int, modelName string, officialQuota decimal.Decimal) (UpstreamSnapshot, bool) {
+	if officialQuota.IsZero() {
+		return UpstreamSnapshot{}, false
+	}
+	credit := model.GetChannelDiscountCredit(channelId)
+	fullPrice := credit.FullPriceAt(time.Now().Unix())
+	var ratio float64
+	var receivable int
+	var clamp *common.QuotaClamp
+	if fullPrice {
+		ratio = 1
+		receivable, clamp = common.QuotaFromDecimalChecked(officialQuota)
+	} else {
+		var ok bool
+		ratio, ok = model.GetChannelUpstreamDiscountRatio(channelId, modelName)
+		if !ok {
+			return UpstreamSnapshot{}, false
+		}
+		receivable, clamp = common.QuotaFromDecimalChecked(officialQuota.Mul(decimal.NewFromFloat(ratio)))
+	}
+	deducted, err := model.ApplyChannelCredit(channelId, receivable, nil)
+	if err != nil {
+		// 抵扣失败不阻断结算：本行按无抵扣快照，计数器未动，重算可修复。
+		common.SysError(fmt.Sprintf("apply channel credit failed: channel_id=%d receivable=%d error=%v", channelId, receivable, err))
+		deducted = 0
+	}
+	return UpstreamSnapshot{
+		Paid:       receivable - deducted,
+		Ratio:      ratio,
+		Receivable: receivable,
+		Deducted:   deducted,
+		FullPrice:  fullPrice,
+		Clamp:      clamp,
+	}, true
+}
+
+// attachUpstreamPaid 把渠道成本快照写入 other.admin_info：
+// upstream_paid_quota（渠道实收）、upstream_discount（快照因子）、
+// upstream_official_quota（官方价基准）、channel_receivable_quota（渠道应收）、
+// channel_credit_deducted / channel_full_price（抵扣与窗口标记）。
+// 未配置折扣且不在窗口内时 no-op。
 func attachUpstreamPaid(other map[string]interface{}, channelId int, modelName string, officialQuota decimal.Decimal) {
 	if other == nil {
 		return
 	}
-	paid, ratio, paidClamp, ok := upstreamPaidSnapshot(channelId, modelName, officialQuota)
+	snapshot, ok := computeUpstreamSnapshot(channelId, modelName, officialQuota)
 	if !ok {
 		return
 	}
 	official, officialClamp := common.QuotaFromDecimalChecked(officialQuota)
-	if paidClamp == nil {
-		paidClamp = officialClamp
+	if snapshot.Clamp == nil {
+		snapshot.Clamp = officialClamp
 	}
 	adminInfo, ok := other["admin_info"].(map[string]interface{})
 	if !ok || adminInfo == nil {
 		adminInfo = map[string]interface{}{}
 		other["admin_info"] = adminInfo
 	}
-	adminInfo["upstream_paid_quota"] = paid
-	adminInfo["upstream_discount"] = ratio
-	adminInfo["upstream_official_quota"] = official
-	attachQuotaSaturationToOther(other, paidClamp)
+	model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, snapshot.Paid, snapshot.Ratio, official, snapshot.Receivable, snapshot.Deducted, snapshot.FullPrice)
+	attachQuotaSaturationToOther(other, snapshot.Clamp)
 }
 
-// AttachUpstreamPaidPerCall 按次计费路径（MJ、按次任务）的上游支付快照：
+// AttachUpstreamPaidPerCall 按次计费路径（MJ、按次任务）的渠道成本快照：
 // 官方价 = 模型固定价格 × QuotaPerUnit（不含分组倍率）。
 func AttachUpstreamPaidPerCall(other map[string]interface{}, channelId int, modelName string, modelPrice float64) {
 	officialQuota := decimal.NewFromFloat(modelPrice).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
 	attachUpstreamPaid(other, channelId, modelName, officialQuota)
 }
 
-// UpstreamPaidPerCallSnapshot 按次任务提交时的上游支付快照值（供写入任务独立列）。
-func UpstreamPaidPerCallSnapshot(channelId int, modelName string, modelPrice float64) (paid int, ratio float64, ok bool) {
+// UpstreamPaidPerCallSnapshot 按次任务提交时的渠道成本快照值（供写入任务独立列）。
+func UpstreamPaidPerCallSnapshot(channelId int, modelName string, modelPrice float64) (UpstreamSnapshot, bool) {
 	officialQuota := decimal.NewFromFloat(modelPrice).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
-	paid, ratio, _, ok = upstreamPaidSnapshot(channelId, modelName, officialQuota)
-	return paid, ratio, ok
+	return computeUpstreamSnapshot(channelId, modelName, officialQuota)
 }
 
-// AttachUpstreamPaidReversal 退款冲销：把预扣消费日志行上的上游快照按原值
-// 负向写入退款日志 other.admin_info（调用时点口径，之后改折扣不影响历史账）。
-// 无快照（未配置折扣/历史行）时 no-op，绝不按当前配置重算。
-func AttachUpstreamPaidReversal(other map[string]interface{}, snapshot *model.TaskConsumeLogUpstreamSnapshot) {
+// AttachUpstreamPaidReversal 退款冲销：把预扣消费日志行上的快照按原值负向
+// 写入退款日志 other.admin_info（调用时点口径，之后改折扣不影响历史账），
+// 并精确回补余额抵扣（计数器负向累加，行锁原子）。无快照（未配置折扣/
+// 历史行）时 no-op，绝不按当前配置重算。老快照无应收列时应收回退实收原值。
+func AttachUpstreamPaidReversal(other map[string]interface{}, channelId int, snapshot *model.TaskConsumeLogUpstreamSnapshot) {
 	if other == nil || snapshot == nil || !snapshot.Present {
 		return
 	}
+	receivable := snapshot.Receivable
+	deducted := snapshot.Deducted
 	adminInfo, ok := other["admin_info"].(map[string]interface{})
 	if !ok || adminInfo == nil {
 		adminInfo = map[string]interface{}{}
 		other["admin_info"] = adminInfo
 	}
-	adminInfo["upstream_paid_quota"] = -snapshot.Paid
-	adminInfo["upstream_discount"] = snapshot.Ratio
-	adminInfo["upstream_official_quota"] = -snapshot.Official
+	model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, -snapshot.Paid, snapshot.Ratio, -snapshot.Official, -receivable, -deducted, snapshot.FullPrice)
+	restore := -deducted
+	if _, err := model.ApplyChannelCredit(channelId, -receivable, &restore); err != nil {
+		common.SysError(fmt.Sprintf("restore channel credit failed: channel_id=%d receivable=%d error=%v", channelId, receivable, err))
+	}
 }

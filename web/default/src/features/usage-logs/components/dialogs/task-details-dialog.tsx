@@ -164,17 +164,34 @@ export function TaskDetailsDialog({
     { label: t('User'), value: task.username || String(task.user_id ?? '-') },
     { label: t('Group'), value: task.group || '-' },
     { label: t('Cost'), mono: true, value: formatLogQuota(task.quota ?? 0) },
-    // 上游支付快照仅管理端 TaskDto 携带；用户侧 PublicTaskDto 无这些字段，
+    // 渠道成本快照仅管理端 TaskDto 携带；用户侧 PublicTaskDto 无这些字段，
     // 区块整体不渲染（后端剥离是权威闸门）。
     ...(task.upstream_paid_quota != null
       ? [
           {
-            label: t('Upstream Discount (%)'),
+            label: t('Channel Discount (%)'),
             mono: true,
             value: formatModelDiscount(task.upstream_discount),
           },
           {
-            label: t('Upstream Paid'),
+            label: t('Channel Receivable'),
+            mono: true,
+            value: formatLogQuota(
+              task.upstream_receivable_quota ?? task.upstream_paid_quota
+            ),
+          },
+          ...(task.upstream_credit_deducted != null &&
+          task.upstream_credit_deducted !== 0
+            ? [
+                {
+                  label: t('Credit Deducted'),
+                  mono: true,
+                  value: formatLogQuota(task.upstream_credit_deducted),
+                },
+              ]
+            : []),
+          {
+            label: t('Channel Received'),
             mono: true,
             value: formatLogQuota(task.upstream_paid_quota),
           },

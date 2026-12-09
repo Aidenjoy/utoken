@@ -60,9 +60,7 @@ export function UpstreamDiscountHoverCard({
     queryFn: async () => {
       const result = await getUpstreamDiscounts(channelId)
       if (!result.success || !result.data) {
-        throw new Error(
-          result.message || t('Failed to load upstream discounts')
-        )
+        throw new Error(result.message || t('Failed to load channel discounts'))
       }
       return result.data
     },
@@ -81,13 +79,11 @@ export function UpstreamDiscountHoverCard({
   } else if (isError) {
     body = (
       <p className='text-destructive text-xs'>
-        {t('Failed to load upstream discounts')}
+        {t('Failed to load channel discounts')}
       </p>
     )
   } else if (entries.length === 0) {
-    body = (
-      <p className='text-background/70 text-xs'>{t('Not Configured')}</p>
-    )
+    body = <p className='text-background/70 text-xs'>{t('Not Configured')}</p>
   } else {
     body = (
       <ul className='space-y-0.5'>

@@ -147,7 +147,7 @@ export function ChannelFilterBar(props: ChannelFilterBarProps) {
       </div>
       <p className='text-muted-foreground mt-2 text-xs'>
         {t(
-          'Revenue is total consume-log quota billed to users (coupons, subscriptions and enterprise pool included); upstream cost is the recorded paid snapshot, zero for trial channels.'
+          'Revenue is total consume-log quota billed to users (coupons, subscriptions and enterprise pool included); channel received is the recorded snapshot (receivable minus credit deduction), zero for trial channels.'
         )}
       </p>
     </div>

@@ -781,29 +781,50 @@ export function DetailsDialog(props: DetailsDialogProps) {
             </DetailSection>
           )}
 
-        {/* 上游成本快照（仅管理员日志页）：计费时写入，未配置折扣的历史行无此区块 */}
+        {/* 渠道成本快照（仅管理员日志页）：计费时写入，未配置折扣的历史行无此区块 */}
         {props.isAdmin && adminInfo?.upstream_paid_quota != null && (
-          <DetailSection label={t('Upstream Cost')}>
+          <DetailSection label={t('Channel Cost')}>
             <DetailRow
-              label={t('Upstream Discount (%)')}
+              label={t('Channel Discount (%)')}
               value={formatModelDiscount(adminInfo.upstream_discount)}
               mono
             />
+            {adminInfo.channel_full_price === true && (
+              <DetailRow label={t('No-Discount Window')} value={t('Yes')} />
+            )}
             {adminInfo.upstream_official_quota != null && (
               <DetailRow
-                label={t('Upstream Official Price')}
+                label={t('Model Official Price')}
                 value={formatLogQuota(adminInfo.upstream_official_quota)}
                 mono
               />
             )}
             <DetailRow
-              label={t('Upstream Paid')}
+              label={t('Channel Receivable')}
+              value={formatLogQuota(
+                adminInfo.channel_receivable_quota ??
+                  adminInfo.upstream_paid_quota
+              )}
+              mono
+            />
+            {adminInfo.channel_credit_deducted != null &&
+              adminInfo.channel_credit_deducted !== 0 && (
+                <DetailRow
+                  label={t('Credit Deducted')}
+                  value={formatLogQuota(adminInfo.channel_credit_deducted)}
+                  mono
+                />
+              )}
+            <DetailRow
+              label={t('Channel Received')}
               value={formatLogQuota(adminInfo.upstream_paid_quota)}
               mono
             />
             <DetailRow
               label={t('Profit')}
-              value={upstreamProfit == null ? '—' : formatLogQuota(upstreamProfit)}
+              value={
+                upstreamProfit == null ? '—' : formatLogQuota(upstreamProfit)
+              }
               mono
             />
           </DetailSection>

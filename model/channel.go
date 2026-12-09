@@ -75,6 +75,13 @@ type Channel struct {
 	UpstreamPaidCost     int64 `json:"upstream_paid_cost" gorm:"bigint;default:0"`     // 转商用后累计上游成本
 	UpstreamCommercialAt int64 `json:"upstream_commercial_at" gorm:"bigint;default:0"` // 额度模式实际转正时刻（0=仍在测试期）
 
+	// 渠道优惠余额运行时计数器：累计渠道应收（第一条日志起按序累加，带符号）
+	// 与累计余额抵扣。余额 B 来自渠道优惠记录（见 channel_discount.go），
+	// 抵扣前余额 = max(0, B − 累计应收)。只由结算热路径行锁原子累加，
+	// 「重新计算」按序重建后收尾重置；通用渠道编辑端点清零保护。
+	ChannelReceivableTotal int64 `json:"channel_receivable_total" gorm:"bigint;default:0"`
+	ChannelCreditUsedTotal int64 `json:"channel_credit_used_total" gorm:"bigint;default:0"`
+
 	// cache info
 	Keys []string `json:"-" gorm:"-"`
 }

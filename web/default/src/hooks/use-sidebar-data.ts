@@ -572,12 +572,6 @@ export function useSidebarData(): SidebarData {
           requiredRole: ROLE.ADMIN,
         },
         {
-          title: t('Upstream Discounts'),
-          url: '/upstream-discounts',
-          icon: BadgePercent,
-          requiredRole: ROLE.ADMIN,
-        },
-        {
           title: t('Discount Templates'),
           url: '/discount-templates',
           icon: Layers,
@@ -587,6 +581,12 @@ export function useSidebarData(): SidebarData {
           title: t('Site Discount'),
           url: '/site-discount',
           icon: Percent,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          title: t('Channel Discounts'),
+          url: '/upstream-discounts',
+          icon: BadgePercent,
           requiredRole: ROLE.ADMIN,
         },
         {

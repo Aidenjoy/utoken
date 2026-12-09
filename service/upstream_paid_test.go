@@ -166,12 +166,14 @@ func TestAttachUpstreamPaidPerCall(t *testing.T) {
 	assert.Equal(t, 5000, adminInfo["upstream_paid_quota"])
 	assert.Equal(t, 10000, adminInfo["upstream_official_quota"])
 
-	paid, ratio, ok := UpstreamPaidPerCallSnapshot(1, "test-model", 0.02)
+	snapshot, ok := UpstreamPaidPerCallSnapshot(1, "test-model", 0.02)
 	require.True(t, ok)
-	assert.Equal(t, 5000, paid)
-	assert.Equal(t, 0.5, ratio)
+	assert.Equal(t, 5000, snapshot.Paid)
+	assert.Equal(t, 0.5, snapshot.Ratio)
+	assert.Equal(t, 5000, snapshot.Receivable)
+	assert.Equal(t, 0, snapshot.Deducted)
 
-	_, _, ok = UpstreamPaidPerCallSnapshot(2, "test-model", 0.02)
+	_, ok = UpstreamPaidPerCallSnapshot(2, "test-model", 0.02)
 	assert.False(t, ok)
 }
 

@@ -155,10 +155,10 @@ export function ChannelStatCards(props: ChannelStatCardsProps) {
     },
     {
       key: 'upstream',
-      title: t('Upstream Paid'),
+      title: t('Channel Received'),
       value: amount(current?.upstream_paid_quota),
       description: t(
-        'Recorded upstream paid snapshot; trial channels and models without a purchase discount count as zero.'
+        'Recorded channel received snapshot (receivable minus credit deduction); trial channels and models without a purchase discount count as zero.'
       ),
       icon: ArrowLeftRight,
       tone: 'rose',
@@ -182,7 +182,7 @@ export function ChannelStatCards(props: ChannelStatCardsProps) {
       key: 'profit',
       title: t('Profit'),
       value: amount(current?.profit),
-      description: t('User revenue minus upstream paid.'),
+      description: t('User revenue minus channel received.'),
       icon: Gauge,
       tone: (current?.profit ?? 0) < 0 ? 'rose' : 'teal',
       delta:

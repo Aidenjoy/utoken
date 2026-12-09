@@ -23,7 +23,9 @@ import { useTranslation } from 'react-i18next'
 import { SectionPageLayout } from '@/components/layout'
 import type { NavGroup } from '@/components/layout/types'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { LogExportActions } from '@/features/log-export/components/log-export-actions'
 import { CacheStatsDialog } from '@/features/system-settings/general/channel-affinity/cache-stats-dialog'
+import { useLogsScope } from '@/hooks/use-admin'
 import { useSidebarConfig } from '@/hooks/use-sidebar-config'
 import {
   ADMIN_MENU_ACTIONS,
@@ -69,6 +71,7 @@ function UsageLogsContent() {
       : USAGE_LOGS_DEFAULT_SECTION
   const {
     basePath,
+    scopeOverride,
     selectedUserId,
     userInfoDialogOpen,
     setUserInfoDialogOpen,
@@ -76,6 +79,10 @@ function UsageLogsContent() {
     affinityDialogOpen,
     setAffinityDialogOpen,
   } = useUsageLogsContext()
+  // 导出仅管理端日志页（/admin-logs/*，scopeOverride='admin'）；
+  // 个人/代理商页恒为普通视角，不暴露跨用户导出。绘图日志不在导出口径内。
+  const personalScope = useLogsScope()
+  const scope = scopeOverride ?? personalScope
   // 管理端任务/绘图日志共用 task_logs 菜单权限；无权限时不展示切换 tab
   // （路由 beforeLoad 已兜底 403）。
   const canViewTaskLogs =
@@ -130,6 +137,11 @@ function UsageLogsContent() {
         <SectionPageLayout.Title>
           {t(pageMeta.titleKey)}
         </SectionPageLayout.Title>
+        {scope === 'admin' && activeCategory !== 'drawing' && (
+          <SectionPageLayout.Actions>
+            <LogExportActions logCategory={activeCategory} />
+          </SectionPageLayout.Actions>
+        )}
         <SectionPageLayout.Content>
           <div className='flex h-full min-h-0 flex-col gap-4'>
             {showTaskSwitcher && (

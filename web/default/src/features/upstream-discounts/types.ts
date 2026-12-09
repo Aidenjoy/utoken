@@ -16,7 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-// 上游进货折扣：模型名 → (0,1] ratio，精确匹配。平台机密，仅管理员读写。
+import type { SystemTask } from '@/features/system-settings/types'
+
+// 渠道进货折扣：模型名 → (0,1] ratio，精确匹配。平台机密，仅管理员读写。
 export type UpstreamDiscountMap = Record<string, number>
 
 export interface UpstreamDiscountsData {
@@ -49,7 +51,189 @@ export interface UpstreamDiscountsStatusResponse {
 }
 
 // ============================================================================
-// 测试渠道转正 + 转正记录 + 调整记录 + 上游优惠/返利
+// 渠道优惠（统一优惠记录）：未优惠时间窗口 + 可选优惠金额（余额抵扣）
+// ============================================================================
+
+// 原始记录 append-only；生效值 = 原始值叠加调整链最新值（后端解析）。
+export interface ChannelDiscountRecord {
+  id: number
+  channel_id: number
+  start_at: number
+  end_at: number
+  amount_quota: number
+  note: string
+  // 迁移来源：retro=手工补录 / trial=测试计划；''=手工新建。
+  legacy_type: string
+  legacy_id: number
+  operator_id: number
+  operator_name: string
+  created_at: number
+}
+
+export type ChannelDiscountWindowStatus =
+  | 'none'
+  | 'pending'
+  | 'active'
+  | 'ended'
+
+export interface ChannelDiscountView extends ChannelDiscountRecord {
+  effective_start_at: number
+  effective_end_at: number
+  effective_amount_quota: number
+  effective_note: string
+  // deleted = 调整链最新一条是删除墓碑：档案留痕，不再生效。
+  deleted: boolean
+  status: ChannelDiscountWindowStatus
+  adjustments: UpstreamAdjustmentRecord[]
+}
+
+// 渠道余额实时状态：remaining = max(0, total − 累计应收)，余额不过期。
+export interface ChannelCreditStatus {
+  channel_id: number
+  total_quota: number
+  receivable_total: number
+  credit_used_total: number
+  remaining_quota: number
+}
+
+export interface ChannelDiscountsData {
+  channel_id: number
+  channel_name: string
+  records: ChannelDiscountView[]
+  credit: ChannelCreditStatus
+}
+
+export interface GetChannelDiscountsResponse {
+  success: boolean
+  message?: string
+  data?: ChannelDiscountsData
+}
+
+export interface GetChannelCreditStatusResponse {
+  success: boolean
+  message?: string
+  data?: ChannelCreditStatus
+}
+
+export interface ChannelDiscountCreateInput {
+  channel_id: number
+  start_at: number
+  end_at: number
+  // 站点展示币种金额（元），后端按当前汇率换算 quota；省略 = 无金额。
+  amount?: number
+  note?: string
+}
+
+export interface ChannelDiscountAdjustInput {
+  record_id: number
+  reason: string
+  // 指针叠加语义：缺失字段 = 未修改。
+  start_at?: number
+  end_at?: number
+  amount?: number
+  note?: string
+}
+
+export interface ChannelDiscountDeleteInput {
+  record_id: number
+  reason: string
+}
+
+export interface ChannelDiscountMutationResponse {
+  success: boolean
+  message?: string
+}
+
+// ============================================================================
+// 渠道重算（异步后台任务）：累计始终从渠道第一条日志起，时间范围只限制写回
+// ============================================================================
+
+export interface ChannelRecalcPayload {
+  channel_id: number
+  start_at: number
+  end_at: number
+  control: string
+}
+
+export interface ChannelRecalcSkippedRow {
+  log_id: number
+  request_id?: string
+  task_id?: string
+  model_name?: string
+  reason: string
+}
+
+export type ChannelRecalcPhase =
+  | 'running'
+  | 'paused'
+  | 'cancelled'
+  | 'incomplete'
+  | 'completed'
+
+export interface ChannelRecalcState {
+  phase: ChannelRecalcPhase
+  last_id: number
+  source_max_id: number
+  processed: number
+  updated: number
+  tasks_updated: number
+  stats_updated: number
+  receivable_cum: number
+  deducted_cum: number
+  skipped: ChannelRecalcSkippedRow[]
+  skipped_total: number
+  progress: number
+  last_error: string
+  started_at: number
+}
+
+export interface ChannelRecalcResult {
+  phase: ChannelRecalcPhase
+  has_more: boolean
+  last_id: number
+  processed: number
+  updated: number
+  tasks_updated: number
+  stats_updated: number
+  receivable_cum: number
+  deducted_cum: number
+  skipped: ChannelRecalcSkippedRow[]
+  skipped_total: number
+  last_error: string
+}
+
+export type ChannelRecalcTask = SystemTask<
+  ChannelRecalcPayload,
+  ChannelRecalcState,
+  ChannelRecalcResult
+>
+
+export interface ChannelRecalcStartInput {
+  channel_id: number
+  start_at: number
+  end_at: number
+  restart: boolean
+}
+
+export interface ChannelRecalcControlInput {
+  task_id: string
+  action: 'pause' | 'cancel' | 'resume'
+}
+
+export interface ChannelRecalcTaskResponse {
+  success: boolean
+  message?: string
+  data?: ChannelRecalcTask
+}
+
+export interface ChannelRecalcJobsResponse {
+  success: boolean
+  message?: string
+  data?: ChannelRecalcTask[]
+}
+
+// ============================================================================
+// 历史档案（只读）：旧测试计划 / 转正记录 / 上游返利，数据保留不再变更
 // ============================================================================
 
 export type UpstreamTrialEndCondition = 'manual' | 'expire' | 'quota'
@@ -99,7 +283,7 @@ export interface UpstreamGraduationRecord {
 export interface UpstreamAdjustmentRecord {
   id: number
   channel_id: number
-  target_type: 'graduation' | 'rebate'
+  target_type: 'graduation' | 'rebate' | 'channel_discount'
   target_id: number
   old_value: string
   new_value: string
@@ -136,69 +320,4 @@ export interface GetUpstreamTrialDataResponse {
   success: boolean
   message?: string
   data?: UpstreamTrialData
-}
-
-export interface UpstreamTrialMutationResponse {
-  success: boolean
-  message?: string
-}
-
-export interface SaveUpstreamTrialPlanInput {
-  channel_id: number
-  end_condition: UpstreamTrialEndCondition
-  expire_at: number
-  quota_limit: number
-}
-
-export interface GraduationAdjustmentInput {
-  record_id: number
-  quota_used?: number
-  credit_quota?: number
-  effective_at?: number
-  credit_end_at?: number
-  reason: string
-}
-
-export interface RetroGraduationInput {
-  channel_id: number
-  // 优惠金额仅存档备查（可选，不参与计费），空值按 0 提交。
-  credit_quota: number
-  effective_at: number
-  credit_end_at: number
-}
-
-export interface GraduationDeleteInput {
-  record_id: number
-  reason: string
-}
-
-export interface UpstreamRecalculateInput {
-  channel_id: number
-  start_at: number
-  end_at: number
-  after_id: number
-}
-
-export interface UpstreamRecalcResult {
-  processed: number
-  updated: number
-  tasks_updated: number
-  stats_updated: number
-  has_more: boolean
-  last_id: number
-}
-
-export interface UpstreamRecalculateResponse {
-  success: boolean
-  message?: string
-  data?: UpstreamRecalcResult
-}
-
-export interface UpstreamRebateInput {
-  channel_id: number
-  record_id?: number
-  amount_quota: number
-  start_at: number
-  end_at: number
-  reason: string
 }

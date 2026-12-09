@@ -146,15 +146,19 @@ export interface LogOtherData {
       original_completion_tokens: number
       original_total_tokens: number
     }
-    // 上游支付快照（进货成本）：计费时写入，查看时不重算。
-    // upstream_paid_quota = 纯模型官方价 × 渠道进货折扣；退款冲销行为负值。
-    // 未配置折扣的模型/历史行缺失三键，前端显示「—」。Admin-only (admin_info)。
+    // 渠道成本快照：计费时写入，查看时不重算。Admin-only (admin_info)。
+    // upstream_paid_quota = 渠道实收 = 渠道应收 − 优惠余额抵扣；退款冲销行为负值。
+    // upstream_discount = 快照因子（未优惠窗口内 1，窗口外渠道进货折扣）。
+    // channel_receivable_quota = 渠道应收（tokens × 官方价 × 快照因子）。
+    // channel_credit_deducted = 本行余额抵扣（仅非 0 时写入，退款为负）。
+    // channel_full_price = 请求落在未优惠时间窗口内（仅 true 时写入）。
+    // 未配置折扣的模型/历史行缺失这些键，前端显示「—」。
     upstream_paid_quota?: number
     upstream_discount?: number
     upstream_official_quota?: number
-    // 「上游实收」净值（读时注入，不落库）：返利生效窗口内按上游实付占比
-    // 分摊抵扣后的金额；无返利时后端省略，前端回退展示 upstream_paid_quota。
-    upstream_net_quota?: number
+    channel_receivable_quota?: number
+    channel_credit_deducted?: number
+    channel_full_price?: boolean
   }
   // Language-independent operation descriptor (audit/login logs).
   // Frontend renders localized content from action + params via i18n templates.
@@ -351,11 +355,12 @@ export interface TaskLog {
   result_url?: string // task result URL (video address, etc.)
   properties?: TaskProperties
   other?: string
-  // 上游支付快照（仅管理端 TaskDto；未配置折扣时后端省略，显示「—」）。
+  // 渠道成本快照（仅管理端 TaskDto；未配置折扣时后端省略，显示「—」）。
+  // upstream_paid_quota = 渠道实收 = 应收 − 优惠余额抵扣。
   upstream_paid_quota?: number
   upstream_discount?: number
-  // 「上游实收」净值（读时注入）：返利抵扣后金额；无返利时省略，回退实付。
-  upstream_net_quota?: number
+  upstream_receivable_quota?: number
+  upstream_credit_deducted?: number
   billing_source?: string
   created_at?: number
   updated_at?: number

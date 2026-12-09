@@ -223,7 +223,7 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 				}
 				// 负向冲销提交时的上游支付快照（调用时点原值），使对账净额归零。
 				if snapshot, snapErr := model.GetTaskConsumeLogUpstreamPaid(task.MjId); snapErr == nil {
-					service.AttachUpstreamPaidReversal(refundOther, snapshot)
+					service.AttachUpstreamPaidReversal(refundOther, task.ChannelId, snapshot)
 				}
 				model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
 					UserId:    task.UserId,

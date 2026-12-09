@@ -341,7 +341,7 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
       },
     },
     createProgressColumn<TaskLog>({ headerLabel: t('Progress') }),
-    // 费用/上游支付/毛利仅管理员日志页展示；快照缺失（未配置折扣/历史任务）显示 —。
+    // 费用/渠道应收/实收/毛利仅管理员日志页展示；快照缺失（未配置折扣/历史任务）显示 —。
     // 任务毛利按行展示，同一 task_id 的预扣+结算需折叠后才是整单毛利。
     ...(isAdmin
       ? ([
@@ -365,8 +365,37 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
             size: 110,
           },
           {
+            id: 'channel_receivable',
+            header: t('Channel Receivable'),
+            meta: { mobileHidden: true },
+            cell: ({ row }) => {
+              // 历史任务缺应收键时回退实收快照。
+              const receivable =
+                row.original.upstream_receivable_quota ??
+                row.original.upstream_paid_quota
+              if (receivable == null || !Number.isFinite(receivable)) {
+                return (
+                  <span className='text-muted-foreground/60 text-xs'>—</span>
+                )
+              }
+              return (
+                <span
+                  className={cn(
+                    'font-mono text-xs tabular-nums',
+                    receivable < 0
+                      ? 'text-red-600 dark:text-red-400'
+                      : 'text-muted-foreground'
+                  )}
+                >
+                  {formatLogQuota(receivable)}
+                </span>
+              )
+            },
+            size: 110,
+          },
+          {
             id: 'upstream_paid',
-            header: t('Upstream Received'),
+            header: t('Channel Received'),
             meta: { mobileHidden: true },
             cell: ({ row }) => {
               const paid = row.original.upstream_paid_quota
@@ -375,19 +404,16 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
                   <span className='text-muted-foreground/60 text-xs'>—</span>
                 )
               }
-              // 返利净值（读时注入）优先，无返利回退实付快照。
-              const net = row.original.upstream_net_quota
-              const value = net != null && Number.isFinite(net) ? net : paid
               return (
                 <span
                   className={cn(
                     'font-mono text-xs tabular-nums',
-                    value < 0
+                    paid < 0
                       ? 'text-red-600 dark:text-red-400'
                       : 'text-muted-foreground'
                   )}
                 >
-                  {formatLogQuota(value)}
+                  {formatLogQuota(paid)}
                 </span>
               )
             },

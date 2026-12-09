@@ -708,9 +708,11 @@ func RelayTask(c *gin.Context) {
 		// 按次任务提交即精确计费，上游支付快照随任务落库（管理端任务日志展示）；
 		// token/秒任务留到终态结算回填。消费日志行的快照由 LogTaskConsumption 写入。
 		if task.PrivateData.BillingContext.PerCallBilling {
-			if paid, ratio, ok := service.UpstreamPaidPerCallSnapshot(relayInfo.ChannelId, relayInfo.OriginModelName, relayInfo.PriceData.ModelPrice); ok {
-				task.UpstreamPaidQuota = paid
-				task.UpstreamDiscount = ratio
+			if snapshot, ok := service.UpstreamPaidPerCallSnapshot(relayInfo.ChannelId, relayInfo.OriginModelName, relayInfo.PriceData.ModelPrice); ok {
+				task.UpstreamPaidQuota = snapshot.Paid
+				task.UpstreamDiscount = snapshot.Ratio
+				task.UpstreamReceivableQuota = snapshot.Receivable
+				task.UpstreamCreditDeducted = snapshot.Deducted
 				task.UpstreamSnapshotted = true
 			}
 		}

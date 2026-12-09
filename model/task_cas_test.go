@@ -65,6 +65,7 @@ func TestMain(m *testing.M) {
 		&UpstreamTrialPlan{},
 		&UpstreamGraduationRecord{},
 		&UpstreamAdjustmentRecord{},
+		&ChannelDiscountRecord{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
@@ -103,6 +104,7 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM upstream_trial_plans")
 		DB.Exec("DELETE FROM upstream_graduation_records")
 		DB.Exec("DELETE FROM upstream_adjustment_records")
+		DB.Exec("DELETE FROM channel_discount_records")
 	})
 }
 

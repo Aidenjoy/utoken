@@ -22,7 +22,14 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	// 文件型 SQLite + DB/LOG_DB 独立连接池：与生产拓扑一致（重算收尾
+	// 在 DB 行锁内读 LOG_DB，共享单连接池会自锁）。
+	dir, err := os.MkdirTemp("", "newapi-service-test")
+	if err != nil {
+		panic("failed to create test db dir: " + err.Error())
+	}
+	dsn := "file:" + dir + "/test.db?_busy_timeout=30000"
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		panic("failed to open test db: " + err.Error())
 	}
@@ -32,8 +39,18 @@ func TestMain(m *testing.M) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 
+	logDB, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	if err != nil {
+		panic("failed to open test log db: " + err.Error())
+	}
+	logSQLDB, err := logDB.DB()
+	if err != nil {
+		panic("failed to get log sql.DB: " + err.Error())
+	}
+	logSQLDB.SetMaxOpenConns(1)
+
 	model.DB = db
-	model.LOG_DB = db
+	model.LOG_DB = logDB
 
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	common.RedisEnabled = false
@@ -56,12 +73,15 @@ func TestMain(m *testing.M) {
 		&model.UpstreamTrialPlan{},
 		&model.UpstreamGraduationRecord{},
 		&model.UpstreamAdjustmentRecord{},
+		&model.ChannelDiscountRecord{},
 		&model.ColdStorageConfig{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
 
-	os.Exit(m.Run())
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 // ---------------------------------------------------------------------------
@@ -86,6 +106,7 @@ func truncate(t *testing.T) {
 		model.DB.Exec("DELETE FROM upstream_trial_plans")
 		model.DB.Exec("DELETE FROM upstream_graduation_records")
 		model.DB.Exec("DELETE FROM upstream_adjustment_records")
+		model.DB.Exec("DELETE FROM channel_discount_records")
 		model.DB.Exec("DELETE FROM cold_storage_config")
 	})
 }

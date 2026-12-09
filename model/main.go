@@ -378,6 +378,7 @@ func migrateDB() error {
 		&UpstreamTrialPlan{},
 		&UpstreamGraduationRecord{},
 		&UpstreamAdjustmentRecord{},
+		&ChannelDiscountRecord{},
 	)
 	if err != nil {
 		return err
@@ -394,6 +395,10 @@ func migrateDB() error {
 	}
 	// 智能素材对外引用由 yun-<id> 改为 asset-<时间戳>-sm<三位数字>：为历史源素材补发 ref_id
 	if err := backfillSourceAssetRefIDs(); err != nil {
+		return err
+	}
+	// 渠道优惠统一口径：旧手工补录/渠道级测试计划映射进新表（幂等，旧表保留）
+	if err := migrateChannelDiscountRecords(); err != nil {
 		return err
 	}
 	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {

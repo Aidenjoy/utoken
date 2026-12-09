@@ -140,15 +140,9 @@ func tasksToDto(tasks []*model.Task, fillUser bool) []*dto.TaskDto {
 	}
 	// 管理列表回填渠道名称/信息供前端渠道列展示
 	model.AttachTaskChannelMeta(tasks)
-	// 读时注入返利净值（仅管理列表调用本函数），不改任务落库金额。
-	nets := service.UpstreamNetForTasks(tasks)
 	result := make([]*dto.TaskDto, len(tasks))
 	for i, task := range tasks {
 		result[i] = relay.TaskModel2Dto(task)
-		if net, ok := nets[task.ID]; ok {
-			value := net
-			result[i].UpstreamNetQuota = &value
-		}
 	}
 	return result
 }

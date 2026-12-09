@@ -344,7 +344,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string, usage
 		logger.LogWarn(ctx, fmt.Sprintf("读取任务上游快照失败 task %s: %s", task.TaskID, snapErr.Error()))
 	}
 	if snapshot != nil && snapshot.Present {
-		AttachUpstreamPaidReversal(other, snapshot)
+		AttachUpstreamPaidReversal(other, task.ChannelId, snapshot)
 	} else if bc := task.PrivateData.BillingContext; bc != nil && bc.PerCallBilling {
 		official := decimal.NewFromFloat(bc.ModelPrice).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
 		attachUpstreamPaid(other, task.ChannelId, taskModelName(task), official.Neg())
@@ -737,18 +737,18 @@ func backfillTaskUpstreamPaid(ctx context.Context, task *model.Task, taskResult 
 	if !ok {
 		return
 	}
-	paid, ratio, clamp, ok := upstreamPaidSnapshot(task.ChannelId, taskModelName(task), officialQuota)
+	snapshot, ok := computeUpstreamSnapshot(task.ChannelId, taskModelName(task), officialQuota)
 	if !ok {
 		return
 	}
 	official, officialClamp := common.QuotaFromDecimalChecked(officialQuota)
-	if clamp == nil {
-		clamp = officialClamp
+	if snapshot.Clamp == nil {
+		snapshot.Clamp = officialClamp
 	}
-	if _, err := model.UpdateTaskConsumeLogUpstreamPaid(task.TaskID, paid, ratio, official, clamp); err != nil {
+	if _, err := model.UpdateTaskConsumeLogUpstreamPaid(task.TaskID, snapshot.Paid, snapshot.Ratio, official, snapshot.Receivable, snapshot.Deducted, snapshot.FullPrice, snapshot.Clamp); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("回填任务上游支付快照失败 task %s: %s", task.TaskID, err.Error()))
 	}
-	if err := task.UpdateUpstreamPaid(paid, ratio); err != nil {
+	if err := task.UpdateUpstreamPaid(snapshot.Paid, snapshot.Ratio, snapshot.Receivable, snapshot.Deducted); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("写入任务上游支付快照失败 task %s: %s", task.TaskID, err.Error()))
 	}
 	// token/秒计任务提交时还没有快照，预扣的 quota_data 行上游为 0；结算算出快照后
@@ -774,7 +774,7 @@ func backfillTaskUpstreamPaid(ctx context.Context, task *model.Task, taskResult 
 			ChannelID:         task.ChannelId,
 			NodeName:          nodeName,
 			Adjustment:        true,
-			UpstreamPaidQuota: paid,
+			UpstreamPaidQuota: snapshot.Paid,
 		})
 	}
 }

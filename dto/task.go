@@ -63,10 +63,12 @@ type TaskDto struct {
 	// 上游支付快照（进货成本），仅管理端 DTO；未配置折扣时省略，前端显示「—」。
 	UpstreamPaidQuota *int     `json:"upstream_paid_quota,omitempty"`
 	UpstreamDiscount  *float64 `json:"upstream_discount,omitempty"`
-	// UpstreamNetQuota 返利抵扣后的「上游实收」净值（读时计算，不落库）；
-	// 无返利生效时省略，前端回退展示 upstream_paid_quota。
-	UpstreamNetQuota *int   `json:"upstream_net_quota,omitempty"`
-	BillingSource    string `json:"billing_source,omitempty"`
+	// 渠道应收 = tokens×官方价×（未优惠窗口内 100%，否则进货折扣）；
+	// 渠道实收 = 应收 − 优惠余额抵扣（upstream_paid_quota）。历史行无应收
+	// 快照时省略，前端回退展示实收。
+	UpstreamReceivableQuota *int   `json:"upstream_receivable_quota,omitempty"`
+	UpstreamCreditDeducted  *int   `json:"upstream_credit_deducted,omitempty"`
+	BillingSource           string `json:"billing_source,omitempty"`
 }
 
 // PublicTaskDto 是公开任务查询与外部任务日志的字段白名单。TaskDto 供管理后台

@@ -124,7 +124,7 @@ export function ChannelTable(props: ChannelTableProps) {
       },
       {
         accessorKey: 'upstream_paid_quota',
-        header: t('Upstream Paid'),
+        header: t('Channel Received'),
         cell: ({ row }) =>
           quotaCell(
             row.original.upstream_paid_quota,

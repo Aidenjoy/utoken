@@ -45,9 +45,9 @@ const route = getRouteApi('/_authenticated/upstream-discounts/')
 // 客户端过滤后再分页，保证计数与翻页一致。
 const CLIENT_FILTER_FETCH_SIZE = 100
 
-// 渠道进货折扣列表：复用渠道列表接口（MaskedJSON 掩码保证折扣列不外泄），
+// 渠道折扣列表：复用渠道列表接口（MaskedJSON 掩码保证折扣列不外泄），
 // 配置状态走专用 status 接口打「已配置/未配置」标签，
-// 行内「配置」进入单渠道模型折扣编辑页，「重新计算」按当前配置重算历史日志上游成本。
+// 行内「配置」进入单渠道页（渠道优惠 + 模型折扣编辑），「重新计算」发起异步重算。
 export function UpstreamDiscountsTable() {
   const { t } = useTranslation()
   const navigate = route.useNavigate()
@@ -144,9 +144,7 @@ export function UpstreamDiscountsTable() {
     queryFn: async () => {
       const result = await getUpstreamDiscountsStatus()
       if (!result.success) {
-        throw new Error(
-          result.message || t('Failed to load upstream discounts')
-        )
+        throw new Error(result.message || t('Failed to load channel discounts'))
       }
       return {
         configured: result.data?.configured_channel_ids || [],
@@ -258,7 +256,7 @@ export function UpstreamDiscountsTable() {
         if (!configuredIdSet || !trialIdSet) {
           return <span className='text-muted-foreground text-xs'>-</span>
         }
-        // 测试渠道是已配置的子集（显式全 0 折扣），单独标注上游 0 成本。
+        // 测试渠道是已配置的子集（显式全 0 折扣），单独标注渠道应收 0。
         if (trialIdSet.has(row.original.id)) {
           return (
             <UpstreamDiscountHoverCard
@@ -348,7 +346,7 @@ export function UpstreamDiscountsTable() {
         isFetching={isFetching}
         emptyTitle={t('No Channels Found')}
         emptyDescription={t(
-          'Upstream discounts are configured per channel. Create a channel first.'
+          'Channel discounts are configured per channel. Create a channel first.'
         )}
         skeletonKeyPrefix='upstream-discounts-skeleton'
         applyHeaderSize

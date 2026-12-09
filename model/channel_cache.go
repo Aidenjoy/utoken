@@ -32,11 +32,11 @@ var channel2resolutionBlacklist map[int]map[string][]string
 // 计费快照热路径只读 map，无需反复解析 JSON 或查库。随全量同步刷新。
 var channel2upstreamDiscounts map[int]map[string]float64
 
-// channel2upstreamZeroCost 缓存每个渠道的上游 0 成本状态（生效中的渠道级
-// 测试计划 / 覆盖当前时刻的渠道级优惠窗口），计费快照热路径只读 map。
-// 计划保存/转正、补录/调整/删除都经 InitChannelCache 广播即时刷新；
-// 窗口到期由热路径按时间比较兜底，周期同步负责收敛。
-var channel2upstreamZeroCost map[int]ChannelUpstreamZeroCost
+// channel2discountCredit 缓存每个渠道的优惠汇总状态（未优惠时间窗口 + 优惠
+// 金额累加余额 B），计费快照热路径只读 map。优惠记录增删改/调整都经
+// InitChannelCache 广播即时刷新；窗口判定由热路径/重算按时间比较，
+// 不依赖缓存重建时机。
+var channel2discountCredit map[int]ChannelDiscountCredit
 var channelSyncLock sync.RWMutex
 
 // InitChannelCache 重建本节点渠道/能力缓存，并广播失效通知让其它节点立即重建。
@@ -57,7 +57,7 @@ func reloadChannelCacheFromDB() {
 	newChannel2advancedCustomConfig := make(map[int]*dto.AdvancedCustomConfig)
 	newChannel2resolutionBlacklist := make(map[int]map[string][]string)
 	newChannel2upstreamDiscounts := make(map[int]map[string]float64)
-	newChannel2upstreamZeroCost := buildChannelUpstreamZeroCost()
+	newChannel2discountCredit := buildChannelDiscountCredit()
 	var channels []*Channel
 	DB.Find(&channels)
 	for _, channel := range channels {
@@ -136,71 +136,20 @@ func reloadChannelCacheFromDB() {
 	channel2advancedCustomConfig = newChannel2advancedCustomConfig
 	channel2resolutionBlacklist = newChannel2resolutionBlacklist
 	channel2upstreamDiscounts = newChannel2upstreamDiscounts
-	channel2upstreamZeroCost = newChannel2upstreamZeroCost
+	channel2discountCredit = newChannel2discountCredit
 	channelSyncLock.Unlock()
 	common.SysLog("channels synced from database")
 }
 
-// buildChannelUpstreamZeroCost 重建渠道上游 0 成本状态：生效中的渠道级
-// 测试计划（ModelName 空串）+ 覆盖当前时刻的优惠窗口（渠道级与历史按模型）。
-// 查询失败只记日志并返回已构建部分，不阻断渠道缓存同步。
-func buildChannelUpstreamZeroCost() map[int]ChannelUpstreamZeroCost {
-	states := make(map[int]ChannelUpstreamZeroCost)
-	activePlans := make([]UpstreamTrialPlan, 0)
-	if err := DB.Where("status = ? AND model_name = ?", UpstreamTrialPlanActive, "").
-		Find(&activePlans).Error; err != nil {
-		common.SysError(fmt.Sprintf("load active channel trial plans failed: %s", err.Error()))
-	}
-	for i := range activePlans {
-		plan := &activePlans[i]
-		state := states[plan.ChannelId]
-		state.PlanId = plan.Id
-		states[plan.ChannelId] = state
-	}
-	windows, err := listEffectiveGraduationZeroCostWindows()
+// buildChannelDiscountCredit 重建渠道优惠汇总状态（未优惠时间窗口 + 余额 B）。
+// 查询失败只记日志并返回空 map，不阻断渠道缓存同步。
+func buildChannelDiscountCredit() map[int]ChannelDiscountCredit {
+	credits, err := listEffectiveChannelDiscountCredits()
 	if err != nil {
-		common.SysError(fmt.Sprintf("load upstream credit windows failed: %s", err.Error()))
-		return states
+		common.SysError(fmt.Sprintf("load channel discount credits failed: %s", err.Error()))
+		return make(map[int]ChannelDiscountCredit)
 	}
-	now := time.Now().Unix()
-	for _, window := range windows {
-		state := states[window.ChannelId]
-		state.applyWindow(window, now)
-		states[window.ChannelId] = state
-	}
-	return states
-}
-
-// GetChannelUpstreamZeroCost 返回渠道此刻的上游 0 成本状态（计费快照热路径）。
-// 缓存开启时读预构建 map（零 DB）；关闭时回退按渠道限界查询。
-// 状态只是入口提示：计划是否仍 active 由调用方读库判定（转正 CAS 以库为准）。
-func GetChannelUpstreamZeroCost(channelId int) ChannelUpstreamZeroCost {
-	if channelId <= 0 {
-		return ChannelUpstreamZeroCost{}
-	}
-	if common.MemoryCacheEnabled {
-		channelSyncLock.RLock()
-		state := channel2upstreamZeroCost[channelId]
-		channelSyncLock.RUnlock()
-		return state
-	}
-	state := ChannelUpstreamZeroCost{}
-	plan, err := GetActiveUpstreamTrialPlan(channelId, "")
-	if err != nil {
-		common.SysError(fmt.Sprintf("get channel %d active trial plan failed: %s", channelId, err.Error()))
-	} else if plan != nil {
-		state.PlanId = plan.Id
-	}
-	windows, err := listChannelGraduationZeroCostWindows(channelId)
-	if err != nil {
-		common.SysError(fmt.Sprintf("get channel %d credit windows failed: %s", channelId, err.Error()))
-		return state
-	}
-	now := time.Now().Unix()
-	for _, window := range windows {
-		state.applyWindow(window, now)
-	}
-	return state
+	return credits
 }
 
 func SyncChannelCache(frequency int) {

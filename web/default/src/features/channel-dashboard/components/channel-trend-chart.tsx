@@ -46,7 +46,7 @@ export function ChannelTrendChart(props: ChannelTrendChartProps) {
         props.points,
         {
           revenue: t('User Revenue'),
-          upstream: t('Upstream Paid'),
+          upstream: t('Channel Received'),
           profit: t('Profit'),
         },
         formatLogQuota,
