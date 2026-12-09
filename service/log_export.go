@@ -12,14 +12,16 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
 // 日志异步导出：使用日志/任务日志按当前筛选条件生成 CSV（UTF-8 BOM，
 // Excel 可直接打开），文件落盘 upload/exports/<taskID>.csv，下载链接 24h
 // 有效，过期文件与陈旧任务行由定时清理任务回收。
-// 金额列按站点当前展示币种格式化（logger.FormatQuota），与页面口径一致。
+// 金额列为纯数字（6 位小数）、币种单位放表头：带符号单元格会被 Excel
+// 自动识别为货币格式（仅 2 位小数），0.009146 显示成 ¥0.00。
+// tokens 按原始/计费 × 输入/输出/缓存拆六列，口径同日志页。
 // 渠道应收/实收取日志 other.admin_info 快照（老快照无应收列时回退实收），
 // 利润 = 下游实付 − 渠道实收；退款行下游实付取负、快照本身带符号。
 // 无快照的行金额留空（「—」），绝不按当前配置现算。
@@ -89,12 +91,12 @@ func init() {
 // LogExportPayload 导出参数兼控制通道（每批重读，取消立即响应）。
 // LogFilter/TaskFilter 与列表接口筛选口径完全一致（按 Kind 二选一）。
 type LogExportPayload struct {
-	Kind            string                   `json:"kind"`
-	LogFilter       model.LogListFilter      `json:"log_filter"`
+	Kind            string                    `json:"kind"`
+	LogFilter       model.LogListFilter       `json:"log_filter"`
 	TaskFilter      model.SyncTaskQueryParams `json:"task_filter"`
-	Filename        string                   `json:"filename"`
-	RequestedByName string                   `json:"requested_by_name"`
-	Control         string                   `json:"control"`
+	Filename        string                    `json:"filename"`
+	RequestedByName string                    `json:"requested_by_name"`
+	Control         string                    `json:"control"`
 }
 
 // LogExportState 每批落库的进度断点（导出不可续跑，重试=新任务从头生成）。
@@ -166,9 +168,9 @@ func runLogExportTask(ctx context.Context, task *model.SystemTask, runnerID stri
 	}
 	writer := csv.NewWriter(file)
 	if payload.Kind == LogExportKindUsage {
-		err = writer.Write([]string{"时间", "请求ID", "渠道", "模型", "tokens", "下游实付", "渠道应收", "渠道实收", "利润", "优惠状态"})
+		err = writer.Write([]string{"时间", "请求ID", "渠道", "模型", "原始tokens输入", "原始tokens输出", "原始tokens缓存", "tokens输入", "tokens输出", "tokens缓存", logExportAmountHeader("下游实付"), logExportAmountHeader("渠道应收"), logExportAmountHeader("渠道实收"), logExportAmountHeader("利润"), "优惠状态"})
 	} else {
-		err = writer.Write([]string{"提交时间", "任务ID", "平台", "动作", "渠道", "模型", "状态", "下游实付", "渠道应收", "渠道实收", "利润", "优惠状态"})
+		err = writer.Write([]string{"提交时间", "任务ID", "平台", "动作", "渠道", "模型", "状态", logExportAmountHeader("下游实付"), logExportAmountHeader("渠道应收"), logExportAmountHeader("渠道实收"), logExportAmountHeader("利润"), "优惠状态"})
 	}
 	if err != nil {
 		failSystemTask(task, runnerID, err)
@@ -296,19 +298,60 @@ func writeLogExportBatch(writer *csv.Writer, rows [][]string) error {
 	return writer.Error()
 }
 
+// logExportAmount 金额列纯数字（6 位小数，TOKENS 展示为整数额度）。
+// 带货币符号的单元格会被 Excel 自动转成货币格式（仅 2 位小数），
+// 小额费用全显示成 0.00；符号改放表头，单元格保留全精度且可直接求和。
+func logExportAmount(quota int) string {
+	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
+		return strconv.Itoa(quota)
+	}
+	usd := float64(quota) / common.QuotaPerUnit
+	return strconv.FormatFloat(usd*operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate), 'f', 6, 64)
+}
+
+// logExportAmountHeader 金额表头缀当前展示币种单位（TOKENS 展示为额度）。
+func logExportAmountHeader(name string) string {
+	if symbol := operation_setting.GetCurrencySymbol(); symbol != "" {
+		return name + "(" + symbol + ")"
+	}
+	return name + "(tokens)"
+}
+
 // logExportUsageRow 使用日志导出行。下游实付按类型带符号（退款为负），
 // 渠道应收/实收/利润取快照原值；无快照留空，绝不现算。
+// tokens 六列口径同日志页：原始取 upstream_* 列（缺失回退缩放快照与计费值），
+// 缓存取 other.cache_tokens（费率缩放只作用于输出，缓存不被缩放）。
 func logExportUsageRow(log *model.Log) []string {
 	channel := log.ChannelName
 	if channel == "" && log.ChannelId != 0 {
 		channel = strconv.Itoa(log.ChannelId)
+	}
+	other := map[string]interface{}{}
+	_ = common.UnmarshalJsonStr(log.Other, &other)
+	adminInfo, _ := other["admin_info"].(map[string]interface{})
+	cacheRead, _ := channelRecalcQuotaValue(other, "cache_tokens")
+	originalPrompt, originalCompletion := log.PromptTokens, log.CompletionTokens
+	if log.UpstreamPromptTokens > 0 {
+		originalPrompt = log.UpstreamPromptTokens
+	}
+	if log.UpstreamCompletionTokens > 0 {
+		originalCompletion = log.UpstreamCompletionTokens
+	} else if scale, ok := adminInfo["token_rate_scale"].(map[string]interface{}); ok {
+		if v, present := channelRecalcQuotaValue(scale, "original_completion_tokens"); present {
+			originalCompletion = v
+		}
 	}
 	row := []string{
 		time.Unix(log.CreatedAt, 0).Format("2006-01-02 15:04:05"),
 		log.RequestId,
 		channel,
 		log.ModelName,
-		strconv.Itoa(log.PromptTokens + log.CompletionTokens),
+		strconv.Itoa(originalPrompt),
+		strconv.Itoa(originalCompletion),
+		strconv.Itoa(cacheRead),
+		strconv.Itoa(log.PromptTokens),
+		strconv.Itoa(log.CompletionTokens),
+		strconv.Itoa(cacheRead),
 		"", "", "", "", "—",
 	}
 	billing := log.Type == model.LogTypeConsume || log.Type == model.LogTypeRefund
@@ -317,13 +360,8 @@ func logExportUsageRow(log *model.Log) []string {
 		if log.Type == model.LogTypeRefund {
 			quota = -quota
 		}
-		row[5] = logger.FormatQuota(quota)
+		row[10] = logExportAmount(quota)
 	}
-	other := map[string]interface{}{}
-	if err := common.UnmarshalJsonStr(log.Other, &other); err != nil {
-		return row
-	}
-	adminInfo, _ := other["admin_info"].(map[string]interface{})
 	if adminInfo == nil {
 		return row
 	}
@@ -337,16 +375,16 @@ func logExportUsageRow(log *model.Log) []string {
 	}
 	deducted, _ := channelRecalcQuotaValue(adminInfo, "channel_credit_deducted")
 	fullPrice, _ := adminInfo["channel_full_price"].(bool)
-	row[6] = logger.FormatQuota(receivable)
-	row[7] = logger.FormatQuota(paid)
+	row[11] = logExportAmount(receivable)
+	row[12] = logExportAmount(paid)
 	if billing {
 		quota := log.Quota
 		if log.Type == model.LogTypeRefund {
 			quota = -quota
 		}
-		row[8] = logger.FormatQuota(quota - paid)
+		row[13] = logExportAmount(quota - paid)
 	}
-	row[9] = logExportDiscountStatus(fullPrice, deducted)
+	row[14] = logExportDiscountStatus(fullPrice, deducted)
 	return row
 }
 
@@ -364,7 +402,7 @@ func logExportTaskRow(task *model.Task) []string {
 		channel,
 		taskModelName(task),
 		string(task.Status),
-		logger.FormatQuota(task.Quota),
+		logExportAmount(task.Quota),
 		"", "", "", "—",
 	}
 	snapshotted := task.UpstreamSnapshotted || task.UpstreamPaidQuota != 0 || task.UpstreamDiscount != 0
@@ -375,9 +413,9 @@ func logExportTaskRow(task *model.Task) []string {
 	if receivable == 0 {
 		receivable = task.UpstreamPaidQuota // 老任务无应收列：实收即应收
 	}
-	row[8] = logger.FormatQuota(receivable)
-	row[9] = logger.FormatQuota(task.UpstreamPaidQuota)
-	row[10] = logger.FormatQuota(task.Quota - task.UpstreamPaidQuota)
+	row[8] = logExportAmount(receivable)
+	row[9] = logExportAmount(task.UpstreamPaidQuota)
+	row[10] = logExportAmount(task.Quota - task.UpstreamPaidQuota)
 	row[11] = logExportDiscountStatus(false, task.UpstreamCreditDeducted)
 	return row
 }
