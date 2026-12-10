@@ -39,12 +39,20 @@ function ModelField({ field, value, disabled, onChange }: {
   onChange: (value: string) => void
 }) {
   const { t } = useTranslation()
-  const { data = [] } = useAvailableModels(field[0])
+  const { data = [], isPending, isError } = useAvailableModels(field[0])
+  const placeholder = isPending
+    ? t('Loading...')
+    : isError
+      ? t('Request failed')
+      : data.length === 0
+        ? t('No models available in this category')
+        : t('Not selected')
+  const selected = data.some((item) => item.value === value) ? value : null
   return (
     <div className='space-y-2'>
       <Label htmlFor={field[1]}>{t(field[2])}</Label>
-      <Select items={data} value={value || null} disabled={disabled} onValueChange={(next) => next && onChange(next)}>
-        <SelectTrigger id={field[1]}><SelectValue placeholder={t('Not selected')} /></SelectTrigger>
+      <Select items={data} value={selected} disabled={disabled || data.length === 0} onValueChange={(next) => next && onChange(next)}>
+        <SelectTrigger id={field[1]}><SelectValue placeholder={placeholder} /></SelectTrigger>
         <SelectContent>
           {data.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
         </SelectContent>

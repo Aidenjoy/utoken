@@ -237,11 +237,16 @@ func (a *Adaptor) Init(info *relaycommon.RelayInfo) {
 }
 
 func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
-	baseUrl := info.ChannelBaseUrl
+	baseUrl := strings.TrimRight(info.ChannelBaseUrl, "/")
 	if baseUrl == "" {
 		baseUrl = channelconstant.ChannelBaseURLs[channelconstant.ChannelTypeVolcEngine]
 	}
 	specialPlan, hasSpecialPlan := channelconstant.ChannelSpecialBases[baseUrl]
+	codingPlan := channelconstant.ChannelSpecialBases["doubao-coding-plan"]
+	if baseUrl == codingPlan.OpenAIBaseURL || baseUrl == codingPlan.ClaudeBaseURL {
+		// A literal Coding Plan URL uses the same protocol paths as the preset.
+		specialPlan, hasSpecialPlan = codingPlan, true
+	}
 
 	switch info.RelayFormat {
 	case types.RelayFormatClaude:

@@ -1,11 +1,11 @@
 package controller
 
 import (
+	"slices"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service/director"
-	"slices"
-
 	"github.com/gin-gonic/gin"
 )
 
@@ -29,8 +29,14 @@ func DirectorUpdateSettings(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	current, err := model.GetDirectorModelSettings(userId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	previous := map[string]string{"text": current.TextModel, "image": current.ImageModel, "video": current.VideoModel, "audio": current.AudioModel}
 	for category, name := range map[string]string{"text": req.TextModel, "image": req.ImageModel, "video": req.VideoModel, "audio": req.AudioModel} {
-		if name == "" {
+		if name == "" || name == previous[category] {
 			continue
 		}
 		models, err := director.AvailableModels(userId, category)

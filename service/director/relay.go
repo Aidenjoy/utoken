@@ -3,10 +3,9 @@ package director
 import (
 	"context"
 	"errors"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
-	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +13,8 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
 
 // ModelRelay dispatches server-side requests through the authenticated gateway handlers.
@@ -24,6 +25,9 @@ type RelayError struct {
 }
 
 func (e *RelayError) Error() string {
+	if e.Status == http.StatusNotFound {
+		return "模型渠道返回 404，请管理员检查渠道接口地址和模型映射"
+	}
 	return "模型请求失败，请查看余额、模型配置或稍后重试"
 }
 
@@ -42,7 +46,14 @@ func AvailableModels(userID int, category string) ([]string, error) {
 		return nil, errors.New("用户不可用")
 	}
 	result := make([]string, 0)
-	for _, name := range model.GetGroupEnabledModels(user.Group) {
+	explicitRatios := ratio_setting.GetModelRatioCopy()
+	catalog := model.GetPricing()
+	endpoints := model.GetSupportedEndpointMap()
+	for _, entry := range catalog {
+		if !slices.Contains(entry.EnableGroup, user.Group) || !supportsCreativeCapability(entry, endpoints, category) {
+			continue
+		}
+		name := entry.ModelName
 		price, hasPrice := ratio_setting.GetModelPrice(name, false)
 		ratio, hasRatio, ratioKey := ratio_setting.GetModelRatio(name)
 		if !helper.HasModelBillingConfig(name) ||
@@ -51,24 +62,63 @@ func AvailableModels(userID int, category string) ([]string, error) {
 			continue
 		}
 		if !hasPrice && operation_setting.SelfUseModeEnabled {
-			if _, configured := ratio_setting.GetModelRatioCopy()[ratioKey]; !configured {
+			if _, configured := explicitRatios[ratioKey]; !configured {
 				continue
 			}
 		}
 		if category == "video" && !hasPrice && !hasRatio {
 			continue
 		}
-		for _, endpoint := range model.GetModelSupportEndpointTypes(name) {
-			switch {
-			case category == "image" && endpoint == constant.EndpointTypeImageGeneration,
-				category == "video" && endpoint == constant.EndpointTypeOpenAIVideo,
-				category == "text" && endpoint == constant.EndpointTypeOpenAI && !strings.HasPrefix(name, "tts-"),
-				category == "audio" && endpoint == constant.EndpointTypeOpenAI && strings.HasPrefix(name, "tts-"):
-				result = append(result, name)
-			}
+		result = append(result, name)
+	}
+	slices.Sort(result)
+	return result, nil
+}
+
+// supportsCreativeCapability uses catalog endpoints and recognizes provider models
+// advertised through a generic OpenAI-compatible endpoint.
+func supportsCreativeCapability(entry model.Pricing, endpoints map[string]common.EndpointInfo, category string) bool {
+	var text, image, video, audio bool
+	for _, endpoint := range entry.SupportedEndpointTypes {
+		name := string(endpoint)
+		path := strings.TrimRight(endpoints[name].Path, "/")
+		switch {
+		case endpoint == constant.EndpointTypeImageGeneration || path == "/v1/images/generations":
+			image = true
+		case endpoint == constant.EndpointTypeOpenAIVideo || path == "/v1/videos" || path == "/v1/video/generations":
+			video = true
+		case path == "/v1/audio/speech" || name == "audio-speech" || name == "text-to-speech" || name == "tts":
+			audio = true
+		case endpoint == constant.EndpointTypeOpenAI || path == "/v1/chat/completions":
+			text = true
 		}
 	}
-	return result, nil
+	if text && !image && !video && !audio {
+		name := strings.ToLower(entry.ModelName)
+		image = common.IsImageGenerationModel(name) || strings.Contains(name, "seedream") ||
+			strings.Contains(name, "gpt-image-") || strings.Contains(name, "qwen-image") ||
+			strings.Contains(name, "wanx-image")
+		video = strings.Contains(name, "seedance") || strings.Contains(name, "sora-") ||
+			strings.Contains(name, "kling-") || strings.Contains(name, "vidu-") ||
+			strings.Contains(name, "veo-") || strings.Contains(name, "hailuo") ||
+			strings.Contains(name, "hunyuanvideo") || strings.Contains(name, "wan2.") ||
+			strings.Contains(name, "wan-2") || strings.Contains(name, "jimeng-video")
+		audio = strings.Contains(name, "tts-") || strings.HasSuffix(name, "-tts") ||
+			strings.Contains(name, "speech-02") || strings.Contains(name, "speech-2.") ||
+			strings.Contains(name, "cosyvoice")
+	}
+	switch category {
+	case "text":
+		return text && !image && !video && !audio
+	case "image":
+		return image
+	case "video":
+		return video
+	case "audio":
+		return audio
+	default:
+		return false
+	}
 }
 
 func getDirectorTextConfig(userID int) (directorCallConfig, error) {
