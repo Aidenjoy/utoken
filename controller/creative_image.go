@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/modelclient"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -58,7 +59,12 @@ func CreativeImageGeneration(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), modelclient.Timeout())
 	defer cancel()
-	data, err := modelclient.PostBytes(ctx, cfg, "/v1/images/generations", body, "")
+	resolvedBody, err := service.ResolveSourceAssetURLs(body, c.GetInt("id"))
+	if err != nil {
+		creativeImageError(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	data, err := modelclient.PostBytes(ctx, cfg, "/v1/images/generations", resolvedBody, "")
 	if err != nil {
 		var upstream *modelclient.UpstreamError
 		if errors.As(err, &upstream) {

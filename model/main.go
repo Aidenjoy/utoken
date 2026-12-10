@@ -101,6 +101,9 @@ func MigrateCreativeTables() error {
 }
 
 func migrateDB() error {
+	if err := migrateSourceAssets(); err != nil {
+		return err
+	}
 	return DB.AutoMigrate(
 		&User{},
 		&UtokenBinding{},

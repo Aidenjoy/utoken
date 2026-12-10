@@ -24,6 +24,7 @@ func setCreativeRouter(r *gin.Engine) {
 	api.GET("/user/self", middleware.UserAuth(), controller.CreativeGetSelf)
 	api.PUT("/user/self", middleware.UserAuth(), controller.CreativeUpdateSelf)
 	registerCanvasRoutes(api)
+	registerSourceAssetRoutes(r)
 	registerDirectorRoutes(api)
 
 	r.Use(middleware.BodyStorageCleanup())

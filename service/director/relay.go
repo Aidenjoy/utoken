@@ -7,6 +7,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/modelclient"
+	"github.com/QuantumNous/new-api/service"
 )
 
 // directorCallConfig is a user-owned external model service snapshot.
@@ -49,7 +50,11 @@ func getDirectorConfig(userID int, serviceType string) (directorCallConfig, erro
 func relayPost(cfg directorCallConfig, path string, body any, out any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), modelclient.Timeout())
 	defer cancel()
-	if err := modelclient.PostJSON(ctx, cfg.external(), path, body, out, cfg.VideoSubmission); err != nil {
+	resolvedBody, err := service.ResolveSourceAssetURLs(body, cfg.UserID)
+	if err != nil {
+		return err
+	}
+	if err := modelclient.PostJSON(ctx, cfg.external(), path, resolvedBody, out, cfg.VideoSubmission); err != nil {
 		return err
 	}
 	return nil
@@ -58,7 +63,11 @@ func relayPost(cfg directorCallConfig, path string, body any, out any) error {
 func relayPostRaw(cfg directorCallConfig, path string, body any) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), modelclient.Timeout())
 	defer cancel()
-	data, err := modelclient.PostBytes(ctx, cfg.external(), path, body, cfg.VideoSubmission)
+	resolvedBody, err := service.ResolveSourceAssetURLs(body, cfg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	data, err := modelclient.PostBytes(ctx, cfg.external(), path, resolvedBody, cfg.VideoSubmission)
 	if err != nil {
 		return nil, fmt.Errorf("外部模型调用失败: %w", err)
 	}
