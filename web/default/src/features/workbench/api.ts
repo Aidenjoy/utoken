@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { isAxiosError } from 'axios'
 import { t } from 'i18next'
 
+import { decodeModelRef } from '@/features/model-services/api'
 import { api } from '@/lib/api'
 
 import {
@@ -51,12 +52,20 @@ export interface TryOnGenerationResponse {
  * Session-authenticated image generation, same OpenAI-compatible body an
  * external caller sends to /v1/images/generations. Failures come back as
  * `{ error: { message } }`, so the caller surfaces the message itself.
+ *
+ * `body.model` 携带 `serviceId::modelName` 复合引用：多个服务可能提供同名模型，
+ * 这里拆出 serviceId 一并提交，确保后端使用前端选中的那个服务的 Base URL 与
+ * API Key，不会按模型名跨服务匹配。
  */
 export async function generateTryOnImages(
   body: TryOnGenerationBody,
   signal?: AbortSignal
 ): Promise<TryOnGenerationResponse> {
-  const res = await api.post(TRY_ON_GENERATIONS_ENDPOINT, body, {
+  const ref = decodeModelRef(body.model)
+  const payload = ref
+    ? { ...body, model: ref.model, serviceId: ref.serviceId }
+    : body
+  const res = await api.post(TRY_ON_GENERATIONS_ENDPOINT, payload, {
     signal,
     skipErrorHandler: true,
   } as Record<string, unknown>)

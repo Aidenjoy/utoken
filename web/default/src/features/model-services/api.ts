@@ -111,3 +111,106 @@ export async function listServiceModels(
   })
   return res.data
 }
+
+/** 聚合目录中的一条可用模型。serviceId 与 model 共同构成唯一选择依据。 */
+export interface AvailableModel {
+  serviceId: number
+  serviceName: string
+  baseUrl: string
+  credentialVersion: number
+  model: string
+  category: 'text' | 'image' | 'video' | 'audio'
+  categorySource: 'modelsinfo' | 'name' | 'manual'
+  inputModalities?: string[]
+  ownedBy?: string
+}
+
+/** 单个服务的模型获取状态，用于区分「连接失败」与「连接成功但列表为空」。 */
+export interface ServiceCatalogState {
+  serviceId: number
+  serviceName: string
+  baseUrl: string
+  reachable: boolean
+  error?: string
+  modelCount: number
+  hasTypeInfo: boolean
+}
+
+export interface ModelCatalog {
+  models: AvailableModel[]
+  services: ServiceCatalogState[]
+}
+
+export interface ServiceUsage {
+  boundCapabilities: string[]
+  pendingTasks: number
+}
+
+/** 聚合当前用户全部模型服务的可用模型；category 为空表示全部能力。 */
+export async function listAvailableModels(
+  category?: 'text' | 'image' | 'video' | 'audio'
+): Promise<ApiResponse<ModelCatalog>> {
+  const res = await api.get('/api/creative/models', {
+    params: category ? { category } : undefined,
+    skipErrorHandler: true,
+    skipBusinessError: true,
+  })
+  return res.data
+}
+
+/** 手动纠正某个模型的分类；category 传空串表示撤销纠正、恢复自动分类。 */
+export async function setModelCategory(params: {
+  serviceId: number
+  model: string
+  category: string
+}): Promise<ApiResponse> {
+  const res = await api.put('/api/creative/models/category', params)
+  return res.data
+}
+
+/** 单个服务的模型及其自动分类，供视频工厂按能力筛选。 */
+export async function listServiceCatalog(
+  id: number
+): Promise<ApiResponse<{ models: AvailableModel[]; empty: boolean }>> {
+  const res = await api.get(`${BASE}/${id}/catalog`, {
+    skipErrorHandler: true,
+    skipBusinessError: true,
+  })
+  return res.data
+}
+
+/** 删除前预检：返回能力绑定与未完成异步任务。 */
+export async function checkServiceUsage(
+  id: number
+): Promise<ApiResponse<ServiceUsage>> {
+  const res = await api.get(`${BASE}/${id}/usage`)
+  return res.data
+}
+
+/** 强制删除仍被使用的模型服务。 */
+export async function forceDeleteModelService(
+  id: number
+): Promise<ApiResponse> {
+  const res = await api.delete(`${BASE}/${id}`, { params: { force: 'true' } })
+  return res.data
+}
+
+/**
+ * 模型引用编码：多个服务可能提供同名模型，只凭模型名无法确定实际使用的
+ * Base URL 与 API Key，因此下拉值必须同时携带 serviceId 与模型名。
+ */
+export const MODEL_REF_SEPARATOR = '::'
+
+export function encodeModelRef(serviceId: number, model: string): string {
+  return `${serviceId}${MODEL_REF_SEPARATOR}${model}`
+}
+
+export function decodeModelRef(
+  ref: string
+): { serviceId: number; model: string } | null {
+  const index = ref.indexOf(MODEL_REF_SEPARATOR)
+  if (index <= 0) return null
+  const serviceId = Number(ref.slice(0, index))
+  if (!Number.isInteger(serviceId) || serviceId <= 0) return null
+  return { serviceId, model: ref.slice(index + MODEL_REF_SEPARATOR.length) }
+}

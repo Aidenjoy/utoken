@@ -34,7 +34,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { useCapabilityModels } from '@/features/model-services/use-capability-models'
+import { useAvailableModels } from '@/features/model-services/use-available-models'
 import { buildImageSize } from '@/lib/image-size'
 
 import { generateImageBatch } from './api'
@@ -81,12 +81,12 @@ export function HeroSetPage() {
   const [error, setError] = useState('')
   const isLoading = phase === 'loading'
 
-  const { models: imageModels } = useCapabilityModels('image')
+  const { options: imageModelOptions } = useAvailableModels('image')
 
   useEffect(() => {
-    if (config.imageModel || imageModels.length === 0) return
-    setConfig((prev) => ({ ...prev, imageModel: imageModels[0] }))
-  }, [config.imageModel, imageModels])
+    if (config.imageModel || imageModelOptions.length === 0) return
+    setConfig((prev) => ({ ...prev, imageModel: imageModelOptions[0].value }))
+  }, [config.imageModel, imageModelOptions])
 
   const update = <K extends keyof HeroSetConfig>(
     key: K,
@@ -249,7 +249,7 @@ export function HeroSetPage() {
     label: String(count),
     value: String(count),
   }))
-  const modelOptions = imageModels.map((name) => ({ label: name, value: name }))
+  const modelOptions = imageModelOptions
   const customFields: {
     key: HeroSetCustomKey
     label: string

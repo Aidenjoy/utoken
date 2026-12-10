@@ -45,8 +45,8 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   listModelServices,
-  listServiceModels,
-  type ExternalModel,
+  listServiceCatalog,
+  type AvailableModel,
   type ModelService,
 } from '@/features/model-services/api'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -57,24 +57,28 @@ const CAPABILITIES = [
   {
     serviceKey: 'textServiceId',
     modelKey: 'textModel',
+    category: 'text',
     titleKey: 'Text Model',
     descriptionKey: 'Used for rewriting, extraction and storyboard splitting',
   },
   {
     serviceKey: 'imageServiceId',
     modelKey: 'imageModel',
+    category: 'image',
     titleKey: 'Image Model',
     descriptionKey: 'Used for character, scene, prop and storyboard images',
   },
   {
     serviceKey: 'videoServiceId',
     modelKey: 'videoModel',
+    category: 'video',
     titleKey: 'Video Model',
     descriptionKey: 'Used for shot video generation',
   },
   {
     serviceKey: 'audioServiceId',
     modelKey: 'audioModel',
+    category: 'audio',
     titleKey: 'Audio Model',
     descriptionKey: 'Used for speech generation on the canvas',
   },
@@ -115,16 +119,19 @@ function CapabilityBinding(props: {
   const serviceId = binding[capability.serviceKey]
 
   const modelsQuery = useQuery({
-    queryKey: ['model-services', serviceId, 'models'],
-    queryFn: () => listServiceModels(serviceId),
+    queryKey: ['model-services', serviceId, 'catalog'],
+    queryFn: () => listServiceCatalog(serviceId),
     enabled: serviceId > 0,
     retry: false,
   })
 
+  // 只列出该服务下属于本能力的模型，恢复原有的模型能力筛选与选择限制。
   const modelOptions = React.useMemo(() => {
-    const models: ExternalModel[] = modelsQuery.data?.data ?? []
-    return models.map((model) => ({ value: model.id, label: model.id }))
-  }, [modelsQuery.data])
+    const models: AvailableModel[] = modelsQuery.data?.data?.models ?? []
+    return models
+      .filter((model) => model.category === capability.category)
+      .map((model) => ({ value: model.model, label: model.model }))
+  }, [modelsQuery.data, capability.category])
 
   const loadFailed = modelsQuery.isError || modelsQuery.data?.success === false
 

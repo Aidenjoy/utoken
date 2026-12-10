@@ -88,6 +88,9 @@ const queryClient = new QueryClient({
         if (error.response?.status === 401) {
           toast.error(i18next.t('Session expired!'))
           useAuthStore.getState().auth.reset()
+          // 清空全部查询缓存，避免切换账号后残留上一用户的模型服务、
+          // 模型列表与导演模型设置等用户级配置。
+          queryClient.clear()
           const redirect = `${router.history.location.href}`
           router.navigate({ to: '/sign-in', search: { redirect } })
         }

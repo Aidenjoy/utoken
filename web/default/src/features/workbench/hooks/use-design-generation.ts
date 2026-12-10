@@ -20,7 +20,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { useCapabilityModels } from '@/features/model-services/use-capability-models'
+import { useAvailableModels } from '@/features/model-services/use-available-models'
 
 import { generateImageBatch } from '../api'
 import type { ResultPhase } from '../components/result-panel'
@@ -38,8 +38,10 @@ export function useDesignGeneration(title: string) {
   const [error, setError] = useState('')
   const running = useRef(false)
   const controller = useRef<AbortController | null>(null)
-  const { models } = useCapabilityModels('image')
-  const imageModel = models.includes(model) ? model : (models[0] ?? '')
+  const { options: modelOptions } = useAvailableModels('image')
+  const imageModel = modelOptions.some((option) => option.value === model)
+    ? model
+    : (modelOptions[0]?.value ?? '')
   useEffect(() => () => controller.current?.abort(), [])
 
   const generate = async (plan: DesignPlan, resolution: string) => {
@@ -101,7 +103,7 @@ export function useDesignGeneration(title: string) {
   return {
     imageModel,
     setModel,
-    modelOptions: models.map((name) => ({ label: name, value: name })),
+    modelOptions,
     phase,
     results,
     labels,

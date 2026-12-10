@@ -39,11 +39,40 @@ export const resources = {
   zhTW,
 } as const
 
+const SUPPORTED_LANGUAGES = [
+  'en',
+  'zhCN',
+  'fr',
+  'ru',
+  'ja',
+  'vi',
+  'zhTW',
+] as const
+
+/**
+ * 初始界面语言：默认简体中文。
+ *
+ * 只有用户在右上角语言菜单里主动切换过（或账号里保存了语言偏好）时才会显示其他语言，
+ * 不再根据浏览器语言自动切到英文，避免中文界面里出现英文。
+ */
+function resolveInitialLanguage(): string {
+  try {
+    const stored = window.localStorage.getItem('i18nextLng')
+    if (stored && (SUPPORTED_LANGUAGES as readonly string[]).includes(stored)) {
+      return stored
+    }
+  } catch {
+    // 隐私模式等场景下读取失败时按默认语言处理
+  }
+  return 'zhCN'
+}
+
 i18n
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
     resources,
+    lng: resolveInitialLanguage(),
     fallbackLng: 'en',
     supportedLngs: ['en', 'zhCN', 'fr', 'ru', 'ja', 'vi', 'zhTW'],
     load: 'currentOnly',

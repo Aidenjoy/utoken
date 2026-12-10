@@ -25,7 +25,7 @@ import { toast } from 'sonner'
 import { SECTION_PAGE_TITLE_CLASS } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { useCapabilityModels } from '@/features/model-services/use-capability-models'
+import { useAvailableModels } from '@/features/model-services/use-available-models'
 import { buildImageSize } from '@/lib/image-size'
 
 import { generateImageBatch } from './api'
@@ -69,12 +69,12 @@ export function MultiTryOnPage() {
   const [error, setError] = useState('')
   const isLoading = phase === 'loading'
 
-  const { models: imageModels } = useCapabilityModels('image')
+  const { options: imageModelOptions } = useAvailableModels('image')
 
   useEffect(() => {
-    if (config.imageModel || imageModels.length === 0) return
-    setConfig((prev) => ({ ...prev, imageModel: imageModels[0] }))
-  }, [config.imageModel, imageModels])
+    if (config.imageModel || imageModelOptions.length === 0) return
+    setConfig((prev) => ({ ...prev, imageModel: imageModelOptions[0].value }))
+  }, [config.imageModel, imageModelOptions])
 
   const update = <K extends keyof MultiTryOnConfig>(
     key: K,
@@ -172,7 +172,7 @@ export function MultiTryOnPage() {
   const structureOptions = tr(
     MULTI_STRUCTURES.map((item) => ({ value: item.value, label: item.label }))
   )
-  const modelOptions = imageModels.map((name) => ({ label: name, value: name }))
+  const modelOptions = imageModelOptions
 
   return (
     <div className='flex min-h-0 flex-1 flex-col gap-4 p-4 lg:p-6'>

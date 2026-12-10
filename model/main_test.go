@@ -46,6 +46,7 @@ func TestMain(m *testing.M) {
 		&DirectorModelSettings{},
 		&CreativeModelService{},
 		&CreativeModelCredential{},
+		&CreativeModelCategoryOverride{},
 		&CanvasProject{},
 		&CanvasGeneration{},
 	); err != nil {

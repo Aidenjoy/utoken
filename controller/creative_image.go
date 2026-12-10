@@ -17,6 +17,10 @@ import (
 // CreativeImageGeneration 图片工作台（模特穿搭/爆款主图/爆款设计）生成入口。
 // 请求体与 OpenAI /v1/images/generations 兼容，直接转发到用户自己配置的模型服务，
 // 平台不做任何价格计算、预扣或结算。
+//
+// 业务页面显式提交 serviceId 与 model：多个服务可能提供同名模型，
+// 只凭模型名无法确定实际使用的 Base URL 与 API Key，因此调用凭证严格按
+// 提交的 serviceId 解析，绝不跨服务匹配，也不做跨服务失败重试。
 func CreativeImageGeneration(c *gin.Context) {
 	userID := c.GetInt("id")
 	var body map[string]any
@@ -24,15 +28,26 @@ func CreativeImageGeneration(c *gin.Context) {
 		creativeImageError(c, http.StatusBadRequest, "请求体不是合法的 JSON")
 		return
 	}
-	cfg, err := model.ResolveCreativeModel(userID, "image")
+	requestedModel := ""
+	if requested, ok := body["model"].(string); ok {
+		requestedModel = strings.TrimSpace(requested)
+	}
+	serviceID := 0
+	if raw, ok := body["serviceId"]; ok {
+		parsed, valid := raw.(float64)
+		if !valid || parsed != float64(int(parsed)) || int(parsed) < 0 {
+			creativeImageError(c, http.StatusBadRequest, "模型服务编号无效")
+			return
+		}
+		serviceID = int(parsed)
+	}
+	cfg, err := model.ResolveCreativeModelForCall(userID, serviceID, requestedModel, "image")
 	if err != nil {
 		creativeImageError(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	// 业务页面可指定具体模型；未指定时使用绑定的图片模型
-	if requested, ok := body["model"].(string); ok && strings.TrimSpace(requested) != "" {
-		cfg.Model = strings.TrimSpace(requested)
-	}
+	// serviceId 只用于本平台解析凭证，不转发给上游，避免污染请求体。
+	delete(body, "serviceId")
 	body["model"] = cfg.Model
 	if raw, ok := body["n"]; ok {
 		count, valid := raw.(float64)

@@ -42,7 +42,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { ComboboxInput } from '@/components/ui/combobox-input'
 import {
   Dialog,
   DialogContent,
@@ -56,44 +55,33 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 
 import {
+  checkServiceUsage,
   createModelService,
   deleteModelService,
+  forceDeleteModelService,
   listModelServices,
   testModelService,
   updateModelService,
   type ExternalModel,
   type ModelService,
   type ModelServiceInput,
+  type ServiceUsage,
 } from './api'
-
-const CAPABILITY_FIELDS = [
-  { key: 'textModel', labelKey: 'Text Model' },
-  { key: 'imageModel', labelKey: 'Image Model' },
-  { key: 'videoModel', labelKey: 'Video Model' },
-  { key: 'audioModel', labelKey: 'Audio Model' },
-] as const
-
-type CapabilityKey = (typeof CAPABILITY_FIELDS)[number]['key']
 
 type FormState = {
   id?: number
   name: string
   baseUrl: string
   apiKey: string
-  textModel: string
-  imageModel: string
-  videoModel: string
-  audioModel: string
+  /** 编辑时记录的已保存地址，用于判断地址是否被修改 */
+  savedBaseUrl: string
 }
 
 const EMPTY_FORM: FormState = {
   name: '',
   baseUrl: '',
   apiKey: '',
-  textModel: '',
-  imageModel: '',
-  videoModel: '',
-  audioModel: '',
+  savedBaseUrl: '',
 }
 
 function toFormState(service: ModelService): FormState {
@@ -102,22 +90,20 @@ function toFormState(service: ModelService): FormState {
     name: service.name,
     baseUrl: service.baseUrl,
     apiKey: '',
-    textModel: service.textModel,
-    imageModel: service.imageModel,
-    videoModel: service.videoModel,
-    audioModel: service.audioModel,
+    savedBaseUrl: service.baseUrl,
   }
 }
 
+/**
+ * 只提交名称、Base URL 与 API Key。
+ * 四种默认模型字段继续保留在数据库中用于历史数据兼容，但不再由本页维护，
+ * 避免与视频工厂的能力绑定形成两套互相冲突的默认模型配置。
+ */
 function toInput(form: FormState): ModelServiceInput {
   return {
     name: form.name.trim(),
     baseUrl: form.baseUrl.trim(),
     apiKey: form.apiKey.trim() || undefined,
-    textModel: form.textModel.trim(),
-    imageModel: form.imageModel.trim(),
-    videoModel: form.videoModel.trim(),
-    audioModel: form.audioModel.trim(),
   }
 }
 
@@ -145,6 +131,9 @@ export function ModelServicesPage() {
   const [testError, setTestError] = React.useState<string | null>(null)
   const [tested, setTested] = React.useState(false)
   const [deleting, setDeleting] = React.useState<ModelService | null>(null)
+  const [usage, setUsage] = React.useState<ServiceUsage | null>(null)
+  /** 测试请求序号：丢弃过期的异步结果，避免覆盖当前表单 */
+  const testSeq = React.useRef(0)
 
   const servicesQuery = useQuery({
     queryKey: ['model-services'],
@@ -152,38 +141,59 @@ export function ModelServicesPage() {
   })
   const services = servicesQuery.data?.data ?? []
 
-  const openCreate = () => {
-    setForm(EMPTY_FORM)
+  /** 模型服务变更后，所有依赖模型列表的页面缓存都必须失效 */
+  const invalidateModelCaches = () => {
+    void queryClient.invalidateQueries({ queryKey: ['model-services'] })
+    void queryClient.invalidateQueries({
+      queryKey: ['creative-available-models'],
+    })
+    void queryClient.invalidateQueries({ queryKey: ['director', 'settings'] })
+  }
+
+  const resetTestState = () => {
+    testSeq.current += 1
     setModels([])
     setTestError(null)
     setTested(false)
+  }
+
+  const openCreate = () => {
+    setForm(EMPTY_FORM)
+    resetTestState()
     setDialogOpen(true)
   }
 
   const openEdit = (service: ModelService) => {
     setForm(toFormState(service))
-    setModels([])
-    setTestError(null)
-    setTested(false)
+    resetTestState()
     setDialogOpen(true)
   }
 
   const testMutation = useMutation({
     mutationFn: async () => {
-      // 编辑且未填新 Key 时，用已保存凭证测试；否则探测表单中的凭证
-      const useSaved = Boolean(form.id) && !form.apiKey.trim()
-      return testModelService(
-        useSaved
-          ? { serviceId: form.id }
-          : { baseUrl: form.baseUrl.trim(), apiKey: form.apiKey.trim() }
-      )
+      // 始终提交当前待保存的地址；Key 为空时由后端判断地址是否被修改，
+      // 地址变了却没给新 Key 时后端会拒绝，避免把旧凭证发送到新地址。
+      const seq = ++testSeq.current
+      const res = await testModelService({
+        serviceId: form.id,
+        baseUrl: form.baseUrl.trim(),
+        apiKey: form.apiKey.trim(),
+      })
+      return { res, seq }
     },
-    onSuccess: (res) => {
+    onSuccess: ({ res, seq }) => {
+      if (seq !== testSeq.current) return
       if (res.success) {
         setModels(res.data?.models ?? [])
         setTestError(null)
         setTested(true)
-        toast.success(t('Connection successful'))
+        if ((res.data?.models ?? []).length === 0) {
+          toast.warning(
+            t('Connected, but this API Key has no accessible models.')
+          )
+        } else {
+          toast.success(t('Connection successful'))
+        }
       } else {
         setModels([])
         setTestError(res.message || t('Connection failed'))
@@ -206,7 +216,7 @@ export function ModelServicesPage() {
     onSuccess: (res) => {
       if (res.success) {
         toast.success(t('Settings saved'))
-        queryClient.invalidateQueries({ queryKey: ['model-services'] })
+        invalidateModelCaches()
         setDialogOpen(false)
       } else {
         toast.error(res.message || t('Failed to save'))
@@ -217,30 +227,43 @@ export function ModelServicesPage() {
     },
   })
 
+  const usageQuery = useMutation({
+    mutationFn: (id: number) => checkServiceUsage(id),
+    onSuccess: (res) => {
+      setUsage(res.success ? (res.data ?? null) : null)
+    },
+    onError: () => setUsage(null),
+  })
+
   const deleteMutation = useMutation({
-    mutationFn: (id: number) => deleteModelService(id),
+    mutationFn: ({ id, force }: { id: number; force: boolean }) =>
+      force ? forceDeleteModelService(id) : deleteModelService(id),
     onSuccess: (res) => {
       if (res.success) {
         toast.success(t('Deleted'))
-        queryClient.invalidateQueries({ queryKey: ['model-services'] })
+        invalidateModelCaches()
+        setDeleting(null)
+        setUsage(null)
       } else {
         toast.error(res.message || t('Failed to delete'))
       }
-      setDeleting(null)
     },
     onError: (error) => {
       toast.error(errorMessage(error, t('Failed to delete')))
-      setDeleting(null)
     },
   })
 
-  const modelOptions = React.useMemo(
-    () => models.map((model) => ({ value: model.id, label: model.id })),
-    [models]
-  )
+  const openDelete = (service: ModelService) => {
+    setDeleting(service)
+    setUsage(null)
+    usageQuery.mutate(service.id)
+  }
 
-  const canTest = form.baseUrl.trim() !== '' || Boolean(form.id)
-  const canSave = form.name.trim() !== '' && form.baseUrl.trim() !== ''
+  const canTest = form.baseUrl.trim() !== ''
+  const canSave =
+    form.name.trim() !== '' &&
+    form.baseUrl.trim() !== '' &&
+    (Boolean(form.id) || form.apiKey.trim() !== '')
 
   return (
     <SectionPageLayout>
@@ -302,7 +325,7 @@ export function ModelServicesPage() {
                         variant='ghost'
                         size='icon'
                         aria-label={t('Delete')}
-                        onClick={() => setDeleting(service)}
+                        onClick={() => openDelete(service)}
                       >
                         <Trash2 className='size-4' />
                       </Button>
@@ -313,185 +336,198 @@ export function ModelServicesPage() {
                       {t('API Key')}: {service.apiKeyHint || '****'} ·{' '}
                       {t('Credential version')}: {service.version}
                     </p>
-                    <div className='grid gap-1 text-xs sm:grid-cols-2'>
-                      {CAPABILITY_FIELDS.map((field) => (
-                        <div key={field.key} className='truncate'>
-                          <span className='text-muted-foreground'>
-                            {t(field.labelKey)}:{' '}
-                          </span>
-                          <span>{service[field.key] || t('Not selected')}</span>
-                        </div>
-                      ))}
-                    </div>
                   </CardContent>
                 </Card>
               ))}
             </div>
           )}
         </div>
-      </SectionPageLayout.Content>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-xl'>
-          <DialogHeader>
-            <DialogTitle>
-              {form.id ? t('Edit model service') : t('Add model service')}
-            </DialogTitle>
-            <DialogDescription>
-              {t(
-                'The API Key is encrypted on the server and never returned to the browser.'
-              )}
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className='space-y-4'>
-            <div className='grid gap-2'>
-              <Label htmlFor='ms-name'>{t('Name')}</Label>
-              <Input
-                id='ms-name'
-                value={form.name}
-                maxLength={128}
-                placeholder={t('My model service')}
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, name: event.target.value }))
-                }
-              />
-            </div>
-
-            <div className='grid gap-2'>
-              <Label htmlFor='ms-base-url'>{t('Base URL')}</Label>
-              <Input
-                id='ms-base-url'
-                value={form.baseUrl}
-                placeholder='https://api.example.com'
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, baseUrl: event.target.value }))
-                }
-              />
-            </div>
-
-            <div className='grid gap-2'>
-              <Label htmlFor='ms-api-key'>{t('API Key')}</Label>
-              <PasswordInput
-                id='ms-api-key'
-                value={form.apiKey}
-                autoComplete='off'
-                placeholder={
-                  form.id
-                    ? t('Leave empty to keep the saved key')
-                    : t('Enter your API Key')
-                }
-                onChange={(event) =>
-                  setForm((prev) => ({ ...prev, apiKey: event.target.value }))
-                }
-              />
-            </div>
-
-            <div className='flex items-center gap-3'>
-              <Button
-                type='button'
-                variant='outline'
-                disabled={!canTest || testMutation.isPending}
-                onClick={() => testMutation.mutate()}
-              >
-                {testMutation.isPending ? (
-                  <Loader2 className='size-4 animate-spin' />
-                ) : (
-                  <RefreshCw className='size-4' />
-                )}
-                {t('Test connection')}
-              </Button>
-              {tested && !testError && (
-                <span className='text-muted-foreground flex items-center gap-1 text-xs'>
-                  <CircleCheck className='size-4' />
-                  {t('{{count}} models available', { count: models.length })}
-                </span>
-              )}
-            </div>
-
-            {testError && (
-              <Alert variant='destructive'>
-                <CircleAlert aria-hidden='true' className='size-4' />
-                <AlertDescription className='break-words'>
-                  {testError}
-                </AlertDescription>
-              </Alert>
-            )}
-
-            <div className='space-y-3 border-t pt-4'>
-              <p className='text-muted-foreground text-xs'>
+        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+          <DialogContent className='max-h-[90vh] overflow-y-auto sm:max-w-xl'>
+            <DialogHeader>
+              <DialogTitle>
+                {form.id ? t('Edit model service') : t('Add model service')}
+              </DialogTitle>
+              <DialogDescription>
                 {t(
-                  'Pick the model used for each capability. Run "Test connection" to load the model list.'
+                  'The API Key is encrypted on the server and never returned to the browser.'
+                )}
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className='space-y-4'>
+              <div className='grid gap-2'>
+                <Label htmlFor='ms-name'>{t('Name')}</Label>
+                <Input
+                  id='ms-name'
+                  value={form.name}
+                  maxLength={128}
+                  placeholder={t('My model service')}
+                  onChange={(event) =>
+                    setForm((prev) => ({ ...prev, name: event.target.value }))
+                  }
+                />
+              </div>
+
+              <div className='grid gap-2'>
+                <Label htmlFor='ms-base-url'>{t('Base URL')}</Label>
+                <Input
+                  id='ms-base-url'
+                  value={form.baseUrl}
+                  placeholder='https://api.example.com'
+                  onChange={(event) => {
+                    resetTestState()
+                    setForm((prev) => ({
+                      ...prev,
+                      baseUrl: event.target.value,
+                    }))
+                  }}
+                />
+              </div>
+
+              <div className='grid gap-2'>
+                <Label htmlFor='ms-api-key'>{t('API Key')}</Label>
+                <PasswordInput
+                  id='ms-api-key'
+                  value={form.apiKey}
+                  autoComplete='off'
+                  placeholder={
+                    form.id
+                      ? t('Leave empty to keep the saved key')
+                      : t('Enter your API Key')
+                  }
+                  onChange={(event) => {
+                    resetTestState()
+                    setForm((prev) => ({
+                      ...prev,
+                      apiKey: event.target.value,
+                    }))
+                  }}
+                />
+              </div>
+
+              <div className='flex items-center gap-3'>
+                <Button
+                  type='button'
+                  variant='outline'
+                  disabled={!canTest || testMutation.isPending}
+                  onClick={() => testMutation.mutate()}
+                >
+                  {testMutation.isPending ? (
+                    <Loader2 className='size-4 animate-spin' />
+                  ) : (
+                    <RefreshCw className='size-4' />
+                  )}
+                  {t('Test connection')}
+                </Button>
+                {tested && !testError && (
+                  <span className='text-muted-foreground flex items-center gap-1 text-xs'>
+                    <CircleCheck className='size-4' />
+                    {t('{{count}} models available', { count: models.length })}
+                  </span>
+                )}
+              </div>
+
+              {testError && (
+                <Alert variant='destructive'>
+                  <CircleAlert aria-hidden='true' className='size-4' />
+                  <AlertDescription className='break-words'>
+                    {testError}
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              <p className='text-muted-foreground border-t pt-4 text-xs'>
+                {t(
+                  'Models are discovered automatically from this API Key and sorted by capability. Each business page picks the model it needs.'
                 )}
               </p>
-              {CAPABILITY_FIELDS.map((field) => (
-                <div key={field.key} className='grid gap-2'>
-                  <Label htmlFor={`ms-${field.key}`}>{t(field.labelKey)}</Label>
-                  <ComboboxInput
-                    id={`ms-${field.key}`}
-                    options={modelOptions}
-                    value={form[field.key as CapabilityKey]}
-                    onValueChange={(value) =>
-                      setForm((prev) => ({ ...prev, [field.key]: value }))
-                    }
-                    placeholder={t('Not selected')}
-                    emptyText={t('No model found.')}
-                    allowCustomValue
-                  />
-                </div>
-              ))}
             </div>
-          </div>
 
-          <DialogFooter>
-            <Button variant='outline' onClick={() => setDialogOpen(false)}>
-              {t('Cancel')}
-            </Button>
-            <Button
-              disabled={!canSave || saveMutation.isPending}
-              onClick={() => saveMutation.mutate()}
-            >
-              {saveMutation.isPending && (
-                <Loader2 className='size-4 animate-spin' />
-              )}
-              {t('Save')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            <DialogFooter>
+              <Button variant='outline' onClick={() => setDialogOpen(false)}>
+                {t('Cancel')}
+              </Button>
+              <Button
+                disabled={!canSave || saveMutation.isPending}
+                onClick={() => saveMutation.mutate()}
+              >
+                {saveMutation.isPending && (
+                  <Loader2 className='size-4 animate-spin' />
+                )}
+                {t('Save')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
-      <Dialog
-        open={Boolean(deleting)}
-        onOpenChange={(open) => {
-          if (!open) setDeleting(null)
-        }}
-      >
-        <DialogContent className='sm:max-w-md'>
-          <DialogHeader>
-            <DialogTitle>{t('Delete model service')}</DialogTitle>
-            <DialogDescription>
-              {t(
-                'Deleting this service revokes every stored credential. Historical tasks using it can no longer be queried.'
+        <Dialog
+          open={Boolean(deleting)}
+          onOpenChange={(open) => {
+            if (!open) setDeleting(null)
+          }}
+        >
+          <DialogContent className='sm:max-w-md'>
+            <DialogHeader>
+              <DialogTitle>{t('Delete model service')}</DialogTitle>
+              <DialogDescription>
+                {t(
+                  'Deleting this service revokes every stored credential. Historical tasks using it can no longer be queried.'
+                )}
+              </DialogDescription>
+            </DialogHeader>
+            {usage &&
+              (usage.boundCapabilities.length > 0 ||
+                usage.pendingTasks > 0) && (
+                <Alert variant='destructive'>
+                  <CircleAlert aria-hidden='true' className='size-4' />
+                  <AlertDescription className='text-xs break-words'>
+                    {usage.boundCapabilities.length > 0 && (
+                      <div>
+                        {t('Still bound to')}:{' '}
+                        {usage.boundCapabilities.join('、')}
+                      </div>
+                    )}
+                    {usage.pendingTasks > 0 && (
+                      <div>
+                        {t(
+                          '{{count}} unfinished video tasks will lose upstream access',
+                          {
+                            count: usage.pendingTasks,
+                          }
+                        )}
+                      </div>
+                    )}
+                  </AlertDescription>
+                </Alert>
               )}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant='outline' onClick={() => setDeleting(null)}>
-              {t('Cancel')}
-            </Button>
-            <Button
-              variant='destructive'
-              disabled={deleteMutation.isPending}
-              onClick={() => deleting && deleteMutation.mutate(deleting.id)}
-            >
-              {deleteMutation.isPending && (
-                <Loader2 className='size-4 animate-spin' />
-              )}
-              {t('Delete')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            <DialogFooter>
+              <Button variant='outline' onClick={() => setDeleting(null)}>
+                {t('Cancel')}
+              </Button>
+              <Button
+                variant='destructive'
+                disabled={deleteMutation.isPending || usageQuery.isPending}
+                onClick={() =>
+                  deleting &&
+                  deleteMutation.mutate({
+                    id: deleting.id,
+                    force:
+                      (usage?.boundCapabilities.length ?? 0) > 0 ||
+                      (usage?.pendingTasks ?? 0) > 0,
+                  })
+                }
+              >
+                {deleteMutation.isPending && (
+                  <Loader2 className='size-4 animate-spin' />
+                )}
+                {t('Delete')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </SectionPageLayout.Content>
     </SectionPageLayout>
   )
 }

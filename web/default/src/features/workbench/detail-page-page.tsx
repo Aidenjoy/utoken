@@ -27,7 +27,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Textarea } from '@/components/ui/textarea'
-import { useCapabilityModels } from '@/features/model-services/use-capability-models'
+import { useAvailableModels } from '@/features/model-services/use-available-models'
 import { buildImageSize } from '@/lib/image-size'
 
 import { generateImageBatch } from './api'
@@ -71,12 +71,12 @@ export function DetailPagePage() {
   const selectedElements = getSelectedDetailElements(config.elements)
   const isLoading = phase === 'loading'
 
-  const { models: imageModels } = useCapabilityModels('image')
+  const { options: imageModelOptions } = useAvailableModels('image')
 
   useEffect(() => {
-    if (config.imageModel || imageModels.length === 0) return
-    setConfig((prev) => ({ ...prev, imageModel: imageModels[0] }))
-  }, [config.imageModel, imageModels])
+    if (config.imageModel || imageModelOptions.length === 0) return
+    setConfig((prev) => ({ ...prev, imageModel: imageModelOptions[0].value }))
+  }, [config.imageModel, imageModelOptions])
 
   const update = <K extends keyof DetailPageConfig>(
     key: K,
@@ -183,7 +183,7 @@ export function DetailPagePage() {
     ...option,
     label: option.value === 'smart' ? t('Smart') : option.label,
   }))
-  const modelOptions = imageModels.map((name) => ({ label: name, value: name }))
+  const modelOptions = imageModelOptions
   const resolutionOptions = TRY_ON_SIZES.map((size) => ({
     label: size,
     value: size,
