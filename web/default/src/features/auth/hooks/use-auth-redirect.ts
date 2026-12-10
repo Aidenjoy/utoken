@@ -88,7 +88,7 @@ export function useAuthRedirect() {
     }
 
     // Navigate to target page
-    const targetPath = redirectTo || '/dashboard'
+    const targetPath = redirectTo || '/canvas'
     navigate({ to: targetPath, replace: true })
   }
 

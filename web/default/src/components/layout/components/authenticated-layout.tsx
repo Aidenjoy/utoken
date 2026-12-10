@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { AnimatedOutlet } from '@/components/page-transition'
+import { ProfileDropdown } from '@/components/profile-dropdown'
 import { SkipToMain } from '@/components/skip-to-main'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { LayoutProvider } from '@/context/layout-provider'
@@ -24,8 +25,9 @@ import { SearchProvider } from '@/context/search-provider'
 import { getCookie } from '@/lib/cookies'
 import { cn } from '@/lib/utils'
 
-import { AppHeader } from './app-header'
 import { AppSidebar } from './app-sidebar'
+import { Header } from './header'
+import { SystemBrand } from './system-brand'
 
 type AuthenticatedLayoutProps = {
   children?: React.ReactNode
@@ -39,7 +41,12 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
       <SearchProvider>
         <SidebarProvider defaultOpen={defaultOpen} className='flex-col'>
           <SkipToMain />
-          <AppHeader />
+          <Header>
+            <SystemBrand variant='inline' />
+            <div className='ms-auto'>
+              <ProfileDropdown />
+            </div>
+          </Header>
           <div className='flex min-h-0 w-full flex-1'>
             <AppSidebar />
             <SidebarInset
