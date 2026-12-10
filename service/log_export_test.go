@@ -72,7 +72,7 @@ func readExportCSV(t *testing.T, taskID string) (string, [][]string) {
 	return string(data), rows
 }
 
-// TestLogExportUsageCSV 使用日志导出口径：表头（tokens 六列 + 金额带币种表头）、
+// TestLogExportUsageCSV 使用日志导出口径：表头（tokens 六列 + 费率列 + 金额带币种表头）、
 // 快照金额纯数字（Excel 货币自动格式回归）、利润=下游实付−渠道实收、
 // 退款行带符号、无快照行留空（绝不现算）、原始 tokens 回退缩放快照。
 func TestLogExportUsageCSV(t *testing.T) {
@@ -91,7 +91,7 @@ func TestLogExportUsageCSV(t *testing.T) {
 	require.NoError(t, model.LOG_DB.Create(&model.Log{
 		CreatedAt: 1700000000, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1",
 		Quota: 10000, PromptTokens: 100, CompletionTokens: 50, ChannelId: 1,
-		RequestId: "req-1", Other: string(data),
+		RequestId: "req-1", UpstreamRequestId: "up-1", Other: string(data),
 	}).Error)
 
 	// 退款行：下游实付 −10000，快照带符号（应收 −5000、回补 −1000、实收 −4000）。
@@ -138,24 +138,25 @@ func TestLogExportUsageCSV(t *testing.T) {
 
 	_, rows := readExportCSV(t, task.TaskID)
 	require.Len(t, rows, 5)
-	assert.Equal(t, []string{"时间", "请求ID", "渠道", "模型", "原始tokens输入", "原始tokens输出", "原始tokens缓存", "tokens输入", "tokens输出", "tokens缓存", "下游实付(¥)", "渠道应收(¥)", "渠道实收(¥)", "利润(¥)", "优惠状态"}, rows[0])
-	assert.Equal(t, "req-1", rows[1][1])
-	assert.Equal(t, []string{"100", "50", "0", "100", "50", "0"}, rows[1][4:10], "无缩放行原始=计费，缓存 0")
-	assert.Equal(t, "0.020000", rows[1][10])
-	assert.Equal(t, "0.010000", rows[1][11])
-	assert.Equal(t, "0.008000", rows[1][12])
-	assert.Equal(t, "0.012000", rows[1][13], "利润=下游实付−渠道实收")
-	assert.NotContains(t, rows[1][10], "¥", "金额单元格不带符号（Excel 货币自动格式仅 2 位小数）")
-	assert.Contains(t, rows[1][14], "余额抵扣")
-	assert.Equal(t, "-0.020000", rows[2][10], "退款行下游实付带负号")
-	assert.Contains(t, rows[2][14], "余额回补")
-	assert.Equal(t, "req-3", rows[3][1])
-	assert.Empty(t, rows[3][11], "无快照应收留空")
-	assert.Empty(t, rows[3][12], "无快照实收留空")
-	assert.Empty(t, rows[3][13], "无快照利润留空")
-	assert.Equal(t, "—", rows[3][14])
-	assert.Equal(t, "req-4", rows[4][1])
-	assert.Equal(t, []string{"400", "100", "250", "400", "30", "250"}, rows[4][4:10], "原始输出回退缩放快照，缓存两口径同值")
+	assert.Equal(t, []string{"请求ID", "上游请求ID", "时间", "渠道", "模型", "原始tokens输入", "原始tokens输出", "原始tokens缓存", "费率", "tokens输入", "tokens输出", "tokens缓存", "下游实付(¥)", "渠道应收(¥)", "渠道实收(¥)", "利润(¥)", "优惠状态"}, rows[0])
+	assert.Equal(t, "req-1", rows[1][0], "请求 ID 在时间列前")
+	assert.Equal(t, "up-1", rows[1][1], "上游请求 ID 紧随请求 ID")
+	assert.Equal(t, []string{"100", "50", "0", "1", "100", "50", "0"}, rows[1][5:12], "无缩放行原始=计费、费率 1，缓存 0")
+	assert.Equal(t, "0.020000", rows[1][12])
+	assert.Equal(t, "0.010000", rows[1][13])
+	assert.Equal(t, "0.008000", rows[1][14])
+	assert.Equal(t, "0.012000", rows[1][15], "利润=下游实付−渠道实收")
+	assert.NotContains(t, rows[1][12], "¥", "金额单元格不带符号（Excel 货币自动格式仅 2 位小数）")
+	assert.Contains(t, rows[1][16], "余额抵扣")
+	assert.Equal(t, "-0.020000", rows[2][12], "退款行下游实付带负号")
+	assert.Contains(t, rows[2][16], "余额回补")
+	assert.Equal(t, "req-3", rows[3][0])
+	assert.Empty(t, rows[3][13], "无快照应收留空")
+	assert.Empty(t, rows[3][14], "无快照实收留空")
+	assert.Empty(t, rows[3][15], "无快照利润留空")
+	assert.Equal(t, "—", rows[3][16])
+	assert.Equal(t, "req-4", rows[4][0])
+	assert.Equal(t, []string{"400", "100", "250", "0.3", "400", "30", "250"}, rows[4][5:12], "原始输出回退缩放快照、费率 0.3，缓存两口径同值")
 }
 
 // TestLogExportTaskCSV 任务日志导出：任务维度快照列、老任务应收回退实收。
