@@ -90,11 +90,6 @@ export function useSidebarData(): SidebarData {
           icon: Camera,
         },
         {
-          title: t('Asset library'),
-          url: '/director/source-assets',
-          icon: Images,
-        },
-        {
           title: t('Model Settings'),
           url: '/director/settings',
           icon: Settings2,

@@ -311,6 +311,15 @@ func (a *TaskAdaptor) GetChannelName() string {
 	return ChannelName
 }
 
+// MarshalUnifiedRequestBody converts the shared video request to the Ark content format.
+func MarshalUnifiedRequestBody(req *relaycommon.TaskSubmitReq) ([]byte, error) {
+	payload, err := (&TaskAdaptor{}).convertToRequestPayload(req)
+	if err != nil {
+		return nil, err
+	}
+	return common.Marshal(payload)
+}
+
 func (a *TaskAdaptor) convertToRequestPayload(req *relaycommon.TaskSubmitReq) (*requestPayload, error) {
 	r := requestPayload{
 		Model:   req.Model,
