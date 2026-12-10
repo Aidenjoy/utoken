@@ -3,11 +3,11 @@ package controller
 import (
 	"errors"
 	"fmt"
-	"github.com/QuantumNous/new-api/dto"
 	"net/http"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/service/director"
 	"github.com/gin-gonic/gin"
 )
@@ -44,10 +44,13 @@ func CreativeImageGeneration(c *gin.Context) {
 			err = &director.RelayError{Status: http.StatusBadGateway}
 		}
 	}
-	status := http.StatusBadRequest
 	var relayErr *director.RelayError
-	if errors.As(err, &relayErr) {
-		status = relayErr.Status
+	if !errors.As(err, &relayErr) {
+		relayErr = &director.RelayError{Status: http.StatusBadRequest}
 	}
-	c.JSON(status, gin.H{"error": gin.H{"message": (&director.RelayError{}).Error()}})
+	detail := gin.H{"message": relayErr.Error()}
+	if relayErr.Code != nil {
+		detail["code"] = relayErr.Code
+	}
+	c.JSON(relayErr.Status, gin.H{"error": detail})
 }

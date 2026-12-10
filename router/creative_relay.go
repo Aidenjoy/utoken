@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/QuantumNous/new-api/service"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/director"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -89,7 +89,29 @@ func configureCreativeRelay() {
 		out := httptest.NewRecorder()
 		engine.ServeHTTP(out, req.WithContext(context.WithValue(ctx, userContextKey{}, user)))
 		if out.Code < 200 || out.Code >= 300 {
-			return reject(out.Code)
+			relayErr := &director.RelayError{Status: out.Code}
+			type errorDetail struct {
+				Code    json.RawMessage `json:"code"`
+				Message string          `json:"message"`
+			}
+			var response struct {
+				errorDetail
+				Error *errorDetail `json:"error"`
+			}
+			if common.Unmarshal(out.Body.Bytes(), &response) == nil {
+				detail := response.errorDetail
+				if response.Error != nil {
+					detail = *response.Error
+				}
+				switch common.GetJsonType(detail.Code) {
+				case "string":
+					relayErr.Code = common.JsonRawMessageToString(detail.Code)
+				case "number":
+					relayErr.Code = detail.Code
+				}
+				relayErr.Message = director.MaskRelayErrorDetail(detail.Message)
+			}
+			return nil, relayErr
 		}
 		if category == "video" {
 			taskID := out.Header().Get("X-Creative-Task")

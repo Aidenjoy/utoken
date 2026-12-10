@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,10 +22,23 @@ import (
 var ModelRelay func(context.Context, int, string, string, []byte) ([]byte, error)
 
 type RelayError struct {
-	Status int
+	Status  int
+	Code    any
+	Message string
+}
+
+var relayCredentialPattern = regexp.MustCompile(`(?i)(\bbearer\s+|\b(?:api[_ -]?key|authorization|access[_ -]?token|(?:client[_ -]?)?secret(?:[_ -]?key)?|password)["']?\s*[:=]\s*["']?(?:bearer\s+)?)[^\s"',;}]+|\bsk-[a-z0-9_-]+`)
+
+// MaskRelayErrorDetail removes provider connection details and credentials from public errors.
+func MaskRelayErrorDetail(detail string) string {
+	detail = relayCredentialPattern.ReplaceAllString(detail, "${1}***")
+	return common.MaskSensitiveInfo(strings.TrimSpace(detail))
 }
 
 func (e *RelayError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
 	if e.Status == http.StatusNotFound {
 		return "模型渠道返回 404，请管理员检查渠道接口地址和模型映射"
 	}
