@@ -3,7 +3,9 @@ package router
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"github.com/QuantumNous/new-api/service"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -71,6 +73,13 @@ func configureCreativeRelay() {
 		user, err := model.GetUserCache(userID)
 		if err != nil || user == nil || user.Status != common.UserStatusEnabled {
 			return reject(http.StatusForbidden)
+		}
+		if category == "image" {
+			resolved, resolveErr := service.ResolveSourceAssetURLs(json.RawMessage(data), userID)
+			if resolveErr != nil {
+				return reject(http.StatusBadRequest)
+			}
+			data = resolved
 		}
 		req, err := http.NewRequestWithContext(ctx, method, path, bytes.NewReader(data))
 		if err != nil {

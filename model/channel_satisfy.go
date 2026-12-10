@@ -69,3 +69,64 @@ func isChannelIDInList(list []int, channelID int) bool {
 	}
 	return false
 }
+
+// GetEnabledChannelIdsForGroupModel 返回指定分组下支持 modelName 的启用渠道 ID 列表。
+// 内存缓存开启时走缓存（含归一化模型名回退），否则查 abilities 表。
+// 智能素材（asset://<引用>）挑选同步渠道时用于枚举候选集；无结果返回 nil。
+func GetEnabledChannelIdsForGroupModel(group, modelName string) []int {
+	if group == "" || modelName == "" {
+		return nil
+	}
+	if !common.MemoryCacheEnabled {
+		return getEnabledChannelIdsForGroupModelDB(group, modelName)
+	}
+
+	channelSyncLock.RLock()
+	defer channelSyncLock.RUnlock()
+
+	if group2model2channels == nil {
+		return nil
+	}
+	if ids := group2model2channels[group][modelName]; len(ids) > 0 {
+		return append([]int(nil), ids...)
+	}
+	normalized := ratio_setting.FormatMatchingModelName(modelName)
+	if normalized != "" && normalized != modelName {
+		if ids := group2model2channels[group][normalized]; len(ids) > 0 {
+			return append([]int(nil), ids...)
+		}
+	}
+	return nil
+}
+
+func getEnabledChannelIdsForGroupModelDB(group, modelName string) []int {
+	ids := pluckAbilityChannelIds(group, modelName)
+	if len(ids) > 0 {
+		return ids
+	}
+	normalized := ratio_setting.FormatMatchingModelName(modelName)
+	if normalized == "" || normalized == modelName {
+		return nil
+	}
+	return pluckAbilityChannelIds(group, normalized)
+}
+
+func pluckAbilityChannelIds(group, modelName string) []int {
+	var ids []int
+	err := DB.Model(&Ability{}).
+		Distinct().
+		Where(map[string]any{"group": group, "model": modelName, "enabled": true}).
+		Pluck("channel_id", &ids).Error
+	if err != nil {
+		return nil
+	}
+	return ids
+}
+
+func ChannelSupportsResolution(channelID int, modelName, resolution string) bool {
+	if resolution == "" {
+		return true
+	}
+	channel, err := CacheGetChannel(channelID)
+	return err == nil && channel != nil && channel.GetSetting().SupportsResolution(modelName, resolution)
+}

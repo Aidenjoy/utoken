@@ -499,6 +499,10 @@ func RelayTask(c *gin.Context) {
 		return
 	}
 
+	if channel, exists := c.Get("creative_asset_channel"); exists {
+		relayInfo.LockedChannel = channel
+	}
+
 	var result *relay.TaskSubmitResult
 	var taskErr *dto.TaskError
 	defer func() {
@@ -616,6 +620,9 @@ func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
 }
 
 func shouldRetryTaskRelay(c *gin.Context, channelId int, taskErr *dto.TaskError, retryTimes int) bool {
+	if _, exists := c.Get("creative_asset_channel"); exists {
+		return false
+	}
 	if taskErr == nil {
 		return false
 	}

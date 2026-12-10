@@ -111,7 +111,23 @@ func Distribute() func(c *gin.Context) {
 					}
 				}
 
-				if preferredChannelID, found := service.GetPreferredChannelByAffinity(c, modelRequest.Model, usingGroup); found {
+				if c.GetBool("creative_session_relay") && c.Request.URL.Path == "/v1/video/generations" {
+					locked, assetErr := ResolveAssetLockedChannelId(c, c.GetInt("id"), modelRequest.Model, usingGroup, ExtractRequestedResolution(c), 0)
+					if assetErr == nil && locked > 0 {
+						channel, selectGroup, assetErr = selectAssetLockedChannel(c, locked, modelRequest.Model, usingGroup)
+						if assetErr == nil {
+							assetErr = preflightAssetRefsForChannel(c, locked)
+						}
+						if assetErr == nil {
+							c.Set("creative_asset_channel", channel)
+						}
+					}
+					if assetErr != nil {
+						abortWithOpenAiMessage(c, http.StatusBadRequest, assetErr.Error())
+						return
+					}
+				}
+				if preferredChannelID, found := service.GetPreferredChannelByAffinity(c, modelRequest.Model, usingGroup); channel == nil && found {
 					affinityUsable := false
 					preferred, err := model.CacheGetChannel(preferredChannelID)
 					if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled &&

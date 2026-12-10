@@ -18,6 +18,7 @@ func SetApiRouter(router *gin.Engine) {
 	apiRouter.Use(middleware.BodyStorageCleanup()) // 清理请求体存储
 	apiRouter.Use(middleware.GlobalAPIRateLimit())
 	configureCreativeRelay()
+	registerSourceAssetRoutes(router)
 	registerDirectorRoutes(apiRouter)
 	registerCanvasRoutes(apiRouter)
 	creative := apiRouter.Group("/creative", middleware.UserAuth())

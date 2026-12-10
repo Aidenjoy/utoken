@@ -2,6 +2,9 @@ package model
 
 // migrateCreativeTables adds creative business tables while preserving existing records.
 func migrateCreativeTables() error {
+	if err := migrateSourceAssets(); err != nil {
+		return err
+	}
 	return DB.AutoMigrate(
 		&DirectorProject{}, &DirectorEpisode{}, &DirectorCharacter{},
 		&DirectorScene{}, &DirectorProp{}, &DirectorStoryboard{},
