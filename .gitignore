@@ -58,3 +58,7 @@ __pycache__/
 
 # 小程序（本地开发，不提交）
 utoken-app/
+
+# 创作平台本地工程数据与遗留构建产物（不入库）
+.workbuddy/
+web/classic/

@@ -810,6 +810,23 @@ func DirectorGetVideoGeneration(c *gin.Context) {
 	common.ApiSuccess(c, g)
 }
 
+// DirectorCancelVideoGeneration 取消未完成的视频任务，响应区分上游取消与仅本地取消
+func DirectorCancelVideoGeneration(c *gin.Context) {
+	var req struct {
+		ID int `json:"id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.ID <= 0 {
+		common.ApiErrorMsg(c, "任务ID不能为空")
+		return
+	}
+	upstreamCancelled, note, err := directorVideoSvc.CancelGeneration(c.GetInt("id"), req.ID)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"upstreamCancelled": upstreamCancelled, "note": note})
+}
+
 // DirectorGetVideoGenerationList 视频生成任务列表（非管理员强制只看自己）
 func DirectorGetVideoGenerationList(c *gin.Context) {
 	page, pageSize := directorPage(c)

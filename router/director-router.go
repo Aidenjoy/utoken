@@ -9,7 +9,7 @@ import (
 )
 
 // registerDirectorRoutes 云导演（Cloud Director）业务路由，所有登录用户可用。
-// 内部 AI 调用经用户专属令牌回环网关 /v1/* 端点，计费计到调用者本人账户。
+// 内部 AI 调用直连用户配置的外部模型服务，平台不做任何计费。
 func registerDirectorRoutes(apiRouter *gin.RouterGroup) {
 	// Browser video and download requests carry a session cookie, without an API user header.
 	apiRouter.GET("/director/edit/file/:id/:digest", middleware.TryUserAuth(), controller.DirectorGetEditFile)
@@ -20,10 +20,22 @@ func registerDirectorRoutes(apiRouter *gin.RouterGroup) {
 		directorRoute.Use(creativeSubmit)
 	}
 
-	// 模型设定与内部令牌
+	// 模型服务绑定
 	{
 		directorRoute.GET("/settings", controller.DirectorGetSettings)
 		directorRoute.PUT("/settings", controller.DirectorUpdateSettings)
+	}
+
+	// 用户自备模型服务（BYOK）：增删改查、连接测试与模型列表
+	{
+		modelServiceRoute := apiRouter.Group("/creative/model-services")
+		modelServiceRoute.Use(middleware.UserAuth())
+		modelServiceRoute.GET("", controller.CreativeListModelServices)
+		modelServiceRoute.POST("", controller.CreativeCreateModelService)
+		modelServiceRoute.POST("/test", controller.CreativeTestModelService)
+		modelServiceRoute.PUT("/:id", controller.CreativeUpdateModelService)
+		modelServiceRoute.DELETE("/:id", controller.CreativeDeleteModelService)
+		modelServiceRoute.GET("/:id/models", controller.CreativeListServiceModels)
 	}
 
 	// 项目（短剧/电商/广告/日常由 category 区分）
@@ -103,6 +115,7 @@ func registerDirectorRoutes(apiRouter *gin.RouterGroup) {
 		directorRoute.GET("/imageGeneration/list", controller.DirectorGetImageGenerationList)
 		directorRoute.GET("/videoGeneration", controller.DirectorGetVideoGeneration)
 		directorRoute.GET("/videoGeneration/list", controller.DirectorGetVideoGenerationList)
+		directorRoute.POST("/videoGeneration/cancel", controller.DirectorCancelVideoGeneration)
 	}
 
 	// 在线剪辑
@@ -126,11 +139,5 @@ func registerDirectorRoutes(apiRouter *gin.RouterGroup) {
 		directorRoute.POST("/asset/category", controller.DirectorCreateAssetCategory)
 		directorRoute.PUT("/asset/category", controller.DirectorUpdateAssetCategory)
 		directorRoute.DELETE("/asset/category", controller.DirectorDeleteAssetCategory)
-	}
-
-	// 实体图片同步渠道素材库（asset_id 映射）
-	{
-		directorRoute.POST("/asset/sync", controller.DirectorSyncEntityAsset)
-		directorRoute.GET("/asset/entity/list", controller.DirectorGetEntityAssetList)
 	}
 }

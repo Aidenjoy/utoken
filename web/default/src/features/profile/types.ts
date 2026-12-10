@@ -30,211 +30,32 @@ export interface ApiResponse<T = unknown> {
 }
 
 /**
- * User profile data
+ * 用户身份信息。创作平台只返回身份与界面偏好，
+ * 不包含余额、额度、请求数、折扣、邀请或任何资金语义字段。
  */
 export interface UserProfile {
-  /** User ID */
   id: number
-  /** Username */
   username: string
-  /** Display name */
-  display_name: string
-  /** User role (1=普通用户, 10=管理员, 100=超级管理员) */
-  role: number
-  /** Email address */
+  display_name?: string
   email?: string
-  /** User group */
-  group: string
-  /** Current quota balance */
-  quota: number
-  /** Total used quota */
-  used_quota: number
-  /** Total request count */
-  request_count: number
-  /** Account status (1=启用, 2=禁用, 3=待审核, 4=已删除) */
+  role: number
   status: number
-  /** Access token (system token) */
-  access_token?: string
-  /** Affiliate code */
-  aff_code?: string
-  /** Number of successful affiliate invites */
-  aff_count: number
-  /** Affiliate quota (pending rewards) */
-  aff_quota: number
-  /** Total affiliate quota earned (historical) */
-  aff_history_quota: number
-  /** Invite user ID */
-  invite_user_id?: number
-  /**
-   * Per-model pay multipliers configured for this account
-   * (model name → ratio in (0, 1]); empty/absent means original price.
-   * Only sent by `/api/user/self` for the owner's own profile display.
-   */
-  model_discounts?: Record<string, number>
-  /** Account creation timestamp */
-  created_time: number
-  /** User settings (JSON string) */
+  /** 用户界面偏好（后端以 JSON 字符串下发） */
   setting?: string
-  /** WeChat ID (OAuth) */
-  wechat_id?: string
-  /** GitHub ID (OAuth) */
-  github_id?: string
-  /** Discord ID (OAuth) */
-  discord_id?: string
-  /** OIDC ID (OAuth) */
-  oidc_id?: string
-  /** Telegram ID (OAuth) */
-  telegram_id?: string
-  /** LinuxDO ID (OAuth) */
-  linux_do_id?: string
 }
-
-/**
- * Notification type
- */
-export type NotifyType = 'email' | 'webhook' | 'bark' | 'gotify'
 
 /**
  * Parsed user settings
  */
 export interface UserSettings {
-  /** Notification type */
-  notify_type?: NotifyType
-  /** Quota warning threshold */
-  quota_warning_threshold?: number
-  /** Webhook URL */
-  webhook_url?: string
-  /** Webhook secret */
-  webhook_secret?: string
-  /** Notification email */
-  notification_email?: string
-  /** Bark URL */
-  bark_url?: string
-  /** Gotify server URL */
-  gotify_url?: string
-  /** Gotify application token */
-  gotify_token?: string
-  /** Gotify message priority (0-10) */
-  gotify_priority?: number
-  /** Accept unset model ratio model */
-  accept_unset_model_ratio_model?: boolean
-  /** Record IP log */
-  record_ip_log?: boolean
-  /** Receive upstream model update notifications (admin only) */
-  upstream_model_update_notify_enabled?: boolean
   /** Preferred interface/API response language */
   language?: string
 }
 
 /**
- * User update request
+ * 用户可修改的身份字段
  */
 export interface UpdateUserRequest {
   display_name?: string
-  password?: string
-  original_password?: string
-}
-
-/**
- * User settings update request
- */
-export interface UpdateUserSettingsRequest {
-  notify_type?: string
-  quota_warning_threshold?: number
-  webhook_url?: string
-  webhook_secret?: string
-  notification_email?: string
-  bark_url?: string
-  gotify_url?: string
-  gotify_token?: string
-  gotify_priority?: number
-  accept_unset_model_ratio_model?: boolean
-  record_ip_log?: boolean
-  upstream_model_update_notify_enabled?: boolean
-}
-
-/**
- * Account deletion request
- */
-export interface DeleteAccountRequest {
-  password?: string
-}
-
-/**
- * Account binding item
- */
-export interface BindingItem {
-  id: string
-  label: string
-  icon: React.ElementType
-  value?: string
-  isBound: boolean
-  isEnabled: boolean
-  onBind: () => void
-}
-
-/**
- * Two-Factor Authentication Status
- */
-export interface TwoFAStatus {
-  enabled: boolean
-  locked: boolean
-  backup_codes_remaining: number
-}
-
-/**
- * Two-Factor Authentication Setup Data
- */
-export interface TwoFASetupData {
-  secret: string
-  qr_code_data: string
-  backup_codes: string[]
-}
-
-// ============================================================================
-// Checkin Type Definitions
-// ============================================================================
-
-/**
- * Checkin record for a specific date
- */
-export interface CheckinRecord {
-  /** Check-in date (YYYY-MM-DD) */
-  checkin_date: string
-  /** Quota awarded for this check-in */
-  quota_awarded: number
-}
-
-/**
- * Checkin statistics
- */
-export interface CheckinStats {
-  /** Whether user has checked in today */
-  checked_in_today: boolean
-  /** Total number of check-ins */
-  total_checkins: number
-  /** Total quota earned from check-ins */
-  total_quota: number
-  /** Current month check-in count */
-  checkin_count: number
-  /** Check-in records for the queried month */
-  records: CheckinRecord[]
-}
-
-/**
- * Check-in status response
- */
-export interface CheckinStatusResponse {
-  /** Whether check-in feature is enabled */
-  enabled: boolean
-  /** Check-in statistics */
-  stats: CheckinStats
-}
-
-/**
- * Check-in action response
- */
-export interface CheckinResponse {
-  /** Quota awarded for this check-in */
-  quota_awarded: number
+  language?: string
 }

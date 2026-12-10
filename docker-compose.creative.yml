@@ -1,6 +1,9 @@
+# 纯 AI 创作业务平台独立部署配置。
+# 不依赖原中转站的 MySQL、Redis、日志库或密钥：默认使用容器内 SQLite 与本地数据卷。
+# 需要外部数据库或 Redis 时按需打开对应环境变量。
 services:
   creative:
-    image: ${CREATIVE_IMAGE:?Set the creative image tag}
+    image: ${CREATIVE_IMAGE:-yunb-creative:latest}
     build:
       context: .
     restart: unless-stopped
@@ -11,23 +14,36 @@ services:
     volumes:
       - creative_data:/data
     environment:
-      APP_MODE: creative
-      SQL_DSN: ${SQL_DSN:?Set the shared MySQL DSN}
-      LOG_SQL_DSN: ${LOG_SQL_DSN:-}
-      REDIS_CONN_STRING: ${REDIS_CONN_STRING:?Set the shared Redis connection}
-      SESSION_SECRET: ${SESSION_SECRET:?Set the shared session secret}
-      CRYPTO_SECRET: ${CRYPTO_SECRET:?Set the shared crypto secret}
+      # 独立数据库：留空即使用 /data 下的 SQLite；可改为独立 MySQL/PostgreSQL DSN
+      SQL_DSN: ${SQL_DSN:-}
+      SQLITE_PATH: ${SQLITE_PATH:-/data/creative.db}
+      # 独立 Redis：留空即使用进程内缓存与本地执行器租约
+      REDIS_CONN_STRING: ${REDIS_CONN_STRING:-}
+      # 平台自有密钥，必须自行生成，不得与原中转站共用
+      SESSION_SECRET: ${SESSION_SECRET:?Set a platform-owned session secret}
+      CRYPTO_SECRET: ${CRYPTO_SECRET:?Set a platform-owned crypto secret for model API Keys}
       CREATIVE_BASE_URL: ${CREATIVE_BASE_URL:?Set the creative HTTPS origin}
-      UTOKEN_BASE_URL: ${UTOKEN_BASE_URL:?Set the account HTTPS origin}
+      CREATIVE_SITE_NAME: ${CREATIVE_SITE_NAME:-}
+      CREATIVE_LOGO_URL: ${CREATIVE_LOGO_URL:-}
+      # 首个管理员账号（仅在空库首次启动时生效）
+      CREATIVE_ROOT_PASSWORD: ${CREATIVE_ROOT_PASSWORD:-}
+      # 外部模型服务访问控制
+      CREATIVE_MODEL_ALLOWED_HOSTS: ${CREATIVE_MODEL_ALLOWED_HOSTS:-}
+      CREATIVE_MODEL_ALLOW_LOOPBACK: ${CREATIVE_MODEL_ALLOW_LOOPBACK:-false}
+      CREATIVE_MODEL_TIMEOUT_SECONDS: ${CREATIVE_MODEL_TIMEOUT_SECONDS:-600}
+      # 剪辑渲染
       CREATIVE_RENDER_CONCURRENCY: ${CREATIVE_RENDER_CONCURRENCY:-1}
       CREATIVE_FFMPEG_THREADS: ${CREATIVE_FFMPEG_THREADS:-2}
       CREATIVE_RENDER_TIMEOUT_SECONDS: ${CREATIVE_RENDER_TIMEOUT_SECONDS:-900}
-      CREATIVE_RENDER_REQUIRE_TOS: "true"
-      TOS_ACCESS_KEY: ${TOS_ACCESS_KEY:?Set TOS access key}
-      TOS_SECRET_KEY: ${TOS_SECRET_KEY:?Set TOS secret key}
-      TOS_BUCKET: ${TOS_BUCKET:?Set TOS bucket}
-      TOS_ENDPOINT: ${TOS_ENDPOINT:?Set TOS endpoint}
-      TOS_REGION: ${TOS_REGION:?Set TOS region}
+      # 单任务滤镜缓冲内存预算（MB），按并发数均分；超限时间轴会在启动 ffmpeg 前被拒绝
+      CREATIVE_RENDER_MEMORY_BUDGET_MB: ${CREATIVE_RENDER_MEMORY_BUDGET_MB:-4096}
+      CREATIVE_RENDER_REQUIRE_TOS: ${CREATIVE_RENDER_REQUIRE_TOS:-false}
+      # 对象存储（素材与成片）
+      TOS_ACCESS_KEY: ${TOS_ACCESS_KEY:-}
+      TOS_SECRET_KEY: ${TOS_SECRET_KEY:-}
+      TOS_BUCKET: ${TOS_BUCKET:-}
+      TOS_ENDPOINT: ${TOS_ENDPOINT:-}
+      TOS_REGION: ${TOS_REGION:-}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/healthz"]
       interval: 30s

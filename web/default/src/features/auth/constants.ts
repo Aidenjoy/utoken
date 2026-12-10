@@ -23,19 +23,20 @@ import { z } from 'zod'
 // ============================================================================
 
 export const loginFormSchema = z.object({
-  username: z.string().min(1, 'Please enter your username or email'),
+  username: z.string().min(1, 'Please enter your username'),
   password: z.string().min(1, 'Please enter your password'),
 })
 
 export const registerFormSchema = z
   .object({
     username: z.string().min(1, 'Please enter your username'),
+    displayName: z.string().optional(),
     email: z.string().optional(),
     password: z
       .string()
       .min(1, 'Please enter your password')
-      .min(8, 'Password must be between 8 and 20 characters')
-      .max(20, 'Password must be at most 20 characters long'),
+      .min(8, 'Password must be at least 8 characters')
+      .max(64, 'Password must be at most 64 characters long'),
     confirmPassword: z.string().min(1, 'Please confirm your password'),
   })
   .refine((data) => data.password === data.confirmPassword, {
@@ -43,36 +44,9 @@ export const registerFormSchema = z
     path: ['confirmPassword'],
   })
 
-export const forgotPasswordFormSchema = z.object({
-  email: z.string().email({
-    message: 'Please enter a valid email address',
-  }),
-})
-
-export const otpFormSchema = z.object({
-  otp: z.string().min(1, 'Please enter a code.'),
-})
-
 // ============================================================================
 // Validation Constants
 // ============================================================================
 
 export const PASSWORD_MIN_LENGTH = 8
-export const PASSWORD_MAX_LENGTH = 20
-export const OTP_LENGTH = 6
-export const BACKUP_CODE_LENGTH = 9 // XXXX-XXXX format
-export const BACKUP_CODE_REGEX = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/i
-export const OTP_REGEX = /^\d{6}$/
-
-// ============================================================================
-// Countdown Constants
-// ============================================================================
-
-export const EMAIL_VERIFICATION_COUNTDOWN = 60 // seconds
-export const PASSWORD_RESET_COUNTDOWN = 60 // seconds
-
-// ============================================================================
-// OAuth Constants
-// ============================================================================
-
-export const OAUTH_BIND_STORAGE_KEY = 'oauth:binding:result'
+export const PASSWORD_MAX_LENGTH = 64

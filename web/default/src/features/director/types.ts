@@ -253,17 +253,6 @@ export interface DirectorAssetCategory {
   name: string
 }
 
-// 实体图片同步渠道素材库后的 asset_id 映射（后端按当前视频模型过滤）
-export interface DirectorEntityAsset {
-  id: number
-  entityType: string
-  entityId: number
-  model: string
-  channelId: number
-  assetId: string
-  status: string
-}
-
 export interface AssetListParams {
   projectId?: number
   episodeId?: number
@@ -279,28 +268,22 @@ export interface AssetListParams {
 // 模型设定与流水线
 // ----------------------------------------------------------------------------
 
+/** 各能力绑定的模型服务与模型；服务归属由后端按当前用户校验。 */
 export interface DirectorModelSettings {
   id: number
   userId: number
+  textServiceId: number
+  imageServiceId: number
+  videoServiceId: number
+  audioServiceId: number
   textModel: string
   imageModel: string
   videoModel: string
   audioModel: string
 }
 
-export interface DirectorTokenInfo {
-  tokenId: number
-  name: string
-}
-
 export interface DirectorSettingsResponse {
   settings: DirectorModelSettings | null
-  // 语言/图片/视频三项能力各自绑定的模型 Key，未绑定时为 null
-  tokens: {
-    text: DirectorTokenInfo | null
-    image: DirectorTokenInfo | null
-    video: DirectorTokenInfo | null
-  }
 }
 
 export interface DirectorPipelineStep {

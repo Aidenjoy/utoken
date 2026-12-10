@@ -103,30 +103,27 @@ type srcCharacter struct {
 	Description     string
 	Appearance      string
 	Prompt          string
-	Personality     string
 	ImageURL        string
 	Source          string
 	ReferenceImages string
-	SeedValue       string
 	SortOrder       int
 }
 
 func (srcCharacter) TableName() string { return "drama_characters" }
 
 type srcScene struct {
-	ID              uint           `gorm:"column:id;primaryKey"`
-	CreatedAt       time.Time      `gorm:"column:created_at"`
-	UpdatedAt       time.Time      `gorm:"column:updated_at"`
-	DeletedAt       gorm.DeletedAt `gorm:"column:deleted_at"`
-	DramaID         uint
-	EpisodeID       *uint
-	Location        string
-	Time            string
-	Prompt          string
-	StoryboardCount int
-	ImageURL        string
-	Source          string
-	Status          string
+	ID        uint           `gorm:"column:id;primaryKey"`
+	CreatedAt time.Time      `gorm:"column:created_at"`
+	UpdatedAt time.Time      `gorm:"column:updated_at"`
+	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at"`
+	DramaID   uint
+	EpisodeID *uint
+	Location  string
+	Time      string
+	Prompt    string
+	ImageURL  string
+	Source    string
+	Status    string
 }
 
 func (srcScene) TableName() string { return "drama_scenes" }
@@ -167,16 +164,11 @@ type srcStoryboard struct {
 	ImagePrompt      string
 	VideoPrompt      string
 	BgmPrompt        string
-	SoundEffect      string
 	Description      string
 	Duration         int
 	FirstFrameImage  string
-	LastFrameImage   string
-	ComposedImage    string
 	ReferenceImages  string
 	VideoURL         string
-	SubtitleURL      string
-	ComposedVideoURL string
 	Status           string
 }
 
@@ -193,10 +185,8 @@ type srcImageGeneration struct {
 	CharacterID     *uint
 	PropID          *uint
 	ImageType       string
-	FrameType       string
 	Provider        string
 	Prompt          string
-	NegativePrompt  string
 	Model           string
 	Size            string
 	Seed            int64
@@ -218,7 +208,6 @@ type srcVideoGeneration struct {
 	DeletedAt          gorm.DeletedAt `gorm:"column:deleted_at"`
 	StoryboardID       *uint
 	DramaID            *uint
-	ImageGenID         *uint
 	Provider           string
 	Prompt             string
 	Model              string

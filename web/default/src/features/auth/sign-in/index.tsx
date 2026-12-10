@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Link, useSearch } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
+import { AttributionNotice } from '@/features/legal'
 import { useStatus } from '@/hooks/use-status'
 
 import { AuthLayout } from '../auth-layout'
@@ -59,6 +60,8 @@ export function SignIn() {
           status={status}
           className='text-center'
         />
+
+        <AttributionNotice className='text-center' />
       </div>
     </AuthLayout>
   )

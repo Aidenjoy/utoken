@@ -71,37 +71,21 @@ func directorPage(c *gin.Context) (int, int) {
 	return directorQueryInt(c, "p"), directorQueryInt(c, "page_size")
 }
 
-// directorOwnerFilter 解析归属用户过滤：仅管理员生效，默认只看自己；
-// 显式传 userId=0 查看全部用户，userId=N 查看指定用户。
-// 非管理员恒返回当前用户 ID 且 isAdmin=false（强制只看自己、不返回用户名）。
+// directorOwnerFilter 解析归属用户过滤：创作平台强制只看当前登录用户。
+// 不提供任何跨用户查看能力，避免通过 userId 参数读取他人项目与素材。
 func directorOwnerFilter(c *gin.Context) (userID int, isAdmin bool) {
-	if !model.IsAdmin(c.GetInt("id")) {
-		return c.GetInt("id"), false
-	}
-	if c.Query("userId") == "" {
-		return c.GetInt("id"), true
-	}
-	return directorQueryInt(c, "userId"), true
+	return c.GetInt("id"), false
 }
 
-// directorOwned 校验单条记录归属：所有者或管理员可访问。
+// directorOwned 校验单条记录归属：仅所有者可访问。
 // 越权时调用方按"记录不存在"响应，避免通过错误差异探测他人数据 ID。
 func directorOwned(c *gin.Context, ownerID int) bool {
-	userID := c.GetInt("id")
-	return ownerID == userID || model.IsAdmin(userID)
+	return ownerID == c.GetInt("id")
 }
 
-// directorGenListUserScope 生成任务列表的归属过滤：非管理员强制只看自己；
-// 管理员显式传 userId 时按其值（0=全部，N=指定），缺省返回 0 不过滤
-// （管理员可进入任意项目工作室，需看到项目内所有任务）。
+// directorGenListUserScope 生成任务列表的归属过滤：恒为当前登录用户。
 func directorGenListUserScope(c *gin.Context) int {
-	if !model.IsAdmin(c.GetInt("id")) {
-		return c.GetInt("id")
-	}
-	if c.Query("userId") == "" {
-		return 0
-	}
-	return directorQueryInt(c, "userId")
+	return c.GetInt("id")
 }
 
 // directorPageResult 统一分页返回结构

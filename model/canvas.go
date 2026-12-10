@@ -84,27 +84,30 @@ func PermanentDeleteCanvasProject(id, userID int) error {
 
 // CanvasGeneration 画布节点生成任务（图片同步回环 / 视频异步任务，前端轮询本表 ）
 type CanvasGeneration struct {
-	ID              int    `json:"id" gorm:"primaryKey"`
-	CreatedAt       int64  `json:"createdAt" gorm:"index"`
-	UpdatedAt       int64  `json:"updatedAt"`
-	UserID          int    `json:"userId" gorm:"index"`
-	ProjectID       int    `json:"projectId" gorm:"index"`
-	NodeID          string `json:"nodeId" gorm:"size:64;index"`
-	Kind            string `json:"kind" gorm:"size:16"`              // image/video/text/audio
-	Prompt          string `json:"prompt" gorm:"type:text"`          // 提示词
-	Model           string `json:"model" gorm:"size:128"`            // 模型
-	Size            string `json:"size" gorm:"size:32"`              // 图片尺寸
-	Duration        int    `json:"duration"`                         // 视频时长(秒)
-	AspectRatio     string `json:"aspectRatio" gorm:"size:16"`       // 视频画幅
-	Resolution      string `json:"resolution" gorm:"size:32"`        // 视频分辨率
-	ReferenceImages string `json:"referenceImages" gorm:"type:text"` // 参考图JSON数组
-	Status          string `json:"status" gorm:"size:32;index"`      // processing/success/failed
-	TaskID          string `json:"taskId" gorm:"size:128"`           // 第三方视频任务ID
-	ResultURL       string `json:"resultUrl" gorm:"size:512"`        // 生成结果地址
-	ResultText      string `json:"resultText" gorm:"type:text"`      // 文本生成结果
-	ResultExtras    string `json:"resultExtras" gorm:"type:text"`    // 多产出结果JSON数组（数量>1时的额外图片URL/文本）
-	ErrorMsg        string `json:"errorMsg" gorm:"type:text"`        // 错误信息
-	CompletedAt     *int64 `json:"completedAt"`                      // 完成时间
+	ID                int    `json:"id" gorm:"primaryKey"`
+	CreatedAt         int64  `json:"createdAt" gorm:"index"`
+	UpdatedAt         int64  `json:"updatedAt"`
+	UserID            int    `json:"userId" gorm:"index"`
+	ProjectID         int    `json:"projectId" gorm:"index"`
+	NodeID            string `json:"nodeId" gorm:"size:64;index"`
+	Kind              string `json:"kind" gorm:"size:16"`              // image/video/text/audio
+	Prompt            string `json:"prompt" gorm:"type:text"`          // 提示词
+	Model             string `json:"model" gorm:"size:128"`            // 模型
+	Size              string `json:"size" gorm:"size:32"`              // 图片尺寸
+	Duration          int    `json:"duration"`                         // 视频时长(秒)
+	AspectRatio       string `json:"aspectRatio" gorm:"size:16"`       // 视频画幅
+	Resolution        string `json:"resolution" gorm:"size:32"`        // 视频分辨率
+	ReferenceImages   string `json:"referenceImages" gorm:"type:text"` // 参考图JSON数组
+	Status            string `json:"status" gorm:"size:32;index"`      // processing/success/failed
+	TaskID            string `json:"taskId" gorm:"size:191"`           // 外部视频任务ID
+	ModelServiceID    int    `json:"modelServiceId" gorm:"index"`
+	CredentialVersion int    `json:"credentialVersion"`
+	SubmissionStatus  string `json:"submissionStatus" gorm:"size:32"` // dispatching/accepted/unknown
+	ResultURL         string `json:"resultUrl" gorm:"size:512"`       // 生成结果地址
+	ResultText        string `json:"resultText" gorm:"type:text"`     // 文本生成结果
+	ResultExtras      string `json:"resultExtras" gorm:"type:text"`   // 多产出结果JSON数组（数量>1时的额外图片URL/文本）
+	ErrorMsg          string `json:"errorMsg" gorm:"type:text"`       // 错误信息
+	CompletedAt       *int64 `json:"completedAt"`                     // 完成时间
 }
 
 func (CanvasGeneration) TableName() string { return "canvas_generations" }
@@ -155,10 +158,11 @@ func ListCanvasGenerations(userID, projectID, page, pageSize int) ([]*CanvasGene
 	return list, total, err
 }
 
-// ListPendingCanvasVideoGenerations 查找未完成的画布视频任务（进程重启后恢复轮询）
+// ListPendingCanvasVideoGenerations 查找未完成的画布视频任务（进程重启后恢复轮询）。
+// 含尚未拿到外部任务 ID 的提交中记录，由调用方按提交状态决定恢复或标记待核查。
 func ListPendingCanvasVideoGenerations() ([]*CanvasGeneration, error) {
 	var list []*CanvasGeneration
-	err := scopedPollQuery(DB).Where("kind = ? AND status = ? AND task_id != ''", "video", DirectorGenStatusProcessing).
+	err := DB.Where("kind = ? AND status = ?", "video", DirectorGenStatusProcessing).
 		Find(&list).Error
 	return list, err
 }

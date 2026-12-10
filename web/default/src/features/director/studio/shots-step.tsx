@@ -53,13 +53,11 @@ import {
   createDirectorStoryboard,
   generateStoryboardImage,
   generateStoryboardPrompt,
-  getDirectorEntityAssets,
   getDirectorImageGenerations,
   getDirectorStoryboards,
   updateDirectorStoryboard,
   uploadDirectorFile,
 } from '../api'
-import { EntityAssetRow } from '../components/entity-asset-row'
 import { MentionEditor } from '../components/mention-editor'
 import {
   formatMentions,
@@ -115,22 +113,6 @@ export function ShotsStep(props: ShotsStepProps) {
     onChange: refresh,
   })
   const isGenerating = (id: number) => tracker.generatingIds.has(id)
-
-  // 镜头图片的 asset_id 映射（仅当前视频模型）；pending 素材 3s 轮询直到激活
-  const assetQueryKey = ['director', 'entity-assets', 'storyboard']
-  const assetQuery = useQuery({
-    queryKey: assetQueryKey,
-    queryFn: () => getDirectorEntityAssets('storyboard'),
-    refetchInterval: (query) =>
-      (query.state.data?.data ?? []).some((a) => a.status === 'pending')
-        ? 3000
-        : false,
-  })
-  const assetByStoryboard = new Map(
-    (assetQuery.data?.data ?? []).map((a) => [a.entityId, a])
-  )
-  const invalidateAssets = () =>
-    queryClient.invalidateQueries({ queryKey: assetQueryKey })
 
   // 首次进入：把仍在 processing 的本分集任务重新纳入跟踪
   const restoredRef = React.useRef(false)
@@ -421,16 +403,6 @@ export function ShotsStep(props: ShotsStepProps) {
             )}
           </Button>
         </div>
-        {s.firstFrameImage && (
-          <div className='border-t px-3 py-2'>
-            <EntityAssetRow
-              entityType='storyboard'
-              entityId={s.id}
-              asset={assetByStoryboard.get(s.id) ?? null}
-              onSynced={invalidateAssets}
-            />
-          </div>
-        )}
       </div>
     )
   }

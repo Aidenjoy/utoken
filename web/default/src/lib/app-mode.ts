@@ -17,9 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import creativePages from '../../creative/pages.json'
-import { getStatus } from './api'
-
-type AppMode = 'creative' | 'full'
 
 export const CREATIVE_HOME = creativePages.home
 
@@ -27,32 +24,13 @@ const creativeWorkspace = new RegExp(
   `^(?:${creativePages.workspace.join('|')})$`
 )
 const creativeAccess = new RegExp(`^(?:${creativePages.access.join('|')})$`)
-let appMode: AppMode = 'creative'
-let appModeRequest: Promise<AppMode> | undefined
 
-/** Resolve the server mode before any route or navigation menu can render. */
-export function loadAppMode(): Promise<AppMode> {
-  const embeddedMode = document.querySelector<HTMLMetaElement>(
-    'meta[name="app-mode"]'
-  )?.content
-  if (embeddedMode === 'creative' || embeddedMode === 'full') {
-    appMode = embeddedMode
-    return Promise.resolve(appMode)
-  }
-
-  // A standalone frontend or Rsbuild dev server does not inject the mode.
-  appModeRequest ??= getStatus()
-    .then((status) => {
-      appMode = status?.app_mode === 'full' ? 'full' : 'creative'
-      return appMode
-    })
-    .catch(() => appMode)
-  return appModeRequest
-}
-
-/** Read the mode already resolved by the root route. */
+/**
+ * 平台只有创作模式一种运行形态，不存在中转站完整模式。
+ * 保留该函数以兼容仍在判断模式的调用方。
+ */
 export function isCreativeMode(): boolean {
-  return appMode === 'creative'
+  return true
 }
 
 /** Match the creative workspaces and their signed-in support pages. */
@@ -68,9 +46,8 @@ export function isCreativePage(pathname: string): boolean {
   )
 }
 
-/** Keep valid login return targets and use the mode's workspace by default. */
+/** Keep valid login return targets and use the creative home by default. */
 export function postLoginPath(redirectTo?: string): string {
-  if (!isCreativeMode()) return redirectTo || '/dashboard'
   if (!redirectTo) return CREATIVE_HOME
 
   try {

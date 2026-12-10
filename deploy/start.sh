@@ -1,13 +1,13 @@
 #!/bin/bash
 # ------------------------------------------------------------------
-# New API 生产环境启动脚本
+# yunb-creative 生产环境启动脚本
 # 用法: ./deploy/start.sh
 # ------------------------------------------------------------------
 set -e
 
 # ---- 配置 --------------------------------------------------------
-APP_NAME="new-api"
-APP_BIN="./new-api"                  # 编译产物路径（项目根目录）
+APP_NAME="creative-server"
+APP_BIN="./creative-server"                  # 编译产物路径（项目根目录）
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"  # 项目根目录
 PID_FILE="$APP_DIR/$APP_NAME.pid"
 LOG_FILE="$APP_DIR/$APP_NAME.log"
@@ -28,7 +28,7 @@ fi
 
 # ---- 检查二进制文件 ------------------------------------------------
 if [ ! -f "$APP_BIN" ]; then
-  echo "[ERROR] 找不到 $APP_BIN，请先执行编译：go build -o new-api"
+  echo "[ERROR] 找不到 $APP_BIN，请先执行编译：go build -o creative-server"
   exit 1
 fi
 

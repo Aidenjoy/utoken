@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -30,6 +32,65 @@ type submissionReceipt struct {
 	Digest string
 	Status int
 	Body   []byte
+}
+
+// localReceipts keeps submission receipts in process memory when Redis is not
+// configured, so a single-instance deployment still rejects blind resubmits.
+// Receipts are lost on restart; the local task table remains the source of truth
+// for submissions whose upstream outcome is unknown.
+var localReceipts = struct {
+	sync.Mutex
+	entries map[string]localReceipt
+}{entries: map[string]localReceipt{}}
+
+type localReceipt struct {
+	value    []byte
+	expireAt time.Time
+}
+
+// reserveSubmission records the pending receipt and reports whether this request
+// owns the key. A second caller with the same key reads it back via loadSubmission.
+func reserveSubmission(ctx context.Context, key string, pending []byte, ttl time.Duration) (bool, error) {
+	if common.RedisEnabled {
+		return common.RDB.SetNX(ctx, key, pending, ttl).Result()
+	}
+	localReceipts.Lock()
+	defer localReceipts.Unlock()
+	now := time.Now()
+	if entry, ok := localReceipts.entries[key]; ok && entry.expireAt.After(now) {
+		return false, nil
+	}
+	localReceipts.entries[key] = localReceipt{value: pending, expireAt: now.Add(ttl)}
+	return true, nil
+}
+
+func loadSubmission(ctx context.Context, key string) ([]byte, error) {
+	if common.RedisEnabled {
+		return common.RDB.Get(ctx, key).Bytes()
+	}
+	localReceipts.Lock()
+	defer localReceipts.Unlock()
+	entry, ok := localReceipts.entries[key]
+	if !ok || !entry.expireAt.After(time.Now()) {
+		return nil, errors.New("submission receipt not found")
+	}
+	return entry.value, nil
+}
+
+// completeSubmission replaces the pending receipt with the response receipt,
+// but only while the pending value is still the one this request wrote.
+func completeSubmission(ctx context.Context, key string, pending, payload []byte, ttl time.Duration) error {
+	if common.RedisEnabled {
+		return common.RDB.Eval(ctx, `if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('set',KEYS[1],ARGV[2],'EX',86400) end return 0`, []string{key}, pending, payload).Err()
+	}
+	localReceipts.Lock()
+	defer localReceipts.Unlock()
+	entry, ok := localReceipts.entries[key]
+	if !ok || !bytes.Equal(entry.value, pending) {
+		return nil
+	}
+	localReceipts.entries[key] = localReceipt{value: payload, expireAt: time.Now().Add(ttl)}
+	return nil
 }
 
 // creativeSubmit runs after UserAuth. A client retry can recover the original
@@ -65,13 +126,13 @@ func creativeSubmit(c *gin.Context) {
 		c.AbortWithStatus(500)
 		return
 	}
-	first, err := common.RDB.SetNX(ctx, cacheKey, pending, 24*time.Hour).Result()
+	first, err := reserveSubmission(ctx, cacheKey, pending, 24*time.Hour)
 	if err != nil {
 		c.AbortWithStatus(503)
 		return
 	}
 	if !first {
-		saved, err := common.RDB.Get(ctx, cacheKey).Bytes()
+		saved, err := loadSubmission(ctx, cacheKey)
 		if err != nil || common.Unmarshal(saved, &receipt) != nil {
 			c.AbortWithStatus(503)
 			return
@@ -94,7 +155,7 @@ func creativeSubmit(c *gin.Context) {
 		// Complete even when the browser disconnected before receiving the receipt.
 		saveCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		err = common.RDB.Eval(saveCtx, `if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('set',KEYS[1],ARGV[2],'EX',86400) end return 0`, []string{cacheKey}, pending, payload).Err()
+		err = completeSubmission(saveCtx, cacheKey, pending, payload, 24*time.Hour)
 	}
 	if err != nil {
 		common.SysError(fmt.Sprintf("creative submission receipt user=%d request=%s: %v", c.GetInt("id"), id, err))

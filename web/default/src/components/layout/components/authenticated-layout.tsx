@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useRouterState } from '@tanstack/react-router'
 
+import { AnimatedOutlet } from '@/components/page-transition'
 import { SkipToMain } from '@/components/skip-to-main'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { LayoutProvider } from '@/context/layout-provider'
@@ -27,7 +28,6 @@ import { cn } from '@/lib/utils'
 
 import { AppHeader } from './app-header'
 import { AppSidebar } from './app-sidebar'
-import { QuotaGatedOutlet } from './quota-gated-outlet'
 
 type AuthenticatedLayoutProps = {
   children?: React.ReactNode
@@ -48,7 +48,7 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
       <LayoutProvider>
         <SearchProvider>
           <div className='flex h-svh w-full flex-col overflow-hidden'>
-            {props.children ?? <QuotaGatedOutlet />}
+            {props.children ?? <AnimatedOutlet />}
           </div>
         </SearchProvider>
       </LayoutProvider>
@@ -71,7 +71,7 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
                 'peer-data-[variant=inset]:h-[calc(100svh-var(--app-header-height,0px)-(var(--spacing)*4))]'
               )}
             >
-              {props.children ?? <QuotaGatedOutlet />}
+              {props.children ?? <AnimatedOutlet />}
             </SidebarInset>
           </div>
         </SidebarProvider>

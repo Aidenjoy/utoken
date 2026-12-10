@@ -12,7 +12,6 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
-	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	directorService "github.com/QuantumNous/new-api/service/director"
 
 	"github.com/gin-gonic/gin"
@@ -404,8 +403,8 @@ func (r *canvasGenerateRequest) validate() error {
 			return errors.New("图片背景无效")
 		}
 	case "video":
-		if r.Duration < 0 || r.Duration > relaycommon.MaxTaskDurationSeconds {
-			return fmt.Errorf("视频时长需在 1~%d 秒之间", relaycommon.MaxTaskDurationSeconds)
+		if r.Duration < 0 || r.Duration > dto.MaxTaskDurationSeconds {
+			return fmt.Errorf("视频时长需在 1~%d 秒之间", dto.MaxTaskDurationSeconds)
 		}
 		if r.Count < 0 || r.Count > 4 {
 			return errors.New("视频数量需在 1~4 之间")

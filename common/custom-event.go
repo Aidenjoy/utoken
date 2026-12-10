@@ -5,11 +5,7 @@
 package common
 
 import (
-	"fmt"
 	"io"
-	"net/http"
-	"strings"
-	"sync"
 )
 
 type stringWriter interface {
@@ -39,49 +35,3 @@ func checkWriter(writer io.Writer) stringWriter {
 
 var writeContentType = []string{"text/event-stream"}
 var noCache = []string{"no-cache"}
-
-var fieldReplacer = strings.NewReplacer(
-	"\n", "\\n",
-	"\r", "\\r")
-
-var dataReplacer = strings.NewReplacer(
-	"\n", "\n",
-	"\r", "\\r")
-
-type CustomEvent struct {
-	Event string
-	Id    string
-	Retry uint
-	Data  interface{}
-
-	Mutex sync.Mutex
-}
-
-func encode(writer io.Writer, event CustomEvent) error {
-	w := checkWriter(writer)
-	return writeData(w, event.Data)
-}
-
-func writeData(w stringWriter, data interface{}) error {
-	dataReplacer.WriteString(w, fmt.Sprint(data))
-	if strings.HasPrefix(data.(string), "data") {
-		w.writeString("\n\n")
-	}
-	return nil
-}
-
-func (r CustomEvent) Render(w http.ResponseWriter) error {
-	r.WriteContentType(w)
-	return encode(w, r)
-}
-
-func (r CustomEvent) WriteContentType(w http.ResponseWriter) {
-	r.Mutex.Lock()
-	defer r.Mutex.Unlock()
-	header := w.Header()
-	header["Content-Type"] = writeContentType
-
-	if _, exist := header["Cache-Control"]; !exist {
-		header["Cache-Control"] = noCache
-	}
-}

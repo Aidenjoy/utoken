@@ -1,0 +1,329 @@
+package model
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/modelclient"
+	"gorm.io/gorm"
+)
+
+// CreativeModelService is a user-owned external API endpoint. Secret material is never serialized.
+type CreativeModelService struct {
+	ID           int    `json:"id" gorm:"primaryKey"`
+	CreatedAt    int64  `json:"createdAt"`
+	UpdatedAt    int64  `json:"updatedAt"`
+	UserID       int    `json:"userId" gorm:"uniqueIndex:idx_creative_model_service_user_name,priority:1"`
+	Name         string `json:"name" gorm:"size:128;uniqueIndex:idx_creative_model_service_user_name,priority:2"`
+	BaseURL      string `json:"baseUrl" gorm:"size:512"`
+	APIKeyHint   string `json:"apiKeyHint" gorm:"size:32"`
+	EncryptedKey string `json:"-" gorm:"type:text"`
+	Version      int    `json:"version"`
+	TextModel    string `json:"textModel" gorm:"size:191"`
+	ImageModel   string `json:"imageModel" gorm:"size:191"`
+	VideoModel   string `json:"videoModel" gorm:"size:191"`
+	AudioModel   string `json:"audioModel" gorm:"size:191"`
+}
+
+func (CreativeModelService) TableName() string { return "creative_model_services" }
+
+// CreativeModelCredential retains a specific version for accepted asynchronous tasks.
+// Deleting the parent service deletes these credentials, making further upstream access impossible.
+type CreativeModelCredential struct {
+	ID           int    `json:"-" gorm:"primaryKey"`
+	ServiceID    int    `json:"-" gorm:"uniqueIndex:idx_creative_credential_version,priority:1"`
+	Version      int    `json:"-" gorm:"uniqueIndex:idx_creative_credential_version,priority:2"`
+	BaseURL      string `json:"-" gorm:"size:512"`
+	EncryptedKey string `json:"-" gorm:"type:text"`
+	CreatedAt    int64  `json:"-"`
+}
+
+func (CreativeModelCredential) TableName() string { return "creative_model_credentials" }
+
+func modelKeyHint(key string) string {
+	key = strings.TrimSpace(key)
+	if len(key) <= 8 {
+		return "****"
+	}
+	return key[:4] + "****" + key[len(key)-4:]
+}
+
+func encryptModelKey(plaintext string) (string, error) {
+	if strings.TrimSpace(plaintext) == "" {
+		return "", errors.New("API Key 不能为空")
+	}
+	digest := sha256.Sum256([]byte(common.CryptoSecret))
+	block, err := aes.NewCipher(digest[:])
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err = io.ReadFull(rand.Reader, nonce); err != nil {
+		return "", err
+	}
+	sealed := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
+	return base64.RawStdEncoding.EncodeToString(sealed), nil
+}
+
+func decryptModelKey(encoded string) (string, error) {
+	data, err := base64.RawStdEncoding.DecodeString(encoded)
+	if err != nil {
+		return "", errors.New("模型服务凭证无法解码")
+	}
+	digest := sha256.Sum256([]byte(common.CryptoSecret))
+	block, err := aes.NewCipher(digest[:])
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil || len(data) < gcm.NonceSize() {
+		return "", errors.New("模型服务凭证无效")
+	}
+	nonce := data[:gcm.NonceSize()]
+	plaintext, err := gcm.Open(nil, nonce, data[gcm.NonceSize():], nil)
+	if err != nil {
+		return "", errors.New("模型服务凭证解密失败，请检查独立加密密钥配置")
+	}
+	return string(plaintext), nil
+}
+
+// CreateCreativeModelService validates the endpoint and atomically stores its first credential version.
+func CreateCreativeModelService(userID int, service *CreativeModelService, apiKey string) error {
+	baseURL, err := modelclient.NormalizeBaseURL(service.BaseURL)
+	if err != nil {
+		return err
+	}
+	service.Name = strings.TrimSpace(service.Name)
+	if userID <= 0 || service.Name == "" || len([]rune(service.Name)) > 128 {
+		return errors.New("配置名称无效")
+	}
+	encrypted, err := encryptModelKey(apiKey)
+	if err != nil {
+		return err
+	}
+	now := time.Now().Unix()
+	service.ID = 0
+	service.UserID = userID
+	service.BaseURL = baseURL
+	service.APIKeyHint = modelKeyHint(strings.TrimSpace(apiKey))
+	service.EncryptedKey = encrypted
+	service.Version = 1
+	service.CreatedAt, service.UpdatedAt = now, now
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(service).Error; err != nil {
+			return err
+		}
+		return tx.Create(&CreativeModelCredential{ServiceID: service.ID, Version: 1, BaseURL: baseURL, EncryptedKey: encrypted, CreatedAt: now}).Error
+	})
+}
+
+func ListCreativeModelServices(userID int) ([]CreativeModelService, error) {
+	var services []CreativeModelService
+	err := DB.Where("user_id = ?", userID).Order("id ASC").Find(&services).Error
+	return services, err
+}
+
+func GetCreativeModelService(userID, serviceID int) (*CreativeModelService, error) {
+	var service CreativeModelService
+	err := DB.Where("id = ? AND user_id = ?", serviceID, userID).First(&service).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, errors.New("模型服务不存在或无权访问")
+	}
+	return &service, err
+}
+
+// UpdateCreativeModelService creates a new credential version only when endpoint or key changes.
+// CreativeModelServiceUpdate carries an edit request. Capability models are
+// pointers so an omitted field keeps the stored value instead of clearing it.
+type CreativeModelServiceUpdate struct {
+	Name       string
+	BaseURL    string
+	TextModel  *string
+	ImageModel *string
+	VideoModel *string
+	AudioModel *string
+}
+
+func UpdateCreativeModelService(userID, serviceID int, input *CreativeModelServiceUpdate, apiKey string) (*CreativeModelService, error) {
+	current, err := GetCreativeModelService(userID, serviceID)
+	if err != nil {
+		return nil, err
+	}
+	baseURL, err := modelclient.NormalizeBaseURL(input.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return nil, errors.New("配置名称不能为空")
+	}
+	keyChanged := strings.TrimSpace(apiKey) != ""
+	endpointChanged := current.BaseURL != baseURL
+	encrypted := current.EncryptedKey
+	if keyChanged {
+		encrypted, err = encryptModelKey(apiKey)
+		if err != nil {
+			return nil, err
+		}
+	}
+	now := time.Now().Unix()
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		version := current.Version
+		if keyChanged || endpointChanged {
+			version++
+			if err := tx.Create(&CreativeModelCredential{ServiceID: serviceID, Version: version, BaseURL: baseURL, EncryptedKey: encrypted, CreatedAt: now}).Error; err != nil {
+				return err
+			}
+		}
+		updates := map[string]any{
+			"name": name, "base_url": baseURL, "updated_at": now, "version": version,
+		}
+		for column, value := range map[string]*string{
+			"text_model": input.TextModel, "image_model": input.ImageModel,
+			"video_model": input.VideoModel, "audio_model": input.AudioModel,
+		} {
+			if value != nil {
+				updates[column] = strings.TrimSpace(*value)
+			}
+		}
+		if keyChanged {
+			updates["encrypted_key"] = encrypted
+			updates["api_key_hint"] = modelKeyHint(strings.TrimSpace(apiKey))
+		}
+		result := tx.Model(&CreativeModelService{}).Where("id = ? AND user_id = ? AND version = ?", serviceID, userID, current.Version).Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errors.New("模型服务已被其他请求更新，请刷新后重试")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return GetCreativeModelService(userID, serviceID)
+}
+
+// DeleteCreativeModelService revokes every stored credential version for this user-owned service.
+func DeleteCreativeModelService(userID, serviceID int) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Where("id = ? AND user_id = ?", serviceID, userID).Delete(&CreativeModelService{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errors.New("模型服务不存在或无权访问")
+		}
+		return tx.Where("service_id = ?", serviceID).Delete(&CreativeModelCredential{}).Error
+	})
+}
+
+func serviceModel(service *CreativeModelService, capability string) string {
+	switch capability {
+	case "image":
+		return strings.TrimSpace(service.ImageModel)
+	case "video":
+		return strings.TrimSpace(service.VideoModel)
+	case "audio":
+		return strings.TrimSpace(service.AudioModel)
+	default:
+		return strings.TrimSpace(service.TextModel)
+	}
+}
+
+// ResolveCreativeModel resolves the current per-capability service binding and model.
+func ResolveCreativeModel(userID int, capability string) (modelclient.Config, error) {
+	settings, err := GetDirectorModelSettings(userID)
+	if err != nil {
+		return modelclient.Config{}, err
+	}
+	var serviceID int
+	var modelName string
+	switch capability {
+	case "image":
+		serviceID, modelName = settings.ImageServiceID, settings.ImageModel
+	case "video":
+		serviceID, modelName = settings.VideoServiceID, settings.VideoModel
+	case "audio":
+		serviceID, modelName = settings.AudioServiceID, settings.AudioModel
+	default:
+		serviceID, modelName = settings.TextServiceID, settings.TextModel
+	}
+	if serviceID <= 0 {
+		return modelclient.Config{}, fmt.Errorf("请先在模型服务配置中为%s选择服务", DirectorServiceLabel(capability))
+	}
+	service, err := GetCreativeModelService(userID, serviceID)
+	if err != nil {
+		return modelclient.Config{}, err
+	}
+	modelName = strings.TrimSpace(modelName)
+	if modelName == "" {
+		modelName = serviceModel(service, capability)
+	}
+	if modelName == "" {
+		return modelclient.Config{}, fmt.Errorf("请先在模型服务配置中选择%s", DirectorServiceLabel(capability))
+	}
+	key, err := decryptModelKey(service.EncryptedKey)
+	if err != nil {
+		return modelclient.Config{}, err
+	}
+	return modelclient.Config{ServiceID: service.ID, CredentialVersion: service.Version, BaseURL: service.BaseURL, APIKey: key, Model: modelName}, nil
+}
+
+// CreativeModelServiceConfig returns the current credential of a user-owned service for outbound calls.
+func CreativeModelServiceConfig(userID, serviceID int) (modelclient.Config, error) {
+	service, err := GetCreativeModelService(userID, serviceID)
+	if err != nil {
+		return modelclient.Config{}, err
+	}
+	key, err := decryptModelKey(service.EncryptedKey)
+	if err != nil {
+		return modelclient.Config{}, err
+	}
+	return modelclient.Config{
+		ServiceID: service.ID, CredentialVersion: service.Version,
+		BaseURL: service.BaseURL, APIKey: key,
+	}, nil
+}
+
+// ProbeModelService validates an unsaved endpoint and key before the user stores them.
+func ProbeModelService(baseURL, apiKey string) (modelclient.Config, error) {
+	normalized, err := modelclient.NormalizeBaseURL(baseURL)
+	if err != nil {
+		return modelclient.Config{}, err
+	}
+	if strings.TrimSpace(apiKey) == "" {
+		return modelclient.Config{}, errors.New("API Key 不能为空")
+	}
+	return modelclient.Config{BaseURL: normalized, APIKey: apiKey}, nil
+}
+
+// ResolveCreativeModelSnapshot restores the exact credential version accepted with a task.
+func ResolveCreativeModelSnapshot(userID, serviceID, version int, modelName string) (modelclient.Config, error) {
+	if _, err := GetCreativeModelService(userID, serviceID); err != nil {
+		return modelclient.Config{}, errors.New("原模型服务或凭证已删除，历史任务无法继续查询")
+	}
+	var credential CreativeModelCredential
+	if err := DB.Where("service_id = ? AND version = ?", serviceID, version).First(&credential).Error; err != nil {
+		return modelclient.Config{}, errors.New("历史任务凭证版本不存在，无法继续查询")
+	}
+	key, err := decryptModelKey(credential.EncryptedKey)
+	if err != nil {
+		return modelclient.Config{}, err
+	}
+	return modelclient.Config{ServiceID: serviceID, CredentialVersion: version, BaseURL: credential.BaseURL, APIKey: key, Model: modelName}, nil
+}

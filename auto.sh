@@ -1,11 +1,12 @@
 #!/bin/bash
 # ------------------------------------------------------------------
-# New API 一键更新脚本（前端构建 + 后端编译 + 重启服务）
+# yunb-creative 一键更新脚本（前端构建 + 后端编译 + 重启服务）
 # 用法: ./auto.sh
 # ------------------------------------------------------------------
 set -e
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
+BINARY="creative-server"
 
 step() {
   echo ""
@@ -23,10 +24,10 @@ step 2 "构建前端 (bun run build)"
 bun run build
 echo "[OK] 前端构建完成"
 
-step 3 "编译后端 (go build -o new-api)"
+step 3 "编译后端 (go build -o $BINARY)"
 cd "$APP_DIR"
-go build -o new-api
-echo "[OK] 后端编译完成: $APP_DIR/new-api"
+go build -o "$BINARY"
+echo "[OK] 后端编译完成: $APP_DIR/$BINARY"
 
 step 4 "停止服务 (./deploy/stop.sh)"
 if ./deploy/stop.sh; then

@@ -9,8 +9,7 @@ import (
 )
 
 // registerCanvasRoutes 智能画布（Smart Canvas）业务路由，所有登录用户可用。
-// 生成复用云导演模型设定，内部 AI 调用经用户专属令牌回环网关 /v1/* 端点，
-// 计费计到调用者本人账户。
+// 生成复用云导演模型设定，内部 AI 调用直连用户配置的外部模型服务，平台不做任何计费。
 func registerCanvasRoutes(apiRouter *gin.RouterGroup) {
 	canvasRoute := apiRouter.Group("/canvas")
 	canvasRoute.Use(middleware.UserAuth())
@@ -47,7 +46,7 @@ func registerCanvasRoutes(apiRouter *gin.RouterGroup) {
 	// 参考图/素材上传
 	canvasRoute.POST("/upload", controller.CanvasUpload)
 
-	// 本地回退上传文件访问：<img> 请求无法携带 New-Api-User 头，
+	// 本地回退上传文件访问：<img> 请求无法携带自定义头，
 	// 用会话鉴权（TryUserAuth），handler 内校验文件归属
 	apiRouter.GET("/local-file/:name", middleware.TryUserAuth(), controller.LocalUploadFile)
 }

@@ -27,7 +27,7 @@ export const Route = createFileRoute(
 )({
   beforeLoad: ({ params }) => {
     if (!isDirectorCategory(params.category)) {
-      throw redirect({ to: '/dashboard' })
+      throw redirect({ to: '/director' })
     }
   },
   component: DirectorEpisodeRoutePage,

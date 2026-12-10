@@ -18,19 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { type TFunction } from 'i18next'
 
-import { SYSTEM_SETTINGS_VIEW } from '../config/system-settings.config'
 import type { NavGroup, SidebarView } from '../types'
 
 /**
  * Registered nested sidebar views.
  *
- * Each entry describes a contextual sidebar that replaces the root
- * navigation when the user enters that workspace (Vercel-style
- * "drill-in" pattern). Add new entries here to register a new view.
- *
- * Match priority is array order; the first matching `pathPattern` wins.
+ * The creative platform has no drill-in workspaces, so the registry is empty
+ * and every location renders the root navigation.
  */
-const SIDEBAR_VIEWS: readonly SidebarView[] = [SYSTEM_SETTINGS_VIEW]
+const SIDEBAR_VIEWS: readonly SidebarView[] = []
 
 /**
  * Resolve the active nested view for the given path.
@@ -44,11 +40,7 @@ export function resolveSidebarView(pathname: string): SidebarView | null {
 
 /**
  * Backwards-compatible helper for consumers (e.g. command palette) that
- * just need the navigation groups for the current path, without caring
- * about the view metadata.
- *
- * @returns Nav groups for the matched view, or `null` if no nested view
- *          matches (callers should then fall back to root nav groups).
+ * just need the navigation groups for the current path.
  */
 export function getNavGroupsForPath(
   pathname: string,

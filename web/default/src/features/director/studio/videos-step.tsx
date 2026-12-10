@@ -63,6 +63,7 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
 import {
+  cancelDirectorVideoGeneration,
   generateStoryboardVideo,
   generateStoryboardVideoPrompt,
   getDirectorStoryboards,
@@ -145,6 +146,10 @@ export function VideosStep(props: VideosStepProps) {
   // ---------- 生成中状态跟踪 + 失败原因（刷新/切页后可恢复） ----------
 
   const [failMsgs, setFailMsgs] = React.useState<Record<number, string>>({})
+  // 每个分镜的最新视频任务，用于取消未完成任务
+  const [latestTasks, setLatestTasks] = React.useState<
+    Record<number, DirectorVideoGeneration>
+  >({})
 
   const clearFailMsg = React.useCallback((id: number) => {
     setFailMsgs((m) => {
@@ -177,7 +182,9 @@ export function VideosStep(props: VideosStepProps) {
       }
       const processing: number[] = []
       const msgs: Record<number, string> = {}
+      const byStoryboard: Record<number, DirectorVideoGeneration> = {}
       for (const [sid, task] of latest) {
+        byStoryboard[sid] = task
         if (task.status === 'processing') {
           processing.push(sid)
         } else if (task.status === 'failed') {
@@ -188,6 +195,7 @@ export function VideosStep(props: VideosStepProps) {
         }
       }
       setFailMsgs(msgs)
+      setLatestTasks(byStoryboard)
       if (processing.length) tracker.adoptGenerating(processing)
     } catch {
       // 忽略状态同步异常
@@ -295,8 +303,31 @@ export function VideosStep(props: VideosStepProps) {
     onSettled: () => setSubmittingId(0),
   })
 
-  // ---------- 批量生成 ----------
+  // ---------- 取消未完成任务 ----------
 
+  const [cancellingId, setCancellingId] = React.useState(0)
+  const cancelMutation = useMutation({
+    mutationFn: (generationId: number) =>
+      cancelDirectorVideoGeneration(generationId),
+    onSuccess: (res) => {
+      if (!res.success) {
+        toast.error(res.message || t('Failed to cancel'))
+        return
+      }
+      if (res.data?.upstreamCancelled) {
+        toast.success(t('Video generation cancelled'))
+      } else {
+        // 仅本地取消：外部任务可能仍在执行，必须明确告知用户
+        toast.warning(res.data?.note || t('Stopped local polling only'))
+      }
+      refresh()
+      void syncGenState()
+    },
+    onError: handleServerError,
+    onSettled: () => setCancellingId(0),
+  })
+
+  // ---------- 批量生成 ----------
   const [batchSubmitting, setBatchSubmitting] = React.useState(false)
   const generateAll = async () => {
     setBatchSubmitting(true)
@@ -409,6 +440,11 @@ export function VideosStep(props: VideosStepProps) {
   const renderCard = (s: DirectorStoryboard) => {
     const generating = isGenerating(s.id)
     const failMsg = failMsgs[s.id]
+    const runningTask = latestTasks[s.id]
+    const cancellable =
+      generating &&
+      runningTask &&
+      (runningTask.status === 'processing' || runningTask.status === 'pending')
     const formatted = formatMentions(s.videoPrompt, mentionAssets, kindLabel)
 
     let videoContent: React.ReactNode
@@ -510,6 +546,20 @@ export function VideosStep(props: VideosStepProps) {
           >
             {generateLabel}
           </Button>
+          {cancellable ? (
+            <Button
+              size='sm'
+              variant='outline'
+              className='min-w-0'
+              disabled={cancellingId === runningTask.id}
+              onClick={() => {
+                setCancellingId(runningTask.id)
+                cancelMutation.mutate(runningTask.id)
+              }}
+            >
+              {t('Cancel')}
+            </Button>
+          ) : null}
         </div>
       </div>
     )

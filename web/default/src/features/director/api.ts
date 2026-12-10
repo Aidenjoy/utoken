@@ -23,7 +23,6 @@ import type {
   AssetListParams,
   DirectorAsset,
   DirectorAssetCategory,
-  DirectorEntityAsset,
   DirectorCharacter,
   DirectorEditProject,
   DirectorEpisode,
@@ -56,37 +55,16 @@ export async function getDirectorSettings(): Promise<
 }
 
 export async function updateDirectorSettings(params: {
+  textServiceId?: number
+  imageServiceId?: number
+  videoServiceId?: number
+  audioServiceId?: number
   textModel?: string
   imageModel?: string
   videoModel?: string
   audioModel?: string
-  textTokenId?: number
-  imageTokenId?: number
-  videoTokenId?: number
 }): Promise<ApiResponse<DirectorModelSettings>> {
   const res = await api.put(`${BASE}/settings`, params)
-  return res.data
-}
-
-// 用户已有令牌列表（供模型设定页按能力选择模型 Key）
-export interface DirectorTokenOption {
-  id: number
-  name: string
-  key: string
-  status: number
-  key_type: string
-  video_model: string
-  model_limits_enabled: boolean
-  model_limits: string
-}
-
-export async function getDirectorTokenOptions(): Promise<
-  ApiResponse<{
-    items: DirectorTokenOption[]
-    total: number
-  }>
-> {
-  const res = await api.get(`/api/token/?p=1&size=200`)
   return res.data
 }
 
@@ -409,6 +387,22 @@ export async function getDirectorVideoGenerations(params: {
   return res.data
 }
 
+export interface CancelVideoGenerationResult {
+  upstreamCancelled: boolean
+  note: string
+}
+
+/**
+ * 取消未完成的视频任务。upstreamCancelled 为 false 表示只停止了本地轮询，
+ * 外部任务可能仍在执行，note 给出原因。
+ */
+export async function cancelDirectorVideoGeneration(
+  id: number
+): Promise<ApiResponse<CancelVideoGenerationResult>> {
+  const res = await api.post(`${BASE}/videoGeneration/cancel`, { id })
+  return res.data
+}
+
 // ============================================================================
 // 在线剪辑
 // ============================================================================
@@ -512,31 +506,6 @@ export async function uploadDirectorAsset(params: {
   if (params.category) form.append('category', params.category)
   if (params.scene) form.append('scene', params.scene)
   const res = await api.post(`${BASE}/asset/upload`, form)
-  return res.data
-}
-
-// ============================================================================
-// 实体图片同步渠道素材库（asset_id）
-// ============================================================================
-
-// 同步实体图片到当前视频模型可用渠道的素材库，返回 asset_id 映射
-export async function syncDirectorEntityAsset(data: {
-  entityType: string
-  entityId: number
-}): Promise<ApiResponse<DirectorEntityAsset>> {
-  const res = await api.post(`${BASE}/asset/sync`, data)
-  return res.data
-}
-
-// 实体 asset_id 映射列表（仅当前视频模型；切换视频模型后为空）
-export async function getDirectorEntityAssets(
-  entityType: string
-): Promise<ApiResponse<DirectorEntityAsset[]>> {
-  // 轮询专用：pending 素材每 3s 刷新，瞬时错误静默重试不弹 toast
-  const res = await api.get(`${BASE}/asset/entity/list`, {
-    params: { entityType },
-    skipErrorHandler: true,
-  })
   return res.data
 }
 

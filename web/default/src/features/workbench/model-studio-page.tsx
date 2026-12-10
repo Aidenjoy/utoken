@@ -16,18 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Eraser, LayoutGrid } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { SECTION_PAGE_TITLE_CLASS } from '@/components/layout'
 import { Button } from '@/components/ui/button'
-import { getUserModels } from '@/lib/api'
+import { useCapabilityModels } from '@/features/model-services/use-capability-models'
 import { buildImageSize } from '@/lib/image-size'
-import { getModelCategory } from '@/lib/model-category'
 
 import { generateImageBatch } from './api'
 import { ChipGroup } from './components/chip-group'
@@ -68,15 +66,7 @@ export function ModelStudioPage() {
   const isLoading = phase === 'loading'
   const uploadsRef = useRef<HTMLDivElement>(null)
 
-  const { data: modelsData } = useQuery({
-    queryKey: ['try-on-models'],
-    queryFn: getUserModels,
-  })
-
-  const imageModels = useMemo(() => {
-    const names = modelsData?.success && modelsData.data ? modelsData.data : []
-    return names.filter((name) => getModelCategory(name) === 'image')
-  }, [modelsData])
+  const { models: imageModels } = useCapabilityModels('image')
 
   useEffect(() => {
     if (config.imageModel || imageModels.length === 0) return

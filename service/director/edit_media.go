@@ -64,21 +64,9 @@ func editInput(ctx context.Context, owner int, rawURL, target string) (path, dig
 			return "", "", errors.New("素材地址必须为站内上传文件或 HTTP(S) URL")
 		}
 		client := service.GetSSRFProtectedHTTPClient()
-		target := u.String()
-		taskID, isVideoProxy := strings.CutPrefix(u.Path, "/v1/videos/")
-		taskID, hasContent := strings.CutSuffix(taskID, "/content")
-		internal := common.CreativeRuntime && u.Scheme+"://"+u.Host == common.CreativeOrigin &&
-			isVideoProxy && hasContent && taskID != "" && !strings.Contains(taskID, "/")
-		if internal {
-			client = directorHTTPClient
-			target = relayBaseURL() + u.EscapedPath()
-		}
-		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 		if reqErr != nil {
 			return "", "", errors.New("素材下载请求无效")
-		}
-		if internal {
-			req.Header.Set("X-Creative-Media-Owner", strconv.Itoa(owner))
 		}
 		resp, fetchErr := client.Do(req)
 		if fetchErr != nil {

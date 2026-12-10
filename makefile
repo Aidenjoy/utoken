@@ -1,62 +1,34 @@
 WEB_DIR = ./web/default
 API_DIR = .
+BINARY ?= creative-server
 DEV_WEB_DEFAULT_PORT ?= 5173
-DEV_COMPOSE_FILE = docker-compose.dev.yml
-DEV_POSTGRES_SERVICE = postgres
-DEV_API_SERVICE = new-api
-DEV_POSTGRES_DB = new-api
-DEV_POSTGRES_USER = root
-DEV_SQLITE_PATH ?= one-api.db
 
-.PHONY: all build-web start-api dev dev-api dev-api-rebuild dev-web reset-setup
+.PHONY: all build-web build-api start-api dev-api dev-web test
 
-all: build-web start-api
+all: build-web build-api
 
 build-web:
-	@echo "Building default web..."
+	@echo "Building web frontend..."
 	@cd ./web && bun install --frozen-lockfile
 	@cd $(WEB_DIR) && DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$(cat ../../VERSION) bun run build
 
+build-api:
+	@echo "Building api server ($(BINARY))..."
+	@cd $(API_DIR) && go build -o $(BINARY)
+
 start-api:
-	@echo "Starting api dev server..."
-	@cd $(API_DIR) && go run main.go &
+	@echo "Starting api server from source..."
+	@cd $(API_DIR) && go run main.go
 
-dev-api:
-	@echo "Starting api services (docker)..."
-	@docker compose -f $(DEV_COMPOSE_FILE) up -d
-
-dev-api-rebuild:
-	@echo "Rebuilding and starting api service (docker)..."
-	@docker compose -f $(DEV_COMPOSE_FILE) up -d --build $(DEV_API_SERVICE)
+dev-api: start-api
 
 dev-web:
-	@echo "Starting default web dev server..."
-	@echo "Default web: http://localhost:$(DEV_WEB_DEFAULT_PORT)"
+	@echo "Starting web dev server on http://localhost:$(DEV_WEB_DEFAULT_PORT)"
 	@cd ./web && bun install --filter ./default
 	@cd $(WEB_DIR) && bun run dev -- --host 0.0.0.0 --port $(DEV_WEB_DEFAULT_PORT)
 
-dev: dev-api dev-web
-
-reset-setup:
-	@echo "Resetting local setup wizard state..."
-	@if docker compose -f $(DEV_COMPOSE_FILE) ps --services --status running | grep -qx "$(DEV_POSTGRES_SERVICE)"; then \
-		echo "Detected running docker dev PostgreSQL. Removing setup record and root users..."; \
-		docker compose -f $(DEV_COMPOSE_FILE) exec -T $(DEV_POSTGRES_SERVICE) \
-			psql -U $(DEV_POSTGRES_USER) -d $(DEV_POSTGRES_DB) \
-			-c 'DELETE FROM setups;' \
-			-c 'DELETE FROM users WHERE role = 100;' \
-			-c "DELETE FROM options WHERE key IN ('SelfUseModeEnabled', 'DemoSiteEnabled');"; \
-		echo "Restarting docker dev api so setup status is recalculated..."; \
-		docker compose -f $(DEV_COMPOSE_FILE) restart $(DEV_API_SERVICE); \
-	elif db_path="$${SQLITE_PATH:-$(DEV_SQLITE_PATH)}"; db_path="$${db_path%%\?*}"; [ -f "$$db_path" ]; then \
-		db_path="$${SQLITE_PATH:-$(DEV_SQLITE_PATH)}"; \
-		db_path="$${db_path%%\?*}"; \
-		echo "Detected local SQLite database: $$db_path"; \
-		sqlite3 "$$db_path" \
-			"DELETE FROM setups; DELETE FROM users WHERE role = 100; DELETE FROM options WHERE key IN ('SelfUseModeEnabled', 'DemoSiteEnabled');"; \
-		echo "SQLite setup state reset. Restart the local api process before testing the setup wizard."; \
-	else \
-		echo "No running docker dev PostgreSQL or local SQLite database found."; \
-		echo "Start the dev stack with 'make dev-api', or set SQLITE_PATH/DEV_SQLITE_PATH to your local SQLite database."; \
-		exit 1; \
-	fi
+test:
+	@echo "Running backend tests..."
+	@cd $(API_DIR) && go test -count=1 ./...
+	@echo "Running frontend tests..."
+	@cd $(WEB_DIR) && bun test

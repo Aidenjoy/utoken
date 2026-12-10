@@ -1,11 +1,11 @@
 #!/bin/bash
 # ------------------------------------------------------------------
-# New API 生产环境停止脚本
+# yunb-creative 生产环境停止脚本
 # 用法: ./deploy/stop.sh
 # ------------------------------------------------------------------
 set -e
 
-APP_NAME="new-api"
+APP_NAME="creative-server"
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PID_FILE="$APP_DIR/$APP_NAME.pid"
 

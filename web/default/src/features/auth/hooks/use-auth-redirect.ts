@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useNavigate } from '@tanstack/react-router'
 import i18n from 'i18next'
 
-import type { User } from '@/features/users/types'
+import type { User } from '@/features/auth/types'
 import { getSelf } from '@/lib/api'
 import { postLoginPath } from '@/lib/app-mode'
 import { useAuthStore } from '@/stores/auth-store'
@@ -27,7 +27,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { saveUserId } from '../lib/storage'
 
 function getSavedLanguage(user: User): string | undefined {
-  const userData = user as Record<string, unknown>
+  const userData = user as unknown as Record<string, unknown>
   if (typeof userData.language === 'string') {
     return userData.language
   }
@@ -94,13 +94,6 @@ export function useAuthRedirect() {
   }
 
   /**
-   * Redirect to 2FA page
-   */
-  const redirectTo2FA = () => {
-    navigate({ to: '/otp', replace: true })
-  }
-
-  /**
    * Redirect to login page
    */
   const redirectToLogin = () => {
@@ -116,7 +109,6 @@ export function useAuthRedirect() {
 
   return {
     handleLoginSuccess,
-    redirectTo2FA,
     redirectToLogin,
     redirectToRegister,
   }

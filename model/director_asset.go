@@ -36,16 +36,16 @@ type DirectorAsset struct {
 	ProjectID    *int   `json:"projectId" gorm:"index"`
 	EpisodeID    *int   `json:"episodeId" gorm:"index"`
 	StoryboardID *int   `json:"storyboardId" gorm:"index"`
-	Name         string `json:"name" gorm:"size:128"`           // 素材名称
-	Type         string `json:"type" gorm:"size:32;index"`      // image/video/subtitle
-	Category     string `json:"category" gorm:"size:64"`        // 分类
-	Scene        string `json:"scene" gorm:"size:32;index"`     // 业务场景：video-factory/try-on/viral-hero/viral-design
-	URL          string `json:"url" gorm:"size:512"`            // 访问地址
-	FileSize     int64  `json:"fileSize"`                       // 文件大小(字节)
-	Width        int    `json:"width"`                          // 宽度
-	Height       int    `json:"height"`                         // 高度
-	Duration     int    `json:"duration"`                       // 时长(秒)
-	IsFavorite   bool   `json:"isFavorite"`                     // 是否收藏
+	Name         string `json:"name" gorm:"size:128"`       // 素材名称
+	Type         string `json:"type" gorm:"size:32;index"`  // image/video/subtitle
+	Category     string `json:"category" gorm:"size:64"`    // 分类
+	Scene        string `json:"scene" gorm:"size:32;index"` // 业务场景：video-factory/try-on/viral-hero/viral-design
+	URL          string `json:"url" gorm:"size:512"`        // 访问地址
+	FileSize     int64  `json:"fileSize"`                   // 文件大小(字节)
+	Width        int    `json:"width"`                      // 宽度
+	Height       int    `json:"height"`                     // 高度
+	Duration     int    `json:"duration"`                   // 时长(秒)
+	IsFavorite   bool   `json:"isFavorite"`                 // 是否收藏
 }
 
 func (DirectorAsset) TableName() string { return "director_assets" }
@@ -157,10 +157,6 @@ func (c *DirectorAssetCategory) Insert() error {
 func (c *DirectorAssetCategory) Update(fields map[string]any) error {
 	c.UpdatedAt = time.Now().Unix()
 	return DB.Model(c).Updates(fields).Error
-}
-
-func DeleteDirectorAssetCategory(id int) error {
-	return DB.Delete(&DirectorAssetCategory{}, id).Error
 }
 
 func ListDirectorAssetCategories(userID int) ([]*DirectorAssetCategory, error) {

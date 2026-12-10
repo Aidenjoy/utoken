@@ -354,22 +354,23 @@ export function CanvasEditorPage(props: { projectId: number }) {
     }
   }, [project, t])
 
-  // 模型设定（画布复用视频工厂的图片/视频模型与内部令牌）
+  // 模型设定（画布复用视频工厂各能力绑定的模型服务与模型）
   const { data: settingsRes } = useQuery({
     queryKey: ['director', 'settings'],
     queryFn: getDirectorSettings,
   })
+  const settings = settingsRes?.data?.settings
   const imageModelConfigured = Boolean(
-    settingsRes?.data?.settings?.imageModel && settingsRes?.data?.tokens?.image
+    settings?.imageServiceId && settings?.imageModel
   )
   const videoModelConfigured = Boolean(
-    settingsRes?.data?.settings?.videoModel && settingsRes?.data?.tokens?.video
+    settings?.videoServiceId && settings?.videoModel
   )
   const textModelConfigured = Boolean(
-    settingsRes?.data?.settings?.textModel && settingsRes?.data?.tokens?.text
+    settings?.textServiceId && settings?.textModel
   )
   const audioModelConfigured = Boolean(
-    settingsRes?.data?.settings?.audioModel && settingsRes?.data?.tokens?.text
+    settings?.audioServiceId && settings?.audioModel
   )
 
   // 素材库（左下资产管理徽章 + @mention 候选）

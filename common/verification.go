@@ -7,8 +7,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 type verificationValue struct {
@@ -19,16 +17,11 @@ type verificationValue struct {
 const (
 	EmailVerificationPurpose = "v"
 	PasswordResetPurpose     = "r"
-	PhoneVerificationPurpose = "p"
 
 	verificationCodeKeyPrefix = "verification_code:"
 	verificationSendKeyPrefix = "verification_send:"
 	// 重发不立即作废旧码：邮箱投递慢于重发间隔时，用户手里上一封的码仍应可校验
 	verificationMaxCodes = 2
-
-	// 短信验证码日发送上限（成本保护）：单手机号与单 IP 分开计数
-	SmsDailyLimitPerPhone = 10
-	SmsDailyLimitPerIP    = 20
 
 	sendCountMapMaxSize = 10000
 )
@@ -44,15 +37,6 @@ var sendTimeMap map[string]time.Time
 
 var sendCountMutex sync.Mutex
 var sendCountMap map[string]int
-
-func GenerateVerificationCode(length int) string {
-	code := uuid.New().String()
-	code = strings.Replace(code, "-", "", -1)
-	if length == 0 {
-		return code
-	}
-	return code[:length]
-}
 
 // GenerateNumericVerificationCode 生成纯数字验证码（短信等要求数字码的场景），
 // 熵源为 crypto/rand，避免可预测。

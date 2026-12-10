@@ -22,33 +22,30 @@ type WebAssets struct {
 
 func SetWebRouter(router *gin.Engine, assets WebAssets) {
 	webFS := common.EmbedFolder(assets.BuildFS, "web/default/dist")
-	mode := common.AppMode()
-	creativeMode := mode == common.AppModeCreative
+	const mode = "creative"
 	indexPage := bytes.Replace(assets.IndexPage, []byte("</head>"),
 		[]byte(`<meta name="app-mode" content="`+mode+`"></head>`), 1)
 
 	router.Use(gzip.Gzip(gzip.DefaultCompression))
 	router.Use(middleware.GlobalWebRateLimit())
 	router.Use(middleware.Cache())
-	if creativeMode {
-		router.Use(func(c *gin.Context) {
-			// The embedded static middleware would otherwise serve the raw index.
-			if c.Request.URL.Path == "/index.html" {
-				handleCreativePage(c)
-				c.Abort()
-			}
-		})
-	}
+	router.Use(func(c *gin.Context) {
+		// The embedded static middleware would otherwise serve the raw index.
+		if c.Request.URL.Path == "/index.html" {
+			handleCreativePage(c)
+			c.Abort()
+		}
+	})
 	router.Use(static.Serve("/", webFS))
 	router.NoRoute(func(c *gin.Context) {
 		c.Set(middleware.RouteTagKey, "web")
 		path := c.Request.URL.Path
 		if strings.HasPrefix(path, "/v1") || strings.HasPrefix(path, "/api") || strings.HasPrefix(path, "/assets") ||
-			(creativeMode && strings.HasPrefix(path, "/pg/")) {
+			strings.HasPrefix(path, "/pg/") {
 			controller.RelayNotFound(c)
 			return
 		}
-		if creativeMode && handleCreativePage(c) {
+		if handleCreativePage(c) {
 			return
 		}
 		c.Header("Cache-Control", "no-cache")

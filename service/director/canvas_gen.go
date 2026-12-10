@@ -12,12 +12,11 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/pkg/modelclient"
 )
 
 // ===== 智能画布：节点图片/视频生成 =====
-// 画布属于视频工厂，复用云导演的模型设定与内部令牌回环网关模式：
-// 费用计到调用者本人账户，限额/日志与真实请求完全一致。
+// 画布属于视频工厂，复用云导演的模型服务绑定，所有模型调用直连用户配置的外部服务。
 
 // CanvasGenRequest 画布节点生成请求（上游连线图片作为参考图传入）
 type CanvasGenRequest struct {
@@ -82,6 +81,31 @@ func markCanvasGenFailed(genID int, err error) {
 			"result_text":  "",
 			"completed_at": now,
 			"updated_at":   now,
+		})
+}
+
+// markCanvasSubmissionFailed 区分「外部明确拒绝」与「受理状态未知」，未知状态禁止自动重提。
+func markCanvasSubmissionFailed(genID int, err error) {
+	var upstream *modelclient.UpstreamError
+	if errors.As(err, &upstream) {
+		markCanvasGenFailed(genID, err)
+		return
+	}
+	markCanvasSubmissionUnresolved(genID, "视频提交状态未确认，外部服务可能已受理，请核查后重新提交："+friendlyAIError(err.Error()))
+}
+
+func markCanvasSubmissionUnresolved(genID int, message string) {
+	common.SysError(fmt.Sprintf("智能画布视频提交待核查: genId=%d, msg=%s", genID, message))
+	now := time.Now().Unix()
+	model.DB.Model(&model.CanvasGeneration{}).
+		Where("id = ? AND status = ?", genID, model.DirectorGenStatusProcessing).
+		Updates(map[string]any{
+			"status":            model.DirectorGenStatusFailed,
+			"submission_status": model.SubmissionUnknown,
+			"error_msg":         message,
+			"result_text":       "",
+			"completed_at":      now,
+			"updated_at":        now,
 		})
 }
 
@@ -176,15 +200,17 @@ func SubmitCanvasImage(userID int, req CanvasGenRequest) (int, error) {
 		}
 	}
 	gen := &model.CanvasGeneration{
-		UserID:          userID,
-		ProjectID:       req.ProjectID,
-		NodeID:          req.NodeID,
-		Kind:            "image",
-		Prompt:          req.Prompt,
-		Model:           cfg.Model,
-		Size:            size,
-		ReferenceImages: refJSON,
-		Status:          model.DirectorGenStatusProcessing,
+		UserID:            userID,
+		ProjectID:         req.ProjectID,
+		NodeID:            req.NodeID,
+		Kind:              "image",
+		Prompt:            req.Prompt,
+		Model:             cfg.Model,
+		Size:              size,
+		ReferenceImages:   refJSON,
+		Status:            model.DirectorGenStatusProcessing,
+		ModelServiceID:    cfg.ServiceID,
+		CredentialVersion: cfg.CredentialVersion,
 	}
 	if err = gen.Insert(); err != nil {
 		return 0, err
@@ -308,17 +334,20 @@ func SubmitCanvasVideo(userID int, req CanvasGenRequest) (int, error) {
 		}
 	}
 	gen := &model.CanvasGeneration{
-		UserID:          userID,
-		ProjectID:       req.ProjectID,
-		NodeID:          req.NodeID,
-		Kind:            "video",
-		Prompt:          req.Prompt,
-		Model:           cfg.Model,
-		Duration:        duration,
-		AspectRatio:     aspectRatio,
-		Resolution:      req.Resolution,
-		ReferenceImages: refJSON,
-		Status:          model.DirectorGenStatusProcessing,
+		UserID:            userID,
+		ProjectID:         req.ProjectID,
+		NodeID:            req.NodeID,
+		Kind:              "video",
+		Prompt:            req.Prompt,
+		Model:             cfg.Model,
+		Duration:          duration,
+		AspectRatio:       aspectRatio,
+		Resolution:        req.Resolution,
+		ReferenceImages:   refJSON,
+		Status:            model.DirectorGenStatusProcessing,
+		ModelServiceID:    cfg.ServiceID,
+		CredentialVersion: cfg.CredentialVersion,
+		SubmissionStatus:  model.SubmissionDispatching,
 	}
 	if err = gen.Insert(); err != nil {
 		return 0, err
@@ -342,11 +371,11 @@ func SubmitCanvasVideo(userID int, req CanvasGenRequest) (int, error) {
 				GenerateAudio:   req.GenerateAudio,
 			})
 			if subErr != nil {
-				markCanvasGenFailed(genID, subErr)
+				markCanvasSubmissionFailed(genID, subErr)
 				return
 			}
 			taskIDs = append(taskIDs, taskID)
-			// Checkpoint accepted IDs before submitting another billable task. Video
+			// Checkpoint accepted IDs before submitting another task. Video
 			// rows do not use result_text for output; existing single-task rows stay readable.
 			checkpoint := ""
 			if count > 1 {
@@ -358,7 +387,10 @@ func SubmitCanvasVideo(userID int, req CanvasGenRequest) (int, error) {
 				checkpoint = string(encoded)
 			}
 			saved := model.DB.Model(&model.CanvasGeneration{}).Where("id = ? AND status = ?", genID, model.DirectorGenStatusProcessing).
-				Updates(map[string]any{"task_id": taskIDs[0], "result_text": checkpoint})
+				Updates(map[string]any{
+					"task_id": taskIDs[0], "result_text": checkpoint,
+					"submission_status": model.SubmissionAccepted, "updated_at": time.Now().Unix(),
+				})
 			if saved.Error != nil {
 				common.SysError(fmt.Sprintf("canvas task checkpoint gen=%d task=%s: %v", genID, taskID, saved.Error))
 				return
@@ -366,9 +398,6 @@ func SubmitCanvasVideo(userID int, req CanvasGenRequest) (int, error) {
 			// MySQL may return zero for an unchanged row, but the checkpoint changes on every submit.
 			if saved.RowsAffected == 0 {
 				return
-			}
-			if common.CreativeRuntime {
-				service.AckCreativeVideoSubmission(taskID)
 			}
 		}
 		finishCanvasVideos(videoSvc, genID, cfg, taskIDs, userID, req.ProjectID)
@@ -442,12 +471,16 @@ func ResumeCanvasPolling() {
 	common.SysLog(fmt.Sprintf("智能画布发现中断的视频任务，尝试恢复轮询: count=%d", len(tasks)))
 	videoSvc := &VideoGenerationService{}
 	for _, t := range tasks {
-		if t.UserID <= 0 || t.TaskID == "" {
+		if t.UserID <= 0 {
 			continue
 		}
-		cfg, err := resumeVideoConfig(t.UserID, t.Model)
+		if t.TaskID == "" {
+			markCanvasSubmissionUnresolved(t.ID, "视频提交在服务重启时中断，外部受理状态未知，请核查后重新提交")
+			continue
+		}
+		cfg, err := resumeVideoConfig(t.UserID, t.ModelServiceID, t.CredentialVersion, t.Model)
 		if err != nil {
-			common.SysError(fmt.Sprintf("canvas recovery gen=%d: %v", t.ID, err))
+			markCanvasGenFailed(t.ID, err)
 			continue
 		}
 		common.SysLog(fmt.Sprintf("智能画布恢复视频任务轮询: genId=%d, taskId=%s", t.ID, t.TaskID))
@@ -477,13 +510,15 @@ func SubmitCanvasText(userID int, req CanvasGenRequest) (int, error) {
 		count = 1
 	}
 	gen := &model.CanvasGeneration{
-		UserID:    userID,
-		ProjectID: req.ProjectID,
-		NodeID:    req.NodeID,
-		Kind:      "text",
-		Prompt:    req.Prompt,
-		Model:     cfg.Model,
-		Status:    model.DirectorGenStatusProcessing,
+		UserID:            userID,
+		ProjectID:         req.ProjectID,
+		NodeID:            req.NodeID,
+		Kind:              "text",
+		Prompt:            req.Prompt,
+		Model:             cfg.Model,
+		Status:            model.DirectorGenStatusProcessing,
+		ModelServiceID:    cfg.ServiceID,
+		CredentialVersion: cfg.CredentialVersion,
 	}
 	if err = gen.Insert(); err != nil {
 		return 0, err
@@ -545,13 +580,15 @@ func SubmitCanvasAudio(userID int, req CanvasGenRequest) (int, error) {
 		speed = 1
 	}
 	gen := &model.CanvasGeneration{
-		UserID:    userID,
-		ProjectID: req.ProjectID,
-		NodeID:    req.NodeID,
-		Kind:      "audio",
-		Prompt:    req.Prompt,
-		Model:     cfg.Model,
-		Status:    model.DirectorGenStatusProcessing,
+		UserID:            userID,
+		ProjectID:         req.ProjectID,
+		NodeID:            req.NodeID,
+		Kind:              "audio",
+		Prompt:            req.Prompt,
+		Model:             cfg.Model,
+		Status:            model.DirectorGenStatusProcessing,
+		ModelServiceID:    cfg.ServiceID,
+		CredentialVersion: cfg.CredentialVersion,
 	}
 	if err = gen.Insert(); err != nil {
 		return 0, err

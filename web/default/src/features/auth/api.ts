@@ -19,23 +19,17 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 
 import type {
+  ApiResponse,
   LoginPayload,
   LoginResponse,
-  Login2FAResponse,
-  TwoFAPayload,
   RegisterPayload,
-  ApiResponse,
 } from './types'
 
 // ============================================================================
 // Authentication APIs
 // ============================================================================
 
-// ----------------------------------------------------------------------------
-// Login & Logout
-// ----------------------------------------------------------------------------
-
-// User login with username and password
+// 用户名密码登录。登录只用于创作平台身份识别，与模型 API Key 无关。
 export async function login(payload: LoginPayload) {
   const turnstile = payload.turnstile ?? ''
   const res = await api.post<LoginResponse>(
@@ -48,106 +42,16 @@ export async function login(payload: LoginPayload) {
   return res.data
 }
 
-// Two-factor authentication login
-export async function login2fa(payload: TwoFAPayload) {
-  const res = await api.post<Login2FAResponse>('/api/user/login/2fa', payload)
-  return res.data
-}
-
-// User logout
+// 退出登录
 export async function logout(): Promise<ApiResponse> {
-  const res = await api.get('/api/user/logout')
+  const res = await api.post('/api/user/logout')
   return res.data
 }
 
-// ----------------------------------------------------------------------------
-// Password Management
-// ----------------------------------------------------------------------------
-
-// Send password reset email
-export async function sendPasswordResetEmail(
-  email: string,
-  turnstile?: string
-): Promise<ApiResponse> {
-  const res = await api.get('/api/reset_password', {
-    params: { email, turnstile },
-  })
-  return res.data
-}
-
-// ----------------------------------------------------------------------------
-// OAuth
-// ----------------------------------------------------------------------------
-
-// Start GitHub OAuth flow
-export async function githubOAuthStart(clientId: string, state: string) {
-  const url = `https://github.com/login/oauth/authorize?client_id=${clientId}&state=${state}&scope=user:email`
-  window.open(url)
-}
-
-// Get OAuth state for CSRF protection
-export async function getOAuthState(): Promise<string> {
-  const aff =
-    typeof window !== 'undefined' ? (localStorage.getItem('aff') ?? '') : ''
-  const res = await api.get('/api/oauth/state', { params: { aff } })
-  if (res.data?.success) return res.data.data
-  return ''
-}
-
-// WeChat login by authorization code
-export async function wechatLoginByCode(code: string): Promise<ApiResponse> {
-  const res = await api.get('/api/oauth/wechat', { params: { code } })
-  return res.data
-}
-
-// ----------------------------------------------------------------------------
-// Registration
-// ----------------------------------------------------------------------------
-
-// User registration
+// 注册并自动登录
 export async function register(payload: RegisterPayload): Promise<ApiResponse> {
-  const res = await api.post(`/api/user/register`, payload, {
+  const res = await api.post('/api/user/register', payload, {
     params: { turnstile: payload.turnstile ?? '' },
-  })
-  return res.data
-}
-
-// Send email verification code
-export async function sendEmailVerification(
-  email: string,
-  turnstile?: string
-): Promise<ApiResponse> {
-  const res = await api.get('/api/verification', {
-    params: { email, turnstile },
-    // Caller (useEmailVerification) surfaces the message itself; avoid a
-    // duplicate toast from the global business-error interceptor.
-    skipBusinessError: true,
-  })
-  return res.data
-}
-
-// Send phone (SMS) verification code
-export async function sendPhoneVerification(
-  phone: string,
-  turnstile?: string
-): Promise<ApiResponse> {
-  const res = await api.get('/api/phone_verification', {
-    params: { phone, turnstile },
-    // Caller (usePhoneVerification) surfaces the message itself; avoid a
-    // duplicate toast from the global business-error interceptor.
-    skipBusinessError: true,
-  })
-  return res.data
-}
-
-// Bind email to OAuth account
-export async function bindEmail(
-  email: string,
-  code: string
-): Promise<ApiResponse> {
-  const res = await api.post('/api/oauth/email/bind', {
-    email,
-    code,
   })
   return res.data
 }

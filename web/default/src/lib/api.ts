@@ -62,7 +62,7 @@ api.get = ((url: string, config: ApiRequestConfig = {}) => {
   if (disableDuplicate) return originalGet(url, config)
 
   const params = config.params ? JSON.stringify(config.params) : '{}'
-  const key = `${getUserId() ?? ""}:${url}?${params}`
+  const key = `${getUserId() ?? ''}:${url}?${params}`
 
   // Return existing in-flight request if available
   const pending = inFlightGet.get(key)
@@ -140,27 +140,11 @@ function getUserId(): string | null {
   return null
 }
 
-/**
- * Get common request headers (for both axios and SSE requests)
- */
-export function getCommonHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  }
-
-  const uid = getUserId()
-  if (uid) {
-    headers['New-Api-User'] = uid
-  }
-
-  return headers
-}
-
 // ============================================================================
 // Request Interceptor
 // ============================================================================
 
-// Attach user ID header for all requests
+// 创作提交自动携带幂等键；平台身份由会话 Cookie 承担，不附加任何中转站请求头
 const creativeSubmission =
   /^\/api\/(canvas\/generate|director\/((character|scene|prop|storyboard)\/image|storyboard\/video|edit\/render))$/
 
@@ -172,11 +156,6 @@ api.interceptors.request.use((config) => {
     typeof globalThis.crypto?.randomUUID === 'function'
   ) {
     config.headers.set('Idempotency-Key', crypto.randomUUID())
-  }
-  const uid = getUserId()
-  if (uid) {
-    // Custom header for user identification
-    ;(config.headers as Record<string, string>)['New-Api-User'] = uid
   }
   return config
 })
@@ -198,26 +177,6 @@ export async function getSelf() {
   return res.data
 }
 
-// Get user available models
-export async function getUserModels(): Promise<{
-  success: boolean
-  message?: string
-  data?: string[]
-}> {
-  const res = await api.get('/api/user/models')
-  return res.data
-}
-
-// Get user groups with descriptions and ratios
-export async function getUserGroups(): Promise<{
-  success: boolean
-  message?: string
-  data?: Record<string, { desc: string; ratio: number | string }>
-}> {
-  const res = await api.get('/api/user/self/groups')
-  return res.data
-}
-
 // ----------------------------------------------------------------------------
 // System APIs
 // ----------------------------------------------------------------------------
@@ -226,48 +185,4 @@ export async function getUserGroups(): Promise<{
 export async function getStatus() {
   const res = await api.get('/api/status')
   return res.data?.data as Record<string, unknown>
-}
-
-// Get system notice
-export async function getNotice(): Promise<{
-  success: boolean
-  message?: string
-  data?: string
-}> {
-  const res = await api.get('/api/notice')
-  return res.data
-}
-
-// ----------------------------------------------------------------------------
-// 2FA Management APIs
-// ----------------------------------------------------------------------------
-
-// Get 2FA status
-export async function get2FAStatus() {
-  const res = await api.get('/api/user/2fa/status')
-  return res.data
-}
-
-// Setup 2FA
-export async function setup2FA() {
-  const res = await api.post('/api/user/2fa/setup')
-  return res.data
-}
-
-// Enable 2FA with verification code
-export async function enable2FA(code: string) {
-  const res = await api.post('/api/user/2fa/enable', { code })
-  return res.data
-}
-
-// Disable 2FA with verification code
-export async function disable2FA(code: string) {
-  const res = await api.post('/api/user/2fa/disable', { code })
-  return res.data
-}
-
-// Regenerate 2FA backup codes
-export async function regenerate2FABackupCodes(code: string) {
-  const res = await api.post('/api/user/2fa/backup_codes', { code })
-  return res.data
 }

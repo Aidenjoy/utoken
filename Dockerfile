@@ -6,7 +6,9 @@ COPY web/default/package.json ./default/package.json
 RUN bun install --frozen-lockfile
 COPY ./web/default ./default
 COPY ./VERSION /build/VERSION
-RUN cd default && DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$(cat /build/VERSION) bun run build
+# 许可证文件需随前端产物分发（见 NOTICE），前端构建会复制到 dist/licenses/
+COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /build/
+RUN cd default && DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION="$(cat /build/VERSION 2>/dev/null || true)" bun run build
 
 FROM golang:1.26.1-alpine@sha256:2389ebfa5b7f43eeafbd6be0c3700cc46690ef842ad962f6c5bd6be49ed82039 AS builder2
 ENV GO111MODULE=on CGO_ENABLED=0
@@ -23,7 +25,10 @@ RUN go mod download
 
 COPY . .
 COPY --from=builder /build/web/default/dist ./web/default/dist
-RUN go build -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$(cat VERSION)'" -o new-api
+# VERSION 为空时使用占位版本，避免把空串注入 common.Version
+RUN VERSION_STR="$(cat VERSION 2>/dev/null || true)"; \
+    if [ -z "$VERSION_STR" ]; then VERSION_STR="creative-dev"; fi; \
+    go build -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$VERSION_STR'" -o creative-server
 
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a
 
@@ -32,8 +37,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && update-ca-certificates
 
-COPY --from=builder2 /build/new-api /
+COPY --from=builder2 /build/creative-server /
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/
 EXPOSE 3000
 WORKDIR /data
-ENTRYPOINT ["/new-api"]
+ENTRYPOINT ["/creative-server"]

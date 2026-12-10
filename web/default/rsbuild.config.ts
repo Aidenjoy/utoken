@@ -1,12 +1,35 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { defineConfig, loadEnv } from '@rsbuild/core'
+import { defineConfig, loadEnv, rspack } from '@rsbuild/core'
 import { pluginReact } from '@rsbuild/plugin-react'
 import { pluginTailwindcss } from '@rsbuild/plugin-tailwindcss'
 import { tanstackRouter } from '@tanstack/router-plugin/rspack'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+/**
+ * 许可证文件必须随前端发布产物一同分发（见根目录 NOTICE）。
+ * 构建时从仓库根目录复制到 dist/licenses/，因此也会被后端
+ * `//go:embed web/default/dist` 打进独立二进制。
+ */
+const LICENSE_COPY_PATTERNS = [
+  {
+    from: path.resolve(__dirname, '../../LICENSE'),
+    to: 'licenses/LICENSE',
+    toType: 'file' as const,
+  },
+  {
+    from: path.resolve(__dirname, '../../NOTICE'),
+    to: 'licenses/NOTICE',
+    toType: 'file' as const,
+  },
+  {
+    from: path.resolve(__dirname, '../../THIRD-PARTY-LICENSES.md'),
+    to: 'licenses/THIRD-PARTY-LICENSES.md',
+    toType: 'file' as const,
+  },
+]
 
 export default defineConfig(({ envMode }) => {
   const env = loadEnv({ mode: envMode, prefixes: ['VITE_'] })
@@ -100,6 +123,9 @@ export default defineConfig(({ envMode }) => {
     tools: {
       rspack: {
         plugins: [
+          new rspack.CopyRspackPlugin({
+            patterns: LICENSE_COPY_PATTERNS,
+          }),
           tanstackRouter({
             target: 'react',
             // Dev: avoid per-route async chunks (reduces white flash on navigation + faster HMR feedback).

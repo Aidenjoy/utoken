@@ -1,0 +1,295 @@
+package modelclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+)
+
+const maxJSONResponseSize = 64 << 20
+
+// Config is an immutable, user-owned model service snapshot. APIKey must never be logged.
+type Config struct {
+	ServiceID         int
+	CredentialVersion int
+	BaseURL           string
+	APIKey            string
+	Model             string
+}
+
+// UpstreamError preserves the external service status without adding local billing semantics.
+type UpstreamError struct {
+	StatusCode int
+	Message    string
+}
+
+func (e *UpstreamError) Error() string {
+	return fmt.Sprintf("模型服务返回 %d: %s", e.StatusCode, e.Message)
+}
+
+// Model describes an external model returned by GET /v1/models.
+type Model struct {
+	ID           string         `json:"id"`
+	Object       string         `json:"object,omitempty"`
+	OwnedBy      string         `json:"owned_by,omitempty"`
+	Capabilities map[string]any `json:"capabilities,omitempty"`
+}
+
+// NormalizeBaseURL validates a user-controlled endpoint and canonicalizes its trailing slash.
+func NormalizeBaseURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("Base URL 必须是有效的 HTTP(S) 地址，且不能包含用户信息、查询参数或片段")
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return "", errors.New("Base URL 仅支持 HTTP(S)")
+	}
+	if u.Scheme == "http" && !privateHostAllowed(u) {
+		return "", errors.New("HTTP Base URL 仅允许用于显式授权的本地测试或私有地址白名单")
+	}
+	if err := validateHost(u); err != nil {
+		return "", err
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	return u.String(), nil
+}
+
+func privateHostAllowed(u *url.URL) bool {
+	host := strings.ToLower(u.Hostname())
+	if host == "" || isMetadataHost(host) {
+		return false
+	}
+	for _, item := range strings.Split(os.Getenv("CREATIVE_MODEL_ALLOWED_HOSTS"), ",") {
+		item = strings.ToLower(strings.TrimSpace(item))
+		if item != "" && (item == host || item == strings.ToLower(u.Host)) {
+			return true
+		}
+	}
+	ip := net.ParseIP(host)
+	if ip != nil && ip.IsLoopback() {
+		return os.Getenv("CREATIVE_MODEL_ALLOW_LOOPBACK") == "true"
+	}
+	return false
+}
+
+func isMetadataHost(host string) bool {
+	if host == "metadata.google.internal" || host == "metadata.internal" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.String() == "169.254.169.254"
+}
+
+func validateHost(u *url.URL) error {
+	host := strings.ToLower(u.Hostname())
+	if host == "" || isMetadataHost(host) {
+		return errors.New("Base URL 主机无效或指向云元数据服务")
+	}
+	if privateHostAllowed(u) {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+			return errors.New("Base URL 指向未授权的回环、私有或特殊网络地址")
+		}
+	}
+	return nil
+}
+
+func endpoint(baseURL, path string) (string, error) {
+	base, err := NormalizeBaseURL(baseURL)
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(path, "/") || strings.Contains(path, "//") {
+		return "", errors.New("模型接口路径无效")
+	}
+	if strings.HasSuffix(base, "/v1") && strings.HasPrefix(path, "/v1/") {
+		path = strings.TrimPrefix(path, "/v1")
+	}
+	return base + path, nil
+}
+
+func newHTTPClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   20,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
+	}
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		u := &url.URL{Scheme: "https", Host: net.JoinHostPort(host, port)}
+		if err := validateHost(u); err != nil {
+			return nil, err
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		for _, resolved := range ips {
+			candidate := &url.URL{Scheme: "https", Host: net.JoinHostPort(resolved.IP.String(), port)}
+			if err := validateHost(candidate); err != nil {
+				return nil, errors.New("模型服务 DNS 解析到未授权网络地址")
+			}
+		}
+		return dialer.DialContext(ctx, network, addr)
+	}
+	return &http.Client{
+		Transport: transport,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// Do executes an authenticated request. Redirects are returned as errors and never receive the key.
+func Do(ctx context.Context, cfg Config, method, path string, body []byte, contentType, idempotencyKey string) (*http.Response, error) {
+	target, err := endpoint(cfg.BaseURL, path)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+	if idempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", idempotencyKey)
+	}
+	client := newHTTPClient()
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("请求外部模型服务失败: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		message := strings.TrimSpace(string(data))
+		if message == "" {
+			message = http.StatusText(resp.StatusCode)
+		}
+		if cfg.APIKey != "" {
+			message = strings.ReplaceAll(message, cfg.APIKey, "***")
+		}
+		if len(message) > 1000 {
+			message = message[:1000]
+		}
+		return nil, &UpstreamError{StatusCode: resp.StatusCode, Message: message}
+	}
+	return resp, nil
+}
+
+// PostJSON sends a JSON request and decodes a JSON response when out is non-nil.
+func PostJSON(ctx context.Context, cfg Config, path string, body, out any, idempotencyKey string) error {
+	payload, err := common.Marshal(body)
+	if err != nil {
+		return err
+	}
+	resp, err := Do(ctx, cfg, http.MethodPost, path, payload, "application/json", idempotencyKey)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONResponseSize))
+	if err != nil {
+		return err
+	}
+	if out == nil {
+		return nil
+	}
+	return common.Unmarshal(data, out)
+}
+
+// PostBytes sends JSON and returns a bounded binary or textual response.
+func PostBytes(ctx context.Context, cfg Config, path string, body any, idempotencyKey string) ([]byte, error) {
+	payload, err := common.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := Do(ctx, cfg, http.MethodPost, path, payload, "application/json", idempotencyKey)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return io.ReadAll(io.LimitReader(resp.Body, maxJSONResponseSize))
+}
+
+// GetJSON obtains a JSON resource from the configured service.
+func GetJSON(ctx context.Context, cfg Config, path string, out any) error {
+	resp, err := Do(ctx, cfg, http.MethodGet, path, nil, "", "")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONResponseSize))
+	if err != nil {
+		return err
+	}
+	return common.Unmarshal(data, out)
+}
+
+// ListModels gets models exclusively from the configured external service.
+func ListModels(ctx context.Context, cfg Config) ([]Model, error) {
+	var result struct {
+		Data []Model `json:"data"`
+	}
+	if err := GetJSON(ctx, cfg, "/v1/models", &result); err != nil {
+		return nil, err
+	}
+	models := make([]Model, 0, len(result.Data))
+	for _, item := range result.Data {
+		if strings.TrimSpace(item.ID) != "" {
+			models = append(models, item)
+		}
+	}
+	return models, nil
+}
+
+// CancelVideo requests upstream cancellation using the UToken-compatible protocol.
+// A 404/405 can be inspected by the caller to distinguish local-only cancellation.
+func CancelVideo(ctx context.Context, cfg Config, taskID string) error {
+	if taskID == "" || strings.Contains(taskID, "/") {
+		return errors.New("外部任务 ID 无效")
+	}
+	resp, err := Do(ctx, cfg, http.MethodDelete, "/v1/video/generations/"+url.PathEscape(taskID), nil, "", "")
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
+}
+
+// Timeout returns the configurable external model request timeout.
+func Timeout() time.Duration {
+	seconds := 600
+	if raw := strings.TrimSpace(os.Getenv("CREATIVE_MODEL_TIMEOUT_SECONDS")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 && parsed <= 3600 {
+			seconds = parsed
+		}
+	}
+	return time.Duration(seconds) * time.Second
+}

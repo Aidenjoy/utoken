@@ -23,7 +23,6 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { SectionPageLayout } from '@/components/layout'
-import { OwnerFilter } from '@/components/owner-filter'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -57,9 +56,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useIsAdmin } from '@/hooks/use-admin'
 import { handleServerError } from '@/lib/handle-server-error'
-import { type OwnerSelection, ownerUserIdParam } from '@/lib/owner'
 import { cn } from '@/lib/utils'
 
 import {
@@ -102,7 +99,6 @@ const SKELETON_KEYS = [
 export function DirectorAssetsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const isAdmin = useIsAdmin()
 
   const [page, setPage] = React.useState(1)
   const [projectId, setProjectId] = React.useState<number | null>(null)
@@ -111,10 +107,6 @@ export function DirectorAssetsPage() {
   const [category, setCategory] = React.useState('')
   // 业务场景 tab：空为全部，素材库由四大工作台共享
   const [scene, setScene] = React.useState('')
-  // 管理员归属筛选：默认自己，可选全部或指定用户（非管理员恒为 self，不下发参数）
-  const [owner, setOwner] = React.useState<OwnerSelection>({ kind: 'self' })
-  const ownerKey = owner.kind === 'user' ? `user:${owner.id}` : owner.kind
-  const ownerUserId = ownerUserIdParam(owner, isAdmin)
   const [uploading, setUploading] = React.useState(false)
   const [catDialogOpen, setCatDialogOpen] = React.useState(false)
   const [deletingAsset, setDeletingAsset] =
@@ -123,9 +115,8 @@ export function DirectorAssetsPage() {
 
   // 项目 / 分集 / 自定义分类选项
   const { data: projectsData } = useQuery({
-    queryKey: ['director', 'projects', 'asset-filter', isAdmin, ownerKey],
-    queryFn: () =>
-      getDirectorProjects({ p: 1, page_size: 999, userId: ownerUserId }),
+    queryKey: ['director', 'projects', 'asset-filter'],
+    queryFn: () => getDirectorProjects({ p: 1, page_size: 999 }),
   })
   const projects = projectsData?.data?.list ?? []
 
@@ -154,8 +145,6 @@ export function DirectorAssetsPage() {
       category,
       scene,
       page,
-      isAdmin,
-      ownerKey,
     ],
     queryFn: () =>
       getDirectorAssets({
@@ -164,7 +153,6 @@ export function DirectorAssetsPage() {
         type: type || undefined,
         category: category || undefined,
         scene: scene || undefined,
-        userId: ownerUserId,
         p: page,
         page_size: PAGE_SIZE,
       }),
@@ -261,14 +249,6 @@ export function DirectorAssetsPage() {
     setPage(1)
   }
 
-  // 归属切换后项目/分集选项随之变化，需清空已选项
-  const onOwnerChange = (v: OwnerSelection) => {
-    setOwner(v)
-    setProjectId(null)
-    setEpisodeId(null)
-    setPage(1)
-  }
-
   const onReset = () => {
     setProjectId(null)
     setEpisodeId(null)
@@ -309,7 +289,6 @@ export function DirectorAssetsPage() {
             categoryLabel={categoryLabel}
             sceneLabel={sceneLabel}
             projectText={projectText}
-            showOwner={isAdmin}
             onDelete={setDeletingAsset}
           />
         ))}
@@ -372,7 +351,6 @@ export function DirectorAssetsPage() {
 
           {/* 筛选区 */}
           <div className='mb-4 flex flex-wrap items-center gap-2'>
-            {isAdmin && <OwnerFilter value={owner} onChange={onOwnerChange} />}
             <Select
               value={projectId === null ? ALL : String(projectId)}
               onValueChange={onProjectChange}

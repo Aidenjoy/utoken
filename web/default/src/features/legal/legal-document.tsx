@@ -27,6 +27,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { isHttpUrl, isLikelyHtml } from '@/lib/content-format'
 
+import { AttributionNotice } from './attribution'
 import type { LegalDocumentResponse } from './types'
 
 type LegalDocumentProps = {
@@ -71,7 +72,7 @@ export function LegalDocument({
   if (!success || !hasContent) {
     return (
       <PublicLayout>
-        <div className='mx-auto max-w-2xl py-12'>
+        <div className='mx-auto max-w-2xl space-y-6 py-12'>
           <Card className='border-dashed'>
             <CardHeader className='flex flex-row items-center gap-4'>
               <div className='bg-muted rounded-lg p-2'>
@@ -85,6 +86,8 @@ export function LegalDocument({
               </div>
             </CardHeader>
           </Card>
+
+          <AttributionNotice detailed />
         </div>
       </PublicLayout>
     )
@@ -93,7 +96,7 @@ export function LegalDocument({
   if (isUrl) {
     return (
       <PublicLayout>
-        <div className='mx-auto max-w-2xl py-12'>
+        <div className='mx-auto max-w-2xl space-y-6 py-12'>
           <Card>
             <CardHeader>
               <CardTitle>{title}</CardTitle>
@@ -117,6 +120,8 @@ export function LegalDocument({
               </Button>
             </CardContent>
           </Card>
+
+          <AttributionNotice detailed />
         </div>
       </PublicLayout>
     )
@@ -125,7 +130,16 @@ export function LegalDocument({
   return (
     <PublicLayout showMainContainer={!contentIsHtml}>
       {contentIsHtml ? (
-        <RichContent mode='html' htmlVariant='isolated' content={rawContent} />
+        <>
+          <RichContent
+            mode='html'
+            htmlVariant='isolated'
+            content={rawContent}
+          />
+          <div className='mx-auto max-w-4xl px-4 pb-10'>
+            <AttributionNotice detailed />
+          </div>
+        </>
       ) : (
         <div className='mx-auto max-w-4xl space-y-6 py-12'>
           <div className='space-y-2'>
@@ -137,6 +151,8 @@ export function LegalDocument({
             content={rawContent}
             className='prose-neutral dark:prose-invert max-w-none'
           />
+
+          <AttributionNotice detailed />
         </div>
       )}
     </PublicLayout>

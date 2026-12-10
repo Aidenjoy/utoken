@@ -49,6 +49,48 @@ var xfadeTransitions = map[string]bool{
 	"wipeleft": true, "wiperight": true, "slideup": true, "slidedown": true,
 }
 
+// 剪辑渲染滤镜缓冲内存的实测模型常量。
+// xfade 转场链会让 ffmpeg 为每一级缓存待合成帧，内存随「转场级数 × 输出像素」近似线性增长。
+// 在 1080P / 720P 两档实测（单级转场约 0.35~0.48 GiB 与 0.28 GiB）后拟合为
+// 每级 = 固定开销 + 每像素开销；取偏保守的上界用于守卫，宁可提前拒绝也不要 OOM。
+const (
+	editFilterStageFixedBytes = 161 << 20 // 每级转场的固定开销
+	editFilterStagePixelBytes = 125       // 每级转场每输出像素的开销
+)
+
+// countEditTransitionStages 统计会真正进入 xfade 链的转场级数。
+func countEditTransitionStages(tl editTimeline) int {
+	stages := 0
+	for i := 0; i < len(tl.Clips)-1; i++ {
+		c := tl.Clips[i]
+		if c.Transition.Duration > 0 && xfadeTransitions[c.Transition.Type] {
+			stages++
+		}
+	}
+	return stages
+}
+
+// estimateEditFilterMemory 返回转场级数与预计滤镜缓冲内存（字节）。
+func estimateEditFilterMemory(tl editTimeline, outW, outH int) (int, int64) {
+	stages := countEditTransitionStages(tl)
+	if stages == 0 || outW <= 0 || outH <= 0 {
+		return stages, 0
+	}
+	perStage := int64(editFilterStageFixedBytes) + int64(editFilterStagePixelBytes)*int64(outW)*int64(outH)
+	return stages, int64(stages) * perStage
+}
+
+// editRenderMemoryBudget 单个渲染任务可用的滤镜缓冲内存预算。
+// 并发渲染会叠加占用，因此按并发数均分总预算。
+func editRenderMemoryBudget() int64 {
+	totalMB := min(1<<20, max(64, common.GetEnvOrDefault("CREATIVE_RENDER_MEMORY_BUDGET_MB", 4096)))
+	concurrency := editRenderConcurrency
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	return (int64(totalMB) << 20) / int64(concurrency)
+}
+
 // outputSize 按画面比例与分辨率推导输出尺寸（短边对齐，长边取偶）
 func outputSize(aspectRatio, resolution string) (int, int) {
 	short := 1080
@@ -513,6 +555,14 @@ func (s *EditService) runEditRender(projectID int) {
 		ratio = episode.AspectRatio
 	}
 	outW, outH := outputSize(ratio, episode.Resolution)
+
+	// 转场链会按级数与输出像素占用滤镜缓冲内存，超限将拖垮整机（实测可至数 GiB）。
+	// 在启动 ffmpeg 前快速失败，给出可执行的调整建议，避免 OOM 影响同机其它任务。
+	if stages, estimated := estimateEditFilterMemory(tl, outW, outH); estimated > editRenderMemoryBudget() {
+		fail(fmt.Errorf("时间轴包含 %d 级转场，预计占用内存约 %d MB，超过渲染内存预算 %d MB；请减少转场数量、降低导出分辨率，或调大 CREATIVE_RENDER_MEMORY_BUDGET_MB",
+			stages, estimated>>20, editRenderMemoryBudget()>>20))
+		return
+	}
 
 	var workDir string
 	if common.CreativeRuntime {

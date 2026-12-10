@@ -1,14 +1,16 @@
 package director
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/pkg/modelclient"
 )
 
 // VideoGenRequest 视频生成请求参数
@@ -25,7 +27,7 @@ type VideoGenRequest struct {
 	Model           string   // 覆盖默认模型
 }
 
-// VideoGenerationService 视频生成服务（回环 /v1/video/generations 统一视频协议，异步任务模式）
+// VideoGenerationService 视频生成服务（外部模型服务统一视频协议，异步任务模式）
 type VideoGenerationService struct{}
 
 // SubmitVideoTask 提交视频生成任务，返回任务ID
@@ -91,29 +93,11 @@ func (s *VideoGenerationService) SubmitVideoTask(cfg directorCallConfig, req Vid
 	return result.ID, nil
 }
 
-// QueryVideoTask 查询视频任务，返回 status（processing/success/failed）与视频地址
+// QueryVideoTask 查询外部视频任务，返回 status（processing/success/failed）与视频地址
 func (s *VideoGenerationService) QueryVideoTask(cfg directorCallConfig, taskID string) (string, string, error) {
-	if common.CreativeRuntime {
-		task, found, err := model.GetByTaskId(cfg.UserID, taskID)
-		if err != nil {
-			return "processing", "", err
-		}
-		if !found {
-			return "failed", "", errors.New("视频任务不存在")
-		}
-		switch task.Status {
-		case model.TaskStatusSuccess:
-			if result := task.GetResultURL(); result != "" {
-				return "success", result, nil
-			}
-			return "failed", "", errors.New("任务成功但未返回视频地址")
-		case model.TaskStatusFailure, model.TaskStatusCancelled, model.TaskStatusTimeoutUnresolved:
-			return "failed", "", fmt.Errorf("视频任务状态 %s", task.Status)
-		default:
-			return "processing", "", nil
-		}
+	if strings.TrimSpace(taskID) == "" || strings.Contains(taskID, "/") {
+		return "failed", "", errors.New("外部任务 ID 无效")
 	}
-	url := relayBaseURL() + "/v1/video/generations/" + taskID
 	// 兼容通用任务、OpenAI video 与方舟官方协议三种查询响应，以实际返回为准。
 	var result struct {
 		Status   string            `json:"status"` // OpenAI：completed；方舟：succeeded
@@ -130,7 +114,7 @@ func (s *VideoGenerationService) QueryVideoTask(cfg directorCallConfig, taskID s
 			ResultURL  string `json:"result_url"`
 		} `json:"data"`
 	}
-	if err := relayGet(cfg, url, &result); err != nil {
+	if err := relayGet(cfg, "/v1/video/generations/"+url.PathEscape(taskID), &result); err != nil {
 		return "processing", "", err
 	}
 	// 后台任务格式优先
@@ -173,9 +157,67 @@ func (s *VideoGenerationService) QueryVideoTask(cfg directorCallConfig, taskID s
 	}
 }
 
+// CancelVideoTask 请求外部服务取消任务。不支持取消的服务返回错误，由调用方区分本地取消。
+func (s *VideoGenerationService) CancelVideoTask(cfg directorCallConfig, taskID string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), modelclient.Timeout())
+	defer cancel()
+	return modelclient.CancelVideo(ctx, cfg.external(), taskID)
+}
+
+// CancelGeneration 取消一个未完成的视频任务，并明确区分上游取消与本地取消。
+// 上游取消成功时两者一致；上游不支持、凭证已吊销或没有外部任务 ID 时只做本地取消，
+// 返回的 note 说明外部任务可能仍在执行。
+func (s *VideoGenerationService) CancelGeneration(userID, genID int) (upstreamCancelled bool, note string, err error) {
+	gen, err := model.GetDirectorVideoGenerationByID(genID)
+	if err != nil || gen.UserID != userID {
+		return false, "", errors.New("任务不存在")
+	}
+	if gen.Status != model.DirectorGenStatusPending && gen.Status != model.DirectorGenStatusProcessing {
+		return false, "", errors.New("任务已结束，无需取消")
+	}
+
+	switch {
+	case gen.TaskID == "":
+		note = "该任务没有外部任务 ID，外部受理状态未知，仅停止本地轮询；请到模型服务侧核实是否仍会产生任务"
+	case gen.SubmissionStatus == model.SubmissionUnknown:
+		note = "该任务的外部受理状态未知，仅停止本地轮询；请到模型服务侧核实"
+	default:
+		cfg, cfgErr := resumeVideoConfig(gen.UserID, gen.ModelServiceID, gen.CredentialVersion, gen.Model)
+		switch {
+		case cfgErr != nil:
+			note = "无法取得该任务的模型服务凭证，仅停止本地轮询；外部任务可能仍在执行"
+		default:
+			if cancelErr := s.CancelVideoTask(cfg, gen.TaskID); cancelErr != nil {
+				common.SysLog(fmt.Sprintf("云导演视频上游取消失败，仅本地取消: genId=%d, taskId=%s, err=%v", genID, gen.TaskID, cancelErr))
+				note = "模型服务未接受取消请求，仅停止本地轮询；外部任务可能仍在执行"
+			} else {
+				upstreamCancelled = true
+			}
+		}
+	}
+
+	now := time.Now().Unix()
+	result := model.DB.Model(&model.DirectorVideoGeneration{}).
+		Where("id = ? AND user_id = ? AND status IN ?", genID, userID, []string{model.DirectorGenStatusPending, model.DirectorGenStatusProcessing}).
+		Updates(map[string]any{
+			"status":       model.DirectorGenStatusCancelled,
+			"error_msg":    note,
+			"completed_at": now,
+			"updated_at":   now,
+		})
+	if result.Error != nil {
+		return false, "", result.Error
+	}
+	if result.RowsAffected == 0 {
+		return false, "", errors.New("任务状态已变化，请刷新后重试")
+	}
+	common.SysLog(fmt.Sprintf("云导演视频任务已取消: genId=%d, upstreamCancelled=%t, note=%s", genID, upstreamCancelled, note))
+	return upstreamCancelled, note, nil
+}
+
 // ResumeDirectorPolling 恢复中断的视频任务轮询（进程重启后由启动流程调用）：
 // 轮询 goroutine 存于内存，重启即丢失，任务会永久停留在 processing。
-// 按任务自身的用户与模型重建回环配置续轮询；配置失效的任务跳过。
+// 按任务落库的服务与凭证版本重建调用上下文续轮询；凭证失效的任务标记为无法继续查询。
 func (s *VideoGenerationService) ResumeDirectorPolling() {
 	tasks, err := model.ListPendingDirectorVideoGenerations()
 	if err != nil || len(tasks) == 0 {
@@ -183,12 +225,17 @@ func (s *VideoGenerationService) ResumeDirectorPolling() {
 	}
 	common.SysLog(fmt.Sprintf("云导演发现中断的视频任务，尝试恢复轮询: count=%d", len(tasks)))
 	for _, t := range tasks {
-		if t.StoryboardID == nil || t.TaskID == "" || t.UserID <= 0 {
+		if t.StoryboardID == nil || t.UserID <= 0 {
 			continue
 		}
-		cfg, err := resumeVideoConfig(t.UserID, t.Model)
+		if t.TaskID == "" {
+			// 提交中断且没有外部任务 ID：外部可能已受理，禁止盲目重提
+			markVideoSubmissionUnresolved(t.ID, "视频提交在服务重启时中断，外部受理状态未知，请核查后重新提交")
+			continue
+		}
+		cfg, err := resumeVideoConfig(t.UserID, t.ModelServiceID, t.CredentialVersion, t.Model)
 		if err != nil {
-			common.SysError(fmt.Sprintf("director recovery gen=%d: %v", t.ID, err))
+			markVideoGenFailed(t.ID, err)
 			continue
 		}
 		common.SysLog(fmt.Sprintf("云导演恢复视频任务轮询: genId=%d, taskId=%s", t.ID, t.TaskID))
@@ -200,15 +247,16 @@ func (s *VideoGenerationService) ResumeDirectorPolling() {
 	}
 }
 
-// Recovery only reads the persisted task for a creative user. Full mode retains token-authenticated relay polling.
-func resumeVideoConfig(userID int, modelName string) (directorCallConfig, error) {
-	cfg := directorCallConfig{UserID: userID, Model: modelName}
-	if common.CreativeRuntime {
-		return cfg, nil
+// resumeVideoConfig 按任务落库的服务与凭证版本恢复调用上下文，历史任务不跟随当前配置变化。
+func resumeVideoConfig(userID, serviceID, version int, modelName string) (directorCallConfig, error) {
+	resolved, err := model.ResolveCreativeModelSnapshot(userID, serviceID, version, modelName)
+	if err != nil {
+		return directorCallConfig{}, err
 	}
-	key, err := model.GetDirectorTokenKey(userID, "video")
-	cfg.APIKey = key
-	return cfg, err
+	return directorCallConfig{
+		UserID: userID, ServiceID: resolved.ServiceID, CredentialVersion: resolved.CredentialVersion,
+		BaseURL: resolved.BaseURL, APIKey: resolved.APIKey, Model: resolved.Model,
+	}, nil
 }
 
 // ============ 生成入口 ============
@@ -246,12 +294,8 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 	if count <= 0 {
 		count = 1
 	}
-	// 镜头图引用：存储已全面 TOS 化，图片地址可直接被上游访问；
-	// 若镜头图片已同步渠道素材库且激活，则按 asset:// 引用（中间件锁定素材所属渠道）
+	// 镜头图引用：存储已全面 TOS 化，图片地址可直接被外部模型服务访问
 	frameURL := storyboard.FirstFrameImage
-	if ref := entityAssetRef(userID, model.DirectorEntityAssetStoryboard, storyboardID, cfg.Model); ref != "" {
-		frameURL = ref
-	}
 	// 帧模式：first_last 首尾帧（默认）/ reference 参考生成（兼容旧值 first）
 	useReference := frameMode == "reference" || frameMode == "first"
 	// 首尾帧模式：尾帧取同分集内列表序（镜号+ID）下一个已有镜头图片的分镜记录；
@@ -265,9 +309,6 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 			Order("storyboard_number ASC, id ASC").First(&next).Error == nil {
 			lastFrameURL = next.FirstFrameImage
 			lastFrameStored = next.FirstFrameImage
-			if ref := entityAssetRef(userID, model.DirectorEntityAssetStoryboard, next.ID, cfg.Model); ref != "" {
-				lastFrameURL = ref
-			}
 		}
 		// 首帧/首尾帧生视频：上游约束输出画幅跟随首帧图片（ratio 只能为 adaptive），
 		// 未指定画幅时直接按 adaptive 记录，与适配器实际发送值一致
@@ -278,7 +319,7 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 	// @ 引用展开：提示词中的 @[kind:x] 标识替换为「参考图N/参考视频N」并收集资产地址。
 	// 真正走首尾帧时剔除图片引用：不允许 last_frame 与 reference_image 混用（参考视频不受限）
 	var refImages, refVideos []string
-	prompt, refImages, refVideos = expandMentionsEx(prompt, lastFrameURL == "", mentionEntityAssetRef(userID, cfg.Model), userID)
+	prompt, refImages, refVideos = expandMentionsEx(prompt, lastFrameURL == "", userID)
 	// 参考生成模式：当前镜头图作为第一张参考图，不锁定首帧；
 	// 镜头图占据参考图1位置，@ 引用的序号需整体后移一位，与模型看到的图片顺序对齐
 	reqFirstURL := frameURL
@@ -319,6 +360,9 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 			AspectRatio:        aspectRatio,
 			Resolution:         resolution,
 			Status:             model.DirectorGenStatusProcessing,
+			ModelServiceID:     cfg.ServiceID,
+			CredentialVersion:  cfg.CredentialVersion,
+			SubmissionStatus:   model.SubmissionDispatching,
 		}
 		if lastFrameStored != "" {
 			gen.ReferenceMode = "first_last_frame"
@@ -346,16 +390,14 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 				Resolution:      resolution,
 			})
 			if subErr != nil {
-				markVideoGenFailed(genID, subErr)
+				markVideoSubmissionFailed(genID, subErr)
 				return
 			}
-			checkpoint := model.DB.Model(&model.DirectorVideoGeneration{}).Where("id = ? AND status = ?", genID, model.DirectorGenStatusProcessing).Update("task_id", taskID)
+			checkpoint := model.DB.Model(&model.DirectorVideoGeneration{}).Where("id = ? AND status = ?", genID, model.DirectorGenStatusProcessing).
+				Updates(map[string]any{"task_id": taskID, "submission_status": model.SubmissionAccepted, "updated_at": time.Now().Unix()})
 			if checkpoint.Error != nil || checkpoint.RowsAffected != 1 {
 				common.SysError(fmt.Sprintf("director task checkpoint gen=%d task=%s: %v", genID, taskID, checkpoint.Error))
 				return
-			}
-			if common.CreativeRuntime {
-				service.AckCreativeVideoSubmission(taskID)
 			}
 			s.pollVideoTask(genID, cfg, taskID, storyboardID, userID, projectID)
 		}(gen.ID)
@@ -450,6 +492,30 @@ func markVideoGenFailed(genID int, err error) {
 		"error_msg":    msg,
 		"completed_at": now,
 		"updated_at":   now,
+	})
+}
+
+// markVideoSubmissionFailed 区分「外部明确拒绝」与「受理状态未知」。
+// 明确拒绝（HTTP 错误响应）不会产生外部任务，直接失败；
+// 网络中断/超时等未知状态保留 unknown 记录并提示核查，禁止自动重提。
+func markVideoSubmissionFailed(genID int, err error) {
+	var upstream *modelclient.UpstreamError
+	if errors.As(err, &upstream) {
+		markVideoGenFailed(genID, err)
+		return
+	}
+	markVideoSubmissionUnresolved(genID, "视频提交状态未确认，外部服务可能已受理，请核查后重新提交："+friendlyAIError(err.Error()))
+}
+
+func markVideoSubmissionUnresolved(genID int, message string) {
+	common.SysError(fmt.Sprintf("云导演视频提交待核查: genId=%d, msg=%s", genID, message))
+	now := time.Now().Unix()
+	model.DB.Model(&model.DirectorVideoGeneration{}).Where("id = ? AND status IN ?", genID, []string{model.DirectorGenStatusPending, model.DirectorGenStatusProcessing}).Updates(map[string]any{
+		"status":            model.DirectorGenStatusFailed,
+		"submission_status": model.SubmissionUnknown,
+		"error_msg":         message,
+		"completed_at":      now,
+		"updated_at":        now,
 	})
 }
 

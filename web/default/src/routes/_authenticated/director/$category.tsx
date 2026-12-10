@@ -23,7 +23,7 @@ import { isDirectorCategory } from '@/features/director/constants'
 export const Route = createFileRoute('/_authenticated/director/$category')({
   beforeLoad: ({ params }) => {
     if (!isDirectorCategory(params.category)) {
-      throw redirect({ to: '/dashboard' })
+      throw redirect({ to: '/director' })
     }
   },
   component: Outlet,

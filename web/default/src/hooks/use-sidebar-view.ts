@@ -25,7 +25,6 @@ import type { NavGroup, ResolvedSidebarView } from '@/components/layout/types'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { useSidebarConfig } from './use-sidebar-config'
 import { useSidebarData } from './use-sidebar-data'
 
 /** Sentinel key used for the root navigation in animation `key=` props */
@@ -34,29 +33,18 @@ const ROOT_VIEW_KEY = '__root'
 /**
  * Resolve the active sidebar view for the current location.
  *
- * - Returns the matching nested {@link SidebarView} (with its nav
- *   groups) when the URL belongs to a registered drill-in workspace.
- * - Otherwise returns the root navigation, narrowed by:
- *     · admin-only group visibility (role-based);
- *     · `useSidebarConfig` (admin × user `sidebar_modules` overlay).
- *
- * Nested views are intentionally NOT passed through `useSidebarConfig`
- * — those filters target known dashboard URLs only, and gating is
- * already enforced at the route level (`beforeLoad` redirects).
+ * The creative platform only has the root navigation; nested drill-in views
+ * (system settings and other gateway workspaces) no longer exist.
  */
 export function useSidebarView(): ResolvedSidebarView {
   const { t } = useTranslation()
   const pathname = useLocation({ select: (l) => l.pathname })
   const userRole = useAuthStore((s) => s.auth.user?.role)
   const rootSidebarData = useSidebarData()
-  const configFilteredRoot = useSidebarConfig(rootSidebarData.navGroups)
 
   const rootNavGroups = useMemo<NavGroup[]>(() => {
     const role = userRole ?? ROLE.GUEST
-    // 用户管理员（运营）也能看到管理分组，但其中仅"用户"入口对其开放（见各项 requiredRole）
-    const canSeeAdminGroup = role >= ROLE.USER_MANAGER
-    return configFilteredRoot
-      .filter((group) => (group.id === 'admin' ? canSeeAdminGroup : true))
+    return rootSidebarData.navGroups
       .map((group) => {
         const items = group.items.filter(
           (item) => item.requiredRole === undefined || role >= item.requiredRole
@@ -64,7 +52,7 @@ export function useSidebarView(): ResolvedSidebarView {
         return items.length === group.items.length ? group : { ...group, items }
       })
       .filter((group) => group.items.length > 0)
-  }, [configFilteredRoot, userRole])
+  }, [rootSidebarData.navGroups, userRole])
 
   const view = resolveSidebarView(pathname)
 

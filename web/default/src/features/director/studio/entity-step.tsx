@@ -57,16 +57,13 @@ import {
   generateDirectorEntityImage,
   generateDirectorEntityPrompt,
   getDirectorEntities,
-  getDirectorEntityAssets,
   updateDirectorEntity,
   uploadDirectorFile,
   type DirectorEntityType,
 } from '../api'
-import { EntityAssetRow } from '../components/entity-asset-row'
 import { useEntityGenTracker } from '../hooks/use-entity-gen-tracker'
 import type {
   DirectorCharacter,
-  DirectorEntityAsset,
   DirectorProp,
   DirectorScene,
 } from '../types'
@@ -163,22 +160,6 @@ export function EntityStep(props: EntityStepProps) {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey })
 
-  // 实体图片的 asset_id 映射（仅当前视频模型）；pending 素材 3s 轮询直到激活
-  const assetQueryKey = ['director', 'entity-assets', props.type]
-  const assetQuery = useQuery({
-    queryKey: assetQueryKey,
-    queryFn: () => getDirectorEntityAssets(props.type),
-    refetchInterval: (query) =>
-      (query.state.data?.data ?? []).some((a) => a.status === 'pending')
-        ? 3000
-        : false,
-  })
-  const assetByEntity = new Map(
-    (assetQuery.data?.data ?? []).map((a) => [a.entityId, a])
-  )
-  const invalidateAssets = () =>
-    queryClient.invalidateQueries({ queryKey: assetQueryKey })
-
   const deleteMutation = useMutation({
     mutationFn: (id: number) => deleteDirectorEntity(props.type, id),
     onSuccess: (res) => {
@@ -264,8 +245,6 @@ export function EntityStep(props: EntityStepProps) {
             projectId={props.projectId}
             item={item}
             generating={tracker.generatingIds.has(item.id)}
-            asset={assetByEntity.get(item.id) ?? null}
-            onAssetSynced={invalidateAssets}
             onSubmitted={() => tracker.markGenerating(item.id)}
             onEdit={() => {
               setEditingItem(item)
@@ -337,8 +316,6 @@ interface EntityCardProps {
   projectId: number
   item: EntityItem
   generating: boolean
-  asset: DirectorEntityAsset | null
-  onAssetSynced: () => void
   onSubmitted: () => void
   onEdit: () => void
   onDelete: () => void
@@ -531,16 +508,6 @@ function EntityCard(props: EntityCardProps) {
           )}
         </Button>
       </div>
-      {imageUrl && (
-        <div className='border-t px-3 py-2'>
-          <EntityAssetRow
-            entityType={type}
-            entityId={item.id}
-            asset={props.asset}
-            onSynced={props.onAssetSynced}
-          />
-        </div>
-      )}
     </div>
   )
 }

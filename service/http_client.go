@@ -24,9 +24,6 @@ var (
 
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	urlStr := req.URL.String()
-	if common.IsCreativeAccountEndpoint(urlStr) {
-		return fmt.Errorf("creative relay redirect to account origin refused")
-	}
 	if err := validateURLWithCurrentFetchSetting(urlStr, true); err != nil {
 		return fmt.Errorf("redirect to %s blocked: %v", urlStr, err)
 	}

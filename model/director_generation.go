@@ -15,6 +15,14 @@ const (
 	DirectorGenStatusCancelled  = "cancelled"
 )
 
+// 外部异步任务的提交状态：dispatching 已落库未确认，accepted 已拿到外部任务 ID，
+// unknown 外部可能已受理但本地未收到响应（禁止自动重提，需人工核查）。
+const (
+	SubmissionDispatching = "dispatching"
+	SubmissionAccepted    = "accepted"
+	SubmissionUnknown     = "unknown"
+)
+
 // DirectorImageGeneration 图片生成任务
 type DirectorImageGeneration struct {
 	ID              int    `json:"id" gorm:"primaryKey"`
@@ -126,9 +134,12 @@ type DirectorVideoGeneration struct {
 	AspectRatio        string `json:"aspectRatio" gorm:"size:16"`          // 宽高比
 	VideoURL           string `json:"videoUrl" gorm:"size:512"`            // 视频地址
 	Status             string `json:"status" gorm:"size:32;index"`         // pending/processing/success/failed
-	TaskID             string `json:"taskId" gorm:"size:128"`              // 第三方任务ID
-	ErrorMsg           string `json:"errorMsg" gorm:"type:text"`           // 错误信息
-	CompletedAt        *int64 `json:"completedAt"`                         // 完成时间
+	TaskID             string `json:"taskId" gorm:"size:191"`              // 外部任务ID
+	ModelServiceID     int    `json:"modelServiceId" gorm:"index"`
+	CredentialVersion  int    `json:"credentialVersion"`
+	SubmissionStatus   string `json:"submissionStatus" gorm:"size:32"` // dispatching/accepted/unknown
+	ErrorMsg           string `json:"errorMsg" gorm:"type:text"`       // 错误信息
+	CompletedAt        *int64 `json:"completedAt"`                     // 完成时间
 }
 
 func (DirectorVideoGeneration) TableName() string { return "director_video_generations" }
@@ -188,11 +199,11 @@ func ListDirectorVideoGenerations(f DirectorVideoGenerationFilter) ([]*DirectorV
 	return list, total, err
 }
 
-// ListPendingDirectorVideoGenerations 查找未完成的视频任务（进程重启后恢复轮询）
+// ListPendingDirectorVideoGenerations 查找未完成的视频任务（进程重启后恢复轮询）。
+// 含尚未拿到外部任务 ID 的提交中记录，由调用方按提交状态决定恢复或标记待核查。
 func ListPendingDirectorVideoGenerations() ([]*DirectorVideoGeneration, error) {
 	var list []*DirectorVideoGeneration
-	err := scopedPollQuery(DB).Where("status IN ?", []string{DirectorGenStatusPending, DirectorGenStatusProcessing}).
-		Where("task_id != ''").
+	err := DB.Where("status IN ?", []string{DirectorGenStatusPending, DirectorGenStatusProcessing}).
 		Find(&list).Error
 	return list, err
 }

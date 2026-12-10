@@ -21,9 +21,7 @@ const (
 
 // 通用状态
 const (
-	DirectorStatusDraft     = "draft"
-	DirectorStatusProducing = "producing"
-	DirectorStatusCompleted = "completed"
+	DirectorStatusDraft = "draft"
 )
 
 func IsValidDirectorCategory(category string) bool {

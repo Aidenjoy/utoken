@@ -16,35 +16,52 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { TopNavLink } from '../types'
-import { PublicHeader, type PublicHeaderProps } from './public-header'
+import { Link } from '@tanstack/react-router'
+import { useTranslation } from 'react-i18next'
+
+import { LanguageSwitcher } from '@/components/language-switcher'
+import { Skeleton } from '@/components/ui/skeleton'
+import { useSystemConfig } from '@/hooks/use-system-config'
 
 type PublicLayoutProps = {
   children: React.ReactNode
   showMainContainer?: boolean
-  navContent?: React.ReactNode
-  headerProps?: Omit<PublicHeaderProps, 'navContent'>
-  navLinks?: TopNavLink[]
-  showThemeSwitch?: boolean
-  showAuthButtons?: boolean
-  showNotifications?: boolean
-  logo?: React.ReactNode
-  siteName?: string
 }
 
+/**
+ * 公共页面布局，仅用于用户协议与隐私政策等无需登录的文档页。
+ */
 export function PublicLayout(props: PublicLayoutProps) {
+  const { t } = useTranslation()
+  const { systemName, logo, loading } = useSystemConfig()
+
   return (
     <div className='bg-background text-foreground relative min-h-svh overflow-x-clip'>
-      <PublicHeader
-        navContent={props.navContent}
-        navLinks={props.navLinks}
-        showThemeSwitch={props.showThemeSwitch}
-        showAuthButtons={props.showAuthButtons}
-        showNotifications={props.showNotifications}
-        logo={props.logo}
-        siteName={props.siteName}
-        {...props.headerProps}
-      />
+      <header className='border-border/60 fixed inset-x-0 top-0 z-20 border-b backdrop-blur'>
+        <div className='container flex h-14 items-center justify-between px-4'>
+          <Link to='/' className='flex items-center gap-2'>
+            <div className='relative size-7'>
+              {loading ? (
+                <Skeleton className='absolute inset-0 rounded-full' />
+              ) : (
+                <img
+                  src={logo}
+                  alt={t('Logo')}
+                  className='size-7 rounded-full object-cover'
+                />
+              )}
+            </div>
+            {loading ? (
+              <Skeleton className='h-5 w-24' />
+            ) : (
+              <span className='text-sm font-semibold tracking-tight'>
+                {systemName}
+              </span>
+            )}
+          </Link>
+          <LanguageSwitcher />
+        </div>
+      </header>
 
       {props.showMainContainer !== false ? (
         <main className='container px-4 py-6 pt-20 md:px-4'>

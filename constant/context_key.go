@@ -3,92 +3,9 @@ package constant
 type ContextKey string
 
 const (
-	ContextKeyTokenCountMeta  ContextKey = "token_count_meta"
-	ContextKeyPromptTokens    ContextKey = "prompt_tokens"
-	ContextKeyEstimatedTokens ContextKey = "estimated_tokens"
-
-	ContextKeyOriginalModel    ContextKey = "original_model"
-	ContextKeyRequestStartTime ContextKey = "request_start_time"
-
-	/* token related keys */
-	ContextKeyTokenUnlimited         ContextKey = "token_unlimited_quota"
-	ContextKeyTokenKey               ContextKey = "token_key"
-	ContextKeyTokenId                ContextKey = "token_id"
-	ContextKeyTokenGroup             ContextKey = "token_group"
-	ContextKeyTokenSpecificChannelId ContextKey = "specific_channel_id"
-	ContextKeyTokenModelLimitEnabled ContextKey = "token_model_limit_enabled"
-	ContextKeyTokenModelLimit        ContextKey = "token_model_limit"
-	ContextKeyTokenCrossGroupRetry   ContextKey = "token_cross_group_retry"
-
-	/* channel related keys */
-	ContextKeyChannelId                ContextKey = "channel_id"
-	ContextKeyChannelName              ContextKey = "channel_name"
-	ContextKeyChannelCreateTime        ContextKey = "channel_create_time"
-	ContextKeyChannelBaseUrl           ContextKey = "base_url"
-	ContextKeyChannelType              ContextKey = "channel_type"
-	ContextKeyChannelSetting           ContextKey = "channel_setting"
-	ContextKeyChannelOtherSetting      ContextKey = "channel_other_setting"
-	ContextKeyChannelParamOverride     ContextKey = "param_override"
-	ContextKeyChannelHeaderOverride    ContextKey = "header_override"
-	ContextKeyChannelOrganization      ContextKey = "channel_organization"
-	ContextKeyChannelAutoBan           ContextKey = "auto_ban"
-	ContextKeyChannelModelMapping      ContextKey = "model_mapping"
-	ContextKeyChannelStatusCodeMapping ContextKey = "status_code_mapping"
-	ContextKeyChannelIsMultiKey        ContextKey = "channel_is_multi_key"
-	ContextKeyChannelMultiKeyIndex     ContextKey = "channel_multi_key_index"
-	ContextKeyChannelKey               ContextKey = "channel_key"
-	// ContextKeyRequestPinnedChannelId 标记本次请求被分发层锁定到指定渠道
-	//（体验页超管渠道选择器 / 素材归属渠道）。重试只能留在该渠道换 Key 再试，
-	// 不得回落到优先级选路，否则任务会静默落到其他渠道。
-	ContextKeyRequestPinnedChannelId ContextKey = "request_pinned_channel_id"
-
-	ContextKeyAutoGroup           ContextKey = "auto_group"
-	ContextKeyAutoGroupIndex      ContextKey = "auto_group_index"
-	ContextKeyAutoGroupRetryIndex ContextKey = "auto_group_retry_index"
-
-	/* user related keys */
-	ContextKeyUserId      ContextKey = "id"
+	// ContextKeyUserSetting 携带当前登录用户的界面设置（语言等）。
 	ContextKeyUserSetting ContextKey = "user_setting"
-	// ContextKeyUserModelDiscounts 携带用户的按模型折扣 JSON（管理员配置，空=无折扣），
-	// 由 UserBase.WriteContext 写入，计费链路据此解析当前模型折扣。
-	ContextKeyUserModelDiscounts ContextKey = "user_model_discounts"
-	ContextKeyUserQuota          ContextKey = "user_quota"
-	ContextKeyUserStatus         ContextKey = "user_status"
-	ContextKeyUserEmail          ContextKey = "user_email"
-	ContextKeyUserGroup          ContextKey = "user_group"
-	ContextKeyUsingGroup         ContextKey = "group"
-	ContextKeyUserName           ContextKey = "username"
-
-	// 企业（组织）上下文：OrgId=0 表示无企业，OrgRole 取 model.OrgRoleAdmin / OrgRoleMember。
-	// 企业管理员不是系统角色，权限仅在本企业内生效。
-	ContextKeyUserOrgId   ContextKey = "org_id"
-	ContextKeyUserOrgRole ContextKey = "org_role"
-
-	// 代理商授权上下文：AgentId=0 表示该用户不属于任何代理商，模型访问不受限。
-	// AllowedModels 是代理商授权模型清单的 JSON 数组（精确模型名，不含通配），
-	// 由 UserBase.WriteContext 写入。AgentId>0 而 AllowedModels 为空表示代理配置
-	// 解析失败（代理行缺失或 JSON 损坏），分发层据此走 fail-open 并记录错误。
-	ContextKeyUserAgentId       ContextKey = "user_agent_id"
-	ContextKeyUserAllowedModels ContextKey = "user_allowed_models"
-
-	ContextKeyLocalCountTokens ContextKey = "local_count_tokens"
-
-	ContextKeySystemPromptOverride ContextKey = "system_prompt_override"
-
-	// ContextKeyFileSourcesToCleanup stores file sources that need cleanup when request ends
-	ContextKeyFileSourcesToCleanup ContextKey = "file_sources_to_cleanup"
-
-	// ContextKeyAdminRejectReason stores an admin-only reject/block reason extracted from upstream responses.
-	// It is not returned to end users, but can be persisted into consume/error logs for debugging.
-	ContextKeyAdminRejectReason ContextKey = "admin_reject_reason"
 
 	// ContextKeyLanguage stores the user's language preference for i18n
 	ContextKeyLanguage ContextKey = "language"
-	ContextKeyIsStream ContextKey = "is_stream"
-
-	// ContextKeyAuditLogged marks that the current request has already recorded
-	// a manage/operation audit log inside the handler. When set, the admin-audit
-	// fallback in authHelper (finishAdminAudit) skips its record to avoid
-	// duplicate entries.
-	ContextKeyAuditLogged ContextKey = "audit_logged"
 )

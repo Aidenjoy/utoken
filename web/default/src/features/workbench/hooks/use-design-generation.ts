@@ -16,13 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { getUserModels } from '@/lib/api'
-import { getModelCategory } from '@/lib/model-category'
+import { useCapabilityModels } from '@/features/model-services/use-capability-models'
 
 import { generateImageBatch } from '../api'
 import type { ResultPhase } from '../components/result-panel'
@@ -40,17 +38,7 @@ export function useDesignGeneration(title: string) {
   const [error, setError] = useState('')
   const running = useRef(false)
   const controller = useRef<AbortController | null>(null)
-  const { data } = useQuery({
-    queryKey: ['try-on-models'],
-    queryFn: getUserModels,
-  })
-  const models = useMemo(
-    () =>
-      (data?.success ? (data.data ?? []) : []).filter(
-        (name) => getModelCategory(name) === 'image'
-      ),
-    [data]
-  )
+  const { models } = useCapabilityModels('image')
   const imageModel = models.includes(model) ? model : (models[0] ?? '')
   useEffect(() => () => controller.current?.abort(), [])
 

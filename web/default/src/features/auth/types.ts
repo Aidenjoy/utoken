@@ -16,7 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { User } from '@/features/users/types'
+import type { AuthUser } from '@/stores/auth-store'
+
+/**
+ * 登录用户身份。创作平台只关心身份、归属与界面偏好，
+ * 不包含任何余额、额度、折扣、组织或代理等资金语义字段。
+ */
+export type User = AuthUser
 
 // ============================================================================
 // API Payloads
@@ -28,40 +34,12 @@ export interface LoginPayload {
   turnstile?: string
 }
 
-export interface TwoFAPayload {
-  code: string
-}
-
 export interface RegisterPayload {
   username: string
   password: string
+  display_name?: string
   email?: string
-  phone?: string
-  verification_code?: string
-  aff_code?: string
-  /**
-   * Invite code captured from the `?invite=` (legacy `?discount=`) query param
-   * or typed by hand. It carries no discount — registering with it only binds
-   * the new account to the code's owner, which for an agent-issued code also
-   * confines the account to that agent's authorized models.
-   */
-  invite_code?: string
   turnstile?: string
-}
-
-export interface PasswordResetPayload {
-  email: string
-  turnstile?: string
-}
-
-export interface EmailVerificationPayload {
-  email: string
-  turnstile?: string
-}
-
-export interface BindEmailPayload {
-  email: string
-  code: string
 }
 
 // ============================================================================
@@ -72,15 +50,12 @@ export interface LoginResponse {
   success: boolean
   message: string
   data?: {
-    require_2fa?: boolean
     id?: number
+    username?: string
+    display_name?: string
+    role?: number
+    status?: number
   }
-}
-
-export interface Login2FAResponse {
-  success: boolean
-  message: string
-  data?: User
 }
 
 export interface ApiResponse {
@@ -98,113 +73,38 @@ export interface SystemStatus {
   message?: string
   data?: {
     version?: string
+    app_mode?: string
+    start_time?: number
     system_name?: string
     logo?: string
-    github_oauth?: boolean
-    github_client_id?: string
-    discord_oauth?: boolean
-    discord_client_id?: string
-    oidc_enabled?: boolean
-    oidc_authorization_endpoint?: string
-    oidc_client_id?: string
-    linuxdo_oauth?: boolean
-    linuxdo_client_id?: string
-    telegram_oauth?: boolean
-    passkey_login?: boolean
-    wechat_login?: boolean
-    wechat_qrcode?: string
-    wechat_qr_code?: string
-    wechat_qrcode_image_url?: string
-    wechat_qr_code_image_url?: string
-    wechat_account_qrcode_image_url?: string
-    WeChatAccountQRCodeImageURL?: string
+    footer_html?: string
+    server_address?: string
+    password_login?: boolean
+    password_register?: boolean
+    register_enabled?: boolean
     turnstile_check?: boolean
     turnstile_site_key?: string
-    email_verification?: boolean
-    phone_verification?: boolean
-    self_use_mode_enabled?: boolean
-    display_in_currency?: boolean
-    display_token_stat_enabled?: boolean
-    quota_per_unit?: number
-    quota_display_type?: string
-    usd_exchange_rate?: number
-    custom_currency_symbol?: string
-    custom_currency_exchange_rate?: number
-    demo_site_enabled?: boolean
+    setup?: boolean
     user_agreement_enabled?: boolean
     privacy_policy_enabled?: boolean
-    oauth_register_enabled?: boolean
-    register_enabled?: boolean
-    password_login_enabled?: boolean
-    password_register_enabled?: boolean
-    custom_oauth_providers?: CustomOAuthProviderInfo[]
     [key: string]: unknown
   }
   // Allow direct access to common properties
   version?: string
+  app_mode?: string
   system_name?: string
   logo?: string
-  github_oauth?: boolean
-  github_client_id?: string
-  discord_oauth?: boolean
-  discord_client_id?: string
-  oidc_enabled?: boolean
-  oidc_authorization_endpoint?: string
-  oidc_client_id?: string
-  linuxdo_oauth?: boolean
-  linuxdo_client_id?: string
-  telegram_oauth?: boolean
-  passkey_login?: boolean
-  wechat_login?: boolean
-  wechat_qrcode?: string
-  wechat_qr_code?: string
-  wechat_qrcode_image_url?: string
-  wechat_qr_code_image_url?: string
-  wechat_account_qrcode_image_url?: string
-  WeChatAccountQRCodeImageURL?: string
+  footer_html?: string
+  server_address?: string
+  password_login?: boolean
+  password_register?: boolean
+  register_enabled?: boolean
   turnstile_check?: boolean
   turnstile_site_key?: string
-  email_verification?: boolean
-  phone_verification?: boolean
-  self_use_mode_enabled?: boolean
-  display_in_currency?: boolean
-  display_token_stat_enabled?: boolean
-  quota_per_unit?: number
-  quota_display_type?: string
-  usd_exchange_rate?: number
-  custom_currency_symbol?: string
-  custom_currency_exchange_rate?: number
-  demo_site_enabled?: boolean
+  setup?: boolean
   user_agreement_enabled?: boolean
   privacy_policy_enabled?: boolean
-  oauth_register_enabled?: boolean
-  register_enabled?: boolean
-  password_login_enabled?: boolean
-  password_register_enabled?: boolean
-  custom_oauth_providers?: CustomOAuthProviderInfo[]
   [key: string]: unknown
-}
-
-// ============================================================================
-// OAuth
-// ============================================================================
-
-export interface OAuthProvider {
-  name: string
-  type: 'github' | 'discord' | 'oidc' | 'linuxdo' | 'telegram' | 'wechat'
-  enabled: boolean
-  clientId?: string
-  authEndpoint?: string
-}
-
-export interface CustomOAuthProviderInfo {
-  id: number
-  name: string
-  slug: string
-  icon: string
-  client_id: string
-  authorization_endpoint: string
-  scopes: string
 }
 
 // ============================================================================

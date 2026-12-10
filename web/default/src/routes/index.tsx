@@ -16,10 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
-import { Home } from '@/features/home'
+import { CREATIVE_HOME } from '@/lib/app-mode'
 
+// 根路径由 __root 的 beforeLoad 统一重定向到创作首页，这里仅作兜底。
 export const Route = createFileRoute('/')({
-  component: Home,
+  beforeLoad: () => {
+    throw redirect({ to: CREATIVE_HOME, search: true, replace: true })
+  },
 })

@@ -18,54 +18,19 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { ConfigDrawer } from '@/components/config-drawer'
 import { LanguageSwitcher } from '@/components/language-switcher'
-import { NotificationPopover } from '@/components/notification-popover'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
-import { SupportPopover } from '@/features/support/support-popover'
-import { useNotifications } from '@/hooks/use-notifications'
-import { useTopNavLinks } from '@/hooks/use-top-nav-links'
 
-import { defaultTopNavLinks } from '../config/top-nav.config'
-import type { TopNavLink } from '../types'
 import { Header } from './header'
 import { SystemBrand } from './system-brand'
-import { TopNav } from './top-nav'
 
 /**
- * General application Header component
- * Integrates navigation bar, search, configuration and profile functions
- *
- * @example
- * // Basic usage
- * <AppHeader />
- *
- * @example
- * // Custom navigation links
- * <AppHeader navLinks={customLinks} />
- *
- * @example
- * // Hide navigation bar and search box
- * <AppHeader showTopNav={false} showSearch={false} />
- *
- * @example
- * // Fully customize left and right content
- * <AppHeader
- *   leftContent={<CustomLeft />}
- *   rightContent={<CustomRight />}
- * />
+ * 创作平台顶栏：站点标识 + 搜索 + 语言 + 个人菜单。
+ * 顶部导航、公告通知与客服弹窗均属于中转站能力，已彻底移除。
  */
 type AppHeaderProps = {
   /**
-   * Custom navigation links, uses default global navigation or dynamically generated from backend if not provided
-   */
-  navLinks?: TopNavLink[]
-  /**
-   * Whether to show top navigation bar
-   * @default true
-   */
-  showTopNav?: boolean
-  /**
-   * Left content, overrides TopNav if provided
+   * Left content, overrides the default brand area if provided
    */
   leftContent?: React.ReactNode
   /**
@@ -77,11 +42,6 @@ type AppHeaderProps = {
    * Custom right content, overrides default right content if provided
    */
   rightContent?: React.ReactNode
-  /**
-   * Whether to show notification button
-   * @default true
-   */
-  showNotifications?: boolean
   /**
    * Whether to show config drawer
    * @default false 主题默认深色，顶栏不再暴露主题设置入口
@@ -95,26 +55,12 @@ type AppHeaderProps = {
 }
 
 export function AppHeader({
-  navLinks = defaultTopNavLinks,
-  showTopNav = true,
   leftContent,
   showSearch = true,
   rightContent,
-  showNotifications = true,
   showConfigDrawer = false,
   showProfileDropdown = true,
 }: AppHeaderProps) {
-  // Prioritize dynamically generated links from backend
-  const dynamicLinks = useTopNavLinks()
-  // 控制台顶栏保留「首页」「模型广场」「文档」，联系客服以弹窗形式单独渲染，其余导航项由侧边栏承担
-  const consoleNavHrefs = new Set(['/', '/pricing', '/docs'])
-  const links = (dynamicLinks.length > 0 ? dynamicLinks : navLinks).filter(
-    (link) => consoleNavHrefs.has(link.href)
-  )
-
-  // Notifications hook
-  const notifications = useNotifications()
-
   return (
     <Header>
       <SystemBrand variant='inline' />
@@ -125,28 +71,7 @@ export function AppHeader({
 
       {rightContent ?? (
         <div className='ms-auto flex items-center gap-2 sm:gap-3'>
-          {showTopNav && (
-            <div className='me-4 hidden items-center gap-4 lg:flex xl:me-8'>
-              <TopNav links={links} />
-              <SupportPopover
-                align='end'
-                triggerClassName='hover:text-primary text-muted-foreground text-sm font-medium transition-colors'
-              />
-            </div>
-          )}
           {showSearch && <Search />}
-          {showNotifications && (
-            <NotificationPopover
-              open={notifications.popoverOpen}
-              onOpenChange={notifications.setPopoverOpen}
-              unreadCount={notifications.unreadCount}
-              activeTab={notifications.activeTab}
-              onTabChange={notifications.setActiveTab}
-              notice={notifications.notice}
-              announcements={notifications.announcements}
-              loading={notifications.loading}
-            />
-          )}
           <LanguageSwitcher />
           {showConfigDrawer && <ConfigDrawer />}
           {showProfileDropdown && <ProfileDropdown />}
