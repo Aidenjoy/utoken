@@ -600,7 +600,7 @@ func GetSelf(c *gin.Context) {
 	orgId := 0
 	orgName := ""
 	orgRole := ""
-	// 成员子额度随 self 下发：前端创作功能门禁据此判断企业代付来源，
+	// 成员子额度随 self 下发：前端据此判断企业代付来源，
 	// 个人余额为 0 但子额度不限（limit<=0）或仍有剩余时不应拦截。
 	orgQuotaLimit := 0
 	orgQuotaUsed := 0

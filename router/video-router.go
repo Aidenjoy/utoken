@@ -16,6 +16,15 @@ func SetVideoRouter(router *gin.Engine) {
 		videoProxyRouter.GET("/videos/:task_id/content", controller.VideoProxy)
 	}
 
+	// 取消在途视频任务：Bearer API Key 鉴权，不依赖转发渠道（不挂 Distribute），
+	// 只改本地任务状态并退预扣。
+	videoCancelRouter := router.Group("/v1")
+	videoCancelRouter.Use(middleware.RouteTag("relay"))
+	videoCancelRouter.Use(middleware.TokenAuth())
+	{
+		videoCancelRouter.DELETE("/video/generations/:task_id", controller.RelayTaskCancel)
+	}
+
 	videoV1Router := router.Group("/v1")
 	videoV1Router.Use(middleware.RouteTag("relay"))
 	videoV1Router.Use(middleware.TokenAuth(), middleware.Distribute())

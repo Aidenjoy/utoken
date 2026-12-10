@@ -60,43 +60,25 @@ import { Route as AuthenticatedModelsIndexRouteImport } from './routes/_authenti
 import { Route as AuthenticatedModelInfoIndexRouteImport } from './routes/_authenticated/model-info/index'
 import { Route as AuthenticatedKeysIndexRouteImport } from './routes/_authenticated/keys/index'
 import { Route as AuthenticatedDiscountTemplatesIndexRouteImport } from './routes/_authenticated/discount-templates/index'
-import { Route as AuthenticatedDirectorIndexRouteImport } from './routes/_authenticated/director/index'
 import { Route as AuthenticatedDashboardIndexRouteImport } from './routes/_authenticated/dashboard/index'
 import { Route as AuthenticatedCouponsIndexRouteImport } from './routes/_authenticated/coupons/index'
 import { Route as AuthenticatedCostCalculatorIndexRouteImport } from './routes/_authenticated/cost-calculator/index'
 import { Route as AuthenticatedColdStorageIndexRouteImport } from './routes/_authenticated/cold-storage/index'
 import { Route as AuthenticatedChannelsIndexRouteImport } from './routes/_authenticated/channels/index'
 import { Route as AuthenticatedChannelBillingIndexRouteImport } from './routes/_authenticated/channel-billing/index'
-import { Route as AuthenticatedCanvasIndexRouteImport } from './routes/_authenticated/canvas/index'
 import { Route as AuthenticatedBillingIndexRouteImport } from './routes/_authenticated/billing/index'
 import { Route as AuthenticatedAssetSyncIndexRouteImport } from './routes/_authenticated/asset-sync/index'
 import { Route as AuthenticatedAssetLibraryIndexRouteImport } from './routes/_authenticated/asset-library/index'
 import { Route as AuthenticatedAgentsIndexRouteImport } from './routes/_authenticated/agents/index'
 import { Route as AuthenticatedAdminLogsIndexRouteImport } from './routes/_authenticated/admin-logs/index'
-import { Route as AuthenticatedViralHeroHeroSetRouteImport } from './routes/_authenticated/viral-hero/hero-set'
-import { Route as AuthenticatedViralHeroHeroDesignRouteImport } from './routes/_authenticated/viral-hero/hero-design'
-import { Route as AuthenticatedViralHeroDetailPageRouteImport } from './routes/_authenticated/viral-hero/detail-page'
-import { Route as AuthenticatedViralHeroDetailImagesRouteImport } from './routes/_authenticated/viral-hero/detail-images'
-import { Route as AuthenticatedViralDesignPackagingRouteImport } from './routes/_authenticated/viral-design/packaging'
-import { Route as AuthenticatedViralDesignMerchandiseRouteImport } from './routes/_authenticated/viral-design/merchandise'
-import { Route as AuthenticatedViralDesignFoodRouteImport } from './routes/_authenticated/viral-design/food'
-import { Route as AuthenticatedViralDesignFashionRouteImport } from './routes/_authenticated/viral-design/fashion'
 import { Route as AuthenticatedUsageLogsSectionRouteImport } from './routes/_authenticated/usage-logs/$section'
 import { Route as AuthenticatedUpstreamDiscountsChannelIdRouteImport } from './routes/_authenticated/upstream-discounts/$channelId'
-import { Route as AuthenticatedTryOnMultiRouteImport } from './routes/_authenticated/try-on/multi'
-import { Route as AuthenticatedTryOnModelStudioRouteImport } from './routes/_authenticated/try-on/model-studio'
-import { Route as AuthenticatedTryOnFreeRouteImport } from './routes/_authenticated/try-on/free'
-import { Route as AuthenticatedTryOnDuoRouteImport } from './routes/_authenticated/try-on/duo'
 import { Route as AuthenticatedOrganizationSectionRouteImport } from './routes/_authenticated/organization/$section'
 import { Route as AuthenticatedOperationsWorkbenchUpstreamReconRouteImport } from './routes/_authenticated/operations-workbench/upstream-recon'
 import { Route as AuthenticatedModelsSectionRouteImport } from './routes/_authenticated/models/$section'
 import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
-import { Route as AuthenticatedDirectorSettingsRouteImport } from './routes/_authenticated/director/settings'
-import { Route as AuthenticatedDirectorAssetsRouteImport } from './routes/_authenticated/director/assets'
-import { Route as AuthenticatedDirectorCategoryRouteImport } from './routes/_authenticated/director/$category'
 import { Route as AuthenticatedDashboardSectionRouteImport } from './routes/_authenticated/dashboard/$section'
 import { Route as AuthenticatedChatChatIdRouteImport } from './routes/_authenticated/chat/$chatId'
-import { Route as AuthenticatedCanvasIdRouteImport } from './routes/_authenticated/canvas/$id'
 import { Route as AuthenticatedAgentRechargeRouteImport } from './routes/_authenticated/agent/recharge'
 import { Route as AuthenticatedAgentMembersRouteImport } from './routes/_authenticated/agent/members'
 import { Route as AuthenticatedAgentEnterprisesRouteImport } from './routes/_authenticated/agent/enterprises'
@@ -110,7 +92,6 @@ import { Route as AuthenticatedSystemSettingsModelsIndexRouteImport } from './ro
 import { Route as AuthenticatedSystemSettingsContentIndexRouteImport } from './routes/_authenticated/system-settings/content/index'
 import { Route as AuthenticatedSystemSettingsBillingIndexRouteImport } from './routes/_authenticated/system-settings/billing/index'
 import { Route as AuthenticatedSystemSettingsAuthIndexRouteImport } from './routes/_authenticated/system-settings/auth/index'
-import { Route as AuthenticatedDirectorCategoryIndexRouteImport } from './routes/_authenticated/director/$category/index'
 import { Route as AuthenticatedSystemSettingsSiteSectionRouteImport } from './routes/_authenticated/system-settings/site/$section'
 import { Route as AuthenticatedSystemSettingsSecuritySectionRouteImport } from './routes/_authenticated/system-settings/security/$section'
 import { Route as AuthenticatedSystemSettingsOperationsSectionRouteImport } from './routes/_authenticated/system-settings/operations/$section'
@@ -118,9 +99,6 @@ import { Route as AuthenticatedSystemSettingsModelsSectionRouteImport } from './
 import { Route as AuthenticatedSystemSettingsContentSectionRouteImport } from './routes/_authenticated/system-settings/content/$section'
 import { Route as AuthenticatedSystemSettingsBillingSectionRouteImport } from './routes/_authenticated/system-settings/billing/$section'
 import { Route as AuthenticatedSystemSettingsAuthSectionRouteImport } from './routes/_authenticated/system-settings/auth/$section'
-import { Route as AuthenticatedDirectorCategoryProjectIdRouteImport } from './routes/_authenticated/director/$category/$projectId'
-import { Route as AuthenticatedDirectorCategoryProjectIdIndexRouteImport } from './routes/_authenticated/director/$category/$projectId.index'
-import { Route as AuthenticatedDirectorCategoryProjectIdEpisodeEpisodeIdRouteImport } from './routes/_authenticated/director/$category/$projectId.episode.$episodeId'
 
 const UserAgreementRoute = UserAgreementRouteImport.update({
   id: '/user-agreement',
@@ -396,12 +374,6 @@ const AuthenticatedDiscountTemplatesIndexRoute =
     path: '/discount-templates/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedDirectorIndexRoute =
-  AuthenticatedDirectorIndexRouteImport.update({
-    id: '/director/',
-    path: '/director/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
 const AuthenticatedDashboardIndexRoute =
   AuthenticatedDashboardIndexRouteImport.update({
     id: '/dashboard/',
@@ -438,12 +410,6 @@ const AuthenticatedChannelBillingIndexRoute =
     path: '/channel-billing/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedCanvasIndexRoute =
-  AuthenticatedCanvasIndexRouteImport.update({
-    id: '/canvas/',
-    path: '/canvas/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
 const AuthenticatedBillingIndexRoute =
   AuthenticatedBillingIndexRouteImport.update({
     id: '/billing/',
@@ -474,54 +440,6 @@ const AuthenticatedAdminLogsIndexRoute =
     path: '/admin-logs/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedViralHeroHeroSetRoute =
-  AuthenticatedViralHeroHeroSetRouteImport.update({
-    id: '/viral-hero/hero-set',
-    path: '/viral-hero/hero-set',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedViralHeroHeroDesignRoute =
-  AuthenticatedViralHeroHeroDesignRouteImport.update({
-    id: '/viral-hero/hero-design',
-    path: '/viral-hero/hero-design',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedViralHeroDetailPageRoute =
-  AuthenticatedViralHeroDetailPageRouteImport.update({
-    id: '/viral-hero/detail-page',
-    path: '/viral-hero/detail-page',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedViralHeroDetailImagesRoute =
-  AuthenticatedViralHeroDetailImagesRouteImport.update({
-    id: '/viral-hero/detail-images',
-    path: '/viral-hero/detail-images',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedViralDesignPackagingRoute =
-  AuthenticatedViralDesignPackagingRouteImport.update({
-    id: '/viral-design/packaging',
-    path: '/viral-design/packaging',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedViralDesignMerchandiseRoute =
-  AuthenticatedViralDesignMerchandiseRouteImport.update({
-    id: '/viral-design/merchandise',
-    path: '/viral-design/merchandise',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedViralDesignFoodRoute =
-  AuthenticatedViralDesignFoodRouteImport.update({
-    id: '/viral-design/food',
-    path: '/viral-design/food',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedViralDesignFashionRoute =
-  AuthenticatedViralDesignFashionRouteImport.update({
-    id: '/viral-design/fashion',
-    path: '/viral-design/fashion',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
 const AuthenticatedUsageLogsSectionRoute =
   AuthenticatedUsageLogsSectionRouteImport.update({
     id: '/usage-logs/$section',
@@ -534,27 +452,6 @@ const AuthenticatedUpstreamDiscountsChannelIdRoute =
     path: '/upstream-discounts/$channelId',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedTryOnMultiRoute = AuthenticatedTryOnMultiRouteImport.update({
-  id: '/try-on/multi',
-  path: '/try-on/multi',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const AuthenticatedTryOnModelStudioRoute =
-  AuthenticatedTryOnModelStudioRouteImport.update({
-    id: '/try-on/model-studio',
-    path: '/try-on/model-studio',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedTryOnFreeRoute = AuthenticatedTryOnFreeRouteImport.update({
-  id: '/try-on/free',
-  path: '/try-on/free',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const AuthenticatedTryOnDuoRoute = AuthenticatedTryOnDuoRouteImport.update({
-  id: '/try-on/duo',
-  path: '/try-on/duo',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
 const AuthenticatedOrganizationSectionRoute =
   AuthenticatedOrganizationSectionRouteImport.update({
     id: '/organization/$section',
@@ -579,24 +476,6 @@ const AuthenticatedErrorsErrorRoute =
     path: '/errors/$error',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedDirectorSettingsRoute =
-  AuthenticatedDirectorSettingsRouteImport.update({
-    id: '/director/settings',
-    path: '/director/settings',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedDirectorAssetsRoute =
-  AuthenticatedDirectorAssetsRouteImport.update({
-    id: '/director/assets',
-    path: '/director/assets',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedDirectorCategoryRoute =
-  AuthenticatedDirectorCategoryRouteImport.update({
-    id: '/director/$category',
-    path: '/director/$category',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
 const AuthenticatedDashboardSectionRoute =
   AuthenticatedDashboardSectionRouteImport.update({
     id: '/dashboard/$section',
@@ -606,11 +485,6 @@ const AuthenticatedDashboardSectionRoute =
 const AuthenticatedChatChatIdRoute = AuthenticatedChatChatIdRouteImport.update({
   id: '/chat/$chatId',
   path: '/chat/$chatId',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
-const AuthenticatedCanvasIdRoute = AuthenticatedCanvasIdRouteImport.update({
-  id: '/canvas/$id',
-  path: '/canvas/$id',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedAgentRechargeRoute =
@@ -689,12 +563,6 @@ const AuthenticatedSystemSettingsAuthIndexRoute =
     path: '/auth/',
     getParentRoute: () => AuthenticatedSystemSettingsRouteRoute,
   } as any)
-const AuthenticatedDirectorCategoryIndexRoute =
-  AuthenticatedDirectorCategoryIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedDirectorCategoryRoute,
-  } as any)
 const AuthenticatedSystemSettingsSiteSectionRoute =
   AuthenticatedSystemSettingsSiteSectionRouteImport.update({
     id: '/site/$section',
@@ -737,24 +605,6 @@ const AuthenticatedSystemSettingsAuthSectionRoute =
     path: '/auth/$section',
     getParentRoute: () => AuthenticatedSystemSettingsRouteRoute,
   } as any)
-const AuthenticatedDirectorCategoryProjectIdRoute =
-  AuthenticatedDirectorCategoryProjectIdRouteImport.update({
-    id: '/$projectId',
-    path: '/$projectId',
-    getParentRoute: () => AuthenticatedDirectorCategoryRoute,
-  } as any)
-const AuthenticatedDirectorCategoryProjectIdIndexRoute =
-  AuthenticatedDirectorCategoryProjectIdIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthenticatedDirectorCategoryProjectIdRoute,
-  } as any)
-const AuthenticatedDirectorCategoryProjectIdEpisodeEpisodeIdRoute =
-  AuthenticatedDirectorCategoryProjectIdEpisodeEpisodeIdRouteImport.update({
-    id: '/episode/$episodeId',
-    path: '/episode/$episodeId',
-    getParentRoute: () => AuthenticatedDirectorCategoryProjectIdRoute,
-  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -789,43 +639,25 @@ export interface FileRoutesByFullPath {
   '/agent/enterprises': typeof AuthenticatedAgentEnterprisesRoute
   '/agent/members': typeof AuthenticatedAgentMembersRoute
   '/agent/recharge': typeof AuthenticatedAgentRechargeRoute
-  '/canvas/$id': typeof AuthenticatedCanvasIdRoute
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
-  '/director/$category': typeof AuthenticatedDirectorCategoryRouteWithChildren
-  '/director/assets': typeof AuthenticatedDirectorAssetsRoute
-  '/director/settings': typeof AuthenticatedDirectorSettingsRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
   '/operations-workbench/upstream-recon': typeof AuthenticatedOperationsWorkbenchUpstreamReconRoute
   '/organization/$section': typeof AuthenticatedOrganizationSectionRoute
-  '/try-on/duo': typeof AuthenticatedTryOnDuoRoute
-  '/try-on/free': typeof AuthenticatedTryOnFreeRoute
-  '/try-on/model-studio': typeof AuthenticatedTryOnModelStudioRoute
-  '/try-on/multi': typeof AuthenticatedTryOnMultiRoute
   '/upstream-discounts/$channelId': typeof AuthenticatedUpstreamDiscountsChannelIdRoute
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
-  '/viral-design/fashion': typeof AuthenticatedViralDesignFashionRoute
-  '/viral-design/food': typeof AuthenticatedViralDesignFoodRoute
-  '/viral-design/merchandise': typeof AuthenticatedViralDesignMerchandiseRoute
-  '/viral-design/packaging': typeof AuthenticatedViralDesignPackagingRoute
-  '/viral-hero/detail-images': typeof AuthenticatedViralHeroDetailImagesRoute
-  '/viral-hero/detail-page': typeof AuthenticatedViralHeroDetailPageRoute
-  '/viral-hero/hero-design': typeof AuthenticatedViralHeroHeroDesignRoute
-  '/viral-hero/hero-set': typeof AuthenticatedViralHeroHeroSetRoute
   '/admin-logs/': typeof AuthenticatedAdminLogsIndexRoute
   '/agents/': typeof AuthenticatedAgentsIndexRoute
   '/asset-library/': typeof AuthenticatedAssetLibraryIndexRoute
   '/asset-sync/': typeof AuthenticatedAssetSyncIndexRoute
   '/billing/': typeof AuthenticatedBillingIndexRoute
-  '/canvas/': typeof AuthenticatedCanvasIndexRoute
   '/channel-billing/': typeof AuthenticatedChannelBillingIndexRoute
   '/channels/': typeof AuthenticatedChannelsIndexRoute
   '/cold-storage/': typeof AuthenticatedColdStorageIndexRoute
   '/cost-calculator/': typeof AuthenticatedCostCalculatorIndexRoute
   '/coupons/': typeof AuthenticatedCouponsIndexRoute
   '/dashboard/': typeof AuthenticatedDashboardIndexRoute
-  '/director/': typeof AuthenticatedDirectorIndexRoute
   '/discount-templates/': typeof AuthenticatedDiscountTemplatesIndexRoute
   '/keys/': typeof AuthenticatedKeysIndexRoute
   '/model-info/': typeof AuthenticatedModelInfoIndexRoute
@@ -849,7 +681,6 @@ export interface FileRoutesByFullPath {
   '/users/': typeof AuthenticatedUsersIndexRoute
   '/wallet/': typeof AuthenticatedWalletIndexRoute
   '/pricing/$modelId/': typeof PricingModelIdIndexRoute
-  '/director/$category/$projectId': typeof AuthenticatedDirectorCategoryProjectIdRouteWithChildren
   '/system-settings/auth/$section': typeof AuthenticatedSystemSettingsAuthSectionRoute
   '/system-settings/billing/$section': typeof AuthenticatedSystemSettingsBillingSectionRoute
   '/system-settings/content/$section': typeof AuthenticatedSystemSettingsContentSectionRoute
@@ -857,7 +688,6 @@ export interface FileRoutesByFullPath {
   '/system-settings/operations/$section': typeof AuthenticatedSystemSettingsOperationsSectionRoute
   '/system-settings/security/$section': typeof AuthenticatedSystemSettingsSecuritySectionRoute
   '/system-settings/site/$section': typeof AuthenticatedSystemSettingsSiteSectionRoute
-  '/director/$category/': typeof AuthenticatedDirectorCategoryIndexRoute
   '/system-settings/auth/': typeof AuthenticatedSystemSettingsAuthIndexRoute
   '/system-settings/billing/': typeof AuthenticatedSystemSettingsBillingIndexRoute
   '/system-settings/content/': typeof AuthenticatedSystemSettingsContentIndexRoute
@@ -865,8 +695,6 @@ export interface FileRoutesByFullPath {
   '/system-settings/operations/': typeof AuthenticatedSystemSettingsOperationsIndexRoute
   '/system-settings/security/': typeof AuthenticatedSystemSettingsSecurityIndexRoute
   '/system-settings/site/': typeof AuthenticatedSystemSettingsSiteIndexRoute
-  '/director/$category/$projectId/': typeof AuthenticatedDirectorCategoryProjectIdIndexRoute
-  '/director/$category/$projectId/episode/$episodeId': typeof AuthenticatedDirectorCategoryProjectIdEpisodeEpisodeIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -900,42 +728,25 @@ export interface FileRoutesByTo {
   '/agent/enterprises': typeof AuthenticatedAgentEnterprisesRoute
   '/agent/members': typeof AuthenticatedAgentMembersRoute
   '/agent/recharge': typeof AuthenticatedAgentRechargeRoute
-  '/canvas/$id': typeof AuthenticatedCanvasIdRoute
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
-  '/director/assets': typeof AuthenticatedDirectorAssetsRoute
-  '/director/settings': typeof AuthenticatedDirectorSettingsRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
   '/operations-workbench/upstream-recon': typeof AuthenticatedOperationsWorkbenchUpstreamReconRoute
   '/organization/$section': typeof AuthenticatedOrganizationSectionRoute
-  '/try-on/duo': typeof AuthenticatedTryOnDuoRoute
-  '/try-on/free': typeof AuthenticatedTryOnFreeRoute
-  '/try-on/model-studio': typeof AuthenticatedTryOnModelStudioRoute
-  '/try-on/multi': typeof AuthenticatedTryOnMultiRoute
   '/upstream-discounts/$channelId': typeof AuthenticatedUpstreamDiscountsChannelIdRoute
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
-  '/viral-design/fashion': typeof AuthenticatedViralDesignFashionRoute
-  '/viral-design/food': typeof AuthenticatedViralDesignFoodRoute
-  '/viral-design/merchandise': typeof AuthenticatedViralDesignMerchandiseRoute
-  '/viral-design/packaging': typeof AuthenticatedViralDesignPackagingRoute
-  '/viral-hero/detail-images': typeof AuthenticatedViralHeroDetailImagesRoute
-  '/viral-hero/detail-page': typeof AuthenticatedViralHeroDetailPageRoute
-  '/viral-hero/hero-design': typeof AuthenticatedViralHeroHeroDesignRoute
-  '/viral-hero/hero-set': typeof AuthenticatedViralHeroHeroSetRoute
   '/admin-logs': typeof AuthenticatedAdminLogsIndexRoute
   '/agents': typeof AuthenticatedAgentsIndexRoute
   '/asset-library': typeof AuthenticatedAssetLibraryIndexRoute
   '/asset-sync': typeof AuthenticatedAssetSyncIndexRoute
   '/billing': typeof AuthenticatedBillingIndexRoute
-  '/canvas': typeof AuthenticatedCanvasIndexRoute
   '/channel-billing': typeof AuthenticatedChannelBillingIndexRoute
   '/channels': typeof AuthenticatedChannelsIndexRoute
   '/cold-storage': typeof AuthenticatedColdStorageIndexRoute
   '/cost-calculator': typeof AuthenticatedCostCalculatorIndexRoute
   '/coupons': typeof AuthenticatedCouponsIndexRoute
   '/dashboard': typeof AuthenticatedDashboardIndexRoute
-  '/director': typeof AuthenticatedDirectorIndexRoute
   '/discount-templates': typeof AuthenticatedDiscountTemplatesIndexRoute
   '/keys': typeof AuthenticatedKeysIndexRoute
   '/model-info': typeof AuthenticatedModelInfoIndexRoute
@@ -966,7 +777,6 @@ export interface FileRoutesByTo {
   '/system-settings/operations/$section': typeof AuthenticatedSystemSettingsOperationsSectionRoute
   '/system-settings/security/$section': typeof AuthenticatedSystemSettingsSecuritySectionRoute
   '/system-settings/site/$section': typeof AuthenticatedSystemSettingsSiteSectionRoute
-  '/director/$category': typeof AuthenticatedDirectorCategoryIndexRoute
   '/system-settings/auth': typeof AuthenticatedSystemSettingsAuthIndexRoute
   '/system-settings/billing': typeof AuthenticatedSystemSettingsBillingIndexRoute
   '/system-settings/content': typeof AuthenticatedSystemSettingsContentIndexRoute
@@ -974,8 +784,6 @@ export interface FileRoutesByTo {
   '/system-settings/operations': typeof AuthenticatedSystemSettingsOperationsIndexRoute
   '/system-settings/security': typeof AuthenticatedSystemSettingsSecurityIndexRoute
   '/system-settings/site': typeof AuthenticatedSystemSettingsSiteIndexRoute
-  '/director/$category/$projectId': typeof AuthenticatedDirectorCategoryProjectIdIndexRoute
-  '/director/$category/$projectId/episode/$episodeId': typeof AuthenticatedDirectorCategoryProjectIdEpisodeEpisodeIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -1013,43 +821,25 @@ export interface FileRoutesById {
   '/_authenticated/agent/enterprises': typeof AuthenticatedAgentEnterprisesRoute
   '/_authenticated/agent/members': typeof AuthenticatedAgentMembersRoute
   '/_authenticated/agent/recharge': typeof AuthenticatedAgentRechargeRoute
-  '/_authenticated/canvas/$id': typeof AuthenticatedCanvasIdRoute
   '/_authenticated/chat/$chatId': typeof AuthenticatedChatChatIdRoute
   '/_authenticated/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
-  '/_authenticated/director/$category': typeof AuthenticatedDirectorCategoryRouteWithChildren
-  '/_authenticated/director/assets': typeof AuthenticatedDirectorAssetsRoute
-  '/_authenticated/director/settings': typeof AuthenticatedDirectorSettingsRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/_authenticated/models/$section': typeof AuthenticatedModelsSectionRoute
   '/_authenticated/operations-workbench/upstream-recon': typeof AuthenticatedOperationsWorkbenchUpstreamReconRoute
   '/_authenticated/organization/$section': typeof AuthenticatedOrganizationSectionRoute
-  '/_authenticated/try-on/duo': typeof AuthenticatedTryOnDuoRoute
-  '/_authenticated/try-on/free': typeof AuthenticatedTryOnFreeRoute
-  '/_authenticated/try-on/model-studio': typeof AuthenticatedTryOnModelStudioRoute
-  '/_authenticated/try-on/multi': typeof AuthenticatedTryOnMultiRoute
   '/_authenticated/upstream-discounts/$channelId': typeof AuthenticatedUpstreamDiscountsChannelIdRoute
   '/_authenticated/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
-  '/_authenticated/viral-design/fashion': typeof AuthenticatedViralDesignFashionRoute
-  '/_authenticated/viral-design/food': typeof AuthenticatedViralDesignFoodRoute
-  '/_authenticated/viral-design/merchandise': typeof AuthenticatedViralDesignMerchandiseRoute
-  '/_authenticated/viral-design/packaging': typeof AuthenticatedViralDesignPackagingRoute
-  '/_authenticated/viral-hero/detail-images': typeof AuthenticatedViralHeroDetailImagesRoute
-  '/_authenticated/viral-hero/detail-page': typeof AuthenticatedViralHeroDetailPageRoute
-  '/_authenticated/viral-hero/hero-design': typeof AuthenticatedViralHeroHeroDesignRoute
-  '/_authenticated/viral-hero/hero-set': typeof AuthenticatedViralHeroHeroSetRoute
   '/_authenticated/admin-logs/': typeof AuthenticatedAdminLogsIndexRoute
   '/_authenticated/agents/': typeof AuthenticatedAgentsIndexRoute
   '/_authenticated/asset-library/': typeof AuthenticatedAssetLibraryIndexRoute
   '/_authenticated/asset-sync/': typeof AuthenticatedAssetSyncIndexRoute
   '/_authenticated/billing/': typeof AuthenticatedBillingIndexRoute
-  '/_authenticated/canvas/': typeof AuthenticatedCanvasIndexRoute
   '/_authenticated/channel-billing/': typeof AuthenticatedChannelBillingIndexRoute
   '/_authenticated/channels/': typeof AuthenticatedChannelsIndexRoute
   '/_authenticated/cold-storage/': typeof AuthenticatedColdStorageIndexRoute
   '/_authenticated/cost-calculator/': typeof AuthenticatedCostCalculatorIndexRoute
   '/_authenticated/coupons/': typeof AuthenticatedCouponsIndexRoute
   '/_authenticated/dashboard/': typeof AuthenticatedDashboardIndexRoute
-  '/_authenticated/director/': typeof AuthenticatedDirectorIndexRoute
   '/_authenticated/discount-templates/': typeof AuthenticatedDiscountTemplatesIndexRoute
   '/_authenticated/keys/': typeof AuthenticatedKeysIndexRoute
   '/_authenticated/model-info/': typeof AuthenticatedModelInfoIndexRoute
@@ -1073,7 +863,6 @@ export interface FileRoutesById {
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
   '/_authenticated/wallet/': typeof AuthenticatedWalletIndexRoute
   '/pricing/$modelId/': typeof PricingModelIdIndexRoute
-  '/_authenticated/director/$category/$projectId': typeof AuthenticatedDirectorCategoryProjectIdRouteWithChildren
   '/_authenticated/system-settings/auth/$section': typeof AuthenticatedSystemSettingsAuthSectionRoute
   '/_authenticated/system-settings/billing/$section': typeof AuthenticatedSystemSettingsBillingSectionRoute
   '/_authenticated/system-settings/content/$section': typeof AuthenticatedSystemSettingsContentSectionRoute
@@ -1081,7 +870,6 @@ export interface FileRoutesById {
   '/_authenticated/system-settings/operations/$section': typeof AuthenticatedSystemSettingsOperationsSectionRoute
   '/_authenticated/system-settings/security/$section': typeof AuthenticatedSystemSettingsSecuritySectionRoute
   '/_authenticated/system-settings/site/$section': typeof AuthenticatedSystemSettingsSiteSectionRoute
-  '/_authenticated/director/$category/': typeof AuthenticatedDirectorCategoryIndexRoute
   '/_authenticated/system-settings/auth/': typeof AuthenticatedSystemSettingsAuthIndexRoute
   '/_authenticated/system-settings/billing/': typeof AuthenticatedSystemSettingsBillingIndexRoute
   '/_authenticated/system-settings/content/': typeof AuthenticatedSystemSettingsContentIndexRoute
@@ -1089,8 +877,6 @@ export interface FileRoutesById {
   '/_authenticated/system-settings/operations/': typeof AuthenticatedSystemSettingsOperationsIndexRoute
   '/_authenticated/system-settings/security/': typeof AuthenticatedSystemSettingsSecurityIndexRoute
   '/_authenticated/system-settings/site/': typeof AuthenticatedSystemSettingsSiteIndexRoute
-  '/_authenticated/director/$category/$projectId/': typeof AuthenticatedDirectorCategoryProjectIdIndexRoute
-  '/_authenticated/director/$category/$projectId/episode/$episodeId': typeof AuthenticatedDirectorCategoryProjectIdEpisodeEpisodeIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -1127,43 +913,25 @@ export interface FileRouteTypes {
     | '/agent/enterprises'
     | '/agent/members'
     | '/agent/recharge'
-    | '/canvas/$id'
     | '/chat/$chatId'
     | '/dashboard/$section'
-    | '/director/$category'
-    | '/director/assets'
-    | '/director/settings'
     | '/errors/$error'
     | '/models/$section'
     | '/operations-workbench/upstream-recon'
     | '/organization/$section'
-    | '/try-on/duo'
-    | '/try-on/free'
-    | '/try-on/model-studio'
-    | '/try-on/multi'
     | '/upstream-discounts/$channelId'
     | '/usage-logs/$section'
-    | '/viral-design/fashion'
-    | '/viral-design/food'
-    | '/viral-design/merchandise'
-    | '/viral-design/packaging'
-    | '/viral-hero/detail-images'
-    | '/viral-hero/detail-page'
-    | '/viral-hero/hero-design'
-    | '/viral-hero/hero-set'
     | '/admin-logs/'
     | '/agents/'
     | '/asset-library/'
     | '/asset-sync/'
     | '/billing/'
-    | '/canvas/'
     | '/channel-billing/'
     | '/channels/'
     | '/cold-storage/'
     | '/cost-calculator/'
     | '/coupons/'
     | '/dashboard/'
-    | '/director/'
     | '/discount-templates/'
     | '/keys/'
     | '/model-info/'
@@ -1187,7 +955,6 @@ export interface FileRouteTypes {
     | '/users/'
     | '/wallet/'
     | '/pricing/$modelId/'
-    | '/director/$category/$projectId'
     | '/system-settings/auth/$section'
     | '/system-settings/billing/$section'
     | '/system-settings/content/$section'
@@ -1195,7 +962,6 @@ export interface FileRouteTypes {
     | '/system-settings/operations/$section'
     | '/system-settings/security/$section'
     | '/system-settings/site/$section'
-    | '/director/$category/'
     | '/system-settings/auth/'
     | '/system-settings/billing/'
     | '/system-settings/content/'
@@ -1203,8 +969,6 @@ export interface FileRouteTypes {
     | '/system-settings/operations/'
     | '/system-settings/security/'
     | '/system-settings/site/'
-    | '/director/$category/$projectId/'
-    | '/director/$category/$projectId/episode/$episodeId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -1238,42 +1002,25 @@ export interface FileRouteTypes {
     | '/agent/enterprises'
     | '/agent/members'
     | '/agent/recharge'
-    | '/canvas/$id'
     | '/chat/$chatId'
     | '/dashboard/$section'
-    | '/director/assets'
-    | '/director/settings'
     | '/errors/$error'
     | '/models/$section'
     | '/operations-workbench/upstream-recon'
     | '/organization/$section'
-    | '/try-on/duo'
-    | '/try-on/free'
-    | '/try-on/model-studio'
-    | '/try-on/multi'
     | '/upstream-discounts/$channelId'
     | '/usage-logs/$section'
-    | '/viral-design/fashion'
-    | '/viral-design/food'
-    | '/viral-design/merchandise'
-    | '/viral-design/packaging'
-    | '/viral-hero/detail-images'
-    | '/viral-hero/detail-page'
-    | '/viral-hero/hero-design'
-    | '/viral-hero/hero-set'
     | '/admin-logs'
     | '/agents'
     | '/asset-library'
     | '/asset-sync'
     | '/billing'
-    | '/canvas'
     | '/channel-billing'
     | '/channels'
     | '/cold-storage'
     | '/cost-calculator'
     | '/coupons'
     | '/dashboard'
-    | '/director'
     | '/discount-templates'
     | '/keys'
     | '/model-info'
@@ -1304,7 +1051,6 @@ export interface FileRouteTypes {
     | '/system-settings/operations/$section'
     | '/system-settings/security/$section'
     | '/system-settings/site/$section'
-    | '/director/$category'
     | '/system-settings/auth'
     | '/system-settings/billing'
     | '/system-settings/content'
@@ -1312,8 +1058,6 @@ export interface FileRouteTypes {
     | '/system-settings/operations'
     | '/system-settings/security'
     | '/system-settings/site'
-    | '/director/$category/$projectId'
-    | '/director/$category/$projectId/episode/$episodeId'
   id:
     | '__root__'
     | '/'
@@ -1350,43 +1094,25 @@ export interface FileRouteTypes {
     | '/_authenticated/agent/enterprises'
     | '/_authenticated/agent/members'
     | '/_authenticated/agent/recharge'
-    | '/_authenticated/canvas/$id'
     | '/_authenticated/chat/$chatId'
     | '/_authenticated/dashboard/$section'
-    | '/_authenticated/director/$category'
-    | '/_authenticated/director/assets'
-    | '/_authenticated/director/settings'
     | '/_authenticated/errors/$error'
     | '/_authenticated/models/$section'
     | '/_authenticated/operations-workbench/upstream-recon'
     | '/_authenticated/organization/$section'
-    | '/_authenticated/try-on/duo'
-    | '/_authenticated/try-on/free'
-    | '/_authenticated/try-on/model-studio'
-    | '/_authenticated/try-on/multi'
     | '/_authenticated/upstream-discounts/$channelId'
     | '/_authenticated/usage-logs/$section'
-    | '/_authenticated/viral-design/fashion'
-    | '/_authenticated/viral-design/food'
-    | '/_authenticated/viral-design/merchandise'
-    | '/_authenticated/viral-design/packaging'
-    | '/_authenticated/viral-hero/detail-images'
-    | '/_authenticated/viral-hero/detail-page'
-    | '/_authenticated/viral-hero/hero-design'
-    | '/_authenticated/viral-hero/hero-set'
     | '/_authenticated/admin-logs/'
     | '/_authenticated/agents/'
     | '/_authenticated/asset-library/'
     | '/_authenticated/asset-sync/'
     | '/_authenticated/billing/'
-    | '/_authenticated/canvas/'
     | '/_authenticated/channel-billing/'
     | '/_authenticated/channels/'
     | '/_authenticated/cold-storage/'
     | '/_authenticated/cost-calculator/'
     | '/_authenticated/coupons/'
     | '/_authenticated/dashboard/'
-    | '/_authenticated/director/'
     | '/_authenticated/discount-templates/'
     | '/_authenticated/keys/'
     | '/_authenticated/model-info/'
@@ -1410,7 +1136,6 @@ export interface FileRouteTypes {
     | '/_authenticated/users/'
     | '/_authenticated/wallet/'
     | '/pricing/$modelId/'
-    | '/_authenticated/director/$category/$projectId'
     | '/_authenticated/system-settings/auth/$section'
     | '/_authenticated/system-settings/billing/$section'
     | '/_authenticated/system-settings/content/$section'
@@ -1418,7 +1143,6 @@ export interface FileRouteTypes {
     | '/_authenticated/system-settings/operations/$section'
     | '/_authenticated/system-settings/security/$section'
     | '/_authenticated/system-settings/site/$section'
-    | '/_authenticated/director/$category/'
     | '/_authenticated/system-settings/auth/'
     | '/_authenticated/system-settings/billing/'
     | '/_authenticated/system-settings/content/'
@@ -1426,8 +1150,6 @@ export interface FileRouteTypes {
     | '/_authenticated/system-settings/operations/'
     | '/_authenticated/system-settings/security/'
     | '/_authenticated/system-settings/site/'
-    | '/_authenticated/director/$category/$projectId/'
-    | '/_authenticated/director/$category/$projectId/episode/$episodeId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1812,13 +1534,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedDiscountTemplatesIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/director/': {
-      id: '/_authenticated/director/'
-      path: '/director'
-      fullPath: '/director/'
-      preLoaderRoute: typeof AuthenticatedDirectorIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
     '/_authenticated/dashboard/': {
       id: '/_authenticated/dashboard/'
       path: '/dashboard'
@@ -1861,13 +1576,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedChannelBillingIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/canvas/': {
-      id: '/_authenticated/canvas/'
-      path: '/canvas'
-      fullPath: '/canvas/'
-      preLoaderRoute: typeof AuthenticatedCanvasIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
     '/_authenticated/billing/': {
       id: '/_authenticated/billing/'
       path: '/billing'
@@ -1903,62 +1611,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminLogsIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/viral-hero/hero-set': {
-      id: '/_authenticated/viral-hero/hero-set'
-      path: '/viral-hero/hero-set'
-      fullPath: '/viral-hero/hero-set'
-      preLoaderRoute: typeof AuthenticatedViralHeroHeroSetRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/viral-hero/hero-design': {
-      id: '/_authenticated/viral-hero/hero-design'
-      path: '/viral-hero/hero-design'
-      fullPath: '/viral-hero/hero-design'
-      preLoaderRoute: typeof AuthenticatedViralHeroHeroDesignRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/viral-hero/detail-page': {
-      id: '/_authenticated/viral-hero/detail-page'
-      path: '/viral-hero/detail-page'
-      fullPath: '/viral-hero/detail-page'
-      preLoaderRoute: typeof AuthenticatedViralHeroDetailPageRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/viral-hero/detail-images': {
-      id: '/_authenticated/viral-hero/detail-images'
-      path: '/viral-hero/detail-images'
-      fullPath: '/viral-hero/detail-images'
-      preLoaderRoute: typeof AuthenticatedViralHeroDetailImagesRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/viral-design/packaging': {
-      id: '/_authenticated/viral-design/packaging'
-      path: '/viral-design/packaging'
-      fullPath: '/viral-design/packaging'
-      preLoaderRoute: typeof AuthenticatedViralDesignPackagingRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/viral-design/merchandise': {
-      id: '/_authenticated/viral-design/merchandise'
-      path: '/viral-design/merchandise'
-      fullPath: '/viral-design/merchandise'
-      preLoaderRoute: typeof AuthenticatedViralDesignMerchandiseRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/viral-design/food': {
-      id: '/_authenticated/viral-design/food'
-      path: '/viral-design/food'
-      fullPath: '/viral-design/food'
-      preLoaderRoute: typeof AuthenticatedViralDesignFoodRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/viral-design/fashion': {
-      id: '/_authenticated/viral-design/fashion'
-      path: '/viral-design/fashion'
-      fullPath: '/viral-design/fashion'
-      preLoaderRoute: typeof AuthenticatedViralDesignFashionRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
     '/_authenticated/usage-logs/$section': {
       id: '/_authenticated/usage-logs/$section'
       path: '/usage-logs/$section'
@@ -1971,34 +1623,6 @@ declare module '@tanstack/react-router' {
       path: '/upstream-discounts/$channelId'
       fullPath: '/upstream-discounts/$channelId'
       preLoaderRoute: typeof AuthenticatedUpstreamDiscountsChannelIdRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/try-on/multi': {
-      id: '/_authenticated/try-on/multi'
-      path: '/try-on/multi'
-      fullPath: '/try-on/multi'
-      preLoaderRoute: typeof AuthenticatedTryOnMultiRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/try-on/model-studio': {
-      id: '/_authenticated/try-on/model-studio'
-      path: '/try-on/model-studio'
-      fullPath: '/try-on/model-studio'
-      preLoaderRoute: typeof AuthenticatedTryOnModelStudioRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/try-on/free': {
-      id: '/_authenticated/try-on/free'
-      path: '/try-on/free'
-      fullPath: '/try-on/free'
-      preLoaderRoute: typeof AuthenticatedTryOnFreeRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/try-on/duo': {
-      id: '/_authenticated/try-on/duo'
-      path: '/try-on/duo'
-      fullPath: '/try-on/duo'
-      preLoaderRoute: typeof AuthenticatedTryOnDuoRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/organization/$section': {
@@ -2029,27 +1653,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedErrorsErrorRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/director/settings': {
-      id: '/_authenticated/director/settings'
-      path: '/director/settings'
-      fullPath: '/director/settings'
-      preLoaderRoute: typeof AuthenticatedDirectorSettingsRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/director/assets': {
-      id: '/_authenticated/director/assets'
-      path: '/director/assets'
-      fullPath: '/director/assets'
-      preLoaderRoute: typeof AuthenticatedDirectorAssetsRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/director/$category': {
-      id: '/_authenticated/director/$category'
-      path: '/director/$category'
-      fullPath: '/director/$category'
-      preLoaderRoute: typeof AuthenticatedDirectorCategoryRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
     '/_authenticated/dashboard/$section': {
       id: '/_authenticated/dashboard/$section'
       path: '/dashboard/$section'
@@ -2062,13 +1665,6 @@ declare module '@tanstack/react-router' {
       path: '/chat/$chatId'
       fullPath: '/chat/$chatId'
       preLoaderRoute: typeof AuthenticatedChatChatIdRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/canvas/$id': {
-      id: '/_authenticated/canvas/$id'
-      path: '/canvas/$id'
-      fullPath: '/canvas/$id'
-      preLoaderRoute: typeof AuthenticatedCanvasIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/agent/recharge': {
@@ -2162,13 +1758,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSystemSettingsAuthIndexRouteImport
       parentRoute: typeof AuthenticatedSystemSettingsRouteRoute
     }
-    '/_authenticated/director/$category/': {
-      id: '/_authenticated/director/$category/'
-      path: '/'
-      fullPath: '/director/$category/'
-      preLoaderRoute: typeof AuthenticatedDirectorCategoryIndexRouteImport
-      parentRoute: typeof AuthenticatedDirectorCategoryRoute
-    }
     '/_authenticated/system-settings/site/$section': {
       id: '/_authenticated/system-settings/site/$section'
       path: '/site/$section'
@@ -2217,27 +1806,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/system-settings/auth/$section'
       preLoaderRoute: typeof AuthenticatedSystemSettingsAuthSectionRouteImport
       parentRoute: typeof AuthenticatedSystemSettingsRouteRoute
-    }
-    '/_authenticated/director/$category/$projectId': {
-      id: '/_authenticated/director/$category/$projectId'
-      path: '/$projectId'
-      fullPath: '/director/$category/$projectId'
-      preLoaderRoute: typeof AuthenticatedDirectorCategoryProjectIdRouteImport
-      parentRoute: typeof AuthenticatedDirectorCategoryRoute
-    }
-    '/_authenticated/director/$category/$projectId/': {
-      id: '/_authenticated/director/$category/$projectId/'
-      path: '/'
-      fullPath: '/director/$category/$projectId/'
-      preLoaderRoute: typeof AuthenticatedDirectorCategoryProjectIdIndexRouteImport
-      parentRoute: typeof AuthenticatedDirectorCategoryProjectIdRoute
-    }
-    '/_authenticated/director/$category/$projectId/episode/$episodeId': {
-      id: '/_authenticated/director/$category/$projectId/episode/$episodeId'
-      path: '/episode/$episodeId'
-      fullPath: '/director/$category/$projectId/episode/$episodeId'
-      preLoaderRoute: typeof AuthenticatedDirectorCategoryProjectIdEpisodeEpisodeIdRouteImport
-      parentRoute: typeof AuthenticatedDirectorCategoryProjectIdRoute
     }
   }
 }
@@ -2325,42 +1893,6 @@ const AuthenticatedSystemSettingsRouteRouteWithChildren =
     AuthenticatedSystemSettingsRouteRouteChildren,
   )
 
-interface AuthenticatedDirectorCategoryProjectIdRouteChildren {
-  AuthenticatedDirectorCategoryProjectIdIndexRoute: typeof AuthenticatedDirectorCategoryProjectIdIndexRoute
-  AuthenticatedDirectorCategoryProjectIdEpisodeEpisodeIdRoute: typeof AuthenticatedDirectorCategoryProjectIdEpisodeEpisodeIdRoute
-}
-
-const AuthenticatedDirectorCategoryProjectIdRouteChildren: AuthenticatedDirectorCategoryProjectIdRouteChildren =
-  {
-    AuthenticatedDirectorCategoryProjectIdIndexRoute:
-      AuthenticatedDirectorCategoryProjectIdIndexRoute,
-    AuthenticatedDirectorCategoryProjectIdEpisodeEpisodeIdRoute:
-      AuthenticatedDirectorCategoryProjectIdEpisodeEpisodeIdRoute,
-  }
-
-const AuthenticatedDirectorCategoryProjectIdRouteWithChildren =
-  AuthenticatedDirectorCategoryProjectIdRoute._addFileChildren(
-    AuthenticatedDirectorCategoryProjectIdRouteChildren,
-  )
-
-interface AuthenticatedDirectorCategoryRouteChildren {
-  AuthenticatedDirectorCategoryProjectIdRoute: typeof AuthenticatedDirectorCategoryProjectIdRouteWithChildren
-  AuthenticatedDirectorCategoryIndexRoute: typeof AuthenticatedDirectorCategoryIndexRoute
-}
-
-const AuthenticatedDirectorCategoryRouteChildren: AuthenticatedDirectorCategoryRouteChildren =
-  {
-    AuthenticatedDirectorCategoryProjectIdRoute:
-      AuthenticatedDirectorCategoryProjectIdRouteWithChildren,
-    AuthenticatedDirectorCategoryIndexRoute:
-      AuthenticatedDirectorCategoryIndexRoute,
-  }
-
-const AuthenticatedDirectorCategoryRouteWithChildren =
-  AuthenticatedDirectorCategoryRoute._addFileChildren(
-    AuthenticatedDirectorCategoryRouteChildren,
-  )
-
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedSystemSettingsRouteRoute: typeof AuthenticatedSystemSettingsRouteRouteWithChildren
   AuthenticatedChat2linkRoute: typeof AuthenticatedChat2linkRoute
@@ -2369,43 +1901,25 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedAgentEnterprisesRoute: typeof AuthenticatedAgentEnterprisesRoute
   AuthenticatedAgentMembersRoute: typeof AuthenticatedAgentMembersRoute
   AuthenticatedAgentRechargeRoute: typeof AuthenticatedAgentRechargeRoute
-  AuthenticatedCanvasIdRoute: typeof AuthenticatedCanvasIdRoute
   AuthenticatedChatChatIdRoute: typeof AuthenticatedChatChatIdRoute
   AuthenticatedDashboardSectionRoute: typeof AuthenticatedDashboardSectionRoute
-  AuthenticatedDirectorCategoryRoute: typeof AuthenticatedDirectorCategoryRouteWithChildren
-  AuthenticatedDirectorAssetsRoute: typeof AuthenticatedDirectorAssetsRoute
-  AuthenticatedDirectorSettingsRoute: typeof AuthenticatedDirectorSettingsRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
   AuthenticatedModelsSectionRoute: typeof AuthenticatedModelsSectionRoute
   AuthenticatedOperationsWorkbenchUpstreamReconRoute: typeof AuthenticatedOperationsWorkbenchUpstreamReconRoute
   AuthenticatedOrganizationSectionRoute: typeof AuthenticatedOrganizationSectionRoute
-  AuthenticatedTryOnDuoRoute: typeof AuthenticatedTryOnDuoRoute
-  AuthenticatedTryOnFreeRoute: typeof AuthenticatedTryOnFreeRoute
-  AuthenticatedTryOnModelStudioRoute: typeof AuthenticatedTryOnModelStudioRoute
-  AuthenticatedTryOnMultiRoute: typeof AuthenticatedTryOnMultiRoute
   AuthenticatedUpstreamDiscountsChannelIdRoute: typeof AuthenticatedUpstreamDiscountsChannelIdRoute
   AuthenticatedUsageLogsSectionRoute: typeof AuthenticatedUsageLogsSectionRoute
-  AuthenticatedViralDesignFashionRoute: typeof AuthenticatedViralDesignFashionRoute
-  AuthenticatedViralDesignFoodRoute: typeof AuthenticatedViralDesignFoodRoute
-  AuthenticatedViralDesignMerchandiseRoute: typeof AuthenticatedViralDesignMerchandiseRoute
-  AuthenticatedViralDesignPackagingRoute: typeof AuthenticatedViralDesignPackagingRoute
-  AuthenticatedViralHeroDetailImagesRoute: typeof AuthenticatedViralHeroDetailImagesRoute
-  AuthenticatedViralHeroDetailPageRoute: typeof AuthenticatedViralHeroDetailPageRoute
-  AuthenticatedViralHeroHeroDesignRoute: typeof AuthenticatedViralHeroHeroDesignRoute
-  AuthenticatedViralHeroHeroSetRoute: typeof AuthenticatedViralHeroHeroSetRoute
   AuthenticatedAdminLogsIndexRoute: typeof AuthenticatedAdminLogsIndexRoute
   AuthenticatedAgentsIndexRoute: typeof AuthenticatedAgentsIndexRoute
   AuthenticatedAssetLibraryIndexRoute: typeof AuthenticatedAssetLibraryIndexRoute
   AuthenticatedAssetSyncIndexRoute: typeof AuthenticatedAssetSyncIndexRoute
   AuthenticatedBillingIndexRoute: typeof AuthenticatedBillingIndexRoute
-  AuthenticatedCanvasIndexRoute: typeof AuthenticatedCanvasIndexRoute
   AuthenticatedChannelBillingIndexRoute: typeof AuthenticatedChannelBillingIndexRoute
   AuthenticatedChannelsIndexRoute: typeof AuthenticatedChannelsIndexRoute
   AuthenticatedColdStorageIndexRoute: typeof AuthenticatedColdStorageIndexRoute
   AuthenticatedCostCalculatorIndexRoute: typeof AuthenticatedCostCalculatorIndexRoute
   AuthenticatedCouponsIndexRoute: typeof AuthenticatedCouponsIndexRoute
   AuthenticatedDashboardIndexRoute: typeof AuthenticatedDashboardIndexRoute
-  AuthenticatedDirectorIndexRoute: typeof AuthenticatedDirectorIndexRoute
   AuthenticatedDiscountTemplatesIndexRoute: typeof AuthenticatedDiscountTemplatesIndexRoute
   AuthenticatedKeysIndexRoute: typeof AuthenticatedKeysIndexRoute
   AuthenticatedModelInfoIndexRoute: typeof AuthenticatedModelInfoIndexRoute
@@ -2438,49 +1952,27 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAgentEnterprisesRoute: AuthenticatedAgentEnterprisesRoute,
   AuthenticatedAgentMembersRoute: AuthenticatedAgentMembersRoute,
   AuthenticatedAgentRechargeRoute: AuthenticatedAgentRechargeRoute,
-  AuthenticatedCanvasIdRoute: AuthenticatedCanvasIdRoute,
   AuthenticatedChatChatIdRoute: AuthenticatedChatChatIdRoute,
   AuthenticatedDashboardSectionRoute: AuthenticatedDashboardSectionRoute,
-  AuthenticatedDirectorCategoryRoute:
-    AuthenticatedDirectorCategoryRouteWithChildren,
-  AuthenticatedDirectorAssetsRoute: AuthenticatedDirectorAssetsRoute,
-  AuthenticatedDirectorSettingsRoute: AuthenticatedDirectorSettingsRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
   AuthenticatedModelsSectionRoute: AuthenticatedModelsSectionRoute,
   AuthenticatedOperationsWorkbenchUpstreamReconRoute:
     AuthenticatedOperationsWorkbenchUpstreamReconRoute,
   AuthenticatedOrganizationSectionRoute: AuthenticatedOrganizationSectionRoute,
-  AuthenticatedTryOnDuoRoute: AuthenticatedTryOnDuoRoute,
-  AuthenticatedTryOnFreeRoute: AuthenticatedTryOnFreeRoute,
-  AuthenticatedTryOnModelStudioRoute: AuthenticatedTryOnModelStudioRoute,
-  AuthenticatedTryOnMultiRoute: AuthenticatedTryOnMultiRoute,
   AuthenticatedUpstreamDiscountsChannelIdRoute:
     AuthenticatedUpstreamDiscountsChannelIdRoute,
   AuthenticatedUsageLogsSectionRoute: AuthenticatedUsageLogsSectionRoute,
-  AuthenticatedViralDesignFashionRoute: AuthenticatedViralDesignFashionRoute,
-  AuthenticatedViralDesignFoodRoute: AuthenticatedViralDesignFoodRoute,
-  AuthenticatedViralDesignMerchandiseRoute:
-    AuthenticatedViralDesignMerchandiseRoute,
-  AuthenticatedViralDesignPackagingRoute:
-    AuthenticatedViralDesignPackagingRoute,
-  AuthenticatedViralHeroDetailImagesRoute:
-    AuthenticatedViralHeroDetailImagesRoute,
-  AuthenticatedViralHeroDetailPageRoute: AuthenticatedViralHeroDetailPageRoute,
-  AuthenticatedViralHeroHeroDesignRoute: AuthenticatedViralHeroHeroDesignRoute,
-  AuthenticatedViralHeroHeroSetRoute: AuthenticatedViralHeroHeroSetRoute,
   AuthenticatedAdminLogsIndexRoute: AuthenticatedAdminLogsIndexRoute,
   AuthenticatedAgentsIndexRoute: AuthenticatedAgentsIndexRoute,
   AuthenticatedAssetLibraryIndexRoute: AuthenticatedAssetLibraryIndexRoute,
   AuthenticatedAssetSyncIndexRoute: AuthenticatedAssetSyncIndexRoute,
   AuthenticatedBillingIndexRoute: AuthenticatedBillingIndexRoute,
-  AuthenticatedCanvasIndexRoute: AuthenticatedCanvasIndexRoute,
   AuthenticatedChannelBillingIndexRoute: AuthenticatedChannelBillingIndexRoute,
   AuthenticatedChannelsIndexRoute: AuthenticatedChannelsIndexRoute,
   AuthenticatedColdStorageIndexRoute: AuthenticatedColdStorageIndexRoute,
   AuthenticatedCostCalculatorIndexRoute: AuthenticatedCostCalculatorIndexRoute,
   AuthenticatedCouponsIndexRoute: AuthenticatedCouponsIndexRoute,
   AuthenticatedDashboardIndexRoute: AuthenticatedDashboardIndexRoute,
-  AuthenticatedDirectorIndexRoute: AuthenticatedDirectorIndexRoute,
   AuthenticatedDiscountTemplatesIndexRoute:
     AuthenticatedDiscountTemplatesIndexRoute,
   AuthenticatedKeysIndexRoute: AuthenticatedKeysIndexRoute,

@@ -58,8 +58,6 @@ func TestMain(m *testing.M) {
 		&SystemTask{},
 		&SystemTaskLock{},
 		&ColdStorageConfig{},
-		&DirectorAsset{},
-		&DirectorUserToken{},
 		&ChannelUpstreamRecharge{},
 		&ChannelUpstreamReconciliation{},
 		&UpstreamTrialPlan{},

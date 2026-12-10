@@ -28,7 +28,6 @@ import (
 	"github.com/QuantumNous/new-api/router"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
-	directorService "github.com/QuantumNous/new-api/service/director"
 	_ "github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
@@ -164,11 +163,6 @@ func main() {
 	service.StartSystemTaskRunner()
 	// 冷数据迁移时间窗恢复器：窗口外收尾的迁移任务在入窗后自动从断点续跑。
 	service.StartLogBodyColdMigrateResumer()
-
-	// 云导演：恢复进程重启前未完成的视频生成任务轮询（异步探测，不阻塞启动）
-	go (&directorService.VideoGenerationService{}).ResumeDirectorPolling()
-	// 智能画布：同样恢复重启前未完成的画布视频任务轮询
-	go directorService.ResumeCanvasPolling()
 
 	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
 		common.BatchUpdateEnabled = true

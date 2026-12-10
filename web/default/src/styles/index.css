@@ -917,15 +917,10 @@ For commercial licensing, please contact support@quantumnous.com
 }
 @media (min-width: 680px) {
   .home-page .home-caps-grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
   }
 }
-@media (min-width: 1100px) {
-  .home-page .home-caps-grid {
-    grid-template-columns: repeat(4, 1fr);
-  }
-}
-/* 移动端：四张卡片各自占满一整屏，配合根滚动吸附形成翻页感。 */
+/* 移动端：每张卡片各自占满一整屏，配合根滚动吸附形成翻页感。 */
 @media (max-width: 679px) {
   html {
     scroll-snap-type: y proximity;

@@ -66,12 +66,12 @@ export function Hero() {
             {t('Create infinite possibilities')}
           </span>
           <span className='home-title-line home-title-gradient'>
-            {t('Create like a Hollywood director')}
+            {t('One key, every model')}
           </span>
         </h1>
         <p className='home-sub'>
           {t(
-            'One-stop AI creation — cinematic workflow, e-commerce model styling, and viral design in one place'
+            'Access hundreds of AI models through a single, unified API. Route, monitor, and scale your AI applications with enterprise-grade infrastructure.'
           )}
         </p>
         <div className='home-actions'>

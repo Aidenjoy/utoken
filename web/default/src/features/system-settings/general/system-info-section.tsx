@@ -43,7 +43,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { uploadDirectorFile } from '@/features/director/api'
+import { api } from '@/lib/api'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
@@ -154,16 +154,22 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
   const qrInputRef = useRef<HTMLInputElement>(null)
   const [qrUploading, setQrUploading] = useState(false)
 
-  // 二维码上传复用云导演的纯文件上传：存 TOS 返回 URL，不登记素材库。
+  // 二维码走通用文件上传：存对象存储返回 URL，未配置对象存储时回退站内本地文件。
   async function handleQrFileChange(file: File | undefined) {
     if (!file) return
     setQrUploading(true)
     try {
-      const res = await uploadDirectorFile({ file })
-      if (res.success && res.data?.url) {
-        form.setValue('SupportQRCode', res.data.url, { shouldDirty: true })
+      const formData = new FormData()
+      formData.append('file', file)
+      const res = await api.post<{
+        success: boolean
+        message?: string
+        data?: { url?: string }
+      }>('/api/upload/file', formData)
+      if (res.data?.success && res.data.data?.url) {
+        form.setValue('SupportQRCode', res.data.data.url, { shouldDirty: true })
       } else {
-        toast.error(res.message || t('Failed to upload image'))
+        toast.error(res.data?.message || t('Failed to upload image'))
       }
     } catch {
       toast.error(t('Failed to upload image'))

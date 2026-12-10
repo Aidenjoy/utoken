@@ -83,8 +83,7 @@ export interface AuthUser {
   agent_model_discounts?: Record<string, number>
   /**
    * Sidebar feature menus this agent is allowed to see (keys such as
-   * `experience`, `video_factory`, `model_styling`, `viral_hero`,
-   * `viral_design`, `asset_library`, `prompt_library`). Empty/undefined means
+   * `experience`, `prompt_library`, `enterprises`). Empty/undefined means
    * every gated menu is hidden — the default for agents, who only develop
    * customers. Admins toggle it per agent in Agent Management; non-agents
    * ignore it entirely (no menu is ever hidden for them).

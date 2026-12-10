@@ -429,36 +429,6 @@ func resolveAssetProtocolChannel(channelId int, channelName string) (*model.Chan
 	return available[0], nil
 }
 
-// resolveAssetProtocolChannelForModel 在开启了素材协议的启用渠道中，选出在指定分组下
-// 可服务该模型的渠道（优先级高者优先）。云导演按「模型设置」的视频模型定位素材渠道时使用。
-func resolveAssetProtocolChannelForModel(group, modelName string) (*model.Channel, error) {
-	channels, err := model.GetEnabledChannels()
-	if err != nil {
-		return nil, err
-	}
-	var picked *model.Channel
-	availableNames := make([]string, 0, len(channels))
-	for _, channel := range channels {
-		if channel.GetOtherSettings().AssetUploadProtocol == "" {
-			continue
-		}
-		availableNames = append(availableNames, channel.Name)
-		if !model.IsChannelEnabledForGroupModel(group, modelName, channel.Id) {
-			continue
-		}
-		if picked == nil || channel.GetPriority() > picked.GetPriority() {
-			picked = channel
-		}
-	}
-	if picked == nil {
-		if len(availableNames) == 0 {
-			return nil, fmt.Errorf("no available channel enables an asset upload protocol")
-		}
-		return nil, fmt.Errorf("no asset channel can serve model %q in group %q (asset channels: %s)", modelName, group, strings.Join(availableNames, ", "))
-	}
-	return picked, nil
-}
-
 // assetRegisterResult 素材注册结果：渠道素材（Asset 非 nil，已绑定具体渠道）
 // 或智能素材（SourceAsset 非 nil，不绑定渠道，提交/预热时自动路由）二者其一。
 type assetRegisterResult struct {

@@ -25,44 +25,31 @@ import {
   Box,
   Building,
   Calculator,
-  Camera,
-  Clapperboard,
   CreditCard,
   Database,
   FileText,
   FlaskConical,
   FolderSync,
   Gauge,
-  Gift,
-  Image as ImageIcon,
   Images,
   Info,
   Key,
   Layers,
   LayoutDashboard,
   ListTodo,
-  Megaphone,
   MessageSquare,
   Package,
   Percent,
   Radio,
   ReceiptText,
   Scale,
-  Scissors,
   ServerCog,
   Settings,
-  Settings2,
-  Shirt,
-  ShoppingCart,
   Ticket,
   TicketPercent,
   User,
-  UserRound,
   Users,
-  Utensils,
   Wallet,
-  Workflow,
-  ZoomIn,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
@@ -91,17 +78,12 @@ import { useAuthStore, type AuthUser } from '@/stores/auth-store'
 // Keys mirror `model.AgentMenuKeys` / `AGENT_MENU_KEYS`.
 const AGENT_GATED_GROUP: Record<string, string> = {
   chat: 'experience',
-  director: 'video_factory',
-  'try-on': 'model_styling',
-  'viral-hero': 'viral_hero',
-  'viral-design': 'viral_design',
 }
 // Individual items hidden unless the agent's `menu_visibility` lists their key.
-// Covers both the personal group (asset/prompt libraries) and the agent
-// workspace, where only the enterprise console is opt-in — codes, members,
-// recharge and billing stay always-on for any promoted agent.
+// Covers both the personal group (prompt library) and the agent workspace,
+// where only the enterprise console is opt-in — codes, members, recharge and
+// billing stay always-on for any promoted agent.
 const AGENT_GATED_ITEM: Record<string, string> = {
-  '/director/assets': 'asset_library',
   '/prompts': 'prompt_library',
   '/agent/enterprises': 'enterprises',
 }
@@ -272,120 +254,6 @@ export function useSidebarData(): SidebarData {
       ],
     },
     {
-      id: 'director',
-      title: t('Video Factory'),
-      items: [
-        {
-          title: t('Smart Canvas'),
-          url: '/canvas',
-          icon: Workflow,
-        },
-        {
-          title: t('Short Drama'),
-          url: '/director/drama',
-          icon: Clapperboard,
-        },
-        {
-          title: t('E-commerce Video'),
-          url: '/director/ecommerce',
-          icon: ShoppingCart,
-        },
-        {
-          title: t('Ad Video'),
-          url: '/director/ad',
-          icon: Megaphone,
-        },
-        {
-          title: t('Daily Video'),
-          url: '/director/daily',
-          icon: Camera,
-        },
-        {
-          title: t('Model Settings'),
-          url: '/director/settings',
-          icon: Settings2,
-        },
-      ],
-    },
-    {
-      id: 'try-on',
-      title: t('Model Styling'),
-      items: [
-        {
-          title: t('Dedicated Model'),
-          url: '/try-on/model-studio',
-          icon: UserRound,
-        },
-        {
-          title: t('Free Try-On'),
-          url: '/try-on/free',
-          icon: Shirt,
-        },
-        {
-          title: t('Multi-Item Try-On'),
-          url: '/try-on/multi',
-          icon: Layers,
-        },
-        {
-          title: t('Duo Try-On'),
-          url: '/try-on/duo',
-          icon: Users,
-        },
-      ],
-    },
-    {
-      id: 'viral-hero',
-      title: t('Viral Hero Image'),
-      items: [
-        {
-          title: t('Hero Image Design'),
-          url: '/viral-hero/hero-design',
-          icon: ImageIcon,
-        },
-        {
-          title: t('Hero Image Set'),
-          url: '/viral-hero/hero-set',
-          icon: Images,
-        },
-        {
-          title: t('Detail Page Images'),
-          url: '/viral-hero/detail-page',
-          icon: FileText,
-        },
-        {
-          title: t('Detail Images'),
-          url: '/viral-hero/detail-images',
-          icon: ZoomIn,
-        },
-      ],
-    },
-    {
-      id: 'viral-design',
-      title: t('Viral Design'),
-      items: [
-        {
-          title: t('Fashion Design'),
-          url: '/viral-design/fashion',
-          icon: Scissors,
-        },
-        {
-          title: t('Merchandise Design'),
-          url: '/viral-design/merchandise',
-          icon: Package,
-        },
-        {
-          title: t('Food Design'),
-          url: '/viral-design/food',
-          icon: Utensils,
-        },
-        {
-          title: t('Packaging Design'),
-          url: '/viral-design/packaging',
-          icon: Gift,
-        },
-      ],
-    },
-    {
       id: 'general',
       title: t('General'),
       items: [
@@ -431,11 +299,6 @@ export function useSidebarData(): SidebarData {
           title: t('Profile'),
           url: '/profile',
           icon: User,
-        },
-        {
-          title: t('Asset Library'),
-          url: '/director/assets',
-          icon: Images,
         },
         {
           title: t('Prompt Library'),

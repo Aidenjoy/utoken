@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// 本地上传回退：未配置 TOS 的自托管部署仍可上传画布/素材文件。
+// 本地上传回退：未配置 TOS 的自托管部署仍可上传后台配置类文件。
 // 文件落盘 upload/local/{userID}_{uuid}{ext}，经 /api/local-file/{name}
 // 会话鉴权访问（仅归属用户可读），不暴露目录列表。
 

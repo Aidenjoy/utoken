@@ -350,22 +350,6 @@ func migrateDB() error {
 		&Asset{},
 		&SourceAsset{},
 		&AssetGroup{},
-		&DirectorProject{},
-		&DirectorEpisode{},
-		&DirectorCharacter{},
-		&DirectorScene{},
-		&DirectorProp{},
-		&DirectorStoryboard{},
-		&DirectorImageGeneration{},
-		&DirectorVideoGeneration{},
-		&DirectorEditProject{},
-		&DirectorAsset{},
-		&DirectorAssetCategory{},
-		&DirectorModelSettings{},
-		&DirectorUserToken{},
-		&DirectorEntityAsset{},
-		&CanvasProject{},
-		&CanvasGeneration{},
 		&Organization{},
 		&OrgMember{},
 		&QuotaTransfer{},
@@ -410,17 +394,7 @@ func migrateDB() error {
 			return err
 		}
 	}
-	// 归一化历史脏状态：AI 改写曾把分集 status 写成枚举外的 "rewritten"，改写进度现由 script_content 判断
-	if err := DB.Model(&DirectorEpisode{}).Where("status = ?", "rewritten").
-		Update("status", DirectorStatusDraft).Error; err != nil {
-		return err
-	}
-	// 归一化历史素材：scene 列为后加的可空列，旧行为 NULL/空串，统一归属视频工厂
-	if err := DB.Model(&DirectorAsset{}).Where("scene IS NULL OR scene = ''").
-		Update("scene", AssetSceneVideoFactory).Error; err != nil {
-		return err
-	}
-	return dropDirectorRedundantColumns()
+	return nil
 }
 
 // dropObsoleteDiscountCodeTable 删除废弃的 discount_invite_codes 表。
@@ -435,79 +409,6 @@ func dropObsoleteDiscountCodeTable() error {
 		return fmt.Errorf("drop table discount_invite_codes: %w", err)
 	}
 	common.SysLog("dropped obsolete table: discount_invite_codes")
-	return nil
-}
-
-// dropDirectorRedundantColumns 清理云导演实体表的冗余列（外观/描述等已统一合并进 prompt 列）。
-// 先将旧列内容回填到空的 prompt，再删列；幂等：列不存在时跳过。
-// GORM Migrator 按方言生成 DROP COLUMN（SQLite 需 3.35+）。
-func dropDirectorRedundantColumns() error {
-	// 回填：旧行 prompt 为空但外观/描述有值时，先搬进 prompt
-	backfills := []struct {
-		model  interface{}
-		source string
-	}{
-		{&DirectorCharacter{}, "appearance"},
-		{&DirectorProp{}, "description"},
-	}
-	m := DB.Migrator()
-	for _, b := range backfills {
-		if m.HasColumn(b.model, b.source) {
-			table := DB.Model(b.model)
-			if err := table.Where("prompt = '' AND "+b.source+" <> ''").
-				Update("prompt", gorm.Expr(b.source)).Error; err != nil {
-				return fmt.Errorf("backfill %s: %w", b.source, err)
-			}
-		}
-	}
-	drops := []struct {
-		model  interface{}
-		column string
-	}{
-		{&DirectorCharacter{}, "description"},
-		{&DirectorCharacter{}, "appearance"},
-		{&DirectorCharacter{}, "personality"},
-		{&DirectorCharacter{}, "reference_images"},
-		{&DirectorCharacter{}, "seed_value"},
-		{&DirectorCharacter{}, "sort_order"},
-		{&DirectorScene{}, "storyboard_count"},
-		{&DirectorProp{}, "description"},
-		{&DirectorProp{}, "reference_images"},
-		{&DirectorProject{}, "total_duration"},
-		{&DirectorProject{}, "metadata"},
-		{&DirectorEpisode{}, "duration"},
-		{&DirectorEpisode{}, "thumbnail"},
-		{&DirectorEpisode{}, "video_url"},
-		{&DirectorStoryboard{}, "sound_effect"},
-		{&DirectorStoryboard{}, "description"},
-		{&DirectorStoryboard{}, "last_frame_image"},
-		{&DirectorStoryboard{}, "composed_image"},
-		{&DirectorStoryboard{}, "reference_images"},
-		{&DirectorStoryboard{}, "subtitle_url"},
-		{&DirectorStoryboard{}, "composed_video_url"},
-		{&DirectorImageGeneration{}, "frame_type"},
-		{&DirectorImageGeneration{}, "negative_prompt"},
-		{&DirectorImageGeneration{}, "seed"},
-		{&DirectorVideoGeneration{}, "image_gen_id"},
-		{&DirectorVideoGeneration{}, "image_url"},
-		{&DirectorVideoGeneration{}, "seed"},
-	}
-	for _, d := range drops {
-		if !m.HasColumn(d.model, d.column) {
-			continue
-		}
-		if err := m.DropColumn(d.model, d.column); err != nil {
-			return fmt.Errorf("drop column %s: %w", d.column, err)
-		}
-		common.SysLog("dropped redundant director column: " + d.column)
-	}
-	// 整集拼接功能已被在线剪辑取代，废弃表整体删除
-	if m.HasTable("director_video_merges") {
-		if err := m.DropTable("director_video_merges"); err != nil {
-			return fmt.Errorf("drop table director_video_merges: %w", err)
-		}
-		common.SysLog("dropped obsolete director table: director_video_merges")
-	}
 	return nil
 }
 
@@ -577,21 +478,6 @@ func migrateDBFast() error {
 		{&SystemInstance{}, "SystemInstance"},
 		{&SystemTask{}, "SystemTask"},
 		{&SystemTaskLock{}, "SystemTaskLock"},
-		{&DirectorProject{}, "DirectorProject"},
-		{&DirectorEpisode{}, "DirectorEpisode"},
-		{&DirectorCharacter{}, "DirectorCharacter"},
-		{&DirectorScene{}, "DirectorScene"},
-		{&DirectorProp{}, "DirectorProp"},
-		{&DirectorStoryboard{}, "DirectorStoryboard"},
-		{&DirectorImageGeneration{}, "DirectorImageGeneration"},
-		{&DirectorVideoGeneration{}, "DirectorVideoGeneration"},
-		{&DirectorEditProject{}, "DirectorEditProject"},
-		{&DirectorAsset{}, "DirectorAsset"},
-		{&DirectorAssetCategory{}, "DirectorAssetCategory"},
-		{&DirectorModelSettings{}, "DirectorModelSettings"},
-		{&DirectorUserToken{}, "DirectorUserToken"},
-		{&CanvasProject{}, "CanvasProject"},
-		{&CanvasGeneration{}, "CanvasGeneration"},
 		{&ChannelUpstreamRecharge{}, "ChannelUpstreamRecharge"},
 		{&ChannelUpstreamReconciliation{}, "ChannelUpstreamReconciliation"},
 	}

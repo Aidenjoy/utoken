@@ -87,11 +87,6 @@ func (a *Agent) syncResponseFields() {
 // NormalizeAgentMenuVisibility 里会被拒绝，防止脏数据写入。
 var AgentMenuKeys = []string{
 	"experience",     // 体验 / Test Models
-	"video_factory",  // 视频工厂 / Video Factory
-	"model_styling",  // 模特穿搭 / Model Styling
-	"viral_hero",     // 爆款主图 / Viral Hero Image
-	"viral_design",   // 爆款设计 / Viral Design
-	"asset_library",  // 素材库 / Asset Library
 	"prompt_library", // 提示词库 / Prompt Library
 	"enterprises",    // 我的企业 / My Enterprises（代理商发展企业客户）
 }
@@ -103,6 +98,16 @@ var agentMenuKeySet = func() map[string]bool {
 	}
 	return set
 }()
+
+// retiredAgentMenuKeys 是已下线业务的菜单键。存量代理商配置里可能还留着这些键，
+// 写入时静默丢弃而不是报错，避免旧前端回传历史键时代理商管理接口整体失败。
+var retiredAgentMenuKeys = map[string]bool{
+	"video_factory": true,
+	"model_styling": true,
+	"viral_hero":    true,
+	"viral_design":  true,
+	"asset_library": true,
+}
 
 // ParseAgentMenuVisibility 解析可见菜单落库文本。空串或解析失败返回空数组
 // （等价于全部隐藏），并过滤掉不在 AgentMenuKeys 里的历史脏键。
@@ -126,13 +131,16 @@ func ParseAgentMenuVisibility(raw string) []string {
 }
 
 // NormalizeAgentMenuVisibility 校验并序列化可见菜单键为落库文本。出现未知键直接
-// 报错（交由控制器返回参数错误），合法键去重并按 AgentMenuKeys 固定顺序排列，
-// 与前端展示顺序一致。空输入或过滤后为空返回空串（全部隐藏）。
+// 报错（交由控制器返回参数错误），已下线业务的键静默丢弃，合法键去重并按
+// AgentMenuKeys 固定顺序排列，与前端展示顺序一致。空输入或过滤后为空返回空串（全部隐藏）。
 func NormalizeAgentMenuVisibility(keys []string) (string, error) {
 	requested := make(map[string]bool, len(keys))
 	for _, key := range keys {
 		key = strings.TrimSpace(key)
 		if key == "" {
+			continue
+		}
+		if retiredAgentMenuKeys[key] {
 			continue
 		}
 		if !agentMenuKeySet[key] {

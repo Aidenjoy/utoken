@@ -180,11 +180,6 @@ export interface AgentMenuItem {
 
 export const AGENT_MENU_KEYS: AgentMenuItem[] = [
   { key: 'experience', labelKey: 'Test Models' },
-  { key: 'video_factory', labelKey: 'Video Factory' },
-  { key: 'model_styling', labelKey: 'Model Styling' },
-  { key: 'viral_hero', labelKey: 'Viral Hero Image' },
-  { key: 'viral_design', labelKey: 'Viral Design' },
-  { key: 'asset_library', labelKey: 'Asset Library' },
   { key: 'prompt_library', labelKey: 'Prompt Library' },
   { key: 'enterprises', labelKey: 'My Enterprises' },
 ]

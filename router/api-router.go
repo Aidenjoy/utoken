@@ -425,8 +425,15 @@ func SetApiRouter(router *gin.Engine) {
 		registerAuthzRoutes(apiRouter)
 		registerOrgRoutes(apiRouter)
 		registerPromptRoutes(apiRouter)
-		registerDirectorRoutes(apiRouter)
-		registerCanvasRoutes(apiRouter)
+		// 通用文件上传（后台配置类场景，如客服二维码）：存对象存储，未配置时回退本地磁盘。
+		uploadRoute := apiRouter.Group("/upload")
+		uploadRoute.Use(middleware.AdminAuth())
+		{
+			uploadRoute.POST("/file", controller.UploadFile)
+		}
+		// 本地回退上传文件访问：<img> 请求无法携带 New-Api-User 头，
+		// 用会话鉴权（TryUserAuth），handler 内校验文件归属。
+		apiRouter.GET("/local-file/:name", middleware.TryUserAuth(), controller.LocalUploadFile)
 		tokenRoute := apiRouter.Group("/token")
 		tokenRoute.Use(middleware.UserAuth())
 		{
