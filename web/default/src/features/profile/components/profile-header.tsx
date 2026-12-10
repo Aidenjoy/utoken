@@ -25,7 +25,8 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatCompactNumber, formatQuota } from '@/lib/format'
-import { getRoleLabel } from '@/lib/roles'
+import { cn } from '@/lib/utils'
+import { ROLE, getRoleLabel } from '@/lib/roles'
 
 import { getDisplayName } from '../lib'
 import type { UserProfile } from '../types'
@@ -42,6 +43,8 @@ interface ProfileHeaderProps {
 export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
   const { t } = useTranslation()
 
+  const showGatewayStats = (profile?.role ?? ROLE.USER) >= ROLE.AGENT
+
   if (loading) {
     return (
       <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
@@ -56,14 +59,14 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
               <div className='flex flex-col items-center gap-1 sm:flex-row sm:justify-start sm:gap-4'>
                 <Skeleton className='h-4 w-24' />
                 <Skeleton className='h-4 w-40' />
-                <Skeleton className='h-4 w-20' />
+                {showGatewayStats && <Skeleton className='h-4 w-20' />}
               </div>
             </div>
           </div>
         </CardContent>
         <div className='border-t'>
-          <div className='divide-border/60 grid grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0'>
-            {Array.from({ length: 3 }).map((_, i) => (
+          <div className={cn('divide-border/60 grid grid-cols-1 divide-y sm:divide-x sm:divide-y-0', showGatewayStats ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
+            {Array.from({ length: showGatewayStats ? 3 : 2 }).map((_, i) => (
               <div key={i} className='px-4 py-3.5 sm:px-5 sm:py-4'>
                 <Skeleton className='h-3.5 w-20' />
                 <Skeleton className='mt-2 h-7 w-28' />
@@ -96,13 +99,15 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
       description: t('Total consumed quota'),
       icon: BarChart3,
     },
-    {
+  ]
+  if (showGatewayStats) {
+    stats.push({
       label: t('API Requests'),
       value: formatCompactNumber(profile.request_count),
       description: t('Total requests made'),
       icon: Activity,
-    },
-  ]
+    })
+  }
 
   return (
     <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
@@ -142,7 +147,7 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
                   <span className='truncate'>{profile.email}</span>
                 </>
               )}
-              {profile.group && (
+              {showGatewayStats && profile.group && (
                 <>
                   <span>•</span>
                   <span className='truncate'>{profile.group}</span>
@@ -153,7 +158,7 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
         </div>
       </CardContent>
       <div className='border-t'>
-        <div className='divide-border/60 grid grid-cols-3 divide-x'>
+        <div className={cn('divide-border/60 grid divide-x', showGatewayStats ? 'grid-cols-3' : 'grid-cols-2')}>
           {stats.map((item) => (
             <div key={item.label} className='min-w-0 px-3 py-3 sm:px-5 sm:py-4'>
               <div className='flex items-center gap-2'>

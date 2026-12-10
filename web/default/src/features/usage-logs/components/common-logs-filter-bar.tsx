@@ -83,7 +83,6 @@ function buildSearchSourceKey(values: {
   endTime?: unknown
   channel?: unknown
   model?: unknown
-  token?: unknown
   group?: unknown
   username?: unknown
   requestId?: unknown
@@ -95,7 +94,6 @@ function buildSearchSourceKey(values: {
     values.endTime,
     values.channel,
     values.model,
-    values.token,
     values.group,
     values.username,
     values.requestId,
@@ -128,7 +126,6 @@ export function CommonLogsFilterBar<TData>(
       endTime: searchParams.endTime,
       channel: searchParams.channel,
       model: searchParams.model,
-      token: searchParams.token,
       group: searchParams.group,
       username: searchParams.username,
       requestId: searchParams.requestId,
@@ -142,7 +139,6 @@ export function CommonLogsFilterBar<TData>(
       endTime: searchParams.endTime ? new Date(searchParams.endTime) : end,
       channel: searchParams.channel || undefined,
       model: searchParams.model || undefined,
-      token: searchParams.token || undefined,
       group: searchParams.group || undefined,
       username: searchParams.username || undefined,
       requestId: searchParams.requestId || undefined,
@@ -158,7 +154,6 @@ export function CommonLogsFilterBar<TData>(
     searchParams.endTime,
     searchParams.channel,
     searchParams.model,
-    searchParams.token,
     searchParams.group,
     searchParams.username,
     searchParams.requestId,
@@ -235,7 +230,6 @@ export function CommonLogsFilterBar<TData>(
   )
 
   const hasExpandedFilters =
-    !!filters.token ||
     !!filters.username ||
     !!filters.channel ||
     !!filters.requestId ||
@@ -246,7 +240,6 @@ export function CommonLogsFilterBar<TData>(
     !!filters.model || !!filters.group || hasTypeFilter || hasExpandedFilters
 
   const expandedFilterCount = [
-    filters.token,
     isAdmin ? filters.username : undefined,
     isAdmin ? filters.channel : undefined,
     filters.requestId,
@@ -361,15 +354,6 @@ export function CommonLogsFilterBar<TData>(
   )
   const advancedFilters = (
     <>
-      <LogsFilterField>
-        <LogsFilterInput
-          placeholder={t('Token Name')}
-          type={sensitiveType}
-          value={filters.token || ''}
-          onChange={(e) => handleChange('token', e.target.value)}
-          onKeyDown={handleKeyDown}
-        />
-      </LogsFilterField>
       {isAdmin && (
         <LogsFilterField>
           <LogsFilterInput

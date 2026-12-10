@@ -27,12 +27,24 @@ func SetWebRouter(router *gin.Engine, assets ThemeAssets) {
 	themeFS := common.NewThemeAwareFS(defaultFS, classicFS)
 
 	router.Use(gzip.Gzip(gzip.DefaultCompression))
-	router.Use(middleware.GlobalWebRateLimit())
-	router.Use(middleware.Cache())
-	router.Use(static.Serve("/", themeFS))
+	cache := middleware.Cache()
+	serveStatic := static.Serve("/", themeFS)
+	webRateLimit := middleware.GlobalWebRateLimit()
+	router.Use(func(c *gin.Context) {
+		// Serve bundled assets before the Redis-backed limiter so a Redis
+		// outage cannot prevent the browser from loading page chunks.
+		if (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) &&
+			strings.HasPrefix(c.Request.URL.Path, "/static/") {
+			c.Next()
+			return
+		}
+		webRateLimit(c)
+	})
+	router.Use(cache)
+	router.Use(serveStatic)
 	router.NoRoute(func(c *gin.Context) {
 		c.Set(middleware.RouteTagKey, "web")
-		if strings.HasPrefix(c.Request.RequestURI, "/v1") || strings.HasPrefix(c.Request.RequestURI, "/api") || strings.HasPrefix(c.Request.RequestURI, "/pg/") || strings.HasPrefix(c.Request.RequestURI, "/assets") {
+		if strings.HasPrefix(c.Request.RequestURI, "/v1") || strings.HasPrefix(c.Request.RequestURI, "/api") || strings.HasPrefix(c.Request.RequestURI, "/pg/") || strings.HasPrefix(c.Request.RequestURI, "/assets") || strings.HasPrefix(c.Request.URL.Path, "/static/") {
 			controller.RelayNotFound(c)
 			return
 		}

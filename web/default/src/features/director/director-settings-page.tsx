@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+
+import { Card, CardContent } from '@/components/ui/card'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
@@ -49,10 +51,12 @@ function ModelField({ field, value, disabled, onChange }: {
         : t('Not selected')
   const selected = data.some((item) => item.value === value) ? value : null
   return (
-    <div className='space-y-2'>
+    <div className='space-y-2.5 px-1 py-5 first:pt-2 last:pb-2'>
       <Label htmlFor={field[1]}>{t(field[2])}</Label>
       <Select items={data} value={selected} disabled={disabled || data.length === 0} onValueChange={(next) => next && onChange(next)}>
-        <SelectTrigger id={field[1]}><SelectValue placeholder={placeholder} /></SelectTrigger>
+        <SelectTrigger id={field[1]} className='w-full rounded-full'>
+          <SelectValue placeholder={placeholder} />
+        </SelectTrigger>
         <SelectContent>
           {data.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
         </SelectContent>
@@ -72,13 +76,21 @@ export function DirectorSettingsPage() {
   })
   const current = settings.data?.data?.settings
   return (
-    <div className='mx-auto max-w-2xl space-y-6'>
-      <h1 className='text-xl font-semibold'>{t('Model Settings')}</h1>
-      {capabilities.map((field) => (
-        <ModelField key={field[0]} field={field} value={current?.[field[1]] ?? ''}
-          disabled={!current || update.isPending}
-          onChange={(value) => update.mutate({ ...current, [field[1]]: value })} />
-      ))}
+    <div className='min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6'>
+      <h1 className='text-lg font-semibold'>{t('Model Settings')}</h1>
+      <Card className='mx-auto mt-6 w-full max-w-2xl rounded-2xl sm:mt-8'>
+        <CardContent className='divide-y'>
+          {capabilities.map((field) => (
+            <ModelField
+              key={field[0]}
+              field={field}
+              value={current?.[field[1]] ?? ''}
+              disabled={!current || update.isPending}
+              onChange={(value) => update.mutate({ ...current, [field[1]]: value })}
+            />
+          ))}
+        </CardContent>
+      </Card>
     </div>
   )
 }

@@ -66,7 +66,9 @@ interface NotificationTabProps {
 
 export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
   const { t } = useTranslation()
-  const isAdmin = (profile?.role ?? 0) >= ROLE.ADMIN
+  const role = profile?.role ?? ROLE.USER
+  const isAdmin = role >= ROLE.ADMIN
+  const showGatewayPreferences = role >= ROLE.AGENT
   const [loading, setLoading] = useState(false)
   const [settings, setSettings] = useState<UserSettings>({
     notify_type: 'email',
@@ -117,7 +119,9 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
   const handleSave = async () => {
     try {
       setLoading(true)
-      const response = await updateUserSettings(settings)
+      const response = await updateUserSettings(
+        showGatewayPreferences ? settings : { ...settings, notify_type: 'email' }
+      )
 
       if (response.success) {
         toast.success(t('Settings updated successfully'))
@@ -132,43 +136,46 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
     }
   }
 
-  const notifyType = normalizeNotifyType(settings.notify_type)
+  const notifyType = showGatewayPreferences
+    ? normalizeNotifyType(settings.notify_type)
+    : 'email'
 
   return (
     <div className='space-y-4 sm:space-y-6'>
-      {/* Notification Type */}
-      <div className='space-y-2.5'>
-        <Label>{t('Notification Method')}</Label>
-        <ToggleGroup
-          value={[notifyType]}
-          onValueChange={(value) => {
-            const nextValue = value.find((item) => item !== notifyType)
-            if (nextValue)
-              updateField('notify_type', normalizeNotifyType(nextValue))
-          }}
-          aria-label={t('Notification Method')}
-          variant='outline'
-          size='lg'
-          spacing={2}
-          className='grid w-full grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3'
-        >
-          {NOTIFICATION_METHODS.map((method) => {
-            const Icon = NOTIFICATION_ICONS[method.value]
-            return (
-              <ToggleGroupItem
-                key={method.value}
-                value={method.value}
-                className='h-auto min-h-14 w-full flex-col gap-1.5 px-3 py-3 sm:min-h-16'
-              >
-                <Icon className='h-4 w-4 sm:h-5 sm:w-5' />
-                <span className='max-w-full truncate text-xs font-medium sm:text-sm'>
-                  {t(method.label)}
-                </span>
-              </ToggleGroupItem>
-            )
-          })}
-        </ToggleGroup>
-      </div>
+      {showGatewayPreferences && (
+        <div className='space-y-2.5'>
+          <Label>{t('Notification Method')}</Label>
+          <ToggleGroup
+            value={[notifyType]}
+            onValueChange={(value) => {
+              const nextValue = value.find((item) => item !== notifyType)
+              if (nextValue)
+                updateField('notify_type', normalizeNotifyType(nextValue))
+            }}
+            aria-label={t('Notification Method')}
+            variant='outline'
+            size='lg'
+            spacing={2}
+            className='grid w-full grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3'
+          >
+            {NOTIFICATION_METHODS.map((method) => {
+              const Icon = NOTIFICATION_ICONS[method.value]
+              return (
+                <ToggleGroupItem
+                  key={method.value}
+                  value={method.value}
+                  className='h-auto min-h-14 w-full flex-col gap-1.5 px-3 py-3 sm:min-h-16'
+                >
+                  <Icon className='h-4 w-4 sm:h-5 sm:w-5' />
+                  <span className='max-w-full truncate text-xs font-medium sm:text-sm'>
+                    {t(method.label)}
+                  </span>
+                </ToggleGroupItem>
+              )
+            })}
+          </ToggleGroup>
+        </div>
+      )}
 
       {/* Warning Threshold */}
       <div className='space-y-1.5'>
@@ -356,25 +363,26 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
           </div>
         )}
 
-        {/* Accept Unset Model Price */}
-        <div className='flex items-start justify-between gap-3 rounded-lg border p-3 sm:items-center sm:p-4'>
-          <div className='space-y-0.5'>
-            <Label htmlFor='acceptUnsetPrice'>
-              {t('Accept Unpriced Models')}
-            </Label>
-            <p className='text-muted-foreground text-xs sm:text-sm'>
-              {t('Allow using models without price configuration')}
-            </p>
+        {showGatewayPreferences && (
+          <div className='flex items-start justify-between gap-3 rounded-lg border p-3 sm:items-center sm:p-4'>
+            <div className='space-y-0.5'>
+              <Label htmlFor='acceptUnsetPrice'>
+                {t('Accept Unpriced Models')}
+              </Label>
+              <p className='text-muted-foreground text-xs sm:text-sm'>
+                {t('Allow using models without price configuration')}
+              </p>
+            </div>
+            <Switch
+              id='acceptUnsetPrice'
+              className='shrink-0'
+              checked={settings.accept_unset_model_ratio_model}
+              onCheckedChange={(checked) =>
+                updateField('accept_unset_model_ratio_model', checked)
+              }
+            />
           </div>
-          <Switch
-            id='acceptUnsetPrice'
-            className='shrink-0'
-            checked={settings.accept_unset_model_ratio_model}
-            onCheckedChange={(checked) =>
-              updateField('accept_unset_model_ratio_model', checked)
-            }
-          />
-        </div>
+        )}
 
         {/* Record IP Log */}
         <div className='flex items-start justify-between gap-3 rounded-lg border p-3 sm:items-center sm:p-4'>
