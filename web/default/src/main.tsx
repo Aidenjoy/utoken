@@ -30,7 +30,7 @@ import { toast } from 'sonner'
 
 import { getStatus } from '@/lib/api'
 import { installBuildMetadata } from '@/lib/build-metadata'
-import { applyFaviconToDom } from '@/lib/dom-utils'
+import { applyFaviconToDom, isPublicLandingPath } from '@/lib/dom-utils'
 import '@/lib/dayjs'
 import { initializeFrontendCache } from '@/lib/frontend-cache'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -122,6 +122,8 @@ const rootElement = document.getElementById('root')!
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return
     const apply = (name: string) => {
+      // 官网下载页的品牌文案固定由页面自身维护，不被后台配置覆盖。
+      if (isPublicLandingPath()) return
       document.title = name
       const metaTitle = document.querySelector(
         'meta[name="title"]'

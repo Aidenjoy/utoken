@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" role="img" aria-label="友药柜画布">
+  <!-- 友药柜画布品牌标：橙色 U（#FF6809）+ 青色胶囊（#1DADCB），透明底，适配深色侧栏 -->
+  <g fill="none" stroke="#FF6809" stroke-width="13.67" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M27.54 24.12 V53.42 A22.46 22.46 0 0 0 72.46 53.42 V24.12" />
+  </g>
+  <rect x="44.92" y="33.3" width="10.16" height="17.19" rx="5.08" fill="#1DADCB" />
+</svg>

@@ -1,0 +1,25 @@
+{
+  "items": [
+    {
+      "key": "windows-x64",
+      "version": "",
+      "size": "",
+      "updatedAt": "",
+      "url": ""
+    },
+    {
+      "key": "macos-arm64",
+      "version": "",
+      "size": "",
+      "updatedAt": "",
+      "url": ""
+    },
+    {
+      "key": "macos-x64",
+      "version": "",
+      "size": "",
+      "updatedAt": "",
+      "url": ""
+    }
+  ]
+}

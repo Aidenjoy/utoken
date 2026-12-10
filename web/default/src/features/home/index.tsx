@@ -16,111 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useRef } from 'react'
-import { useTranslation } from 'react-i18next'
+import { DownloadPage } from './components/download/download-page'
 
-import { RichContent } from '@/components/rich-content'
-import { PublicLayout } from '@/components/layout'
-import { Footer } from '@/components/layout/components/footer'
-import { useTheme } from '@/context/theme-provider'
-import { isLikelyHtml } from '@/lib/content-format'
-import { useAuthStore } from '@/stores/auth-store'
-import { CTA, Features, Hero, HowItWorks, ModelShowcase, Stats, YouYaoSolution } from './components'
-import { useHomePageContent } from './hooks'
-
+/**
+ * 友药柜画布官网。
+ *
+ * 纯静态下载页：所有安装包信息来自站点根目录的 /downloads.json，
+ * 不请求任何后台接口，也不受后台「自定义首页内容」影响。
+ */
 export function Home() {
-  const { i18n, t } = useTranslation()
-  const iframeRef = useRef<HTMLIFrameElement>(null)
-  const { resolvedTheme } = useTheme()
-  const { auth } = useAuthStore()
-  const isAuthenticated = !!auth.user
-  const { content, isLoaded, isUrl } = useHomePageContent()
-
-  const syncIframePreferences = useCallback(() => {
-    try {
-      iframeRef.current?.contentWindow?.postMessage(
-        { themeMode: resolvedTheme },
-        '*'
-      )
-      iframeRef.current?.contentWindow?.postMessage(
-        { lang: i18n.language },
-        '*'
-      )
-    } catch {
-      // Cross-origin frames may reject access while navigating.
-    }
-  }, [i18n.language, resolvedTheme])
-
-  useEffect(() => {
-    if (isUrl) {
-      syncIframePreferences()
-    }
-  }, [isUrl, syncIframePreferences])
-
-  if (!isLoaded) {
-    return (
-      <PublicLayout showMainContainer={false}>
-        <main className='flex min-h-screen items-center justify-center'>
-          <div className='text-muted-foreground'>{t('Loading...')}</div>
-        </main>
-      </PublicLayout>
-    )
-  }
-
-  if (content) {
-    if (isUrl) {
-      return (
-        <PublicLayout showMainContainer={false}>
-          <iframe
-            ref={iframeRef}
-            src={content}
-            className='h-screen w-full border-none'
-            title={t('Custom Home Page')}
-            sandbox='allow-forms allow-popups allow-popups-to-escape-sandbox allow-scripts'
-            onLoad={syncIframePreferences}
-          />
-        </PublicLayout>
-      )
-    }
-
-    const contentIsHtml = isLikelyHtml(content)
-
-    if (contentIsHtml) {
-      return (
-        <PublicLayout showMainContainer={false}>
-          <RichContent
-            mode='html'
-            htmlVariant='isolated'
-            content={content}
-            className='custom-home-content'
-          />
-        </PublicLayout>
-      )
-    }
-
-    return (
-      <PublicLayout>
-        <div className='mx-auto max-w-6xl px-4 py-8'>
-          <RichContent
-            mode='markdown'
-            content={content}
-            className='custom-home-content'
-          />
-        </div>
-      </PublicLayout>
-    )
-  }
-
-  return (
-    <PublicLayout showMainContainer={false}>
-      <Hero isAuthenticated={isAuthenticated} />
-      <Stats />
-      <ModelShowcase />
-      <Features />
-      <HowItWorks />
-      <YouYaoSolution />
-      <CTA isAuthenticated={isAuthenticated} />
-      <Footer hideProjectAttribution />
-    </PublicLayout>
-  )
+  return <DownloadPage />
 }

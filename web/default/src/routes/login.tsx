@@ -16,44 +16,24 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  Zap,
-  Shield,
-  Globe,
-  Code,
-  Gauge,
-  DollarSign,
-  Users,
-  HeartHandshake,
-  type LucideIcon,
-} from 'lucide-react'
+import { createFileRoute, redirect } from '@tanstack/react-router'
+import { z } from 'zod'
+
+const searchSchema = z.object({
+  redirect: z.string().optional(),
+})
 
 /**
- * Map of icon names to Lucide icon components
+ * `/login` 别名：项目内部登录页路径为 `/sign-in`，
+ * 这里保留对外常用的 `/login` 入口，并透传 redirect 参数。
  */
-const ICON_MAP: Record<string, LucideIcon> = {
-  Zap,
-  Shield,
-  Globe,
-  Code,
-  Gauge,
-  DollarSign,
-  Users,
-  HeartHandshake,
-}
-
-/**
- * Get a Lucide icon component by name
- */
-export function getFeatureIcon(
-  iconName: string,
-  className?: string
-): React.ReactNode {
-  const Icon = ICON_MAP[iconName]
-  if (!Icon) {
-    // eslint-disable-next-line no-console
-    console.warn(`Icon "${iconName}" not found in icon map`)
-    return null
-  }
-  return <Icon className={className} />
-}
+export const Route = createFileRoute('/login')({
+  validateSearch: searchSchema,
+  beforeLoad: ({ search }) => {
+    throw redirect({
+      to: '/sign-in',
+      search: { redirect: search.redirect },
+      replace: true,
+    })
+  },
+})
