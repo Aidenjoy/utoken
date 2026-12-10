@@ -11,6 +11,12 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	TokenKeyTypeLanguage = "language"
+	TokenKeyTypeImage    = "image"
+	TokenKeyTypeVideo    = "video"
+)
+
 type Token struct {
 	Id                 int            `json:"id"`
 	UserId             int            `json:"user_id" gorm:"index"`
@@ -27,8 +33,12 @@ type Token struct {
 	AllowIps           *string        `json:"allow_ips" gorm:"default:''"`
 	UsedQuota          int            `json:"used_quota" gorm:"default:0"` // used quota
 	Group              string         `json:"group" gorm:"default:''"`
-	CrossGroupRetry    bool           `json:"cross_group_retry"` // 跨分组重试，仅auto分组有效
-	DeletedAt          gorm.DeletedAt `gorm:"index"`
+	// ChannelId 绑定渠道：0=未绑定。桌面端语言模型专用 Key 按未绑定渠道复用。
+	ChannelId int `json:"channel_id" gorm:"default:0"`
+	// KeyType 为空表示存量密钥，保持原有行为；新密钥分为语言、图片、视频三类。
+	KeyType         string         `json:"key_type" gorm:"type:varchar(16);default:''"`
+	CrossGroupRetry bool           `json:"cross_group_retry"` // 跨分组重试，仅auto分组有效
+	DeletedAt       gorm.DeletedAt `gorm:"index"`
 }
 
 func (token *Token) Clean() {
