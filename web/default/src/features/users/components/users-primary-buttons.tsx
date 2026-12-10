@@ -25,7 +25,10 @@ import { useUsers } from './users-provider'
 
 export function UsersPrimaryButtons() {
   const { t } = useTranslation()
-  const { setOpen, setCurrentRow } = useUsers()
+  const { setOpen, setCurrentRow, readOnly } = useUsers()
+
+  // 只读入口不展示新建按钮。
+  if (readOnly) return null
 
   const handleCreate = () => {
     setCurrentRow(null)

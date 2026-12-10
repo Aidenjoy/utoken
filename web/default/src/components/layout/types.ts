@@ -34,6 +34,13 @@ type BaseNavItem = {
    * `useSidebarView`). Route-level guards still enforce access independently.
    */
   requiredRole?: number
+  /**
+   * Menu permission action gating this item for admins, overriding the
+   * URL-based default map. Lets two sidebar entries share one URL (e.g. the
+   * read-only operations Users entry and the admin Users page) while being
+   * granted independently.
+   */
+  menuPermission?: string
 }
 
 /**

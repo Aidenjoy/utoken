@@ -31,6 +31,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatModelDiscount } from '@/lib/discount'
 import { formatQuota, formatTimestamp } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -42,6 +44,7 @@ import {
 } from '../constants'
 import type { User } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
+import { useUsers } from './users-provider'
 
 function getQuotaProgressColor(percentage: number): string {
   if (percentage <= 10) return '[&_[data-slot=progress-indicator]]:bg-rose-500'
@@ -50,8 +53,10 @@ function getQuotaProgressColor(percentage: number): string {
 }
 
 export function useUsersColumns(): ColumnDef<User>[] {
-  const { t } = useTranslation()
-  return [
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const { readOnly } = useUsers()
+  const columns: ColumnDef<User>[] = [
     {
       id: 'select',
       header: ({ table }) => (
@@ -97,28 +102,21 @@ export function useUsersColumns(): ColumnDef<User>[] {
         const displayName = row.original.display_name
         const remark = row.original.remark
 
+        // 三行竖排：用户名 / 昵称 / 备注。备注曾以徽章挤在用户名右侧，
+        // 长备注被截断到不可读；独占一行后截断也有悬停全文兜底。
         return (
           <div className='flex min-w-[160px] flex-col gap-1'>
-            <div className='flex items-center gap-2'>
-              <LongText className='max-w-[140px] font-medium'>
-                {username}
-              </LongText>
-              {remark && (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={<StatusBadge variant='success' copyable={false} />}
-                  >
-                    <LongText className='max-w-[80px]'>{remark}</LongText>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p className='text-xs'>{remark}</p>
-                  </TooltipContent>
-                </Tooltip>
-              )}
-            </div>
+            <LongText className='max-w-[180px] font-medium'>
+              {username}
+            </LongText>
             {displayName && displayName !== username && (
               <LongText className='text-muted-foreground max-w-[180px] text-xs'>
                 {displayName}
+              </LongText>
+            )}
+            {remark && (
+              <LongText className='max-w-[180px] text-xs text-emerald-600 dark:text-emerald-400'>
+                {remark}
               </LongText>
             )}
           </div>
@@ -267,6 +265,60 @@ export function useUsersColumns(): ColumnDef<User>[] {
       },
       size: 170,
       meta: { mobileOrder: 40 },
+    },
+    {
+      id: 'model_discount_status',
+      header: t('Discount Status'),
+      cell: ({ row }) => {
+        // 口径同个人资料：只列真正改变价格的折扣（倍率 < 1），排序以免换序。
+        let parsed: Record<string, number> = {}
+        try {
+          parsed = JSON.parse(row.original.model_discounts || '{}') as Record<
+            string,
+            number
+          >
+        } catch {
+          parsed = {}
+        }
+        const entries = Object.entries(parsed)
+          .filter(([, ratio]) => ratio > 0 && ratio < 1)
+          .sort(([a], [b]) => a.localeCompare(b))
+        if (entries.length === 0) {
+          return (
+            <StatusBadge
+              label={t('No discount')}
+              variant='neutral'
+              copyable={false}
+            />
+          )
+        }
+        return (
+          <Tooltip>
+            <TooltipTrigger render={<span className='cursor-help' />}>
+              <StatusBadge
+                label={t('{{total}} discounted', { total: entries.length })}
+                variant='success'
+                copyable={false}
+              />
+            </TooltipTrigger>
+            <TooltipContent side='bottom' className='max-w-xs'>
+              <ul className='space-y-0.5'>
+                {entries.map(([model, ratio]) => (
+                  <li key={model} className='flex items-center gap-2'>
+                    <span className='font-mono'>{model}</span>
+                    <span className='text-background/70 ml-auto font-mono tabular-nums'>
+                      {formatModelDiscount(ratio, locale)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </TooltipContent>
+          </Tooltip>
+        )
+      },
+      enableSorting: false,
+      size: 120,
+      meta: { mobileHidden: true },
     },
     {
       id: 'agent',
@@ -453,4 +505,8 @@ export function useUsersColumns(): ColumnDef<User>[] {
       meta: { pinned: 'right' as const },
     },
   ]
+  // 只读入口（运营工作台）去掉勾选与操作列，仅保留列表信息。
+  return columns.filter(
+    (column) => !readOnly || (column.id !== 'select' && column.id !== 'actions')
+  )
 }

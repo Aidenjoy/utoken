@@ -45,6 +45,7 @@ export const ADMIN_MENU_ACTIONS = {
   UPSTREAM_DISCOUNTS: 'upstream_discounts',
   COST_CALCULATOR: 'cost_calculator',
   OPERATIONS_WORKBENCH: 'operations_workbench',
+  OPERATIONS_USERS: 'operations_users',
   REDEMPTION: 'redemption',
   SUBSCRIPTIONS: 'subscriptions',
   COUPONS: 'coupons',

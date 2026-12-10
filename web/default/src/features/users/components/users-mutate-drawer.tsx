@@ -122,6 +122,10 @@ const PERMISSION_EDITOR_GROUPS: {
       },
       {
         resource: ADMIN_PERMISSION_RESOURCES.MENU,
+        action: ADMIN_MENU_ACTIONS.OPERATIONS_USERS,
+      },
+      {
+        resource: ADMIN_PERMISSION_RESOURCES.MENU,
         action: ADMIN_MENU_ACTIONS.USAGE_LOGS,
       },
       {

@@ -19,8 +19,15 @@ For commercial licensing, please contact support@quantumnous.com
 import React, { useState } from 'react'
 
 import useDialogState from '@/hooks/use-dialog'
+import {
+  ADMIN_MENU_ACTIONS,
+  ADMIN_PERMISSION_RESOURCES,
+  hasPermission,
+} from '@/lib/admin-permissions'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { type User, type UsersDialogType } from '../types'
+import type { User, UsersDialogType } from '../types'
 
 type UsersContextType = {
   open: UsersDialogType | null
@@ -29,6 +36,7 @@ type UsersContextType = {
   setCurrentRow: React.Dispatch<React.SetStateAction<User | null>>
   refreshTrigger: number
   triggerRefresh: () => void
+  readOnly: boolean
 }
 
 const UsersContext = React.createContext<UsersContextType | null>(null)
@@ -37,6 +45,17 @@ export function UsersProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useDialogState<UsersDialogType>(null)
   const [currentRow, setCurrentRow] = useState<User | null>(null)
   const [refreshTrigger, setRefreshTrigger] = useState(0)
+  const user = useAuthStore((s) => s.auth.user)
+  // 运营工作台只读入口：未获 USERS 菜单授权的管理员仅看列表，操作写死不给；
+  // UserManager 等角色（role<Admin）与后端中间件同语义保留完整能力。
+  const readOnly =
+    !!user &&
+    user.role >= ROLE.ADMIN &&
+    !hasPermission(
+      user,
+      ADMIN_PERMISSION_RESOURCES.MENU,
+      ADMIN_MENU_ACTIONS.USERS
+    )
 
   const triggerRefresh = () => setRefreshTrigger((prev) => prev + 1)
 
@@ -49,6 +68,7 @@ export function UsersProvider({ children }: { children: React.ReactNode }) {
         setCurrentRow,
         refreshTrigger,
         triggerRefresh,
+        readOnly,
       }}
     >
       {children}

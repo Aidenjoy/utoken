@@ -25,6 +25,7 @@ const (
 	ActionMenuUpstreamDiscounts   = "upstream_discounts"
 	ActionMenuCostCalculator      = "cost_calculator"
 	ActionMenuOperationsWorkbench = "operations_workbench"
+	ActionMenuOperationsUsers     = "operations_users"
 	ActionMenuRedemption          = "redemption"
 	ActionMenuSubscriptions       = "subscriptions"
 	ActionMenuCoupons             = "coupons"
@@ -63,6 +64,7 @@ var (
 	MenuUpstreamDiscounts   = Permission{Resource: ResourceMenu, Action: ActionMenuUpstreamDiscounts}
 	MenuCostCalculator      = Permission{Resource: ResourceMenu, Action: ActionMenuCostCalculator}
 	MenuOperationsWorkbench = Permission{Resource: ResourceMenu, Action: ActionMenuOperationsWorkbench}
+	MenuOperationsUsers     = Permission{Resource: ResourceMenu, Action: ActionMenuOperationsUsers}
 	MenuRedemption          = Permission{Resource: ResourceMenu, Action: ActionMenuRedemption}
 	MenuSubscriptions       = Permission{Resource: ResourceMenu, Action: ActionMenuSubscriptions}
 	MenuCoupons             = Permission{Resource: ResourceMenu, Action: ActionMenuCoupons}
@@ -193,6 +195,13 @@ func init() {
 				LabelKey:       "Operations Dashboard",
 				DescriptionKey: "Open the Operations Dashboard and review platform recharge, consumption, upstream cost, and profit.",
 				DefaultRoles:   []string{BuiltInRoleAdmin},
+			},
+			{
+				// 运营工作台「用户」只读入口：与管理员「用户」菜单同页但写操作
+				// 仍由 MenuUsers 独占；默认不授予，需超管逐项勾选。
+				Action:         ActionMenuOperationsUsers,
+				LabelKey:       "Users",
+				DescriptionKey: "View the user list read-only in the Operations Workbench; account management actions stay with the Users menu.",
 			},
 			{
 				Action:         ActionMenuRedemption,

@@ -14,6 +14,17 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// userReadPermissions 用户列表/搜索/单查的共享读授权：用户管理、费率、
+// 用户账单、代理商四页共用；运营工作台只读用户菜单（operations_users）
+// 仅加入读列表，写接口仍由 MenuUsers 独占。
+var userReadPermissions = []authz.Permission{
+	authz.MenuUsers,
+	authz.MenuTokenRates,
+	authz.MenuUserBilling,
+	authz.MenuAgents,
+	authz.MenuOperationsUsers,
+}
+
 func SetApiRouter(router *gin.Engine) {
 	apiRouter := router.Group("/api")
 	apiRouter.Use(middleware.RouteTag("api"))
@@ -195,12 +206,7 @@ func SetApiRouter(router *gin.Engine) {
 			userManagerRoute := userRoute.Group("/")
 			userManagerRoute.Use(middleware.UserManagerAuth())
 			{
-				userReadPermission := middleware.RequireAnyPermission(
-					authz.MenuUsers,
-					authz.MenuTokenRates,
-					authz.MenuUserBilling,
-					authz.MenuAgents,
-				)
+				userReadPermission := middleware.RequireAnyPermission(userReadPermissions...)
 				userManagerRoute.GET("/", userReadPermission, controller.GetAllUsers)
 				userManagerRoute.GET("/search", userReadPermission, controller.SearchUsers)
 				userManagerRoute.GET("/:id", userReadPermission, controller.GetUser)

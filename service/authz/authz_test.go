@@ -55,6 +55,7 @@ func TestInitSeedsBuiltInRolesAndPoliciesOnce(t *testing.T) {
 	assert.False(t, Can(2, common.RoleAdminUser, MenuModelInfo))
 	assert.False(t, Can(2, common.RoleAdminUser, MenuReleaseFiles))
 	assert.False(t, Can(2, common.RoleAdminUser, MenuColdStorage))
+	assert.False(t, Can(2, common.RoleAdminUser, MenuOperationsUsers))
 	for _, permission := range AllSettingsPermissions() {
 		assert.False(t, Can(2, common.RoleAdminUser, permission))
 	}
@@ -87,6 +88,7 @@ func TestCatalogMatchesAdministratorMenuOrder(t *testing.T) {
 		ActionMenuUpstreamDiscounts,
 		ActionMenuCostCalculator,
 		ActionMenuOperationsWorkbench,
+		ActionMenuOperationsUsers,
 		ActionMenuRedemption,
 		ActionMenuSubscriptions,
 		ActionMenuCoupons,

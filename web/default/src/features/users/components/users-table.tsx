@@ -70,7 +70,7 @@ interface AppliedUserFilter {
 export function UsersTable() {
   const { t } = useTranslation()
   const columns = useUsersColumns()
-  const { refreshTrigger } = useUsers()
+  const { refreshTrigger, readOnly } = useUsers()
   const isMobile = useMediaQuery('(max-width: 640px)')
 
   const {
@@ -182,7 +182,7 @@ export function UsersTable() {
   const { table } = useDataTable({
     data: users,
     columns,
-    enableRowSelection: true,
+    enableRowSelection: !readOnly,
     columnFilters,
     globalFilter,
     pagination,
@@ -267,7 +267,9 @@ export function UsersTable() {
         if (!isDisabledUserRow(row.original)) return undefined
         return isMobile ? DISABLED_ROW_MOBILE : DISABLED_ROW_DESKTOP
       }}
-      bulkActions={<DataTableBulkActions table={table} />}
+      bulkActions={
+        readOnly ? undefined : <DataTableBulkActions table={table} />
+      }
     />
   )
 }

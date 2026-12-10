@@ -68,6 +68,8 @@ export const userSchema = z.object({
   token_rate: z.number().optional(),
   expected_discount: z.number().optional(),
   purchase_discount: z.number().optional(),
+  /** Per-model billing discounts JSON ({"model":0.8}); empty = list price. */
+  model_discounts: z.string().optional(),
   /**
    * Owning reseller (`agents.id`), 0 when the user registered without an
    * agent-issued invite code. Non-zero confines the user to that agent's

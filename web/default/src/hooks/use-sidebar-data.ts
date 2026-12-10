@@ -166,7 +166,7 @@ function gateAdminMenuPermissions(
       ...group,
       items: group.items.filter((item) => {
         const url = item.url ?? ''
-        const action = ADMIN_MENU_PERMISSION_BY_URL[url]
+        const action = item.menuPermission ?? ADMIN_MENU_PERMISSION_BY_URL[url]
         const settingsAction = SETTINGS_PERMISSION_BY_URL[url]
         // 独立菜单权限与沿用的系统设置分区权限任一命中即可见（老授权兼容）。
         if (action || settingsAction) {
@@ -533,6 +533,14 @@ export function useSidebarData(): SidebarData {
           url: '/operations-workbench',
           icon: Gauge,
           requiredRole: ROLE.ADMIN,
+        },
+        {
+          // 索引管理员-用户同页；仅授予 operations_users 时页面只读（无操作列）。
+          title: t('Users'),
+          url: '/users',
+          icon: Users,
+          requiredRole: ROLE.ADMIN,
+          menuPermission: ADMIN_MENU_ACTIONS.OPERATIONS_USERS,
         },
         {
           title: t('Usage Logs'),

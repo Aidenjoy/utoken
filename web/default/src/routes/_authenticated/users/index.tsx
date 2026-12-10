@@ -48,6 +48,8 @@ export const Route = createFileRoute('/_authenticated/users/')({
     const { auth } = useAuthStore.getState()
 
     const user = auth.user
+    // 运营工作台只读用户菜单与管理员用户菜单同页：任一授权即可进入，
+    // 操作能力另由页面按 USERS 授权判定（只读入口写死无操作）。
     const adminDenied =
       user &&
       user.role >= ROLE.ADMIN &&
@@ -55,6 +57,11 @@ export const Route = createFileRoute('/_authenticated/users/')({
         user,
         ADMIN_PERMISSION_RESOURCES.MENU,
         ADMIN_MENU_ACTIONS.USERS
+      ) &&
+      !hasPermission(
+        user,
+        ADMIN_PERMISSION_RESOURCES.MENU,
+        ADMIN_MENU_ACTIONS.OPERATIONS_USERS
       )
     if (!user || user.role < ROLE.USER_MANAGER || adminDenied) {
       throw redirect({
