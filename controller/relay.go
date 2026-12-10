@@ -597,6 +597,8 @@ func RelayTask(c *gin.Context) {
 		task.Action = relayInfo.Action
 		if insertErr := task.Insert(); insertErr != nil {
 			common.SysError("insert task error: " + insertErr.Error())
+		} else if c.GetBool("creative_session_relay") {
+			c.Writer.Header().Set("X-Creative-Task", task.TaskID)
 		}
 	}
 

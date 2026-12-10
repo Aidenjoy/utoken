@@ -17,21 +17,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
-  Activity,
-  BarChart3,
+  ZoomIn,
+  Workflow,
+  Utensils,
+  UserRound,
+  ShoppingCart,
+  Shirt,
+  Settings2,
+  Scissors,
+  Package,
+  Megaphone,
+  Layers,
+  Images,
+  Image as ImageIcon,
+  Gift,
+  Clapperboard,
+  Camera,
   Box,
   CreditCard,
   FileText,
-  FlaskConical,
-  Key,
-  LayoutDashboard,
   ListTodo,
-  MessageSquare,
   Radio,
-  ScrollText,
   ServerCog,
   Settings,
-  Ticket,
   User,
   Users,
   Wallet,
@@ -52,41 +60,124 @@ export function useSidebarData(): SidebarData {
 
   return {
     navGroups: [
-      {
-        id: 'chat',
-        title: t('Chat'),
-        items: [
-          {
-            title: '新对话',
-            url: '/playground',
-            icon: FlaskConical,
-          },
-          {
-            title: t('Chat'),
-            icon: MessageSquare,
-            type: 'chat-presets',
-          },
-        ],
-      },
+    {
+      id: 'director',
+      title: t('Video Factory'),
+      items: [
+        {
+          title: t('Smart Canvas'),
+          url: '/canvas',
+          icon: Workflow,
+        },
+        {
+          title: t('Short Drama'),
+          url: '/director/drama',
+          icon: Clapperboard,
+        },
+        {
+          title: t('E-commerce Video'),
+          url: '/director/ecommerce',
+          icon: ShoppingCart,
+        },
+        {
+          title: t('Ad Video'),
+          url: '/director/ad',
+          icon: Megaphone,
+        },
+        {
+          title: t('Daily Video'),
+          url: '/director/daily',
+          icon: Camera,
+        },
+        {
+          title: t('Model Settings'),
+          url: '/director/settings',
+          icon: Settings2,
+        },
+      ],
+    },
+    {
+      id: 'try-on',
+      title: t('Model Styling'),
+      items: [
+        {
+          title: t('Dedicated Model'),
+          url: '/try-on/model-studio',
+          icon: UserRound,
+        },
+        {
+          title: t('Free Try-On'),
+          url: '/try-on/free',
+          icon: Shirt,
+        },
+        {
+          title: t('Multi-Item Try-On'),
+          url: '/try-on/multi',
+          icon: Layers,
+        },
+        {
+          title: t('Duo Try-On'),
+          url: '/try-on/duo',
+          icon: Users,
+        },
+      ],
+    },
+    {
+      id: 'viral-hero',
+      title: t('Viral Hero Image'),
+      items: [
+        {
+          title: t('Hero Image Design'),
+          url: '/viral-hero/hero-design',
+          icon: ImageIcon,
+        },
+        {
+          title: t('Hero Image Set'),
+          url: '/viral-hero/hero-set',
+          icon: Images,
+        },
+        {
+          title: t('Detail Page Images'),
+          url: '/viral-hero/detail-page',
+          icon: FileText,
+        },
+        {
+          title: t('Detail Images'),
+          url: '/viral-hero/detail-images',
+          icon: ZoomIn,
+        },
+      ],
+    },
+    {
+      id: 'viral-design',
+      title: t('Viral Design'),
+      items: [
+        {
+          title: t('Fashion Design'),
+          url: '/viral-design/fashion',
+          icon: Scissors,
+        },
+        {
+          title: t('Merchandise Design'),
+          url: '/viral-design/merchandise',
+          icon: Package,
+        },
+        {
+          title: t('Food Design'),
+          url: '/viral-design/food',
+          icon: Utensils,
+        },
+        {
+          title: t('Packaging Design'),
+          url: '/viral-design/packaging',
+          icon: Gift,
+        },
+      ],
+    },
       {
         id: 'general',
         title: t('General'),
         items: [
-          {
-            title: t('Overview'),
-            url: '/dashboard/overview',
-            icon: Activity,
-          },
-          {
-            title: t('Dashboard'),
-            url: '/dashboard/models',
-            icon: LayoutDashboard,
-          },
-          {
-            title: t('API Keys'),
-            url: '/keys',
-            icon: Key,
-          },
           {
             title: t('Usage Logs'),
             url: '/usage-logs/common',
@@ -105,6 +196,7 @@ export function useSidebarData(): SidebarData {
         id: 'personal',
         title: t('Personal'),
         items: [
+          { title: t('Asset Library'), url: '/director/assets', icon: Images },
           {
             title: t('Wallet'),
             url: '/wallet',
@@ -138,24 +230,6 @@ export function useSidebarData(): SidebarData {
             url: '/users',
             icon: Users,
             requiredRole: ROLE.AGENT,
-          },
-          {
-            title: t('Statistics Data'),
-            url: '/statistics',
-            icon: BarChart3,
-            requiredRole: ROLE.AGENT,
-          },
-          {
-            title: t('Statistics Logs'),
-            url: '/statistics-logs',
-            icon: ScrollText,
-            requiredRole: ROLE.AGENT,
-          },
-          {
-            title: t('Redemption Codes'),
-            url: '/redemption-codes',
-            icon: Ticket,
-            requiredRole: ROLE.ADMIN,
           },
           {
             title: t('Subscriptions'),

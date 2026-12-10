@@ -6,6 +6,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	directorService "github.com/QuantumNous/new-api/service/director"
 	"log"
 	"net/http"
 	"os"
@@ -205,6 +206,14 @@ func main() {
 		ClassicBuildFS:   classicBuildFS,
 		ClassicIndexPage: classicIndexPage,
 	})
+	directorService.ConfigureEditRendering()
+	if common.IsMasterNode {
+		if err := directorService.StartEditRenderWorkers(); err != nil {
+			common.FatalLog("creative edit worker: " + err.Error())
+		}
+		(&directorService.VideoGenerationService{}).ResumeDirectorPolling()
+		directorService.ResumeCanvasPolling()
+	}
 	var port = os.Getenv("PORT")
 	if port == "" {
 		port = strconv.Itoa(*common.Port)

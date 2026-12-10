@@ -333,3 +333,8 @@ const (
 	MsgCustomOAuthBindingNotFound   = "custom_oauth.binding_not_found"
 	MsgCustomOAuthProviderIdInvalid = "custom_oauth.provider_id_field_invalid"
 )
+
+const (
+	MsgCanvasUntitledTitle = "canvas.untitled_title"
+	MsgCanvasCopySuffix    = "canvas.copy_suffix"
+)

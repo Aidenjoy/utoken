@@ -65,3 +65,5 @@ export type {
   TopNavLink,
 } from './types'
 export type { SectionPageLayoutProps } from './components/section-page-layout'
+
+export { SECTION_PAGE_TITLE_CLASS } from './components/section-page-layout'

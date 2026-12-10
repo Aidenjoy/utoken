@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { AuthenticatedLayout } from '@/components/layout'
+import { ROLE } from '@/lib/roles'
 import { getSelf } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -35,6 +36,10 @@ export const Route = createFileRoute('/_authenticated')({
         to: '/sign-in',
         search: { redirect: location.href },
       })
+    }
+
+    if (auth.user.role < ROLE.ADMIN && /^\/(keys|playground|chat|chat2link|dashboard\/[^/]+)(\/|$)/.test(location.pathname)) {
+      throw redirect({ to: '/canvas' })
     }
 
     // 本地有用户信息，但需要验证 session 是否有效（每个会话只验证一次）

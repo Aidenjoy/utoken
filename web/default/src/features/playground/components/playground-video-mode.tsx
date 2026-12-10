@@ -30,7 +30,6 @@ export function PlaygroundVideoMode({
   groups,
   onModelChange,
   onGroupChange,
-  isModelLoading,
 }: PlaygroundVideoModeProps) {
   const [videoConfig, setVideoConfig] = useState<VideoConfig>(() => {
     const initial = getInitialVideoConfig()

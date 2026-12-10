@@ -120,3 +120,6 @@ SectionPageLayout.Title = SectionPageLayoutTitle
 SectionPageLayout.Actions = SectionPageLayoutActions
 SectionPageLayout.Content = SectionPageLayoutContent
 SectionPageLayout.Breadcrumb = SectionPageLayoutBreadcrumb
+
+export const SECTION_PAGE_TITLE_CLASS =
+  'text-base font-bold tracking-tight sm:text-lg'

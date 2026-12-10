@@ -212,6 +212,9 @@ func InitDB() (err error) {
 		}
 		common.SysLog("database migration started")
 		err = migrateDB()
+		if err == nil {
+			err = migrateCreativeTables()
+		}
 		return err
 	} else {
 		common.FatalLog(err)

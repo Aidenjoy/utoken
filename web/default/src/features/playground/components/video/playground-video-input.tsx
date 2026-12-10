@@ -76,17 +76,6 @@ function getMediaDisplayName(item: MediaItem, items: MediaItem[]): string {
   return `${typeLabel}${index}`
 }
 
-function getMediaIcon(type: 'image' | 'video' | 'audio'): string {
-  switch (type) {
-    case 'video':
-      return '📹'
-    case 'audio':
-      return '🎧'
-    case 'image':
-      return '🖼️'
-  }
-}
-
 export function PlaygroundVideoInput({
   config,
   onConfigChange,
