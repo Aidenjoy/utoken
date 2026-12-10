@@ -24,7 +24,9 @@ import (
 // tokens 按原始/计费 × 输入/输出/缓存拆六列，中间缀费率列（同日志页「费率」），
 // 否则看不出原始与计费 tokens 的缩放关系。
 // 渠道应收/实收取日志 other.admin_info 快照（老快照无应收列时回退实收），
-// 利润 = 下游实付 − 渠道实收；退款行下游实付取负、快照本身带符号。
+// 利润 = 费用 − 渠道实收；退款行费用取负、快照本身带符号。
+// 表头列名与使用日志/任务日志页表格列名一致（费用/渠道应收/渠道实收/利润等），
+// 拆分列以页面列名为前缀（如「原始 Tokens 输入」），便于逐列对照。
 // 无快照的行金额留空（「—」），绝不按当前配置现算。
 //
 // 排队与限流：每次导出独立 active_key（FIFO 排队），与清理任务共用
@@ -169,9 +171,9 @@ func runLogExportTask(ctx context.Context, task *model.SystemTask, runnerID stri
 	}
 	writer := csv.NewWriter(file)
 	if payload.Kind == LogExportKindUsage {
-		err = writer.Write([]string{"请求ID", "上游请求ID", "时间", "渠道", "模型", "原始tokens输入", "原始tokens输出", "原始tokens缓存", "费率", "tokens输入", "tokens输出", "tokens缓存", logExportAmountHeader("下游实付"), logExportAmountHeader("渠道应收"), logExportAmountHeader("渠道实收"), logExportAmountHeader("利润"), "优惠状态"})
+		err = writer.Write([]string{"请求 ID", "上游请求 ID", "时间", "渠道", "模型", "原始 Tokens 输入", "原始 Tokens 输出", "原始 Tokens 缓存", "费率", "Tokens 输入", "Tokens 输出", "Tokens 缓存", logExportAmountHeader("费用"), logExportAmountHeader("渠道应收"), logExportAmountHeader("渠道实收"), logExportAmountHeader("利润"), "优惠状态"})
 	} else {
-		err = writer.Write([]string{"提交时间", "任务ID", "平台", "动作", "渠道", "模型", "状态", logExportAmountHeader("下游实付"), logExportAmountHeader("渠道应收"), logExportAmountHeader("渠道实收"), logExportAmountHeader("利润"), "优惠状态"})
+		err = writer.Write([]string{"提交时间", "任务 ID", "平台", "操作", "渠道", "模型", "状态", logExportAmountHeader("费用"), logExportAmountHeader("渠道应收"), logExportAmountHeader("渠道实收"), logExportAmountHeader("利润"), "优惠状态"})
 	}
 	if err != nil {
 		failSystemTask(task, runnerID, err)
@@ -318,7 +320,7 @@ func logExportAmountHeader(name string) string {
 	return name + "(tokens)"
 }
 
-// logExportUsageRow 使用日志导出行。下游实付按类型带符号（退款为负），
+// logExportUsageRow 使用日志导出行。费用列（下游实付）按类型带符号（退款为负），
 // 渠道应收/实收/利润取快照原值；无快照留空，绝不现算。
 // tokens 六列口径同日志页：原始取 upstream_* 列（缺失回退缩放快照与计费值），
 // 缓存取 other.cache_tokens（费率缩放只作用于输出，缓存不被缩放）；
