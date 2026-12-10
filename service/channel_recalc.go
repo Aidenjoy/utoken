@@ -24,9 +24,12 @@ import (
 //     因子 1（100% 官方价），否则按渠道当前进货折扣（缺失键的行不重定价，
 //     按既有快照参与累计）；
 //   - 官方价基准优先取日志自带 upstream_official_quota 快照（带符号）；
-//     老日志无快照时按 tokens × 当前模型官方价反推（按次价优先，否则
-//     (prompt + completion×补全倍率)×模型倍率；忽略官方价历史变动，用户已确认）；
-//     缺 tokens/价格的行留空并输出清单，绝不凭空补记；
+//     老日志无快照（或快照带 official_backfilled 标记，属可重推的估算值）时
+//     按 tokens × 当前模型官方价反推（按次价优先，否则与实时计费同口径：
+//     ((prompt−缓存读−缓存写) + 缓存读×缓存倍率 + 缓存写×缓存写入倍率
+//     + completion×补全倍率)×模型倍率；Claude 语义 prompt 本就不含缓存不剔除；
+//     忽略官方价历史变动，用户已确认）。反推快照打 official_backfilled 标记，
+//     后续重算可重新反推修正；缺 tokens/价格的行留空并输出清单，绝不凭空补记；
 //   - 余额抵扣按序重放：抵扣前余额 = max(0, B − 之前累计应收)，
 //     本行抵扣 = min(应收, 余额)；退款冲销行按原消费行快照精确回补抵扣；
 //   - 每行从基准重算（非增量叠加），天然幂等：重复执行结果一致。
@@ -308,10 +311,15 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 			oldFullPrice, _ := adminInfo["channel_full_price"].(bool)
 
 			official, hasOfficial := channelRecalcQuotaValue(adminInfo, "upstream_official_quota")
+			oldOfficial := official
+			// official_backfilled 标记表示该官方价是反推估算值（非计费时实时快照），
+			// 允许重算时按当前口径重新反推修正；实时快照无此标记，保持权威不被重写。
+			_, markedBackfill := adminInfo["official_backfilled"].(bool)
 			backfilled := false
-			if (!hasOfficial || official == 0) && log.Type == model.LogTypeConsume {
+			if (!hasOfficial || official == 0 || markedBackfill) && log.Type == model.LogTypeConsume {
 				if backfill, ok := channelRecalcBackfillOfficial(log); ok {
 					official, hasOfficial, backfilled = backfill, true, true
+					adminInfo["official_backfilled"] = true
 				}
 			}
 			if !hasOfficial || official == 0 {
@@ -392,8 +400,11 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 			if !inRange {
 				continue // 时间范围只限制写回；累计照常推进
 			}
-			if !backfilled && newPaid == oldPaid && newRatio == oldRatio &&
-				newReceivable == oldReceivable && deducted == oldDeducted && fullPrice == oldFullPrice {
+			// 值与标记均未变化时不写回（含已标记行重新反推结果一致），保证幂等零写入。
+			markerAdded := backfilled && !markedBackfill
+			if !markerAdded && newPaid == oldPaid && newRatio == oldRatio &&
+				newReceivable == oldReceivable && deducted == oldDeducted && fullPrice == oldFullPrice &&
+				official == oldOfficial {
 				continue
 			}
 			model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, newPaid, newRatio, official, newReceivable, deducted, fullPrice)
@@ -514,8 +525,12 @@ func finishChannelRecalc(ctx context.Context, task *model.SystemTask, runnerID s
 	}
 }
 
-// channelRecalcBackfillOfficial 老日志官方价反推：按次价优先，否则
-// (prompt + completion×补全倍率)×模型倍率（当前配置，忽略历史价格变动）。
+// channelRecalcBackfillOfficial 老日志官方价反推：按次价优先，否则与实时计费
+// （service/text_quota.go）同口径——缓存读取按 cache_ratio 折价、缓存写入按
+// cache_creation_ratio 计价，二者从 prompt 剔除（Claude 语义 prompt 本就不含
+// 缓存，不剔除），再加 completion×补全倍率，整体乘模型倍率（当前配置，忽略
+// 历史价格变动）。缓存倍率取日志 other 记录值（计费时口径）。漏算缓存折扣会把
+// 缓存密集型流量官方价放大数量级（历史缺陷：应收虚高十倍），故必须含缓存项。
 // 缺 tokens 或缺价格配置时 ok=false，调用方留空 + 清单，绝不凭空补记。
 func channelRecalcBackfillOfficial(log *model.Log) (int, bool) {
 	if price, ok := ratio_setting.GetModelPrice(log.ModelName, false); ok && price > 0 {
@@ -530,9 +545,65 @@ func channelRecalcBackfillOfficial(log *model.Log) (int, bool) {
 		return 0, false
 	}
 	completionRatio := ratio_setting.GetCompletionRatio(log.ModelName)
-	official := decimal.NewFromInt(int64(prompt)).
+
+	other := map[string]interface{}{}
+	_ = common.UnmarshalJsonStr(log.Other, &other)
+	isClaude, _ := other["claude"].(bool)
+	if semantic, _ := other["usage_semantic"].(string); semantic == "anthropic" {
+		isClaude = true
+	}
+	cacheRead := reconOtherInt(other, "cache_tokens")
+	cacheWrite := reconOtherInt(other, "cache_write_tokens")
+	if cacheWrite == 0 {
+		// 与 text_quota.go cacheWriteTokensTotal 同规则：总量与 5m/1h 拆分取较大者。
+		creation := reconOtherInt(other, "cache_creation_tokens")
+		split := reconOtherInt(other, "cache_creation_tokens_5m") + reconOtherInt(other, "cache_creation_tokens_1h")
+		cacheWrite = max(creation, split)
+	}
+	cacheRatio := 1.0
+	if v, present := other["cache_ratio"]; present {
+		cacheRatio = channelRecalcRatioValue(v)
+	}
+	creationRatio := 1.0
+	if v, present := other["cache_creation_ratio"]; present {
+		creationRatio = channelRecalcRatioValue(v)
+	}
+
+	dCacheRead := decimal.NewFromInt(int64(cacheRead))
+	base := decimal.NewFromInt(int64(prompt))
+	var creationQuota decimal.Decimal
+	if isClaude {
+		// Claude 语义：prompt 本就不含缓存；写入按 剩余×基础倍率 + 5m/1h 拆分×各自倍率
+		// （与 text_quota.go Claude 分支同口径，拆分倍率缺失时退回基础写入倍率）。
+		write5m := reconOtherInt(other, "cache_creation_tokens_5m")
+		write1h := reconOtherInt(other, "cache_creation_tokens_1h")
+		remaining := max(0, cacheWrite-write5m-write1h)
+		ratio5m, ratio1h := creationRatio, creationRatio
+		if v, present := other["cache_creation_ratio_5m"]; present {
+			ratio5m = channelRecalcRatioValue(v)
+		}
+		if v, present := other["cache_creation_ratio_1h"]; present {
+			ratio1h = channelRecalcRatioValue(v)
+		}
+		creationQuota = decimal.NewFromInt(int64(remaining)).Mul(decimal.NewFromFloat(creationRatio)).
+			Add(decimal.NewFromInt(int64(write5m)).Mul(decimal.NewFromFloat(ratio5m))).
+			Add(decimal.NewFromInt(int64(write1h)).Mul(decimal.NewFromFloat(ratio1h)))
+	} else {
+		// 非 Claude：缓存读/写已含在 prompt 内，剔除后按各自倍率计价。
+		// base 钳到 0：历史脏数据（缓存数大于 prompt）不得推出负官方价进入退款分支。
+		base = decimal.NewFromInt(int64(max(0, prompt-cacheRead-cacheWrite)))
+		creationQuota = decimal.NewFromInt(int64(cacheWrite)).Mul(decimal.NewFromFloat(creationRatio))
+	}
+	promptQuota := base.
+		Add(dCacheRead.Mul(decimal.NewFromFloat(cacheRatio))).
+		Add(creationQuota)
+	official := promptQuota.
 		Add(decimal.NewFromInt(int64(completion)).Mul(decimal.NewFromFloat(completionRatio))).
 		Mul(decimal.NewFromFloat(modelRatio))
+	if official.IsNegative() {
+		// 计费安全不变量：反推绝不出负价；异常行留空 + 清单。
+		return 0, false
+	}
 	return common.QuotaFromDecimal(official), true
 }
 

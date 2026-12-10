@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -195,6 +196,7 @@ func TestChannelRecalcLegacyBackfillAndSkipped(t *testing.T) {
 	assert.Equal(t, float64(250), s["upstream_official_quota"], "100 tokens × 2.5 反推")
 	assert.Equal(t, float64(125), s["channel_receivable_quota"], "250 × 0.5")
 	assert.Equal(t, float64(125), s["upstream_paid_quota"], "无余额不抵扣")
+	assert.Equal(t, true, s["official_backfilled"], "反推快照必须带可重推标记")
 
 	require.Equal(t, 1, result.SkippedTotal)
 	require.Len(t, result.Skipped, 1)
@@ -488,4 +490,154 @@ func TestChannelRecalcPostCutoffRowsCountedOnce(t *testing.T) {
 	receivable, used := recalcChannelCounters(t, 1)
 	assert.Equal(t, int64(1500), receivable, "三行各计一次，不重不漏")
 	assert.Equal(t, int64(1000), used)
+}
+
+// TestChannelRecalcBackfillOfficialCacheAware 锁定老日志官方价反推的缓存口径：
+// 缓存读按 cache_ratio 折价、缓存写按写入倍率计价（Claude 支持 5m/1h 拆分），
+// 非 Claude prompt 剔除缓存；脏数据不得推出负价。回归历史缺陷：漏算缓存折扣
+// 会把缓存密集型流量官方价放大数量级（应收虚高十倍）。
+func TestChannelRecalcBackfillOfficialCacheAware(t *testing.T) {
+	loadOfficialQuotaConfig(t, map[string]string{}, `{"test-model":2}`)
+	savedCompletion := ratio_setting.CompletionRatio2JSONString()
+	savedPrice := ratio_setting.ModelPrice2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(savedCompletion))
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(savedPrice))
+	})
+	require.NoError(t, ratio_setting.UpdateCompletionRatioByJSONString(`{"test-model":4}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{}`))
+
+	cases := []struct {
+		name       string
+		prompt     int
+		completion int
+		other      string
+		want       int
+		wantOK     bool
+	}{
+		{
+			name:   "缓存读折价（非 Claude 剔除）",
+			prompt: 100000, completion: 100,
+			other: `{"cache_tokens":90000,"cache_ratio":0.02}`,
+			// ((100000−90000) + 90000×0.02 + 100×4) × 2
+			want: 24400, wantOK: true,
+		},
+		{
+			name:   "无缓存行保持原口径",
+			prompt: 100, completion: 10, other: `{}`,
+			want: 280, wantOK: true,
+		},
+		{
+			name:   "缓存写入计价（非 Claude 剔除）",
+			prompt: 200000, completion: 0,
+			other: `{"cache_tokens":1000,"cache_ratio":0.1,"cache_creation_tokens":150000,"cache_creation_ratio":1.25}`,
+			// (49000 + 100 + 150000×1.25) × 2
+			want: 473200, wantOK: true,
+		},
+		{
+			name:   "Claude 语义 5m/1h 拆分倍率",
+			prompt: 5000, completion: 0,
+			other: `{"claude":true,"cache_tokens":2000,"cache_ratio":0.1,"cache_creation_tokens":1000,"cache_creation_ratio":1.25,"cache_creation_tokens_5m":600,"cache_creation_ratio_5m":1.25,"cache_creation_tokens_1h":400,"cache_creation_ratio_1h":2}`,
+			// prompt 不剔除：(5000 + 200 + 0×1.25 + 600×1.25 + 400×2) × 2
+			want: 13500, wantOK: true,
+		},
+		{
+			name:   "usage_semantic anthropic 不剔除",
+			prompt: 5000, completion: 0,
+			other: `{"usage_semantic":"anthropic","cache_tokens":2000,"cache_ratio":0.1}`,
+			want:  10400, wantOK: true,
+		},
+		{
+			name:   "脏数据缓存大于 prompt 钳零不出负价",
+			prompt: 100, completion: 0,
+			other: `{"cache_tokens":500,"cache_ratio":0.02}`,
+			want:  20, wantOK: true,
+		},
+		{
+			name:   "归一化 cache_write_tokens 优先于拆分字段",
+			prompt: 1000, completion: 0,
+			other: `{"cache_write_tokens":50,"cache_creation_tokens":100,"cache_creation_tokens_5m":60,"cache_creation_tokens_1h":70}`,
+			// ((1000−50) + 50×1) × 2，写入倍率缺失默认 1
+			want: 2000, wantOK: true,
+		},
+		{
+			name:   "缺 tokens 不凭空补记",
+			prompt: 0, completion: 0, other: `{}`,
+			want: 0, wantOK: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := channelRecalcBackfillOfficial(&model.Log{
+				ModelName: "test-model", PromptTokens: tc.prompt, CompletionTokens: tc.completion, Other: tc.other,
+			})
+			assert.Equal(t, tc.wantOK, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	t.Run("按次价优先于 token 反推", func(t *testing.T) {
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"test-model":0.5}`))
+		got, ok := channelRecalcBackfillOfficial(&model.Log{
+			ModelName: "test-model", PromptTokens: 100000, Other: `{"cache_tokens":90000,"cache_ratio":0.02}`,
+		})
+		require.True(t, ok)
+		assert.Equal(t, 250000, got, "0.5 × QuotaPerUnit")
+	})
+}
+
+// TestChannelRecalcBackfillMarkerRederive 带 official_backfilled 标记的受损
+// 快照重算时按缓存口径重新反推修正；无标记的实时快照保持权威不被重写；
+// 修正后重复执行幂等零写入，下游计费金额绝不触碰。
+func TestChannelRecalcBackfillMarkerRederive(t *testing.T) {
+	truncate(t)
+	loadOfficialQuotaConfig(t, map[string]string{}, `{"test-model":2}`)
+	seedChannel(t, 1)
+	seedUpstreamDiscount(t, 1, "test-model", 0.5)
+
+	seedOtherLog := func(createdAt int64, other string) *model.Log {
+		t.Helper()
+		log := &model.Log{
+			CreatedAt: createdAt, Type: model.LogTypeConsume, UserId: 1, Username: "u1",
+			ModelName: "test-model", Quota: 500, ChannelId: 1,
+			PromptTokens: 100000, Other: other,
+		}
+		require.NoError(t, model.LOG_DB.Create(log).Error)
+		return log
+	}
+	// 历史受损行：漏缓存折扣的反推快照 200000（=100000×2）+ 可重推标记。
+	damaged := seedOtherLog(1000, `{"cache_tokens":90000,"cache_ratio":0.02,"admin_info":{"upstream_official_quota":200000,"official_backfilled":true,"upstream_paid_quota":100000,"upstream_discount":0.5,"channel_receivable_quota":100000}}`)
+	// 实时快照行：无标记，官方价 1000 为计费时权威值，不得被反推覆盖。
+	live := seedOtherLog(2000, `{"cache_tokens":90000,"cache_ratio":0.02,"admin_info":{"upstream_official_quota":1000}}`)
+
+	_, result := executeChannelRecalc(t, ChannelRecalcPayload{ChannelId: 1})
+	assert.Equal(t, ChannelRecalcPhaseCompleted, result.Phase)
+	assert.Equal(t, 2, result.Updated)
+
+	sd := recalcLogSnapshot(t, damaged.Id)
+	assert.Equal(t, float64(23600), sd["upstream_official_quota"], "((100000−90000)+90000×0.02)×2 重新反推")
+	assert.Equal(t, float64(11800), sd["channel_receivable_quota"], "23600 × 0.5")
+	assert.Equal(t, float64(11800), sd["upstream_paid_quota"], "无余额不抵扣")
+	assert.Equal(t, true, sd["official_backfilled"], "修正后仍是估算值，保留标记")
+
+	sl := recalcLogSnapshot(t, live.Id)
+	assert.Equal(t, float64(1000), sl["upstream_official_quota"], "实时快照不被重写")
+	assert.Equal(t, float64(500), sl["channel_receivable_quota"])
+	assert.NotContains(t, sl, "official_backfilled")
+
+	receivable, used := recalcChannelCounters(t, 1)
+	assert.Equal(t, int64(12300), receivable)
+	assert.Equal(t, int64(0), used)
+
+	var row model.Log
+	require.NoError(t, model.LOG_DB.First(&row, damaged.Id).Error)
+	assert.Equal(t, 500, row.Quota, "下游计费金额绝不触碰")
+
+	// 幂等：已标记行重新反推结果一致，不再写回。
+	_, again := executeChannelRecalc(t, ChannelRecalcPayload{ChannelId: 1})
+	assert.Equal(t, ChannelRecalcPhaseCompleted, again.Phase)
+	assert.Equal(t, 0, again.Updated)
+	receivable, used = recalcChannelCounters(t, 1)
+	assert.Equal(t, int64(12300), receivable)
+	assert.Equal(t, int64(0), used)
 }
