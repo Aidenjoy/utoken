@@ -22,6 +22,13 @@
 - SQLite 已验证。MySQL 和 PostgreSQL 尚未执行迁移联测。部署前检查 TOS_ACCESS_KEY、TOS_SECRET_KEY、TOS_BUCKET、TOS_ENDPOINT、TOS_REGION 与上游访问素材 URL 的能力。历史创作副本没有凭证版本时不自动归属到当前服务，保留记录并重新同步。
 - 现有工作树未提交改动保留。共用素材实现提交为 e20fd11f7，后续另有独立创作的渠道协议适配提交。没有触发线上模型、数据库、存储或支付。
 
+## 提示词中的素材引用
+
+- 导演与画布视频提交会把粘贴的素材引用按图片、视频和音频分别附加到模型的结构化媒体输入。引用继续沿用所选服务的审核和归属校验。
+- 隔离 SQLite Mock 覆盖新版和历史引用、多媒体分类、重复引用和跨用户拒绝。Go 构建通过。
+
+- 从应用入口注册路由的 Mock 检查通过。公共模型提交路由及根路径方舟签名入口保持关闭。
+
 ## 完整修改文件
 
 - `controller/canvas.go`
@@ -39,9 +46,12 @@
 - `model/source_asset_migration.go`
 - `router/creative_api.go`
 - `router/source_assets.go`
+- `router/source_assets_test.go`
 - `service/creative_asset_sync.go`
 - `service/creative_asset_sync_test.go`
 - `service/director/relay.go`
+- `service/director/video_gen.go`
+- `service/director/video_prompt_asset_test.go`
 - `service/source_asset_refs.go`
 - `web/default/creative/pages.json`
 - `web/default/src/features/director/source-assets-page.tsx`

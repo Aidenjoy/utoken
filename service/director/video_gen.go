@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +23,7 @@ type VideoGenRequest struct {
 	LastFrameURL    string   // 尾帧图 URL（可选）
 	ReferenceImages []string // 参考图 URL 列表
 	ReferenceVideos []string // 参考视频 URL 列表
+	ReferenceAudio  []string // 参考音频 URL 列表
 	Duration        int      // 时长（秒）
 	AspectRatio     string   // 画幅，如 9:16
 	Resolution      string   // 分辨率，如 720p/1080p
@@ -32,6 +36,10 @@ type VideoGenerationService struct{}
 
 // SubmitVideoTask 提交视频生成任务，返回任务ID
 func (s *VideoGenerationService) SubmitVideoTask(cfg directorCallConfig, req VideoGenRequest) (string, error) {
+	if err := req.attachPromptAssets(cfg.UserID); err != nil {
+		return "", err
+	}
+
 	modelName := req.Model
 	if modelName == "" {
 		modelName = cfg.Model
@@ -44,7 +52,7 @@ func (s *VideoGenerationService) SubmitVideoTask(cfg directorCallConfig, req Vid
 	case req.LastFrameURL != "":
 		mode = "first_last_frame"
 		images = append(images, req.FirstFrameURL, req.LastFrameURL)
-	case len(req.ReferenceImages) > 0 || len(req.ReferenceVideos) > 0:
+	case len(req.ReferenceImages) > 0 || len(req.ReferenceVideos) > 0 || len(req.ReferenceAudio) > 0:
 		mode = "reference"
 		if req.FirstFrameURL != "" {
 			images = append(images, req.FirstFrameURL)
@@ -73,6 +81,9 @@ func (s *VideoGenerationService) SubmitVideoTask(cfg directorCallConfig, req Vid
 	if len(req.ReferenceVideos) > 0 {
 		metadata["video_urls"] = req.ReferenceVideos
 	}
+	if len(req.ReferenceAudio) > 0 {
+		metadata["audio_urls"] = req.ReferenceAudio
+	}
 	body := map[string]any{
 		"model":    modelName,
 		"prompt":   req.Prompt,
@@ -91,6 +102,72 @@ func (s *VideoGenerationService) SubmitVideoTask(cfg directorCallConfig, req Vid
 		return "", errors.New("接口未返回任务ID")
 	}
 	return result.ID, nil
+}
+
+var videoPromptAssetURI = regexp.MustCompile(`asset://[a-zA-Z0-9_-]+`)
+
+// attachPromptAssets turns references copied from the source library into the
+// structured media fields used by the video model. Channel matching and review
+// checks still run through the existing submission path.
+func (r *VideoGenRequest) attachPromptAssets(userID int) error {
+	labels := make(map[string]string)
+	var assetErr error
+	r.Prompt = videoPromptAssetURI.ReplaceAllStringFunc(r.Prompt, func(uri string) string {
+		if assetErr != nil {
+			return uri
+		}
+		if label, exists := labels[uri]; exists {
+			return label
+		}
+		ref := strings.TrimPrefix(uri, "asset://")
+		var kind string
+		if legacy, ok := strings.CutPrefix(ref, "yun-"); ok {
+			id, err := strconv.ParseInt(legacy, 10, 64)
+			if err == nil {
+				if source, err := model.GetSourceAssetById(id); err == nil && source.UserID == userID {
+					kind = source.AssetType
+				}
+			}
+		} else if source, err := model.GetSourceAssetByRefId(ref); err == nil && source.UserID == userID {
+			kind = source.AssetType
+		} else if copies, err := model.GetUserAssetsByAssetIDs(userID, []string{ref}); err == nil && len(copies) != 0 {
+			kind = copies[0].AssetType
+		}
+		var references *[]string
+		var label string
+		offset := 0
+		switch kind {
+		case model.AssetTypeImage:
+			if r.LastFrameURL != "" {
+				assetErr = errors.New("首尾帧模式不能同时使用参考图片")
+				return uri
+			}
+			references, label = &r.ReferenceImages, "参考图"
+			if r.FirstFrameURL != "" {
+				offset = 1
+			}
+		case model.AssetTypeVideo:
+			references, label = &r.ReferenceVideos, "参考视频"
+		case model.AssetTypeAudio:
+			references, label = &r.ReferenceAudio, "参考音频"
+		default:
+			assetErr = errors.New("素材不存在或不可用")
+			return uri
+		}
+		index := slices.Index(*references, uri)
+		if index < 0 {
+			if len(*references) >= 8 {
+				assetErr = errors.New("同类参考素材最多 8 个")
+				return uri
+			}
+			index = len(*references)
+			*references = append(*references, uri)
+		}
+		label += strconv.Itoa(index + 1 + offset)
+		labels[uri] = label
+		return label
+	})
+	return assetErr
 }
 
 // QueryVideoTask 查询外部视频任务，返回 status（processing/success/failed）与视频地址
