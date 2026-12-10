@@ -104,10 +104,6 @@ export function ChannelStatCards(props: ChannelStatCardsProps) {
     current?.profit ?? 0,
     current?.revenue_quota ?? 0
   )
-  const previousMargin =
-    previous === null
-      ? null
-      : channelProfitMargin(previous.profit, previous.revenue_quota)
 
   const cards: {
     key: string
@@ -146,11 +142,6 @@ export function ChannelStatCards(props: ChannelStatCardsProps) {
           label: t('Tokens'),
           value: formatNumber(current?.token_used ?? 0),
         },
-        {
-          label: t('Previous period'),
-          value: previous === null ? '—' : amount(previous.revenue_quota),
-          tone: 'muted',
-        },
       ],
     },
     {
@@ -170,13 +161,6 @@ export function ChannelStatCards(props: ChannelStatCardsProps) {
               previous.upstream_paid_quota
             ),
       deltaInvert: true,
-      details: [
-        {
-          label: t('Previous period'),
-          value: previous === null ? '—' : amount(previous.upstream_paid_quota),
-          tone: 'muted',
-        },
-      ],
     },
     {
       key: 'profit',
@@ -189,13 +173,6 @@ export function ChannelStatCards(props: ChannelStatCardsProps) {
         previous === null
           ? null
           : channelPeriodDelta(current?.profit ?? 0, previous.profit),
-      details: [
-        {
-          label: t('Previous period'),
-          value: previous === null ? '—' : amount(previous.profit),
-          tone: 'muted',
-        },
-      ],
     },
     {
       key: 'margin',
@@ -214,13 +191,6 @@ export function ChannelStatCards(props: ChannelStatCardsProps) {
               previous.revenue_quota
             ),
       deltaSuffix: t('pp'),
-      details: [
-        {
-          label: t('Previous period'),
-          value: formatChannelPercent(previousMargin),
-          tone: 'muted',
-        },
-      ],
     },
   ]
 
