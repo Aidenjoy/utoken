@@ -69,6 +69,7 @@ func SetApiRouter(router *gin.Engine) {
 		desktopAuth.GET("/me", controller.DesktopProfile)
 		desktopAuth.POST("/session", middleware.CriticalRateLimit(), controller.DesktopCreateDashboardSession)
 		desktopAuth.POST("/revoke", middleware.CriticalRateLimit(), controller.DesktopRevoke)
+		desktopAuth.POST("/ark/action", controller.DesktopArkAssetAuth, controller.DesktopArkAssetRequest(), controller.RelayArkAssetAction)
 
 		apiRouter.POST("/stripe/webhook", anonymousRequestBodyLimit, controller.StripeWebhook)
 		apiRouter.POST("/creem/webhook", anonymousRequestBodyLimit, controller.CreemWebhook)

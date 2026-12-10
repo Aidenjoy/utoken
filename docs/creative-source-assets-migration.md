@@ -14,12 +14,12 @@
 
 ## 发布分支合入
 
-- 以本地 69ab3fda0 为基线，保留此提交中的桌面 PKCE。远程 release 为 4f4b10864。精准应用 e20fd11f7 的共用素材文件，并移入 0da916a23 的共用界面和加固内容。
+- 以本地 69ab3fda0 为基线，保留此提交中的桌面 PKCE。首次检查远程 release 为 4f4b10864；合入前重新拉取确认远程已到 69ab3fda0，与本地基线一致。精准应用 e20fd11f7 的共用素材文件，并移入 0da916a23 的共用界面和加固内容。
 - 架构差异通过针对性适配处理。发布分支沿用现有内部 Relay、渠道与计费，独立创作使用现有的用户外部视频服务。release 复用 yunb 的素材协议适配器、同步与智能选路。视频引用改写只接入创作内部 Relay，素材锁定后不跨渠道重试。素材状态轮询由现有独立调度任务驱动。
 - 未引入远程分支的账户、充值、支付回调、订阅或公开模型转发路由。导演素材库继续复用现有接口。TOS 源素材上传使用唯一对象路径，保留同名历史素材。渠道预览使用上游返回的 URL。
 - Go 编译和相关包测试通过。隔离 SQLite、Gin 和素材协议 Mock 验证了用户归属、历史与新版引用、同步后请求改写、匹配渠道和未审核素材拦截。默认与经典前端生产构建通过。发布分支 TypeScript 全量检查仍在既有三维工作台缺少 @types/three 处失败，未出现素材页面诊断。
-- release 的既有 PKCE 端点保留。素材 HTTP 鉴权复用 UserAuth，按现有协议传递登录会话及 New-Api-User。因本地 yunCanvas-yun 目录没有客户端源码，未验证当前桌面版实际发送的鉴权、参数和错误处理，也没有恢复独立的 Ark 桌面端素材 Action 协议。
-- 上线前在隔离环境核验 TOS 访问、启用的渠道素材协议、上游审核与分辨率限制，分别在 MySQL 和 PostgreSQL 执行升级演练。主节点先执行迁移和审核调度，再接入其它实例。生产数据库、TOS、模型和支付均未调用。
+- release 的既有 PKCE 端点保留。/pg 素材鉴权复用 UserAuth。依据 yunb 的 docs/desktop-ark-assets.md 恢复 /api/desktop-auth/ark/action 及 10 个 Action，复用现有桌面 Bearer 与网页登录鉴权。Mock 验证了桌面令牌可重复使用、列表分页及非本人素材返回 NotFound。当前本地 yunCanvas-yun 目录无客户端源码，客户端实机联调仍待补。独立创作分支缺少同套桌面授权，未开启 Ark Action。
+- 上线前在隔离环境核验 TOS 访问、启用的渠道素材协议、上游审核与分辨率限制，分别在 MySQL 和 PostgreSQL 执行升级演练。主节点先执行迁移和审核调度，再接入其它实例。生产数据库、TOS、模型和支付均未调用。桌面端新建 Ark 素材组前按参考协议配置 DESKTOP_ARK_ASSET_CHANNEL_ID。
 
 ## 素材路由
 
@@ -38,14 +38,24 @@
 | GET | /pg/assets/:id |
 | DELETE | /pg/assets/:id |
 | POST | /pg/files/upload |
+| POST | /api/desktop-auth/ark/action（仅 release） |
 
 源上传保持 multipart file、asset_type 和 name。列表继续接受 start_idx，并返回 assets。同步返回 sync_tasks，状态查询返回 channels，分别使用 source_asset_id 请求体和查询参数。渠道上传接受 channel_id、url、asset_type 和 name。
+
+## 最终链路补齐
+
+- 在 47da01a8a 主迁移上合入提示词素材结构化输入，与独立创作分支 2ec45abc2 的共用代码一致。桌面 Ark 仅注册授权命名空间下入口，根路径签名 Relay 仍不开放。
+- 模拟验证通过。覆盖图片、视频、音频引用去重及归属、网关渠道锁定、审核中拦截、桌面令牌复用、分页与跨用户拒绝。Go 主程序最终构建通过。
+
+- 从应用入口注册路由的 Mock 检查通过。公共模型提交路由及根路径方舟签名入口保持关闭。
 
 ## 完整修改文件
 
 - `controller/asset.go`
 - `controller/asset_protocol_bridge.go`
 - `controller/canvas.go`
+- `controller/desktop_ark_asset.go`
+- `controller/desktop_ark_asset_test.go`
 - `controller/reference_file.go`
 - `controller/relay.go`
 - `controller/source_asset.go`
@@ -81,8 +91,11 @@
 - `router/api-router.go`
 - `router/creative_relay.go`
 - `router/source_assets.go`
+- `router/source_assets_test.go`
 - `service/asset_smart.go`
 - `service/asset_sync.go`
+- `service/director/video_gen.go`
+- `service/director/video_prompt_asset_test.go`
 - `service/source_asset_refs.go`
 - `web/default/src/features/director/source-assets-page.tsx`
 - `web/default/src/hooks/use-sidebar-data.ts`
