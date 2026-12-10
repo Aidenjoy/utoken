@@ -57,8 +57,9 @@ func GetStatus(c *gin.Context) {
 			"footer_html":            common.Footer,
 			"server_address":         common.CreativeOrigin,
 			"password_login":         common.PasswordLoginEnabled,
-			"password_register":      common.PasswordRegisterEnabled,
-			"register_enabled":       common.RegisterEnabled,
+			// 账号只来自原站登录：本地注册永久关闭，前端据此隐藏注册入口。
+			"password_register":      false,
+			"register_enabled":       false,
 			"turnstile_check":        common.TurnstileCheckEnabled,
 			"turnstile_site_key":     common.TurnstileSiteKey,
 			"github_oauth":           false,

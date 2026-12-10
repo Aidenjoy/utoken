@@ -16,6 +16,9 @@ import (
 // ---------- 创作平台身份认证 ----------
 // 登录只用于创作平台自身的身份识别、项目归属与数据隔离，
 // 与用户配置的模型 API Key 完全无关：模型 Key 失效不影响登录与已有素材访问。
+//
+// 口令校验全部委托给原中转站 POST /api/user/login：
+// 平台不保存原站密码，也不保存其哈希；校验失败直接返回错误，绝不回退本地密码认证。
 
 type LoginRequest struct {
 	Username string `json:"username"`
@@ -32,24 +35,48 @@ func Login(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
-	user := model.User{Username: strings.TrimSpace(req.Username), Password: req.Password}
-	switch err := user.ValidateAndFill(); {
-	case err == nil:
-	case errors.Is(err, model.ErrDatabase):
-		common.ApiErrorI18n(c, i18n.MsgDatabaseError)
-		return
-	case errors.Is(err, model.ErrUserEmptyCredentials):
+	username := strings.TrimSpace(req.Username)
+	if username == "" || req.Password == "" {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
-	default:
-		common.ApiErrorI18n(c, i18n.MsgUserUsernameOrPasswordError)
+	}
+
+	identity, err := common.UtokenLogin(c.Request.Context(), username, req.Password)
+	if err != nil {
+		// 详细原因只写服务端日志，响应只给用户可执行的提示，不回显原站内部报文。
+		common.SysLog("utoken login failed for user " + username + ": " + err.Error())
+		switch {
+		case errors.Is(err, common.ErrUtokenNotConfigured):
+			common.ApiErrorMsg(c, "登录服务未配置，请联系管理员设置 UTOKEN_BASE_URL")
+		case errors.Is(err, common.ErrUtokenUnreachable):
+			common.ApiErrorMsg(c, "原站登录服务暂时不可用，请稍后重试")
+		case errors.Is(err, common.ErrUtokenRequire2FA):
+			common.ApiErrorMsg(c, "该账号已开启两步验证，暂无法登录本平台")
+		case errors.Is(err, common.ErrUtokenBadResponse):
+			common.ApiErrorMsg(c, "原站登录响应异常，请稍后重试")
+		default:
+			common.ApiErrorI18n(c, i18n.MsgUserUsernameOrPasswordError)
+		}
+		return
+	}
+
+	// 原站账号状态：非启用一律拒绝，不建立本地会话。
+	if identity.Status != common.UserStatusEnabled {
+		common.ApiErrorI18n(c, i18n.MsgAuthUserBanned)
+		return
+	}
+
+	user, err := model.ResolveLocalUserForUtoken(identity.UserID, identity.Username, identity.DisplayName)
+	if err != nil {
+		common.SysLog("failed to resolve local user for utoken id " + err.Error())
+		common.ApiErrorI18n(c, i18n.MsgDatabaseError)
 		return
 	}
 	if user.Status != common.UserStatusEnabled {
 		common.ApiErrorI18n(c, i18n.MsgAuthUserBanned)
 		return
 	}
-	setupLogin(&user, c)
+	setupLogin(user, c)
 }
 
 func setupLogin(user *model.User, c *gin.Context) {
@@ -86,53 +113,8 @@ func Logout(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "", "success": true})
 }
 
+// Register 永久关闭本地注册。
+// 账号只能来自原站登录，平台不得在本地新建任何口令账号。
 func Register(c *gin.Context) {
-	if !common.RegisterEnabled || !common.PasswordRegisterEnabled {
-		common.ApiErrorI18n(c, i18n.MsgUserRegisterDisabled)
-		return
-	}
-	var req struct {
-		Username    string `json:"username"`
-		Password    string `json:"password"`
-		DisplayName string `json:"display_name"`
-		Email       string `json:"email"`
-	}
-	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
-		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
-		return
-	}
-	username := strings.TrimSpace(req.Username)
-	if len([]rune(username)) < 3 || len([]rune(username)) > 64 {
-		common.ApiErrorMsg(c, "用户名长度需在 3 到 64 个字符之间")
-		return
-	}
-	if len(req.Password) < 8 {
-		common.ApiErrorMsg(c, "密码长度不能少于 8 位")
-		return
-	}
-	if _, err := model.GetUserByUsername(username); err == nil {
-		common.ApiErrorMsg(c, "用户名已存在")
-		return
-	}
-	email := model.NormalizeEmail(req.Email)
-	if available, err := model.IsEmailAvailable(email, 0); err != nil || !available {
-		common.ApiErrorMsg(c, "邮箱已被使用")
-		return
-	}
-	hashed, err := common.Password2Hash(req.Password)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	user := &model.User{
-		Username:    username,
-		Password:    hashed,
-		DisplayName: strings.TrimSpace(req.DisplayName),
-		Email:       email,
-	}
-	if err = user.Insert(); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	setupLogin(user, c)
+	common.ApiErrorMsg(c, "本平台不提供本地注册，请使用原站账号登录")
 }

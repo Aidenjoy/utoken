@@ -71,21 +71,8 @@ func GetUserByUsername(username string) (*User, error) {
 	return &user, nil
 }
 
-// ValidateAndFill 按用户名加载用户并校验密码，成功后回填调用方持有的结构体。
-func (user *User) ValidateAndFill() error {
-	if strings.TrimSpace(user.Username) == "" || user.Password == "" {
-		return ErrUserEmptyCredentials
-	}
-	stored, err := GetUserByUsername(user.Username)
-	if err != nil {
-		return err
-	}
-	if !common.ValidatePasswordAndHash(user.Password, stored.Password) {
-		return ErrInvalidCredentials
-	}
-	*user = *stored
-	return nil
-}
+// ValidateAndFill 已移除：登录口令由原中转站校验，平台不再提供任何本地口令校验路径。
+// 历史遗留的本地口令哈希因此永远无法用于登录。
 
 // Insert 创建用户。用户名与邮箱唯一性由数据库索引兜底。
 func (user *User) Insert() error {

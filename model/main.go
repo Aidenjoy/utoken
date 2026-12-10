@@ -103,6 +103,7 @@ func MigrateCreativeTables() error {
 func migrateDB() error {
 	return DB.AutoMigrate(
 		&User{},
+		&UtokenBinding{},
 		&Option{},
 		&Setup{},
 		&DirectorProject{},

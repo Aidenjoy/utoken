@@ -29,6 +29,8 @@ import { SignUpForm } from './components/sign-up-form'
 export function SignUp() {
   const { t } = useTranslation()
   const { status } = useStatus()
+  // 本地注册已关闭：账号只能来自原站登录，直接访问该页面时给出说明而不是死表单。
+  const registerDisabled = status?.register_enabled === false
 
   return (
     <AuthLayout>
@@ -49,7 +51,15 @@ export function SignUp() {
           </p>
         </div>
 
-        <SignUpForm />
+        {registerDisabled ? (
+          <p className='text-muted-foreground text-left text-sm sm:text-base'>
+            {t(
+              'Local registration is disabled. Please sign in with your upstream account.'
+            )}
+          </p>
+        ) : (
+          <SignUpForm />
+        )}
 
         <TermsFooter
           variant='sign-up'

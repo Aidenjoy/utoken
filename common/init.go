@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/constant"
 )
@@ -111,7 +112,22 @@ func InitEnv() {
 	CriticalRateLimitEnable = GetEnvOrDefaultBool("CRITICAL_RATE_LIMIT_ENABLE", true)
 	CriticalRateLimitNum = GetEnvOrDefault("CRITICAL_RATE_LIMIT", 20)
 	CriticalRateLimitDuration = int64(GetEnvOrDefault("CRITICAL_RATE_LIMIT_DURATION", 20*60))
+	initUtokenEnv()
 	initConstantEnv()
+}
+
+// initUtokenEnv 装配原中转站登录代理配置。
+// 未配置 UTOKEN_BASE_URL 时登录接口直接报错，不会回退本地密码认证。
+func initUtokenEnv() {
+	UtokenBaseURL = strings.TrimSpace(GetEnvOrDefaultString("UTOKEN_BASE_URL", ""))
+	seconds := GetEnvOrDefault("UTOKEN_LOGIN_TIMEOUT_SECONDS", 10)
+	if seconds <= 0 {
+		seconds = 10
+	}
+	UtokenLoginTimeout = time.Duration(seconds) * time.Second
+	if UtokenBaseURL == "" {
+		SysLog("UTOKEN_BASE_URL is not set; password login is delegated to the upstream site and will be rejected until it is configured")
+	}
 }
 
 func initConstantEnv() {
