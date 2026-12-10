@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Link } from '@tanstack/react-router'
 import { useEffect } from 'react'
+
+import { useAuthStore } from '@/stores/auth-store'
 
 import { PlatformCard } from './platform-card'
 import {
@@ -92,8 +95,10 @@ function usePageMetadata() {
   }, [])
 }
 
-/** 顶部极简导航：仅品牌标与名称。 */
+/** 顶部极简导航：品牌标 + 名称 + 登录入口。 */
 function BrandHeader() {
+  const { auth } = useAuthStore()
+
   return (
     <header className='border-border/60 bg-background/80 sticky top-0 z-10 border-b backdrop-blur'>
       <div className='mx-auto flex h-16 max-w-5xl items-center gap-3 px-5'>
@@ -107,9 +112,26 @@ function BrandHeader() {
         <span className='text-[15px] font-semibold tracking-tight'>
           {BRAND_NAME}
         </span>
-        <span className='text-muted-foreground ml-auto text-xs'>
-          桌面客户端下载
-        </span>
+        <div className='ml-auto flex items-center gap-3'>
+          <span className='text-muted-foreground hidden text-xs sm:inline'>
+            桌面客户端下载
+          </span>
+          {auth.user ? (
+            <Link
+              to='/canvas'
+              className='inline-flex h-9 items-center justify-center rounded-lg bg-[#EC662A] px-4 text-sm font-medium text-white transition-colors hover:bg-[#d95a22]'
+            >
+              进入工作台
+            </Link>
+          ) : (
+            <Link
+              to='/login'
+              className='border-border hover:bg-muted inline-flex h-9 items-center justify-center rounded-lg border px-4 text-sm font-medium transition-colors'
+            >
+              登录
+            </Link>
+          )}
+        </div>
       </div>
     </header>
   )
