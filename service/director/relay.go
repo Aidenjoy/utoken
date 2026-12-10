@@ -2,6 +2,7 @@ package director
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/QuantumNous/new-api/common"
@@ -50,7 +51,13 @@ func getDirectorConfig(userID int, serviceType string) (directorCallConfig, erro
 func relayPost(cfg directorCallConfig, path string, body any, out any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), modelclient.Timeout())
 	defer cancel()
-	resolvedBody, err := service.ResolveSourceAssetURLs(body, cfg.UserID)
+	var resolvedBody json.RawMessage
+	var err error
+	if path == "/v1/video/generations" {
+		resolvedBody, err = service.ResolveCreativeVideoAssets(ctx, cfg.UserID, cfg.external(), body)
+	} else {
+		resolvedBody, err = service.ResolveSourceAssetURLs(body, cfg.UserID)
+	}
 	if err != nil {
 		return err
 	}

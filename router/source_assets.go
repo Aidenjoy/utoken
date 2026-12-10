@@ -13,4 +13,13 @@ func registerSourceAssetRoutes(r *gin.Engine) {
 	pg.GET("/source-assets/:id", controller.GetSourceAsset)
 	pg.DELETE("/source-assets/:id", controller.DeleteSourceAsset)
 	pg.POST("/files/upload", controller.PlaygroundFileUpload)
+
+	pg.GET("/source-assets/sync/status", controller.GetSourceAssetSyncStatus)
+	pg.POST("/source-assets/sync", controller.SyncSourceAsset)
+	pg.POST("/source-assets/ensure", controller.EnsureSourceAsset)
+	pg.GET("/assets/providers", controller.GetAssetProviders)
+	pg.GET("/assets", controller.ListAssets)
+	pg.POST("/assets/upload", controller.UploadAsset)
+	pg.GET("/assets/:id", controller.GetAsset)
+	pg.DELETE("/assets/:id", controller.DeleteAsset)
 }

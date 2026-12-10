@@ -372,7 +372,7 @@ func (r *canvasGenerateRequest) validate() error {
 		return errors.New("参考图最多 8 张")
 	}
 	for _, ref := range r.ReferenceImages {
-		if len(ref) > 2048 || (!strings.HasPrefix(ref, "http://") && !strings.HasPrefix(ref, "https://")) {
+		if len(ref) > 2048 || (!strings.HasPrefix(ref, "http://") && !strings.HasPrefix(ref, "https://") && !strings.HasPrefix(ref, "asset://")) {
 			return errors.New("参考图地址无效")
 		}
 	}

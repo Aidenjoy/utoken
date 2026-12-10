@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/director"
 	"github.com/google/uuid"
 )
@@ -119,5 +120,6 @@ func startCreativeWorkers() error {
 	// 未拿到外部任务 ID 的提交记录在此标记为待核查，绝不自动重提。
 	(&director.VideoGenerationService{}).ResumeDirectorPolling()
 	director.ResumeCanvasPolling()
+	go service.PollCreativeAssetStatuses()
 	return nil
 }
