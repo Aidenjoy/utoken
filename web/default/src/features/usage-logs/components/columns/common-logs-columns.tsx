@@ -469,7 +469,24 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
       ]
     : []
 
+  // 请求 ID / 上游请求 ID（仅管理员工作台）：置于时间列前，与导出列顺序一致；
+  // 长 ID 中间省略，悬停显示完整值，复制按钮复制完整 ID。
+  const idColumns: ColumnDef<UsageLog>[] = isAdmin
+    ? [
+        createRequestIdColumn<UsageLog>({
+          accessorFn: (row) => row.request_id,
+          headerLabel: t('Request ID'),
+        }),
+        createRequestIdColumn<UsageLog>({
+          id: 'upstream_request_id',
+          accessorFn: (row) => row.upstream_request_id ?? '',
+          headerLabel: t('Upstream Request ID'),
+        }),
+      ]
+    : []
+
   const columns: ColumnDef<UsageLog>[] = [
+    ...idColumns,
     {
       accessorKey: 'created_at',
       header: t('Time'),
@@ -1172,17 +1189,6 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
       maxSize: 200,
     }
   )
-
-  // 请求 ID（仅管理员日志页）：取记录自带的 request_id；长 ID 中间省略，
-  // 悬停显示完整值，复制按钮复制完整 ID。
-  if (isAdmin) {
-    columns.push(
-      createRequestIdColumn<UsageLog>({
-        accessorFn: (row) => row.request_id,
-        headerLabel: t('Request ID'),
-      })
-    )
-  }
 
   columns.push({
     id: 'task_id',

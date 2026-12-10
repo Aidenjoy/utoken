@@ -355,9 +355,10 @@ function RequestIdCell({ value }: { value: string }) {
 export function createRequestIdColumn<T>(config: {
   accessorFn: (row: T) => string
   headerLabel: string
+  id?: string
 }): ColumnDef<T> {
   return {
-    id: 'request_id',
+    id: config.id ?? 'request_id',
     accessorFn: config.accessorFn,
     header: config.headerLabel,
     cell: ({ row }) => (
