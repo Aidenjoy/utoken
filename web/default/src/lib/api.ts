@@ -146,7 +146,7 @@ function getUserId(): string | null {
 
 // 创作提交自动携带幂等键；平台身份由会话 Cookie 承担，不附加任何中转站请求头
 const creativeSubmission =
-  /^\/api\/(canvas\/generate|director\/((character|scene|prop|storyboard)\/image|storyboard\/video|edit\/render))$/
+  /^\/api\/director\/((character|scene|prop|storyboard)\/image|storyboard\/video|edit\/render)$/
 
 api.interceptors.request.use((config) => {
   if (

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/modelclient"
 	"gorm.io/gorm"
 )
@@ -271,10 +272,9 @@ func itoa(value int) string {
 }
 
 // ResolveCreativeModelForCall 按业务显式提交的 serviceId 与模型名解析调用凭证。
-// 前端选中的服务与模型必须与实际请求完全一致，因此这里只接受明确的 serviceId，
-// 绝不按模型名跨服务匹配，也不在调用失败时切换到其他服务或 Key。
+// 配置统一模型地址后，新请求使用当前账号的 UToken 凭据；旧部署按服务绑定解析。
 func ResolveCreativeModelForCall(userID, serviceID int, modelName, capability string) (modelclient.Config, error) {
-	if serviceID > 0 {
+	if serviceID > 0 && common.CreativeModelBaseURL == "" {
 		service, err := GetCreativeModelService(userID, serviceID)
 		if err != nil {
 			return modelclient.Config{}, err
@@ -307,6 +307,9 @@ func ResolveCreativeModelForCall(userID, serviceID int, modelName, capability st
 			resolved = serviceModel(&service, capability)
 		}
 		if resolved == "" {
+			if common.CreativeModelBaseURL != "" {
+				return ResolveCreativeModel(userID, capability)
+			}
 			return modelclient.Config{}, errors.New("请先选择要使用的模型")
 		}
 		key, err := decryptModelKey(service.EncryptedKey)

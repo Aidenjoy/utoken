@@ -48,12 +48,10 @@ var migratedTables = []string{
 	"director_edit_projects",
 	"director_assets",
 	"director_asset_categories",
-	"canvas_projects",
-	"canvas_generations",
 }
 
 // 目标库中一旦出现这些表，说明混入了中转站能力，校验必须失败。
-// 使用精确表名匹配，避免把 director_image_generations、canvas_generations 等业务表误判。
+// 使用精确表名匹配，避免把 director_image_generations 等业务表误判。
 var forbiddenTables = map[string]bool{
 	"channels":            true,
 	"abilities":           true,
@@ -470,7 +468,6 @@ func runVerify(src, target *gorm.DB) error {
 	for _, check := range []struct{ table, column, ref string }{
 		{"director_episodes", "project_id", "director_projects"},
 		{"director_assets", "project_id", "director_projects"},
-		{"canvas_generations", "project_id", "canvas_projects"},
 	} {
 		if !tableExists(target, check.table) || !tableExists(target, check.ref) {
 			continue

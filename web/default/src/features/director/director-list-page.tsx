@@ -17,8 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
-import { Clapperboard, LayoutGrid, Plus, Search } from 'lucide-react'
+import { Clapperboard, Plus, Search } from 'lucide-react'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -195,10 +194,6 @@ export function DirectorListPage(props: DirectorListPageProps) {
           >
             <Plus aria-hidden='true' />
             {t('Create Project')}
-          </Button>
-          <Button variant='outline' render={<Link to='/director/assets' />}>
-            <LayoutGrid aria-hidden='true' />
-            {t('Asset Library')}
           </Button>
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>

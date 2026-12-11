@@ -26,20 +26,6 @@ func registerDirectorRoutes(apiRouter *gin.RouterGroup) {
 		directorRoute.PUT("/settings", controller.DirectorUpdateSettings)
 	}
 
-	// 用户自备模型服务（BYOK）：增删改查、连接测试与模型列表
-	{
-		modelServiceRoute := apiRouter.Group("/creative/model-services")
-		modelServiceRoute.Use(middleware.UserAuth())
-		modelServiceRoute.GET("", controller.CreativeListModelServices)
-		modelServiceRoute.POST("", controller.CreativeCreateModelService)
-		modelServiceRoute.POST("/test", controller.CreativeTestModelService)
-		modelServiceRoute.PUT("/:id", controller.CreativeUpdateModelService)
-		modelServiceRoute.DELETE("/:id", controller.CreativeDeleteModelService)
-		modelServiceRoute.GET("/:id/usage", controller.CreativeCheckModelServiceUsage)
-		modelServiceRoute.GET("/:id/models", controller.CreativeListServiceModels)
-		modelServiceRoute.GET("/:id/catalog", controller.CreativeListServiceModelsWithCategory)
-	}
-
 	// 聚合模型目录：业务页面直接获取已分类的可用模型，不依赖导演模型设置
 	{
 		catalogRoute := apiRouter.Group("/creative/models")

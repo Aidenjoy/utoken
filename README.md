@@ -1,7 +1,7 @@
 # yunb-creative
 
-纯 AI 创作业务平台。平台只通过用户自己配置的 **Base URL + API Key + Model** 调用模型，
-模型计费、渠道、余额、会员、额度、扣款、结算与退款全部由用户 API Key 所属的服务承担。
+纯 AI 创作业务平台。模型请求使用统一的模型地址和当前账号的 UToken API Key，
+模型计费由 UToken 承担。
 
 平台自身不含任何计费引擎、钱包、订阅、支付、渠道管理或通用 Relay 能力。
 
@@ -14,8 +14,8 @@
 | 爆款主图 | `/viral-hero` 等 | 图片工作台：主图、套图、细节图 |
 | 爆款设计 | `/viral-design` 等 | 图片工作台：产品设计、服饰设计、详情页 |
 
-公共能力：智能画布（`/canvas`）、项目管理、素材库与上传下载、图片/视频/文本/音频生成、
-异步任务与历史记录、登录与数据隔离、模型服务配置（`/model-services`）、视频剪辑导出。
+公共能力：项目管理、素材上传下载、图片/视频/文本/音频生成、
+异步任务与历史记录、登录与数据隔离、模型设定、视频剪辑导出。
 
 ## 快速开始
 
@@ -37,15 +37,11 @@ go build -o creative-server . && ./creative-server
 数据库、Redis、对象存储都可独立部署，不强制共享任何既有中转站实例：
 SQLite/PostgreSQL/MySQL 三选一，Redis 留空即用进程内缓存。
 
-## 配置模型服务（BYOK）
+## 模型地址与登录凭据
 
-1. 登录后进入 **模型服务**（`/model-services`）。
-2. 新增服务：填写名称、Base URL、API Key，点击「测试连接」拉取 `/v1/models`。
-3. 为文本、图片、视频、音频分别选择模型并保存。
-4. 进入 **导演设置**（`/director/settings`），把各能力绑定到对应服务与模型。
-
-API Key 使用 AES-GCM 加密存储，前端只显示脱敏提示（如 `sk-m****ey-a`），
-日志与错误信息中不出现明文。
+在 `.env` 中配置 `CREATIVE_MODEL_BASE_URL=https://token.yundashi.com/v1`。
+使用 UToken 账号登录时，服务端会复用该账号的创作 API Key，并在首次使用时自动创建。
+Key 在服务端使用 AES-GCM 加密存储。登录后可在「模型设定」（`/director/settings`）选择各类模型。
 
 外部服务的访问受 SSRF 防护约束：仅允许 HTTP(S)、拒绝云元数据地址与未授权的
 内网/回环地址、禁止重定向跟随。`CREATIVE_MODEL_ALLOW_LOOPBACK=true` 仅用于本地

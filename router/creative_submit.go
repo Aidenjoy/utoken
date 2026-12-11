@@ -98,7 +98,7 @@ func completeSubmission(ctx context.Context, key string, pending, payload []byte
 // the upstream may already have accepted a billable operation.
 func creativeSubmit(c *gin.Context) {
 	switch c.FullPath() {
-	case "/api/canvas/generate", "/api/director/character/image", "/api/director/scene/image", "/api/director/prop/image", "/api/director/storyboard/image", "/api/director/storyboard/video", "/api/director/edit/render":
+	case "/api/director/character/image", "/api/director/scene/image", "/api/director/prop/image", "/api/director/storyboard/image", "/api/director/storyboard/video", "/api/director/edit/render":
 	default:
 		return
 	}

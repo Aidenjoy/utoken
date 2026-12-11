@@ -15,7 +15,7 @@ import (
 
 // ---------- 创作平台身份认证 ----------
 // 登录只用于创作平台自身的身份识别、项目归属与数据隔离，
-// 与用户配置的模型 API Key 完全无关：模型 Key 失效不影响登录与已有素材访问。
+// 登录通过后，在服务端同步该账号的模型调用凭据。
 //
 // 口令校验全部委托给原中转站 POST /api/user/login：
 // 平台不保存原站密码，也不保存其哈希；校验失败直接返回错误，绝不回退本地密码认证。
@@ -52,6 +52,8 @@ func Login(c *gin.Context) {
 			common.ApiErrorMsg(c, "原站登录服务暂时不可用，请稍后重试")
 		case errors.Is(err, common.ErrUtokenRequire2FA):
 			common.ApiErrorMsg(c, "该账号已开启两步验证，暂无法登录本平台")
+		case errors.Is(err, common.ErrUtokenModelKey):
+			common.ApiErrorMsg(c, "获取原站模型 Key 失败，请稍后重试")
 		case errors.Is(err, common.ErrUtokenBadResponse):
 			common.ApiErrorMsg(c, "原站登录响应异常，请稍后重试")
 		default:
@@ -75,6 +77,13 @@ func Login(c *gin.Context) {
 	if user.Status != common.UserStatusEnabled {
 		common.ApiErrorI18n(c, i18n.MsgAuthUserBanned)
 		return
+	}
+	if identity.ModelAPIKey != "" {
+		if err := model.SaveUtokenModelService(user.Id, identity.ModelAPIKey); err != nil {
+			common.SysLog("failed to save utoken model credential for local user " + user.Username)
+			common.ApiErrorMsg(c, "模型凭据保存失败，请稍后重试")
+			return
+		}
 	}
 	setupLogin(user, c)
 }

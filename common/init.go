@@ -120,6 +120,7 @@ func InitEnv() {
 // 未配置 UTOKEN_BASE_URL 时登录接口直接报错，不会回退本地密码认证。
 func initUtokenEnv() {
 	UtokenBaseURL = strings.TrimSpace(GetEnvOrDefaultString("UTOKEN_BASE_URL", ""))
+	CreativeModelBaseURL = strings.TrimSpace(GetEnvOrDefaultString("CREATIVE_MODEL_BASE_URL", ""))
 	seconds := GetEnvOrDefault("UTOKEN_LOGIN_TIMEOUT_SECONDS", 10)
 	if seconds <= 0 {
 		seconds = 10

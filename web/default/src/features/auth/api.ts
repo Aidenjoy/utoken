@@ -29,7 +29,7 @@ import type {
 // Authentication APIs
 // ============================================================================
 
-// 用户名密码登录。登录只用于创作平台身份识别，与模型 API Key 无关。
+// 用户名密码登录。模型调用凭据由服务端同步，登录响应只包含账号信息。
 export async function login(payload: LoginPayload) {
   const turnstile = payload.turnstile ?? ''
   const res = await api.post<LoginResponse>(

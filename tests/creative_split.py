@@ -20,7 +20,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -66,10 +65,6 @@ class Client:
 
 class MockImage(BaseHTTPRequestHandler):
     calls = 0
-    video_submits = 0
-    video_polls = 0
-    accept_without_reply = False
-    release_response = threading.Event()
 
     def do_POST(self):
         if self.path == "/oauth/token":
@@ -78,16 +73,6 @@ class MockImage(BaseHTTPRequestHandler):
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b'{"access_token":"fixture-token","token_type":"Bearer"}')
-            return
-        if self.path == "/v1/videos":
-            self.rfile.read(int(self.headers["Content-Length"]))
-            MockImage.video_submits += 1
-            if MockImage.accept_without_reply:
-                MockImage.release_response.wait(timeout=20)
-                return
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b'{"id":"mock-video","status":"queued"}')
             return
         assert self.path == "/v1/images/generations"
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -108,11 +93,7 @@ class MockImage(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'{"sub":"fixture-identity","preferred_username":"fixtureoauth","email":"fixture@example.invalid"}')
             return
-        assert self.path == "/v1/videos/mock-video"
-        MockImage.video_polls += 1
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b'{"id":"mock-video","status":"failed","error":{"message":"fixture failure"}}')
+        self.send_error(404)
 
     def log_message(self, *args):
         pass
@@ -233,10 +214,7 @@ def run(binary, sqlite, origin_binary=None):
             creative.api("POST", "/api/user/register", {"username": "creativeuser", "password": password})
             other = Client(creative.origin)
             other.uid = other.api("POST", "/api/user/login", {"username": "creativeuser", "password": password})["id"]
-            project = creative.api("POST", "/api/canvas/project", {"title": "Fixture"})["id"]
-            assert not json.loads(other.request("GET", f"/api/canvas/project?id={project}")[1])["success"]
             assert other.request("GET", "/api/director/settings", **{"New-Api-User": str(origin.uid)})[0] == 401
-            assert creative.request("POST", "/api/canvas/project", {}, Origin="https://cross.invalid")[0] == 403
             assert creative.request("GET", "/account/wallet")[2]["Location"] == origin.origin + "/wallet"
             for method, path in [("POST", "/api/setup"), ("GET", "/api/option/"), ("POST", "/v1/images/generations"),
                                  ("POST", "/pg/chat/completions"), ("GET", "/pg/assets"), ("GET", "/api/setup"), ("POST", "/api/user/pay"), ("POST", "/api/stripe/webhook")]:
@@ -249,7 +227,7 @@ def run(binary, sqlite, origin_binary=None):
             for group, pages in workbenches.items():
                 for page in pages:
                     assert creative.request("GET", f"/{group}/{page}")[0] == 200, (group, page)
-            for page in ("/canvas", "/director/drama", "/director/assets", "/director/settings"):
+            for page in ("/director/drama", "/director/assets", "/director/settings"):
                 assert creative.request("GET", page)[0] == 200, page
             origin.api("POST", "/api/channel/", {"mode": "single", "channel": {"name": "fixture", "key": "fixture",
                        "type": 1, "status": 1, "group": "default", "models": "dall-e-3",
@@ -310,66 +288,6 @@ def run(binary, sqlite, origin_binary=None):
             for client in [creative,other]:
                 assert client.request("POST", "/pg/images/generations", {**image_body,"prompt":"fixture-failure"})[0] != 200
             eventually(lambda: int(sql(points_sql)) == used and int(sql(quota_sql)) == starting_quota-cost*3, runtime)
-            image_submit = {"kind":"image","projectId":project,"nodeId":"local","prompt":"fixture","size":"1024x1024"}
-            headers = {"Idempotency-Key": str(uuid.uuid4())}
-            first = creative.request("POST","/api/canvas/generate",image_submit,**headers)
-            generation = json.loads(first[1])["data"]["generationId"]
-            replay = creative.request("POST","/api/canvas/generate",image_submit,**headers)
-            assert first[:2] == replay[:2], "repeated submission must return the same generation"
-            assert creative.request("POST","/api/canvas/generate",{**image_submit,"prompt":"different"},**headers)[0] == 409
-            def canvas_done():
-                result = creative.api("GET",f"/api/canvas/generation?id={generation}")
-                assert result["status"] != "failed", result.get("errorMsg")
-                return result["status"] == "success"
-            eventually(canvas_done, runtime)
-            before_video = int(sql(quota_sql))
-            video = creative.api("POST","/api/canvas/generate",{"kind":"video","projectId":project,"nodeId":"video","prompt":"fixture","duration":4})["generationId"]
-            # Preserve an accepted, billed task across an abrupt process loss. The
-            # successor waits for the real lease to expire rather than deleting it.
-            eventually(lambda: bool(creative.api("GET",f"/api/canvas/generation?id={video}")["taskId"]),runtime)
-            assert int(sql(quota_sql)) < before_video
-            # A second fixture request is accepted but the response is held while the process dies.
-            MockImage.accept_without_reply = True
-            uncertain = creative.api("POST","/api/canvas/generate",{"kind":"video","projectId":project,"nodeId":"uncertain","prompt":"fixture","duration":4})["generationId"]
-            eventually(lambda: MockImage.video_submits == 2, runtime)
-            redis_cli = ["redis-cli","-p",str(redis_port)]
-            rows = subprocess.check_output(redis_cli + ["HGETALL", "creative:video-submissions:v1"], text=True).splitlines()
-            pending = next((task, json.loads(raw)) for task, raw in zip(rows[::2], rows[1::2])
-                           if json.loads(raw)["reference"] == f"canvas:{uncertain}:0")
-            assert pending[1]["status"] == "dispatching" and pending[1]["pre_consumed"] > 0
-            assert sql(f"SELECT COUNT(*) FROM tasks WHERE task_id='{pending[0]}'") == "0"
-            runtime.kill()
-            runtime.wait(timeout=10)
-            MockImage.release_response.set()
-            standby = start("standby",[binary],config)
-            assert standby.wait(timeout=10) != 0
-            assert "holds the Redis lease" in (work/"standby.log").read_text()
-            eventually(lambda: subprocess.check_output(redis_cli+["EXISTS","creative:executor:v1"]).strip()==b"0",redis)
-            if not sqlite:
-                # Inject a failed wallet credit after the task has reached its terminal status.
-                sql("CREATE TRIGGER hold_refund BEFORE UPDATE ON users FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture rollback'")
-            runtime = start("recovered",[binary],config)
-            eventually(lambda: creative.request("GET","/healthz")[0]==200,runtime)
-            def video_done():
-                generation = creative.api("GET",f"/api/canvas/generation?id={video}")
-                if generation["status"] == "failed":
-                    assert MockImage.video_submits == 2 and MockImage.video_polls == 1, generation
-                    assert generation["taskId"].startswith("task_creative-")
-                    return True
-                return False
-            eventually(video_done,runtime)
-            if not sqlite:
-                owed = "SELECT quota FROM tasks WHERE task_id LIKE 'task_creative-%' AND status='FAILURE'"
-                assert int(sql(owed)) > 0, "failed credit must roll back the quota claim"
-                assert int(sql(quota_sql)) < before_video
-                sql("DROP TRIGGER hold_refund")
-            # The interrupted submission's precharge remains for manual reconciliation.
-            eventually(lambda: int(sql(quota_sql)) == before_video - pending[1]["pre_consumed"],runtime)
-            stopped = creative.api("GET", f"/api/canvas/generation?id={uncertain}")
-            assert stopped["status"] == "failed" and pending[0] in stopped["errorMsg"]
-            assert "creative video reconciliation required task=" + pending[0] in (work / "recovered.log").read_text()
-            assert subprocess.check_output(redis_cli + ["HEXISTS", "creative:video-submissions:v1", pending[0]]).strip() == b"1"
-            print("PASS: upstream accepted without a persisted ID, journal and warning survived takeover, no resubmission")
             assert int(sql("SELECT COUNT(*) FROM subscription_orders")) == 0
             assert int(sql("SELECT COUNT(*) FROM top_ups")) == 0
             # Logout must revoke the old browser ticket even when the account site is offline.

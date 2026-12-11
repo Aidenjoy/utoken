@@ -3,11 +3,11 @@ package common
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"time"
@@ -21,6 +21,9 @@ import (
 
 // UtokenBaseURL 原中转站地址，由环境变量 UTOKEN_BASE_URL 提供，例如 https://utoken.example.com
 var UtokenBaseURL string
+
+// CreativeModelBaseURL is the operator-configured inference endpoint.
+var CreativeModelBaseURL string
 
 // UtokenLoginTimeout 单次登录校验超时，由环境变量 UTOKEN_LOGIN_TIMEOUT_SECONDS 覆盖。
 var UtokenLoginTimeout = 10 * time.Second
@@ -42,12 +45,13 @@ var (
 )
 
 // UtokenIdentity 是原站校验通过后返回的最小身份信息。
-// 只取后续关联本地业务用户所需的字段，不携带任何资金、额度或渠道语义。
+// 包含关联本地用户的身份字段和供服务端模型调用使用的凭据。
 type UtokenIdentity struct {
 	UserID      int64
 	Username    string
 	DisplayName string
 	Status      int
+	ModelAPIKey string
 }
 
 // utokenLoginResponse 对应原站 POST /api/user/login 的响应体。
@@ -92,14 +96,14 @@ func UtokenLoginEndpoint() (string, error) {
 //
 // 安全约束：
 //   - 绝不跟随重定向，避免把账号密码转发到第三方地址；
-//   - 不携带也不保存原站会话 Cookie；
+//   - 原站 Cookie 仅用于当次登录流程内签发模型凭据；
 //   - 不在任何日志中输出密码。
 func UtokenLogin(ctx context.Context, username string, password string) (*UtokenIdentity, error) {
 	endpoint, err := UtokenLoginEndpoint()
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(map[string]string{"username": username, "password": password})
+	body, err := Marshal(map[string]string{"username": username, "password": password})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUtokenBadResponse, err)
 	}
@@ -115,6 +119,12 @@ func UtokenLogin(ctx context.Context, username string, password string) (*Utoken
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
+	}
+	if CreativeModelBaseURL != "" {
+		client.Jar, err = cookiejar.New(nil)
+		if err != nil {
+			return nil, ErrUtokenBadResponse
+		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -137,7 +147,7 @@ func UtokenLogin(ctx context.Context, username string, password string) (*Utoken
 	}
 
 	var parsed utokenLoginResponse
-	if err = json.Unmarshal(payload, &parsed); err != nil {
+	if err = Unmarshal(payload, &parsed); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUtokenBadResponse, err)
 	}
 	if !parsed.Success {
@@ -151,10 +161,17 @@ func UtokenLogin(ctx context.Context, username string, password string) (*Utoken
 	if parsed.Data.Id <= 0 {
 		return nil, fmt.Errorf("%w: missing user id", ErrUtokenBadResponse)
 	}
-	return &UtokenIdentity{
+	identity := &UtokenIdentity{
 		UserID:      parsed.Data.Id,
 		Username:    parsed.Data.Username,
 		DisplayName: parsed.Data.DisplayName,
 		Status:      parsed.Data.Status,
-	}, nil
+	}
+	if CreativeModelBaseURL != "" && identity.Status == UserStatusEnabled {
+		identity.ModelAPIKey, err = utokenModelKey(ctx, client, endpoint, identity.UserID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return identity, nil
 }

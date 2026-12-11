@@ -124,8 +124,6 @@ func migrateDB() error {
 		&CreativeModelService{},
 		&CreativeModelCredential{},
 		&CreativeModelCategoryOverride{},
-		&CanvasProject{},
-		&CanvasGeneration{},
 	)
 }
 

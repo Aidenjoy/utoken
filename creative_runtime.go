@@ -119,7 +119,6 @@ func startCreativeWorkers() error {
 	// Take the recovery snapshot before accepting new submissions on the public port.
 	// 未拿到外部任务 ID 的提交记录在此标记为待核查，绝不自动重提。
 	(&director.VideoGenerationService{}).ResumeDirectorPolling()
-	director.ResumeCanvasPolling()
 	go service.PollCreativeAssetStatuses()
 	return nil
 }

@@ -263,7 +263,6 @@ def run(binary, baseline):
                 assert first == second
                 eventually(lambda: creative.api("GET", f"/api/director/edit/project?episodeId={eid}")["status"] == "done", runtime)
             def check_other_features():
-                creative.api("POST", "/api/canvas/project", {"title": "Canvas during export"})
                 creative.api("GET", "/api/director/settings")
                 code, raw, _ = creative.request("POST", "/pg/images/generations",
                                                 {"model":"dall-e-3", "prompt":"fixture", "size":"1024x1024", "n":1})

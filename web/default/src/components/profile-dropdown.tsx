@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useNavigate } from '@tanstack/react-router'
-import { User, LogOut, ServerCog } from 'lucide-react'
+import { User, LogOut } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -89,11 +89,6 @@ export function ProfileDropdown() {
           <DropdownMenuItem onClick={() => navigate({ to: '/profile' })}>
             <User className='size-4' />
             {t('Profile')}
-          </DropdownMenuItem>
-
-          <DropdownMenuItem onClick={() => navigate({ to: '/model-services' })}>
-            <ServerCog className='size-4' />
-            {t('Model Services')}
           </DropdownMenuItem>
 
           <DropdownMenuSeparator />

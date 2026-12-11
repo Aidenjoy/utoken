@@ -27,14 +27,12 @@ import {
   Megaphone,
   Package,
   Scissors,
-  ServerCog,
   Settings2,
   Shirt,
   ShoppingCart,
   UserRound,
   Users,
   Utensils,
-  Workflow,
   ZoomIn,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -54,11 +52,6 @@ export function useSidebarData(): SidebarData {
       title: t('Video Factory'),
       items: [
         {
-          title: t('Smart Canvas'),
-          url: '/canvas',
-          icon: Workflow,
-        },
-        {
           title: t('Short Drama'),
           url: '/director/drama',
           icon: Clapperboard,
@@ -77,11 +70,6 @@ export function useSidebarData(): SidebarData {
           title: t('Daily Video'),
           url: '/director/daily',
           icon: Camera,
-        },
-        {
-          title: t('Asset library'),
-          url: '/director/source-assets',
-          icon: Images,
         },
         {
           title: t('Model Settings'),
@@ -172,11 +160,6 @@ export function useSidebarData(): SidebarData {
       id: 'account',
       title: t('Account'),
       items: [
-        {
-          title: t('Model Services'),
-          url: '/model-services',
-          icon: ServerCog,
-        },
         {
           title: t('Asset Library'),
           url: '/director/assets',

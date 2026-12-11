@@ -11,5 +11,3 @@ user.password_login_disabled: "Password login has been disabled by administrator
 user.register_disabled: "New user registration has been disabled by administrator"
 user.username_or_password_error: "Username or password is incorrect, or user has been banned"
 user.session_save_failed: "Failed to save session, please try again"
-canvas.untitled_title: "Untitled canvas"
-canvas.copy_suffix: " copy"

@@ -25,9 +25,7 @@ import { Route as authSignUpRouteImport } from './routes/(auth)/sign-up'
 import { Route as authSignInRouteImport } from './routes/(auth)/sign-in'
 import { Route as authRegisterRouteImport } from './routes/(auth)/register'
 import { Route as AuthenticatedProfileIndexRouteImport } from './routes/_authenticated/profile/index'
-import { Route as AuthenticatedModelServicesIndexRouteImport } from './routes/_authenticated/model-services/index'
 import { Route as AuthenticatedDirectorIndexRouteImport } from './routes/_authenticated/director/index'
-import { Route as AuthenticatedCanvasIndexRouteImport } from './routes/_authenticated/canvas/index'
 import { Route as AuthenticatedViralHeroHeroSetRouteImport } from './routes/_authenticated/viral-hero/hero-set'
 import { Route as AuthenticatedViralHeroHeroDesignRouteImport } from './routes/_authenticated/viral-hero/hero-design'
 import { Route as AuthenticatedViralHeroDetailPageRouteImport } from './routes/_authenticated/viral-hero/detail-page'
@@ -41,11 +39,9 @@ import { Route as AuthenticatedTryOnModelStudioRouteImport } from './routes/_aut
 import { Route as AuthenticatedTryOnFreeRouteImport } from './routes/_authenticated/try-on/free'
 import { Route as AuthenticatedTryOnDuoRouteImport } from './routes/_authenticated/try-on/duo'
 import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
-import { Route as AuthenticatedDirectorSourceAssetsRouteImport } from './routes/_authenticated/director/source-assets'
 import { Route as AuthenticatedDirectorSettingsRouteImport } from './routes/_authenticated/director/settings'
 import { Route as AuthenticatedDirectorAssetsRouteImport } from './routes/_authenticated/director/assets'
 import { Route as AuthenticatedDirectorCategoryRouteImport } from './routes/_authenticated/director/$category'
-import { Route as AuthenticatedCanvasIdRouteImport } from './routes/_authenticated/canvas/$id'
 import { Route as AuthenticatedDirectorCategoryIndexRouteImport } from './routes/_authenticated/director/$category/index'
 import { Route as AuthenticatedDirectorCategoryProjectIdRouteImport } from './routes/_authenticated/director/$category/$projectId'
 import { Route as AuthenticatedDirectorCategoryProjectIdIndexRouteImport } from './routes/_authenticated/director/$category/$projectId.index'
@@ -130,22 +126,10 @@ const AuthenticatedProfileIndexRoute =
     path: '/profile/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedModelServicesIndexRoute =
-  AuthenticatedModelServicesIndexRouteImport.update({
-    id: '/model-services/',
-    path: '/model-services/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
 const AuthenticatedDirectorIndexRoute =
   AuthenticatedDirectorIndexRouteImport.update({
     id: '/director/',
     path: '/director/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedCanvasIndexRoute =
-  AuthenticatedCanvasIndexRouteImport.update({
-    id: '/canvas/',
-    path: '/canvas/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedViralHeroHeroSetRoute =
@@ -223,12 +207,6 @@ const AuthenticatedErrorsErrorRoute =
     path: '/errors/$error',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedDirectorSourceAssetsRoute =
-  AuthenticatedDirectorSourceAssetsRouteImport.update({
-    id: '/director/source-assets',
-    path: '/director/source-assets',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
 const AuthenticatedDirectorSettingsRoute =
   AuthenticatedDirectorSettingsRouteImport.update({
     id: '/director/settings',
@@ -247,11 +225,6 @@ const AuthenticatedDirectorCategoryRoute =
     path: '/director/$category',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedCanvasIdRoute = AuthenticatedCanvasIdRouteImport.update({
-  id: '/canvas/$id',
-  path: '/canvas/$id',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
 const AuthenticatedDirectorCategoryIndexRoute =
   AuthenticatedDirectorCategoryIndexRouteImport.update({
     id: '/',
@@ -291,11 +264,9 @@ export interface FileRoutesByFullPath {
   '/500': typeof errors500Route
   '/503': typeof errors503Route
   '/setup/': typeof SetupIndexRoute
-  '/canvas/$id': typeof AuthenticatedCanvasIdRoute
   '/director/$category': typeof AuthenticatedDirectorCategoryRouteWithChildren
   '/director/assets': typeof AuthenticatedDirectorAssetsRoute
   '/director/settings': typeof AuthenticatedDirectorSettingsRoute
-  '/director/source-assets': typeof AuthenticatedDirectorSourceAssetsRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/try-on/duo': typeof AuthenticatedTryOnDuoRoute
   '/try-on/free': typeof AuthenticatedTryOnFreeRoute
@@ -309,9 +280,7 @@ export interface FileRoutesByFullPath {
   '/viral-hero/detail-page': typeof AuthenticatedViralHeroDetailPageRoute
   '/viral-hero/hero-design': typeof AuthenticatedViralHeroHeroDesignRoute
   '/viral-hero/hero-set': typeof AuthenticatedViralHeroHeroSetRoute
-  '/canvas/': typeof AuthenticatedCanvasIndexRoute
   '/director/': typeof AuthenticatedDirectorIndexRoute
-  '/model-services/': typeof AuthenticatedModelServicesIndexRoute
   '/profile/': typeof AuthenticatedProfileIndexRoute
   '/director/$category/$projectId': typeof AuthenticatedDirectorCategoryProjectIdRouteWithChildren
   '/director/$category/': typeof AuthenticatedDirectorCategoryIndexRoute
@@ -332,10 +301,8 @@ export interface FileRoutesByTo {
   '/500': typeof errors500Route
   '/503': typeof errors503Route
   '/setup': typeof SetupIndexRoute
-  '/canvas/$id': typeof AuthenticatedCanvasIdRoute
   '/director/assets': typeof AuthenticatedDirectorAssetsRoute
   '/director/settings': typeof AuthenticatedDirectorSettingsRoute
-  '/director/source-assets': typeof AuthenticatedDirectorSourceAssetsRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/try-on/duo': typeof AuthenticatedTryOnDuoRoute
   '/try-on/free': typeof AuthenticatedTryOnFreeRoute
@@ -349,9 +316,7 @@ export interface FileRoutesByTo {
   '/viral-hero/detail-page': typeof AuthenticatedViralHeroDetailPageRoute
   '/viral-hero/hero-design': typeof AuthenticatedViralHeroHeroDesignRoute
   '/viral-hero/hero-set': typeof AuthenticatedViralHeroHeroSetRoute
-  '/canvas': typeof AuthenticatedCanvasIndexRoute
   '/director': typeof AuthenticatedDirectorIndexRoute
-  '/model-services': typeof AuthenticatedModelServicesIndexRoute
   '/profile': typeof AuthenticatedProfileIndexRoute
   '/director/$category': typeof AuthenticatedDirectorCategoryIndexRoute
   '/director/$category/$projectId': typeof AuthenticatedDirectorCategoryProjectIdIndexRoute
@@ -374,11 +339,9 @@ export interface FileRoutesById {
   '/(errors)/500': typeof errors500Route
   '/(errors)/503': typeof errors503Route
   '/setup/': typeof SetupIndexRoute
-  '/_authenticated/canvas/$id': typeof AuthenticatedCanvasIdRoute
   '/_authenticated/director/$category': typeof AuthenticatedDirectorCategoryRouteWithChildren
   '/_authenticated/director/assets': typeof AuthenticatedDirectorAssetsRoute
   '/_authenticated/director/settings': typeof AuthenticatedDirectorSettingsRoute
-  '/_authenticated/director/source-assets': typeof AuthenticatedDirectorSourceAssetsRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/_authenticated/try-on/duo': typeof AuthenticatedTryOnDuoRoute
   '/_authenticated/try-on/free': typeof AuthenticatedTryOnFreeRoute
@@ -392,9 +355,7 @@ export interface FileRoutesById {
   '/_authenticated/viral-hero/detail-page': typeof AuthenticatedViralHeroDetailPageRoute
   '/_authenticated/viral-hero/hero-design': typeof AuthenticatedViralHeroHeroDesignRoute
   '/_authenticated/viral-hero/hero-set': typeof AuthenticatedViralHeroHeroSetRoute
-  '/_authenticated/canvas/': typeof AuthenticatedCanvasIndexRoute
   '/_authenticated/director/': typeof AuthenticatedDirectorIndexRoute
-  '/_authenticated/model-services/': typeof AuthenticatedModelServicesIndexRoute
   '/_authenticated/profile/': typeof AuthenticatedProfileIndexRoute
   '/_authenticated/director/$category/$projectId': typeof AuthenticatedDirectorCategoryProjectIdRouteWithChildren
   '/_authenticated/director/$category/': typeof AuthenticatedDirectorCategoryIndexRoute
@@ -417,11 +378,9 @@ export interface FileRouteTypes {
     | '/500'
     | '/503'
     | '/setup/'
-    | '/canvas/$id'
     | '/director/$category'
     | '/director/assets'
     | '/director/settings'
-    | '/director/source-assets'
     | '/errors/$error'
     | '/try-on/duo'
     | '/try-on/free'
@@ -435,9 +394,7 @@ export interface FileRouteTypes {
     | '/viral-hero/detail-page'
     | '/viral-hero/hero-design'
     | '/viral-hero/hero-set'
-    | '/canvas/'
     | '/director/'
-    | '/model-services/'
     | '/profile/'
     | '/director/$category/$projectId'
     | '/director/$category/'
@@ -458,10 +415,8 @@ export interface FileRouteTypes {
     | '/500'
     | '/503'
     | '/setup'
-    | '/canvas/$id'
     | '/director/assets'
     | '/director/settings'
-    | '/director/source-assets'
     | '/errors/$error'
     | '/try-on/duo'
     | '/try-on/free'
@@ -475,9 +430,7 @@ export interface FileRouteTypes {
     | '/viral-hero/detail-page'
     | '/viral-hero/hero-design'
     | '/viral-hero/hero-set'
-    | '/canvas'
     | '/director'
-    | '/model-services'
     | '/profile'
     | '/director/$category'
     | '/director/$category/$projectId'
@@ -499,11 +452,9 @@ export interface FileRouteTypes {
     | '/(errors)/500'
     | '/(errors)/503'
     | '/setup/'
-    | '/_authenticated/canvas/$id'
     | '/_authenticated/director/$category'
     | '/_authenticated/director/assets'
     | '/_authenticated/director/settings'
-    | '/_authenticated/director/source-assets'
     | '/_authenticated/errors/$error'
     | '/_authenticated/try-on/duo'
     | '/_authenticated/try-on/free'
@@ -517,9 +468,7 @@ export interface FileRouteTypes {
     | '/_authenticated/viral-hero/detail-page'
     | '/_authenticated/viral-hero/hero-design'
     | '/_authenticated/viral-hero/hero-set'
-    | '/_authenticated/canvas/'
     | '/_authenticated/director/'
-    | '/_authenticated/model-services/'
     | '/_authenticated/profile/'
     | '/_authenticated/director/$category/$projectId'
     | '/_authenticated/director/$category/'
@@ -656,25 +605,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedProfileIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/model-services/': {
-      id: '/_authenticated/model-services/'
-      path: '/model-services'
-      fullPath: '/model-services/'
-      preLoaderRoute: typeof AuthenticatedModelServicesIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
     '/_authenticated/director/': {
       id: '/_authenticated/director/'
       path: '/director'
       fullPath: '/director/'
       preLoaderRoute: typeof AuthenticatedDirectorIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/canvas/': {
-      id: '/_authenticated/canvas/'
-      path: '/canvas'
-      fullPath: '/canvas/'
-      preLoaderRoute: typeof AuthenticatedCanvasIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/viral-hero/hero-set': {
@@ -768,13 +703,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedErrorsErrorRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/director/source-assets': {
-      id: '/_authenticated/director/source-assets'
-      path: '/director/source-assets'
-      fullPath: '/director/source-assets'
-      preLoaderRoute: typeof AuthenticatedDirectorSourceAssetsRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
     '/_authenticated/director/settings': {
       id: '/_authenticated/director/settings'
       path: '/director/settings'
@@ -794,13 +722,6 @@ declare module '@tanstack/react-router' {
       path: '/director/$category'
       fullPath: '/director/$category'
       preLoaderRoute: typeof AuthenticatedDirectorCategoryRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/canvas/$id': {
-      id: '/_authenticated/canvas/$id'
-      path: '/canvas/$id'
-      fullPath: '/canvas/$id'
-      preLoaderRoute: typeof AuthenticatedCanvasIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/director/$category/': {
@@ -887,11 +808,9 @@ const AuthenticatedDirectorCategoryRouteWithChildren =
   )
 
 interface AuthenticatedRouteRouteChildren {
-  AuthenticatedCanvasIdRoute: typeof AuthenticatedCanvasIdRoute
   AuthenticatedDirectorCategoryRoute: typeof AuthenticatedDirectorCategoryRouteWithChildren
   AuthenticatedDirectorAssetsRoute: typeof AuthenticatedDirectorAssetsRoute
   AuthenticatedDirectorSettingsRoute: typeof AuthenticatedDirectorSettingsRoute
-  AuthenticatedDirectorSourceAssetsRoute: typeof AuthenticatedDirectorSourceAssetsRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
   AuthenticatedTryOnDuoRoute: typeof AuthenticatedTryOnDuoRoute
   AuthenticatedTryOnFreeRoute: typeof AuthenticatedTryOnFreeRoute
@@ -905,20 +824,15 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedViralHeroDetailPageRoute: typeof AuthenticatedViralHeroDetailPageRoute
   AuthenticatedViralHeroHeroDesignRoute: typeof AuthenticatedViralHeroHeroDesignRoute
   AuthenticatedViralHeroHeroSetRoute: typeof AuthenticatedViralHeroHeroSetRoute
-  AuthenticatedCanvasIndexRoute: typeof AuthenticatedCanvasIndexRoute
   AuthenticatedDirectorIndexRoute: typeof AuthenticatedDirectorIndexRoute
-  AuthenticatedModelServicesIndexRoute: typeof AuthenticatedModelServicesIndexRoute
   AuthenticatedProfileIndexRoute: typeof AuthenticatedProfileIndexRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
-  AuthenticatedCanvasIdRoute: AuthenticatedCanvasIdRoute,
   AuthenticatedDirectorCategoryRoute:
     AuthenticatedDirectorCategoryRouteWithChildren,
   AuthenticatedDirectorAssetsRoute: AuthenticatedDirectorAssetsRoute,
   AuthenticatedDirectorSettingsRoute: AuthenticatedDirectorSettingsRoute,
-  AuthenticatedDirectorSourceAssetsRoute:
-    AuthenticatedDirectorSourceAssetsRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
   AuthenticatedTryOnDuoRoute: AuthenticatedTryOnDuoRoute,
   AuthenticatedTryOnFreeRoute: AuthenticatedTryOnFreeRoute,
@@ -935,9 +849,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedViralHeroDetailPageRoute: AuthenticatedViralHeroDetailPageRoute,
   AuthenticatedViralHeroHeroDesignRoute: AuthenticatedViralHeroHeroDesignRoute,
   AuthenticatedViralHeroHeroSetRoute: AuthenticatedViralHeroHeroSetRoute,
-  AuthenticatedCanvasIndexRoute: AuthenticatedCanvasIndexRoute,
   AuthenticatedDirectorIndexRoute: AuthenticatedDirectorIndexRoute,
-  AuthenticatedModelServicesIndexRoute: AuthenticatedModelServicesIndexRoute,
   AuthenticatedProfileIndexRoute: AuthenticatedProfileIndexRoute,
 }
 

@@ -22,16 +22,13 @@ func TestPendingVideoRecoveryIsPrefixAgnostic(t *testing.T) {
 	original := model.DB
 	model.DB = db
 	t.Cleanup(func() { model.DB = original })
-	require.NoError(t, db.AutoMigrate(&model.DirectorVideoGeneration{}, &model.CanvasGeneration{}))
+	require.NoError(t, db.AutoMigrate(&model.DirectorVideoGeneration{}))
 
 	const legacy = "task_creative-fixture"
 	const external = "ark-123456"
 	for _, id := range []string{legacy, external} {
 		require.NoError(t, db.Create(&model.DirectorVideoGeneration{
 			TaskID: id, Status: model.DirectorGenStatusProcessing, UserID: 1,
-		}).Error)
-		require.NoError(t, db.Create(&model.CanvasGeneration{
-			TaskID: id, Status: model.DirectorGenStatusProcessing, Kind: "video", UserID: 1,
 		}).Error)
 	}
 	// 提交中但尚未拿到外部任务 ID 的记录同样要被发现，由恢复流程标记为待核查。
@@ -42,10 +39,6 @@ func TestPendingVideoRecoveryIsPrefixAgnostic(t *testing.T) {
 	director, err := model.ListPendingDirectorVideoGenerations()
 	require.NoError(t, err)
 	require.Len(t, director, 3)
-
-	canvas, err := model.ListPendingCanvasVideoGenerations()
-	require.NoError(t, err)
-	require.Len(t, canvas, 2)
 
 	// 已结束的任务不再进入恢复列表
 	require.NoError(t, db.Model(&model.DirectorVideoGeneration{}).Where("task_id = ?", legacy).

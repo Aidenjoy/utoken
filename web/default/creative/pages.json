@@ -1,12 +1,10 @@
 {
-  "home": "/canvas",
+  "home": "/director/drama",
   "workspace": [
-    "/canvas(/[0-9]+)?",
-    "/director(/(assets|source-assets|settings|(drama|ecommerce|ad|daily)(/[0-9]+(/episode/[0-9]+)?)?))?",
+    "/director(/(assets|settings|(drama|ecommerce|ad|daily)(/[0-9]+(/episode/[0-9]+)?)?))?",
     "/try-on/(model-studio|free|multi|duo)",
     "/viral-hero/(hero-design|hero-set|detail-page|detail-images)",
     "/viral-design/(fashion|merchandise|food|packaging)",
-    "/model-services",
     "/profile"
   ],
   "access": [

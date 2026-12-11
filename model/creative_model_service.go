@@ -130,9 +130,40 @@ func CreateCreativeModelService(userID int, service *CreativeModelService, apiKe
 	})
 }
 
+const utokenModelServiceName = "UToken"
+
+// SaveUtokenModelService keeps one encrypted, versioned model credential per login account.
+func SaveUtokenModelService(userID int, apiKey string) error {
+	baseURL, err := modelclient.NormalizeBaseURL(common.CreativeModelBaseURL)
+	if err != nil {
+		return err
+	}
+	var existing CreativeModelService
+	err = DB.Where("user_id = ? AND name = ?", userID, utokenModelServiceName).First(&existing).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return CreateCreativeModelService(userID, &CreativeModelService{Name: utokenModelServiceName, BaseURL: baseURL}, apiKey)
+	}
+	if err != nil {
+		return err
+	}
+	if key, err := decryptModelKey(existing.EncryptedKey); err == nil && key == apiKey && existing.BaseURL == baseURL {
+		return nil
+	}
+	_, err = UpdateCreativeModelService(userID, existing.ID, &CreativeModelServiceUpdate{Name: utokenModelServiceName, BaseURL: baseURL}, apiKey)
+	return err
+}
+
 func ListCreativeModelServices(userID int) ([]CreativeModelService, error) {
 	var services []CreativeModelService
-	err := DB.Where("user_id = ?", userID).Order("id ASC").Find(&services).Error
+	query := DB.Where("user_id = ?", userID)
+	if common.CreativeModelBaseURL != "" {
+		baseURL, err := modelclient.NormalizeBaseURL(common.CreativeModelBaseURL)
+		if err != nil {
+			return nil, err
+		}
+		query = query.Where("name = ? AND base_url = ?", utokenModelServiceName, baseURL)
+	}
+	err := query.Order("id ASC").Find(&services).Error
 	return services, err
 }
 
@@ -263,8 +294,18 @@ func ResolveCreativeModel(userID int, capability string) (modelclient.Config, er
 	default:
 		serviceID, modelName = settings.TextServiceID, settings.TextModel
 	}
+	if common.CreativeModelBaseURL != "" {
+		services, err := ListCreativeModelServices(userID)
+		if err != nil {
+			return modelclient.Config{}, err
+		}
+		if len(services) == 0 {
+			return modelclient.Config{}, errors.New("请重新登录获取模型凭据")
+		}
+		serviceID = services[0].ID
+	}
 	if serviceID <= 0 {
-		return modelclient.Config{}, fmt.Errorf("请先在模型服务配置中为%s选择服务", DirectorServiceLabel(capability))
+		return modelclient.Config{}, fmt.Errorf("请先为%s选择服务", DirectorServiceLabel(capability))
 	}
 	service, err := GetCreativeModelService(userID, serviceID)
 	if err != nil {
@@ -275,7 +316,7 @@ func ResolveCreativeModel(userID int, capability string) (modelclient.Config, er
 		modelName = serviceModel(service, capability)
 	}
 	if modelName == "" {
-		return modelclient.Config{}, fmt.Errorf("请先在模型服务配置中选择%s", DirectorServiceLabel(capability))
+		return modelclient.Config{}, fmt.Errorf("请先在模型设定中选择%s", DirectorServiceLabel(capability))
 	}
 	key, err := decryptModelKey(service.EncryptedKey)
 	if err != nil {

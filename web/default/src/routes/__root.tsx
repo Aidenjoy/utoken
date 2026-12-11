@@ -101,7 +101,7 @@ export const Route = createRootRouteWithContext<{
       setSetupStatusCache(true)
     }
 
-    if (pathname === '/' || pathname === '/index.html') {
+    if (['/', '/index.html', '/console', '/console/'].includes(pathname)) {
       throw redirect({ to: CREATIVE_HOME, search: true, replace: true })
     }
     if (!isCreativePage(pathname)) throw notFound()

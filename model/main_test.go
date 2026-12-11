@@ -47,8 +47,6 @@ func TestMain(m *testing.M) {
 		&CreativeModelService{},
 		&CreativeModelCredential{},
 		&CreativeModelCategoryOverride{},
-		&CanvasProject{},
-		&CanvasGeneration{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}

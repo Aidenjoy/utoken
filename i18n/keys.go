@@ -24,9 +24,3 @@ const (
 	MsgUserUsernameOrPasswordError = "user.username_or_password_error"
 	MsgUserSessionSaveFailed       = "user.session_save_failed"
 )
-
-// Smart canvas related messages
-const (
-	MsgCanvasUntitledTitle = "canvas.untitled_title"
-	MsgCanvasCopySuffix    = "canvas.copy_suffix"
-)

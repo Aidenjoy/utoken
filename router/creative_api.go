@@ -23,7 +23,6 @@ func setCreativeRouter(r *gin.Engine) {
 	// 创作平台只认自身会话 Cookie；媒体标签无法携带自定义头，故其 handler 使用会话兜底。
 	api.GET("/user/self", middleware.UserAuth(), controller.CreativeGetSelf)
 	api.PUT("/user/self", middleware.UserAuth(), controller.CreativeUpdateSelf)
-	registerCanvasRoutes(api)
 	registerSourceAssetRoutes(r)
 	registerDirectorRoutes(api)
 

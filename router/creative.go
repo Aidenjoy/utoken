@@ -11,7 +11,7 @@ import (
 func handleCreativePage(c *gin.Context) bool {
 	if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead {
 		switch c.Request.URL.Path {
-		case "/", "/index.html":
+		case "/", "/index.html", "/console", "/console/":
 			target := creative.Home()
 			if query := c.Request.URL.RawQuery; query != "" {
 				target += "?" + query
