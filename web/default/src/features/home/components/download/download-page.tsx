@@ -32,7 +32,6 @@ import { useDownloadConfig } from './use-download-config'
 
 const BRAND_NAME = '友药柜画布'
 const BRAND_LOGO = '/icon.png'
-const BRAND_FAVICON = '/icon.png?v=2'
 const SITE_TITLE = `${BRAND_NAME} · 客户端下载`
 const SITE_DESCRIPTION =
   '友药柜画布桌面客户端下载：支持 Windows（x64）、macOS（Apple 芯片）与 macOS（Intel），选择对应平台安装包即可开始使用。'
@@ -61,21 +60,11 @@ function upsertMeta(
   }
 }
 
-/** 下载页进入时设置独立的标题、图标和分享信息。 */
+/** 下载页进入时设置独立的标题和分享信息。 */
 function usePageMetadata() {
   useEffect(() => {
     const previousTitle = document.title
-    const favicons = document.head.querySelectorAll<HTMLLinkElement>(
-      'link[rel~="icon"]'
-    )
-    const previousFavicons = Array.from(favicons, (link) => ({
-      link,
-      href: link.href,
-    }))
     document.title = SITE_TITLE
-    favicons.forEach((link) => {
-      link.href = BRAND_FAVICON
-    })
     const cleanups = [
       upsertMeta('meta[name="title"]', 'name', 'title', SITE_TITLE),
       upsertMeta(
@@ -102,9 +91,6 @@ function usePageMetadata() {
     ]
     return () => {
       document.title = previousTitle
-      previousFavicons.forEach(({ link, href }) => {
-        link.href = href
-      })
       cleanups.forEach((cleanup) => cleanup())
     }
   }, [])
@@ -183,7 +169,7 @@ function HeroSection(props: {
       </p>
 
       <div className='mt-8 flex flex-col items-center gap-3'>
-        {hasUrl ? (
+        {hasUrl && (
           <a
             href={downloadUrl}
             download
@@ -193,7 +179,8 @@ function HeroSection(props: {
             下载 {detected ? TARGET_LABELS[detected] : '安装包'}
             {version ? ` · v${version}` : ''}
           </a>
-        ) : detected ? (
+        )}
+        {!hasUrl && detected && (
           <button
             type='button'
             disabled
@@ -203,7 +190,8 @@ function HeroSection(props: {
               ? `${TARGET_LABELS[detected]} 暂未发布`
               : '正在读取安装包'}
           </button>
-        ) : (
+        )}
+        {!hasUrl && !detected && (
           <a
             href='#downloads'
             className='inline-flex h-12 items-center justify-center rounded-xl bg-[#EC662A] px-7 text-[15px] font-medium text-white transition-colors hover:bg-[#d95a22]'

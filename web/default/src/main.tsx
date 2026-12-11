@@ -116,7 +116,10 @@ declare module '@tanstack/react-router' {
 }
 
 // Render the app
-const rootElement = document.getElementById('root')!
+const rootElement = document.querySelector('#root')
+if (!rootElement) {
+  throw new Error('Missing app root element')
+}
 // Set document.title and favicon from cached status, then refresh from network
 ;(function initSystemBranding() {
   try {
@@ -152,7 +155,11 @@ const rootElement = document.getElementById('root')!
             /* empty */
           }
         }
-        if (s?.logo) applyFaviconToDom(s.logo as string)
+        if (typeof s?.logo === 'string' && s.logo) {
+          applyFaviconToDom(s.logo)
+        } else if (s && isPublicLandingPath()) {
+          applyFaviconToDom('/icon.png?v=2')
+        }
       })
       .catch(() => {
         /* empty */

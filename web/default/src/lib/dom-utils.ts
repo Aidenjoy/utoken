@@ -19,8 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 /**
  * 是否为官网公开静态页（友药柜画布下载页）。
  *
- * 该页面的站点名、标题与图标全部来自自身静态资源，
- * 不允许后台 `/api/status` 的配置覆盖，避免线上露出旧品牌。
+ * 公开下载页有独立的页面标题。
  */
 export function isPublicLandingPath(
   pathname: string = typeof window === 'undefined' ? '' : window.location.pathname
@@ -30,7 +29,6 @@ export function isPublicLandingPath(
 
 export function applyFaviconToDom(url: string) {
   if (typeof document === 'undefined' || !url) return
-  if (isPublicLandingPath()) return
   try {
     const next = new URL(url, window.location.href).href
     const existing =
