@@ -31,6 +31,7 @@ import { useDetectedTarget } from './use-detected-target'
 import { useDownloadConfig } from './use-download-config'
 
 const BRAND_NAME = '友药柜画布'
+const BRAND_LOGO = '/icon.png'
 const SITE_TITLE = `${BRAND_NAME} · 客户端下载`
 const SITE_DESCRIPTION =
   '友药柜画布桌面客户端下载：支持 Windows（x64）、macOS（Apple 芯片）与 macOS（Intel），选择对应平台安装包即可开始使用。'
@@ -59,11 +60,14 @@ function upsertMeta(
   }
 }
 
-/** 下载页接管 <title> 与 OG/meta，离开时恢复原值。 */
+/** 下载页进入时设置独立的标题、图标和分享信息。 */
 function usePageMetadata() {
   useEffect(() => {
     const previousTitle = document.title
+    const favicon = document.head.querySelector<HTMLLinkElement>('link[rel~="icon"]')
+    const previousFavicon = favicon?.href
     document.title = SITE_TITLE
+    if (favicon) favicon.href = BRAND_LOGO
     const cleanups = [
       upsertMeta('meta[name="title"]', 'name', 'title', SITE_TITLE),
       upsertMeta(
@@ -84,12 +88,13 @@ function usePageMetadata() {
         'meta[property="og:image"]',
         'property',
         'og:image',
-        '/brand/appicon.png'
+        BRAND_LOGO
       ),
       upsertMeta('meta[name="theme-color"]', 'name', 'theme-color', '#EC662A'),
     ]
     return () => {
       document.title = previousTitle
+      if (favicon && previousFavicon) favicon.href = previousFavicon
       cleanups.forEach((cleanup) => cleanup())
     }
   }, [])
@@ -103,11 +108,11 @@ function BrandHeader() {
     <header className='border-border/60 bg-background/80 sticky top-0 z-10 border-b backdrop-blur'>
       <div className='mx-auto flex h-16 max-w-5xl items-center gap-3 px-5'>
         <img
-          src='/brand/logo.svg'
+          src={BRAND_LOGO}
           alt={`${BRAND_NAME} 标志`}
-          width={32}
-          height={32}
-          className='size-8'
+          width={236}
+          height={86}
+          className='h-8 w-auto'
         />
         <span className='text-[15px] font-semibold tracking-tight'>
           {BRAND_NAME}
@@ -154,11 +159,11 @@ function HeroSection(props: {
   return (
     <section className='mx-auto max-w-5xl px-5 pt-16 pb-10 text-center sm:pt-24'>
       <img
-        src='/brand/appicon.png'
+        src={BRAND_LOGO}
         alt={`${BRAND_NAME} 图标`}
-        width={88}
-        height={88}
-        className='mx-auto size-[72px] rounded-2xl shadow-[0_16px_40px_-24px_rgba(0,0,0,0.45)] sm:size-[88px]'
+        width={236}
+        height={86}
+        className='mx-auto h-auto w-48 sm:w-[236px]'
       />
       <h1 className='mt-7 text-3xl font-semibold tracking-tight sm:text-4xl'>
         {BRAND_NAME}
