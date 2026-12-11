@@ -119,7 +119,7 @@ function BrandHeader() {
           </span>
           {auth.user ? (
             <Link
-              to='/canvas'
+              to='/director'
               className='inline-flex h-9 items-center justify-center rounded-lg bg-[#EC662A] px-4 text-sm font-medium text-white transition-colors hover:bg-[#d95a22]'
             >
               进入工作台

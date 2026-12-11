@@ -22,6 +22,6 @@ import { Home } from '@/features/home'
 
 export const Route = createFileRoute('/')({
   // 官网是公开的下载页：无论是否已登录都停留在此处，不做自动跳转。
-  // 已登录用户可通过导航或直接访问 /canvas 进入智能画布。
+  // 已登录用户可通过工作台入口进入短剧视频。
   component: Home,
 })

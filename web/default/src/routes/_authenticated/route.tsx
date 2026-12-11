@@ -39,7 +39,7 @@ export const Route = createFileRoute('/_authenticated')({
     }
 
     if (auth.user.role < ROLE.ADMIN && /^\/(keys|playground|chat|chat2link|dashboard\/[^/]+)(\/|$)/.test(location.pathname)) {
-      throw redirect({ to: '/canvas' })
+      throw redirect({ to: '/director' })
     }
 
     // 本地有用户信息，但需要验证 session 是否有效（每个会话只验证一次）

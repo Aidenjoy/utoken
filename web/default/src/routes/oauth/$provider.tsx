@@ -144,7 +144,7 @@ function OAuthCallback() {
       }
 
       const redirectAfterLogin = (target?: string) => {
-        const to = target || search?.redirect || '/canvas'
+        const to = target || search?.redirect || '/director'
         safeNavigate(to)
         toast.success(i18next.t('Signed in successfully!'))
       }

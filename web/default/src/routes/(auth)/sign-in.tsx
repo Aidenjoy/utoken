@@ -34,7 +34,7 @@ export const Route = createFileRoute('/(auth)/sign-in')({
 
     // 如果已经有用户信息，说明已登录
     if (auth.user) {
-      throw redirect({ to: search?.redirect || '/canvas', replace: true })
+      throw redirect({ to: search?.redirect || '/director', replace: true })
     }
   },
 })
