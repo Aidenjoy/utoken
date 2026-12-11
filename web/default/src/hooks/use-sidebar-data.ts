@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   ZoomIn,
-  Workflow,
   Utensils,
   UserRound,
   ShoppingCart,
@@ -64,11 +63,6 @@ export function useSidebarData(): SidebarData {
       id: 'director',
       title: t('Video Factory'),
       items: [
-        {
-          title: t('Smart Canvas'),
-          url: '/canvas',
-          icon: Workflow,
-        },
         {
           title: t('Short Drama'),
           url: '/director/drama',
