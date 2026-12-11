@@ -2,24 +2,24 @@
   "items": [
     {
       "key": "windows-x64",
-      "version": "",
+      "version": "1.0.0",
       "size": "",
       "updatedAt": "",
-      "url": ""
+      "url": "https://rental-machine.oss-cn-beijing.aliyuncs.com/uyaoguicanvas/uyaogui-canvas-1.0.0-x64-Setup.exe"
     },
     {
       "key": "macos-arm64",
-      "version": "",
+      "version": "1.0.0",
       "size": "",
       "updatedAt": "",
-      "url": ""
+      "url": "https://rental-machine.oss-cn-beijing.aliyuncs.com/uyaoguicanvas/uyaogui-canvas-1.0.0-arm64.dmg"
     },
     {
       "key": "macos-x64",
-      "version": "",
+      "version": "1.0.0",
       "size": "",
       "updatedAt": "",
-      "url": ""
+      "url": "https://rental-machine.oss-cn-beijing.aliyuncs.com/uyaoguicanvas/uyaogui-canvas-1.0.0-x64.dmg"
     }
   ]
 }
