@@ -61,3 +61,7 @@ utoken-app/
 
 # 测试证据（本地自测产物，不提交）
 test-evidence/
+
+# 跨库同步工具：含数据库密码的配置与目标库备份，不入库
+/synctool/config.ini
+/synctool/backups/
