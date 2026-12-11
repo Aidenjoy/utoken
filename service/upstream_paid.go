@@ -26,7 +26,8 @@ import (
 type UpstreamSnapshot struct {
 	Paid       int     // 渠道实收 = 应收 − 抵扣
 	Ratio      float64 // 快照因子（窗口内 1，窗口外进货折扣）
-	Receivable int     // 渠道应收（官方价 × 因子，带符号）
+	Official   int     // 官方价基准（decimal 半入取整后的整数，与下游原价同基数）
+	Receivable int     // 渠道应收（整数官方价 × 因子，带符号）
 	Deducted   int     // 本行余额抵扣（带符号，退款冲销为负）
 	FullPrice  bool    // 请求时刻在未优惠时间窗口内
 	Clamp      *common.QuotaClamp
@@ -40,6 +41,9 @@ func computeUpstreamSnapshot(channelId int, modelName string, officialQuota deci
 	if officialQuota.IsZero() {
 		return UpstreamSnapshot{}, false
 	}
+	// 官方价先半入取整成整数基数：渠道折扣与下游用户折扣共用 QuotaScale
+	// 作用于同一整数，同折扣时应收与下游扣费逐 quota 相等，快照可复算。
+	official, officialClamp := common.QuotaFromDecimalChecked(officialQuota)
 	credit := model.GetChannelDiscountCredit(channelId)
 	fullPrice := credit.FullPriceAt(time.Now().Unix())
 	var ratio float64
@@ -47,14 +51,17 @@ func computeUpstreamSnapshot(channelId int, modelName string, officialQuota deci
 	var clamp *common.QuotaClamp
 	if fullPrice {
 		ratio = 1
-		receivable, clamp = common.QuotaFromDecimalChecked(officialQuota)
+		receivable, clamp = official, officialClamp
 	} else {
 		var ok bool
 		ratio, ok = model.GetChannelUpstreamDiscountRatio(channelId, modelName)
 		if !ok {
 			return UpstreamSnapshot{}, false
 		}
-		receivable, clamp = common.QuotaFromDecimalChecked(officialQuota.Mul(decimal.NewFromFloat(ratio)))
+		receivable, clamp = common.QuotaScaleChecked(official, ratio)
+	}
+	if clamp == nil {
+		clamp = officialClamp
 	}
 	deducted, err := model.ApplyChannelCredit(channelId, receivable, nil)
 	if err != nil {
@@ -65,6 +72,7 @@ func computeUpstreamSnapshot(channelId int, modelName string, officialQuota deci
 	return UpstreamSnapshot{
 		Paid:       receivable - deducted,
 		Ratio:      ratio,
+		Official:   official,
 		Receivable: receivable,
 		Deducted:   deducted,
 		FullPrice:  fullPrice,
@@ -85,16 +93,12 @@ func attachUpstreamPaid(other map[string]interface{}, channelId int, modelName s
 	if !ok {
 		return
 	}
-	official, officialClamp := common.QuotaFromDecimalChecked(officialQuota)
-	if snapshot.Clamp == nil {
-		snapshot.Clamp = officialClamp
-	}
 	adminInfo, ok := other["admin_info"].(map[string]interface{})
 	if !ok || adminInfo == nil {
 		adminInfo = map[string]interface{}{}
 		other["admin_info"] = adminInfo
 	}
-	model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, snapshot.Paid, snapshot.Ratio, official, snapshot.Receivable, snapshot.Deducted, snapshot.FullPrice)
+	model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, snapshot.Paid, snapshot.Ratio, snapshot.Official, snapshot.Receivable, snapshot.Deducted, snapshot.FullPrice)
 	attachQuotaSaturationToOther(other, snapshot.Clamp)
 }
 

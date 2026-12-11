@@ -47,6 +47,42 @@ func TestQuotaFromDecimal(t *testing.T) {
 	assert.Equal(t, MinQuota, QuotaFromDecimal(decimal.NewFromInt(-2000).Mul(decimal.NewFromFloat(1.8446744073686647e19))))
 }
 
+// TestQuotaScale 锁定统一取整契约：下游用户折扣与渠道进货折扣共用同一整数
+// 基数 + 同一 float 取整路径，同折扣结果逐 quota 相等；恰 .5 边界以 float
+// 乘积为准（与精确 decimal 乘法分叉的行两侧也必须同舍同入）。
+func TestQuotaScale(t *testing.T) {
+	cases := []struct {
+		quota int
+		ratio float64
+		want  int
+	}{
+		{5037, 0.31, 1561},
+		{1000, 0.5, 500},
+		{-5037, 0.31, -1561},
+		{0, 0.31, 0},
+		{5037, 1, 5037},
+		// 50×0.29 的 float 积为 14.4999…（舍），精确 decimal 积 14.5（入）：
+		// 统一走 float 路径后两侧同为 14，不再产生 1 quota 利润噪声。
+		{50, 0.29, 14},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, QuotaScale(tc.quota, tc.ratio), "quota=%d ratio=%v", tc.quota, tc.ratio)
+	}
+	assert.Equal(t, ApplyModelDiscount(5037, 0.31), QuotaScale(5037, 0.31))
+	assert.Equal(t, ApplyModelDiscount(50, 0.29), QuotaScale(50, 0.29))
+
+	quota, clamp := QuotaScaleChecked(MaxQuota, 2)
+	assert.Equal(t, MaxQuota, quota)
+	if assert.NotNil(t, clamp) {
+		assert.Equal(t, QuotaClampOverflow, clamp.Kind)
+	}
+	quota, clamp = QuotaScaleChecked(100, math.NaN())
+	assert.Equal(t, 0, quota)
+	if assert.NotNil(t, clamp) {
+		assert.Equal(t, QuotaClampNaN, clamp.Kind)
+	}
+}
+
 // TestQuotaFromFloatChecked verifies the clamp descriptor is nil in range and
 // carries the correct kind/clamped value on saturation, so billing callers can
 // audit the event.

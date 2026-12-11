@@ -144,7 +144,22 @@ func ApplyModelDiscount(quota int, discount float64) int {
 	if quota <= 0 || math.IsNaN(discount) || discount <= 0 || discount >= 1 {
 		return quota
 	}
-	return QuotaRound(float64(quota) * discount)
+	return QuotaScale(quota, discount)
+}
+
+// QuotaScale 把已取整的整数 quota 按比例缩放（半入取整 + 饱和）。下游用户
+// 折扣与渠道进货折扣必须共用本函数作用于同一整数基数：同折扣时两侧扣费/
+// 成本逐 quota 相等（利润恒 0），且快照可由落库整数×落库折扣精确复算。
+// 不走 decimal 乘法：float 与 decimal 在恰 .5 边界的取整会分叉。
+func QuotaScale(quota int, ratio float64) int {
+	quota, _ = QuotaScaleChecked(quota, ratio)
+	return quota
+}
+
+// QuotaScaleChecked is QuotaScale but also returns a non-nil *QuotaClamp when
+// the value was clamped, so billing callers can audit it.
+func QuotaScaleChecked(quota int, ratio float64) (int, *QuotaClamp) {
+	return QuotaRoundChecked(float64(quota) * ratio)
 }
 
 // SubscriptionQuotaWithMarkup 将原始正额度按套餐加价百分比换算为实际扣费额度。

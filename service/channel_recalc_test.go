@@ -641,3 +641,45 @@ func TestChannelRecalcBackfillMarkerRederive(t *testing.T) {
 	assert.Equal(t, int64(12300), receivable)
 	assert.Equal(t, int64(0), used)
 }
+
+// TestChannelRecalcRoundingBaseConvergence 锁定统一取整基数后的重算收敛：
+// 历史实时快照的应收若由旧 decimal 乘法写入（恰 .5 边界多 1 quota），重算
+// 按 QuotaScale(落库整数官方价, 折扣) 收敛到与下游扣费逐 quota 相等，利润归 0；
+// 官方价实时快照不被重写，收敛后幂等零写入。
+func TestChannelRecalcRoundingBaseConvergence(t *testing.T) {
+	truncate(t)
+	seedChannel(t, 1)
+	seedUpstreamDiscount(t, 1, "test-model", 0.29)
+
+	// 50×0.29：旧 decimal 路径 round(14.5)=15，下游 float 路径 round(14.4999…)=14。
+	live := &model.Log{
+		CreatedAt: 1000, Type: model.LogTypeConsume, UserId: 1, Username: "u1",
+		ModelName: "test-model", Quota: 14, ChannelId: 1, PromptTokens: 100,
+		Other: `{"admin_info":{"upstream_official_quota":50,"upstream_discount":0.29,"channel_receivable_quota":15,"upstream_paid_quota":15}}`,
+	}
+	require.NoError(t, model.LOG_DB.Create(live).Error)
+
+	_, result := executeChannelRecalc(t, ChannelRecalcPayload{ChannelId: 1})
+	assert.Equal(t, ChannelRecalcPhaseCompleted, result.Phase)
+	assert.Equal(t, 1, result.Updated)
+
+	s := recalcLogSnapshot(t, live.Id)
+	assert.Equal(t, float64(50), s["upstream_official_quota"], "实时官方价快照不被重写")
+	assert.Equal(t, float64(14), s["channel_receivable_quota"], "QuotaScale(50,0.29)=14，与下游同舍入")
+	assert.Equal(t, float64(14), s["upstream_paid_quota"], "无余额不抵扣")
+	assert.NotContains(t, s, "official_backfilled")
+	assert.Equal(t, common.ApplyModelDiscount(50, 0.29), int(s["channel_receivable_quota"].(float64)), "同折扣应收==下游扣费")
+
+	var row model.Log
+	require.NoError(t, model.LOG_DB.First(&row, live.Id).Error)
+	assert.Equal(t, 14, row.Quota, "下游计费金额绝不触碰")
+	assert.Equal(t, row.Quota, int(s["upstream_paid_quota"].(float64)), "利润恒 0")
+
+	receivable, used := recalcChannelCounters(t, 1)
+	assert.Equal(t, int64(14), receivable)
+	assert.Equal(t, int64(0), used)
+
+	_, again := executeChannelRecalc(t, ChannelRecalcPayload{ChannelId: 1})
+	assert.Equal(t, ChannelRecalcPhaseCompleted, again.Phase)
+	assert.Equal(t, 0, again.Updated, "收敛后幂等零写入")
+}

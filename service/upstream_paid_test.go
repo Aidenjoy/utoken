@@ -96,8 +96,24 @@ func TestAttachUpstreamPaid(t *testing.T) {
 		other := map[string]interface{}{}
 		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(1<<40))
 		adminInfo := adminInfoOf(t, other)
-		assert.Equal(t, common.MaxQuota, adminInfo["upstream_paid_quota"])
+		// 官方价钳到 MaxQuota 后，应收由钳后整数×折扣复算（饱和审计保留）。
+		assert.Equal(t, common.MaxQuota, adminInfo["upstream_official_quota"])
+		assert.Equal(t, common.QuotaScale(common.MaxQuota, 0.8), adminInfo["upstream_paid_quota"])
 		assert.Contains(t, adminInfo, "quota_saturation")
+	})
+
+	t.Run("应收与下游折扣同基数同取整", func(t *testing.T) {
+		seedUpstreamDiscount(t, 1, "test-model", 0.31)
+		other := map[string]interface{}{}
+		// 官方价 decimal 5037.48：先半入成 5037，再与下游同函数乘 0.31。
+		attachUpstreamPaid(other, 1, "test-model", decimal.RequireFromString("5037.48"))
+		adminInfo := adminInfoOf(t, other)
+		assert.Equal(t, 5037, adminInfo["upstream_official_quota"])
+		assert.Equal(t, 1561, adminInfo["channel_receivable_quota"], "round(5037×0.31)=1561，而非 round(5037.48×0.31)=1562")
+		assert.Equal(t, 1561, adminInfo["upstream_paid_quota"], "无余额不抵扣")
+		assert.Equal(t, common.ApplyModelDiscount(5037, 0.31), adminInfo["channel_receivable_quota"], "同折扣时应收==下游扣费，利润恒 0")
+		// 快照自洽：落库整数官方价×落库折扣可精确复算应收。
+		assert.Equal(t, common.QuotaScale(adminInfo["upstream_official_quota"].(int), adminInfo["upstream_discount"].(float64)), adminInfo["channel_receivable_quota"])
 	})
 }
 

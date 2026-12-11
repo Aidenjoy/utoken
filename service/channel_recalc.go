@@ -344,10 +344,12 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 			var newReceivable int
 			if fullPrice {
 				newRatio = 1
-				newReceivable = common.QuotaFromDecimal(decimal.NewFromInt(int64(official)))
+				newReceivable = official
 			} else if ratio, configured := discounts[log.ModelName]; configured {
 				newRatio = ratio
-				newReceivable = common.QuotaFromDecimal(decimal.NewFromInt(int64(official)).Mul(decimal.NewFromFloat(ratio)))
+				// 与下游用户折扣同基数同取整（QuotaScale 作用于落库整数官方价），
+				// 同折扣时应收与下游扣费逐 quota 相等，利润恒 0。
+				newReceivable = common.QuotaScale(official, ratio)
 			} else {
 				// 当前折扣缺失键：不重定价，按既有快照参与累计（保持计数器与行一致）。
 				if hasOldPaid {
