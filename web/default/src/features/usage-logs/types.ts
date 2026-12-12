@@ -152,6 +152,7 @@ export interface LogOtherData {
     // channel_receivable_quota = 渠道应收（tokens × 官方价 × 快照因子）。
     // channel_credit_deducted = 本行余额抵扣（仅非 0 时写入，退款为负）。
     // channel_full_price = 请求落在未优惠时间窗口内（仅 true 时写入）。
+    // upstream_offpeak = 分时计价模型按空闲时段半价计（仅 true 时写入）。
     // 未配置折扣的模型/历史行缺失这些键，前端显示「—」。
     upstream_paid_quota?: number
     upstream_discount?: number
@@ -159,6 +160,7 @@ export interface LogOtherData {
     channel_receivable_quota?: number
     channel_credit_deducted?: number
     channel_full_price?: boolean
+    upstream_offpeak?: boolean
   }
   // Language-independent operation descriptor (audit/login logs).
   // Frontend renders localized content from action + params via i18n templates.

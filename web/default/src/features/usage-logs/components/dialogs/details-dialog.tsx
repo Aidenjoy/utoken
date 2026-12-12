@@ -792,6 +792,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
             {adminInfo.channel_full_price === true && (
               <DetailRow label={t('No-Discount Window')} value={t('Yes')} />
             )}
+            {adminInfo.upstream_offpeak === true && (
+              <DetailRow label={t('Off-peak Hours')} value={t('Yes')} />
+            )}
             {adminInfo.upstream_official_quota != null && (
               <DetailRow
                 label={t('Model Official Price')}

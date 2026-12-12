@@ -68,6 +68,12 @@ type Channel struct {
 	// 属平台机密：MaskedJSON 掩码 + 专用读写接口，同 UpstreamPrices。
 	UpstreamDiscounts MaskedJSON `json:"upstream_discounts" gorm:"column:upstream_discounts;type:text"`
 
+	// UpstreamOffpeakModels 是渠道启用「分时计价」的模型集合（JSON 字符串数组）。
+	// 启用模型在空闲时段（北京时间判定，见 operation_setting.UpstreamOffpeakAt）
+	// 应收因子再乘 UpstreamOffpeakFactor（DeepSeek 式忙闲半价，只影响渠道侧）。
+	// 属平台机密：MaskedJSON 掩码 + 专用读写接口，同 UpstreamDiscounts。
+	UpstreamOffpeakModels MaskedJSON `json:"upstream_offpeak_models" gorm:"column:upstream_offpeak_models;type:text"`
+
 	// 上游测试期运行时计数器（配置见 dto.UpstreamTestSettings，存 settings JSON）。
 	// 日志有清理与聚合行数上限，累计消耗必须持久化在渠道行上；对账以计数器为权威。
 	// 只由结算钩子原子累加，通用渠道编辑端点清零保护（clearChannelReadOnlyFields）。
@@ -227,6 +233,39 @@ func GetUpstreamDiscountTrialChannelIds() ([]int, error) {
 		}
 	}
 	return ids, nil
+}
+
+// GetChannelUpstreamOffpeakModelsRaw 直读渠道分时计价模型集合 JSON（绕过
+// MaskedJSON 掩码），未配置时返回 nil。仅限管理端专用接口与计费快照内部使用。
+func GetChannelUpstreamOffpeakModelsRaw(channelId int) ([]string, error) {
+	// 历史渠道行该列为 NULL（ALTER TABLE 新增列无默认值），用 sql.NullString 容忍。
+	var raw sql.NullString
+	err := DB.Table("channels").Select("upstream_offpeak_models").Where("id = ?", channelId).Scan(&raw).Error
+	if err != nil {
+		return nil, err
+	}
+	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
+		return nil, nil
+	}
+	var models []string
+	if err := common.UnmarshalJsonStr(raw.String, &models); err != nil {
+		return nil, err
+	}
+	return models, nil
+}
+
+// SaveChannelUpstreamOffpeakModels 落库渠道分时计价模型集合（nil/空 视为清空）。
+// 用 map 定向更新单列，避免 Save 整行把其他 MaskedJSON/敏感列回写掩码空值。
+func SaveChannelUpstreamOffpeakModels(channelId int, models []string) error {
+	raw := ""
+	if len(models) > 0 {
+		data, err := common.Marshal(models)
+		if err != nil {
+			return err
+		}
+		raw = string(data)
+	}
+	return DB.Table("channels").Where("id = ?", channelId).Update("upstream_offpeak_models", raw).Error
 }
 
 // SaveChannelUpstreamDiscounts 落库渠道进货折扣（nil/空 视为清空）。

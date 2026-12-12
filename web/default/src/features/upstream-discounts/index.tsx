@@ -16,22 +16,37 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { CalendarDays } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
+import { Button } from '@/components/ui/button'
 
 import { UpstreamDiscountsTable } from './components/upstream-discounts-table'
+import { UpstreamHolidayDialog } from './components/upstream-holiday-dialog'
 
 export function UpstreamDiscounts() {
   const { t } = useTranslation()
+  const [holidayOpen, setHolidayOpen] = useState(false)
   return (
     <SectionPageLayout fixedContent>
       <SectionPageLayout.Title>
         {t('Channel Discounts')}
       </SectionPageLayout.Title>
+      <SectionPageLayout.Actions>
+        <Button variant='outline' onClick={() => setHolidayOpen(true)}>
+          <CalendarDays className='size-4' />
+          {t('Holiday Calendar')}
+        </Button>
+      </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
         <UpstreamDiscountsTable />
       </SectionPageLayout.Content>
+      <UpstreamHolidayDialog
+        open={holidayOpen}
+        onOpenChange={setHolidayOpen}
+      />
     </SectionPageLayout>
   )
 }

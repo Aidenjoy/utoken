@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/shopspring/decimal"
@@ -22,7 +23,8 @@ import (
 // 口径：
 //   - 渠道应收 = 官方价基准 × 因子；行时间落在渠道任一「未优惠时间」窗口内
 //     因子 1（100% 官方价），否则按渠道当前进货折扣（缺失键的行不重定价，
-//     按既有快照参与累计）；
+//     按既有快照参与累计）；启用分时计价的模型按行时间判定忙闲，空闲时段
+//     因子再乘 UpstreamOffpeakFactor（窗口内同样生效，与热路径同口径）；
 //   - 官方价基准优先取日志自带 upstream_official_quota 快照（带符号）；
 //     老日志无快照（或快照带 official_backfilled 标记，属可重推的估算值）时
 //     按 tokens × 当前模型官方价反推（按次价优先，否则与实时计费同口径：
@@ -212,7 +214,16 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 		failSystemTask(task, runnerID, err)
 		return
 	}
-	if len(discounts) == 0 && credit.TotalQuota == 0 && len(credit.Windows) == 0 {
+	offpeakList, err := model.GetChannelUpstreamOffpeakModelsRaw(payload.ChannelId)
+	if err != nil {
+		failSystemTask(task, runnerID, err)
+		return
+	}
+	offpeakModels := make(map[string]bool, len(offpeakList))
+	for _, name := range offpeakList {
+		offpeakModels[name] = true
+	}
+	if len(discounts) == 0 && len(offpeakModels) == 0 && credit.TotalQuota == 0 && len(credit.Windows) == 0 {
 		// 渠道无任何折扣/优惠配置：无快照可重算，直接完成（不触碰计数器）。
 		finishChannelRecalc(ctx, task, runnerID, &state, ChannelRecalcPhaseCompleted, false)
 		return
@@ -309,6 +320,7 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 			oldDeducted, _ := channelRecalcQuotaValue(adminInfo, "channel_credit_deducted")
 			oldRatio := channelRecalcRatioValue(adminInfo["upstream_discount"])
 			oldFullPrice, _ := adminInfo["channel_full_price"].(bool)
+			oldOffpeak, _ := adminInfo["upstream_offpeak"].(bool)
 
 			official, hasOfficial := channelRecalcQuotaValue(adminInfo, "upstream_official_quota")
 			oldOfficial := official
@@ -340,16 +352,12 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 			}
 
 			fullPrice := credit.FullPriceAt(log.CreatedAt)
+			offpeak := offpeakModels[log.ModelName] && operation_setting.UpstreamOffpeakAt(log.CreatedAt)
 			var newRatio float64
-			var newReceivable int
 			if fullPrice {
 				newRatio = 1
-				newReceivable = official
 			} else if ratio, configured := discounts[log.ModelName]; configured {
 				newRatio = ratio
-				// 与下游用户折扣同基数同取整（QuotaScale 作用于落库整数官方价），
-				// 同折扣时应收与下游扣费逐 quota 相等，利润恒 0。
-				newReceivable = common.QuotaScale(official, ratio)
 			} else {
 				// 当前折扣缺失键：不重定价，按既有快照参与累计（保持计数器与行一致）。
 				if hasOldPaid {
@@ -365,6 +373,15 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 					}
 				}
 				continue
+			}
+			if offpeak {
+				newRatio *= operation_setting.UpstreamOffpeakFactor
+			}
+			// 与下游用户折扣同基数同取整（QuotaScale 作用于落库整数官方价），
+			// 同折扣且非空闲时应收与下游扣费逐 quota 相等，利润恒 0。
+			newReceivable := official
+			if newRatio != 1 {
+				newReceivable = common.QuotaScale(official, newRatio)
 			}
 
 			// 按序重放余额抵扣（余额 B 不过期；退款行按原消费行快照精确回补）。
@@ -406,10 +423,10 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 			markerAdded := backfilled && !markedBackfill
 			if !markerAdded && newPaid == oldPaid && newRatio == oldRatio &&
 				newReceivable == oldReceivable && deducted == oldDeducted && fullPrice == oldFullPrice &&
-				official == oldOfficial {
+				offpeak == oldOffpeak && official == oldOfficial {
 				continue
 			}
-			model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, newPaid, newRatio, official, newReceivable, deducted, fullPrice)
+			model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, newPaid, newRatio, official, newReceivable, deducted, fullPrice, offpeak)
 			data, err := common.Marshal(other)
 			if err != nil {
 				continue

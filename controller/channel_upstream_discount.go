@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -39,6 +40,14 @@ func GetChannelUpstreamDiscounts(c *gin.Context) {
 	if discounts == nil {
 		discounts = model.ChannelUpstreamDiscounts{}
 	}
+	offpeakModels, err := model.GetChannelUpstreamOffpeakModelsRaw(channelId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if offpeakModels == nil {
+		offpeakModels = make([]string, 0)
+	}
 	models := make([]string, 0)
 	for _, name := range strings.Split(channel.Models, ",") {
 		if name = strings.TrimSpace(name); name != "" {
@@ -49,10 +58,11 @@ func GetChannelUpstreamDiscounts(c *gin.Context) {
 		"success": true,
 		"message": "",
 		"data": gin.H{
-			"channel_id":   channelId,
-			"channel_name": channel.Name,
-			"models":       models,
-			"discounts":    discounts,
+			"channel_id":     channelId,
+			"channel_name":   channel.Name,
+			"models":         models,
+			"discounts":      discounts,
+			"offpeak_models": offpeakModels,
 		},
 	})
 }
@@ -83,8 +93,9 @@ func GetUpstreamDiscountsStatus(c *gin.Context) {
 }
 
 type saveChannelUpstreamDiscountsRequest struct {
-	ChannelId int                            `json:"channel_id"`
-	Discounts model.ChannelUpstreamDiscounts `json:"discounts"`
+	ChannelId     int                            `json:"channel_id"`
+	Discounts     model.ChannelUpstreamDiscounts `json:"discounts"`
+	OffpeakModels []string                       `json:"offpeak_models"`
 }
 
 // validateChannelUpstreamDiscounts 校验进货折扣：ratio 必须是 [0,1] 的有限数。
@@ -104,8 +115,10 @@ func validateChannelUpstreamDiscounts(discounts model.ChannelUpstreamDiscounts) 
 	return nil
 }
 
-// SaveChannelUpstreamDiscounts 保存渠道进货折扣。折扣在计费热路径走渠道缓存，
-// 保存后必须 InitChannelCache 广播失效，否则多节点会用旧折扣快照。
+// SaveChannelUpstreamDiscounts 保存渠道进货折扣与分时计价模型集合。折扣在
+// 计费热路径走渠道缓存，保存后必须 InitChannelCache 广播失效，否则多节点
+// 会用旧折扣快照。启用分时的模型必须有折扣键（否则空闲半价无从记录），
+// 缺失时服务端自动补 1.0（与前端「勾选行 100% 也提交」同口径）。
 func SaveChannelUpstreamDiscounts(c *gin.Context) {
 	var req saveChannelUpstreamDiscountsRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
@@ -120,7 +133,34 @@ func SaveChannelUpstreamDiscounts(c *gin.Context) {
 		common.ApiErrorMsg(c, err.Error())
 		return
 	}
+	offpeakModels := make([]string, 0, len(req.OffpeakModels))
+	seen := make(map[string]bool, len(req.OffpeakModels))
+	for _, name := range req.OffpeakModels {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			common.ApiErrorMsg(c, "分时计价模型名不能为空")
+			return
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		offpeakModels = append(offpeakModels, name)
+	}
+	sort.Strings(offpeakModels)
+	if len(offpeakModels) > 0 && req.Discounts == nil {
+		req.Discounts = model.ChannelUpstreamDiscounts{}
+	}
+	for _, name := range offpeakModels {
+		if _, ok := req.Discounts[name]; !ok {
+			req.Discounts[name] = 1
+		}
+	}
 	if err := model.SaveChannelUpstreamDiscounts(req.ChannelId, req.Discounts); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := model.SaveChannelUpstreamOffpeakModels(req.ChannelId, offpeakModels); err != nil {
 		common.ApiError(c, err)
 		return
 	}

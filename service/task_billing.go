@@ -745,7 +745,7 @@ func backfillTaskUpstreamPaid(ctx context.Context, task *model.Task, taskResult 
 	if snapshot.Clamp == nil {
 		snapshot.Clamp = officialClamp
 	}
-	if _, err := model.UpdateTaskConsumeLogUpstreamPaid(task.TaskID, snapshot.Paid, snapshot.Ratio, official, snapshot.Receivable, snapshot.Deducted, snapshot.FullPrice, snapshot.Clamp); err != nil {
+	if _, err := model.UpdateTaskConsumeLogUpstreamPaid(task.TaskID, snapshot.Paid, snapshot.Ratio, official, snapshot.Receivable, snapshot.Deducted, snapshot.FullPrice, snapshot.Offpeak, snapshot.Clamp); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("回填任务上游支付快照失败 task %s: %s", task.TaskID, err.Error()))
 	}
 	if err := task.UpdateUpstreamPaid(snapshot.Paid, snapshot.Ratio, snapshot.Receivable, snapshot.Deducted); err != nil {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/shopspring/decimal"
 )
@@ -14,7 +15,9 @@ import (
 // 折扣、工具附加费与订阅加价（那些是售价侧概念）；含模型自身补全/缓存/音频
 // 倍率与任务秒数/分辨率倍率（官方价的组成部分）。
 // 因子口径：请求时刻落在渠道任一「未优惠时间」窗口内按 100% 原价（因子 1），
-// 否则乘以渠道当前进货折扣（缺失键不记录快照）。
+// 否则乘以渠道当前进货折扣（缺失键不记录快照）；启用分时计价的模型在空闲
+// 时段（北京时间判定）再乘 UpstreamOffpeakFactor（窗口内同样生效，空闲半价
+// 是官方定价属性而非渠道优惠）。
 // 渠道实收 = 渠道应收 − 余额抵扣：渠道全部有效优惠记录的金额累加为余额 B，
 // 从渠道第一条日志起按序累计应收，抵扣前余额 = max(0, B − 之前累计应收)，
 // 本行抵扣 = min(应收, 抵扣前余额)，余额不过期。抵扣经渠道行计数器行锁
@@ -25,11 +28,12 @@ import (
 // UpstreamSnapshot 一次请求的渠道成本快照（写入日志 admin_info / 任务列）。
 type UpstreamSnapshot struct {
 	Paid       int     // 渠道实收 = 应收 − 抵扣
-	Ratio      float64 // 快照因子（窗口内 1，窗口外进货折扣）
+	Ratio      float64 // 快照因子（窗口内 1，窗口外进货折扣；空闲时段再乘分时系数）
 	Official   int     // 官方价基准（decimal 半入取整后的整数，与下游原价同基数）
 	Receivable int     // 渠道应收（整数官方价 × 因子，带符号）
 	Deducted   int     // 本行余额抵扣（带符号，退款冲销为负）
 	FullPrice  bool    // 请求时刻在未优惠时间窗口内
+	Offpeak    bool    // 分时模型且请求时刻在空闲时段（半价已计入 Ratio）
 	Clamp      *common.QuotaClamp
 }
 
@@ -38,6 +42,12 @@ type UpstreamSnapshot struct {
 //（前端显示「—」）。officialQuota 可为负（退款冲销行）：负值行不抵扣余额，
 // 精确回补走 AttachUpstreamPaidReversal。
 func computeUpstreamSnapshot(channelId int, modelName string, officialQuota decimal.Decimal) (UpstreamSnapshot, bool) {
+	return computeUpstreamSnapshotAt(channelId, modelName, officialQuota, time.Now().Unix())
+}
+
+// computeUpstreamSnapshotAt 按指定时刻计算快照（热路径传当前时间；测试用
+// 固定时刻验证忙闲/窗口边界，与重算按日志时间判定同口径）。
+func computeUpstreamSnapshotAt(channelId int, modelName string, officialQuota decimal.Decimal, at int64) (UpstreamSnapshot, bool) {
 	if officialQuota.IsZero() {
 		return UpstreamSnapshot{}, false
 	}
@@ -45,19 +55,26 @@ func computeUpstreamSnapshot(channelId int, modelName string, officialQuota deci
 	// 作用于同一整数，同折扣时应收与下游扣费逐 quota 相等，快照可复算。
 	official, officialClamp := common.QuotaFromDecimalChecked(officialQuota)
 	credit := model.GetChannelDiscountCredit(channelId)
-	fullPrice := credit.FullPriceAt(time.Now().Unix())
+	fullPrice := credit.FullPriceAt(at)
+	offpeak := model.IsChannelUpstreamOffpeakModel(channelId, modelName) && operation_setting.UpstreamOffpeakAt(at)
 	var ratio float64
-	var receivable int
-	var clamp *common.QuotaClamp
 	if fullPrice {
 		ratio = 1
-		receivable, clamp = official, officialClamp
 	} else {
 		var ok bool
 		ratio, ok = model.GetChannelUpstreamDiscountRatio(channelId, modelName)
 		if !ok {
 			return UpstreamSnapshot{}, false
 		}
+	}
+	if offpeak {
+		ratio *= operation_setting.UpstreamOffpeakFactor
+	}
+	var receivable int
+	var clamp *common.QuotaClamp
+	if ratio == 1 {
+		receivable, clamp = official, officialClamp
+	} else {
 		receivable, clamp = common.QuotaScaleChecked(official, ratio)
 	}
 	if clamp == nil {
@@ -76,6 +93,7 @@ func computeUpstreamSnapshot(channelId int, modelName string, officialQuota deci
 		Receivable: receivable,
 		Deducted:   deducted,
 		FullPrice:  fullPrice,
+		Offpeak:    offpeak,
 		Clamp:      clamp,
 	}, true
 }
@@ -98,7 +116,7 @@ func attachUpstreamPaid(other map[string]interface{}, channelId int, modelName s
 		adminInfo = map[string]interface{}{}
 		other["admin_info"] = adminInfo
 	}
-	model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, snapshot.Paid, snapshot.Ratio, snapshot.Official, snapshot.Receivable, snapshot.Deducted, snapshot.FullPrice)
+	model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, snapshot.Paid, snapshot.Ratio, snapshot.Official, snapshot.Receivable, snapshot.Deducted, snapshot.FullPrice, snapshot.Offpeak)
 	attachQuotaSaturationToOther(other, snapshot.Clamp)
 }
 
@@ -130,7 +148,7 @@ func AttachUpstreamPaidReversal(other map[string]interface{}, channelId int, sna
 		adminInfo = map[string]interface{}{}
 		other["admin_info"] = adminInfo
 	}
-	model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, -snapshot.Paid, snapshot.Ratio, -snapshot.Official, -receivable, -deducted, snapshot.FullPrice)
+	model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, -snapshot.Paid, snapshot.Ratio, -snapshot.Official, -receivable, -deducted, snapshot.FullPrice, snapshot.Offpeak)
 	restore := -deducted
 	if _, err := model.ApplyChannelCredit(channelId, -receivable, &restore); err != nil {
 		common.SysError(fmt.Sprintf("restore channel credit failed: channel_id=%d receivable=%d error=%v", channelId, receivable, err))

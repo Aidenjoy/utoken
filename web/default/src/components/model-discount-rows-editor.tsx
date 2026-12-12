@@ -21,6 +21,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 
 import {
@@ -41,6 +42,8 @@ export interface ModelDiscountRowsEditorProps {
   className?: string
   /** 锁定全部行输入与删除（如上游折扣勾选「无折扣」时按原价整表提交） */
   disabled?: boolean
+  /** 展示行尾「分时计价」勾选列（仅上游折扣页启用）；锁表时勾选一并锁定但保留已存值 */
+  showOffpeak?: boolean
 }
 
 /**
@@ -101,6 +104,7 @@ export function ModelDiscountRowsEditor(props: ModelDiscountRowsEditorProps) {
         <span className='flex-1'>{t('Model name')}</span>
         <span className='w-28 text-right'>{t('Discount (%)')}</span>
         <span className='w-16 text-right'>{t('Multiplier')}</span>
+        {props.showOffpeak && <span className='w-28'>{t('Time-of-use pricing')}</span>}
         <span className='w-8' />
       </div>
       {visibleRows.length === 0 ? (
@@ -141,6 +145,26 @@ export function ModelDiscountRowsEditor(props: ModelDiscountRowsEditorProps) {
                   />
                   <span className='text-muted-foreground text-sm'>%</span>
                 </div>
+                {props.showOffpeak && (
+                  <label className='flex cursor-pointer items-center gap-1.5 select-none sm:w-28'>
+                    <Checkbox
+                      checked={row.offpeak === true}
+                      disabled={props.disabled}
+                      onCheckedChange={(v) =>
+                        updateRow(row.id, { offpeak: v === true })
+                      }
+                      aria-label={t('Time-of-use pricing')}
+                    />
+                    <span className='text-xs leading-tight'>
+                      {t('Time-of-use pricing')}
+                      {row.offpeak === true && (
+                        <span className='text-muted-foreground block text-[10px]'>
+                          {t('Off-peak ×50%')}
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                )}
                 <div className='flex items-center justify-end gap-2'>
                   <span className='text-muted-foreground w-16 text-right font-mono text-xs tabular-nums'>
                     {isValidPercent

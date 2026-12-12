@@ -72,6 +72,7 @@ export function UpstreamDiscountHoverCard({
   const entries = data ? sortUpstreamDiscountEntries(data.discounts) : []
   const trial = data ? isTrialDiscountMap(data.discounts) : false
   const noDiscount = data ? isNoDiscountMap(data.discounts) : false
+  const offpeakSet = new Set(data?.offpeak_models ?? [])
 
   let body: ReactNode
   if (isLoading) {
@@ -90,6 +91,15 @@ export function UpstreamDiscountHoverCard({
         {entries.map(([model, ratio]) => (
           <li key={model} className='flex items-center gap-2'>
             <span className='min-w-0 truncate font-mono text-xs'>{model}</span>
+            {offpeakSet.has(model) && (
+              <StatusBadge
+                label={t('Time-of-use')}
+                variant='info'
+                size='sm'
+                copyable={false}
+                className='shrink-0'
+              />
+            )}
             <span className='text-background/70 ml-auto font-mono text-xs tabular-nums'>
               {formatUpstreamDiscountPercent(ratio, locale)}
             </span>

@@ -932,12 +932,12 @@ func upstreamPaidFromOther(other map[string]interface{}) int {
 }
 
 // MergeUpstreamSnapshotIntoAdminInfo 把渠道成本快照统一写入 admin_info：
-// upstream_paid_quota（渠道实收）、upstream_discount（快照折扣/窗口因子）、
-// upstream_official_quota（官方价基准）、channel_receivable_quota（渠道应收）、
-// channel_credit_deducted（余额抵扣，0 时清除键）、channel_full_price
-// （未优惠时间窗口内 100% 原价，false 时清除键）。热路径与重算/回填共用，
-// 保证键口径一致。
-func MergeUpstreamSnapshotIntoAdminInfo(adminInfo map[string]interface{}, paid int, ratio float64, official int, receivable int, deducted int, fullPrice bool) {
+// upstream_paid_quota（渠道实收）、upstream_discount（快照折扣/窗口因子，
+// 含分时系数）、upstream_official_quota（官方价基准）、channel_receivable_quota
+//（渠道应收）、channel_credit_deducted（余额抵扣，0 时清除键）、channel_full_price
+//（未优惠时间窗口内 100% 原价，false 时清除键）、upstream_offpeak（分时模型
+// 空闲时段半价标记，false 时清除键）。热路径与重算/回填共用，保证键口径一致。
+func MergeUpstreamSnapshotIntoAdminInfo(adminInfo map[string]interface{}, paid int, ratio float64, official int, receivable int, deducted int, fullPrice bool, offpeak bool) {
 	adminInfo["upstream_paid_quota"] = paid
 	adminInfo["upstream_discount"] = ratio
 	adminInfo["upstream_official_quota"] = official
@@ -952,12 +952,17 @@ func MergeUpstreamSnapshotIntoAdminInfo(adminInfo map[string]interface{}, paid i
 	} else {
 		delete(adminInfo, "channel_full_price")
 	}
+	if offpeak {
+		adminInfo["upstream_offpeak"] = true
+	} else {
+		delete(adminInfo, "upstream_offpeak")
+	}
 }
 
 // mergeUpstreamPaidIntoOther 把上游支付快照合并进日志 other 的 admin_info 下，
 // 保留既有键；other 为空或非法时新建对象。合并失败时返回原串，绝不阻断回填。
 // clamp 非 nil 且行内尚无饱和标记时补记审计（提交时已记录的优先保留）。
-func mergeUpstreamPaidIntoOther(otherStr string, paid int, ratio float64, official int, receivable int, deducted int, fullPrice bool, clamp *common.QuotaClamp) string {
+func mergeUpstreamPaidIntoOther(otherStr string, paid int, ratio float64, official int, receivable int, deducted int, fullPrice bool, offpeak bool, clamp *common.QuotaClamp) string {
 	other := map[string]interface{}{}
 	if strings.TrimSpace(otherStr) != "" {
 		_ = common.UnmarshalJsonStr(otherStr, &other)
@@ -966,7 +971,7 @@ func mergeUpstreamPaidIntoOther(otherStr string, paid int, ratio float64, offici
 	if adminInfo == nil {
 		adminInfo = map[string]interface{}{}
 	}
-	MergeUpstreamSnapshotIntoAdminInfo(adminInfo, paid, ratio, official, receivable, deducted, fullPrice)
+	MergeUpstreamSnapshotIntoAdminInfo(adminInfo, paid, ratio, official, receivable, deducted, fullPrice, offpeak)
 	if clamp != nil {
 		if _, exists := adminInfo["quota_saturation"]; !exists {
 			adminInfo["quota_saturation"] = clamp.AuditMap()
@@ -984,7 +989,7 @@ func mergeUpstreamPaidIntoOther(otherStr string, paid int, ratio float64, offici
 // 消费日志行（上游对账唯一计入行）的 other.admin_info，不改动资金字段。
 // 与 UpdateTaskConsumeLogUsage 分开调用：快照必须用 adaptor 调整后的最终
 // BillingContext 计算，而 tokens 回填发生在 adaptor 调整之前。
-func UpdateTaskConsumeLogUpstreamPaid(taskID string, paid int, ratio float64, official int, receivable int, deducted int, fullPrice bool, clamp *common.QuotaClamp) (int64, error) {
+func UpdateTaskConsumeLogUpstreamPaid(taskID string, paid int, ratio float64, official int, receivable int, deducted int, fullPrice bool, offpeak bool, clamp *common.QuotaClamp) (int64, error) {
 	if taskID == "" {
 		return 0, nil
 	}
@@ -1000,7 +1005,7 @@ func UpdateTaskConsumeLogUpstreamPaid(taskID string, paid int, ratio float64, of
 		return 0, err
 	}
 	res := LOG_DB.Model(&Log{}).Where("id = ?", pre.Id).
-		Update("other", mergeUpstreamPaidIntoOther(pre.Other, paid, ratio, official, receivable, deducted, fullPrice, clamp))
+		Update("other", mergeUpstreamPaidIntoOther(pre.Other, paid, ratio, official, receivable, deducted, fullPrice, offpeak, clamp))
 	return res.RowsAffected, res.Error
 }
 
@@ -1015,6 +1020,7 @@ type TaskConsumeLogUpstreamSnapshot struct {
 	Receivable int
 	Deducted   int
 	FullPrice  bool
+	Offpeak    bool
 	Present    bool
 }
 
@@ -1078,6 +1084,7 @@ func GetTaskConsumeLogUpstreamPaid(taskID string) (*TaskConsumeLogUpstreamSnapsh
 		snapshot.Deducted = deducted
 	}
 	snapshot.FullPrice, _ = adminInfo["channel_full_price"].(bool)
+	snapshot.Offpeak, _ = adminInfo["upstream_offpeak"].(bool)
 	return snapshot, nil
 }
 

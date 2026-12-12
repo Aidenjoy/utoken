@@ -26,6 +26,8 @@ export interface DiscountRow {
   id: string
   model: string
   percent: string
+  /** 分时计价勾选（仅上游折扣页启用）：空闲时段应收再乘 0.5 */
+  offpeak?: boolean
 }
 
 let rowSeq = 0
@@ -82,14 +84,17 @@ export function isTrialDiscountMap(discounts: Record<string, number>): boolean {
   return values.length > 0 && values.every((value) => value === 0)
 }
 
-/** 停在原价的行不提交：缺失键即原价，避免把 1.0 写进折扣表造成整表膨胀。 */
+/** 停在原价的行不提交：缺失键即原价，避免把 1.0 写进折扣表造成整表膨胀。
+ * 例外：勾选分时计价的行 100% 也提交（否则空闲半价无从记录）。 */
 export function discountRowsToMap(rows: DiscountRow[]): Record<string, number> {
   const discounts: Record<string, number> = {}
   for (const row of rows) {
     const percent = Number.parseFloat(row.percent)
-    if (!Number.isFinite(percent) || percent >= MAX_PERCENT) continue
+    if (!Number.isFinite(percent)) continue
+    if (percent >= MAX_PERCENT && row.offpeak !== true) continue
     discounts[row.model.trim()] =
-      Math.round((percent / 100) * RATIO_PRECISION) / RATIO_PRECISION
+      Math.round((Math.min(percent, MAX_PERCENT) / 100) * RATIO_PRECISION) /
+      RATIO_PRECISION
   }
   return discounts
 }

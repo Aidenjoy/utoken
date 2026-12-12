@@ -26,6 +26,8 @@ export interface UpstreamDiscountsData {
   channel_name: string
   models: string[]
   discounts: UpstreamDiscountMap
+  // 启用「分时计价」的模型集合：空闲时段应收因子再乘 0.5（只影响渠道侧）。
+  offpeak_models: string[]
 }
 
 export interface GetUpstreamDiscountsResponse {
@@ -48,6 +50,37 @@ export interface UpstreamDiscountsStatusResponse {
     configured_channel_ids: number[]
     trial_channel_ids?: number[]
   }
+}
+
+// ============================================================================
+// 节假日日历（分时计价用）：年份 → 放假日期（全天空闲）+ 调休补班日期
+// （周末但按工作日判定高峰）。日期格式 YYYY-MM-DD（北京时间）。
+// ============================================================================
+
+export interface UpstreamYearCalendar {
+  holidays: string[]
+  workdays: string[]
+}
+
+export type UpstreamHolidayCalendar = Record<string, UpstreamYearCalendar>
+
+export interface GetUpstreamHolidaysResponse {
+  success: boolean
+  message?: string
+  data?: {
+    calendar: UpstreamHolidayCalendar
+  }
+}
+
+export interface SaveUpstreamHolidaysInput {
+  year: number
+  holidays: string[]
+  workdays: string[]
+}
+
+export interface SaveUpstreamHolidaysResponse {
+  success: boolean
+  message?: string
 }
 
 // ============================================================================

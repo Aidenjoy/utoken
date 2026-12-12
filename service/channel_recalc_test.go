@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/stretchr/testify/assert"
@@ -35,7 +36,7 @@ func seedRecalcLog(t *testing.T, createdAt int64, logType int, modelName string,
 	}
 	if official != 0 {
 		adminInfo := map[string]interface{}{}
-		model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, 0, 0, official, 0, 0, false)
+		model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, 0, 0, official, 0, 0, false, false)
 		other["admin_info"] = adminInfo
 	}
 	data, err := common.Marshal(other)
@@ -292,7 +293,7 @@ func TestChannelRecalcContinuousRun(t *testing.T) {
 
 	const total = 5100
 	adminInfo := map[string]interface{}{}
-	model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, 0, 0, 1000, 0, 0, false)
+	model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, 0, 0, 1000, 0, 0, false, false)
 	data, err := common.Marshal(map[string]interface{}{"admin_info": adminInfo})
 	require.NoError(t, err)
 	logs := make([]*model.Log, 0, total)
@@ -357,7 +358,7 @@ func TestChannelRecalcPauseResumeFromCursor(t *testing.T) {
 	seedSnapshotLog := func(createdAt int64, paid, receivable, deducted int) *model.Log {
 		t.Helper()
 		adminInfo := map[string]interface{}{}
-		model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, paid, 0.5, 1000, receivable, deducted, false)
+		model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, paid, 0.5, 1000, receivable, deducted, false, false)
 		data, err := common.Marshal(map[string]interface{}{"admin_info": adminInfo})
 		require.NoError(t, err)
 		log := &model.Log{
@@ -682,4 +683,92 @@ func TestChannelRecalcRoundingBaseConvergence(t *testing.T) {
 	_, again := executeChannelRecalc(t, ChannelRecalcPayload{ChannelId: 1})
 	assert.Equal(t, ChannelRecalcPhaseCompleted, again.Phase)
 	assert.Equal(t, 0, again.Updated, "收敛后幂等零写入")
+}
+
+// TestChannelRecalcOffpeakPricing 锁定分时重算口径：按行时间判定忙闲，
+// 空闲行因子 = 基础因子 × 0.5（窗口内同样生效），upstream_offpeak 标记
+// 写回；重复执行幂等零写入；标记被篡改（多加/丢失）时重算修正写回。
+// 基准日：2026-12-11 周五、2026-12-12 周六（未配置日历，纯周一~五判定）。
+func TestChannelRecalcOffpeakPricing(t *testing.T) {
+	truncate(t)
+	seedChannel(t, 1)
+	seedUpstreamDiscount(t, 1, "test-model", 0.5)
+	require.NoError(t, model.SaveChannelUpstreamOffpeakModels(1, []string{"test-model"}))
+	seedOffpeakCalendar(t, map[string]operation_setting.UpstreamYearCalendar{})
+	// 窗口覆盖周五 19:00~21:00（空闲钟点），验证窗口内仍分忙闲。
+	require.NoError(t, model.CreateChannelDiscountRecord(&model.ChannelDiscountRecord{
+		ChannelId: 1,
+		StartAt:   offpeakBJUnix(2026, 12, 11, 19, 0),
+		EndAt:     offpeakBJUnix(2026, 12, 11, 21, 0),
+	}))
+
+	peak := seedRecalcLog(t, offpeakBJUnix(2026, 12, 11, 10, 0), model.LogTypeConsume, "test-model", 10000, 1000, "")
+	windowOffpeak := seedRecalcLog(t, offpeakBJUnix(2026, 12, 11, 20, 0), model.LogTypeConsume, "test-model", 10000, 1000, "")
+	weekend := seedRecalcLog(t, offpeakBJUnix(2026, 12, 12, 10, 0), model.LogTypeConsume, "test-model", 10000, 1000, "")
+	afternoon := seedRecalcLog(t, offpeakBJUnix(2026, 12, 11, 15, 0), model.LogTypeConsume, "test-model", 10000, 1000, "")
+
+	_, result := executeChannelRecalc(t, ChannelRecalcPayload{ChannelId: 1})
+	assert.Equal(t, ChannelRecalcPhaseCompleted, result.Phase)
+	assert.Equal(t, 4, result.Updated)
+
+	s := recalcLogSnapshot(t, peak.Id)
+	assert.Equal(t, 0.5, s["upstream_discount"], "高峰行折扣不变")
+	assert.Equal(t, float64(500), s["channel_receivable_quota"])
+	assert.NotContains(t, s, "upstream_offpeak")
+	assert.NotContains(t, s, "channel_full_price")
+
+	s = recalcLogSnapshot(t, windowOffpeak.Id)
+	assert.Equal(t, 0.5, s["upstream_discount"], "窗口因子 1 × 空闲 0.5")
+	assert.Equal(t, float64(500), s["channel_receivable_quota"])
+	assert.Equal(t, true, s["upstream_offpeak"])
+	assert.Equal(t, true, s["channel_full_price"])
+
+	s = recalcLogSnapshot(t, weekend.Id)
+	assert.Equal(t, 0.25, s["upstream_discount"], "周末窗口外 0.5 × 0.5")
+	assert.Equal(t, float64(250), s["channel_receivable_quota"])
+	assert.Equal(t, true, s["upstream_offpeak"])
+
+	s = recalcLogSnapshot(t, afternoon.Id)
+	assert.Equal(t, 0.5, s["upstream_discount"], "下午高峰窗口外按折扣")
+	assert.Equal(t, float64(500), s["channel_receivable_quota"])
+	assert.NotContains(t, s, "upstream_offpeak")
+
+	receivable, used := recalcChannelCounters(t, 1)
+	assert.Equal(t, int64(1750), receivable)
+	assert.Equal(t, int64(0), used)
+
+	_, again := executeChannelRecalc(t, ChannelRecalcPayload{ChannelId: 1})
+	assert.Equal(t, ChannelRecalcPhaseCompleted, again.Phase)
+	assert.Equal(t, 0, again.Updated, "分时重算幂等零写入")
+	receivable, used = recalcChannelCounters(t, 1)
+	assert.Equal(t, int64(1750), receivable)
+	assert.Equal(t, int64(0), used)
+
+	// 篡改标记：高峰行多加 offpeak、空闲行丢失 offpeak → 重算修正写回。
+	tamperOffpeakMarker(t, peak.Id, true)
+	tamperOffpeakMarker(t, weekend.Id, nil)
+	_, fixed := executeChannelRecalc(t, ChannelRecalcPayload{ChannelId: 1})
+	assert.Equal(t, ChannelRecalcPhaseCompleted, fixed.Phase)
+	assert.Equal(t, 2, fixed.Updated, "标记变更纳入幂等比较")
+	assert.NotContains(t, recalcLogSnapshot(t, peak.Id), "upstream_offpeak")
+	assert.Equal(t, true, recalcLogSnapshot(t, weekend.Id)["upstream_offpeak"])
+}
+
+// tamperOffpeakMarker 直接改日志快照的 upstream_offpeak 标记（value=nil 删除键）。
+func tamperOffpeakMarker(t *testing.T, logId int, value interface{}) {
+	t.Helper()
+	var row model.Log
+	require.NoError(t, model.LOG_DB.First(&row, logId).Error)
+	other := map[string]interface{}{}
+	require.NoError(t, common.UnmarshalJsonStr(row.Other, &other))
+	adminInfo, _ := other["admin_info"].(map[string]interface{})
+	require.NotNil(t, adminInfo)
+	if value == nil {
+		delete(adminInfo, "upstream_offpeak")
+	} else {
+		adminInfo["upstream_offpeak"] = value
+	}
+	data, err := common.Marshal(other)
+	require.NoError(t, err)
+	require.NoError(t, model.LOG_DB.Model(&model.Log{}).Where("id = ?", logId).Update("other", string(data)).Error)
 }

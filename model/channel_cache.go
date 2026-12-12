@@ -32,6 +32,10 @@ var channel2resolutionBlacklist map[int]map[string][]string
 // 计费快照热路径只读 map，无需反复解析 JSON 或查库。随全量同步刷新。
 var channel2upstreamDiscounts map[int]map[string]float64
 
+// channel2upstreamOffpeakModels 缓存每个渠道启用「分时计价」的模型集合，
+// 计费快照热路径只读 map。随全量同步刷新（同 channel2upstreamDiscounts）。
+var channel2upstreamOffpeakModels map[int]map[string]bool
+
 // channel2discountCredit 缓存每个渠道的优惠汇总状态（未优惠时间窗口 + 优惠
 // 金额累加余额 B），计费快照热路径只读 map。优惠记录增删改/调整都经
 // InitChannelCache 广播即时刷新；窗口判定由热路径/重算按时间比较，
@@ -57,6 +61,7 @@ func reloadChannelCacheFromDB() {
 	newChannel2advancedCustomConfig := make(map[int]*dto.AdvancedCustomConfig)
 	newChannel2resolutionBlacklist := make(map[int]map[string][]string)
 	newChannel2upstreamDiscounts := make(map[int]map[string]float64)
+	newChannel2upstreamOffpeakModels := make(map[int]map[string]bool)
 	newChannel2discountCredit := buildChannelDiscountCredit()
 	var channels []*Channel
 	DB.Find(&channels)
@@ -77,6 +82,18 @@ func reloadChannelCacheFromDB() {
 				newChannel2upstreamDiscounts[channel.Id] = discounts
 			} else if err != nil {
 				common.SysError(fmt.Sprintf("channel %d upstream_discounts parse failed: %s", channel.Id, err.Error()))
+			}
+		}
+		if raw := strings.TrimSpace(string(channel.UpstreamOffpeakModels)); raw != "" {
+			var models []string
+			if err := common.UnmarshalJsonStr(raw, &models); err == nil && len(models) > 0 {
+				set := make(map[string]bool, len(models))
+				for _, name := range models {
+					set[name] = true
+				}
+				newChannel2upstreamOffpeakModels[channel.Id] = set
+			} else if err != nil {
+				common.SysError(fmt.Sprintf("channel %d upstream_offpeak_models parse failed: %s", channel.Id, err.Error()))
 			}
 		}
 	}
@@ -136,6 +153,7 @@ func reloadChannelCacheFromDB() {
 	channel2advancedCustomConfig = newChannel2advancedCustomConfig
 	channel2resolutionBlacklist = newChannel2resolutionBlacklist
 	channel2upstreamDiscounts = newChannel2upstreamDiscounts
+	channel2upstreamOffpeakModels = newChannel2upstreamOffpeakModels
 	channel2discountCredit = newChannel2discountCredit
 	channelSyncLock.Unlock()
 	common.SysLog("channels synced from database")
@@ -186,6 +204,31 @@ func GetChannelUpstreamDiscountRatio(channelId int, modelName string) (float64, 
 		return 0, false
 	}
 	return ratio, true
+}
+
+// IsChannelUpstreamOffpeakModel 判断渠道某模型是否启用「分时计价」（计费快照
+// 热路径）。缓存开启时读预解析集合；关闭时回退单列主键查询。
+func IsChannelUpstreamOffpeakModel(channelId int, modelName string) bool {
+	if channelId <= 0 || modelName == "" {
+		return false
+	}
+	if common.MemoryCacheEnabled {
+		channelSyncLock.RLock()
+		enabled := channel2upstreamOffpeakModels[channelId][modelName]
+		channelSyncLock.RUnlock()
+		return enabled
+	}
+	models, err := GetChannelUpstreamOffpeakModelsRaw(channelId)
+	if err != nil {
+		common.SysError(fmt.Sprintf("get channel %d upstream offpeak models failed: %s", channelId, err.Error()))
+		return false
+	}
+	for _, name := range models {
+		if name == modelName {
+			return true
+		}
+	}
+	return false
 }
 
 func GetRandomSatisfiedChannel(group string, model string, retry int, requestPath string, requiredResolution string) (*Channel, error) {

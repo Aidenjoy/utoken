@@ -29,7 +29,10 @@ import type {
   ChannelRecalcTaskResponse,
   GetChannelDiscountsResponse,
   GetUpstreamDiscountsResponse,
+  GetUpstreamHolidaysResponse,
   SaveUpstreamDiscountsResponse,
+  SaveUpstreamHolidaysInput,
+  SaveUpstreamHolidaysResponse,
   UpstreamDiscountMap,
   UpstreamDiscountsStatusResponse,
 } from './types'
@@ -50,12 +53,30 @@ export async function getUpstreamDiscountsStatus(): Promise<UpstreamDiscountsSta
 
 export async function saveUpstreamDiscounts(
   channelId: number,
-  discounts: UpstreamDiscountMap
+  discounts: UpstreamDiscountMap,
+  offpeakModels: string[] = []
 ): Promise<SaveUpstreamDiscountsResponse> {
   const res = await api.post('/api/upstream-discounts', {
     channel_id: channelId,
     discounts,
+    offpeak_models: offpeakModels,
   })
+  return res.data
+}
+
+// ============================================================================
+// 节假日日历（分时计价用）
+// ============================================================================
+
+export async function getUpstreamHolidays(): Promise<GetUpstreamHolidaysResponse> {
+  const res = await api.get('/api/upstream-discounts/holidays')
+  return res.data
+}
+
+export async function saveUpstreamHolidays(
+  input: SaveUpstreamHolidaysInput
+): Promise<SaveUpstreamHolidaysResponse> {
+  const res = await api.post('/api/upstream-discounts/holidays', input)
   return res.data
 }
 
