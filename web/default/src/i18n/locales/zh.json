@@ -5174,7 +5174,7 @@
     "Optimized network architecture ensures millisecond response times": "优化的网络架构，确保毫秒级响应时间",
     "Optimized routing engine with sub-50ms overhead. Built for scale.": "优化的路由引擎，额外延迟低于 50ms。专为大规模场景打造。",
     "Optional": "可选",
-    "Optional Ark-compatible asset gateway. Leave empty to use the Volcengine official endpoint https://open.volcengineapi.com": "可选的方舟兼容素材网关。留空则使用火山官方地址 https://open.volcengineapi.com",
+    "Optional Ark-compatible asset gateway. The path is kept as entered and ?Action=CreateAssetGroup&Version=2024-01-01 is appended automatically, so include the full path prefix (e.g. https://aigw.bce.baidu.com/volc/ for Baidu, https://relay.example.com/v1/assets/ for a relay). Leave empty to use the Volcengine official endpoint https://open.volcengineapi.com.": "可选的方舟兼容素材网关。路径按填写原样保留，系统会自动在末尾拼接 ?Action=CreateAssetGroup&Version=2024-01-01 等查询参数，因此必须带上完整路径前缀（如百度 https://aigw.bce.baidu.com/volc/、中转站 https://relay.example.com/v1/assets/）。留空则使用火山官方地址 https://open.volcengineapi.com（根路径）。",
     "Optional background music URL": "可选，背景音乐链接",
     "Optional callback override. Leave blank to use server address": "可选的回调覆盖。留空以使用服务器地址",
     "Optional cleanup after a completed migration. Only rows verified identical in the external cold database are deleted; off by default.": "迁移完成后的可选清理：仅删除在外接冷库核对一致的行，默认不删除。",

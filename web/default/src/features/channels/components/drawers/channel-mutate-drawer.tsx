@@ -2953,7 +2953,7 @@ export function ChannelMutateDrawer({
                                               </FormControl>
                                               <FormDescription>
                                                 {t(
-                                                  "Optional Ark-compatible asset gateway. Leave empty to use the Volcengine official endpoint https://open.volcengineapi.com",
+                                                  "Optional Ark-compatible asset gateway. The path is kept as entered and ?Action=CreateAssetGroup&Version=2024-01-01 is appended automatically, so include the full path prefix (e.g. https://aigw.bce.baidu.com/volc/ for Baidu, https://relay.example.com/v1/assets/ for a relay). Leave empty to use the Volcengine official endpoint https://open.volcengineapi.com.",
                                                 )}
                                               </FormDescription>
                                               <FormMessage />
