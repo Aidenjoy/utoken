@@ -40,6 +40,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { register, wechatLoginByCode } from '@/features/auth/api'
+import { DataUseConsent } from '@/features/auth/components/data-use-consent'
 import { LegalConsent } from '@/features/auth/components/legal-consent'
 import { OAuthProviders } from '@/features/auth/components/oauth-providers'
 import { registerFormSchema } from '@/features/auth/constants'
@@ -69,11 +70,15 @@ export function SignUpForm({
   const [phone, setPhone] = useState('')
   const [phoneCode, setPhoneCode] = useState('')
   const [agreedToLegal, setAgreedToLegal] = useState(false)
+  const [agreedToDataUse, setAgreedToDataUse] = useState(false)
   const [inviteCode, setInviteCode] = useState(() => getInviteCode())
   const [wechatCode, setWeChatCode] = useState('')
   const [isWeChatDialogOpen, setIsWeChatDialogOpen] = useState(false)
   const [isWeChatSubmitting, setIsWeChatSubmitting] = useState(false)
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
+  const dataUseConsentErrorMessage = t(
+    'Please agree to the data use and disclaimer first'
+  )
 
   const { status } = useStatus()
   const {
@@ -173,6 +178,10 @@ export function SignUpForm({
       toast.error(legalConsentErrorMessage)
       return
     }
+    if (!agreedToDataUse) {
+      toast.error(dataUseConsentErrorMessage)
+      return
+    }
 
     // Validate email verification if required
     if (usePhoneMethod) {
@@ -238,6 +247,10 @@ export function SignUpForm({
   const handleOpenWeChatDialog = () => {
     if (requiresLegalConsent && !agreedToLegal) {
       toast.error(legalConsentErrorMessage)
+      return
+    }
+    if (!agreedToDataUse) {
+      toast.error(dataUseConsentErrorMessage)
       return
     }
 
@@ -485,6 +498,12 @@ export function SignUpForm({
           className='mt-1'
         />
 
+        <DataUseConsent
+          checked={agreedToDataUse}
+          onCheckedChange={setAgreedToDataUse}
+          className='mt-1'
+        />
+
         {/* Submit Button */}
         <Button
           type='submit'
@@ -492,6 +511,7 @@ export function SignUpForm({
           disabled={
             isLoading ||
             (requiresLegalConsent && !agreedToLegal) ||
+            !agreedToDataUse ||
             !turnstileReady
           }
         >
@@ -502,7 +522,11 @@ export function SignUpForm({
         {oauthRegisterEnabled && (
           <OAuthProviders
             status={status}
-            disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
+            disabled={
+              isLoading ||
+              (requiresLegalConsent && !agreedToLegal) ||
+              !agreedToDataUse
+            }
             onWeChatLogin={hasWeChatLogin ? handleOpenWeChatDialog : undefined}
             isWeChatLoading={isWeChatSubmitting}
             className='pt-2'
@@ -538,7 +562,8 @@ export function SignUpForm({
                 disabled={
                   isWeChatSubmitting ||
                   !wechatCode.trim() ||
-                  (requiresLegalConsent && !agreedToLegal)
+                  (requiresLegalConsent && !agreedToLegal) ||
+                  !agreedToDataUse
                 }
                 className='gap-2'
               >
