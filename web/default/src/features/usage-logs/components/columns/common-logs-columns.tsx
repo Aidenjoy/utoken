@@ -73,6 +73,7 @@ import { CommonLogDetailsDialog } from '../dialogs/common-log-details-dialog'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { ModelBadge } from '../model-badge'
 import { useUsageLogsContext } from '../usage-logs-provider'
+import { CacheTokensLine } from './cache-tokens-line'
 import { createRequestIdColumn } from './column-helpers'
 
 interface DetailSegment {
@@ -338,10 +339,13 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
                   log.completion_tokens ??
                   0)
             return (
-              <span className='text-muted-foreground font-mono text-xs tabular-nums'>
-                {originalPrompt.toLocaleString()} /{' '}
-                {originalCompletion.toLocaleString()}
-              </span>
+              <div className='flex flex-col gap-0.5'>
+                <span className='text-muted-foreground font-mono text-xs tabular-nums'>
+                  {originalPrompt.toLocaleString()} /{' '}
+                  {originalCompletion.toLocaleString()}
+                </span>
+                <CacheTokensLine other={parseLogOther(log.other)} />
+              </div>
             )
           },
           size: 140,
@@ -967,34 +971,13 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
           return <span className='text-muted-foreground text-xs'>-</span>
         }
 
-        const cacheReadTokens = other?.cache_tokens || 0
-        const cacheWrite5m = other?.cache_creation_tokens_5m || 0
-        const cacheWrite1h = other?.cache_creation_tokens_1h || 0
-        const hasSplitCache = cacheWrite5m > 0 || cacheWrite1h > 0
-        const cacheWriteTokens = hasSplitCache
-          ? cacheWrite5m + cacheWrite1h
-          : other?.cache_creation_tokens || 0
-
         return (
           <div className='flex flex-col gap-0.5'>
             <span className='font-mono text-xs font-medium tabular-nums'>
               {promptTokens.toLocaleString()} /{' '}
               {completionTokens.toLocaleString()}
             </span>
-            {(cacheReadTokens > 0 || cacheWriteTokens > 0) && (
-              <div className='flex items-center gap-1 text-[11px]'>
-                {cacheReadTokens > 0 && (
-                  <span className='text-muted-foreground/60'>
-                    {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
-                  </span>
-                )}
-                {cacheWriteTokens > 0 && (
-                  <span className='text-muted-foreground/60'>
-                    ↑ {cacheWriteTokens.toLocaleString()}
-                  </span>
-                )}
-              </div>
-            )}
+            <CacheTokensLine other={other} />
           </div>
         )
       },
