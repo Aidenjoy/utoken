@@ -16,10 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { CSSProperties } from 'react'
+
 import { cn } from '@/lib/utils'
 
+import { DownloadIcon, SparkIcon } from '../site/icons'
 import { AppleIcon, WindowsIcon } from './platform-icon'
-import type { DownloadEntry, DownloadTarget } from './platforms'
+import type {
+  DownloadEntry,
+  DownloadTarget,
+  DownloadTargetKey,
+} from './platforms'
 
 type PlatformCardProps = {
   target: DownloadTarget
@@ -28,6 +35,13 @@ type PlatformCardProps = {
   recommended: boolean
   /** 配置是否已读取结束，未结束时按钮显示「正在读取」 */
   isSettled: boolean
+}
+
+/** 卡片底部光带颜色，与设计稿的平台配色对应。 */
+const WAVE_COLORS: Record<DownloadTargetKey, string> = {
+  'windows-x64': '72, 138, 235',
+  'macos-arm64': '255, 138, 60',
+  'macos-x64': '154, 123, 255',
 }
 
 /**
@@ -46,76 +60,61 @@ export function PlatformCard(props: PlatformCardProps) {
     entry?.updatedAt ? `${entry.updatedAt} 更新` : '',
   ].filter(Boolean)
 
+  let metaText = `${target.format} · 正在读取`
+  if (available) {
+    metaText = meta.join(' · ')
+  } else if (isSettled) {
+    metaText = `${target.format} · 暂未发布`
+  }
+
   return (
     <div
       className={cn(
-        'bg-card flex h-full flex-col rounded-2xl border p-6 transition-colors',
-        recommended
-          ? 'border-[#EC662A]/50 shadow-[0_18px_40px_-32px_rgba(236,102,42,0.75)]'
-          : 'border-border',
-        !available && 'bg-muted/20'
+        'yh-card',
+        recommended && available && 'yh-card--recommended',
+        !available && 'yh-card--unavailable'
       )}
+      style={{ '--yh-wave': WAVE_COLORS[target.key] } as CSSProperties}
     >
-      <div className='flex items-start gap-3'>
-        <span
-          className={cn(
-            'flex size-11 shrink-0 items-center justify-center rounded-xl',
-            available
-              ? 'bg-[#EC662A]/10 text-[#EC662A]'
-              : 'bg-muted text-muted-foreground'
-          )}
-        >
+      <div className='yh-card__head'>
+        <span className='yh-card__icon'>
           {isWindows ? (
             <WindowsIcon className='size-5' />
           ) : (
             <AppleIcon className='size-5' />
           )}
         </span>
-        <div className='min-w-0 flex-1'>
-          <div className='flex flex-wrap items-center gap-2'>
-            <h3 className='text-[15px] font-semibold tracking-tight'>
-              {target.title}
-            </h3>
-            {recommended && available && (
-              <span className='rounded-full bg-[#EC662A]/10 px-2 py-0.5 text-[11px] font-medium text-[#EC662A]'>
-                为你推荐
-              </span>
-            )}
-          </div>
-          <p className='text-muted-foreground mt-1 text-sm leading-snug'>
-            {target.subtitle}
-          </p>
+        <div className='min-w-0'>
+          <h3 className='yh-card__title'>{target.title}</h3>
+          <p className='yh-card__sub'>{target.subtitle}</p>
         </div>
       </div>
 
-      <p className='text-muted-foreground mt-4 flex-1 text-xs'>
-        {available
-          ? meta.join(' · ')
-          : isSettled
-            ? `${target.format} · 暂未发布`
-            : `${target.format} · 正在读取`}
-      </p>
+      {recommended && available && (
+        <span className='yh-card__badge'>
+          <SparkIcon />
+          为你推荐
+        </span>
+      )}
 
-      <div className='mt-5'>
+      <p className='yh-card__meta'>{metaText}</p>
+
+      <div className='yh-card__action'>
         {available && entry?.url ? (
           <a
             href={entry.url}
             download
             rel='noopener noreferrer'
-            className={cn(
-              'inline-flex h-10 w-full items-center justify-center rounded-xl text-sm font-medium text-white transition-colors',
-              recommended
-                ? 'bg-[#EC662A] hover:bg-[#d95a22]'
-                : 'bg-[#EC662A]/90 hover:bg-[#EC662A]'
-            )}
+            className='yh-card__btn'
           >
+            <DownloadIcon />
             立即下载
           </a>
         ) : (
           <button
             type='button'
             disabled
-            className='bg-muted text-muted-foreground inline-flex h-10 w-full cursor-not-allowed items-center justify-center rounded-xl text-sm font-medium'
+            className='yh-card__btn yh-card__btn--disabled'
           >
             {isSettled ? '暂未发布' : '正在读取'}
           </button>
