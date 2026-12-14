@@ -32,7 +32,6 @@ import {
   UserRound,
   Users,
   Utensils,
-  Workflow,
   ZoomIn,
 } from 'lucide-react'
 import { useMemo } from 'react'
@@ -84,13 +83,6 @@ export function useTopNavLinks(): TopNavLink[] {
 
   const links: TopNavLink[] = []
 
-  // 官网 — 外链跳转到云大师官网，置于「首页」之前
-  links.push({
-    title: t('Official Website'),
-    href: 'https://www.yundashi.com/',
-    external: true,
-  })
-
   // 首页
   if (modules?.home !== false) {
     links.push({ title: t('Home'), href: '/' })
@@ -101,12 +93,6 @@ export function useTopNavLinks(): TopNavLink[] {
     title: t('Video Factory'),
     href: '/director',
     children: [
-      {
-        title: t('Smart Canvas'),
-        href: '/canvas',
-        requiresAuth: !isAuthed,
-        icon: Workflow,
-      },
       {
         title: t('Short Drama'),
         href: '/director/drama',
