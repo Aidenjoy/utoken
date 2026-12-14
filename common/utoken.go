@@ -103,17 +103,6 @@ func UtokenLogin(ctx context.Context, username string, password string) (*Utoken
 	if err != nil {
 		return nil, err
 	}
-	body, err := Marshal(map[string]string{"username": username, "password": password})
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUtokenBadResponse, err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUtokenUnreachable, err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-
 	client := &http.Client{
 		Timeout: UtokenLoginTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -126,6 +115,32 @@ func UtokenLogin(ctx context.Context, username string, password string) (*Utoken
 			return nil, ErrUtokenBadResponse
 		}
 	}
+	identity, err := verifyUtokenCredentials(ctx, client, endpoint, username, password)
+	if err != nil {
+		return nil, err
+	}
+	if CreativeModelBaseURL != "" && identity.Status == UserStatusEnabled {
+		identity.ModelAPIKey, err = utokenModelKey(ctx, client, endpoint, identity.UserID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return identity, nil
+}
+
+// verifyUtokenCredentials 只校验原站身份，凭证获取由调用方使用同一次登录的客户端处理。
+func verifyUtokenCredentials(ctx context.Context, client *http.Client, endpoint, username, password string) (*UtokenIdentity, error) {
+	body, err := Marshal(map[string]string{"username": username, "password": password})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUtokenBadResponse, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUtokenUnreachable, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUtokenUnreachable, err)
@@ -161,17 +176,10 @@ func UtokenLogin(ctx context.Context, username string, password string) (*Utoken
 	if parsed.Data.Id <= 0 {
 		return nil, fmt.Errorf("%w: missing user id", ErrUtokenBadResponse)
 	}
-	identity := &UtokenIdentity{
+	return &UtokenIdentity{
 		UserID:      parsed.Data.Id,
 		Username:    parsed.Data.Username,
 		DisplayName: parsed.Data.DisplayName,
 		Status:      parsed.Data.Status,
-	}
-	if CreativeModelBaseURL != "" && identity.Status == UserStatusEnabled {
-		identity.ModelAPIKey, err = utokenModelKey(ctx, client, endpoint, identity.UserID)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return identity, nil
+	}, nil
 }

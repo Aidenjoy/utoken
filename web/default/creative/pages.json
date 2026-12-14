@@ -5,6 +5,8 @@
     "/try-on/(model-studio|free|multi|duo)",
     "/viral-hero/(hero-design|hero-set|detail-page|detail-images)",
     "/viral-design/(fashion|merchandise|food|packaging)",
+    "/operation",
+    "/rewards",
     "/profile"
   ],
   "access": [

@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
@@ -25,6 +26,7 @@ type LoginRequest struct {
 	Password string `json:"password"`
 }
 
+// Login 校验登录入参，将认证结果映射为兼容的会话响应。
 func Login(c *gin.Context) {
 	if !common.PasswordLoginEnabled {
 		common.ApiErrorI18n(c, i18n.MsgUserPasswordLoginDisabled)
@@ -41,11 +43,17 @@ func Login(c *gin.Context) {
 		return
 	}
 
-	identity, err := common.UtokenLogin(c.Request.Context(), username, req.Password)
+	user, err := service.LoginWithUtoken(c.Request.Context(), username, req.Password)
 	if err != nil {
 		// 详细原因只写服务端日志，响应只给用户可执行的提示，不回显原站内部报文。
-		common.SysLog("utoken login failed for user " + username + ": " + err.Error())
+		common.SysLog("utoken login failed: " + err.Error())
 		switch {
+		case errors.Is(err, service.ErrAccountDisabled):
+			common.ApiErrorI18n(c, i18n.MsgAuthUserBanned)
+		case errors.Is(err, model.ErrDatabase):
+			common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+		case errors.Is(err, service.ErrCredentialSave):
+			common.ApiErrorMsg(c, "模型凭据保存失败，请稍后重试")
 		case errors.Is(err, common.ErrUtokenNotConfigured):
 			common.ApiErrorMsg(c, "登录服务未配置，请联系管理员设置 UTOKEN_BASE_URL")
 		case errors.Is(err, common.ErrUtokenUnreachable):
@@ -62,34 +70,12 @@ func Login(c *gin.Context) {
 		return
 	}
 
-	// 原站账号状态：非启用一律拒绝，不建立本地会话。
-	if identity.Status != common.UserStatusEnabled {
-		common.ApiErrorI18n(c, i18n.MsgAuthUserBanned)
-		return
-	}
-
-	user, err := model.ResolveLocalUserForUtoken(identity.UserID, identity.Username, identity.DisplayName)
-	if err != nil {
-		common.SysLog("failed to resolve local user for utoken id " + err.Error())
-		common.ApiErrorI18n(c, i18n.MsgDatabaseError)
-		return
-	}
-	if user.Status != common.UserStatusEnabled {
-		common.ApiErrorI18n(c, i18n.MsgAuthUserBanned)
-		return
-	}
-	if identity.ModelAPIKey != "" {
-		if err := model.SaveUtokenModelService(user.Id, identity.ModelAPIKey); err != nil {
-			common.SysLog("failed to save utoken model credential for local user " + user.Username)
-			common.ApiErrorMsg(c, "模型凭据保存失败，请稍后重试")
-			return
-		}
-	}
 	setupLogin(user, c)
 }
 
+// setupLogin 仅接收完成认证的本地用户，保存会话并返回原有身份字段。
 func setupLogin(user *model.User, c *gin.Context) {
-	model.UpdateUserLastLoginAt(user.Id)
+
 	session := sessions.Default(c)
 	session.Set("id", user.Id)
 	session.Set("username", user.Username)
@@ -99,6 +85,8 @@ func setupLogin(user *model.User, c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserSessionSaveFailed)
 		return
 	}
+	model.UpdateUserLastLoginAt(user.Id)
+	service.RecordLogin(user)
 	c.JSON(http.StatusOK, gin.H{
 		"message": "",
 		"success": true,

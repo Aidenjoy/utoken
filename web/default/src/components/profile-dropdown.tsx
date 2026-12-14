@@ -86,6 +86,17 @@ export function ProfileDropdown() {
 
           <DropdownMenuSeparator />
 
+          <DropdownMenuItem onClick={() => navigate({ to: '/rewards', search: { tab: 'ledger' } })}>
+            {t('Points details')}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => navigate({ to: '/rewards', search: { tab: 'history' } })}>
+            {t('Reward updates')}
+          </DropdownMenuItem>
+          {user && [5, 10, 100].includes(user.role) && (
+            <DropdownMenuItem onClick={() => navigate({ to: "/operation" })}>
+              {t("Operations")}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onClick={() => navigate({ to: '/profile' })}>
             <User className='size-4' />
             {t('Profile')}

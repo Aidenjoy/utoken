@@ -84,3 +84,33 @@ func UserAuth() func(c *gin.Context) {
 		authHelper(c, common.RoleCommonUser)
 	}
 }
+
+// OperationAuth 复用会话和本地用户实时校验。写操作仅对管理员和超管开放。
+func OperationAuth(write bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		role := c.GetInt("role")
+		if role == common.RoleRootUser || role == common.RoleAdminUser || (!write && role == common.RoleOperator) {
+			c.Next()
+			return
+		}
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege)})
+	}
+}
+
+// OperationWrite 对 Cookie 写请求要求同源、自定义头和 JSON，阻断跨站表单请求。
+func OperationWrite(c *gin.Context) {
+	if c.ContentType() != "application/json" || c.GetHeader("X-Operation") != "1" || http.NewCrossOriginProtection().Check(c.Request) != nil {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "请求来源无效"})
+		return
+	}
+	c.Next()
+}
+
+// RootOperation 只允许本地超管管理全局策略和角色。
+func RootOperation(c *gin.Context) {
+	if c.GetInt("role") != common.RoleRootUser {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "需要超级管理员权限"})
+		return
+	}
+	c.Next()
+}

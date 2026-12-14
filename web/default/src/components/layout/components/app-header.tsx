@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { ConfigDrawer } from '@/components/config-drawer'
 import { LanguageSwitcher } from '@/components/language-switcher'
 import { ProfileDropdown } from '@/components/profile-dropdown'
+import { WalletLink } from '@/features/rewards/WalletLink'
 import { Search } from '@/components/search'
 
 import { Header } from './header'
@@ -63,7 +64,9 @@ export function AppHeader({
 }: AppHeaderProps) {
   return (
     <Header>
-      <SystemBrand variant='inline' />
+      <div className='min-w-0 [&>a]:max-w-full [&>a>div]:shrink-0'>
+        <SystemBrand variant='inline' />
+      </div>
 
       {leftContent ? (
         <div className='ms-2 flex items-center'>{leftContent}</div>
@@ -71,7 +74,8 @@ export function AppHeader({
 
       {rightContent ?? (
         <div className='ms-auto flex items-center gap-2 sm:gap-3'>
-          {showSearch && <Search />}
+          {showSearch && <Search className='max-sm:w-8 max-sm:flex-none max-sm:px-0 max-sm:[&>span]:hidden' />}
+          <WalletLink />
           <LanguageSwitcher />
           {showConfigDrawer && <ConfigDrawer />}
           {showProfileDropdown && <ProfileDropdown />}

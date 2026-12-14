@@ -16,6 +16,8 @@ import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/
 import { Route as authRouteRouteImport } from './routes/(auth)/route'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SetupIndexRouteImport } from './routes/setup/index'
+import { Route as AuthenticatedRewardsRouteImport } from './routes/_authenticated/rewards'
+import { Route as AuthenticatedOperationRouteImport } from './routes/_authenticated/operation'
 import { Route as errors503RouteImport } from './routes/(errors)/503'
 import { Route as errors500RouteImport } from './routes/(errors)/500'
 import { Route as errors404RouteImport } from './routes/(errors)/404'
@@ -79,6 +81,16 @@ const SetupIndexRoute = SetupIndexRouteImport.update({
   id: '/setup/',
   path: '/setup/',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AuthenticatedRewardsRoute = AuthenticatedRewardsRouteImport.update({
+  id: '/rewards',
+  path: '/rewards',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedOperationRoute = AuthenticatedOperationRouteImport.update({
+  id: '/operation',
+  path: '/operation',
+  getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const errors503Route = errors503RouteImport.update({
   id: '/(errors)/503',
@@ -263,6 +275,8 @@ export interface FileRoutesByFullPath {
   '/404': typeof errors404Route
   '/500': typeof errors500Route
   '/503': typeof errors503Route
+  '/operation': typeof AuthenticatedOperationRoute
+  '/rewards': typeof AuthenticatedRewardsRoute
   '/setup/': typeof SetupIndexRoute
   '/director/$category': typeof AuthenticatedDirectorCategoryRouteWithChildren
   '/director/assets': typeof AuthenticatedDirectorAssetsRoute
@@ -300,6 +314,8 @@ export interface FileRoutesByTo {
   '/404': typeof errors404Route
   '/500': typeof errors500Route
   '/503': typeof errors503Route
+  '/operation': typeof AuthenticatedOperationRoute
+  '/rewards': typeof AuthenticatedRewardsRoute
   '/setup': typeof SetupIndexRoute
   '/director/assets': typeof AuthenticatedDirectorAssetsRoute
   '/director/settings': typeof AuthenticatedDirectorSettingsRoute
@@ -338,6 +354,8 @@ export interface FileRoutesById {
   '/(errors)/404': typeof errors404Route
   '/(errors)/500': typeof errors500Route
   '/(errors)/503': typeof errors503Route
+  '/_authenticated/operation': typeof AuthenticatedOperationRoute
+  '/_authenticated/rewards': typeof AuthenticatedRewardsRoute
   '/setup/': typeof SetupIndexRoute
   '/_authenticated/director/$category': typeof AuthenticatedDirectorCategoryRouteWithChildren
   '/_authenticated/director/assets': typeof AuthenticatedDirectorAssetsRoute
@@ -377,6 +395,8 @@ export interface FileRouteTypes {
     | '/404'
     | '/500'
     | '/503'
+    | '/operation'
+    | '/rewards'
     | '/setup/'
     | '/director/$category'
     | '/director/assets'
@@ -414,6 +434,8 @@ export interface FileRouteTypes {
     | '/404'
     | '/500'
     | '/503'
+    | '/operation'
+    | '/rewards'
     | '/setup'
     | '/director/assets'
     | '/director/settings'
@@ -451,6 +473,8 @@ export interface FileRouteTypes {
     | '/(errors)/404'
     | '/(errors)/500'
     | '/(errors)/503'
+    | '/_authenticated/operation'
+    | '/_authenticated/rewards'
     | '/setup/'
     | '/_authenticated/director/$category'
     | '/_authenticated/director/assets'
@@ -541,6 +565,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/setup/'
       preLoaderRoute: typeof SetupIndexRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_authenticated/rewards': {
+      id: '/_authenticated/rewards'
+      path: '/rewards'
+      fullPath: '/rewards'
+      preLoaderRoute: typeof AuthenticatedRewardsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/operation': {
+      id: '/_authenticated/operation'
+      path: '/operation'
+      fullPath: '/operation'
+      preLoaderRoute: typeof AuthenticatedOperationRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
     }
     '/(errors)/503': {
       id: '/(errors)/503'
@@ -808,6 +846,8 @@ const AuthenticatedDirectorCategoryRouteWithChildren =
   )
 
 interface AuthenticatedRouteRouteChildren {
+  AuthenticatedOperationRoute: typeof AuthenticatedOperationRoute
+  AuthenticatedRewardsRoute: typeof AuthenticatedRewardsRoute
   AuthenticatedDirectorCategoryRoute: typeof AuthenticatedDirectorCategoryRouteWithChildren
   AuthenticatedDirectorAssetsRoute: typeof AuthenticatedDirectorAssetsRoute
   AuthenticatedDirectorSettingsRoute: typeof AuthenticatedDirectorSettingsRoute
@@ -829,6 +869,8 @@ interface AuthenticatedRouteRouteChildren {
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
+  AuthenticatedOperationRoute: AuthenticatedOperationRoute,
+  AuthenticatedRewardsRoute: AuthenticatedRewardsRoute,
   AuthenticatedDirectorCategoryRoute:
     AuthenticatedDirectorCategoryRouteWithChildren,
   AuthenticatedDirectorAssetsRoute: AuthenticatedDirectorAssetsRoute,

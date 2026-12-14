@@ -93,6 +93,8 @@ const (
 
 const (
 	RoleCommonUser = 1
+	RoleOperator   = 5
+	RoleAdminUser  = 10
 	RoleRootUser   = 100
 )
 
@@ -117,4 +119,3 @@ var RateLimitKeyExpirationDuration = 20 * time.Minute
 const (
 	UserStatusEnabled = 1 // don't use 0, 0 is the default value!
 )
-

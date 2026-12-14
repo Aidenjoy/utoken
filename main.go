@@ -207,6 +207,11 @@ func InitResources() error {
 		return err
 	}
 	model.CheckSetup()
+	if err := model.InitPoints(); err != nil {
+		common.SysError("points unavailable: " + err.Error())
+	} else {
+		service.StartOperations()
+	}
 
 	// Initialize options, should after model.InitDB()
 	model.InitOptionMap()
