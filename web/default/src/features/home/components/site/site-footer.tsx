@@ -31,12 +31,8 @@ export function SiteFooter() {
         </div>
 
         <div className='yh-footer__legal'>
-          {LEGAL_NOTICE.map((row) => (
-            <p key={row.join('|')} className='yh-footer__legal-row'>
-              {row.map((line) => (
-                <span key={line}>{line}</span>
-              ))}
-            </p>
+          {LEGAL_NOTICE.map((line) => (
+            <span key={line}>{line}</span>
           ))}
         </div>
       </div>

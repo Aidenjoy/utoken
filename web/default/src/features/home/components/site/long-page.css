@@ -957,8 +957,17 @@ For commercial licensing, please contact support@quantumnous.com
 /* ---------- 页脚 ---------- */
 .yh-footer {
   position: relative;
-  padding-block: 26px 22px;
+  padding-block: 20px;
+  border-top: 1px solid rgba(150, 163, 225, 0.08);
   background: rgba(9, 12, 25, 0.9);
+}
+
+.yh-footer .yh-container {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 30px;
 }
 
 .yh-footer__brand {
@@ -981,24 +990,15 @@ For commercial licensing, please contact support@quantumnous.com
 
 .yh-footer__legal {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid rgba(150, 163, 225, 0.08);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 26px;
   font-size: 11.5px;
   line-height: 1.7;
   color: rgba(160, 170, 198, 0.86);
 }
 
-.yh-footer__legal-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 28px;
-  margin: 0;
-}
-
-.yh-footer__legal-row span {
+.yh-footer__legal span {
   /* 长备案号在窄屏允许换行，避免横向溢出 */
   overflow-wrap: anywhere;
 }
