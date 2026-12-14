@@ -38,8 +38,8 @@ type UpstreamSnapshot struct {
 }
 
 // computeUpstreamSnapshot 计算渠道成本快照并原子抵扣余额。未配置折扣
-//（缺失键）且不在窗口内、或官方价为零时 ok=false，调用方不记录上游金额
-//（前端显示「—」）。officialQuota 可为负（退款冲销行）：负值行不抵扣余额，
+// （缺失键）且不在窗口内、或官方价为零时 ok=false，调用方不记录上游金额
+// （前端显示「—」）。officialQuota 可为负（退款冲销行）：负值行不抵扣余额，
 // 精确回补走 AttachUpstreamPaidReversal。
 func computeUpstreamSnapshot(channelId int, modelName string, officialQuota decimal.Decimal) (UpstreamSnapshot, bool) {
 	return computeUpstreamSnapshotAt(channelId, modelName, officialQuota, time.Now().Unix())

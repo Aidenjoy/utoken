@@ -934,8 +934,8 @@ func upstreamPaidFromOther(other map[string]interface{}) int {
 // MergeUpstreamSnapshotIntoAdminInfo 把渠道成本快照统一写入 admin_info：
 // upstream_paid_quota（渠道实收）、upstream_discount（快照折扣/窗口因子，
 // 含分时系数）、upstream_official_quota（官方价基准）、channel_receivable_quota
-//（渠道应收）、channel_credit_deducted（余额抵扣，0 时清除键）、channel_full_price
-//（未优惠时间窗口内 100% 原价，false 时清除键）、upstream_offpeak（分时模型
+// （渠道应收）、channel_credit_deducted（余额抵扣，0 时清除键）、channel_full_price
+// （未优惠时间窗口内 100% 原价，false 时清除键）、upstream_offpeak（分时模型
 // 空闲时段半价标记，false 时清除键）。热路径与重算/回填共用，保证键口径一致。
 func MergeUpstreamSnapshotIntoAdminInfo(adminInfo map[string]interface{}, paid int, ratio float64, official int, receivable int, deducted int, fullPrice bool, offpeak bool) {
 	adminInfo["upstream_paid_quota"] = paid

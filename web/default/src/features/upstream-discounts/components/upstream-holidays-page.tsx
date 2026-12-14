@@ -22,26 +22,16 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 
 import { getUpstreamHolidays, saveUpstreamHolidays } from '../api'
 import type { UpstreamHolidayCalendar } from '../types'
 
-// 节假日日历维护（分时计价用）：按年份维护放假日期（全天空闲）与调休
+// 节假日维护（分时计价用）：按年份维护放假日期（全天空闲）与调休
 // 补班日期（周末但按工作日判定高峰）。默认手动录入；「一键导入」从公开
 // 数据集 NateScarlet/holiday-cn 拉取当年数据填入编辑器，人工核对后再保存。
 // 两列表皆空保存 = 删除该年份配置（回到纯周一~五判定）。
@@ -165,10 +155,7 @@ function DateListEditor(props: {
   )
 }
 
-export function UpstreamHolidayDialog(props: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}) {
+export function UpstreamHolidaysPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [year, setYear] = useState(beijingYear())
@@ -187,7 +174,6 @@ export function UpstreamHolidayDialog(props: {
       }
       return result.data
     },
-    enabled: props.open,
     retry: false,
   })
   const calendar: UpstreamHolidayCalendar = data?.calendar ?? {}
@@ -199,21 +185,18 @@ export function UpstreamHolidayDialog(props: {
     setError('')
   }
 
-  // 受控打开由父组件翻转 open 触发，回显必须在 open 置真的 effect 里完成；
-  // 每次打开只回显一次，避免查询刷新覆盖用户未保存的编辑。
+  // 进入页面只回显一次当前北京年份，避免查询刷新覆盖用户未保存的编辑。
   const echoedRef = useRef(false)
   useEffect(() => {
-    if (!props.open) {
-      echoedRef.current = false
-      return
-    }
     if (echoedRef.current || !data) return
     echoedRef.current = true
     const current = beijingYear()
+    const entry = (data.calendar ?? {})[String(current)]
     setYear(current)
-    echoYear(current, data.calendar ?? {})
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.open, data])
+    setHolidays(entry?.holidays ?? [])
+    setWorkdays(entry?.workdays ?? [])
+    setError('')
+  }, [data])
 
   const yearOptions = (() => {
     const current = beijingYear()
@@ -314,7 +297,6 @@ export function UpstreamHolidayDialog(props: {
         return
       }
       toast.success(t('Holiday calendar saved'))
-      props.onOpenChange(false)
       void queryClient.invalidateQueries({ queryKey: ['upstream-holidays'] })
     } catch (e: unknown) {
       toast.error(
@@ -326,17 +308,22 @@ export function UpstreamHolidayDialog(props: {
   }
 
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className='sm:max-w-[560px]'>
-        <DialogHeader>
-          <DialogTitle>{t('Holiday Calendar')}</DialogTitle>
-          <DialogDescription>
+    <SectionPageLayout>
+      <SectionPageLayout.Title>
+        {t('Holiday Maintenance')}
+      </SectionPageLayout.Title>
+      <SectionPageLayout.Actions>
+        <Button onClick={() => void submit()} disabled={!canSave}>
+          {submitting ? t('Saving...') : t('Save')}
+        </Button>
+      </SectionPageLayout.Actions>
+      <SectionPageLayout.Content>
+        <div className='max-w-3xl space-y-4'>
+          <p className='text-muted-foreground text-sm'>
             {t(
               'Maintain public holidays (off-peak all day) and make-up workdays (weekend days treated as weekdays) for time-of-use pricing. All dates are Beijing time.'
             )}
-          </DialogDescription>
-        </DialogHeader>
-        <div className='space-y-4'>
+          </p>
           <div className='flex items-end gap-2'>
             <div className='space-y-2'>
               <Label htmlFor='upstream-holiday-year'>{t('Year')}</Label>
@@ -353,7 +340,9 @@ export function UpstreamHolidayDialog(props: {
                 {yearOptions.map((option) => (
                   <NativeSelectOption key={option} value={String(option)}>
                     {option}
-                    {calendar[String(option)] != null ? '' : ` · ${t('Not Configured')}`}
+                    {calendar[String(option)] != null
+                      ? ''
+                      : ` · ${t('Not Configured')}`}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
@@ -396,19 +385,7 @@ export function UpstreamHolidayDialog(props: {
             </p>
           )}
         </div>
-        <DialogFooter>
-          <Button
-            variant='outline'
-            onClick={() => props.onOpenChange(false)}
-            disabled={submitting}
-          >
-            {t('Cancel')}
-          </Button>
-          <Button onClick={() => void submit()} disabled={!canSave}>
-            {submitting ? t('Saving...') : t('Save')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      </SectionPageLayout.Content>
+    </SectionPageLayout>
   )
 }

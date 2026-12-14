@@ -82,6 +82,7 @@ import { Route as AuthenticatedViralDesignMerchandiseRouteImport } from './route
 import { Route as AuthenticatedViralDesignFoodRouteImport } from './routes/_authenticated/viral-design/food'
 import { Route as AuthenticatedViralDesignFashionRouteImport } from './routes/_authenticated/viral-design/fashion'
 import { Route as AuthenticatedUsageLogsSectionRouteImport } from './routes/_authenticated/usage-logs/$section'
+import { Route as AuthenticatedUpstreamDiscountsHolidaysRouteImport } from './routes/_authenticated/upstream-discounts/holidays'
 import { Route as AuthenticatedUpstreamDiscountsChannelIdRouteImport } from './routes/_authenticated/upstream-discounts/$channelId'
 import { Route as AuthenticatedTryOnMultiRouteImport } from './routes/_authenticated/try-on/multi'
 import { Route as AuthenticatedTryOnModelStudioRouteImport } from './routes/_authenticated/try-on/model-studio'
@@ -528,6 +529,12 @@ const AuthenticatedUsageLogsSectionRoute =
     path: '/usage-logs/$section',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedUpstreamDiscountsHolidaysRoute =
+  AuthenticatedUpstreamDiscountsHolidaysRouteImport.update({
+    id: '/upstream-discounts/holidays',
+    path: '/upstream-discounts/holidays',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedUpstreamDiscountsChannelIdRoute =
   AuthenticatedUpstreamDiscountsChannelIdRouteImport.update({
     id: '/upstream-discounts/$channelId',
@@ -804,6 +811,7 @@ export interface FileRoutesByFullPath {
   '/try-on/model-studio': typeof AuthenticatedTryOnModelStudioRoute
   '/try-on/multi': typeof AuthenticatedTryOnMultiRoute
   '/upstream-discounts/$channelId': typeof AuthenticatedUpstreamDiscountsChannelIdRoute
+  '/upstream-discounts/holidays': typeof AuthenticatedUpstreamDiscountsHolidaysRoute
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/viral-design/fashion': typeof AuthenticatedViralDesignFashionRoute
   '/viral-design/food': typeof AuthenticatedViralDesignFoodRoute
@@ -914,6 +922,7 @@ export interface FileRoutesByTo {
   '/try-on/model-studio': typeof AuthenticatedTryOnModelStudioRoute
   '/try-on/multi': typeof AuthenticatedTryOnMultiRoute
   '/upstream-discounts/$channelId': typeof AuthenticatedUpstreamDiscountsChannelIdRoute
+  '/upstream-discounts/holidays': typeof AuthenticatedUpstreamDiscountsHolidaysRoute
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/viral-design/fashion': typeof AuthenticatedViralDesignFashionRoute
   '/viral-design/food': typeof AuthenticatedViralDesignFoodRoute
@@ -1028,6 +1037,7 @@ export interface FileRoutesById {
   '/_authenticated/try-on/model-studio': typeof AuthenticatedTryOnModelStudioRoute
   '/_authenticated/try-on/multi': typeof AuthenticatedTryOnMultiRoute
   '/_authenticated/upstream-discounts/$channelId': typeof AuthenticatedUpstreamDiscountsChannelIdRoute
+  '/_authenticated/upstream-discounts/holidays': typeof AuthenticatedUpstreamDiscountsHolidaysRoute
   '/_authenticated/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/_authenticated/viral-design/fashion': typeof AuthenticatedViralDesignFashionRoute
   '/_authenticated/viral-design/food': typeof AuthenticatedViralDesignFoodRoute
@@ -1142,6 +1152,7 @@ export interface FileRouteTypes {
     | '/try-on/model-studio'
     | '/try-on/multi'
     | '/upstream-discounts/$channelId'
+    | '/upstream-discounts/holidays'
     | '/usage-logs/$section'
     | '/viral-design/fashion'
     | '/viral-design/food'
@@ -1252,6 +1263,7 @@ export interface FileRouteTypes {
     | '/try-on/model-studio'
     | '/try-on/multi'
     | '/upstream-discounts/$channelId'
+    | '/upstream-discounts/holidays'
     | '/usage-logs/$section'
     | '/viral-design/fashion'
     | '/viral-design/food'
@@ -1365,6 +1377,7 @@ export interface FileRouteTypes {
     | '/_authenticated/try-on/model-studio'
     | '/_authenticated/try-on/multi'
     | '/_authenticated/upstream-discounts/$channelId'
+    | '/_authenticated/upstream-discounts/holidays'
     | '/_authenticated/usage-logs/$section'
     | '/_authenticated/viral-design/fashion'
     | '/_authenticated/viral-design/food'
@@ -1966,6 +1979,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUsageLogsSectionRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/upstream-discounts/holidays': {
+      id: '/_authenticated/upstream-discounts/holidays'
+      path: '/upstream-discounts/holidays'
+      fullPath: '/upstream-discounts/holidays'
+      preLoaderRoute: typeof AuthenticatedUpstreamDiscountsHolidaysRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/upstream-discounts/$channelId': {
       id: '/_authenticated/upstream-discounts/$channelId'
       path: '/upstream-discounts/$channelId'
@@ -2384,6 +2404,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedTryOnModelStudioRoute: typeof AuthenticatedTryOnModelStudioRoute
   AuthenticatedTryOnMultiRoute: typeof AuthenticatedTryOnMultiRoute
   AuthenticatedUpstreamDiscountsChannelIdRoute: typeof AuthenticatedUpstreamDiscountsChannelIdRoute
+  AuthenticatedUpstreamDiscountsHolidaysRoute: typeof AuthenticatedUpstreamDiscountsHolidaysRoute
   AuthenticatedUsageLogsSectionRoute: typeof AuthenticatedUsageLogsSectionRoute
   AuthenticatedViralDesignFashionRoute: typeof AuthenticatedViralDesignFashionRoute
   AuthenticatedViralDesignFoodRoute: typeof AuthenticatedViralDesignFoodRoute
@@ -2456,6 +2477,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedTryOnMultiRoute: AuthenticatedTryOnMultiRoute,
   AuthenticatedUpstreamDiscountsChannelIdRoute:
     AuthenticatedUpstreamDiscountsChannelIdRoute,
+  AuthenticatedUpstreamDiscountsHolidaysRoute:
+    AuthenticatedUpstreamDiscountsHolidaysRoute,
   AuthenticatedUsageLogsSectionRoute: AuthenticatedUsageLogsSectionRoute,
   AuthenticatedViralDesignFashionRoute: AuthenticatedViralDesignFashionRoute,
   AuthenticatedViralDesignFoodRoute: AuthenticatedViralDesignFoodRoute,

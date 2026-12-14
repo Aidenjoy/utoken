@@ -25,6 +25,7 @@ import {
   Box,
   Building,
   Calculator,
+  CalendarDays,
   Camera,
   Clapperboard,
   CreditCard,
@@ -125,6 +126,7 @@ const ADMIN_MENU_PERMISSION_BY_URL: Record<string, string> = {
   '/billing': ADMIN_MENU_ACTIONS.USER_BILLING,
   '/channel-billing': ADMIN_MENU_ACTIONS.CHANNEL_BILLING,
   '/upstream-discounts': ADMIN_MENU_ACTIONS.UPSTREAM_DISCOUNTS,
+  '/upstream-discounts/holidays': ADMIN_MENU_ACTIONS.UPSTREAM_DISCOUNTS,
   '/admin-logs/common': ADMIN_MENU_ACTIONS.USAGE_LOGS,
   '/admin-logs/task': ADMIN_MENU_ACTIONS.TASK_LOGS,
   '/admin-logs/drawing': ADMIN_MENU_ACTIONS.TASK_LOGS,
@@ -595,6 +597,13 @@ export function useSidebarData(): SidebarData {
           title: t('Channel Discounts'),
           url: '/upstream-discounts',
           icon: BadgePercent,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
+          // 与渠道折扣共用菜单权限（同上游对账共用运营概览权限的先例）。
+          title: t('Holiday Maintenance'),
+          url: '/upstream-discounts/holidays',
+          icon: CalendarDays,
           requiredRole: ROLE.ADMIN,
         },
         {
