@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -17,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/pkg/errors"
@@ -71,37 +73,6 @@ type responsePayload struct {
 	} `json:"error"`
 }
 
-type responseTask struct {
-	ID      string `json:"id"`
-	Model   string `json:"model"`
-	Status  string `json:"status"`
-	Content struct {
-		VideoURL string `json:"video_url"`
-	} `json:"content"`
-	Seed            int    `json:"seed"`
-	Resolution      string `json:"resolution"`
-	Duration        int    `json:"duration"`
-	Ratio           string `json:"ratio"`
-	FramesPerSecond int    `json:"framespersecond"`
-	ServiceTier     string `json:"service_tier"`
-	Tools           []struct {
-		Type string `json:"type"`
-	} `json:"tools"`
-	Usage struct {
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
-		ToolUsage        struct {
-			WebSearch int `json:"web_search"`
-		} `json:"tool_usage"`
-	} `json:"usage"`
-	Error struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	} `json:"error"`
-	CreatedAt int64 `json:"created_at"`
-	UpdatedAt int64 `json:"updated_at"`
-}
-
 // ============================
 // Adaptor implementation
 // ============================
@@ -122,12 +93,31 @@ func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
 // ValidateRequestAndSetAction parses body, validates fields and sets default action.
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) (taskErr *dto.TaskError) {
 	// Accept only POST /v1/video/generations as "generate" action.
-	return relaycommon.ValidateBasicTaskRequest(c, info, constant.TaskActionGenerate)
+	if taskErr = relaycommon.ValidateBasicTaskRequest(c, info, constant.TaskActionGenerate); taskErr != nil {
+		return taskErr
+	}
+	// seedance：用户显式指定了模型未配置单价的分辨率时提前拦截
+	// （400 此模型暂不支持该参数），避免提交上游后才失败，也避免按错误分辨率预扣费。
+	// 同时把分辨率/视频输入落入 info，供预扣费按档绝对单价合成模型倍率。
+	if req, err := relaycommon.GetTaskRequest(c); err == nil {
+		modelName := info.OriginModelName
+		if modelName == "" {
+			modelName = req.Model
+		}
+		resolution, _ := req.Metadata["resolution"].(string)
+		hasVideo := hasVideoInMetadata(req.Metadata)
+		info.SeedanceResolution = resolution
+		info.HasVideoInput = hasVideo
+		if verr := ValidateResolutionSupported(modelName, resolution, hasVideo); verr != nil {
+			return service.TaskErrorWrapperLocal(verr, "invalid_request", http.StatusBadRequest)
+		}
+	}
+	return nil
 }
 
 // BuildRequestURL constructs the upstream URL.
 func (a *TaskAdaptor) BuildRequestURL(_ *relaycommon.RelayInfo) (string, error) {
-	return fmt.Sprintf("%s/api/v3/contents/generations/tasks", a.baseURL), nil
+	return taskcommon.BuildVolcTaskURL(a.baseURL, "/contents/generations/tasks"), nil
 }
 
 // BuildRequestHeader sets required headers.
@@ -145,12 +135,85 @@ func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInf
 		return nil
 	}
 	hasVideo := hasVideoInMetadata(req.Metadata)
+	// 记录是否含视频输入，提交后存入 BillingContext.HasVideo，供结算阶段按响应分辨率重算
+	info.HasVideoInput = hasVideo
+	// 绝对单价模式（管理员已配置 seedance_config）：档价已在 ModelPriceHelperPerCall 中
+	// 按档价/2 合成进 PriceData.ModelRatio，不再追加 video_input 相对倍率。
+	if _, hasCfg := billing_setting.GetSeedanceConfig(info.OriginModelName); hasCfg {
+		return nil
+	}
 	resolution, _ := req.Metadata["resolution"].(string)
-	ratio, ok := GetVideoInputRatio(info.OriginModelName, resolution, hasVideo)
-	if !ok || ratio == 1.0 {
+	ratio, status := GetVideoInputRatio(info.OriginModelName, resolution, hasVideo)
+	if status != VideoRatioOK || ratio == 1.0 {
 		return nil
 	}
 	return map[string]float64{"video_input": ratio}
+}
+
+// AdjustBillingOnComplete 任务完成时按上游响应的实际分辨率重算 seedance 计费。
+func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int {
+	return AdjustSeedanceBillingOnComplete(task, taskResult)
+}
+
+// AdjustSeedanceBillingOnComplete 是 doubao / arknative 共用的 seedance 完成结算逻辑：
+// 提交时预估用的是请求分辨率，可能与上游实际输出分辨率不同（如未指定分辨率时
+// 上游自选默认档），此处以响应 resolution + 提交时记录的 hasVideo 重算 video_input 倍率，
+// 更新 BillingContext 后复用 service.ComputeTaskQuotaByTokens（含分组倍率与饱和）计算最终额度。
+// 返回 > 0 时触发差额结算；返回 0 表示保持既有估算（响应缺分辨率 / 不支持 / 未配置倍率）。
+func AdjustSeedanceBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int {
+	if task == nil || taskResult == nil || taskResult.TotalTokens <= 0 {
+		return 0
+	}
+	// 响应未返回分辨率时不覆盖提交估算，避免误降到基准档
+	resolution := strings.TrimSpace(taskResult.Resolution)
+	if resolution == "" {
+		return 0
+	}
+	bc := task.PrivateData.BillingContext
+	if bc == nil {
+		return 0
+	}
+	modelName := bc.OriginModelName
+	if modelName == "" {
+		modelName = task.Properties.OriginModelName
+	}
+	// 绝对单价模式（管理员已配置 seedance_config）：按响应分辨率档价/2 合成模型倍率
+	// 覆盖提交估算快照后重算；档价即每百万 token 实际单价，不使用 video_input 相对倍率。
+	if _, hasCfg := billing_setting.GetSeedanceConfig(modelName); hasCfg {
+		tierPrice, ok := billing_setting.GetSeedanceTierPrice(modelName, resolution, bc.HasVideo)
+		if !ok {
+			// 响应分辨率档无有效单价：保持提交估算，交由默认 token 重算
+			return 0
+		}
+		bc.ModelRatio = tierPrice / 2
+		if bc.OtherRatios != nil {
+			delete(bc.OtherRatios, "video_input")
+		}
+		quota, ok := service.ComputeTaskQuotaByTokens(task, taskResult.TotalTokens)
+		if !ok || quota <= 0 {
+			return 0
+		}
+		return quota
+	}
+	ratio, status := GetVideoInputRatio(modelName, resolution, bc.HasVideo)
+	if status != VideoRatioOK {
+		// 响应分辨率不在配置内（或模型无单价配置）：保持提交估算，交由默认 token 重算
+		return 0
+	}
+	// 用响应分辨率对应的倍率更新快照，保留其它附加倍率
+	if bc.OtherRatios == nil {
+		bc.OtherRatios = make(map[string]float64)
+	}
+	if ratio == 1.0 {
+		delete(bc.OtherRatios, "video_input")
+	} else {
+		bc.OtherRatios["video_input"] = ratio
+	}
+	quota, ok := service.ComputeTaskQuotaByTokens(task, taskResult.TotalTokens)
+	if !ok || quota <= 0 {
+		return 0
+	}
+	return quota
 }
 
 // hasVideoInMetadata 直接检查 metadata 的 content 数组是否包含 video_url 条目，
@@ -193,7 +256,7 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 		return nil, err
 	}
 
-	body, err := a.convertToRequestPayload(&req)
+	body, err := convertToRequestPayload(&req)
 	if err != nil {
 		return nil, errors.Wrap(err, "convert request payload failed")
 	}
@@ -285,7 +348,7 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 		return nil, fmt.Errorf("invalid task_id")
 	}
 
-	uri := fmt.Sprintf("%s/api/v3/contents/generations/tasks/%s", baseUrl, taskID)
+	uri := taskcommon.BuildVolcTaskURL(baseUrl, fmt.Sprintf("/contents/generations/tasks/%s", taskID))
 
 	req, err := http.NewRequest(http.MethodGet, uri, nil)
 	if err != nil {
@@ -311,21 +374,20 @@ func (a *TaskAdaptor) GetChannelName() string {
 	return ChannelName
 }
 
-func (a *TaskAdaptor) convertToRequestPayload(req *relaycommon.TaskSubmitReq) (*requestPayload, error) {
+func convertToRequestPayload(req *relaycommon.TaskSubmitReq) (*requestPayload, error) {
 	r := requestPayload{
 		Model:   req.Model,
 		Content: []ContentItem{},
 	}
 
 	// Add images if present — Volcengine API requires `role` for image contents
-	if req.HasImage() {
-		mode := ""
-		if m, ok := req.Metadata["mode"]; ok {
-			if ms, ok := m.(string); ok {
-				mode = ms
-			}
+	mode := ""
+	if m, ok := req.Metadata["mode"]; ok {
+		if ms, ok := m.(string); ok {
+			mode = ms
 		}
-
+	}
+	if req.HasImage() {
 		for i, imgURL := range req.Images {
 			role := "reference_image"
 			if mode == "first_last_frame" {
@@ -350,6 +412,22 @@ func (a *TaskAdaptor) convertToRequestPayload(req *relaycommon.TaskSubmitReq) (*
 	metadata := req.Metadata
 	if err := taskcommon.UnmarshalMetadata(metadata, &r); err != nil {
 		return nil, errors.Wrap(err, "unmarshal metadata failed")
+	}
+
+	// 火山方舟 resolution 枚举为小写（480p/720p/1080p/4k），而前端 Playground 传大写（480P/4K），
+	// 归一化后再发给上游，避免官方 Ark 或严格透传的中转站拒绝请求。
+	r.Resolution = strings.ToLower(strings.TrimSpace(r.Resolution))
+
+	// Ark 约束：首帧/首尾帧生成不接受固定画幅（InvalidParameter.TaskTypeConstraint），
+	// 输出比例跟随首帧图片，ratio 只能为 adaptive
+	if mode == "first_frame" || mode == "first_last_frame" {
+		r.Ratio = "adaptive"
+	}
+
+	// 火山方舟默认给视频盖水印：未显式传 watermark 时默认关闭去水印，
+	// 显式传值（含 true）原样透传。
+	if r.Watermark == nil {
+		r.Watermark = lo.ToPtr(dto.BoolValue(false))
 	}
 
 	// Add video/audio reference URLs from metadata (reference mode)
@@ -389,57 +467,22 @@ func (a *TaskAdaptor) convertToRequestPayload(req *relaycommon.TaskSubmitReq) (*
 	return &r, nil
 }
 
+// MarshalUnifiedRequestBody 将统一视频协议（prompt/images/metadata）转为火山方舟原生请求体。
+// arknative 渠道的统一协议兼容分支复用，保证两渠道转换规则一致。
+func MarshalUnifiedRequestBody(req *relaycommon.TaskSubmitReq) ([]byte, error) {
+	body, err := convertToRequestPayload(req)
+	if err != nil {
+		return nil, err
+	}
+	return common.Marshal(body)
+}
+
 func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, error) {
-	// Log the raw response (truncate if too long)
-	logBody := string(respBody)
-	if len(logBody) > 2000 {
-		logBody = logBody[:2000] + "...(truncated)"
-	}
-	common.SysLog(fmt.Sprintf("[DoubaoVideo] Fetch task response: %s", logBody))
-
-	resTask := responseTask{}
-	if err := common.Unmarshal(respBody, &resTask); err != nil {
-		common.SysError(fmt.Sprintf("[DoubaoVideo] Failed to unmarshal task result: %v, body: %s", err, logBody))
-		return nil, errors.Wrap(err, "unmarshal task result failed")
-	}
-
-	common.SysLog(fmt.Sprintf("[DoubaoVideo] Task status: id=%s status=%s progress_video=%d%% error=%s",
-		resTask.ID, resTask.Status, 0, resTask.Error.Message))
-
-	taskResult := relaycommon.TaskInfo{
-		Code: 0,
-	}
-
-	// Map Doubao status to internal status
-	switch resTask.Status {
-	case "pending", "queued":
-		taskResult.Status = model.TaskStatusQueued
-		taskResult.Progress = "10%"
-	case "processing", "running":
-		taskResult.Status = model.TaskStatusInProgress
-		taskResult.Progress = "50%"
-	case "succeeded":
-		taskResult.Status = model.TaskStatusSuccess
-		taskResult.Progress = "100%"
-		taskResult.Url = resTask.Content.VideoURL
-		// 解析 usage 信息用于按倍率计费
-		taskResult.CompletionTokens = resTask.Usage.CompletionTokens
-		taskResult.TotalTokens = resTask.Usage.TotalTokens
-	case "failed":
-		taskResult.Status = model.TaskStatusFailure
-		taskResult.Progress = "100%"
-		taskResult.Reason = resTask.Error.Message
-	default:
-		// Unknown status, treat as processing
-		taskResult.Status = model.TaskStatusInProgress
-		taskResult.Progress = "30%"
-	}
-
-	return &taskResult, nil
+	return taskcommon.ParseVolcTaskResult(respBody, "[DoubaoVideo]")
 }
 
 func (a *TaskAdaptor) ConvertToOpenAIVideo(originTask *model.Task) ([]byte, error) {
-	var dResp responseTask
+	var dResp taskcommon.VolcTaskResponse
 	if err := common.Unmarshal(originTask.Data, &dResp); err != nil {
 		return nil, errors.Wrap(err, "unmarshal doubao task data failed")
 	}
@@ -449,7 +492,7 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(originTask *model.Task) ([]byte, erro
 	openAIVideo.TaskID = originTask.TaskID
 	openAIVideo.Status = originTask.Status.ToVideoStatus()
 	openAIVideo.SetProgressStr(originTask.Progress)
-	openAIVideo.SetMetadata("url", dResp.Content.VideoURL)
+	openAIVideo.SetMetadata("url", dResp.VideoURL())
 	openAIVideo.CreatedAt = originTask.CreatedAt
 	openAIVideo.CompletedAt = originTask.UpdatedAt
 	openAIVideo.Model = originTask.Properties.OriginModelName

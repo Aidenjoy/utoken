@@ -18,14 +18,17 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
 
-import { buildQueryParams } from './lib/utils'
+import { buildQueryParams } from './lib/query-params'
 import type {
   GetLogsParams,
   GetLogsResponse,
   GetLogStatsParams,
   GetLogStatsResponse,
+  GetLogBodiesResponse,
   GetMidjourneyLogsParams,
   GetTaskLogsParams,
+  LogsScope,
+  TaskLog,
   UserInfo,
 } from './types'
 
@@ -37,10 +40,11 @@ function buildApiPath(endpoint: string, isAdmin: boolean): string {
   return isAdmin ? endpoint : `${endpoint}/self`
 }
 
-async function fetchLogs<T>(
-  endpoint: string,
-  params: T,
-  isAdmin: boolean
+// Path-based fetchers: the agent endpoints live under /api/agent/* rather than
+// the admin/self pair, so they resolve their own full path.
+async function fetchLogsFromPath<T>(
+  path: string,
+  params: T
 ): Promise<GetLogsResponse> {
   const paramRecord = params as unknown as Record<string, unknown>
   const queryParams = buildQueryParams({
@@ -48,9 +52,27 @@ async function fetchLogs<T>(
     page_size: paramRecord.page_size || 20,
     ...params,
   })
-  const path = buildApiPath(endpoint, isAdmin)
   const res = await api.get(`${path}?${queryParams}`)
   return res.data
+}
+
+async function fetchStatsFromPath<T>(
+  path: string,
+  params: T
+): Promise<GetLogStatsResponse> {
+  const queryParams = buildQueryParams(
+    params as unknown as Record<string, unknown>
+  )
+  const res = await api.get(`${path}?${queryParams}`)
+  return res.data
+}
+
+async function fetchLogs<T>(
+  endpoint: string,
+  params: T,
+  isAdmin: boolean
+): Promise<GetLogsResponse> {
+  return fetchLogsFromPath(buildApiPath(endpoint, isAdmin), params)
 }
 
 async function fetchLogStats<T>(
@@ -58,12 +80,7 @@ async function fetchLogStats<T>(
   params: T,
   isAdmin: boolean
 ): Promise<GetLogStatsResponse> {
-  const queryParams = buildQueryParams(
-    params as unknown as Record<string, unknown>
-  )
-  const path = buildApiPath(endpoint, isAdmin)
-  const res = await api.get(`${path}/stat?${queryParams}`)
-  return res.data
+  return fetchStatsFromPath(`${buildApiPath(endpoint, isAdmin)}/stat`, params)
 }
 
 // ============================================================================
@@ -84,10 +101,30 @@ export const getUserLogStats = (
   params: Omit<GetLogStatsParams, 'username' | 'channel'> = {}
 ) => fetchLogStats('/api/log', params, false)
 
+// Agent-scoped: the server restricts results to the agent's members (+ self)
+// and returns the reduced (self-equivalent) field set. `user_ids` narrows
+// further within that range; the server intersects it and drops foreign ids.
+export const getAgentLogs = (params: GetLogsParams = {}) =>
+  fetchLogsFromPath('/api/agent/logs', params)
+
+export const getAgentLogStats = (params: GetLogStatsParams = {}) =>
+  fetchStatsFromPath('/api/agent/logs/stat', params)
+
 export async function getUserInfo(
   userId: number
 ): Promise<{ success: boolean; message?: string; data?: UserInfo }> {
   const res = await api.get(`/api/user/${userId}`)
+  return res.data
+}
+
+// 使用日志详情：按 request_id 拉取请求/返回体快照（base64 已脱敏、超限已截断）。
+// 仅超级管理员可见，权限在服务端强制；其他角色即使知道 request_id 也返回空。
+export async function getLogBodies(
+  requestId: string
+): Promise<GetLogBodiesResponse> {
+  const res = await api.get(
+    `/api/log/bodies?request_id=${encodeURIComponent(requestId)}`
+  )
   return res.data
 }
 
@@ -101,6 +138,9 @@ export const getAllMidjourneyLogs = (params: GetMidjourneyLogsParams) =>
 export const getUserMidjourneyLogs = (params: GetMidjourneyLogsParams) =>
   fetchLogs('/api/mj', params, false)
 
+export const getAgentMidjourneyLogs = (params: GetMidjourneyLogsParams) =>
+  fetchLogsFromPath('/api/agent/mj', params)
+
 // ============================================================================
 // Task Logs API
 // ============================================================================
@@ -110,3 +150,42 @@ export const getAllTaskLogs = (params: GetTaskLogsParams) =>
 
 export const getUserTaskLogs = (params: GetTaskLogsParams) =>
   fetchLogs('/api/task', params, false)
+
+export const getAgentTaskLogs = (params: GetTaskLogsParams) =>
+  fetchLogsFromPath('/api/agent/tasks', params)
+
+// 使用日志关联任务的详情：列表接口支持 task_id 精确过滤，故按 task_id 拉取单个任务，
+// 使使用日志详情与任务日志详情渲染同一份任务数据。可见范围随 scope 由服务端强制。
+export async function getTaskById(
+  scope: LogsScope,
+  taskId: string
+): Promise<TaskLog | null> {
+  const params: GetTaskLogsParams = { task_id: taskId, p: 1, page_size: 1 }
+  let res: GetLogsResponse
+  if (scope === 'admin') {
+    res = await getAllTaskLogs(params)
+  } else if (scope === 'agent') {
+    res = await getAgentTaskLogs(params)
+  } else {
+    res = await getUserTaskLogs(params)
+  }
+  const first = res.data?.items?.[0]
+  return (first as TaskLog | undefined) ?? null
+}
+
+// 管理员手动补录：重新回源上游并结算单个任务（找回被超时清扫丢弃的结果）。
+// data.result 为后端结算摘要码（settled_adjusted/settled_exact/refunded/
+// already_settled/no_terminal/status_changed），供 UI 如实提示补录结果。
+export interface TaskRefetchData {
+  task?: unknown
+  result?: string
+}
+
+export async function refetchTaskLog(taskId: string): Promise<{
+  success: boolean
+  message?: string
+  data?: TaskRefetchData
+}> {
+  const res = await api.post(`/api/task/${encodeURIComponent(taskId)}/refetch`)
+  return res.data
+}

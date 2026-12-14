@@ -81,8 +81,21 @@ func (a *Adaptor) SetupRequestHeader(c *gin.Context, req *http.Header, info *rel
 }
 
 func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayInfo, request *dto.GeneralOpenAIRequest) (any, error) {
-	if request.Temperature != nil && isTemperatureOneOnlyModel(getUpstreamModelName(info, request.Model)) && *request.Temperature != 1.0 {
+	upstreamModel := getUpstreamModelName(info, request.Model)
+	if request.Temperature != nil && relaycommon.IsTemperatureOneOnlyModel(upstreamModel) && *request.Temperature != 1.0 {
 		request.Temperature = common.GetPointer[float64](1.0)
+	}
+	relaycommon.NormalizeKimiFixedSamplingParams(upstreamModel, request.TopP, request.PresencePenalty, request.FrequencyPenalty)
+	// Moonshot 校验器拒绝递归工具 schema（codex 计划/MCP 工具的 $defs/$ref
+	// 自引用，报 infinite recursion），与 volcengine/openai 路径一致，
+	// 转发前内联并断环。
+	if relaycommon.IsKimiFixedSamplingModel(upstreamModel) && len(request.Tools) > 0 {
+		if raw, err := common.Marshal(request.Tools); err == nil && strings.Contains(string(raw), `"$ref"`) {
+			var tools []dto.ToolCallRequest
+			if err := common.Unmarshal(relaycommon.InlineKimiToolSchemaRefs(upstreamModel, raw), &tools); err == nil {
+				request.Tools = tools
+			}
+		}
 	}
 	return request, nil
 }
@@ -92,10 +105,6 @@ func getUpstreamModelName(info *relaycommon.RelayInfo, fallback string) string {
 		return info.UpstreamModelName
 	}
 	return fallback
-}
-
-func isTemperatureOneOnlyModel(model string) bool {
-	return strings.EqualFold(model, "kimi-k2.6")
 }
 
 func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, request dto.OpenAIResponsesRequest) (any, error) {

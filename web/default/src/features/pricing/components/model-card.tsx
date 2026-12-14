@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronRight, Copy } from 'lucide-react'
+import { Copy } from 'lucide-react'
 import { memo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,13 +27,21 @@ import { cn } from '@/lib/utils'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import {
+  formatDynamicUnitPrice,
   getDynamicDisplayGroupRatio,
   getDynamicPricingSummary,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
-import { isTokenBasedModel } from '../lib/model-helpers'
-import { formatPrice, formatRequestPrice } from '../lib/price'
+import { getDisplayGroupRatio, isTokenBasedModel } from '../lib/model-helpers'
+import { formatPrice, formatRequestPrice, formatUnitPrice } from '../lib/price'
+import {
+  getSeedanceTiers,
+  getSeedreamPrices,
+  getWanTiers,
+  seedanceTierEnteredPricePer1M,
+} from '../lib/seed-price'
 import type { PricingModel, TokenUnit } from '../types'
+import { DiscountBadge, DiscountedPrice } from './discounted-price'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
 
 export interface ModelCardProps {
@@ -45,6 +53,7 @@ export interface ModelCardProps {
   showRechargePrice?: boolean
   selectedGroup?: string
   perf?: ModelPerfBadgeData
+  discount?: number
 }
 
 export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
@@ -54,10 +63,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const priceRate = props.priceRate ?? 1
   const usdExchangeRate = props.usdExchangeRate ?? 1
   const showRechargePrice = props.showRechargePrice ?? false
+  const discount = props.discount ?? 1
   const isTokenBased = isTokenBasedModel(props.model)
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
   const tags = parseTags(props.model.tags)
-  const groups = props.model.enable_groups || []
   const endpoints = props.model.supported_endpoint_types || []
   const modelIconKey = props.model.icon || props.model.vendor_icon
   const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 28) : null
@@ -66,6 +75,37 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     props.model.billing_mode === 'tiered_expr' &&
     Boolean(props.model.billing_expr)
   const hasCachedPrice = isTokenBased && props.model.cache_ratio != null
+  const seedreamPrices = getSeedreamPrices(props.model)
+  const seedanceTiers = getSeedanceTiers(props.model)
+  const wanTiers = getWanTiers(props.model)
+  const seedanceEntries = seedanceTiers
+    ? seedanceTiers
+        .map((tier) => ({
+          tier,
+          withoutVideo: seedanceTierEnteredPricePer1M(tier, 'withoutVideo'),
+          withVideo: seedanceTierEnteredPricePer1M(tier, 'withVideo'),
+        }))
+        .filter(
+          (entry) => entry.withoutVideo !== null || entry.withVideo !== null
+        )
+    : []
+  const formatSeedanceUnit = (unit: number, unitDiscount = 1) =>
+    formatDynamicUnitPrice(unit, {
+      tokenUnit,
+      showRechargePrice,
+      priceRate,
+      usdExchangeRate,
+      groupRatioMultiplier: getDisplayGroupRatio(
+        props.model,
+        props.selectedGroup
+      ),
+      discount: unitDiscount,
+    })
+  const seedModeLabel = seedreamPrices
+    ? t('Seedream')
+    : seedanceTiers
+      ? t('Seedance')
+      : null
   const dynamicSummary = isDynamicPricing
     ? getDynamicPricingSummary(props.model, {
         tokenUnit,
@@ -76,15 +116,13 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           props.model,
           props.selectedGroup
         ),
+        discount,
       })
     : null
 
-  const primaryGroup = groups[0]
   const bottomTags = [...endpoints.slice(0, 2), ...tags.slice(0, 2)]
   const hiddenCount =
-    Math.max(groups.length - 1, 0) +
-    Math.max(endpoints.length - 2, 0) +
-    Math.max(tags.length - 2, 0)
+    Math.max(endpoints.length - 2, 0) + Math.max(tags.length - 2, 0)
 
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -114,7 +152,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             >
               {t(entry.shortLabel)}{' '}
               <span className='text-foreground font-mono font-semibold'>
-                {entry.formatted}
+                <DiscountedPrice
+                  ratio={discount}
+                  original={entry.originalFormatted}
+                  discounted={entry.formatted}
+                />
               </span>
               /{tokenUnitLabel}
             </span>
@@ -128,36 +170,196 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         </span>
       )
     }
+  } else if (wanTiers) {
+    priceSummary = (
+      <>
+        {wanTiers.map((tier) => (
+          <span
+            key={tier.resolution}
+            className='text-muted-foreground whitespace-nowrap'
+          >
+            {tier.resolution}{' '}
+            <span className='text-foreground font-mono font-semibold'>
+              <DiscountedPrice
+                ratio={discount}
+                original={formatUnitPrice(
+                  props.model,
+                  tier.pricePerSecond,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup
+                )}
+                discounted={formatUnitPrice(
+                  props.model,
+                  tier.pricePerSecond,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup,
+                  discount
+                )}
+              />
+            </span>
+            / {t('second')}
+          </span>
+        ))}
+      </>
+    )
+  } else if (seedreamPrices) {
+    priceSummary = (
+      <>
+        <span className='text-muted-foreground whitespace-nowrap'>
+          {t('Input image price')}{' '}
+          <span className='text-foreground font-mono font-semibold'>
+            <DiscountedPrice
+              ratio={discount}
+              original={formatUnitPrice(
+                props.model,
+                seedreamPrices.inputImage,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup
+              )}
+              discounted={formatUnitPrice(
+                props.model,
+                seedreamPrices.inputImage,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup,
+                discount
+              )}
+            />
+          </span>
+          / {t('Image')}
+        </span>
+        <span className='text-muted-foreground whitespace-nowrap'>
+          {t('Output image price')}{' '}
+          <span className='text-foreground font-mono font-semibold'>
+            <DiscountedPrice
+              ratio={discount}
+              original={formatUnitPrice(
+                props.model,
+                seedreamPrices.outputImage,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup
+              )}
+              discounted={formatUnitPrice(
+                props.model,
+                seedreamPrices.outputImage,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup,
+                discount
+              )}
+            />
+          </span>
+          / {t('Image')}
+        </span>
+      </>
+    )
+  } else if (seedanceEntries.length > 0) {
+    priceSummary = (
+      <>
+        {seedanceEntries.map(({ tier, withoutVideo, withVideo }) => (
+          <span
+            key={tier.resolution}
+            className='text-muted-foreground whitespace-nowrap'
+          >
+            {tier.resolution}{' '}
+            {withoutVideo !== null && (
+              <>
+                {t('Without video input')}{' '}
+                <span className='text-foreground font-mono font-semibold'>
+                  <DiscountedPrice
+                    ratio={discount}
+                    original={formatSeedanceUnit(withoutVideo)}
+                    discounted={formatSeedanceUnit(withoutVideo, discount)}
+                  />
+                </span>
+              </>
+            )}
+            {withoutVideo !== null && withVideo !== null && (
+              <span className='text-muted-foreground/40 mx-1'>·</span>
+            )}
+            {withVideo !== null && (
+              <>
+                {t('With video input')}{' '}
+                <span className='text-foreground font-mono font-semibold'>
+                  <DiscountedPrice
+                    ratio={discount}
+                    original={formatSeedanceUnit(withVideo)}
+                    discounted={formatSeedanceUnit(withVideo, discount)}
+                  />
+                </span>
+              </>
+            )}
+            /{tokenUnitLabel}
+          </span>
+        ))}
+      </>
+    )
   } else if (isTokenBased) {
     priceSummary = (
       <>
         <span className='text-muted-foreground whitespace-nowrap'>
           {t('Input')}{' '}
           <span className='text-foreground font-mono font-semibold'>
-            {formatPrice(
-              props.model,
-              'input',
-              tokenUnit,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              props.selectedGroup
-            )}
+            <DiscountedPrice
+              ratio={discount}
+              original={formatPrice(
+                props.model,
+                'input',
+                tokenUnit,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup
+              )}
+              discounted={formatPrice(
+                props.model,
+                'input',
+                tokenUnit,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup,
+                discount
+              )}
+            />
           </span>
           /{tokenUnitLabel}
         </span>
         <span className='text-muted-foreground whitespace-nowrap'>
           {t('Output')}{' '}
           <span className='text-foreground font-mono font-semibold'>
-            {formatPrice(
-              props.model,
-              'output',
-              tokenUnit,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              props.selectedGroup
-            )}
+            <DiscountedPrice
+              ratio={discount}
+              original={formatPrice(
+                props.model,
+                'output',
+                tokenUnit,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup
+              )}
+              discounted={formatPrice(
+                props.model,
+                'output',
+                tokenUnit,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                props.selectedGroup,
+                discount
+              )}
+            />
           </span>
           /{tokenUnitLabel}
         </span>
@@ -165,15 +367,28 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           <span className='text-muted-foreground/60 whitespace-nowrap'>
             {t('Cached')}{' '}
             <span className='font-mono'>
-              {formatPrice(
-                props.model,
-                'cache',
-                tokenUnit,
-                showRechargePrice,
-                priceRate,
-                usdExchangeRate,
-                props.selectedGroup
-              )}
+              <DiscountedPrice
+                ratio={discount}
+                original={formatPrice(
+                  props.model,
+                  'cache',
+                  tokenUnit,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup
+                )}
+                discounted={formatPrice(
+                  props.model,
+                  'cache',
+                  tokenUnit,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup,
+                  discount
+                )}
+              />
             </span>
           </span>
         )}
@@ -183,13 +398,24 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     priceSummary = (
       <span className='text-muted-foreground whitespace-nowrap'>
         <span className='text-foreground font-mono font-semibold'>
-          {formatRequestPrice(
-            props.model,
-            showRechargePrice,
-            priceRate,
-            usdExchangeRate,
-            props.selectedGroup
-          )}
+          <DiscountedPrice
+            ratio={discount}
+            original={formatRequestPrice(
+              props.model,
+              showRechargePrice,
+              priceRate,
+              usdExchangeRate,
+              props.selectedGroup
+            )}
+            discounted={formatRequestPrice(
+              props.model,
+              showRechargePrice,
+              priceRate,
+              usdExchangeRate,
+              props.selectedGroup,
+              discount
+            )}
+          />
         </span>{' '}
         / {t('request')}
       </span>
@@ -214,8 +440,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             )}
           </div>
           <div className='min-w-0'>
-            <h3 className='text-foreground truncate font-mono text-[15px] leading-tight font-bold'>
-              {props.model.model_name}
+            <h3 className='text-foreground flex min-w-0 items-center gap-1 font-mono text-[15px] leading-tight font-bold'>
+              <span className='truncate'>{props.model.model_name}</span>
+              <DiscountBadge
+                ratio={discount}
+                className='-mt-0.5 shrink-0 self-start'
+              />
             </h3>
             <div className='mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs sm:mt-1 sm:gap-x-3'>
               {priceSummary}
@@ -224,14 +454,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         </div>
 
         <div className='flex shrink-0 items-center gap-1.5'>
-          <button
-            type='button'
-            onClick={props.onClick}
-            className='text-muted-foreground hover:text-foreground hover:bg-muted inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors sm:px-2.5 sm:py-1.5'
-          >
-            {t('Details')}
-            <ChevronRight className='size-3.5' />
-          </button>
           <button
             type='button'
             onClick={handleCopy}
@@ -244,21 +466,40 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       </div>
 
       {/* Description */}
-      <p className='text-muted-foreground mt-2 line-clamp-1 flex-1 text-[13px] leading-relaxed sm:mt-4 sm:line-clamp-2 sm:min-h-[2.5rem]'>
-        {props.model.description || t('No description available.')}
-      </p>
+      {props.model.description && (
+        <p className='text-muted-foreground mt-2 line-clamp-1 flex-1 text-[13px] leading-relaxed sm:mt-4 sm:line-clamp-2 sm:min-h-[2.5rem]'>
+          {props.model.description}
+        </p>
+      )}
 
       {/* Footer: left metadata and right performance summary share row alignment */}
       <div className='mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 sm:mt-4'>
         <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
-          {primaryGroup && (
-            <span className='text-muted-foreground text-xs font-medium'>
-              {primaryGroup} {t('Groups')}
-            </span>
-          )}
           <span className='text-muted-foreground text-xs font-medium'>
-            {isTokenBased ? t('Token-based') : t('Per Request')}
+            {wanTiers
+              ? t('Per-second pricing')
+              : seedreamPrices
+                ? t('Per-image pricing')
+                : isTokenBased
+                  ? t('Token-based')
+                  : t('Per Request')}
           </span>
+          {wanTiers && (
+            <StatusBadge
+              label={t('Wan')}
+              variant='orange'
+              copyable={false}
+              size='sm'
+            />
+          )}
+          {seedModeLabel && (
+            <StatusBadge
+              label={seedModeLabel}
+              variant='info'
+              copyable={false}
+              size='sm'
+            />
+          )}
           {isDynamicPricing && (
             <StatusBadge
               label={t('Dynamic Pricing')}
@@ -276,9 +517,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               {item}
             </span>
           ))}
-          <span className='text-muted-foreground/50 text-xs'>
-            {tokenUnitLabel}
-          </span>
+          {!seedreamPrices && !wanTiers && (
+            <span className='text-muted-foreground/50 text-xs'>
+              {tokenUnitLabel}
+            </span>
+          )}
           {hiddenCount > 0 && (
             <span className='text-muted-foreground/40 text-xs'>
               +{hiddenCount}

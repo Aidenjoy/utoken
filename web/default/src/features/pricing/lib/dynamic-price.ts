@@ -28,6 +28,7 @@ import {
   type BillingVar,
   type ParsedTier,
 } from './billing-expr'
+import { sanitizeDiscountRatio } from './effective-discount'
 import { getDisplayGroupRatio } from './model-helpers'
 
 type DynamicPriceOptions = {
@@ -36,6 +37,7 @@ type DynamicPriceOptions = {
   priceRate?: number
   usdExchangeRate?: number
   groupRatioMultiplier?: number
+  discount?: number
 }
 
 export type DynamicPriceEntry = {
@@ -45,6 +47,7 @@ export type DynamicPriceEntry = {
   shortLabel: string
   value: number
   formatted: string
+  originalFormatted: string
   variable: BillingVar
 }
 
@@ -100,11 +103,14 @@ export function formatDynamicUnitPrice(
     usdExchangeRate
   )
 
-  return formatBillingCurrencyFromUSD(displayPrice, {
-    digitsLarge: 4,
-    digitsSmall: 6,
-    abbreviate: false,
-  })
+  return formatBillingCurrencyFromUSD(
+    displayPrice * sanitizeDiscountRatio(options.discount),
+    {
+      digitsLarge: 4,
+      digitsSmall: 6,
+      abbreviate: false,
+    }
+  )
 }
 
 export function getDynamicPricingTiers(model: PricingModel): ParsedTier[] {
@@ -142,6 +148,10 @@ export function getDynamicPriceEntries(
         shortLabel: variable.shortLabel,
         value,
         formatted: formatDynamicUnitPrice(value, options),
+        originalFormatted: formatDynamicUnitPrice(value, {
+          ...options,
+          discount: 1,
+        }),
         variable,
       },
     ]

@@ -18,6 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { StatusBadgeProps } from '@/components/status-badge'
 import {
+  QUOTA_ADJUST_MARK_OFFLINE_RECHARGE,
+  QUOTA_ADJUST_MARK_OFFLINE_REFUND,
+} from '@/features/billing/types'
+import {
   BILLING_PRICING_VARS,
   normalizeTierLabel,
   parseTiersFromExpr,
@@ -25,7 +29,7 @@ import {
 } from '@/features/pricing/lib/billing-expr'
 
 import type { UsageLog } from '../data/schema'
-import type { LogOtherData } from '../types'
+import type { LogOtherData, TaskLog } from '../types'
 
 export { normalizeTierLabel }
 
@@ -236,7 +240,7 @@ export interface TieredBillingSummary {
 /**
  * Whether the request payload reports any cache-related token usage. Used to
  * suppress cache pricing rows from the tiered breakdown when the request did
- * not exercise the cache path (mirrors the classic frontend behaviour).
+ * not exercise the cache path.
  */
 export function hasAnyCacheTokens(
   other: LogOtherData | null | undefined
@@ -357,6 +361,22 @@ const AUDIT_TEMPLATES: Record<string, string> = {
     'Applied upstream model changes to channel (ID: {{id}})',
   'channel.upstream_apply_all':
     'Applied upstream model changes to {{count}} channels',
+  // Upstream discounts: retro credit / graduation deletion / recalculation
+  'upstream.retro_create': 'Recorded a retroactive upstream credit',
+  'upstream.graduation_delete': 'Deleted a graduation record',
+  'upstream.recalculate': 'Recalculated upstream cost snapshots',
+  // Channel offers: create / adjust / delete / recalculation
+  'channel_discount.create': 'Created a channel offer',
+  'channel_discount.adjust': 'Adjusted a channel offer',
+  'channel_discount.delete': 'Deleted a channel offer',
+  'channel_discount.recalculate':
+    'Recalculated channel receivable and received snapshots',
+  'channel_discount.recalc_control': 'Controlled a channel recalculation job',
+  // Log async export
+  'log_export.create': 'Created a log export task',
+  'log_export.retry': 'Retried a log export task',
+  'log_export.cancel': 'Cancelled a log export task',
+  'log_export.delete': 'Deleted a log export task',
   // Redemption codes
   'redemption.create':
     'Created {{count}} redemption codes named {{name}} ({{quota}} each)',
@@ -384,6 +404,35 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'subscription.plan_create': 'Created a subscription plan',
   'subscription.plan_update': 'Updated a subscription plan',
   'subscription.bind': 'Bound a subscription',
+  // Organizations (enterprise)
+  'org.create':
+    'Created organization {{name}} (ID: {{id}}, group {{group}}, quota {{quota}}, owner {{owner}})',
+  'org.update':
+    'Updated organization {{name}} (ID: {{id}}, fields: {{fields}})',
+  'org.delete': 'Deleted organization {{name}} (ID: {{id}})',
+  'org.quota_adjust':
+    'Adjusted organization {{name}} quota by {{delta}} ({{before}} -> {{after}})',
+  'org.status_update': 'Set organization {{name}} status to {{status}}',
+  'org.cache_config':
+    'Updated organization {{name}} response cache (enabled={{enabled}}, ttl={{ttl}})',
+  'org.alert_config':
+    'Updated organization {{name}} alert settings (threshold={{threshold}}, daily={{daily}}, notify={{notify}})',
+  'org.member.create':
+    'Created organization member {{username}} in {{name}} (role {{role}}, sub-quota {{quota_limit}})',
+  'org.member.invite':
+    'Invited user {{username}} into organization {{name}} (role {{role}}, sub-quota {{quota_limit}})',
+  'org.member.update':
+    'Updated organization member {{username}} in {{name}} (role {{role}}, sub-quota {{quota_limit}}, status {{status}})',
+  'org.member.remove': 'Removed member {{username}} from organization {{name}}',
+  'org.wallet_transfer':
+    'Transferred {{quota}} from personal wallet into organization {{name}} pool (balance {{after}})',
+  // Organization alerts
+  'alert.org_quota_low':
+    'Organization {{name}} quota dropped below warning threshold {{threshold}}',
+  'alert.org_daily_usage':
+    'Organization {{name}} daily usage exceeded {{threshold}}',
+  'alert.member_quota':
+    'Member {{username}} organization sub-quota usage exceeded {{threshold}}%',
   // Logs
   'log.clear': 'Cleared historical logs',
   // Generic middleware fallback
@@ -403,5 +452,80 @@ export function renderAuditContent(
   if (!op?.action) return null
   const template = AUDIT_TEMPLATES[op.action]
   if (!template) return null
-  return t(template, (op.params ?? {}) as Record<string, unknown>)
+  const text = t(template, (op.params ?? {}) as Record<string, unknown>)
+  if (!QUOTA_ADJUST_ACTIONS.has(op.action)) return text
+  return `${text} · ${t(quotaFundingLabel(op.params?.mark))}`
+}
+
+/** User quota adjusts carry their funding nature, so the log line states it. */
+const QUOTA_ADJUST_ACTIONS = new Set(['user.quota_add', 'user.quota_subtract'])
+
+const QUOTA_FUNDING_LABELS: Record<string, string> = {
+  '': 'Test Quota',
+  [QUOTA_ADJUST_MARK_OFFLINE_RECHARGE]: 'Offline Recharge',
+  [QUOTA_ADJUST_MARK_OFFLINE_REFUND]: 'Offline Refund',
+}
+
+/** Funding nature of a quota-adjust audit row; anything unrecognized is a test grant. */
+export function quotaFundingLabel(mark: unknown): string {
+  if (typeof mark !== 'string') return QUOTA_FUNDING_LABELS['']
+  return QUOTA_FUNDING_LABELS[mark] ?? QUOTA_FUNDING_LABELS['']
+}
+
+/** Resolve wallet, subscription and coupon charges, including legacy rows stored in quota. */
+export function getLogCharges(log: UsageLog): {
+  walletQuota: number
+  subscriptionQuota: number
+  couponQuota: number
+} {
+  const other = parseLogOther(log.other)
+  const subscription =
+    (log.subscription_quota || 0) > 0 ||
+    other?.billing_source === 'subscription'
+  const coupon = !subscription && other?.billing_source === 'coupon'
+  return {
+    walletQuota: subscription || coupon ? 0 : log.quota,
+    subscriptionQuota: subscription
+      ? log.subscription_quota || log.quota || 0
+      : 0,
+    couponQuota: coupon ? log.quota : 0,
+  }
+}
+
+export { formatSubscriptionPoints } from '@/lib/format'
+
+/**
+ * 管理员视角的毛利 = 用户实付（钱包+代金券）− 渠道实收快照
+ * （upstream_paid_quota = 渠道应收 − 优惠余额抵扣）。
+ * 返回 null 表示不可比/未记录（前端显示 —）：无快照、非消费行（退款冲销等）、
+ * TaskSettle 差额行（避免与预扣行双计）、订阅行（积分单位不可比）。
+ */
+export function getUpstreamProfit(log: UsageLog): number | null {
+  const other = parseLogOther(log.other)
+  const paid = other?.admin_info?.upstream_paid_quota
+  if (paid == null || !Number.isFinite(paid)) return null
+  if (log.type !== 2 || log.task_settle) return null
+  const { walletQuota, subscriptionQuota, couponQuota } = getLogCharges(log)
+  if (subscriptionQuota > 0 || other?.billing_source === 'subscription') {
+    return null
+  }
+  return walletQuota + couponQuota - paid
+}
+
+/** 任务毛利 = 任务费用 − 渠道实收快照；订阅任务/未记录快照返回 null。 */
+export function getTaskUpstreamProfit(task: TaskLog): number | null {
+  const paid = task.upstream_paid_quota
+  if (paid == null || !Number.isFinite(paid)) return null
+  if (task.billing_source === 'subscription') return null
+  return (task.quota ?? 0) - paid
+}
+
+/**
+ * 请求 ID 的中间省略展示：长 ID 保留前 8 位与后 6 位、中间以 … 代替，
+ * 便于目测比对首尾；完整值由悬停提示展示，复制按钮始终复制完整 ID。
+ * 不超过 16 位的短 ID 原样展示。
+ */
+export function formatRequestIdDisplay(requestId: string): string {
+  if (requestId.length <= 16) return requestId
+  return `${requestId.slice(0, 8)}…${requestId.slice(-6)}`
 }

@@ -243,6 +243,19 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 		}
 	}
 
+	// Sonnet 5 / Opus 4.7+ 世代拒收任何非默认采样参数，需整体省略，
+	// 否则上游返回 400 "... does not support non-default temperature"。
+	if dto.IsClaudeSamplingRestrictedModel(claudeRequest.Model) {
+		claudeRequest.Temperature = nil
+		claudeRequest.TopP = nil
+		claudeRequest.TopK = nil
+	}
+
+	// Fable 系列仅弃用 temperature，单独省略，top_p/top_k 保持透传。
+	if dto.IsClaudeTemperatureDeprecatedModel(claudeRequest.Model) {
+		claudeRequest.Temperature = nil
+	}
+
 	if textRequest.Stop != nil {
 		// stop maybe string/array string, convert to array string
 		switch textRequest.Stop.(type) {
@@ -951,7 +964,7 @@ func ClaudeHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayI
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
-	logger.LogDebug(c, "responseBody: %s", responseBody)
+	logger.LogDebug(c, "claude upstream response: %d bytes", len(responseBody))
 	handleErr := HandleClaudeResponseData(c, info, claudeInfo, resp, responseBody)
 	if handleErr != nil {
 		return nil, handleErr

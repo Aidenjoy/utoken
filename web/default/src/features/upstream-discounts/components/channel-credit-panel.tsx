@@ -1,0 +1,181 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useQuery } from '@tanstack/react-query'
+import { Calculator, History, Plus } from 'lucide-react'
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { Button } from '@/components/ui/button'
+import { formatQuotaWithCurrency } from '@/lib/currency'
+
+import { getChannelDiscounts } from '../api'
+import type { ChannelDiscountKind, ChannelDiscountView } from '../types'
+import { ChannelCreditRecords } from './channel-credit-records'
+import { ChannelDiscountDeleteDialog } from './channel-discount-delete-dialog'
+import { ChannelDiscountDialog } from './channel-discount-dialog'
+import { RecalcHistoryDialog } from './recalc-history-dialog'
+import { RecalcProgress } from './recalc-progress'
+import { RecalculateDialog } from './recalculate-dialog'
+
+// 渠道优惠统一面板：两种互斥记录逐条平铺（未优惠时间 / 充值作废金额）+
+// 渠道余额汇总（优惠余额 / 已抵扣 / 剩余额度）。数据为进入页面时的快照，
+// 不做轮询实时刷新；重新进入页面或显式操作（增删改记录、重算完成）后才刷新。
+export function ChannelCreditPanel(props: { channelId: number }) {
+  const { t } = useTranslation()
+  const [addingKind, setAddingKind] = useState<ChannelDiscountKind | null>(null)
+  const [editing, setEditing] = useState<ChannelDiscountView | null>(null)
+  const [deleting, setDeleting] = useState<ChannelDiscountView | null>(null)
+  const [recalcOpen, setRecalcOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+
+  const { data, isLoading } = useQuery({
+    queryKey: ['channel-discounts', props.channelId],
+    queryFn: async () => {
+      const result = await getChannelDiscounts(props.channelId)
+      if (!result.success || !result.data) {
+        throw new Error(result.message || t('Failed to load channel offers'))
+      }
+      return result.data
+    },
+    retry: false,
+    // 页面内不轮询；重新进入页面（重新挂载）时始终拉一次最新快照。
+    staleTime: 0,
+  })
+
+  const credit = data?.credit
+
+  return (
+    <div className='space-y-3'>
+      <div className='flex flex-wrap items-center gap-2'>
+        <h3 className='text-sm font-medium'>{t('Channel Offers')}</h3>
+        <div className='ml-auto flex flex-wrap items-center gap-1'>
+          <Button
+            variant='outline'
+            size='sm'
+            className='h-7 px-2 text-xs'
+            onClick={() => setAddingKind('window')}
+          >
+            <Plus className='size-3.5' />
+            {t('Add No-Discount Time')}
+          </Button>
+          <Button
+            variant='outline'
+            size='sm'
+            className='h-7 px-2 text-xs'
+            onClick={() => setAddingKind('amount')}
+          >
+            <Plus className='size-3.5' />
+            {t('Add Amount')}
+          </Button>
+          <Button
+            variant='outline'
+            size='sm'
+            className='h-7 px-2 text-xs'
+            onClick={() => setRecalcOpen(true)}
+          >
+            <Calculator className='size-3.5' />
+            {t('Recalculate')}
+          </Button>
+          <Button
+            variant='ghost'
+            size='sm'
+            className='h-7 px-2 text-xs'
+            onClick={() => setHistoryOpen(true)}
+          >
+            <History className='size-3.5' />
+            {t('Recalculation History')}
+          </Button>
+        </div>
+      </div>
+      <p className='text-muted-foreground text-xs'>
+        {t(
+          'Requests inside a no-discount window are receivable at 100% of the official price; other requests use the channel purchase discount. Amount records are signed (positive = upstream recharge, negative = void / clawback); their sum, floored at 0, is the credit balance deducted from receivables in log order, and never expires.'
+        )}
+      </p>
+      {credit && (
+        <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
+          <div className='rounded-lg border p-2'>
+            <p className='text-muted-foreground text-xs'>
+              {t('Offer Balance')}
+            </p>
+            <p className='font-mono text-sm'>
+              {formatQuotaWithCurrency(credit.total_quota)}
+            </p>
+          </div>
+          <div className='rounded-lg border p-2'>
+            <p className='text-muted-foreground text-xs'>{t('Credit Used')}</p>
+            <p className='font-mono text-sm'>
+              {formatQuotaWithCurrency(credit.credit_used_total)}
+            </p>
+          </div>
+          <div className='rounded-lg border p-2'>
+            <p className='text-muted-foreground text-xs'>
+              {t('Remaining Credit')}
+            </p>
+            <p className='font-mono text-sm'>
+              {formatQuotaWithCurrency(credit.remaining_quota)}
+            </p>
+          </div>
+        </div>
+      )}
+      <RecalcProgress channelId={props.channelId} />
+      {isLoading ? (
+        <p className='text-muted-foreground text-xs'>{t('Loading...')}</p>
+      ) : (
+        <ChannelCreditRecords
+          records={data?.records ?? []}
+          onEdit={setEditing}
+          onDelete={setDeleting}
+        />
+      )}
+
+      <ChannelDiscountDialog
+        channelId={props.channelId}
+        kind={editing ? editing.record_type : (addingKind ?? 'window')}
+        record={editing}
+        open={addingKind !== null || editing !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setAddingKind(null)
+            setEditing(null)
+          }
+        }}
+      />
+      {deleting && (
+        <ChannelDiscountDeleteDialog
+          record={deleting}
+          open={deleting !== null}
+          onOpenChange={(open) => {
+            if (!open) setDeleting(null)
+          }}
+        />
+      )}
+      <RecalculateDialog
+        channelId={props.channelId}
+        open={recalcOpen}
+        onOpenChange={setRecalcOpen}
+      />
+      <RecalcHistoryDialog
+        channelId={props.channelId}
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+      />
+    </div>
+  )
+}

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
@@ -49,14 +50,236 @@ type Channel struct {
 	Setting           *string `json:"setting" gorm:"type:text"` // 渠道额外设置
 	ParamOverride     *string `json:"param_override" gorm:"type:text"`
 	HeaderOverride    *string `json:"header_override" gorm:"type:text"`
-	Remark            *string `json:"remark" gorm:"type:varchar(255)" validate:"max=255"`
+	Remark            *string `json:"remark" gorm:"type:text"`                          // 内部备注（记事本），卡片上仅悬停图标可见
+	Info              *string `json:"info" gorm:"type:varchar(255)" validate:"max=255"` // 渠道信息：仅显示的中文描述，不参与路由/计费等逻辑
 	// add after v0.8.5
 	ChannelInfo ChannelInfo `json:"channel_info" gorm:"type:json"`
 
 	OtherSettings string `json:"settings" gorm:"column:settings"` // 其他设置，存储azure版本等不需要检索的信息，详见dto.ChannelOtherSettings
 
+	// UpstreamPrices 是渠道级上游合同费率卡（JSON，见 ChannelUpstreamPrice），
+	// 供渠道账单中心估算上游成本，与售价（模型广场价）严格分离。
+	// 属平台机密：类型掩码使任意结构体 JSON 序列化（渠道列表/缓存同步等）
+	// 恒输出空串，读写只走 GetChannelUpstreamPricesRaw/SaveChannelUpstreamPrices。
+	UpstreamPrices MaskedJSON `json:"upstream_prices" gorm:"column:upstream_prices;type:text"`
+
+	// UpstreamDiscounts 是渠道级上游进货折扣（JSON，模型名 → 0~1 ratio），
+	// 计费时按「纯模型官方价 × ratio」快照上游支付金额进日志 admin_info。
+	// 属平台机密：MaskedJSON 掩码 + 专用读写接口，同 UpstreamPrices。
+	UpstreamDiscounts MaskedJSON `json:"upstream_discounts" gorm:"column:upstream_discounts;type:text"`
+
+	// UpstreamOffpeakModels 是渠道启用「分时计价」的模型集合（JSON 字符串数组）。
+	// 启用模型在空闲时段（北京时间判定，见 operation_setting.UpstreamOffpeakAt）
+	// 应收因子再乘 UpstreamOffpeakFactor（DeepSeek 式忙闲半价，只影响渠道侧）。
+	// 属平台机密：MaskedJSON 掩码 + 专用读写接口，同 UpstreamDiscounts。
+	UpstreamOffpeakModels MaskedJSON `json:"upstream_offpeak_models" gorm:"column:upstream_offpeak_models;type:text"`
+
+	// 上游测试期运行时计数器（配置见 dto.UpstreamTestSettings，存 settings JSON）。
+	// 日志有清理与聚合行数上限，累计消耗必须持久化在渠道行上；对账以计数器为权威。
+	// 只由结算钩子原子累加，通用渠道编辑端点清零保护（clearChannelReadOnlyFields）。
+	UpstreamTrialCost    int64 `json:"upstream_trial_cost" gorm:"bigint;default:0"`    // 测试期累计上游成本（quota 口径）
+	UpstreamPaidCost     int64 `json:"upstream_paid_cost" gorm:"bigint;default:0"`     // 转商用后累计上游成本
+	UpstreamCommercialAt int64 `json:"upstream_commercial_at" gorm:"bigint;default:0"` // 额度模式实际转正时刻（0=仍在测试期）
+
+	// 渠道优惠余额运行时计数器：累计渠道应收（第一条日志起按序累加，带符号）
+	// 与累计余额抵扣。余额 B 来自渠道优惠记录（见 channel_discount.go），
+	// 抵扣前余额 = max(0, B − 累计应收)。只由结算热路径行锁原子累加，
+	// 「重新计算」按序重建后收尾重置；通用渠道编辑端点清零保护。
+	ChannelReceivableTotal int64 `json:"channel_receivable_total" gorm:"bigint;default:0"`
+	ChannelCreditUsedTotal int64 `json:"channel_credit_used_total" gorm:"bigint;default:0"`
+
 	// cache info
 	Keys []string `json:"-" gorm:"-"`
+}
+
+// MaskedJSON 是 JSON 序列化恒为空的 text 列类型：数据库内存真实值，
+// 但任何把宿主结构体 marshal 出去的接口（管理端列表、缓存同步）都不会泄露。
+// 需要真实值时用 Table+Scan 直读列（见 GetChannelUpstreamPricesRaw）。
+type MaskedJSON string
+
+func (m MaskedJSON) MarshalJSON() ([]byte, error) { return []byte(`""`), nil }
+
+func (m MaskedJSON) Value() (driver.Value, error) { return string(m), nil }
+
+func (m *MaskedJSON) Scan(value interface{}) error {
+	if value == nil {
+		*m = ""
+		return nil
+	}
+	switch v := value.(type) {
+	case []byte:
+		*m = MaskedJSON(v)
+	case string:
+		*m = MaskedJSON(v)
+	default:
+		return fmt.Errorf("MaskedJSON: unsupported scan type %T", value)
+	}
+	return nil
+}
+
+// ChannelUpstreamPrice 单个模型的上游合同单价（美元/百万 tokens）。
+// 只做两档 input/output，不支持阶梯与缓存价，复杂合同后续再扩展。
+type ChannelUpstreamPrice struct {
+	Input  float64 `json:"input"`
+	Output float64 `json:"output"`
+}
+
+// ChannelUpstreamPrices 渠道费率卡：模型名 → 上游单价。
+type ChannelUpstreamPrices map[string]ChannelUpstreamPrice
+
+// GetChannelUpstreamPricesRaw 直读渠道费率卡 JSON（绕过 MaskedJSON 掩码），
+// 未配置时返回 nil。仅限管理端专用接口与成本估算内部使用。
+func GetChannelUpstreamPricesRaw(channelId int) (ChannelUpstreamPrices, error) {
+	// 历史渠道行该列为 NULL（ALTER TABLE 新增列无默认值），用 sql.NullString
+	// 容忍 NULL；直接 Scan 到 string 会报 "converting NULL to string is unsupported"。
+	var raw sql.NullString
+	err := DB.Table("channels").Select("upstream_prices").Where("id = ?", channelId).Scan(&raw).Error
+	if err != nil {
+		return nil, err
+	}
+	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
+		return nil, nil
+	}
+	var prices ChannelUpstreamPrices
+	if err := common.UnmarshalJsonStr(raw.String, &prices); err != nil {
+		return nil, err
+	}
+	return prices, nil
+}
+
+// SaveChannelUpstreamPrices 落库渠道费率卡（nil/空 视为清空）。
+// 用 map 定向更新单列，避免 Save 整行把其他 MaskedJSON/敏感列回写掩码空值。
+func SaveChannelUpstreamPrices(channelId int, prices ChannelUpstreamPrices) error {
+	raw := ""
+	if len(prices) > 0 {
+		data, err := common.Marshal(prices)
+		if err != nil {
+			return err
+		}
+		raw = string(data)
+	}
+	return DB.Table("channels").Where("id = ?", channelId).Update("upstream_prices", raw).Error
+}
+
+// ChannelUpstreamDiscounts 渠道进货折扣：模型名 → ratio（0~1，进货价占官方价的比例）。
+type ChannelUpstreamDiscounts map[string]float64
+
+// GetChannelUpstreamDiscountsRaw 直读渠道进货折扣 JSON（绕过 MaskedJSON 掩码），
+// 未配置时返回 nil。仅限管理端专用接口与计费快照内部使用。
+func GetChannelUpstreamDiscountsRaw(channelId int) (ChannelUpstreamDiscounts, error) {
+	// 历史渠道行该列为 NULL（ALTER TABLE 新增列无默认值），用 sql.NullString 容忍。
+	var raw sql.NullString
+	err := DB.Table("channels").Select("upstream_discounts").Where("id = ?", channelId).Scan(&raw).Error
+	if err != nil {
+		return nil, err
+	}
+	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
+		return nil, nil
+	}
+	var discounts ChannelUpstreamDiscounts
+	if err := common.UnmarshalJsonStr(raw.String, &discounts); err != nil {
+		return nil, err
+	}
+	return discounts, nil
+}
+
+// GetUpstreamDiscountConfiguredChannelIds 返回已配置进货折扣的渠道 id 列表。
+// 只暴露「是否配置」这一状态，不携带折扣值，供管理端折扣列表打状态标签。
+// 历史行该列可能为 NULL（ALTER TABLE 追加列），空串/空对象同样视为未配置。
+func GetUpstreamDiscountConfiguredChannelIds() ([]int, error) {
+	ids := make([]int, 0)
+	err := DB.Table("channels").
+		Where("upstream_discounts IS NOT NULL AND upstream_discounts <> '' AND upstream_discounts <> '{}'").
+		Order("id").
+		Pluck("id", &ids).Error
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// GetUpstreamDiscountTrialChannelIds 返回显式「测试渠道」的渠道 id 列表：
+// 已配置且折扣值全为 0（上游 0 成本）。与已配置集合同样只暴露 id，不携带折扣值。
+// JSON 解析在 Go 侧完成，避免 SQLite/MySQL/PostgreSQL 的 JSON 函数方言差异。
+func GetUpstreamDiscountTrialChannelIds() ([]int, error) {
+	type configuredRow struct {
+		Id        int    `gorm:"column:id"`
+		Discounts string `gorm:"column:upstream_discounts"`
+	}
+	rows := make([]configuredRow, 0)
+	err := DB.Table("channels").
+		Select("id", "upstream_discounts").
+		Where("upstream_discounts IS NOT NULL AND upstream_discounts <> '' AND upstream_discounts <> '{}'").
+		Order("id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int, 0)
+	for _, row := range rows {
+		var discounts ChannelUpstreamDiscounts
+		if err := common.UnmarshalJsonStr(row.Discounts, &discounts); err != nil || len(discounts) == 0 {
+			continue
+		}
+		allZero := true
+		for _, ratio := range discounts {
+			if ratio != 0 {
+				allZero = false
+				break
+			}
+		}
+		if allZero {
+			ids = append(ids, row.Id)
+		}
+	}
+	return ids, nil
+}
+
+// GetChannelUpstreamOffpeakModelsRaw 直读渠道分时计价模型集合 JSON（绕过
+// MaskedJSON 掩码），未配置时返回 nil。仅限管理端专用接口与计费快照内部使用。
+func GetChannelUpstreamOffpeakModelsRaw(channelId int) ([]string, error) {
+	// 历史渠道行该列为 NULL（ALTER TABLE 新增列无默认值），用 sql.NullString 容忍。
+	var raw sql.NullString
+	err := DB.Table("channels").Select("upstream_offpeak_models").Where("id = ?", channelId).Scan(&raw).Error
+	if err != nil {
+		return nil, err
+	}
+	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
+		return nil, nil
+	}
+	var models []string
+	if err := common.UnmarshalJsonStr(raw.String, &models); err != nil {
+		return nil, err
+	}
+	return models, nil
+}
+
+// SaveChannelUpstreamOffpeakModels 落库渠道分时计价模型集合（nil/空 视为清空）。
+// 用 map 定向更新单列，避免 Save 整行把其他 MaskedJSON/敏感列回写掩码空值。
+func SaveChannelUpstreamOffpeakModels(channelId int, models []string) error {
+	raw := ""
+	if len(models) > 0 {
+		data, err := common.Marshal(models)
+		if err != nil {
+			return err
+		}
+		raw = string(data)
+	}
+	return DB.Table("channels").Where("id = ?", channelId).Update("upstream_offpeak_models", raw).Error
+}
+
+// SaveChannelUpstreamDiscounts 落库渠道进货折扣（nil/空 视为清空）。
+// 用 map 定向更新单列，避免 Save 整行把其他 MaskedJSON/敏感列回写掩码空值。
+func SaveChannelUpstreamDiscounts(channelId int, discounts ChannelUpstreamDiscounts) error {
+	raw := ""
+	if len(discounts) > 0 {
+		data, err := common.Marshal(discounts)
+		if err != nil {
+			return err
+		}
+		raw = string(data)
+	}
+	return DB.Table("channels").Where("id = ?", channelId).Update("upstream_discounts", raw).Error
 }
 
 type ChannelInfo struct {
@@ -83,6 +306,60 @@ var channelSortColumns = map[string]string{
 	"response_time": "response_time",
 	"test_time":     "test_time",
 }
+
+// 渠道列表默认排序的模型类别关键词，与前端 lib/model-category.ts 规则对齐：
+// 含任一视频模型→视频，否则含任一图片模型→图片，否则语言。
+// 仅影响列表默认展示顺序，不影响中转调度选型（见 ability.go）。
+var channelVideoModelKeywords = []string{
+	"seedance", "sora", "hailuo", "vidu", "kling", "jimeng", "veo", "wan-",
+	"hunyuanvideo", "pika", "video",
+}
+
+var channelImageModelKeywords = []string{
+	"seedream", "dall-e", "gpt-image", "cogview", "flux", "imagen",
+	"stable-diffusion", "sdxl", "kolors", "qwen-image", "hunyuan-image",
+	"step-1x", "ideogram", "recraft", "t2i", "image",
+}
+
+// IsVideoModelName 与渠道列表及前端模型分类共用视频模型关键词口径。
+func IsVideoModelName(modelName string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(modelName))
+	if normalized == "" {
+		return false
+	}
+	for _, keyword := range channelVideoModelKeywords {
+		if strings.Contains(normalized, keyword) {
+			return true
+		}
+	}
+	return false
+}
+
+// 跨数据库安全的模型类别 CASE 表达式（LOWER + LIKE），
+// 作为渠道列表默认排序的第一排序键：语言(0) → 图片(1) → 视频(2)。
+var channelCategoryOrder = func() string {
+	tiers := []struct {
+		keywords []string
+		value    int
+	}{
+		{channelVideoModelKeywords, 2},
+		{channelImageModelKeywords, 1},
+	}
+	var sb strings.Builder
+	sb.WriteString("CASE")
+	for _, tier := range tiers {
+		sb.WriteString(" WHEN ")
+		for i, keyword := range tier.keywords {
+			if i > 0 {
+				sb.WriteString(" OR ")
+			}
+			fmt.Fprintf(&sb, "LOWER(models) LIKE '%%%s%%'", keyword)
+		}
+		fmt.Fprintf(&sb, " THEN %d", tier.value)
+	}
+	sb.WriteString(" ELSE 0 END")
+	return sb.String()
+}()
 
 func NewChannelSortOptions(sortBy string, sortOrder string, idSort bool) ChannelSortOptions {
 	normalizedSortBy := strings.ToLower(strings.TrimSpace(sortBy))
@@ -114,10 +391,18 @@ func (options ChannelSortOptions) Apply(query *gorm.DB) *gorm.DB {
 			Desc:   true,
 		})
 	}
-	return query.Order(clause.OrderByColumn{
-		Column: clause.Column{Name: "priority"},
-		Desc:   true,
-	})
+	// 默认视图：先按模型类别分组（语言→图片→视频），
+	// 同类内优先级降序，同优先级用 id 降序保证稳定顺序。
+	return query.
+		Order(channelCategoryOrder).
+		Order(clause.OrderByColumn{
+			Column: clause.Column{Name: "priority"},
+			Desc:   true,
+		}).
+		Order(clause.OrderByColumn{
+			Column: clause.Column{Name: "id"},
+			Desc:   true,
+		})
 }
 
 func resolveChannelSortOptions(idSort bool, sortOptions []ChannelSortOptions) ChannelSortOptions {
@@ -376,7 +661,7 @@ func GetChannelsByTag(tag string, idSort bool, selectAll bool, sortOptions ...Ch
 	return channels, err
 }
 
-func SearchChannels(keyword string, group string, model string, idSort bool, sortOptions ...ChannelSortOptions) ([]*Channel, error) {
+func SearchChannels(keyword string, group string, model string, idSort bool, matchKey bool, sortOptions ...ChannelSortOptions) ([]*Channel, error) {
 	var channels []*Channel
 	modelsCol := "`models`"
 
@@ -396,9 +681,15 @@ func SearchChannels(keyword string, group string, model string, idSort bool, sor
 	// 构造基础查询
 	baseQuery := DB.Model(&Channel{}).Omit("key")
 
-	// 构造WHERE子句
-	whereClause := "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
-	args := []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%", "%" + model + "%"}
+	// 构造WHERE子句；按完整 key 精确匹配仅对超级管理员开放，避免搜索成为密钥探测手段
+	matchClause := "id = ? OR name LIKE ? OR " + baseURLCol + " LIKE ?"
+	args := []any{common.String2Int(keyword), "%" + keyword + "%", "%" + keyword + "%"}
+	if matchKey {
+		matchClause = "id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?"
+		args = []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%"}
+	}
+	whereClause := "(" + matchClause + ") AND " + modelsCol + " LIKE ?"
+	args = append(args, "%"+model+"%")
 	baseQuery = ApplyChannelGroupFilter(baseQuery.Where(whereClause, args...), group)
 
 	// 执行查询
@@ -455,6 +746,10 @@ func BatchInsertChannels(channels []Channel) error {
 func BatchDeleteChannels(ids []int) error {
 	if len(ids) == 0 {
 		return nil
+	}
+	// D3 护栏：删除会丢失回源凭证，使在途异步任务永远无法解析/对账。有在途任务则拒绝硬删除。
+	if cnt, err := CountInFlightTasksByChannelIDs(ids); err == nil && cnt > 0 {
+		return fmt.Errorf("所选渠道仍有 %d 个在途异步任务，禁止删除；请先禁用渠道，或等待任务完成/挂起后再删除", cnt)
 	}
 	// 使用事务 分批删除channel表和abilities表
 	tx := DB.Begin()
@@ -593,6 +888,10 @@ func (channel *Channel) UpdateBalance(balance float64) {
 }
 
 func (channel *Channel) Delete() error {
+	// D3 护栏：该渠道仍有在途异步任务时拒绝删除（删除后无法回源解析，影响计费对账）。
+	if cnt, err := CountInFlightTasksByChannelIDs([]int{channel.Id}); err == nil && cnt > 0 {
+		return fmt.Errorf("渠道仍有 %d 个在途异步任务，禁止删除；请先禁用渠道，或等待任务完成/挂起后再删除", cnt)
+	}
 	var err error
 	err = DB.Delete(channel).Error
 	if err != nil {
@@ -868,11 +1167,27 @@ func updateChannelUsedQuota(id int, quota int) {
 }
 
 func DeleteChannelByStatus(status int64) (int64, error) {
+	// D3 护栏：待删除渠道中若有在途异步任务，拒绝批量删除。
+	var ids []int
+	if err := DB.Model(&Channel{}).Where("status = ?", status).Pluck("id", &ids).Error; err != nil {
+		return 0, err
+	}
+	if cnt, err := CountInFlightTasksByChannelIDs(ids); err == nil && cnt > 0 {
+		return 0, fmt.Errorf("待删除渠道仍有 %d 个在途异步任务，禁止删除；请等待任务完成/挂起后再删除", cnt)
+	}
 	result := DB.Where("status = ?", status).Delete(&Channel{})
 	return result.RowsAffected, result.Error
 }
 
 func DeleteDisabledChannel() (int64, error) {
+	// D3 护栏：禁用渠道仍可能有在途任务（禁用不影响回源），有则拒绝批量删除。
+	var ids []int
+	if err := DB.Model(&Channel{}).Where("status = ? or status = ?", common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled).Pluck("id", &ids).Error; err != nil {
+		return 0, err
+	}
+	if cnt, err := CountInFlightTasksByChannelIDs(ids); err == nil && cnt > 0 {
+		return 0, fmt.Errorf("待删除的禁用渠道仍有 %d 个在途异步任务，禁止删除；请等待任务完成/挂起后再删除", cnt)
+	}
 	result := DB.Where("status = ? or status = ?", common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled).Delete(&Channel{})
 	return result.RowsAffected, result.Error
 }
@@ -893,7 +1208,7 @@ func GetPaginatedChannelTags(query *gorm.DB, offset int, limit int) ([]*string, 
 	return tags, err
 }
 
-func SearchTags(keyword string, group string, model string, idSort bool) ([]*string, error) {
+func SearchTags(keyword string, group string, model string, idSort bool, matchKey bool) ([]*string, error) {
 	var tags []*string
 	modelsCol := "`models`"
 
@@ -916,9 +1231,15 @@ func SearchTags(keyword string, group string, model string, idSort bool) ([]*str
 	// 构造基础查询
 	baseQuery := DB.Model(&Channel{}).Omit("key")
 
-	// 构造WHERE子句
-	whereClause := "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
-	args := []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%", "%" + model + "%"}
+	// 构造WHERE子句；按完整 key 精确匹配仅对超级管理员开放，避免搜索成为密钥探测手段
+	matchClause := "id = ? OR name LIKE ? OR " + baseURLCol + " LIKE ?"
+	args := []any{common.String2Int(keyword), "%" + keyword + "%", "%" + keyword + "%"}
+	if matchKey {
+		matchClause = "id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?"
+		args = []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%"}
+	}
+	whereClause := "(" + matchClause + ") AND " + modelsCol + " LIKE ?"
+	args = append(args, "%"+model+"%")
 	baseQuery = ApplyChannelGroupFilter(baseQuery.Where(whereClause, args...), group)
 
 	subQuery := baseQuery.
@@ -945,6 +1266,11 @@ func (channel *Channel) ValidateSettings() error {
 			return err
 		}
 	}
+	for modelName, config := range channelParams.ModelRouteConfigs {
+		if err := config.Validate(modelName); err != nil {
+			return err
+		}
+	}
 	channelOtherSettings := &dto.ChannelOtherSettings{}
 	if channel.OtherSettings != "" {
 		err := common.UnmarshalJsonStr(channel.OtherSettings, channelOtherSettings)
@@ -961,6 +1287,9 @@ func (channel *Channel) ValidateSettings() error {
 		if err := channelOtherSettings.AdvancedCustom.Validate(); err != nil {
 			return err
 		}
+	}
+	if err := channelOtherSettings.UpstreamTest.Validate(); err != nil {
+		return err
 	}
 	return nil
 }

@@ -36,8 +36,16 @@ export interface RegisterPayload {
   username: string
   password: string
   email?: string
+  phone?: string
   verification_code?: string
   aff_code?: string
+  /**
+   * Invite code captured from the `?invite=` (legacy `?discount=`) query param
+   * or typed by hand. It carries no discount — registering with it only binds
+   * the new account to the code's owner, which for an agent-issued code also
+   * confines the account to that agent's authorized models.
+   */
+  invite_code?: string
   turnstile?: string
 }
 
@@ -113,6 +121,7 @@ export interface SystemStatus {
     turnstile_check?: boolean
     turnstile_site_key?: string
     email_verification?: boolean
+    phone_verification?: boolean
     self_use_mode_enabled?: boolean
     display_in_currency?: boolean
     display_token_stat_enabled?: boolean
@@ -156,6 +165,7 @@ export interface SystemStatus {
   turnstile_check?: boolean
   turnstile_site_key?: string
   email_verification?: boolean
+  phone_verification?: boolean
   self_use_mode_enabled?: boolean
   display_in_currency?: boolean
   display_token_stat_enabled?: boolean

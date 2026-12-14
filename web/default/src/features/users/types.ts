@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
+import type { QuotaAdjustMark } from '@/features/billing/types'
 import type { AdminPermissionMatrix } from '@/lib/admin-permissions'
 
 // ============================================================================
@@ -44,8 +45,13 @@ export const userSchema = z.object({
   email: z.string().optional(),
   quota: z.number(),
   used_quota: z.number(),
+  coupon_quota_used: z.number().optional(),
   request_count: z.number(),
   group: z.string(),
+  org_id: z.number().optional(),
+  org_name: z.string().optional(),
+  org_quota_limit: z.number().optional(),
+  org_quota_used: z.number().optional(),
   aff_code: z.string().optional(),
   aff_count: z.number().optional(),
   aff_quota: z.number().optional(),
@@ -59,6 +65,19 @@ export const userSchema = z.object({
   last_login_at: z.number().optional(),
   DeletedAt: z.any().nullable().optional(),
   remark: z.string().optional(),
+  token_rate: z.number().optional(),
+  expected_discount: z.number().optional(),
+  purchase_discount: z.number().optional(),
+  /** Per-model billing discounts JSON ({"model":0.8}); empty = list price. */
+  model_discounts: z.string().optional(),
+  /**
+   * Owning reseller (`agents.id`), 0 when the user registered without an
+   * agent-issued invite code. Non-zero confines the user to that agent's
+   * authorized models, so it is a permission field rather than a label.
+   */
+  agent_id: z.number().optional(),
+  /** Owning reseller's username, backfilled for the user list only. */
+  agent_username: z.string().optional(),
   admin_permissions: z
     .record(z.string(), z.record(z.string(), z.boolean()))
     .optional(),
@@ -99,6 +118,10 @@ export interface SearchUsersParams {
   group?: string
   role?: string
   status?: string
+  /** 代理商归属：命中其名下成员与其名下企业的成员，按归属账号的用户名/显示名匹配。 */
+  agent?: string
+  /** 企业归属：只命中该企业的成员，按企业名称/显示名匹配。 */
+  org?: string
   p?: number
   page_size?: number
 }
@@ -129,6 +152,8 @@ export interface ManageUserQuotaPayload {
   action: 'add_quota'
   mode: QuotaAdjustMode
   value: number
+  /** Funding nature chosen at adjust time; omitted means a test-quota change. */
+  mark?: QuotaAdjustMark
 }
 
 // ============================================================================

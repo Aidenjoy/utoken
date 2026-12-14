@@ -41,6 +41,15 @@ func SetRelayRouter(router *gin.Engine) {
 		})
 	}
 
+	// 自定义模型信息接口：与 /v1/models 同鉴权，额外支持模态筛选与
+	// 管理员配置的上下文窗口/最大输出 token 数。
+	modelsInfoRouter := router.Group("/v1/modelsinfo")
+	modelsInfoRouter.Use(middleware.RouteTag("relay"))
+	modelsInfoRouter.Use(middleware.TokenAuth())
+	{
+		modelsInfoRouter.GET("", controller.ListModelsInfo)
+	}
+
 	geminiRouter := router.Group("/v1beta/models")
 	geminiRouter.Use(middleware.RouteTag("relay"))
 	geminiRouter.Use(middleware.TokenAuth())
@@ -65,9 +74,43 @@ func SetRelayRouter(router *gin.Engine) {
 	playgroundRouter.Use(middleware.UserAuth(), middleware.Distribute())
 	{
 		playgroundRouter.POST("/chat/completions", controller.Playground)
+		playgroundRouter.POST("/images/generations", controller.PlaygroundImage)
 		playgroundRouter.POST("/video/generations", controller.PlaygroundTask)
 		playgroundRouter.GET("/video/generations/:task_id", controller.PlaygroundTaskFetch)
-		playgroundRouter.POST("/files/upload", controller.PlaygroundFileUpload)
+	}
+
+	// 文件上传只走 TOS、不依赖渠道，不挂 Distribute，
+	// 避免模型未配渠道时上传被 503 拦截。
+	playgroundUploadRouter := router.Group("/pg")
+	playgroundUploadRouter.Use(middleware.RouteTag("relay"))
+	playgroundUploadRouter.Use(middleware.SystemPerformanceCheck())
+	playgroundUploadRouter.Use(middleware.UserAuth())
+	{
+		playgroundUploadRouter.POST("/files/upload", controller.PlaygroundFileUpload)
+
+		// 取消在途视频任务：不依赖转发渠道，只改本地任务状态并退预扣，
+		// 与素材管理同组（不挂 Distribute）。
+		playgroundUploadRouter.POST("/video/generations/:task_id/cancel", controller.PlaygroundTaskCancel)
+		// 渠道选择器候选列表（仅超管）：不依赖转发渠道，不挂 Distribute。
+		playgroundUploadRouter.GET("/channels", controller.ListPlaygroundChannels)
+
+		// 虚拟人像素材库：素材管理不依赖转发渠道，同样不挂 Distribute
+		playgroundUploadRouter.GET("/assets/providers", controller.GetAssetProviders)
+		playgroundUploadRouter.POST("/assets/upload", controller.UploadAsset)
+		playgroundUploadRouter.GET("/assets", controller.ListAssets)
+		playgroundUploadRouter.GET("/assets/:id", controller.GetAsset)
+		playgroundUploadRouter.DELETE("/assets/:id", controller.DeleteAsset)
+
+		// 源素材库：原件存自有 TOS，渠道副本按需同步。
+		// 路径与 /assets 分开，避免 :id 路由与 /source-assets 前缀冲突。
+		playgroundUploadRouter.POST("/source-assets/upload", controller.UploadSourceAsset)
+		playgroundUploadRouter.GET("/source-assets", controller.ListSourceAssets)
+		playgroundUploadRouter.GET("/source-assets/sync/status", controller.GetSourceAssetSyncStatus)
+		playgroundUploadRouter.POST("/source-assets/sync", controller.SyncSourceAsset)
+		// 智能素材预热：按模型挑选渠道并按需同步（与视频提交同一套解析逻辑）
+		playgroundUploadRouter.POST("/source-assets/ensure", controller.EnsureSourceAsset)
+		playgroundUploadRouter.GET("/source-assets/:id", controller.GetSourceAsset)
+		playgroundUploadRouter.DELETE("/source-assets/:id", controller.DeleteSourceAsset)
 	}
 	relayV1Router := router.Group("/v1")
 	relayV1Router.Use(middleware.RouteTag("relay"))

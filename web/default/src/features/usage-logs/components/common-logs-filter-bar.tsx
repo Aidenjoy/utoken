@@ -17,12 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient, useIsFetching } from '@tanstack/react-query'
-import { useNavigate, getRouteApi } from '@tanstack/react-router'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
 import { Eye, EyeOff } from 'lucide-react'
 import { useState, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -37,10 +38,17 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { useIsAdmin } from '@/hooks/use-admin'
+import { useAgentMemberOptions } from '@/features/agents/hooks'
+import { useLogsScope } from '@/hooks/use-admin'
 
-import { LOG_TYPE_ALL_VALUE, LOG_TYPE_FILTERS } from '../constants'
+import {
+  LOG_TYPE_ALL_VALUE,
+  LOG_TYPE_FILTERS,
+  COMMON_STATUS_ALL_VALUE,
+  COMMON_STATUS_FILTERS,
+} from '../constants'
 import { buildSearchParams } from '../lib/filter'
+import type { UsageLogsSearch } from '../lib/search-schema'
 import { getDefaultTimeRange } from '../lib/utils'
 import type { CommonLogFilters } from '../types'
 import { CommonLogsStats } from './common-logs-stats'
@@ -51,8 +59,6 @@ import {
   LogsFilterToolbar,
 } from './logs-filter-toolbar'
 import { useUsageLogsContext } from './usage-logs-provider'
-
-const route = getRouteApi('/_authenticated/usage-logs/$section')
 
 type LogTypeValue = (typeof LOG_TYPE_FILTERS)[number]['value']
 const logTypeValueSet = new Set<string>(
@@ -86,8 +92,11 @@ function buildSearchSourceKey(values: {
   token?: unknown
   group?: unknown
   username?: unknown
+  userIds?: unknown
   requestId?: unknown
   upstreamRequestId?: unknown
+  taskId?: unknown
+  status?: unknown
   type?: unknown
 }) {
   return [
@@ -98,8 +107,11 @@ function buildSearchSourceKey(values: {
     values.token,
     values.group,
     values.username,
+    values.userIds,
     values.requestId,
     values.upstreamRequestId,
+    values.taskId,
+    values.status,
     Array.isArray(values.type) ? values.type.join(',') : values.type,
   ]
     .map((value) => String(value ?? ''))
@@ -116,9 +128,14 @@ export function CommonLogsFilterBar<TData>(
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const searchParams = route.useSearch()
-  const isAdmin = useIsAdmin()
-  const { sensitiveVisible, setSensitiveVisible } = useUsageLogsContext()
+  const searchParams = useSearch({ strict: false }) as UsageLogsSearch
+  const { basePath, scopeOverride, sensitiveVisible, setSensitiveVisible } =
+    useUsageLogsContext()
+  const personalScope = useLogsScope()
+  const scope = scopeOverride ?? personalScope
+  const isAdmin = scope === 'admin'
+  const isAgent = scope === 'agent'
+  const { options: memberOptions } = useAgentMemberOptions()
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
 
   const searchState = useMemo<CommonLogDraft>(() => {
@@ -131,8 +148,11 @@ export function CommonLogsFilterBar<TData>(
       token: searchParams.token,
       group: searchParams.group,
       username: searchParams.username,
+      userIds: searchParams.userIds,
       requestId: searchParams.requestId,
       upstreamRequestId: searchParams.upstreamRequestId,
+      taskId: searchParams.taskId,
+      status: searchParams.status,
       type: searchParams.type,
     }
     const filters: CommonLogFilters = {
@@ -145,8 +165,11 @@ export function CommonLogsFilterBar<TData>(
       token: searchParams.token || undefined,
       group: searchParams.group || undefined,
       username: searchParams.username || undefined,
+      userIds: searchParams.userIds || undefined,
       requestId: searchParams.requestId || undefined,
       upstreamRequestId: searchParams.upstreamRequestId || undefined,
+      taskId: searchParams.taskId || undefined,
+      status: searchParams.status || undefined,
     }
     return {
       sourceKey: buildSearchSourceKey(sourceValues),
@@ -161,8 +184,11 @@ export function CommonLogsFilterBar<TData>(
     searchParams.token,
     searchParams.group,
     searchParams.username,
+    searchParams.userIds,
     searchParams.requestId,
     searchParams.upstreamRequestId,
+    searchParams.taskId,
+    searchParams.status,
     searchParams.type,
   ])
   const [draft, setDraft] = useState<CommonLogDraft>(() => searchState)
@@ -189,7 +215,7 @@ export function CommonLogsFilterBar<TData>(
   const handleApply = useCallback(() => {
     const filterParams = buildSearchParams(filters, 'common')
     navigate({
-      to: '/usage-logs/$section',
+      to: `${basePath}/$section`,
       params: { section: 'common' },
       search: {
         ...filterParams,
@@ -199,7 +225,7 @@ export function CommonLogsFilterBar<TData>(
     })
     queryClient.invalidateQueries({ queryKey: ['logs'] })
     queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
-  }, [filters, logType, navigate, queryClient])
+  }, [basePath, filters, logType, navigate, queryClient])
 
   const handleReset = useCallback(() => {
     const { start, end } = getDefaultTimeRange()
@@ -208,6 +234,7 @@ export function CommonLogsFilterBar<TData>(
       type: [LOG_TYPE_ALL_VALUE],
       startTime: start.getTime(),
       endTime: end.getTime(),
+      status: '',
     }
     setDraft({
       sourceKey: buildSearchSourceKey(resetSearch),
@@ -216,7 +243,7 @@ export function CommonLogsFilterBar<TData>(
     })
 
     navigate({
-      to: '/usage-logs/$section',
+      to: `${basePath}/$section`,
       params: { section: 'common' },
       search: {
         page: 1,
@@ -225,7 +252,7 @@ export function CommonLogsFilterBar<TData>(
     })
     queryClient.invalidateQueries({ queryKey: ['logs'] })
     queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
-  }, [navigate, queryClient])
+  }, [basePath, navigate, queryClient])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -238,19 +265,27 @@ export function CommonLogsFilterBar<TData>(
     !!filters.token ||
     !!filters.username ||
     !!filters.channel ||
+    !!filters.userIds ||
     !!filters.requestId ||
-    !!filters.upstreamRequestId
+    !!filters.upstreamRequestId ||
+    !!filters.taskId
 
   const hasTypeFilter = logType !== LOG_TYPE_ALL_VALUE
   const hasAdditionalFilters =
-    !!filters.model || !!filters.group || hasTypeFilter || hasExpandedFilters
+    !!filters.model ||
+    !!filters.group ||
+    hasTypeFilter ||
+    !!filters.status ||
+    hasExpandedFilters
 
   const expandedFilterCount = [
     filters.token,
     isAdmin ? filters.username : undefined,
     isAdmin ? filters.channel : undefined,
+    isAgent ? filters.userIds : undefined,
     filters.requestId,
-    filters.upstreamRequestId,
+    isAgent ? undefined : filters.upstreamRequestId,
+    filters.taskId,
   ].filter(Boolean).length
   const sensitiveType = sensitiveVisible ? 'text' : 'password'
   const logTypeItems = useMemo(
@@ -263,6 +298,18 @@ export function CommonLogsFilterBar<TData>(
   )
   const logTypeLabel =
     logTypeItems.find((type) => type.value === logType)?.label ?? t('All Types')
+  const statusItems = useMemo(
+    () =>
+      COMMON_STATUS_FILTERS.map((status) => ({
+        value: status.value,
+        label: t(status.label),
+      })),
+    [t]
+  )
+  const statusValue = filters.status || COMMON_STATUS_ALL_VALUE
+  const statusLabel =
+    statusItems.find((status) => status.value === statusValue)?.label ??
+    t('All Statuses')
 
   const statsBar = (
     <div className='flex flex-wrap items-center gap-2'>
@@ -359,8 +406,49 @@ export function CommonLogsFilterBar<TData>(
       </Select>
     </LogsFilterField>
   )
+  const statusFilter = (
+    <LogsFilterField>
+      <Select
+        items={statusItems}
+        value={statusValue}
+        onValueChange={(value) => {
+          const nextStatus =
+            value === null || value === COMMON_STATUS_ALL_VALUE
+              ? undefined
+              : value
+          handleChange('status', nextStatus)
+        }}
+      >
+        <SelectTrigger aria-label={t('Status')}>
+          <SelectValue>{statusLabel}</SelectValue>
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          <SelectGroup>
+            {COMMON_STATUS_FILTERS.map((status) => (
+              <SelectItem key={status.value} value={status.value}>
+                {t(status.label)}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </LogsFilterField>
+  )
   const advancedFilters = (
     <>
+      {isAgent && (
+        <LogsFilterField>
+          <MultiSelect
+            options={memberOptions}
+            selected={
+              filters.userIds ? filters.userIds.split(',').filter(Boolean) : []
+            }
+            onChange={(values) => handleChange('userIds', values.join(','))}
+            placeholder={t('Select members')}
+            maxVisibleChips={2}
+          />
+        </LogsFilterField>
+      )}
       <LogsFilterField>
         <LogsFilterInput
           placeholder={t('Token Name')}
@@ -399,11 +487,21 @@ export function CommonLogsFilterBar<TData>(
           onKeyDown={handleKeyDown}
         />
       </LogsFilterField>
+      {!isAgent && (
+        <LogsFilterField>
+          <LogsFilterInput
+            placeholder={t('Upstream Request ID')}
+            value={filters.upstreamRequestId || ''}
+            onChange={(e) => handleChange('upstreamRequestId', e.target.value)}
+            onKeyDown={handleKeyDown}
+          />
+        </LogsFilterField>
+      )}
       <LogsFilterField>
         <LogsFilterInput
-          placeholder={t('Upstream Request ID')}
-          value={filters.upstreamRequestId || ''}
-          onChange={(e) => handleChange('upstreamRequestId', e.target.value)}
+          placeholder={t('Task ID')}
+          value={filters.taskId || ''}
+          onChange={(e) => handleChange('taskId', e.target.value)}
           onKeyDown={handleKeyDown}
         />
       </LogsFilterField>
@@ -421,6 +519,7 @@ export function CommonLogsFilterBar<TData>(
           {modelFilter}
           {groupFilter}
           {typeFilter}
+          {statusFilter}
         </>
       }
       advancedFilters={advancedFilters}
@@ -430,12 +529,14 @@ export function CommonLogsFilterBar<TData>(
           {modelFilter}
           {groupFilter}
           {typeFilter}
+          {statusFilter}
           {advancedFilters}
         </>
       }
       mobileFilterCount={
-        [filters.model, filters.group, hasTypeFilter].filter(Boolean).length +
-        expandedFilterCount
+        [filters.model, filters.group, hasTypeFilter, filters.status].filter(
+          Boolean
+        ).length + expandedFilterCount
       }
       hasAdvancedActiveFilters={hasExpandedFilters}
       advancedFilterCount={expandedFilterCount}

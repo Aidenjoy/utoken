@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"sync"
@@ -35,7 +36,12 @@ type Pricing struct {
 	SupportedEndpointTypes []constant.EndpointType `json:"supported_endpoint_types"`
 	BillingMode            string                  `json:"billing_mode,omitempty"`
 	BillingExpr            string                  `json:"billing_expr,omitempty"`
-	PricingVersion         string                  `json:"pricing_version,omitempty"`
+	// SeedanceConfig / SeedreamConfig / WanConfig 为按模型单价配置的原始 JSON 字符串（见 billing_setting），
+	// 仅当对应计费模式生效时填充，供模型广场展示按分辨率/按张/按秒单价
+	SeedanceConfig string `json:"seedance_config,omitempty"`
+	SeedreamConfig string `json:"seedream_config,omitempty"`
+	WanConfig      string `json:"wan_config,omitempty"`
+	PricingVersion string `json:"pricing_version,omitempty"`
 }
 
 type PricingVendor struct {
@@ -55,6 +61,7 @@ var (
 	// 缓存映射：模型名 -> 启用分组 / 计费类型
 	modelEnableGroups     = make(map[string][]string)
 	modelQuotaTypeMap     = make(map[string]int)
+	onlineModelNames      []string
 	modelEnableGroupsLock = sync.RWMutex{}
 )
 
@@ -286,6 +293,9 @@ func updatePricing() {
 	}
 
 	pricingMap = make([]Pricing, 0)
+	seedanceConfigs := billing_setting.GetSeedanceConfigCopy()
+	seedreamConfigs := billing_setting.GetSeedreamConfigCopy()
+	wanConfigs := billing_setting.GetWanConfigCopy()
 	for model, groups := range modelGroupsMap {
 		pricing := Pricing{
 			ModelName:              model,
@@ -331,10 +341,28 @@ func updatePricing() {
 			audioCompletionRatio := ratio_setting.GetAudioCompletionRatio(model)
 			pricing.AudioCompletionRatio = &audioCompletionRatio
 		}
-		if billingMode := billing_setting.GetBillingMode(model); billingMode == "tiered_expr" {
+		switch billing_setting.GetBillingMode(model) {
+		case billing_setting.BillingModeTieredExpr:
 			if expr, ok := billing_setting.GetBillingExpr(model); ok && strings.TrimSpace(expr) != "" {
-				pricing.BillingMode = billingMode
+				pricing.BillingMode = billing_setting.BillingModeTieredExpr
 				pricing.BillingExpr = expr
+			}
+		case billing_setting.BillingModeSeedance:
+			// 缺单价配置时保持回退语义（relay 侧回退硬编码单价表），广场按常规倍率展示
+			if cfg, ok := seedanceConfigs[model]; ok && strings.TrimSpace(cfg) != "" {
+				pricing.BillingMode = billing_setting.BillingModeSeedance
+				pricing.SeedanceConfig = cfg
+			}
+		case billing_setting.BillingModeSeedream:
+			if cfg, ok := seedreamConfigs[model]; ok && strings.TrimSpace(cfg) != "" {
+				pricing.BillingMode = billing_setting.BillingModeSeedream
+				pricing.SeedreamConfig = cfg
+			}
+		case billing_setting.BillingModeWan:
+			// 缺单价配置时保持回退语义（relay 侧回退 legacy 倍率），广场按常规倍率展示
+			if cfg, ok := wanConfigs[model]; ok && strings.TrimSpace(cfg) != "" {
+				pricing.BillingMode = billing_setting.BillingModeWan
+				pricing.WanConfig = cfg
 			}
 		}
 		pricingMap = append(pricingMap, pricing)
@@ -349,10 +377,14 @@ func updatePricing() {
 	modelEnableGroupsLock.Lock()
 	modelEnableGroups = make(map[string][]string)
 	modelQuotaTypeMap = make(map[string]int)
+	onlineModelNames = make([]string, 0, len(pricingMap))
 	for _, p := range pricingMap {
 		modelEnableGroups[p.ModelName] = p.EnableGroup
 		modelQuotaTypeMap[p.ModelName] = p.QuotaType
+		onlineModelNames = append(onlineModelNames, p.ModelName)
 	}
+	// 排序供折扣通配键做前缀存在性二分查找，见 FilterDiscountsToOnlineModels。
+	sort.Strings(onlineModelNames)
 	modelEnableGroupsLock.Unlock()
 
 	lastGetPricingTime = time.Now()

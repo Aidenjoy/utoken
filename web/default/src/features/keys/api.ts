@@ -25,6 +25,7 @@ import type {
   GetApiKeysResponse,
   SearchApiKeysParams,
   ApiKeyFormData,
+  VideoKeyOption,
 } from './types'
 
 // ============================================================================
@@ -35,8 +36,13 @@ import type {
 export async function getApiKeys(
   params: GetApiKeysParams = {}
 ): Promise<GetApiKeysResponse> {
-  const { p = 1, size = 10 } = params
-  const res = await api.get(`/api/token/?p=${p}&size=${size}`)
+  const { p = 1, size = 10, userId, includeDeleted } = params
+  const queryParams = new URLSearchParams()
+  queryParams.set('p', String(p))
+  queryParams.set('size', String(size))
+  if (userId != null) queryParams.set('userId', String(userId))
+  if (includeDeleted) queryParams.set('includeDeleted', 'true')
+  const res = await api.get(`/api/token/?${queryParams.toString()}`)
   return res.data
 }
 
@@ -44,12 +50,13 @@ export async function getApiKeys(
 export async function searchApiKeys(
   params: SearchApiKeysParams
 ): Promise<GetApiKeysResponse> {
-  const { keyword = '', token = '', p, size } = params
+  const { keyword = '', token = '', p, size, userId } = params
   const queryParams = new URLSearchParams()
   if (keyword) queryParams.set('keyword', keyword)
   if (token) queryParams.set('token', token)
   if (p != null) queryParams.set('p', String(p))
   if (size != null) queryParams.set('size', String(size))
+  if (userId != null) queryParams.set('userId', String(userId))
   const res = await api.get(`/api/token/search?${queryParams.toString()}`)
   return res.data
 }
@@ -57,6 +64,20 @@ export async function searchApiKeys(
 // Get single API key by ID
 export async function getApiKey(id: number): Promise<ApiResponse<ApiKey>> {
   const res = await api.get(`/api/token/${id}`)
+  return res.data
+}
+
+export async function getVideoKeyOptions(params: {
+  group?: string
+  userId?: number
+}): Promise<ApiResponse<VideoKeyOption[]>> {
+  const queryParams = new URLSearchParams()
+  if (params.group) queryParams.set('group', params.group)
+  if (params.userId != null) queryParams.set('user_id', String(params.userId))
+  const query = queryParams.toString()
+  const res = await api.get(
+    `/api/token/video-options${query ? `?${query}` : ''}`
+  )
   return res.data
 }
 
@@ -99,6 +120,18 @@ export async function updateApiKeyStatus(
   return res.data
 }
 
+// Update API key bound channel (admin only; inline select in the keys table)
+export async function updateApiKeyChannel(
+  id: number,
+  channelId: number
+): Promise<ApiResponse<ApiKey>> {
+  const res = await api.put('/api/token/?channel_only=true', {
+    id,
+    channel_id: channelId,
+  })
+  return res.data
+}
+
 // Fetch the real (unmasked) key for a token by ID
 export async function fetchTokenKey(
   id: number
@@ -114,5 +147,27 @@ export async function fetchTokenKeysBatch(ids: number[]): Promise<{
   data?: { keys: Record<number, string> }
 }> {
   const res = await api.post('/api/token/batch/keys', { ids })
+  return res.data
+}
+
+// Ark 官方兼容 API 凭证的明文形态（SK 明文仅此处返回）
+export interface ArkAccessKeyData {
+  access_key: string
+  secret_key: string
+}
+
+// Fetch (and lazily issue) the plaintext Ark AK/SK for a token by ID
+export async function fetchTokenAccessKey(
+  id: number
+): Promise<ApiResponse<ArkAccessKeyData>> {
+  const res = await api.post(`/api/token/${id}/access-key`)
+  return res.data
+}
+
+// Regenerate the Ark AK/SK for a token (old credentials are invalidated immediately)
+export async function resetTokenAccessKey(
+  id: number
+): Promise<ApiResponse<ArkAccessKeyData>> {
+  const res = await api.post(`/api/token/${id}/access-key/reset`)
   return res.data
 }

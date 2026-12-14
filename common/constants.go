@@ -22,7 +22,7 @@ var TopUpLink = ""
 var themeValue atomic.Value // stores string; safe for concurrent read/write
 
 func init() {
-	themeValue.Store("classic")
+	themeValue.Store("default")
 }
 
 func GetTheme() string {
@@ -30,22 +30,18 @@ func GetTheme() string {
 }
 
 // SetTheme updates the frontend theme atomically.
-// Only "default" and "classic" are accepted; other values are silently ignored.
+// Only "default" is accepted; any other value (including legacy theme
+// names stored in old databases) is ignored.
 func SetTheme(t string) {
-	if t == "default" || t == "classic" {
+	if t == "default" {
 		themeValue.Store(t)
 	}
 }
 
-// ThemeAwarePath rewrites legacy /console/* paths to the default-theme
-// equivalents when the active theme is "default".  For "classic" (or any
-// other theme) the path is returned unchanged.  The function only touches
-// known prefixes so it is safe to call with arbitrary suffixes and query
-// strings.
+// ThemeAwarePath rewrites legacy /console/* paths to their current frontend
+// equivalents. The function only touches known prefixes so it is safe to call
+// with arbitrary suffixes and query strings.
 func ThemeAwarePath(suffix string) string {
-	if GetTheme() != "default" {
-		return suffix
-	}
 	switch {
 	case strings.HasPrefix(suffix, "/console/topup"):
 		return strings.Replace(suffix, "/console/topup", "/wallet", 1)
@@ -86,6 +82,7 @@ var MaxRecentItems = 1000
 var PasswordLoginEnabled = true
 var PasswordRegisterEnabled = true
 var EmailVerificationEnabled = false
+var PhoneVerificationEnabled = false
 var GitHubOAuthEnabled = false
 var LinuxDOOAuthEnabled = false
 var WeChatAuthEnabled = false
@@ -106,6 +103,7 @@ var EmailDomainWhitelist = []string{
 	"yahoo.com",
 	"foxmail.com",
 }
+var EmailDomainBlacklist []string // 邮箱域名黑名单，命中则拒绝发送验证码
 var EmailLoginAuthServerList = []string{
 	"smtp.sendcloud.net",
 	"smtp.azurecomm.net",
@@ -115,6 +113,10 @@ var DebugEnabled bool
 var MemoryCacheEnabled bool
 
 var LogConsumeEnabled = true
+
+// LogQueryApiCallEnabled 门控查询类 API 调用审计日志（素材库查询/视频任务查询等
+// 客户端高频轮询接口）；写类接口调用始终记录，不受本开关影响。
+var LogQueryApiCallEnabled = true
 
 var TLSInsecureSkipVerify bool
 var InsecureTLSConfig = &tls.Config{InsecureSkipVerify: true}
@@ -128,6 +130,13 @@ var SMTPForceAuthLogin = false
 var SMTPAccount = ""
 var SMTPFrom = ""
 var SMTPToken = ""
+
+// 短信通道（云大师）配置：注册手机号验证码下发使用
+var SmsSdkAppId = ""
+var SmsAppKey = ""
+var SmsSignature = ""
+var SmsNationCode = "86"
+var SmsTemplate = "你的验证码是{code}，请在5分钟内使用。"
 
 var GitHubClientId = ""
 var GitHubClientSecret = ""
@@ -200,15 +209,15 @@ const (
 )
 
 const (
-	RoleGuestUser  = 0
-	RoleCommonUser = 1
-	RoleAgentUser  = 5
-	RoleAdminUser  = 10
-	RoleRootUser   = 100
+	RoleGuestUser   = 0
+	RoleCommonUser  = 1
+	RoleUserManager = 5 // 用户管理员（运营）：仅可查看/添加/禁用/删除普通用户，无调额等其余管理权限
+	RoleAdminUser   = 10
+	RoleRootUser    = 100
 )
 
 func IsValidateRole(role int) bool {
-	return role == RoleGuestUser || role == RoleCommonUser || role == RoleAgentUser || role == RoleAdminUser || role == RoleRootUser
+	return role == RoleGuestUser || role == RoleCommonUser || role == RoleUserManager || role == RoleAdminUser || role == RoleRootUser
 }
 
 var (
@@ -248,8 +257,9 @@ var (
 var RateLimitKeyExpirationDuration = 20 * time.Minute
 
 const (
-	UserStatusEnabled  = 1 // don't use 0, 0 is the default value!
-	UserStatusDisabled = 2 // also don't use 0
+	UserStatusEnabled      = 1 // don't use 0, 0 is the default value!
+	UserStatusDisabled     = 2 // also don't use 0
+	UserStatusAutoDisabled = 3 // 系统熔断自动禁用（视频模型上游错误超阈值），区别于管理员手动禁用
 )
 
 const (

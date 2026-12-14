@@ -28,6 +28,11 @@ import {
   ShieldAlert,
   Link2,
   CreditCard,
+  KeySquare,
+  Percent,
+  Mail,
+  Handshake,
+  TicketPercent,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -47,7 +52,6 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
-import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { manageUser, resetUserPasskey, resetUserTwoFA } from '../api'
@@ -59,7 +63,12 @@ import {
 } from '../constants'
 import { getUserActionMessage } from '../lib'
 import type { User, ManageUserAction } from '../types'
+import { UserAgentBindDialog } from './dialogs/user-agent-bind-dialog'
+import { UserApiKeysDialog } from './dialogs/user-api-keys-dialog'
 import { UserBindingDialog } from './dialogs/user-binding-dialog'
+import { UserCouponsDialog } from './dialogs/user-coupons-dialog'
+import { UserEmailBindDialog } from './dialogs/user-email-bind-dialog'
+import { UserModelDiscountDialog } from './dialogs/user-model-discount-dialog'
 import { useUsers } from './users-provider'
 
 interface DataTableRowActionsProps {
@@ -74,6 +83,11 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const [resetTwoFAOpen, setResetTwoFAOpen] = useState(false)
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false)
   const [subscriptionsDialogOpen, setSubscriptionsDialogOpen] = useState(false)
+  const [couponsDialogOpen, setCouponsDialogOpen] = useState(false)
+  const [apiKeysDialogOpen, setApiKeysDialogOpen] = useState(false)
+  const [discountDialogOpen, setDiscountDialogOpen] = useState(false)
+  const [emailBindOpen, setEmailBindOpen] = useState(false)
+  const [agentBindOpen, setAgentBindOpen] = useState(false)
 
   const handleEdit = () => {
     setCurrentRow(user)
@@ -133,11 +147,23 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
     }
   }
 
-  const isDisabled = user.status === USER_STATUS.DISABLED
+  const handleOpenEmailBind = () => {
+    if (user.email) {
+      toast.error(t('This user has already bound an email'))
+      return
+    }
+    setEmailBindOpen(true)
+  }
+
+  const isDisabled =
+    user.status === USER_STATUS.DISABLED ||
+    user.status === USER_STATUS.AUTO_DISABLED
   const isAdmin = user.role >= USER_ROLE.ADMIN
   const isRoot = user.role === USER_ROLE.ROOT
-  const myRole = useAuthStore((s) => s.auth.user?.role) ?? ROLE.GUEST
-  const isAgent = myRole === ROLE.AGENT
+  // 当前登录者权限：用户管理员（运营）仅能启用/禁用/删除比自己角色低的用户
+  const currentRole = useAuthStore((s) => s.auth.user?.role) ?? 0
+  const canManageAll = currentRole >= USER_ROLE.ADMIN
+  const canManageRow = currentRole === USER_ROLE.ROOT || currentRole > user.role
 
   if (isUserDeleted(user)) {
     return null
@@ -145,28 +171,33 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
   return (
     <div className='-ml-1.5 flex items-center gap-1'>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant='ghost'
-              size='icon-sm'
-              onClick={handleEdit}
-              aria-label={t('Edit')}
-            />
-          }
-        >
-          <Pencil />
-        </TooltipTrigger>
-        <TooltipContent>{t('Edit')}</TooltipContent>
-      </Tooltip>
+      {canManageAll && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='ghost'
+                size='icon-sm'
+                onClick={handleEdit}
+                aria-label={t('Edit')}
+              />
+            }
+          >
+            <Pencil />
+          </TooltipTrigger>
+          <TooltipContent>{t('Edit')}</TooltipContent>
+        </Tooltip>
+      )}
 
       <DataTableRowActionMenu
         ariaLabel={t('Open menu')}
         contentClassName='w-48'
       >
         {isDisabled ? (
-          <DropdownMenuItem onClick={() => handleManage('enable')}>
+          <DropdownMenuItem
+            onClick={() => handleManage('enable')}
+            disabled={!canManageRow}
+          >
             {t('Enable')}
             <DropdownMenuShortcut>
               <Power size={16} />
@@ -175,7 +206,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         ) : (
           <DropdownMenuItem
             onClick={() => handleManage('disable')}
-            disabled={isRoot}
+            disabled={isRoot || !canManageRow}
           >
             {t('Disable')}
             <DropdownMenuShortcut>
@@ -184,7 +215,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           </DropdownMenuItem>
         )}
 
-        {isAdmin && !isRoot && !isAgent && (
+        {canManageAll && isAdmin && !isRoot && (
           <DropdownMenuItem onClick={() => handleManage('demote')}>
             {t('Demote')}
             <DropdownMenuShortcut>
@@ -193,7 +224,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           </DropdownMenuItem>
         )}
 
-        {!isAdmin && !isAgent && (
+        {canManageAll && !isAdmin && (
           <DropdownMenuItem onClick={() => handleManage('promote')}>
             {t('Promote')}
             <DropdownMenuShortcut>
@@ -202,64 +233,125 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           </DropdownMenuItem>
         )}
 
-        {!isAgent && (
-          <DropdownMenuItem
-            onSelect={(event) => {
-              event.preventDefault()
-              setBindingDialogOpen(true)
-            }}
-          >
-            {t('Manage Bindings')}
-            <DropdownMenuShortcut>
-              <Link2 size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        )}
+        {canManageAll && (
+          <>
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault()
+                setBindingDialogOpen(true)
+              }}
+            >
+              {t('Manage Bindings')}
+              <DropdownMenuShortcut>
+                <Link2 size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
 
-        {!isAgent && (
-          <DropdownMenuItem
-            onSelect={(event) => {
-              event.preventDefault()
-              setSubscriptionsDialogOpen(true)
-            }}
-          >
-            {t('Manage Subscriptions')}
-            <DropdownMenuShortcut>
-              <CreditCard size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault()
+                setSubscriptionsDialogOpen(true)
+              }}
+            >
+              {t('Manage Subscriptions')}
+              <DropdownMenuShortcut>
+                <CreditCard size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault()
+                setCouponsDialogOpen(true)
+              }}
+            >
+              {t('Manage Coupons')}
+              <DropdownMenuShortcut>
+                <TicketPercent size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault()
+                setDiscountDialogOpen(true)
+              }}
+              disabled={!canManageRow}
+            >
+              {t('Model Discounts')}
+              <DropdownMenuShortcut>
+                <Percent size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault()
+                setApiKeysDialogOpen(true)
+              }}
+            >
+              {t('API Keys')}
+              <DropdownMenuShortcut>
+                <KeySquare size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault()
+                handleOpenEmailBind()
+              }}
+            >
+              {t('Bind Email')}
+              <DropdownMenuShortcut>
+                <Mail size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault()
+                setAgentBindOpen(true)
+              }}
+            >
+              {t('Bind Agent')}
+              <DropdownMenuShortcut>
+                <Handshake size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+          </>
         )}
 
         <DropdownMenuSeparator />
 
-        {!isAgent && (
-          <DropdownMenuItem
-            onSelect={(event) => {
-              event.preventDefault()
-              setResetPasskeyOpen(true)
-            }}
-            disabled={isRoot}
-          >
-            {t('Reset Passkey')}
-            <DropdownMenuShortcut>
-              <KeyRound size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        )}
+        {canManageAll && (
+          <>
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault()
+                setResetPasskeyOpen(true)
+              }}
+              disabled={isRoot}
+            >
+              {t('Reset Passkey')}
+              <DropdownMenuShortcut>
+                <KeyRound size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
 
-        {!isAgent && (
-          <DropdownMenuItem
-            onSelect={(event) => {
-              event.preventDefault()
-              setResetTwoFAOpen(true)
-            }}
-            disabled={isRoot}
-          >
-            {t('Reset 2FA')}
-            <DropdownMenuShortcut>
-              <ShieldAlert size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault()
+                setResetTwoFAOpen(true)
+              }}
+              disabled={isRoot}
+            >
+              {t('Reset 2FA')}
+              <DropdownMenuShortcut>
+                <ShieldAlert size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+          </>
         )}
 
         <DropdownMenuSeparator />
@@ -267,7 +359,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         <DropdownMenuItem
           onClick={handleDelete}
           className='text-destructive focus:text-destructive'
-          disabled={isRoot}
+          disabled={isRoot || !canManageRow}
         >
           {t('Delete')}
           <DropdownMenuShortcut>
@@ -311,6 +403,50 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         open={subscriptionsDialogOpen}
         onOpenChange={setSubscriptionsDialogOpen}
         user={{ id: user.id, username: user.username }}
+        onSuccess={triggerRefresh}
+      />
+
+      <UserCouponsDialog
+        open={couponsDialogOpen}
+        onOpenChange={setCouponsDialogOpen}
+        user={{ id: user.id, username: user.username }}
+        onSuccess={triggerRefresh}
+      />
+
+      <UserApiKeysDialog
+        open={apiKeysDialogOpen}
+        onOpenChange={setApiKeysDialogOpen}
+        user={{ id: user.id, username: user.username }}
+      />
+
+      <UserEmailBindDialog
+        open={emailBindOpen}
+        onOpenChange={setEmailBindOpen}
+        user={{ id: user.id, username: user.username }}
+        onSuccess={triggerRefresh}
+      />
+
+      <UserAgentBindDialog
+        open={agentBindOpen}
+        onOpenChange={setAgentBindOpen}
+        user={{
+          id: user.id,
+          username: user.username,
+          display_name: user.display_name,
+          agent_id: user.agent_id,
+          agent_username: user.agent_username,
+        }}
+        onSuccess={triggerRefresh}
+      />
+
+      <UserModelDiscountDialog
+        open={discountDialogOpen}
+        onOpenChange={setDiscountDialogOpen}
+        user={{
+          id: user.id,
+          username: user.username,
+          display_name: user.display_name,
+        }}
         onSuccess={triggerRefresh}
       />
     </div>

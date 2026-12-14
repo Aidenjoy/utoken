@@ -177,6 +177,26 @@ func (e *NewAPIError) SetMessage(message string) {
 	e.Err = errors.New(message)
 }
 
+// ReplaceClientMessage overrides the message delivered to the downstream client across
+// every relay error shape (generic / OpenAI / Claude), keeping type and code intact.
+// Unlike SetMessage it also rewrites RelayError.Message, which is what ToOpenAIError /
+// ToClaudeError actually emit for upstream OpenAI/Claude-typed errors — setting Err alone
+// would leave the raw upstream message reaching the client.
+func (e *NewAPIError) ReplaceClientMessage(message string) {
+	if e == nil {
+		return
+	}
+	e.Err = errors.New(message)
+	switch relayErr := e.RelayError.(type) {
+	case OpenAIError:
+		relayErr.Message = message
+		e.RelayError = relayErr
+	case ClaudeError:
+		relayErr.Message = message
+		e.RelayError = relayErr
+	}
+}
+
 func (e *NewAPIError) ToOpenAIError() OpenAIError {
 	var result OpenAIError
 	switch e.errorType {
@@ -200,6 +220,12 @@ func (e *NewAPIError) ToOpenAIError() OpenAIError {
 			Param:   "",
 			Code:    e.errorCode,
 		}
+	}
+	// RelayError may carry no message (e.g. upstream returned an empty body and only
+	// Err was filled in later); fall back to the wrapped error so the real reason
+	// reaches the client instead of the bare error type.
+	if result.Message == "" {
+		result.Message = e.Error()
 	}
 	if e.errorCode != ErrorCodeCountTokenFailed {
 		result.Message = common.MaskSensitiveInfo(result.Message)
@@ -229,6 +255,9 @@ func (e *NewAPIError) ToClaudeError() ClaudeError {
 			Message: e.Error(),
 			Type:    string(e.errorType),
 		}
+	}
+	if result.Message == "" {
+		result.Message = e.Error()
 	}
 	if e.errorCode != ErrorCodeCountTokenFailed {
 		result.Message = common.MaskSensitiveInfo(result.Message)
@@ -378,9 +407,15 @@ func IsSkipRetryError(err *NewAPIError) bool {
 	return err.skipRetry
 }
 
+// MarkSkipRetry 事后禁止换渠道重试：SSE 响应头一旦提交，重试会往同一条流里
+// 写第二份响应，只能把失败补发给当前客户端。
+func (e *NewAPIError) MarkSkipRetry() {
+	e.skipRetry = true
+}
+
 func ErrOptionWithSkipRetry() NewAPIErrorOptions {
 	return func(e *NewAPIError) {
-		e.skipRetry = true
+		e.MarkSkipRetry()
 	}
 }
 

@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/rand"
 	"sort"
 	"strings"
@@ -21,14 +22,47 @@ var channelsIDM map[int]*Channel                     // all channels include dis
 // channel2advancedCustomConfig caches parsed Advanced Custom (type 58) configs so
 // path-aware selection avoids re-parsing JSON per request. Refreshed on full sync.
 var channel2advancedCustomConfig map[int]*dto.AdvancedCustomConfig
+
+// channel2resolutionBlacklist 缓存每个渠道预解析的「模型 → 不支持的分辨率」黑名单
+// （见 dto.ChannelSettings.ResolutionBlacklist），使按分辨率选路时无需在热路径反复
+// 解析 setting JSON。仅收录显式配置了黑名单的渠道；随全量同步刷新。
+var channel2resolutionBlacklist map[int]map[string][]string
+
+// channel2upstreamDiscounts 缓存每个渠道预解析的进货折扣（模型名 → ratio），
+// 计费快照热路径只读 map，无需反复解析 JSON 或查库。随全量同步刷新。
+var channel2upstreamDiscounts map[int]map[string]float64
+
+// channel2upstreamOffpeakModels 缓存每个渠道启用「分时计价」的模型集合，
+// 计费快照热路径只读 map。随全量同步刷新（同 channel2upstreamDiscounts）。
+var channel2upstreamOffpeakModels map[int]map[string]bool
+
+// channel2discountCredit 缓存每个渠道的优惠汇总状态（未优惠时间窗口 + 优惠
+// 金额累加余额 B），计费快照热路径只读 map。优惠记录增删改/调整都经
+// InitChannelCache 广播即时刷新；窗口判定由热路径/重算按时间比较，
+// 不依赖缓存重建时机。
+var channel2discountCredit map[int]ChannelDiscountCredit
 var channelSyncLock sync.RWMutex
 
+// InitChannelCache 重建本节点渠道/能力缓存，并广播失效通知让其它节点立即重建。
+// 所有管理端渠道增删改、密钥刷新、能力修复、上游模型更新都经此入口，因此天然
+// 获得跨节点即时同步；周期轮询与订阅端请改用 reloadChannelCacheFromDB 以免回环/风暴。
 func InitChannelCache() {
+	reloadChannelCacheFromDB()
+	publishChannelInvalidation()
+}
+
+// reloadChannelCacheFromDB 仅在本节点从数据库重建渠道/能力缓存，不广播。
+// 供启动初始化、SyncChannelCache 周期轮询、以及跨节点订阅端调用。
+func reloadChannelCacheFromDB() {
 	if !common.MemoryCacheEnabled {
 		return
 	}
 	newChannelId2channel := make(map[int]*Channel)
 	newChannel2advancedCustomConfig := make(map[int]*dto.AdvancedCustomConfig)
+	newChannel2resolutionBlacklist := make(map[int]map[string][]string)
+	newChannel2upstreamDiscounts := make(map[int]map[string]float64)
+	newChannel2upstreamOffpeakModels := make(map[int]map[string]bool)
+	newChannel2discountCredit := buildChannelDiscountCredit()
 	var channels []*Channel
 	DB.Find(&channels)
 	for _, channel := range channels {
@@ -36,6 +70,30 @@ func InitChannelCache() {
 		if channel.Type == constant.ChannelTypeAdvancedCustom {
 			if config := channel.GetOtherSettings().AdvancedCustom; config != nil {
 				newChannel2advancedCustomConfig[channel.Id] = config
+			}
+		}
+		// 预解析分辨率黑名单，避免按分辨率选路时在热路径反复解析 setting JSON。
+		if blacklist := channel.GetSetting().ResolutionBlacklist; len(blacklist) > 0 {
+			newChannel2resolutionBlacklist[channel.Id] = blacklist
+		}
+		if raw := strings.TrimSpace(string(channel.UpstreamDiscounts)); raw != "" {
+			var discounts map[string]float64
+			if err := common.UnmarshalJsonStr(raw, &discounts); err == nil && len(discounts) > 0 {
+				newChannel2upstreamDiscounts[channel.Id] = discounts
+			} else if err != nil {
+				common.SysError(fmt.Sprintf("channel %d upstream_discounts parse failed: %s", channel.Id, err.Error()))
+			}
+		}
+		if raw := strings.TrimSpace(string(channel.UpstreamOffpeakModels)); raw != "" {
+			var models []string
+			if err := common.UnmarshalJsonStr(raw, &models); err == nil && len(models) > 0 {
+				set := make(map[string]bool, len(models))
+				for _, name := range models {
+					set[name] = true
+				}
+				newChannel2upstreamOffpeakModels[channel.Id] = set
+			} else if err != nil {
+				common.SysError(fmt.Sprintf("channel %d upstream_offpeak_models parse failed: %s", channel.Id, err.Error()))
 			}
 		}
 	}
@@ -93,22 +151,90 @@ func InitChannelCache() {
 	}
 	channelsIDM = newChannelId2channel
 	channel2advancedCustomConfig = newChannel2advancedCustomConfig
+	channel2resolutionBlacklist = newChannel2resolutionBlacklist
+	channel2upstreamDiscounts = newChannel2upstreamDiscounts
+	channel2upstreamOffpeakModels = newChannel2upstreamOffpeakModels
+	channel2discountCredit = newChannel2discountCredit
 	channelSyncLock.Unlock()
 	common.SysLog("channels synced from database")
+}
+
+// buildChannelDiscountCredit 重建渠道优惠汇总状态（未优惠时间窗口 + 余额 B）。
+// 查询失败只记日志并返回空 map，不阻断渠道缓存同步。
+func buildChannelDiscountCredit() map[int]ChannelDiscountCredit {
+	credits, err := listEffectiveChannelDiscountCredits()
+	if err != nil {
+		common.SysError(fmt.Sprintf("load channel discount credits failed: %s", err.Error()))
+		return make(map[int]ChannelDiscountCredit)
+	}
+	return credits
 }
 
 func SyncChannelCache(frequency int) {
 	for {
 		time.Sleep(time.Duration(frequency) * time.Second)
 		common.SysLog("syncing channels from database")
-		InitChannelCache()
+		reloadChannelCacheFromDB()
 	}
 }
 
-func GetRandomSatisfiedChannel(group string, model string, retry int, requestPath string) (*Channel, error) {
+// GetChannelUpstreamDiscountRatio 返回渠道某模型的进货折扣 ratio（计费快照热路径）。
+// 缓存开启时读预解析 map（零 DB、零 JSON 解析）；关闭时回退单列主键查询。
+// 未配置（缺失键）或值非法（NaN/Inf/<0/>1）返回 false，调用方不记录上游金额；
+// 显式 0 = 测试渠道，返回 (0, true)，上游成本按 0 快照。
+func GetChannelUpstreamDiscountRatio(channelId int, modelName string) (float64, bool) {
+	if channelId <= 0 || modelName == "" {
+		return 0, false
+	}
+	var ratio float64
+	var ok bool
+	if common.MemoryCacheEnabled {
+		channelSyncLock.RLock()
+		ratio, ok = channel2upstreamDiscounts[channelId][modelName]
+		channelSyncLock.RUnlock()
+	} else {
+		discounts, err := GetChannelUpstreamDiscountsRaw(channelId)
+		if err != nil {
+			common.SysError(fmt.Sprintf("get channel %d upstream discounts failed: %s", channelId, err.Error()))
+			return 0, false
+		}
+		ratio, ok = discounts[modelName]
+	}
+	if !ok || math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < 0 || ratio > 1 {
+		return 0, false
+	}
+	return ratio, true
+}
+
+// IsChannelUpstreamOffpeakModel 判断渠道某模型是否启用「分时计价」（计费快照
+// 热路径）。缓存开启时读预解析集合；关闭时回退单列主键查询。
+func IsChannelUpstreamOffpeakModel(channelId int, modelName string) bool {
+	if channelId <= 0 || modelName == "" {
+		return false
+	}
+	if common.MemoryCacheEnabled {
+		channelSyncLock.RLock()
+		enabled := channel2upstreamOffpeakModels[channelId][modelName]
+		channelSyncLock.RUnlock()
+		return enabled
+	}
+	models, err := GetChannelUpstreamOffpeakModelsRaw(channelId)
+	if err != nil {
+		common.SysError(fmt.Sprintf("get channel %d upstream offpeak models failed: %s", channelId, err.Error()))
+		return false
+	}
+	for _, name := range models {
+		if name == modelName {
+			return true
+		}
+	}
+	return false
+}
+
+func GetRandomSatisfiedChannel(group string, model string, retry int, requestPath string, requiredResolution string) (*Channel, error) {
 	// if memory cache is disabled, get channel directly from database
 	if !common.MemoryCacheEnabled {
-		return GetChannel(group, model, retry, requestPath)
+		return GetChannel(group, model, retry, requestPath, requiredResolution)
 	}
 
 	channelSyncLock.RLock()
@@ -116,11 +242,13 @@ func GetRandomSatisfiedChannel(group string, model string, retry int, requestPat
 
 	// First, try to find channels with the exact model name.
 	channels := filterChannelsByRequestPath(group2model2channels[group][model], requestPath)
+	channels = filterChannelsByResolution(channels, model, requiredResolution)
 
 	// If no channels found, try to find channels with the normalized model name.
 	if len(channels) == 0 {
 		normalizedModel := ratio_setting.FormatMatchingModelName(model)
 		channels = filterChannelsByRequestPath(group2model2channels[group][normalizedModel], requestPath)
+		channels = filterChannelsByResolution(channels, model, requiredResolution)
 	}
 
 	if len(channels) == 0 {
@@ -200,6 +328,47 @@ func GetRandomSatisfiedChannel(group string, model string, retry int, requestPat
 	}
 	// return null if no channel is not found
 	return nil, errors.New("channel not found")
+}
+
+// filterChannelsByResolution 剔除对当前请求分辨率不支持的渠道。能力矩阵是
+// (渠道 × 模型 × 分辨率) 三维：黑名单按模型分列（见 dto.ResolutionSupported）。
+// requiredResolution 为空（用户未指定，走上游默认档）时不过滤。未收录进
+// channel2resolutionBlacklist 的渠道视为支持全部分辨率（向后兼容）。
+// 调用方必须持有 channelSyncLock（读锁）；缓存切片只读不改。
+func filterChannelsByResolution(channels []int, model string, requiredResolution string) []int {
+	res := strings.ToLower(strings.TrimSpace(requiredResolution))
+	if res == "" || len(channels) == 0 {
+		return channels
+	}
+	filtered := make([]int, 0, len(channels))
+	for _, channelId := range channels {
+		if dto.ResolutionSupported(channel2resolutionBlacklist[channelId], model, res) {
+			filtered = append(filtered, channelId)
+		}
+	}
+	return filtered
+}
+
+// ChannelSupportsResolution 判断渠道在 (模型 × 分辨率) 上是否可用，让选路之外的
+// 调用方（素材锁定、智能素材挑渠道）复用同一份能力矩阵判定，避免各处自行解析
+// setting。resolution 为空、或渠道未配置黑名单时视为支持（向后兼容）；内存缓存
+// 开启时读缓存的黑名单，渠道读不到时不阻断，交由后续选路与提交预检处理。
+func ChannelSupportsResolution(channelId int, modelName string, resolution string) bool {
+	res := strings.ToLower(strings.TrimSpace(resolution))
+	if res == "" {
+		return true
+	}
+	if common.MemoryCacheEnabled {
+		channelSyncLock.RLock()
+		blacklist := channel2resolutionBlacklist[channelId]
+		channelSyncLock.RUnlock()
+		return dto.ResolutionSupported(blacklist, modelName, res)
+	}
+	channel, err := GetChannelById(channelId, true)
+	if err != nil || channel == nil {
+		return true
+	}
+	return dto.ResolutionSupported(channel.GetSetting().ResolutionBlacklist, modelName, res)
 }
 
 // filterChannelsByRequestPath restricts candidates by request path. Only Advanced

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type TFunction } from 'i18next'
+import type { TFunction } from 'i18next'
 
 import type { TokenUnit } from './types'
 
@@ -26,6 +26,7 @@ import type { TokenUnit } from './types'
 
 /** Sort options for pricing models */
 export const SORT_OPTIONS = {
+  RECOMMENDED: 'recommended',
   NAME: 'name',
   PRICE_LOW: 'price-low',
   PRICE_HIGH: 'price-high',
@@ -35,6 +36,7 @@ export type SortOption = (typeof SORT_OPTIONS)[keyof typeof SORT_OPTIONS]
 
 export function getSortLabels(t: TFunction): Record<SortOption, string> {
   return {
+    [SORT_OPTIONS.RECOMMENDED]: t('Recommended'),
     [SORT_OPTIONS.NAME]: t('Name'),
     [SORT_OPTIONS.PRICE_LOW]: t('Price: Low to High'),
     [SORT_OPTIONS.PRICE_HIGH]: t('Price: High to Low'),
@@ -86,16 +88,28 @@ export function getEndpointTypeLabels(
 ): Record<EndpointTypeOption, string> {
   return {
     [ENDPOINT_TYPES.ALL]: t('All Types'),
-    [ENDPOINT_TYPES.OPENAI]: 'Chat',
+    [ENDPOINT_TYPES.OPENAI]: t('Language Model'),
     [ENDPOINT_TYPES.OPENAI_RESPONSE]: 'Response',
     [ENDPOINT_TYPES.ANTHROPIC]: 'Anthropic',
     [ENDPOINT_TYPES.GEMINI]: 'Gemini',
     [ENDPOINT_TYPES.JINA_RERANK]: 'Rerank',
-    [ENDPOINT_TYPES.IMAGE_GENERATION]: t('Image'),
+    [ENDPOINT_TYPES.IMAGE_GENERATION]: t('Image Model'),
     [ENDPOINT_TYPES.EMBEDDINGS]: t('Embeddings'),
-    [ENDPOINT_TYPES.OPENAI_VIDEO]: t('Video'),
+    [ENDPOINT_TYPES.OPENAI_VIDEO]: t('Video Model'),
   }
 }
+
+/**
+ * Model-type (modality) filter options surfaced in the pricing sidebar, in
+ * display order. Protocol-only endpoint types (Anthropic / Gemini / Rerank /
+ * Embeddings / Response) are intentionally excluded so the filter reads as a
+ * clean modality switch: language / image / video.
+ */
+export const MODEL_TYPE_FILTERS: EndpointTypeOption[] = [
+  ENDPOINT_TYPES.OPENAI,
+  ENDPOINT_TYPES.IMAGE_GENERATION,
+  ENDPOINT_TYPES.OPENAI_VIDEO,
+]
 
 /** Filter section keys */
 export const FILTER_SECTIONS = {
@@ -141,5 +155,9 @@ export const VIEW_MODES = {
 
 export type ViewMode = (typeof VIEW_MODES)[keyof typeof VIEW_MODES]
 
-/** Default page size for pricing table */
-export const DEFAULT_PRICING_PAGE_SIZE = 20
+/**
+ * Default page size for pricing table & card grid.
+ * Kept as a multiple of the responsive card-grid column counts (1 / 2 / 3)
+ * so every non-final page renders as complete rows without a trailing hole.
+ */
+export const DEFAULT_PRICING_PAGE_SIZE = 90

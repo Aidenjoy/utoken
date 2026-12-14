@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { type Table } from '@tanstack/react-table'
+import type { Table } from '@tanstack/react-table'
 import { Power, PowerOff, Tag, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -32,13 +32,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import {
-  ADMIN_PERMISSION_ACTIONS,
-  ADMIN_PERMISSION_RESOURCES,
-  hasPermission,
-} from '@/lib/admin-permissions'
-import { cn } from '@/lib/utils'
-import { useAuthStore } from '@/stores/auth-store'
 
 import {
   handleBatchDelete,
@@ -47,6 +40,7 @@ import {
   handleBatchSetTag,
 } from '../lib'
 import type { Channel } from '../types'
+import { ChannelOfflineGuardDialog } from './dialogs/channel-offline-guard-dialog'
 
 interface DataTableBulkActionsProps<TData> {
   table: Table<TData>
@@ -58,14 +52,10 @@ export function DataTableBulkActions<TData>({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [showTagDialog, setShowTagDialog] = useState(false)
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  const [tagValue, setTagValue] = useState('')
-  const currentUser = useAuthStore((s) => s.auth.user)
-  const canEditSensitive = hasPermission(
-    currentUser,
-    ADMIN_PERMISSION_RESOURCES.CHANNEL,
-    ADMIN_PERMISSION_ACTIONS.SENSITIVE_WRITE
+  const [offlineGuard, setOfflineGuard] = useState<'disable' | 'delete' | null>(
+    null
   )
+  const [tagValue, setTagValue] = useState('')
 
   const selectedRows = table.getFilteredSelectedRowModel().rows
   const selectedIds = selectedRows.reduce<number[]>((ids, row) => {
@@ -87,13 +77,11 @@ export function DataTableBulkActions<TData>({
   }
 
   const handleDisableAll = () => {
-    handleBatchDisable(selectedIds, queryClient, handleClearSelection)
+    setOfflineGuard('disable')
   }
 
   const handleDeleteAll = () => {
-    if (!canEditSensitive) return
     handleBatchDelete(selectedIds, queryClient, () => {
-      setShowDeleteConfirm(false)
       handleClearSelection()
     })
   }
@@ -180,21 +168,10 @@ export function DataTableBulkActions<TData>({
               <Button
                 variant='destructive'
                 size='icon'
-                onClick={() => {
-                  if (!canEditSensitive) return
-                  setShowDeleteConfirm(true)
-                }}
-                aria-disabled={!canEditSensitive}
-                className={cn(
-                  'size-8',
-                  !canEditSensitive && 'cursor-not-allowed opacity-50'
-                )}
+                onClick={() => setOfflineGuard('delete')}
+                className='size-8'
                 aria-label={t('Delete selected channels')}
-                title={
-                  canEditSensitive
-                    ? t('Delete selected channels')
-                    : t('No permission to perform this action')
-                }
+                title={t('Delete selected channels')}
               />
             }
           >
@@ -202,11 +179,7 @@ export function DataTableBulkActions<TData>({
             <span className='sr-only'>{t('Delete selected channels')}</span>
           </TooltipTrigger>
           <TooltipContent>
-            <p>
-              {canEditSensitive
-                ? t('Delete selected channels')
-                : t('No permission to perform this action')}
-            </p>
+            <p>{t('Delete selected channels')}</p>
           </TooltipContent>
         </Tooltip>
       </BulkActionsToolbar>
@@ -253,39 +226,21 @@ export function DataTableBulkActions<TData>({
         </div>
       </Dialog>
 
-      {/* Delete Confirmation Dialog */}
-      <Dialog
-        open={showDeleteConfirm}
-        onOpenChange={setShowDeleteConfirm}
-        title={t('Delete Channels?')}
-        description={
-          <>
-            {t('Are you sure you want to delete')}
-            {selectedIds.length}{' '}
-            {t('channel(s)? This action cannot be undone.')}
-          </>
-        }
-        contentHeight='auto'
-        footer={
-          <>
-            <Button
-              variant='outline'
-              onClick={() => setShowDeleteConfirm(false)}
-            >
-              {t('Cancel')}
-            </Button>
-            <Button
-              variant='destructive'
-              onClick={handleDeleteAll}
-              disabled={!canEditSensitive}
-            >
-              {t('Delete')}
-            </Button>
-          </>
-        }
-      >
-        {' '}
-      </Dialog>
+      {/* 下线/删除守卫：先评估绑定密钥影响，可选替代渠道批量改派 */}
+      <ChannelOfflineGuardDialog
+        open={offlineGuard !== null}
+        onOpenChange={(v) => !v && setOfflineGuard(null)}
+        channelIds={selectedIds}
+        channelNames={selectedRows.map((row) => (row.original as Channel).name)}
+        action={offlineGuard ?? 'disable'}
+        onProceed={() => {
+          if (offlineGuard === 'delete') {
+            handleDeleteAll()
+          } else {
+            handleBatchDisable(selectedIds, queryClient, handleClearSelection)
+          }
+        }}
+      />
     </>
   )
 }

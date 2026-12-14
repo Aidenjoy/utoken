@@ -602,6 +602,75 @@ export async function getEnabledModels(): Promise<{
 }
 
 // ============================================================================
+// Bound Tokens (渠道下线前的绑定密钥影响评估与批量改派)
+// ============================================================================
+
+export interface ChannelBoundToken {
+  id: number
+  name: string
+  user_id: number
+  username?: string
+  key: string
+  key_type: string
+  video_model: string
+  video_4k: boolean
+  channel_id: number
+}
+
+export interface ChannelRebindCandidate {
+  id: number
+  name: string
+}
+
+export interface ChannelBoundTokensResponse {
+  success: boolean
+  message?: string
+  data?: {
+    total: number
+    tokens: ChannelBoundToken[]
+    candidates: ChannelRebindCandidate[]
+  }
+}
+
+export interface RebindChannelTokensResponse {
+  success: boolean
+  message?: string
+  data?: {
+    total: number
+    rebound: number
+    failed: Array<{ id: number; name: string; reason: string }>
+  }
+}
+
+/**
+ * List API keys bound to the given channels (impact preview before offline/delete)
+ */
+export async function getChannelBoundTokens(
+  ids: number[]
+): Promise<ChannelBoundTokensResponse> {
+  const res = await api.get('/api/channel/bound_tokens', {
+    params: { ids: ids.join(',') },
+    ...channelActionConfig(),
+  })
+  return res.data
+}
+
+/**
+ * Rebind keys from the source channels to a replacement channel
+ */
+export async function rebindChannelTokens(
+  channelIds: number[],
+  targetChannelId: number
+): Promise<RebindChannelTokensResponse> {
+  const res = await api.post(
+    '/api/channel/rebind_tokens',
+    { channel_ids: channelIds, target_channel_id: targetChannelId },
+    channelActionConfig()
+  )
+  return res.data
+}
+
+// ============================================================================
 // Ollama Utilities
 // ============================================================================
 

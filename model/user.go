@@ -18,52 +18,80 @@ import (
 
 const UserNameMaxLength = 20
 
+// User 保存账户资料、钱包金额及调用计数；订阅额度由用户订阅独立管理。
 // User if you add sensitive fields, don't forget to clean them in setupLogin function.
 // Otherwise, the sensitive information will be saved on local storage in plain text!
 type User struct {
-	Id               int                        `json:"id"`
-	Username         string                     `json:"username" gorm:"unique;index" validate:"max=20"`
-	Password         string                     `json:"password" gorm:"not null;" validate:"min=8,max=20"`
-	OriginalPassword string                     `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
-	DisplayName      string                     `json:"display_name" gorm:"index" validate:"max=20"`
-	Role             int                        `json:"role" gorm:"type:int;default:1"`   // admin, common
-	Status           int                        `json:"status" gorm:"type:int;default:1"` // enabled, disabled
-	Email            string                     `json:"email" gorm:"index" validate:"max=50"`
-	GitHubId         string                     `json:"github_id" gorm:"column:github_id;index"`
-	DiscordId        string                     `json:"discord_id" gorm:"column:discord_id;index"`
-	OidcId           string                     `json:"oidc_id" gorm:"column:oidc_id;index"`
-	WeChatId         string                     `json:"wechat_id" gorm:"column:wechat_id;index"`
-	TelegramId       string                     `json:"telegram_id" gorm:"column:telegram_id;index"`
-	VerificationCode string                     `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
-	AccessToken      *string                    `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
-	Quota            int                        `json:"quota" gorm:"type:int;default:0"`
-	UsedQuota        int                        `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
-	RequestCount     int                        `json:"request_count" gorm:"type:int;default:0;"`               // request number
-	Group            string                     `json:"group" gorm:"type:varchar(64);default:'default'"`
-	AffCode          string                     `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
-	AffCount         int                        `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
-	AffQuota         int                        `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
-	AffHistoryQuota  int                        `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
-	InviterId        int                        `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
-	DeletedAt        gorm.DeletedAt             `gorm:"index"`
-	LinuxDOId        string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
-	Setting          string                     `json:"setting" gorm:"type:text;column:setting"`
-	Remark           string                     `json:"remark,omitempty" gorm:"type:varchar(255)" validate:"max=255"`
+	Id               int     `json:"id"`
+	Username         string  `json:"username" gorm:"unique;index" validate:"max=20"`
+	Password         string  `json:"password" gorm:"not null;" validate:"min=8,max=20"`
+	OriginalPassword string  `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
+	DisplayName      string  `json:"display_name" gorm:"index" validate:"max=20"`
+	Role             int     `json:"role" gorm:"type:int;default:1"`   // admin, common
+	Status           int     `json:"status" gorm:"type:int;default:1"` // enabled, disabled
+	Email            string  `json:"email" gorm:"index" validate:"max=50"`
+	Phone            string  `json:"phone" gorm:"index;column:phone;type:varchar(32)"`
+	GitHubId         string  `json:"github_id" gorm:"column:github_id;index"`
+	DiscordId        string  `json:"discord_id" gorm:"column:discord_id;index"`
+	OidcId           string  `json:"oidc_id" gorm:"column:oidc_id;index"`
+	WeChatId         string  `json:"wechat_id" gorm:"column:wechat_id;index"`
+	TelegramId       string  `json:"telegram_id" gorm:"column:telegram_id;index"`
+	VerificationCode string  `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
+	AccessToken      *string `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
+	Quota            int     `json:"quota" gorm:"type:int;default:0"`
+	UsedQuota        int     `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
+	// SubscriptionRequestCount 仅统计真实使用订阅资金来源的调用，不包含购买、补扣或退款。
+	SubscriptionRequestCount int64          `json:"subscription_request_count" gorm:"type:bigint;not null;default:0"`
+	RequestCount             int            `json:"request_count" gorm:"type:int;default:0;"` // request number
+	Group                    string         `json:"group" gorm:"type:varchar(64);default:'default'"`
+	AffCode                  string         `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
+	AffCount                 int            `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
+	AffQuota                 int            `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
+	AffHistoryQuota          int            `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
+	InviterId                int            `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
+	OrgId                    int            `json:"org_id" gorm:"type:int;column:org_id;index;default:0"` // 所属企业（组织），0=无企业
+	OrgName                  string         `json:"org_name" gorm:"-"`                                    // 所属企业展示名（列表返回时回填，不落库）
+	OrgQuotaLimit            int            `json:"org_quota_limit" gorm:"-"`                             // 企业子额度上限（列表返回时回填，0=不限，不落库）
+	OrgQuotaUsed             int            `json:"org_quota_used" gorm:"-"`                              // 企业子额度已用（列表返回时回填，不落库）
+	CouponQuotaUsed          int            `json:"coupon_quota_used" gorm:"-"`                           // 终生优惠券消耗（列表/详情返回时按日志回填，不落库）
+	DeletedAt                gorm.DeletedAt `gorm:"index"`
+	LinuxDOId                string         `json:"linux_do_id" gorm:"column:linux_do_id;index"`
+	Setting                  string         `json:"setting" gorm:"type:text;column:setting"`
+	// ModelDiscounts 按模型折扣（管理员或所属代理商配置，JSON：{"模型名":0.8}，值域 (0,1]）。
+	// 空字符串 = 无折扣（原价）。仅 model_discounts 专用接口可写，通用更新路径不得覆盖。
+	ModelDiscounts   string  `json:"model_discounts,omitempty" gorm:"type:text;column:model_discounts"`
+	Remark           string  `json:"remark,omitempty" gorm:"type:varchar(255)" validate:"max=255"`
+	TokenRate        float64 `json:"token_rate" gorm:"default:0;column:token_rate"`               // token 消耗费率（=渠道采购折扣/客户期望折扣），0=未设置（等效 1.0）
+	ExpectedDiscount float64 `json:"expected_discount" gorm:"default:0;column:expected_discount"` // 客户期望折扣（费率分母），0=未设置；服务端由 采购/期望 反算 token_rate
+	PurchaseDiscount float64 `json:"purchase_discount" gorm:"default:0;column:purchase_discount"` // 渠道采购折扣（费率分子），0=未设置；服务端由 采购/期望 反算 token_rate
+	// AgentId 是所属代理商（agents.id），0 = 无代理归属。
+	// 由注册时消费邀请码写入，是模型白名单的唯一依据：大于 0 时该用户只能调用
+	// 代理商授权清单内的模型。与 model_discounts 同属权限字段，通用更新路径不得覆盖，
+	// 否则用户自己 PUT 一个 agent_id=0 就能绕开白名单。仅注册绑定与删除代理商时解绑可写。
+	AgentId int `json:"agent_id" gorm:"type:int;index;default:0;column:agent_id"`
+	// 已废弃：recharge_discount / recharge_discount_code 两列曾是「折扣邀请码 + 充值立减」
+	// 的落库字段，该功能已由按模型折扣取代。结构体不再声明这两个字段，GORM AutoMigrate
+	// 不会删列，故它们作为孤儿列留在库里，无任何代码读写。
+	AgentUsername    string                     `json:"agent_username" gorm:"-"`  // 所属代理商用户名（列表返回时回填，不落库）
+	InviteCode       string                     `json:"invite_code" gorm:"-:all"` // 注册请求透传的邀请码，不落库
 	StripeCustomer   string                     `json:"stripe_customer" gorm:"type:varchar(64);column:stripe_customer;index"`
-	CreatedAt        int64                      `json:"created_at" gorm:"autoCreateTime;column:created_at"`
+	CreatedAt        int64                      `json:"created_at" gorm:"autoCreateTime;column:created_at;index"`
 	LastLoginAt      int64                      `json:"last_login_at" gorm:"default:0;column:last_login_at"`
 	AdminPermissions map[string]map[string]bool `json:"admin_permissions,omitempty" gorm:"-:all"`
 }
 
 func (user *User) ToBaseUser() *UserBase {
 	cache := &UserBase{
-		Id:       user.Id,
-		Group:    user.Group,
-		Quota:    user.Quota,
-		Status:   user.Status,
-		Username: user.Username,
-		Setting:  user.Setting,
-		Email:    user.Email,
+		Id:             user.Id,
+		Group:          user.Group,
+		Quota:          user.Quota,
+		Status:         user.Status,
+		Username:       user.Username,
+		Setting:        user.Setting,
+		ModelDiscounts: user.ModelDiscounts,
+		Email:          user.Email,
+		OrgId:          user.OrgId,
+		AgentId:        user.AgentId,
 	}
 	return cache
 }
@@ -99,6 +127,20 @@ func (user *User) SetSetting(setting dto.UserSetting) {
 	user.Setting = string(settingBytes)
 }
 
+// UpdateUserModelDiscounts 写入用户的按模型折扣 JSON（管理员专用），并刷新用户缓存。
+// discountsJSON 为空字符串表示清空折扣（恢复原价）。
+func UpdateUserModelDiscounts(userId int, discountsJSON string) error {
+	if userId == 0 {
+		return errors.New("id 为空！")
+	}
+	if err := DB.Model(&User{}).Where("id = ?", userId).Update("model_discounts", discountsJSON).Error; err != nil {
+		return err
+	}
+	// 仅刷新该 hash 字段，不整条失效：quota 由原子增减路径维护，
+	// 重建缓存可能回填入尚未批量落库的陈旧额度。
+	return updateUserModelDiscountsCache(userId, discountsJSON)
+}
+
 func UpdateUserSetting(userId int, setting dto.UserSetting) error {
 	if userId == 0 {
 		return errors.New("id 为空！")
@@ -123,6 +165,7 @@ func generateDefaultSidebarConfigForRole(userRole int) string {
 		"enabled":    true,
 		"playground": true,
 		"chat":       true,
+		"prompt":     true,
 	}
 
 	// 控制台区域 - 所有用户都可以访问
@@ -137,31 +180,47 @@ func generateDefaultSidebarConfigForRole(userRole int) string {
 
 	// 个人中心区域 - 所有用户都可以访问
 	defaultConfig["personal"] = map[string]interface{}{
-		"enabled":  true,
-		"topup":    true,
-		"personal": true,
+		"enabled":      true,
+		"topup":        true,
+		"personal":     true,
+		"organization": true,
 	}
 
 	// 管理员区域 - 根据角色决定
 	if userRole == common.RoleAdminUser {
 		// 管理员可以访问管理员区域，但不能访问系统设置
 		defaultConfig["admin"] = map[string]interface{}{
-			"enabled":    true,
-			"channel":    true,
-			"models":     true,
-			"redemption": true,
-			"user":       true,
-			"setting":    false, // 管理员不能访问系统设置
+			"enabled":      true,
+			"channel":      true,
+			"models":       true,
+			"redemption":   true,
+			"user":         true,
+			"organization": true,
+			"setting":      false, // 管理员不能访问系统设置
+		}
+	} else if userRole == common.RoleUserManager {
+		// 用户管理员（运营）：仅开放用户管理入口
+		defaultConfig["admin"] = map[string]interface{}{
+			"enabled":      true,
+			"channel":      false,
+			"models":       false,
+			"redemption":   false,
+			"user":         true,
+			"organization": false,
+			"setting":      false,
+			"subscription": false,
+			"log":          false,
 		}
 	} else if userRole == common.RoleRootUser {
 		// 超级管理员可以访问所有功能
 		defaultConfig["admin"] = map[string]interface{}{
-			"enabled":    true,
-			"channel":    true,
-			"models":     true,
-			"redemption": true,
-			"user":       true,
-			"setting":    true,
+			"enabled":      true,
+			"channel":      true,
+			"models":       true,
+			"redemption":   true,
+			"user":         true,
+			"organization": true,
+			"setting":      true,
 		}
 	}
 	// 普通用户不包含admin区域
@@ -249,6 +308,44 @@ func EnsureEmailAvailable(email string, excludeUserID int) error {
 	return nil
 }
 
+// NormalizePhone 归一化手机号：去空格/横线/括号，仅保留可选 + 前缀与数字。
+func NormalizePhone(phone string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '-', '(', ')':
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(phone))
+}
+
+func IsPhoneAvailable(phone string, excludeUserID int) (bool, error) {
+	phone = NormalizePhone(phone)
+	if phone == "" {
+		return true, nil
+	}
+	query := DB.Unscoped().Model(&User{}).Where("phone = ?", phone)
+	if excludeUserID > 0 {
+		query = query.Where("id <> ?", excludeUserID)
+	}
+	var count int64
+	if err := query.Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count == 0, nil
+}
+
+func EnsurePhoneAvailable(phone string, excludeUserID int) error {
+	available, err := IsPhoneAvailable(phone, excludeUserID)
+	if err != nil {
+		return err
+	}
+	if !available {
+		return ErrPhoneAlreadyTaken
+	}
+	return nil
+}
+
 // withNormalizedEmailLock serializes concurrent writers that target the same
 // normalized email inside tx, so a "check then write" sequence cannot be raced
 // by two transactions. It must be called inside an active transaction; the lock
@@ -317,10 +414,30 @@ func GetAllUsers(pageInfo *common.PageInfo) (users []*User, total int64, err err
 		return nil, 0, err
 	}
 
+	if err = AttachOrgNames(users); err != nil {
+		return nil, 0, err
+	}
+
+	if err = AttachOrgMemberQuotas(users); err != nil {
+		return nil, 0, err
+	}
+
+	// 券消耗回填失败只降级为 0，不阻断用户列表（日志库可能独立部署/暂不可用）。
+	if attachErr := AttachCouponQuotaUsed(users); attachErr != nil {
+		common.SysError("failed to attach coupon quota used: " + attachErr.Error())
+	}
+
+	if err = AttachAgentOwners(users); err != nil {
+		return nil, 0, err
+	}
+
 	return users, total, nil
 }
 
-func SearchUsers(keyword string, group string, role *int, status *int, startIdx int, num int) ([]*User, int64, error) {
+// SearchUsers 管理端用户检索。keyword/group/role/status 是常规筛选，
+// agentKeyword 与 orgKeyword 按归属收窄：前者命中「代理商名下的人 + 其名下企业的成员」，
+// 后者只命中「该企业的成员」，两者同时给出时取交集。
+func SearchUsers(keyword string, group string, role *int, status *int, agentKeyword string, orgKeyword string, startIdx int, num int) ([]*User, int64, error) {
 	var users []*User
 	var total int64
 	var err error
@@ -365,6 +482,27 @@ func SearchUsers(keyword string, group string, role *int, status *int, startIdx 
 			query = query.Where("deleted_at IS NULL").Where("status = ?", *status)
 		}
 	}
+	if agentKeyword != "" {
+		// 代理商口径 = 归属其名下的人 + 其名下企业里的所有人。
+		// users.agent_id 是企业绑定代理商时同步下来的快照，可能滞后于 org_members，
+		// 因此企业成员一律按 org_members 再并一次，两条来源取并集。
+		// 代理商以其归属账号的用户名/显示名匹配；内层 Unscoped 与外层一致，
+		// 账号被软删后其发展的人仍可被检索。
+		agentLike := "%" + agentKeyword + "%"
+		agentScope := DB.Model(&Agent{}).Select("id").
+			Where("user_id IN (?)", DB.Unscoped().Model(&User{}).Select("id").
+				Where("username LIKE ? OR display_name LIKE ?", agentLike, agentLike))
+		agentOrgMemberScope := DB.Model(&OrgMember{}).Select("user_id").
+			Where("org_id IN (?)", DB.Model(&Organization{}).Select("id").Where("agent_id IN (?)", agentScope))
+		query = query.Where("(agent_id IN (?) OR id IN (?))", agentScope, agentOrgMemberScope)
+	}
+	if orgKeyword != "" {
+		// 企业口径只认 org_members（事实源），不看 users.org_id 快照。
+		orgLike := "%" + orgKeyword + "%"
+		orgScope := DB.Model(&Organization{}).Select("id").
+			Where("name LIKE ? OR display_name LIKE ?", orgLike, orgLike)
+		query = query.Where("id IN (?)", DB.Model(&OrgMember{}).Select("user_id").Where("org_id IN (?)", orgScope))
+	}
 
 	// 获取总数
 	err = query.Count(&total).Error
@@ -385,7 +523,202 @@ func SearchUsers(keyword string, group string, role *int, status *int, startIdx 
 		return nil, 0, err
 	}
 
+	if err = AttachOrgNames(users); err != nil {
+		return nil, 0, err
+	}
+
+	if err = AttachOrgMemberQuotas(users); err != nil {
+		return nil, 0, err
+	}
+
+	// 券消耗回填失败只降级为 0，不阻断用户列表（日志库可能独立部署/暂不可用）。
+	if attachErr := AttachCouponQuotaUsed(users); attachErr != nil {
+		common.SysError("failed to attach coupon quota used: " + attachErr.Error())
+	}
+
+	if err = AttachAgentOwners(users); err != nil {
+		return nil, 0, err
+	}
+
 	return users, total, nil
+}
+
+// AttachOrgNames 为列表中的用户批量回填所属企业展示名（优先 display_name）：
+// 一次查询企业表完成映射，无企业的用户保持空串。
+func AttachOrgNames(users []*User) error {
+	orgIds := make([]int, 0, 8)
+	seen := make(map[int]bool, 8)
+	for _, u := range users {
+		if u.OrgId > 0 && !seen[u.OrgId] {
+			seen[u.OrgId] = true
+			orgIds = append(orgIds, u.OrgId)
+		}
+	}
+	if len(orgIds) == 0 {
+		return nil
+	}
+	var orgs []Organization
+	if err := DB.Select("id, name, display_name").Where("id IN ?", orgIds).Find(&orgs).Error; err != nil {
+		return err
+	}
+	names := make(map[int]string, len(orgs))
+	for _, org := range orgs {
+		if org.DisplayName != "" {
+			names[org.Id] = org.DisplayName
+		} else {
+			names[org.Id] = org.Name
+		}
+	}
+	for _, u := range users {
+		u.OrgName = names[u.OrgId]
+	}
+	return nil
+}
+
+// AttachAgentOwners 为列表中归属代理商的用户批量回填代理商用户名：
+// 先按去重后的 agent_id 查 agents 表拿到 user_id，再查用户表拿到用户名，避免 N+1。
+// 代理商已被删除或归属用户不存在时保持空串。
+func AttachAgentOwners(users []*User) error {
+	agentSet := make(map[int]struct{}, len(users))
+	agentIds := make([]int, 0, len(users))
+	for _, u := range users {
+		if u.AgentId <= 0 {
+			continue
+		}
+		if _, ok := agentSet[u.AgentId]; !ok {
+			agentSet[u.AgentId] = struct{}{}
+			agentIds = append(agentIds, u.AgentId)
+		}
+	}
+	if len(agentIds) == 0 {
+		return nil
+	}
+	var agents []Agent
+	if err := DB.Select("id, user_id").Where("id IN ?", agentIds).Find(&agents).Error; err != nil {
+		return err
+	}
+	if len(agents) == 0 {
+		return nil
+	}
+	ownerIdByAgent := make(map[int]int, len(agents))
+	idSet := make(map[int]struct{}, len(agents))
+	ownerIds := make([]int, 0, len(agents))
+	for _, a := range agents {
+		ownerIdByAgent[a.Id] = a.UserId
+		if _, ok := idSet[a.UserId]; !ok {
+			idSet[a.UserId] = struct{}{}
+			ownerIds = append(ownerIds, a.UserId)
+		}
+	}
+	var owners []User
+	if err := DB.Select("id, username").Where("id IN ?", ownerIds).Find(&owners).Error; err != nil {
+		return err
+	}
+	nameById := make(map[int]string, len(owners))
+	for _, o := range owners {
+		nameById[o.Id] = o.Username
+	}
+	for _, u := range users {
+		if ownerId, ok := ownerIdByAgent[u.AgentId]; ok {
+			u.AgentUsername = nameById[ownerId]
+		}
+	}
+	return nil
+}
+
+// AttachOrgMemberQuotas 为列表中的企业成员批量回填子额度上限与用量（org_members）：
+// 一次查询完成映射，无企业或无成员记录的用户保持零值。
+// 成员可能存有历史多企业记录，只取 (user_id, org_id) 与用户归属快照匹配的那条。
+func AttachOrgMemberQuotas(users []*User) error {
+	userIds := make([]int, 0, len(users))
+	orgIds := make([]int, 0, 8)
+	want := make(map[int]int, len(users))
+	seenOrg := make(map[int]bool, 8)
+	for _, u := range users {
+		if u.OrgId <= 0 {
+			continue
+		}
+		userIds = append(userIds, u.Id)
+		want[u.Id] = u.OrgId
+		if !seenOrg[u.OrgId] {
+			seenOrg[u.OrgId] = true
+			orgIds = append(orgIds, u.OrgId)
+		}
+	}
+	if len(userIds) == 0 {
+		return nil
+	}
+	var members []OrgMember
+	if err := DB.Where("user_id IN ? AND org_id IN ?", userIds, orgIds).
+		Find(&members).Error; err != nil {
+		return err
+	}
+	byUser := make(map[int]*OrgMember, len(members))
+	for i := range members {
+		if want[members[i].UserId] == members[i].OrgId {
+			byUser[members[i].UserId] = &members[i]
+		}
+	}
+	for _, u := range users {
+		if m := byUser[u.Id]; m != nil {
+			u.OrgQuotaLimit = m.QuotaLimit
+			u.OrgQuotaUsed = m.QuotaUsed
+		}
+	}
+	return nil
+}
+
+// AttachCouponQuotaUsed 回填用户终生优惠券消耗（消费日志聚合），供列表与详情
+// 把券消耗从钱包口径中单列；总额口径不变。
+func AttachCouponQuotaUsed(users []*User) error {
+	userIds := make([]int, 0, len(users))
+	for _, u := range users {
+		userIds = append(userIds, u.Id)
+	}
+	sums, err := SumCouponQuotaByUserIds(userIds)
+	if err != nil {
+		return err
+	}
+	for _, u := range users {
+		u.CouponQuotaUsed = sums[u.Id]
+	}
+	return nil
+}
+
+// GetUserNamesByIds 批量查询 用户 ID → 用户名，供管理员跨用户列表展示归属。
+// 缺失的 ID 不会出现在返回 map 中，由调用方决定回落展示。
+func GetUserNamesByIds(ids []int) (map[int]string, error) {
+	names := make(map[int]string, len(ids))
+	if len(ids) == 0 {
+		return names, nil
+	}
+	var rows []struct {
+		Id       int
+		Username string
+	}
+	err := DB.Model(&User{}).Select("id, username").Where("id IN ?", ids).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		names[row.Id] = row.Username
+	}
+	return names, nil
+}
+
+// GetUserByUsername 按用户名精确读取账号（企业邀请既有用户时使用）。
+// 不回密码与 access_token；软删除的账号不可被邀请，因此不加 Unscoped。
+// 未找到返回 gorm.ErrRecordNotFound。
+func GetUserByUsername(username string) (*User, error) {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var user User
+	if err := DB.Omit("password", "access_token").Where("username = ?", username).First(&user).Error; err != nil {
+		return nil, err
+	}
+	return &user, nil
 }
 
 func GetUserById(id int, selectAll bool) (*User, error) {
@@ -400,6 +733,19 @@ func GetUserById(id int, selectAll bool) (*User, error) {
 		err = DB.Omit("password", "access_token").First(&user, "id = ?", id).Error
 	}
 	return &user, err
+}
+
+// AutoDisableUserIfEnabled 仅当用户当前为启用状态且非 root 时，原子地置为系统自动禁用。
+// 条件更新保证：不会覆盖管理员的手动禁用（status=2），也不会禁用 root；
+// 返回是否实际发生了状态变更，供调用方在并发触发下去重缓存失效与审计写入。
+func AutoDisableUserIfEnabled(userId int) (bool, error) {
+	if userId == 0 {
+		return false, errors.New("id 为空！")
+	}
+	result := DB.Model(&User{}).
+		Where("id = ? AND status = ? AND role <> ?", userId, common.UserStatusEnabled, common.RoleRootUser).
+		Update("status", common.UserStatusAutoDisabled)
+	return result.RowsAffected > 0, result.Error
 }
 
 func GetUserIdByAffCode(affCode string) (int, error) {
@@ -648,6 +994,9 @@ func (user *User) Update(updatePassword bool) error {
 	if err := user.UpdateWithTx(DB, updatePassword); err != nil {
 		return err
 	}
+	if updatePassword {
+		common.NotifyYunControlPasswordChanged(user.Id)
+	}
 	return updateUserCache(*user)
 }
 
@@ -664,7 +1013,9 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	if err = tx.First(&current, user.Id).Error; err != nil {
 		return err
 	}
-	if err = tx.Model(&current).Omit("quota", "used_quota", "request_count").Updates(newUser).Error; err != nil {
+	// model_discounts 与 agent_id 同属资金/权限相关字段：通用更新路径（管理员 PUT /api/user/）
+	// 不得覆盖，否则请求体里带上该字段就能绕过专用接口的校验与审计。
+	if err = tx.Model(&current).Omit("quota", "used_quota", "request_count", "subscription_request_count", "model_discounts", "agent_id").Updates(newUser).Error; err != nil {
 		return err
 	}
 	return tx.First(user, user.Id).Error
@@ -673,6 +1024,9 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 func (user *User) Edit(updatePassword bool) error {
 	if err := user.EditWithTx(DB, updatePassword); err != nil {
 		return err
+	}
+	if updatePassword {
+		common.NotifyYunControlPasswordChanged(user.Id)
 	}
 	return updateUserCache(*user)
 }
@@ -915,6 +1269,9 @@ func ResetUserPasswordByEmail(email string, password string) error {
 		return err
 	}
 	err = DB.Model(&User{}).Where("id = ?", user.Id).Update("password", hashedPassword).Error
+	if err == nil {
+		common.NotifyYunControlPasswordChanged(user.Id)
+	}
 	return err
 }
 
@@ -929,6 +1286,22 @@ func IsAdmin(userId int) bool {
 		return false
 	}
 	return user.Role >= common.RoleAdminUser
+}
+
+// GetUsernamesByIDs 批量获取用户 ID → 用户名映射（不存在的用户不出现在结果中）
+func GetUsernamesByIDs(ids []int) (map[int]string, error) {
+	result := make(map[int]string, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	var users []User
+	if err := DB.Where("id IN ?", ids).Select("id", "username").Find(&users).Error; err != nil {
+		return nil, err
+	}
+	for _, u := range users {
+		result[u.Id] = u.Username
+	}
+	return result, nil
 }
 
 func ValidateAccessToken(token string) (*User, error) {
@@ -1080,25 +1453,45 @@ func DecreaseUserQuota(id int, quota int, db bool) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
-	gopool.Go(func() {
-		err := cacheDecrUserQuota(id, int64(quota))
-		if err != nil {
-			common.SysLog("failed to decrease user quota: " + err.Error())
-		}
-	})
 	if !db && common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUserQuota, id, -quota)
+		// 批量模式：原子地检查余额并排队扣减（计入已排队的 delta）
+		if !tryQueueUserQuotaDecrease(id, quota) {
+			return ErrInsufficientUserQuota
+		}
+		// 缓存必须同步更新：DB 要等下次刷写才变化，若缓存不同步，
+		// 后续 GetUserQuota 会读到扣减前的旧值，导致基于旧余额的判断失真。
+		gopool.Go(func() {
+			if err := cacheDecrUserQuota(id, int64(quota)); err != nil {
+				common.SysLog("failed to decrease user quota cache: " + err.Error())
+			}
+		})
 		return nil
 	}
-	return decreaseUserQuota(id, quota)
-}
-
-func decreaseUserQuota(id int, quota int) (err error) {
-	err = DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota - ?", quota)).Error
-	if err != nil {
+	if err := decreaseUserQuota(id, quota); err != nil {
 		return err
 	}
-	return err
+	// DB 扣减成功后才更新 Redis 缓存
+	gopool.Go(func() {
+		if err := cacheDecrUserQuota(id, int64(quota)); err != nil {
+			common.SysLog("failed to decrease user quota cache: " + err.Error())
+		}
+	})
+	return nil
+}
+
+// decreaseUserQuota 原子扣减用户余额。
+// WHERE quota >= quota 保证并发安全：余额不足时返回 ErrInsufficientUserQuota。
+func decreaseUserQuota(id int, quota int) error {
+	result := DB.Model(&User{}).
+		Where("id = ? AND quota >= ?", id, quota).
+		Update("quota", gorm.Expr("quota - ?", quota))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrInsufficientUserQuota
+	}
+	return nil
 }
 
 func DeltaUpdateUserQuota(id int, delta int) (err error) {
@@ -1128,20 +1521,67 @@ func UpdateUserLastLoginAt(id int) {
 	}
 }
 
+// UpdateUserUsedQuotaAndRequestCount 保留普通钱包消费入口，每次调用累计金额和一个请求。
 func UpdateUserUsedQuotaAndRequestCount(id int, quota int) {
-	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUsedQuota, id, quota)
-		addNewRecord(BatchUpdateTypeRequestCount, id, 1)
-		return
-	}
-	updateUserUsedQuotaAndRequestCount(id, quota, 1)
+	UpdateUserConsumption(id, quota, false, false, true)
 }
 
-func updateUserUsedQuotaAndRequestCount(id int, quota int, count int) {
+// UpdateUserConsumption 按实际资金来源分别统计钱包金额和调用次数。
+// subscription/organization 为真时不累计钱包总用量（企业池实付不属于个人钱包）；
+// 订阅次数只认订阅，企业付费仅计请求次数。countRequest 仅在真实调用完成时为真，差额修正不能计数。
+func UpdateUserConsumption(id int, quota int, subscription bool, organization bool, countRequest bool) {
+	requestCount, subscriptionCount := 0, 0
+	if subscription || organization {
+		quota = 0
+	}
+	if countRequest {
+		requestCount = 1
+		if subscription {
+			subscriptionCount = 1
+		}
+	}
+	if quota == 0 && requestCount == 0 {
+		return
+	}
+	if common.BatchUpdateEnabled {
+		if quota != 0 {
+			addNewRecord(BatchUpdateTypeUsedQuota, id, quota)
+		}
+		if requestCount != 0 {
+			addNewRecord(BatchUpdateTypeRequestCount, id, requestCount)
+		}
+		if subscriptionCount != 0 {
+			addNewRecord(BatchUpdateTypeSubscriptionRequestCount, id, subscriptionCount)
+		}
+		return
+	}
+	updateUserUsedQuotaAndRequestCount(id, quota, requestCount, subscriptionCount)
+}
+
+// DecreaseUserUsedQuota reduces used_quota by the given amount (for refunds).
+// Unlike UpdateUserUsedQuotaAndRequestCount, this does not affect request_count.
+func DecreaseUserUsedQuota(id int, quota int) {
+	if quota <= 0 {
+		return
+	}
+	if common.BatchUpdateEnabled {
+		addNewRecord(BatchUpdateTypeUsedQuota, id, -quota)
+		return
+	}
+	updateUserUsedQuota(id, -quota)
+}
+
+// updateUserUsedQuotaAndRequestCount 在一次更新中累计金额、总请求和套餐请求；省略套餐增量兼容旧调用。
+func updateUserUsedQuotaAndRequestCount(id int, quota int, count int, subscriptionCounts ...int) {
+	subscriptionCount := 0
+	if len(subscriptionCounts) > 0 {
+		subscriptionCount = subscriptionCounts[0]
+	}
 	err := DB.Model(&User{}).Where("id = ?", id).Updates(
 		map[string]interface{}{
-			"used_quota":    gorm.Expr("used_quota + ?", quota),
-			"request_count": gorm.Expr("request_count + ?", count),
+			"used_quota":                 gorm.Expr("used_quota + ?", quota),
+			"request_count":              gorm.Expr("request_count + ?", count),
+			"subscription_request_count": gorm.Expr("subscription_request_count + ?", subscriptionCount),
 		},
 	).Error
 	if err != nil {
@@ -1155,16 +1595,21 @@ func updateUserUsedQuotaAndRequestCount(id int, quota int, count int) {
 	//}
 }
 
-func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int, usedQuota int, requestCount int) {
-	if quota == 0 && usedQuota == 0 && requestCount == 0 {
+func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int, usedQuota int, requestCount int, subscriptionCounts ...int) {
+	subscriptionCount := 0
+	if len(subscriptionCounts) > 0 {
+		subscriptionCount = subscriptionCounts[0]
+	}
+	if quota == 0 && usedQuota == 0 && requestCount == 0 && subscriptionCount == 0 {
 		return
 	}
 
 	err := DB.Model(&User{}).Where("id = ?", id).Updates(
 		map[string]interface{}{
-			"quota":         gorm.Expr("quota + ?", quota),
-			"used_quota":    gorm.Expr("used_quota + ?", usedQuota),
-			"request_count": gorm.Expr("request_count + ?", requestCount),
+			"quota":                      gorm.Expr("quota + ?", quota),
+			"used_quota":                 gorm.Expr("used_quota + ?", usedQuota),
+			"request_count":              gorm.Expr("request_count + ?", requestCount),
+			"subscription_request_count": gorm.Expr("subscription_request_count + ?", subscriptionCount),
 		},
 	).Error
 	if err != nil {

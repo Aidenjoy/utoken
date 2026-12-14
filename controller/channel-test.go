@@ -85,6 +85,8 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		constant.ChannelTypeJimeng,
 		constant.ChannelTypeDoubaoVideo,
 		constant.ChannelTypeVidu,
+		constant.ChannelTypeBaiduDataBuilder,
+		constant.ChannelTypeWanNative,
 	}
 	if lo.Contains(unsupportedTestChannelTypes, channel.Type) {
 		channelTypeName := constant.GetChannelTypeName(channel.Type)
@@ -135,8 +137,9 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			requestPath = "/v1/embeddings" // 修改请求路径
 		}
 
-		// VolcEngine 图像生成模型
-		if channel.Type == constant.ChannelTypeVolcEngine && strings.Contains(testModel, "seedream") {
+		// VolcEngine 图像生成渠道，或 VolcEngine 渠道下的 seedream 图像模型
+		if channel.Type == constant.ChannelTypeVolcEngineImage ||
+			(channel.Type == constant.ChannelTypeVolcEngine && strings.Contains(testModel, "seedream")) {
 			requestPath = "/v1/images/generations"
 		}
 
@@ -510,6 +513,8 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		Group:            info.UsingGroup,
 		Other:            other,
 	})
+	// 渠道测试同样产生真实上游消耗，计入上游测试期成本。
+	model.AccumulateChannelUpstreamCost(channel.Id, info.OriginModelName, usage.PromptTokens, usage.CompletionTokens)
 	common.SysLog(fmt.Sprintf("testing channel #%d, response: \n%s", channel.Id, string(respBody)))
 	return testResult{
 		context:     c,
@@ -859,9 +864,13 @@ func TestChannel(c *gin.Context) {
 	}
 	result := testChannel(requestCtx, channel, testUserID, testModel, endpointType, isStream)
 	if result.localErr != nil {
+		errMsg := result.localErr.Error()
+		if c.GetInt("role") < common.RoleRootUser {
+			errMsg = common.MaskSensitiveInfo(errMsg)
+		}
 		resp := gin.H{
 			"success": false,
-			"message": result.localErr.Error(),
+			"message": errMsg,
 			"time":    0.0,
 		}
 		if result.newAPIError != nil {
@@ -875,9 +884,13 @@ func TestChannel(c *gin.Context) {
 	go channel.UpdateResponseTime(milliseconds)
 	consumedTime := float64(milliseconds) / 1000.0
 	if result.newAPIError != nil {
+		errMsg := result.newAPIError.Error()
+		if c.GetInt("role") < common.RoleRootUser {
+			errMsg = common.MaskSensitiveInfo(errMsg)
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"success":    false,
-			"message":    result.newAPIError.Error(),
+			"message":    errMsg,
 			"time":       consumedTime,
 			"error_code": result.newAPIError.GetErrorCode(),
 		})

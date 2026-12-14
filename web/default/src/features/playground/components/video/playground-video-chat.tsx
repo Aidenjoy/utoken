@@ -4,25 +4,26 @@ import {
   DownloadIcon,
   FilmIcon,
   LoaderIcon,
-  Trash2Icon,
   XCircleIcon,
 } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-
-import { cn } from '@/lib/utils'
 
 import type { VideoTask } from '../../types'
 
 interface PlaygroundVideoChatProps {
   tasks: VideoTask[]
   onClear?: () => void
+  scrollRef: RefObject<HTMLDivElement | null>
 }
 
-export function PlaygroundVideoChat({ tasks, onClear }: PlaygroundVideoChatProps) {
+export function PlaygroundVideoChat({
+  tasks,
+  onClear,
+  scrollRef,
+}: PlaygroundVideoChatProps) {
   const { t } = useTranslation()
-  const scrollRef = useRef<HTMLDivElement>(null)
 
   // Auto-scroll to bottom when a new task is added
   useEffect(() => {
@@ -30,7 +31,7 @@ export function PlaygroundVideoChat({ tasks, onClear }: PlaygroundVideoChatProps
     if (el) {
       el.scrollTop = el.scrollHeight
     }
-  }, [tasks])
+  }, [tasks, scrollRef])
 
   if (tasks.length === 0) {
     return (
@@ -46,24 +47,29 @@ export function PlaygroundVideoChat({ tasks, onClear }: PlaygroundVideoChatProps
   }
 
   return (
-    <div ref={scrollRef} className='mx-auto w-full max-w-4xl flex-1 overflow-y-auto px-4 py-6'>
-      <div className='mb-3 flex items-center justify-between'>
-        <span className='text-muted-foreground text-sm'>
-          {tasks.length} {t('task(s)')}
-        </span>
-        {onClear && (
-          <button
-            className='text-muted-foreground hover:text-destructive text-xs'
-            onClick={onClear}
-          >
-            {t('Clear all')}
-          </button>
-        )}
-      </div>
-      <div className='flex flex-col gap-4'>
-        {tasks.map((task) => (
-          <VideoTaskCard key={task.taskId} task={task} />
-        ))}
+    // 滚动容器占满整行，滚动条贴页面最右侧，两侧留白处也能滚动；
+    // 内容再用居中列约束到与输入区同宽。
+    <div ref={scrollRef} className='min-h-0 w-full flex-1 overflow-y-auto'>
+      <div className='mx-auto w-full max-w-4xl px-4 py-6'>
+        <div className='mb-3 flex items-center justify-between'>
+          <span className='text-muted-foreground text-sm'>
+            {tasks.length} {t('task(s)')}
+          </span>
+          {onClear && (
+            <button
+              type='button'
+              className='text-muted-foreground hover:text-destructive text-xs'
+              onClick={onClear}
+            >
+              {t('Clear all')}
+            </button>
+          )}
+        </div>
+        <div className='flex flex-col gap-4'>
+          {tasks.map((task) => (
+            <VideoTaskCard key={task.taskId} task={task} />
+          ))}
+        </div>
       </div>
     </div>
   )
@@ -97,7 +103,7 @@ function VideoTaskCard({ task }: { task: VideoTask }) {
 
       {/* Prompt */}
       <div className='px-4 py-2'>
-        <p className='text-sm leading-relaxed line-clamp-2'>{task.prompt}</p>
+        <p className='line-clamp-2 text-sm leading-relaxed'>{task.prompt}</p>
         {task.images.length > 0 && (
           <div className='mt-2 flex gap-1.5'>
             {task.images.map((img, i) => (
@@ -154,7 +160,7 @@ function VideoTaskCard({ task }: { task: VideoTask }) {
         <div className='border-border/60 border-t p-3'>
           <div className='bg-muted text-muted-foreground flex items-center gap-2 rounded-lg px-3 py-2 text-sm'>
             <XCircleIcon size={16} />
-            <span>{t('Cancelled')}</span>
+            <span>{t('Cancelled, pre-charge refunded')}</span>
           </div>
         </div>
       )}
@@ -172,9 +178,7 @@ function VideoTaskCard({ task }: { task: VideoTask }) {
               </div>
             </div>
             <span className='text-muted-foreground text-xs tabular-nums'>
-              {task.status === 'queued'
-                ? t('Queued...')
-                : `${task.progress}%`}
+              {task.status === 'queued' ? t('Queued...') : `${task.progress}%`}
             </span>
           </div>
         </div>
@@ -202,7 +206,7 @@ function TaskStatusBadge({
       )
     case 'failed':
       return (
-        <span className='flex items-center gap-1 text-xs font-medium text-destructive'>
+        <span className='text-destructive flex items-center gap-1 text-xs font-medium'>
           <AlertCircleIcon size={14} />
           {t('Failed')}
         </span>
@@ -222,9 +226,7 @@ function TaskStatusBadge({
       )
     default:
       return (
-        <span className='text-primary text-xs font-medium'>
-          {progress}%
-        </span>
+        <span className='text-primary text-xs font-medium'>{progress}%</span>
       )
   }
 }

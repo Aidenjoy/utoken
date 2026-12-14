@@ -18,8 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
-import { type Table as TanstackTable } from '@tanstack/react-table'
+import type { Table as TanstackTable } from '@tanstack/react-table'
 import { Database } from 'lucide-react'
+import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -40,7 +41,7 @@ import {
 } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { type NavigateFn, useTableUrlState } from '@/hooks/use-table-url-state'
 import { formatQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -51,8 +52,13 @@ import {
   API_KEY_STATUSES,
   ERROR_MESSAGES,
 } from '../constants'
-import { type ApiKey } from '../types'
-import { ApiKeyCell } from './api-keys-cells'
+import type { ApiKey } from '../types'
+import {
+  ApiKeyCell,
+  ApiKeyTypeCell,
+  ChannelBindingCell,
+  VideoKeyConfigCell,
+} from './api-keys-cells'
 import { useApiKeysColumns } from './api-keys-columns'
 import { useApiKeys } from './api-keys-provider'
 import { DataTableBulkActions } from './data-table-bulk-actions'
@@ -68,9 +74,9 @@ function isDisabledApiKeyRow(apiKey: ApiKey) {
 function ApiKeysMobileSkeleton() {
   return (
     <div className='divide-border overflow-hidden rounded-lg border'>
-      {Array.from({ length: 5 }).map((_, index) => (
+      {['first', 'second', 'third', 'fourth', 'fifth'].map((key) => (
         <div
-          key={index}
+          key={key}
           className='space-y-2 border-b px-3 py-2.5 last:border-b-0'
         >
           <div className='flex items-center justify-between'>
@@ -91,9 +97,15 @@ function ApiKeysMobileSkeleton() {
 function ApiKeysMobileList({
   table,
   isLoading,
+  showOwner,
+  canManage,
+  isAdmin,
 }: {
   table: TanstackTable<ApiKey>
   isLoading: boolean
+  showOwner: boolean
+  canManage: boolean
+  isAdmin: boolean
 }) {
   const { t } = useTranslation()
   const rows = table.getRowModel().rows
@@ -140,6 +152,13 @@ function ApiKeysMobileList({
                 <div className='truncate text-sm font-semibold'>
                   {apiKey.name}
                 </div>
+                {showOwner && (
+                  <div className='text-muted-foreground truncate font-mono text-[11px]'>
+                    {apiKey.username
+                      ? `#${apiKey.user_id ?? '-'} ${apiKey.username}`
+                      : `#${apiKey.user_id ?? '-'}`}
+                  </div>
+                )}
                 <div className='text-muted-foreground text-[11px]'>
                   {t('API Key')}
                 </div>
@@ -157,8 +176,31 @@ function ApiKeysMobileList({
               <div className='min-w-0 flex-1 [&_button:first-child]:max-w-full [&_button:first-child]:truncate [&_button:first-child]:px-0'>
                 <ApiKeyCell apiKey={apiKey} />
               </div>
-              <DataTableRowActions row={row} />
+              {canManage && <DataTableRowActions row={row} />}
             </div>
+
+            <div className='flex items-center justify-between gap-2 text-xs'>
+              <span className='text-muted-foreground'>{t('Key Type')}</span>
+              <ApiKeyTypeCell apiKey={apiKey} />
+            </div>
+
+            {apiKey.key_type === 'video' && (
+              <div className='flex items-center justify-between gap-2 text-xs'>
+                <span className='text-muted-foreground'>
+                  {t('Video Model / 4K')}
+                </span>
+                <VideoKeyConfigCell apiKey={apiKey} />
+              </div>
+            )}
+
+            {isAdmin && (
+              <div className='flex items-center justify-between gap-2 text-xs'>
+                <span className='text-muted-foreground'>
+                  {t('Bound Channel')}
+                </span>
+                <ChannelBindingCell apiKey={apiKey} />
+              </div>
+            )}
 
             <div className='flex items-center justify-between gap-2 text-xs'>
               <span className='text-muted-foreground'>{t('Quota')}</span>
@@ -181,9 +223,16 @@ function ApiKeysMobileList({
   )
 }
 
-export function ApiKeysTable() {
+function ApiKeysTableView({
+  search,
+  navigate,
+}: {
+  search: Record<string, unknown>
+  navigate: NavigateFn
+}) {
   const { t } = useTranslation()
-  const { refreshTrigger } = useApiKeys()
+  const { refreshTrigger, ownerUserId, canManage, showOwner, isAdmin } =
+    useApiKeys()
   const columns = useApiKeysColumns()
 
   const {
@@ -195,8 +244,8 @@ export function ApiKeysTable() {
     onPaginationChange,
     ensurePageInRange,
   } = useTableUrlState({
-    search: route.useSearch(),
-    navigate: route.useNavigate(),
+    search,
+    navigate,
     pagination: { defaultPage: 1, defaultPageSize: 20 },
     globalFilter: { enabled: true, key: 'filter' },
     columnFilters: [
@@ -225,6 +274,7 @@ export function ApiKeysTable() {
       pagination.pageSize,
       globalFilter,
       tokenFilter,
+      ownerUserId,
       refreshTrigger,
     ],
     queryFn: async () => {
@@ -234,10 +284,12 @@ export function ApiKeysTable() {
             token: tokenFilter,
             p: pagination.pageIndex + 1,
             size: pagination.pageSize,
+            userId: ownerUserId,
           })
         : await getApiKeys({
             p: pagination.pageIndex + 1,
             size: pagination.pageSize,
+            userId: ownerUserId,
           })
 
       if (!result.success) {
@@ -265,7 +317,7 @@ export function ApiKeysTable() {
   const { table } = useDataTable({
     data: apiKeys,
     columns,
-    enableRowSelection: true,
+    enableRowSelection: canManage,
     columnFilters,
     columnVisibilityStorageKey: API_KEYS_COLUMN_VISIBILITY_STORAGE_KEY,
     globalFilter,
@@ -311,11 +363,45 @@ export function ApiKeysTable() {
           },
         ],
       }}
-      mobile={<ApiKeysMobileList table={table} isLoading={isLoading} />}
+      mobile={
+        <ApiKeysMobileList
+          table={table}
+          isLoading={isLoading}
+          showOwner={showOwner}
+          canManage={canManage}
+          isAdmin={isAdmin}
+        />
+      }
       getRowClassName={(row) =>
         isDisabledApiKeyRow(row.original) ? DISABLED_ROW_DESKTOP : undefined
       }
-      bulkActions={<DataTableBulkActions table={table} />}
+      bulkActions={
+        canManage ? <DataTableBulkActions table={table} /> : undefined
+      }
     />
   )
+}
+
+function ApiKeysRoutedTable() {
+  const search = route.useSearch()
+  const navigate = route.useNavigate()
+  return <ApiKeysTableView search={search} navigate={navigate} />
+}
+
+function ApiKeysEmbeddedTable() {
+  const [search, setSearch] = useState<Record<string, unknown>>({})
+  const navigate = useCallback<NavigateFn>((opts) => {
+    setSearch((previous) => {
+      if (opts.search === true) return previous
+      const patch =
+        typeof opts.search === 'function' ? opts.search(previous) : opts.search
+      return { ...previous, ...patch }
+    })
+  }, [])
+
+  return <ApiKeysTableView search={search} navigate={navigate} />
+}
+
+export function ApiKeysTable({ embedded = false }: { embedded?: boolean }) {
+  return embedded ? <ApiKeysEmbeddedTable /> : <ApiKeysRoutedTable />
 }

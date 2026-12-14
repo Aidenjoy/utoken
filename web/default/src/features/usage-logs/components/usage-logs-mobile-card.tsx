@@ -224,9 +224,26 @@ function CommonLogsCard<TData>({
           cell={cells.get('use_time')}
           primaryOnly
         />
+        <SummaryField label={t('Status')} cell={cells.get('status')} />
         <SummaryField
           label={t('Tokens')}
           cell={cells.get('prompt_tokens')}
+          primaryOnly
+        />
+        <SummaryField
+          label={t('Seconds')}
+          cell={cells.get('video_seconds')}
+          primaryOnly
+        />
+        {/* 两列仅在用户勾选可见时才存在（隐藏列不在 getVisibleCells 里）。 */}
+        <SummaryField
+          label={t('Original Price')}
+          cell={cells.get('original_price')}
+          primaryOnly
+        />
+        <SummaryField
+          label={t('Discount (%)')}
+          cell={cells.get('discount')}
           primaryOnly
         />
         <SummaryField

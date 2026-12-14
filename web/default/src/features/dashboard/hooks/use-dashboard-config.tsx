@@ -89,6 +89,7 @@ export function useSummaryCardsConfig(totals: {
   requestCountDisplay: string
   currencyLabel: string
   currencyEnabled: boolean
+  couponUsedDisplay?: string
 }) {
   const { t } = useTranslation()
 
@@ -101,6 +102,7 @@ export function useSummaryCardsConfig(totals: {
         ? `${t('Consumed in the last 24 hours')} (${totals.currencyLabel})`
         : t('Consumed in the last 24 hours'),
       icon: Flame,
+      details: undefined,
     },
     {
       key: 'usage',
@@ -110,6 +112,9 @@ export function useSummaryCardsConfig(totals: {
         ? `${t('Total consumed')} (${totals.currencyLabel})`
         : t('Total consumed quota'),
       icon: TrendingUp,
+      details: totals.couponUsedDisplay
+        ? [{ label: t('Coupon Consumption'), value: totals.couponUsedDisplay }]
+        : undefined,
     },
     {
       key: 'requests',
@@ -117,6 +122,7 @@ export function useSummaryCardsConfig(totals: {
       value: totals.requestCountDisplay,
       description: t('Total requests made'),
       icon: Activity,
+      details: undefined,
     },
   ]
 }

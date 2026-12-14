@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"log"
+	"math"
 	"net/url"
 	"os"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/driver/clickhouse"
@@ -27,7 +29,9 @@ var commonFalseVal string
 var logKeyCol string
 var logGroupCol string
 
-func initCol() {
+// InitCol 初始化数据库方言相关的列名常量。InitDB 内部会调用；
+// 测试包自行搭建 DB（不走 InitDB）时也须调用，否则 `group` 等保留列名为空导致查询失败。
+func InitCol() {
 	// init common column names
 	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
 		commonGroupCol = `"group"`
@@ -137,17 +141,6 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 			})
 			return db, common.DatabaseTypeClickHouse, err
 		}
-		if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
-			// Use PostgreSQL
-			common.SysLog("using PostgreSQL as database")
-			db, err := gorm.Open(postgres.New(postgres.Config{
-				DSN:                  dsn,
-				PreferSimpleProtocol: true, // disables implicit prepared statement usage
-			}), &gorm.Config{
-				PrepareStmt: true, // precompile SQL
-			})
-			return db, common.DatabaseTypePostgreSQL, err
-		}
 		if strings.HasPrefix(dsn, "local") {
 			common.SysLog("SQL_DSN not set, using SQLite as database")
 			db, err := gorm.Open(sqlite.Open(common.SQLitePath), &gorm.Config{
@@ -155,20 +148,7 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 			})
 			return db, common.DatabaseTypeSQLite, err
 		}
-		// Use MySQL
-		common.SysLog("using MySQL as database")
-		// check parseTime
-		if !strings.Contains(dsn, "parseTime") {
-			if strings.Contains(dsn, "?") {
-				dsn += "&parseTime=true"
-			} else {
-				dsn += "?parseTime=true"
-			}
-		}
-		db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
-			PrepareStmt: true, // precompile SQL
-		})
-		return db, common.DatabaseTypeMySQL, err
+		return openDBByDSN(dsn)
 	}
 	// Use SQLite
 	common.SysLog("SQL_DSN not set, using SQLite as database")
@@ -178,6 +158,39 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 	return db, common.DatabaseTypeSQLite, err
 }
 
+// openDBByDSN 按显式 DSN 打开数据库（PostgreSQL / SQLite / 默认 MySQL），
+// 供 chooseDB 与外接冷库（页面配置或 LOG_BODY_ARCHIVE_SQL_DSN）共用。
+// sqlite:// 前缀后是文件路径（或 :memory:），MySQL DSN 自动补 parseTime。
+func openDBByDSN(dsn string) (*gorm.DB, common.DatabaseType, error) {
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		db, err := gorm.Open(postgres.New(postgres.Config{
+			DSN:                  dsn,
+			PreferSimpleProtocol: true, // disables implicit prepared statement usage
+		}), &gorm.Config{
+			PrepareStmt: true, // precompile SQL
+		})
+		return db, common.DatabaseTypePostgreSQL, err
+	}
+	if strings.HasPrefix(dsn, "sqlite://") {
+		db, err := gorm.Open(sqlite.Open(strings.TrimPrefix(dsn, "sqlite://")), &gorm.Config{
+			PrepareStmt: true, // precompile SQL
+		})
+		return db, common.DatabaseTypeSQLite, err
+	}
+	// check parseTime
+	if !strings.Contains(dsn, "parseTime") {
+		if strings.Contains(dsn, "?") {
+			dsn += "&parseTime=true"
+		} else {
+			dsn += "?parseTime=true"
+		}
+	}
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
+		PrepareStmt: true, // precompile SQL
+	})
+	return db, common.DatabaseTypeMySQL, err
+}
+
 func InitDB() (err error) {
 	db, dbType, err := chooseDB("SQL_DSN", false)
 	if err == nil {
@@ -185,7 +198,7 @@ func InitDB() (err error) {
 		if os.Getenv("LOG_SQL_DSN") == "" {
 			common.SetLogDatabaseType(dbType)
 		}
-		initCol()
+		InitCol()
 		if common.DebugEnabled {
 			db = db.Debug()
 		}
@@ -223,13 +236,20 @@ func InitLogDB() (err error) {
 	if os.Getenv("LOG_SQL_DSN") == "" {
 		LOG_DB = DB
 		common.SetLogDatabaseType(common.MainDatabaseType())
-		initCol()
-		return
+		InitCol()
+		// 单库部署不走 migrateLOGDB，运营工作台快照回填仍需执行（主库已迁移）。
+		if common.IsMasterNode {
+			if err := backfillQuotaDataPaidColumns(); err != nil {
+				return err
+			}
+			return correctUserUsedQuotaOrgPaid()
+		}
+		return nil
 	}
 	db, dbType, err := chooseDB("LOG_SQL_DSN", true)
 	if err == nil {
 		common.SetLogDatabaseType(dbType)
-		initCol()
+		InitCol()
 		if common.DebugEnabled {
 			db = db.Debug()
 		}
@@ -253,7 +273,15 @@ func InitLogDB() (err error) {
 		}
 		common.SysLog("database migration started")
 		err = migrateLOGDB()
-		return err
+		if err != nil {
+			return err
+		}
+		// 日志库迁移完成后回填主库 quota_data 快照列（覆盖 ClickHouse 与关系型日志库），
+		// 再一次性修正历史个人钱包用量里误计的企业池实付。
+		if err := backfillQuotaDataPaidColumns(); err != nil {
+			return err
+		}
+		return correctUserUsedQuotaOrgPaid()
 	} else {
 		common.FatalLog(err)
 	}
@@ -267,21 +295,37 @@ func migrateDB() error {
 	if err := migrateTokenModelLimitsToText(); err != nil {
 		return err
 	}
+	// SQLite 存量 tokens 表预加 Ark AK/SK 普通列，规避 ADD COLUMN ... UNIQUE 限制
+	if err := EnsureTokenArkColumnsSQLite(); err != nil {
+		return err
+	}
+	// SQLite 存量 user_subscriptions 去掉遗留 float 默认值，规避 AutoMigrate 重建 decimal 列崩溃
+	if err := normalizeUserSubscriptionFloatDefaultsSQLite(); err != nil {
+		return err
+	}
 
 	err := DB.AutoMigrate(
 		&Channel{},
 		&Token{},
 		&User{},
+		&DesktopAuthCode{},
+		&DesktopAuthSession{},
+		&ConversationInfo{},
+		&ConversationMessageDetail{},
 		&PasskeyCredential{},
 		&Option{},
 		&Redemption{},
 		&Ability{},
 		&Log{},
+		&LogBody{},
+		&LogBodyArchive{},
+		&ColdStorageConfig{},
 		&Midjourney{},
 		&TopUp{},
 		&QuotaData{},
 		&Task{},
 		&Model{},
+		&ModelInfo{},
 		&Vendor{},
 		&PrefillGroup{},
 		&Setup{},
@@ -291,6 +335,10 @@ func migrateDB() error {
 		&SubscriptionOrder{},
 		&UserSubscription{},
 		&SubscriptionPreConsumeRecord{},
+		&Coupon{},
+		&CouponPreConsumeRecord{},
+		&DiscountTemplate{},
+		&DiscountTemplateUser{},
 		&CustomOAuthProvider{},
 		&UserOAuthBinding{},
 		&PerfMetric{},
@@ -299,8 +347,58 @@ func migrateDB() error {
 		&SystemTaskLock{},
 		&CasbinRule{},
 		&AuthzRole{},
+		&Asset{},
+		&SourceAsset{},
+		&AssetGroup{},
+		&DirectorProject{},
+		&DirectorEpisode{},
+		&DirectorCharacter{},
+		&DirectorScene{},
+		&DirectorProp{},
+		&DirectorStoryboard{},
+		&DirectorImageGeneration{},
+		&DirectorVideoGeneration{},
+		&DirectorEditProject{},
+		&DirectorAsset{},
+		&DirectorAssetCategory{},
+		&DirectorModelSettings{},
+		&DirectorUserToken{},
+		&DirectorEntityAsset{},
+		&CanvasProject{},
+		&CanvasGeneration{},
+		&Organization{},
+		&OrgMember{},
+		&QuotaTransfer{},
+		&QuotaAdjustMark{},
+		&Agent{},
+		&InviteCode{},
+		&PromptTemplate{},
+		&ChannelUpstreamRecharge{},
+		&ChannelUpstreamReconciliation{},
+		&UpstreamTrialPlan{},
+		&UpstreamGraduationRecord{},
+		&UpstreamAdjustmentRecord{},
+		&ChannelDiscountRecord{},
 	)
 	if err != nil {
+		return err
+	}
+	// 「折扣邀请码」已降级为纯邀请码：码不再携带折扣，改由代理商的按模型授权决定
+	// 成员能调哪些模型、能享多少折扣。旧表 discount_invite_codes 的 discount 列已无意义，
+	// 整体废弃并换成新表 invite_codes。
+	if err := dropObsoleteDiscountCodeTable(); err != nil {
+		return err
+	}
+	// 「设置费率」由单字段改为期望折扣/采购折扣两字段：为已有 token_rate 的旧数据反推分子分母
+	if err := backfillTokenRateDiscounts(); err != nil {
+		return err
+	}
+	// 智能素材对外引用由 yun-<id> 改为 asset-<时间戳>-sm<三位数字>：为历史源素材补发 ref_id
+	if err := backfillSourceAssetRefIDs(); err != nil {
+		return err
+	}
+	// 渠道优惠统一口径：旧手工补录/渠道级测试计划映射进新表（幂等，旧表保留）
+	if err := migrateChannelDiscountRecords(); err != nil {
 		return err
 	}
 	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
@@ -312,7 +410,125 @@ func migrateDB() error {
 			return err
 		}
 	}
+	// 归一化历史脏状态：AI 改写曾把分集 status 写成枚举外的 "rewritten"，改写进度现由 script_content 判断
+	if err := DB.Model(&DirectorEpisode{}).Where("status = ?", "rewritten").
+		Update("status", DirectorStatusDraft).Error; err != nil {
+		return err
+	}
+	// 归一化历史素材：scene 列为后加的可空列，旧行为 NULL/空串，统一归属视频工厂
+	if err := DB.Model(&DirectorAsset{}).Where("scene IS NULL OR scene = ''").
+		Update("scene", AssetSceneVideoFactory).Error; err != nil {
+		return err
+	}
+	return dropDirectorRedundantColumns()
+}
+
+// dropObsoleteDiscountCodeTable 删除废弃的 discount_invite_codes 表。
+// 该表在下线前已整体清空（折扣码功能改由 invite_codes 承接），因此直接删表而非迁移数据；
+// 幂等：表不存在时跳过。Migrator.DropTable 按方言生成 DROP TABLE，三库通用。
+func dropObsoleteDiscountCodeTable() error {
+	m := DB.Migrator()
+	if !m.HasTable("discount_invite_codes") {
+		return nil
+	}
+	if err := m.DropTable("discount_invite_codes"); err != nil {
+		return fmt.Errorf("drop table discount_invite_codes: %w", err)
+	}
+	common.SysLog("dropped obsolete table: discount_invite_codes")
 	return nil
+}
+
+// dropDirectorRedundantColumns 清理云导演实体表的冗余列（外观/描述等已统一合并进 prompt 列）。
+// 先将旧列内容回填到空的 prompt，再删列；幂等：列不存在时跳过。
+// GORM Migrator 按方言生成 DROP COLUMN（SQLite 需 3.35+）。
+func dropDirectorRedundantColumns() error {
+	// 回填：旧行 prompt 为空但外观/描述有值时，先搬进 prompt
+	backfills := []struct {
+		model  interface{}
+		source string
+	}{
+		{&DirectorCharacter{}, "appearance"},
+		{&DirectorProp{}, "description"},
+	}
+	m := DB.Migrator()
+	for _, b := range backfills {
+		if m.HasColumn(b.model, b.source) {
+			table := DB.Model(b.model)
+			if err := table.Where("prompt = '' AND "+b.source+" <> ''").
+				Update("prompt", gorm.Expr(b.source)).Error; err != nil {
+				return fmt.Errorf("backfill %s: %w", b.source, err)
+			}
+		}
+	}
+	drops := []struct {
+		model  interface{}
+		column string
+	}{
+		{&DirectorCharacter{}, "description"},
+		{&DirectorCharacter{}, "appearance"},
+		{&DirectorCharacter{}, "personality"},
+		{&DirectorCharacter{}, "reference_images"},
+		{&DirectorCharacter{}, "seed_value"},
+		{&DirectorCharacter{}, "sort_order"},
+		{&DirectorScene{}, "storyboard_count"},
+		{&DirectorProp{}, "description"},
+		{&DirectorProp{}, "reference_images"},
+		{&DirectorProject{}, "total_duration"},
+		{&DirectorProject{}, "metadata"},
+		{&DirectorEpisode{}, "duration"},
+		{&DirectorEpisode{}, "thumbnail"},
+		{&DirectorEpisode{}, "video_url"},
+		{&DirectorStoryboard{}, "sound_effect"},
+		{&DirectorStoryboard{}, "description"},
+		{&DirectorStoryboard{}, "last_frame_image"},
+		{&DirectorStoryboard{}, "composed_image"},
+		{&DirectorStoryboard{}, "reference_images"},
+		{&DirectorStoryboard{}, "subtitle_url"},
+		{&DirectorStoryboard{}, "composed_video_url"},
+		{&DirectorImageGeneration{}, "frame_type"},
+		{&DirectorImageGeneration{}, "negative_prompt"},
+		{&DirectorImageGeneration{}, "seed"},
+		{&DirectorVideoGeneration{}, "image_gen_id"},
+		{&DirectorVideoGeneration{}, "image_url"},
+		{&DirectorVideoGeneration{}, "seed"},
+	}
+	for _, d := range drops {
+		if !m.HasColumn(d.model, d.column) {
+			continue
+		}
+		if err := m.DropColumn(d.model, d.column); err != nil {
+			return fmt.Errorf("drop column %s: %w", d.column, err)
+		}
+		common.SysLog("dropped redundant director column: " + d.column)
+	}
+	// 整集拼接功能已被在线剪辑取代，废弃表整体删除
+	if m.HasTable("director_video_merges") {
+		if err := m.DropTable("director_video_merges"); err != nil {
+			return fmt.Errorf("drop table director_video_merges: %w", err)
+		}
+		common.SysLog("dropped obsolete director table: director_video_merges")
+	}
+	return nil
+}
+
+// backfillTokenRateDiscounts 为「设置费率」改造前已有 token_rate 的用户/企业回填折扣分子分母。
+// 旧数据只有费率 R，按当时公式（费率=期望折扣/采购折扣）以「分母=1、分子=R」反推（R = R/1），管理员后续可再修改。
+// 费率公式后改为 渠道采购折扣/客户期望折扣，本回填产生的 (期望=R, 采购=1) 不再复现 R；但 token_rate 是
+// 持久化计费真源、不随公式重算，故存量费率不受影响，仅下次保存才按新公式生效。
+// 幂等：purchase_discount=0 仅表示未经新 UI 设置过；回填后置 1，新 UI 保存时两折扣均 >0，都不会再次命中。
+func backfillTokenRateDiscounts() error {
+	backfill := map[string]interface{}{
+		"purchase_discount": 1,
+		"expected_discount": gorm.Expr("token_rate"),
+	}
+	if err := DB.Model(&User{}).
+		Where("token_rate > 0 AND purchase_discount = 0").
+		Updates(backfill).Error; err != nil {
+		return err
+	}
+	return DB.Model(&Organization{}).
+		Where("token_rate > 0 AND purchase_discount = 0").
+		Updates(backfill).Error
 }
 
 func migrateDBFast() error {
@@ -326,11 +542,18 @@ func migrateDBFast() error {
 		{&Channel{}, "Channel"},
 		{&Token{}, "Token"},
 		{&User{}, "User"},
+		{&DesktopAuthCode{}, "DesktopAuthCode"},
+		{&DesktopAuthSession{}, "DesktopAuthSession"},
+		{&ConversationInfo{}, "ConversationInfo"},
+		{&ConversationMessageDetail{}, "ConversationMessageDetail"},
 		{&PasskeyCredential{}, "PasskeyCredential"},
 		{&Option{}, "Option"},
 		{&Redemption{}, "Redemption"},
 		{&Ability{}, "Ability"},
 		{&Log{}, "Log"},
+		{&LogBody{}, "LogBody"},
+		{&LogBodyArchive{}, "LogBodyArchive"},
+		{&ColdStorageConfig{}, "ColdStorageConfig"},
 		{&Midjourney{}, "Midjourney"},
 		{&TopUp{}, "TopUp"},
 		{&QuotaData{}, "QuotaData"},
@@ -345,15 +568,40 @@ func migrateDBFast() error {
 		{&SubscriptionOrder{}, "SubscriptionOrder"},
 		{&UserSubscription{}, "UserSubscription"},
 		{&SubscriptionPreConsumeRecord{}, "SubscriptionPreConsumeRecord"},
+		{&Coupon{}, "Coupon"},
+		{&CouponPreConsumeRecord{}, "CouponPreConsumeRecord"},
+		{&DiscountTemplate{}, "DiscountTemplate"},
 		{&CustomOAuthProvider{}, "CustomOAuthProvider"},
 		{&UserOAuthBinding{}, "UserOAuthBinding"},
 		{&PerfMetric{}, "PerfMetric"},
 		{&SystemInstance{}, "SystemInstance"},
 		{&SystemTask{}, "SystemTask"},
 		{&SystemTaskLock{}, "SystemTaskLock"},
+		{&DirectorProject{}, "DirectorProject"},
+		{&DirectorEpisode{}, "DirectorEpisode"},
+		{&DirectorCharacter{}, "DirectorCharacter"},
+		{&DirectorScene{}, "DirectorScene"},
+		{&DirectorProp{}, "DirectorProp"},
+		{&DirectorStoryboard{}, "DirectorStoryboard"},
+		{&DirectorImageGeneration{}, "DirectorImageGeneration"},
+		{&DirectorVideoGeneration{}, "DirectorVideoGeneration"},
+		{&DirectorEditProject{}, "DirectorEditProject"},
+		{&DirectorAsset{}, "DirectorAsset"},
+		{&DirectorAssetCategory{}, "DirectorAssetCategory"},
+		{&DirectorModelSettings{}, "DirectorModelSettings"},
+		{&DirectorUserToken{}, "DirectorUserToken"},
+		{&CanvasProject{}, "CanvasProject"},
+		{&CanvasGeneration{}, "CanvasGeneration"},
+		{&ChannelUpstreamRecharge{}, "ChannelUpstreamRecharge"},
+		{&ChannelUpstreamReconciliation{}, "ChannelUpstreamReconciliation"},
 	}
 	// 动态计算migration数量，确保errChan缓冲区足够大
 	errChan := make(chan error, len(migrations))
+
+	// SQLite 存量 tokens 表预加 Ark AK/SK 普通列（须在并发 AutoMigrate 之前完成）
+	if err := EnsureTokenArkColumnsSQLite(); err != nil {
+		return err
+	}
 
 	for _, m := range migrations {
 		wg.Add(1)
@@ -392,12 +640,143 @@ func migrateLOGDB() error {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return migrateClickHouseLogDB()
 	}
-	return LOG_DB.AutoMigrate(&Log{})
+	if err := LOG_DB.AutoMigrate(&Log{}); err != nil {
+		return err
+	}
+	// 为改造前已存在、被用户费率缩放过的 seedance 消耗行回填 upstream_* 与费率快照。
+	// 依赖 billing_setting（InitLogDB 在 InitOptionMap 之后调用，此时已加载）。
+	if err := backfillLogUpstreamTokens(); err != nil {
+		return err
+	}
+	// 为历史差额结算/退款行补写折前原价（有 discount 但缺 original_quota 的行）。
+	if err := backfillLogDiscountOriginalQuota(); err != nil {
+		return err
+	}
+	// 为历史任务消耗/退款行按 tasks.data 上游响应快照回填视频计费秒数。
+	return backfillLogVideoSeconds()
+}
+
+// seedanceBillingModeOf 是 billing_setting.GetBillingMode 的可测试替身（仅测试覆盖）。
+var seedanceBillingModeOf = billing_setting.GetBillingMode
+
+// backfillLogUpstreamTokens 为「上游对账」改造前已存在、且被用户 token 费率缩放过的
+// seedance 消耗行回填 upstream_* 列与费率快照（改造后的新任务由 UpdateTaskConsumeLogUsage
+// 在预扣回填时写入，超管即可在消耗行看到「原始 tokens / 费率」）。
+//
+// 口径严格，避免污染其它日志：
+//   - 只处理 token_rate 非 1.0 的用户：费率 1.0 的行 upstream_* 保持 0/NULL，展示层
+//     自动回退计费 tokens（原始==计费、费率 1.0），无需写库；
+//   - 只处理计费模式为 seedance 的模型行：费率缩放只发生在 seedance 链路，同一用户的
+//     对话/图片等未被缩放的行绝不能按费率折算，否则会把真实用量改小；
+//   - 只处理 type=consume、非结算行、且尚未记录 upstream_* 的行，绝不触碰结算/退款行。
+//
+// 用当前 token_rate 反推原始 tokens（original = round(billed / rate)），假设历史费率未变；
+// 仅测试用户受影响。幂等：回填后 upstream_* 非 0，不再命中。
+func backfillLogUpstreamTokens() error {
+	var users []struct {
+		Id        int
+		TokenRate float64
+	}
+	if err := DB.Model(&User{}).
+		Where("token_rate > 0 AND token_rate <> 1").
+		Select("id", "token_rate").
+		Scan(&users).Error; err != nil {
+		return err
+	}
+	for _, u := range users {
+		var logs []Log
+		if err := LOG_DB.
+			Where("type = ?", LogTypeConsume).
+			Where("user_id = ?", u.Id).
+			Where("task_settle IS NULL OR task_settle = ?", false).
+			Where("COALESCE(upstream_prompt_tokens, 0) = 0").
+			Where("COALESCE(upstream_completion_tokens, 0) = 0").
+			Find(&logs).Error; err != nil {
+			return err
+		}
+		for _, lg := range logs {
+			if seedanceBillingModeOf(lg.ModelName) != billing_setting.BillingModeSeedance {
+				continue
+			}
+			rate := u.TokenRate
+			origCompletion := int64(math.Round(float64(lg.CompletionTokens) / rate))
+			origTotal := int64(math.Round(float64(lg.PromptTokens+lg.CompletionTokens) / rate))
+			origPrompt := origTotal - origCompletion
+			if origPrompt < 0 {
+				origPrompt = 0
+			}
+			scale := &TaskTokenRateScale{
+				Rate:                     rate,
+				OriginalCompletionTokens: origCompletion,
+				OriginalTotalTokens:      origTotal,
+			}
+			updates := map[string]any{
+				"upstream_prompt_tokens":     origPrompt,
+				"upstream_completion_tokens": origCompletion,
+				"other":                      mergeTokenRateScaleIntoOther(lg.Other, scale),
+			}
+			if err := LOG_DB.Model(&Log{}).Where("id = ?", lg.Id).Updates(updates).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// backfillLogDiscountOriginalQuota 为「有 discount 但 original_quota 缺失（或误等于
+// 折后 quota）」的历史结算/退款行补写折前原价。taskBillingOther 历史上只写 discount
+// 不写 original_quota，前端「原价」列回退为「原价 = 费用」，退款行原价显示成折后额、
+// 与预扣行上下对不上。折前额度 = 折后 quota / discount（退款/结算行 quota 均存正数）。
+//
+// 核对口径：已有 original_quota 且等于推算值的行跳过；已有且不等折后 quota 的视为
+// 其它来源正确值不动；仅修缺失或「原价 = 费用」的回退误写。幂等：修复后不再命中。
+func backfillLogDiscountOriginalQuota() error {
+	var logs []Log
+	if err := LOG_DB.
+		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
+		Where("quota > 0").
+		Where("other LIKE ?", `%"discount":%`).
+		Select("id", "quota", "other").
+		Find(&logs).Error; err != nil {
+		return err
+	}
+	for _, lg := range logs {
+		if strings.TrimSpace(lg.Other) == "" {
+			continue
+		}
+		other := map[string]interface{}{}
+		if err := common.UnmarshalJsonStr(lg.Other, &other); err != nil {
+			continue
+		}
+		discount, ok := other["discount"].(float64)
+		if !ok || !(discount > 0 && discount < 1) {
+			continue
+		}
+		original := int(math.Round(float64(lg.Quota) / discount))
+		if existing, exists := other["original_quota"].(float64); exists {
+			if int(existing) == original || int(existing) != lg.Quota {
+				continue
+			}
+		}
+		other["original_quota"] = original
+		data, err := common.Marshal(other)
+		if err != nil {
+			continue
+		}
+		if err := LOG_DB.Model(&Log{}).Where("id = ?", lg.Id).
+			Update("other", string(data)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func migrateClickHouseLogDB() error {
 	ttlDays := clickHouseLogTTLDays()
 	if err := LOG_DB.Exec(clickHouseLogCreateTableSQL(ttlDays)).Error; err != nil {
+		return err
+	}
+	if err := LOG_DB.Exec("ALTER TABLE logs ADD COLUMN IF NOT EXISTS subscription_quota Int32 DEFAULT 0").Error; err != nil {
 		return err
 	}
 	return syncClickHouseLogTTL(ttlDays)
@@ -438,6 +817,7 @@ CREATE TABLE IF NOT EXISTS logs (
 	token_name String DEFAULT '',
 	model_name String DEFAULT '',
 	quota Int32 DEFAULT 0,
+	subscription_quota Int32 DEFAULT 0,
 	prompt_tokens Int32 DEFAULT 0,
 	completion_tokens Int32 DEFAULT 0,
 	use_time Int32 DEFAULT 0,
@@ -500,6 +880,8 @@ func ensureSubscriptionPlanTableSQLite() error {
 ` + "`title`" + ` varchar(128) NOT NULL,
 ` + "`subtitle`" + ` varchar(255) DEFAULT '',
 ` + "`price_amount`" + ` decimal(10,6) NOT NULL,
+` + "`points_ratio`" + ` decimal(18,8) NOT NULL DEFAULT 0,
+` + "`gross_profit_percent`" + ` decimal(5,2) DEFAULT 0,
 ` + "`currency`" + ` varchar(8) NOT NULL DEFAULT 'USD',
 ` + "`duration_unit`" + ` varchar(16) NOT NULL DEFAULT 'month',
 ` + "`duration_value`" + ` integer NOT NULL DEFAULT 1,
@@ -537,6 +919,8 @@ PRIMARY KEY (` + "`id`" + `)
 		{Name: "title", DDL: "`title` varchar(128) NOT NULL"},
 		{Name: "subtitle", DDL: "`subtitle` varchar(255) DEFAULT ''"},
 		{Name: "price_amount", DDL: "`price_amount` decimal(10,6) NOT NULL"},
+		{Name: "points_ratio", DDL: "`points_ratio` decimal(18,8) NOT NULL DEFAULT 0"},
+		{Name: "gross_profit_percent", DDL: "`gross_profit_percent` decimal(5,2) DEFAULT 0"},
 		{Name: "currency", DDL: "`currency` varchar(8) NOT NULL DEFAULT 'USD'"},
 		{Name: "duration_unit", DDL: "`duration_unit` varchar(16) NOT NULL DEFAULT 'month'"},
 		{Name: "duration_value", DDL: "`duration_value` integer NOT NULL DEFAULT 1"},
@@ -566,6 +950,107 @@ PRIMARY KEY (` + "`id`" + `)
 		}
 	}
 	return nil
+}
+
+// EnsureTokenArkColumnsSQLite 在 SQLite 上为存量 tokens 表预加 access_key / secret_key
+// 两个普通列（不带 UNIQUE）。SQLite 不支持 ALTER TABLE ADD COLUMN 时追加 UNIQUE 约束，
+// 而 GORM 对带唯一索引的新列会在 ADD COLUMN 内联 UNIQUE，导致存量库 AutoMigrate 直接失败
+// （"Cannot add a UNIQUE column"）。先以普通列补齐，AutoMigrate 随后单独 CREATE UNIQUE INDEX
+// （存量行 access_key 均为 NULL，SQLite 唯一索引允许多个 NULL，成立）。
+// MySQL/PG 原生支持 ADD COLUMN ... UNIQUE，故仅 SQLite 需要此补偿；新建库（表不存在）
+// 走 AutoMigrate 的 CREATE TABLE（内联 UNIQUE 合法），亦无需补偿。
+func EnsureTokenArkColumnsSQLite() error {
+	if !common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		return nil
+	}
+	tableName := "tokens"
+	if !DB.Migrator().HasTable(tableName) {
+		return nil
+	}
+	var cols []struct {
+		Name string `gorm:"column:name"`
+	}
+	if err := DB.Raw("PRAGMA table_info(`" + tableName + "`)").Scan(&cols).Error; err != nil {
+		return err
+	}
+	existing := make(map[string]struct{}, len(cols))
+	for _, c := range cols {
+		existing[c.Name] = struct{}{}
+	}
+	required := []sqliteColumnDef{
+		{Name: "access_key", DDL: "`access_key` varchar(64)"},
+		{Name: "secret_key", DDL: "`secret_key` varchar(128)"},
+	}
+	for _, col := range required {
+		if _, ok := existing[col.Name]; ok {
+			continue
+		}
+		if err := DB.Exec("ALTER TABLE `" + tableName + "` ADD COLUMN " + col.DDL).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// normalizeUserSubscriptionFloatDefaultsSQLite 清理存量 user_subscriptions 表中
+// points_ratio / gross_profit_percent 的遗留 DEFAULT 0.000000。旧版模型带 default:0
+// 标签，GORM 以 %.6f 内联 float 默认值，SQLite 把 0.000000 写进表 DDL；标签移除后
+// AutoMigrate 会试图 AlterColumn 去掉默认值，而 glebarez 驱动的列替换正则遇到
+// decimal(18,8) 的逗号会截断出未闭合括号，启动直接 FATAL。SQLite 无 ALTER COLUMN，
+// 故在 AutoMigrate 之前整表重建去掉默认值，保留数据与索引；幂等：DDL 不含
+// DEFAULT 0.000000 时跳过。MySQL/PG 的 AlterColumn 原生可用，无需此补偿。
+func normalizeUserSubscriptionFloatDefaultsSQLite() error {
+	if !common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		return nil
+	}
+	tableName := "user_subscriptions"
+	if !DB.Migrator().HasTable(tableName) {
+		return nil
+	}
+	var rawDDL string
+	if err := DB.Raw("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", tableName).Row().Scan(&rawDDL); err != nil {
+		return err
+	}
+	if !strings.Contains(rawDDL, "DEFAULT 0.000000") {
+		return nil
+	}
+	var cols []struct {
+		Name string `gorm:"column:name"`
+	}
+	if err := DB.Raw("PRAGMA table_info(`" + tableName + "`)").Scan(&cols).Error; err != nil {
+		return err
+	}
+	quoted := make([]string, 0, len(cols))
+	for _, c := range cols {
+		quoted = append(quoted, "`"+c.Name+"`")
+	}
+	var indexes []string
+	if err := DB.Raw("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL", tableName).Scan(&indexes).Error; err != nil {
+		return err
+	}
+	newDDL := strings.ReplaceAll(rawDDL, " DEFAULT 0.000000", "")
+	legacy := tableName + "__legacy"
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("ALTER TABLE `" + tableName + "` RENAME TO `" + legacy + "`").Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(newDDL).Error; err != nil {
+			return err
+		}
+		colList := strings.Join(quoted, ",")
+		if err := tx.Exec("INSERT INTO `" + tableName + "` (" + colList + ") SELECT " + colList + " FROM `" + legacy + "`").Error; err != nil {
+			return err
+		}
+		if err := tx.Exec("DROP TABLE `" + legacy + "`").Error; err != nil {
+			return err
+		}
+		for _, idx := range indexes {
+			if err := tx.Exec(idx).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // migrateTokenModelLimitsToText migrates model_limits column from varchar(1024) to text

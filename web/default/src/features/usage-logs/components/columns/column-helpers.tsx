@@ -17,9 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
-import { Zap } from 'lucide-react'
+import { Check, Copy, Zap } from 'lucide-react'
 /* eslint-disable react-refresh/only-export-components */
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { DataTableColumnHeader } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
@@ -29,11 +30,13 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { formatTimestampToDate, formatTokens } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { formatDuration } from '../../lib/format'
+import { formatDuration, formatRequestIdDisplay } from '../../lib/format'
 import { FailReasonDialog } from '../dialogs/fail-reason-dialog'
+import { useUsageLogsContext } from '../usage-logs-provider'
 
 /**
  * Cache tooltip component for token display
@@ -161,7 +164,8 @@ export function createDurationColumn<T>(config: {
 }
 
 /**
- * Create a channel column (admin only) - #id badge matching common logs
+ * Create a channel column (admin only) - two-line layout matching common logs:
+ * #id badge on top, channel name + (channel info) below
  */
 export function createChannelColumn<T>(config: {
   accessorKey?: string
@@ -174,20 +178,40 @@ export function createChannelColumn<T>(config: {
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title={headerLabel} />
     ),
-    cell: ({ row }) => {
+    cell: function ChannelCell({ row }) {
+      const { sensitiveVisible } = useUsageLogsContext()
       const channelId = row.getValue(accessorKey) as number
       if (!channelId) {
         return <span className='text-muted-foreground/60 text-xs'>-</span>
       }
+      const record = row.original as Record<string, unknown>
+      const channelName =
+        typeof record.channel_name === 'string' ? record.channel_name : ''
+      const channelInfo =
+        typeof record.channel_info === 'string' ? record.channel_info : ''
+      // 渠道信息以括号后缀附在名称后，与通用日志渠道列格式一致
+      const nameDisplay = sensitiveVisible
+        ? `${channelName}${channelInfo ? ` (${channelInfo})` : ''}`
+        : '••••'
       return (
-        <StatusBadge
-          label={`#${channelId}`}
-          autoColor={String(channelId)}
-          copyText={String(channelId)}
-          size='sm'
-          showDot={false}
-          className='font-mono'
-        />
+        <div className='flex max-w-[160px] flex-col gap-0.5'>
+          <StatusBadge
+            label={`#${channelId}`}
+            autoColor={String(channelId)}
+            copyText={String(channelId)}
+            size='sm'
+            showDot={false}
+            className='font-mono'
+          />
+          {channelName && (
+            <span
+              className='text-muted-foreground/70 truncate [font-family:var(--font-body)] !text-xs'
+              title={sensitiveVisible ? nameDisplay : undefined}
+            >
+              {nameDisplay}
+            </span>
+          )}
+        </div>
       )
     },
     meta: { label: headerLabel },
@@ -267,5 +291,81 @@ export function createProgressColumn<T>(config: {
       )
     },
     meta: { label: headerLabel },
+  }
+}
+
+/**
+ * Request ID cell: long IDs are middle-ellipsized, hovering shows the full
+ * value, and the copy button always copies the complete ID. The button stops
+ * propagation so copying never triggers row click / detail opening.
+ */
+function RequestIdCell({ value }: { value: string }) {
+  const { t } = useTranslation()
+  const { copiedText, copyToClipboard } = useCopyToClipboard()
+
+  if (!value) {
+    return <span className='text-muted-foreground/60 text-xs'>-</span>
+  }
+
+  const copied = copiedText === value
+  return (
+    <div className='flex max-w-full items-center gap-1'>
+      <TooltipProvider delay={300}>
+        <Tooltip>
+          <TooltipTrigger
+            render={<span className='min-w-0 truncate font-mono text-xs' />}
+          >
+            {formatRequestIdDisplay(value)}
+          </TooltipTrigger>
+          <TooltipContent
+            side='top'
+            className='max-w-xs font-mono text-xs break-all'
+          >
+            {value}
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+      <button
+        type='button'
+        aria-label={t('Copy Request ID')}
+        title={t('Copy Request ID')}
+        className='text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-5 shrink-0 items-center justify-center rounded transition-colors focus-visible:ring-2 focus-visible:outline-none'
+        onClick={(e) => {
+          e.stopPropagation()
+          e.preventDefault()
+          void copyToClipboard(value)
+        }}
+      >
+        {copied ? (
+          <Check className='size-3 text-emerald-500' aria-hidden='true' />
+        ) : (
+          <Copy className='size-3' aria-hidden='true' />
+        )}
+      </button>
+    </div>
+  )
+}
+
+/**
+ * Create a request ID column (admin log pages). Usage logs read the record's
+ * own request_id; task logs carry no request_id and use task_id as the row's
+ * unique request locator. The accessorFn keeps the column listed in the
+ * column-visibility menu; unseen columns default to visible.
+ */
+export function createRequestIdColumn<T>(config: {
+  accessorFn: (row: T) => string
+  headerLabel: string
+  id?: string
+}): ColumnDef<T> {
+  return {
+    id: config.id ?? 'request_id',
+    accessorFn: config.accessorFn,
+    header: config.headerLabel,
+    cell: ({ row }) => (
+      <RequestIdCell value={config.accessorFn(row.original)} />
+    ),
+    size: 150,
+    maxSize: 200,
+    meta: { label: config.headerLabel, mobileHidden: true },
   }
 }

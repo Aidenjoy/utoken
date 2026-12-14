@@ -36,6 +36,8 @@ export interface AuthUser {
   group?: string
   quota?: number
   used_quota?: number
+  /** Lifetime coupon consumption, already included in `used_quota`. */
+  coupon_quota_used?: number
   request_count?: number
   aff_code?: string
   aff_count?: number
@@ -51,6 +53,51 @@ export interface AuthUser {
   stripe_customer?: string
   sidebar_modules?: string
   permissions?: UserPermissions
+  /**
+   * Organization (enterprise) context pushed by `/api/user/self`.
+   * `org_id` is 0 when the user does not belong to any organization, which is a
+   * normal state rather than an error. `org_role` is an organization-scoped role
+   * ('admin' | 'member') and is unrelated to the system `role` above.
+   */
+  org_id?: number
+  org_name?: string
+  org_role?: string
+  /**
+   * Member sub-quota inside the organization (`org_members.quota_limit` /
+   * `quota_used`). `org_quota_limit <= 0` means the organization did not cap
+   * the member. The creation-page quota gate treats an active membership with
+   * an unlimited or non-exhausted sub-quota as a valid funding source even
+   * when the personal wallet is empty.
+   */
+  org_quota_limit?: number
+  org_quota_used?: number
+  /**
+   * Reseller context pushed by `/api/user/self`. `is_agent` marks a user
+   * promoted to reseller, gating the agent-console entry (independent of
+   * `role`). `agent_model_discounts` is that agent's own authorization config
+   * — `{model name: deepest discount it may grant}` — and is an empty object
+   * for everyone else. The agent console uses it to constrain the member
+   * discount editor's model picker and per-model percentage floor.
+   */
+  is_agent?: boolean
+  agent_model_discounts?: Record<string, number>
+  /**
+   * Sidebar feature menus this agent is allowed to see (keys such as
+   * `experience`, `video_factory`, `model_styling`, `viral_hero`,
+   * `viral_design`, `asset_library`, `prompt_library`). Empty/undefined means
+   * every gated menu is hidden — the default for agents, who only develop
+   * customers. Admins toggle it per agent in Agent Management; non-agents
+   * ignore it entirely (no menu is ever hidden for them).
+   */
+  agent_menu_visibility?: string[]
+  /**
+   * Whether an admin configured at least one effective per-model discount
+   * (ratio < 1) for this user. Pushed by `/api/user/self`; the discount details
+   * themselves stay on the admin-only endpoint. Drives the default visibility
+   * of the usage-log "original price / discount" columns: users without a
+   * discount would only ever see "original price = cost, 100%".
+   */
+  has_model_discount?: boolean
 }
 
 interface AuthState {

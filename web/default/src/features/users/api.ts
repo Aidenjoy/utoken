@@ -46,7 +46,7 @@ export async function getUsers(
 }
 
 /**
- * Search users by keyword or group
+ * Search users by keyword, group and attribution (agent / organization)
  */
 export async function searchUsers(
   params: SearchUsersParams
@@ -56,6 +56,8 @@ export async function searchUsers(
     group = '',
     role = '',
     status = '',
+    agent = '',
+    org = '',
     p = 1,
     page_size = 10,
   } = params
@@ -64,6 +66,8 @@ export async function searchUsers(
   queryParams.set('group', group)
   if (role) queryParams.set('role', role)
   if (status) queryParams.set('status', status)
+  if (agent) queryParams.set('agent', agent)
+  if (org) queryParams.set('org', org)
   queryParams.set('p', String(p))
   queryParams.set('page_size', String(page_size))
   const res = await api.get(`/api/user/search?${queryParams.toString()}`)
@@ -114,6 +118,59 @@ export async function manageUser(
   action: ManageUserAction
 ): Promise<ApiResponse<Partial<User>>> {
   const res = await api.post('/api/user/manage', { id, action })
+  return res.data
+}
+
+/**
+ * Set a user's token consumption rate from two discounts: the server computes
+ * rate = expectedDiscount / purchaseDiscount. Passing 0 for both clears the
+ * rate (restoring the default 1.0x multiplier). Only affects seedance video
+ * task billing.
+ */
+export async function updateUserTokenRate(
+  id: number,
+  expectedDiscount: number,
+  purchaseDiscount: number
+): Promise<ApiResponse> {
+  const res = await api.put(`/api/user/${id}/token_rate`, {
+    expected_discount: expectedDiscount,
+    purchase_discount: purchaseDiscount,
+  })
+  return res.data
+}
+
+/**
+ * Get a user's per-model discounts (admin only). Values are ratios in (0, 1]
+ * keyed by the request model name; a key may end with `*` to match a prefix.
+ * An empty object means no discount (original price).
+ */
+export async function getUserModelDiscounts(
+  id: number
+): Promise<
+  ApiResponse<{ discounts: Record<string, number>; template_id: number }>
+> {
+  const res = await api.get(`/api/user/${id}/model_discounts`)
+  return res.data
+}
+
+/**
+ * Replace a user's per-model discounts (admin only). Passing an empty object
+ * clears every discount. Only wallet billing is affected; subscription
+ * deductions and top-up bonuses stay at full price. A positive templateId
+ * links the user to that template and adopts its current discounts; 0 saves
+ * the submitted values and unlinks any template.
+ */
+export async function updateUserModelDiscounts(
+  id: number,
+  discounts: Record<string, number>,
+  templateId = 0
+): Promise<
+  ApiResponse<{ discounts: Record<string, number>; template_id: number }>
+> {
+  const res = await api.put(`/api/user/${id}/model_discounts`, {
+    discounts,
+    template_id: templateId,
+  })
   return res.data
 }
 
@@ -204,6 +261,42 @@ export async function adminUnbindCustomOAuth(
 ): Promise<ApiResponse> {
   const res = await api.delete(
     `/api/user/${userId}/oauth/bindings/${providerId}`
+  )
+  return res.data
+}
+
+/**
+ * Bind an email for a user on behalf of an admin. Only accounts without an
+ * email can be bound; an already-bound account gets a business error from the
+ * server, which the caller toasts itself, hence the interceptor is silenced.
+ */
+export async function adminBindUserEmail(
+  userId: number,
+  email: string
+): Promise<ApiResponse> {
+  const res = await api.put(
+    `/api/user/${userId}/email`,
+    { email },
+    { skipBusinessError: true }
+  )
+  return res.data
+}
+
+/**
+ * Bind (or unbind, with agentId 0) a user to a reseller on behalf of an admin.
+ * Binding mirrors registering with the reseller's invite code: the user becomes
+ * the reseller's member, is confined to its authorized models, and receives the
+ * per-model discounts the reseller configures. Business errors (missing or
+ * disabled reseller) are toasted by the caller, so the interceptor is silenced.
+ */
+export async function adminBindUserAgent(
+  userId: number,
+  agentId: number
+): Promise<ApiResponse> {
+  const res = await api.put(
+    `/api/user/${userId}/agent`,
+    { agent_id: agentId },
+    { skipBusinessError: true }
   )
   return res.data
 }

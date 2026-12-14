@@ -39,13 +39,17 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { DynamicPricingBreakdown } from '@/features/pricing/components/dynamic-pricing-breakdown'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { toIntlLocale } from '@/i18n/languages'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
+import { formatModelDiscount } from '@/lib/discount'
 import { formatLogQuota, formatTokens, formatUseTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import type { UsageLog } from '../../data/schema'
 import {
   parseLogOther,
+  getLogCharges,
+  formatSubscriptionPoints,
   getParamOverrideActionLabel,
   parseAuditLine,
   decodeBillingExprB64,
@@ -55,6 +59,8 @@ import {
   getFirstResponseTimeColor,
   getResponseTimeColor,
   renderAuditContent,
+  quotaFundingLabel,
+  getUpstreamProfit,
 } from '../../lib/format'
 import {
   getLogTypeConfig,
@@ -157,8 +163,10 @@ function BillingBreakdown(props: {
   other: LogOtherData
   isAdmin: boolean
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { log, other, isAdmin } = props
+  // Intl 只认 BCP-47，'zhCN' 直接传给 Intl.NumberFormat 会抛 RangeError。
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const isPerCall = isPerCallBilling(other.model_price)
   const isClaude = other.claude === true
   const isTieredExpr = other.billing_mode === 'tiered_expr'
@@ -326,10 +334,44 @@ function BillingBreakdown(props: {
     })
   }
 
+  // 按用户按模型折扣：两个字段仅在后端确实打折时写入日志，
+  // 历史日志（或无折扣用户）两者皆缺，此时不展示“原价”行。
+  if (other.original_quota != null) {
+    rows.push({
+      label: t('Original Price'),
+      value:
+        other.billing_source === 'subscription'
+          ? `${formatSubscriptionPoints(other.original_quota)} ${t('Points')}`
+          : formatLogQuota(other.original_quota),
+    })
+  }
+  if (other.discount != null) {
+    rows.push({
+      label: t('Discount (%)'),
+      value: formatModelDiscount(other.discount, locale),
+    })
+  }
+
+  // 上游返回的视频计费秒数（wan 按秒计费 / seedance），仅视频任务日志携带。
+  if (other.video_seconds != null && other.video_seconds > 0) {
+    rows.push({
+      label: t('Seconds'),
+      value: `${other.video_seconds}s`,
+    })
+  }
+
+  const { walletQuota, couponQuota, subscriptionQuota } = getLogCharges(log)
   rows.push({
     label: t('Total Cost'),
-    value: formatLogQuota(log.quota),
+    value: formatLogQuota(walletQuota + couponQuota),
   })
+
+  if (subscriptionQuota > 0) {
+    rows.push({
+      label: t('Subscription Points'),
+      value: `${formatSubscriptionPoints(subscriptionQuota)} ${t('Points')}`,
+    })
+  }
 
   if (rows.length === 0) return null
 
@@ -428,6 +470,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const isTopup = props.log.type === 1
   const isManage = props.log.type === 3
   const isSubscription = other?.billing_source === 'subscription'
+  const isCoupon = other?.billing_source === 'coupon'
   const isTieredBilling =
     isConsume &&
     !isViolation &&
@@ -438,6 +481,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const showAdminIp =
     !!props.log.ip && (showTiming || (props.isAdmin && isTopup))
   const adminInfo = other?.admin_info
+  const upstreamProfit = props.isAdmin ? getUpstreamProfit(props.log) : null
   const topupAuditFields =
     isTopup && props.isAdmin && adminInfo
       ? ([
@@ -507,6 +551,14 @@ export function DetailsDialog(props: DetailsDialogProps) {
     .join(', ')
   const showManageAuditSection =
     isManage && props.isAdmin && (operationText != null || auditRoute != null)
+  // 用户调额行带上资金性质，管理员一眼看出这笔钱进的是充值还是测试口径。
+  const quotaFundingText =
+    isManage &&
+    props.isAdmin &&
+    (other?.op?.action === 'user.quota_add' ||
+      other?.op?.action === 'user.quota_subtract')
+      ? t(quotaFundingLabel(other?.op?.params?.mark))
+      : ''
 
   // Login audit (type=7); visible to the log owner, not admin-only.
   const isLogin = props.log.type === 7
@@ -713,6 +765,74 @@ export function DetailsDialog(props: DetailsDialogProps) {
           </DetailSection>
         )}
 
+        {props.isAdmin &&
+          other?.admin_info?.subscription_base_quota != null && (
+            <DetailSection label={t('Subscription Billing')}>
+              <DetailRow
+                label={t('Charge Before Subscription Markup')}
+                value={formatLogQuota(other.admin_info.subscription_base_quota)}
+                mono
+              />
+              <DetailRow
+                label={t('Expected Gross Profit (%)')}
+                value={`${other.admin_info.subscription_gross_profit_percent ?? 0}%`}
+                mono
+              />
+            </DetailSection>
+          )}
+
+        {/* 渠道成本快照（仅管理员日志页）：计费时写入，未配置折扣的历史行无此区块 */}
+        {props.isAdmin && adminInfo?.upstream_paid_quota != null && (
+          <DetailSection label={t('Channel Cost')}>
+            <DetailRow
+              label={t('Channel Discount (%)')}
+              value={formatModelDiscount(adminInfo.upstream_discount)}
+              mono
+            />
+            {adminInfo.channel_full_price === true && (
+              <DetailRow label={t('No-Discount Window')} value={t('Yes')} />
+            )}
+            {adminInfo.upstream_offpeak === true && (
+              <DetailRow label={t('Off-peak Hours')} value={t('Yes')} />
+            )}
+            {adminInfo.upstream_official_quota != null && (
+              <DetailRow
+                label={t('Model Official Price')}
+                value={formatLogQuota(adminInfo.upstream_official_quota)}
+                mono
+              />
+            )}
+            <DetailRow
+              label={t('Channel Receivable')}
+              value={formatLogQuota(
+                adminInfo.channel_receivable_quota ??
+                  adminInfo.upstream_paid_quota
+              )}
+              mono
+            />
+            {adminInfo.channel_credit_deducted != null &&
+              adminInfo.channel_credit_deducted !== 0 && (
+                <DetailRow
+                  label={t('Credit Deducted')}
+                  value={formatLogQuota(adminInfo.channel_credit_deducted)}
+                  mono
+                />
+              )}
+            <DetailRow
+              label={t('Channel Received')}
+              value={formatLogQuota(adminInfo.upstream_paid_quota)}
+              mono
+            />
+            <DetailRow
+              label={t('Profit')}
+              value={
+                upstreamProfit == null ? '—' : formatLogQuota(upstreamProfit)
+              }
+              mono
+            />
+          </DetailSection>
+        )}
+
         {/* Quota saturation marker (admin only) */}
         {props.isAdmin && other?.admin_info?.quota_saturation && (
           <DetailSection
@@ -851,6 +971,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
           >
             {operationText != null && (
               <DetailRow label={t('Operation')} value={operationText} />
+            )}
+            {quotaFundingText !== '' && (
+              <DetailRow label={t('Funding Type')} value={quotaFundingText} />
             )}
             {authMethodLabel !== '' && (
               <DetailRow
@@ -1106,7 +1229,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
             {other.subscription_pre_consumed != null && (
               <DetailRow
                 label={t('Pre-consumed')}
-                value={formatLogQuota(other.subscription_pre_consumed)}
+                value={`${formatSubscriptionPoints(other.subscription_pre_consumed)} ${t('Points')}`}
                 mono
               />
             )}
@@ -1114,24 +1237,31 @@ export function DetailsDialog(props: DetailsDialogProps) {
               other.subscription_post_delta !== 0 && (
                 <DetailRow
                   label={t('Post Delta')}
-                  value={formatLogQuota(other.subscription_post_delta)}
+                  value={`${formatSubscriptionPoints(other.subscription_post_delta)} ${t('Points')}`}
                   mono
                 />
               )}
             {other.subscription_consumed != null && (
               <DetailRow
                 label={t('Final Consumed')}
-                value={formatLogQuota(other.subscription_consumed)}
+                value={`${formatSubscriptionPoints(other.subscription_consumed)} ${t('Points')}`}
                 mono
               />
             )}
             {other.subscription_remain != null && (
               <DetailRow
                 label={t('Remaining')}
-                value={`${formatLogQuota(other.subscription_remain)}${other.subscription_total != null ? ` / ${formatLogQuota(other.subscription_total)}` : ''}`}
+                value={`${formatSubscriptionPoints(other.subscription_remain)}${other.subscription_total != null ? ` / ${formatSubscriptionPoints(other.subscription_total)}` : ''} ${t('Points')}`}
                 mono
               />
             )}
+          </DetailSection>
+        )}
+
+        {/* Coupon billing details */}
+        {isCoupon && other?.coupon_id != null && (
+          <DetailSection label={t('Coupon Billing')}>
+            <DetailRow label={t('Coupon')} value={`#${other.coupon_id}`} mono />
           </DetailSection>
         )}
 

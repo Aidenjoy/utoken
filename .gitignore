@@ -9,15 +9,16 @@ build
 *.db-journal
 logs
 web/default/dist
-web/classic/dist
 web/node_modules
 web/dist
 .env
+.env.server
 one-api
 new-api
 *.pid
 *.log
 /__debug_bin*
+.debug/
 .DS_Store
 tiktoken_cache
 .eslintcache
@@ -27,6 +28,7 @@ tiktoken_cache
 plans
 .claude
 .cursor
+.qoder/
 
 electron/node_modules
 electron/dist
@@ -46,3 +48,20 @@ service/openaicompat/chat_responses_live_local_test.go
 
 # Auto-generated i18n diagnostic reports
 web/default/src/i18n/locales/_reports/*.untranslated.json
+
+# 内部私有文档，不入库
+yun/
+
+# Python 字节码缓存（tests/ 运维脚本产物）
+__pycache__/
+*.pyc
+
+# 小程序（本地开发，不提交）
+utoken-app/
+
+# 测试证据（本地自测产物，不提交）
+test-evidence/
+
+# 跨库同步工具：含数据库密码的配置与目标库备份，不入库
+/synctool/config.ini
+/synctool/backups/

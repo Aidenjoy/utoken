@@ -16,9 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type ColumnDef } from '@tanstack/react-table'
-import { CircleAlert, GitBranch, Sparkles, KeyRound } from 'lucide-react'
-import { useState } from 'react'
+import type { ColumnDef } from '@tanstack/react-table'
+import { CircleAlert, GitBranch, Info, Sparkles, KeyRound } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
@@ -34,8 +34,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
+import { formatModelDiscount } from '@/lib/discount'
 import {
   formatUseTime,
   formatLogQuota,
@@ -47,24 +49,32 @@ import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import {
   formatModelName,
+  getLogCharges,
+  formatSubscriptionPoints,
   getFirstResponseTimeColor,
   getResponseTimeColor,
   getTieredBillingSummary,
+  getUpstreamProfit,
   hasAnyCacheTokens,
   parseLogOther,
   isViolationFeeLog,
   renderAuditContent,
 } from '../../lib/format'
+import { commonStatusMapper } from '../../lib/mappers'
 import {
   isDisplayableLogType,
   isTimingLogType,
   getLogTypeConfig,
   isPerCallBilling,
+  deriveCommonLogStatus,
 } from '../../lib/utils'
-import type { LogOtherData } from '../../types'
+import type { LogOtherData, LogsScope } from '../../types'
+import { CommonLogDetailsDialog } from '../dialogs/common-log-details-dialog'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { ModelBadge } from '../model-badge'
 import { useUsageLogsContext } from '../usage-logs-provider'
+import { CacheTokensLine } from './cache-tokens-line'
+import { createRequestIdColumn } from './column-helpers'
 
 interface DetailSegment {
   text: string
@@ -226,7 +236,7 @@ function buildTypeDetailSegments(
     const isPerCall = isPerCallBilling(other.model_price)
     if (isPerCall) {
       segments.push({
-        text: `${t('Per-call')} · ${formatBillingCurrencyFromUSD(other.model_price!, priceOpts)}`,
+        text: `${t('Per-call')} · ${formatBillingCurrencyFromUSD(other.model_price ?? 0, priceOpts)}`,
       })
     } else if (other.model_ratio != null) {
       const inputPriceUSD = other.model_ratio * 2.0
@@ -291,9 +301,196 @@ function buildTypeDetailSegments(
   return segments
 }
 
-export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
-  const { t } = useTranslation()
+export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
+  const isAdmin = scope === 'admin'
+  const isAgent = scope === 'agent'
+  const { t, i18n } = useTranslation()
+  // Intl 只认 BCP-47，'zhCN' 直接传给 Intl.NumberFormat 会抛 RangeError。
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  // token 费率对账列（授权管理员可见）：seedance 任务 usage 被用户费率缩放后，日志的
+  // upstream_* 列携带缩放前原始用量、admin_info.token_rate_scale 携带费率快照。
+  // 两列恒填充：无缩放（费率 1.0）时原始 tokens 等于计费 tokens、费率显示 1.0×，
+  // 与「原价 / 折扣 / 费用」同一对账思路；self/agent 视角看不到这两列。
+  const tokenRateColumns: ColumnDef<UsageLog>[] = isAdmin
+    ? [
+        {
+          id: 'original_tokens',
+          header: t('Original Tokens'),
+          meta: { mobileHidden: true },
+          cell: ({ row }) => {
+            const log = row.original
+            if (!isDisplayableLogType(log.type)) return null
+            if (
+              (log.prompt_tokens || 0) === 0 &&
+              (log.completion_tokens || 0) === 0
+            ) {
+              return <span className='text-muted-foreground text-xs'>-</span>
+            }
+            const scale = parseLogOther(log.other)?.admin_info?.token_rate_scale
+            // upstream_* 列权威；缺失时回退缩放快照，再回退计费 tokens（=未缩放）。
+            const originalPrompt =
+              log.upstream_prompt_tokens > 0
+                ? log.upstream_prompt_tokens
+                : log.prompt_tokens || 0
+            const originalCompletion =
+              log.upstream_completion_tokens > 0
+                ? log.upstream_completion_tokens
+                : (scale?.original_completion_tokens ??
+                  log.completion_tokens ??
+                  0)
+            return (
+              <div className='flex flex-col gap-0.5'>
+                <span className='text-muted-foreground font-mono text-xs tabular-nums'>
+                  {originalPrompt.toLocaleString()} /{' '}
+                  {originalCompletion.toLocaleString()}
+                </span>
+                <CacheTokensLine other={parseLogOther(log.other)} />
+              </div>
+            )
+          },
+          size: 140,
+        },
+        {
+          id: 'token_rate',
+          header: t('Token Rate'),
+          meta: { mobileHidden: true },
+          cell: ({ row }) => {
+            const log = row.original
+            if (!isDisplayableLogType(log.type)) return null
+            if (
+              (log.prompt_tokens || 0) === 0 &&
+              (log.completion_tokens || 0) === 0
+            ) {
+              return <span className='text-muted-foreground text-xs'>-</span>
+            }
+            const rate =
+              parseLogOther(log.other)?.admin_info?.token_rate_scale?.rate ?? 1
+            return (
+              <span className='font-mono text-xs tabular-nums'>{rate}×</span>
+            )
+          },
+          size: 100,
+        },
+      ]
+    : []
+  const subscriptionAdminColumns: ColumnDef<UsageLog>[] = isAdmin
+    ? [
+        {
+          id: 'subscription_base_quota',
+          header: t('Charge Before Subscription Markup'),
+          cell: ({ row }) => {
+            const value = parseLogOther(row.original.other)?.admin_info
+              ?.subscription_base_quota
+            return value == null ? '—' : formatLogQuota(value)
+          },
+          size: 180,
+        },
+      ]
+    : []
+
+  // 渠道应收/实收/毛利（仅管理员日志页）：应收 = tokens × 官方价 × 快照因子
+  // （未优惠窗口内 100% 官方价），历史行缺应收键时回退实收快照；
+  // 实收 = 应收 − 优惠余额抵扣（upstream_paid_quota）；快照缺失显示 —；
+  // 退款冲销行渠道金额为负；毛利对订阅/差额结算/非消费行不可比，显示 —
+  // （见 getUpstreamProfit）。
+  const upstreamAdminColumns: ColumnDef<UsageLog>[] = isAdmin
+    ? [
+        {
+          id: 'channel_receivable',
+          header: t('Channel Receivable'),
+          meta: { mobileHidden: true },
+          cell: ({ row }) => {
+            const adminInfo = parseLogOther(row.original.other)?.admin_info
+            const paid = adminInfo?.upstream_paid_quota
+            const receivable = adminInfo?.channel_receivable_quota ?? paid
+            if (receivable == null || !Number.isFinite(receivable)) {
+              return <span className='text-muted-foreground/60 text-xs'>—</span>
+            }
+            return (
+              <span
+                className={cn(
+                  'font-mono text-xs tabular-nums',
+                  receivable < 0
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-muted-foreground'
+                )}
+              >
+                {formatLogQuota(receivable)}
+              </span>
+            )
+          },
+          size: 110,
+        },
+        {
+          id: 'upstream_paid',
+          header: t('Channel Received'),
+          meta: { mobileHidden: true },
+          cell: ({ row }) => {
+            const adminInfo = parseLogOther(row.original.other)?.admin_info
+            const paid = adminInfo?.upstream_paid_quota
+            if (paid == null || !Number.isFinite(paid)) {
+              return <span className='text-muted-foreground/60 text-xs'>—</span>
+            }
+            return (
+              <span
+                className={cn(
+                  'font-mono text-xs tabular-nums',
+                  paid < 0
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-muted-foreground'
+                )}
+              >
+                {formatLogQuota(paid)}
+              </span>
+            )
+          },
+          size: 110,
+        },
+        {
+          id: 'profit',
+          header: t('Profit'),
+          meta: { mobileHidden: true },
+          cell: ({ row }) => {
+            const profit = getUpstreamProfit(row.original)
+            if (profit == null) {
+              return <span className='text-muted-foreground/60 text-xs'>—</span>
+            }
+            return (
+              <span
+                className={cn(
+                  'font-mono text-xs font-medium tabular-nums',
+                  profit < 0
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-emerald-600 dark:text-emerald-400'
+                )}
+              >
+                {formatLogQuota(profit)}
+              </span>
+            )
+          },
+          size: 110,
+        },
+      ]
+    : []
+
+  // 请求 ID / 上游请求 ID（仅管理员工作台）：置于时间列前，与导出列顺序一致；
+  // 长 ID 中间省略，悬停显示完整值，复制按钮复制完整 ID。
+  const idColumns: ColumnDef<UsageLog>[] = isAdmin
+    ? [
+        createRequestIdColumn<UsageLog>({
+          accessorFn: (row) => row.request_id,
+          headerLabel: t('Request ID'),
+        }),
+        createRequestIdColumn<UsageLog>({
+          id: 'upstream_request_id',
+          accessorFn: (row) => row.upstream_request_id ?? '',
+          headerLabel: t('Upstream Request ID'),
+        }),
+      ]
+    : []
+
   const columns: ColumnDef<UsageLog>[] = [
+    ...idColumns,
     {
       accessorKey: 'created_at',
       header: t('Time'),
@@ -328,219 +525,232 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
   ]
 
   if (isAdmin) {
-    columns.push(
-      {
-        id: 'channel',
-        header: t('Channel'),
-        accessorFn: (row) => row.channel,
-        cell: function ChannelCell({ row }) {
-          const { sensitiveVisible, setAffinityTarget, setAffinityDialogOpen } =
-            useUsageLogsContext()
-          const log = row.original
+    columns.push({
+      id: 'channel',
+      header: t('Channel'),
+      accessorFn: (row) => row.channel,
+      cell: function ChannelCell({ row }) {
+        const { sensitiveVisible, setAffinityTarget, setAffinityDialogOpen } =
+          useUsageLogsContext()
+        const log = row.original
 
-          if (!isDisplayableLogType(log.type)) return null
+        if (!isDisplayableLogType(log.type)) return null
 
-          const other = parseLogOther(log.other)
-          const affinity = other?.admin_info?.channel_affinity
-          const rawUseChannel = other?.admin_info?.use_channel ?? []
-          const useChannel = Array.isArray(rawUseChannel)
-            ? rawUseChannel.map(String).filter(Boolean)
-            : []
-          const hasRetryChain = useChannel.length > 1
-          const channelChain = hasRetryChain
-            ? useChannel.join(' → ')
-            : undefined
-          const channelDisplay = log.channel_name
-            ? `${log.channel_name} #${log.channel}`
-            : `#${log.channel}`
-          const channelIdDisplay = `#${log.channel}`
-          const channelName = sensitiveVisible ? log.channel_name : '••••'
-          const multiKeyIndex = other?.admin_info?.multi_key_index
-          const showMultiKeyIndex =
-            other?.admin_info?.is_multi_key === true &&
-            typeof multiKeyIndex === 'number' &&
-            Number.isFinite(multiKeyIndex)
+        const other = parseLogOther(log.other)
+        const affinity = other?.admin_info?.channel_affinity
+        const rawUseChannel = other?.admin_info?.use_channel ?? []
+        const useChannel = Array.isArray(rawUseChannel)
+          ? rawUseChannel.map(String).filter(Boolean)
+          : []
+        const hasRetryChain = useChannel.length > 1
+        const channelChain = hasRetryChain ? useChannel.join(' → ') : undefined
+        // 渠道信息（Channel.Info 展示描述）以括号后缀附在渠道名称后，便于区分同名渠道
+        const channelInfoSuffix = log.channel_info
+          ? ` (${log.channel_info})`
+          : ''
+        const channelDisplay = log.channel_name
+          ? `${log.channel_name}${channelInfoSuffix} #${log.channel}`
+          : `#${log.channel}`
+        const channelIdDisplay = `#${log.channel}`
+        const channelName = sensitiveVisible ? log.channel_name : '••••'
+        const channelNameDisplay = sensitiveVisible
+          ? `${channelName}${channelInfoSuffix}`
+          : channelName
+        const multiKeyIndex = other?.admin_info?.multi_key_index
+        const showMultiKeyIndex =
+          other?.admin_info?.is_multi_key === true &&
+          typeof multiKeyIndex === 'number' &&
+          Number.isFinite(multiKeyIndex)
 
+        return (
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger
+                render={<div className='flex max-w-[160px] flex-col gap-0.5' />}
+              >
+                <div className='relative inline-flex w-fit items-center gap-1'>
+                  <StatusBadge
+                    label={channelIdDisplay}
+                    autoColor={String(log.channel)}
+                    copyText={String(log.channel)}
+                    size='sm'
+                    showDot={false}
+                    className='font-mono'
+                  />
+                  {showMultiKeyIndex && (
+                    <StatusBadge
+                      label={String(multiKeyIndex)}
+                      size='sm'
+                      showDot={false}
+                      copyable={false}
+                      variant='neutral'
+                      className='h-5 min-w-5 justify-center rounded-full px-1 font-mono text-xs'
+                      aria-label={`${t('Key')} ${multiKeyIndex}`}
+                    />
+                  )}
+                  {hasRetryChain && (
+                    <Popover>
+                      <PopoverTrigger
+                        render={
+                          <button
+                            type='button'
+                            className='text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-5 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none'
+                            aria-label={t('Retry Chain')}
+                            onClick={(e) => e.stopPropagation()}
+                          />
+                        }
+                      >
+                        <GitBranch
+                          className='size-3.5 text-amber-500'
+                          aria-hidden='true'
+                        />
+                      </PopoverTrigger>
+                      <PopoverContent
+                        side='top'
+                        align='start'
+                        className='w-64 text-xs'
+                      >
+                        <div className='flex flex-col gap-1'>
+                          <p className='font-medium'>{t('Retry Chain')}</p>
+                          <p className='text-muted-foreground font-mono break-all'>
+                            {channelChain}
+                          </p>
+                        </div>
+                      </PopoverContent>
+                    </Popover>
+                  )}
+                  {affinity && (
+                    <button
+                      type='button'
+                      className='absolute -top-1 -right-1 leading-none text-amber-500'
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setAffinityTarget({
+                          rule_name: affinity.rule_name || '',
+                          using_group:
+                            affinity.using_group ||
+                            affinity.selected_group ||
+                            '',
+                          key_hint: affinity.key_hint || '',
+                          key_fp: affinity.key_fp || '',
+                        })
+                        setAffinityDialogOpen(true)
+                      }}
+                    >
+                      <Sparkles className='size-3 fill-current' />
+                    </button>
+                  )}
+                </div>
+                {log.channel_name && (
+                  <span className='text-muted-foreground/70 truncate [font-family:var(--font-body)] !text-xs'>
+                    {channelNameDisplay}
+                  </span>
+                )}
+              </TooltipTrigger>
+              <TooltipContent>
+                <div className='space-y-1'>
+                  <p>{sensitiveVisible ? channelDisplay : channelIdDisplay}</p>
+                  {channelChain && (
+                    <p className='text-muted-foreground text-xs'>
+                      {t('Chain')}: {channelChain}
+                    </p>
+                  )}
+                  {showMultiKeyIndex && (
+                    <p className='text-muted-foreground text-xs'>
+                      {t('Key')}: {multiKeyIndex}
+                    </p>
+                  )}
+                  {affinity && (
+                    <div className='border-t pt-1 text-xs'>
+                      <p className='font-medium'>{t('Channel Affinity')}</p>
+                      <p>
+                        {t('Rule')}: {affinity.rule_name || '-'}
+                      </p>
+                      <p>
+                        {t('Group')}:{' '}
+                        {sensitiveVisible
+                          ? affinity.using_group ||
+                            affinity.selected_group ||
+                            '-'
+                          : '••••'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )
+      },
+    })
+  }
+
+  // The member/user column is shown to admins (clickable, opens the user info
+  // dialog) and to agents (plain text only). Agents must not reach the
+  // admin-only /api/user/:id endpoint, so their cell is rendered inert.
+  if (isAdmin || isAgent) {
+    columns.push({
+      id: 'user',
+      header: t('User'),
+      accessorFn: (row) => row.username,
+      cell: function UserCell({ row }) {
+        const { sensitiveVisible, setSelectedUserId, setUserInfoDialogOpen } =
+          useUsageLogsContext()
+        const log = row.original
+
+        if (!log.username) return null
+
+        if (isAgent) {
           return (
-            <TooltipProvider>
+            <span className='text-muted-foreground max-w-[120px] truncate text-sm'>
+              {log.username}
+            </span>
+          )
+        }
+
+        return (
+          <button
+            type='button'
+            className='flex items-center gap-1.5 text-left'
+            onClick={(e) => {
+              e.stopPropagation()
+              setSelectedUserId(log.user_id)
+              setUserInfoDialogOpen(true)
+            }}
+          >
+            <Avatar className='ring-border/60 size-6 ring-1 max-sm:hidden'>
+              <AvatarFallback
+                className={cn(
+                  'text-[11px] font-semibold',
+                  !sensitiveVisible && 'bg-muted text-muted-foreground'
+                )}
+                style={
+                  sensitiveVisible
+                    ? getUserAvatarStyle(log.username)
+                    : undefined
+                }
+              >
+                {sensitiveVisible ? getUserAvatarFallback(log.username) : '•'}
+              </AvatarFallback>
+            </Avatar>
+            <TooltipProvider delay={300}>
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <div className='flex max-w-[160px] flex-col gap-0.5' />
+                    <span className='text-muted-foreground max-w-[100px] truncate text-sm hover:underline' />
                   }
                 >
-                  <div className='relative inline-flex w-fit items-center gap-1'>
-                    <StatusBadge
-                      label={channelIdDisplay}
-                      autoColor={String(log.channel)}
-                      copyText={String(log.channel)}
-                      size='sm'
-                      showDot={false}
-                      className='font-mono'
-                    />
-                    {showMultiKeyIndex && (
-                      <StatusBadge
-                        label={String(multiKeyIndex)}
-                        size='sm'
-                        showDot={false}
-                        copyable={false}
-                        variant='neutral'
-                        className='h-5 min-w-5 justify-center rounded-full px-1 font-mono text-xs'
-                        aria-label={`${t('Key')} ${multiKeyIndex}`}
-                      />
-                    )}
-                    {hasRetryChain && (
-                      <Popover>
-                        <PopoverTrigger
-                          render={
-                            <button
-                              type='button'
-                              className='text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-5 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none'
-                              aria-label={t('Retry Chain')}
-                              onClick={(e) => e.stopPropagation()}
-                            />
-                          }
-                        >
-                          <GitBranch
-                            className='size-3.5 text-amber-500'
-                            aria-hidden='true'
-                          />
-                        </PopoverTrigger>
-                        <PopoverContent
-                          side='top'
-                          align='start'
-                          className='w-64 text-xs'
-                        >
-                          <div className='flex flex-col gap-1'>
-                            <p className='font-medium'>{t('Retry Chain')}</p>
-                            <p className='text-muted-foreground font-mono break-all'>
-                              {channelChain}
-                            </p>
-                          </div>
-                        </PopoverContent>
-                      </Popover>
-                    )}
-                    {affinity && (
-                      <button
-                        type='button'
-                        className='absolute -top-1 -right-1 leading-none text-amber-500'
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setAffinityTarget({
-                            rule_name: affinity.rule_name || '',
-                            using_group:
-                              affinity.using_group ||
-                              affinity.selected_group ||
-                              '',
-                            key_hint: affinity.key_hint || '',
-                            key_fp: affinity.key_fp || '',
-                          })
-                          setAffinityDialogOpen(true)
-                        }}
-                      >
-                        <Sparkles className='size-3 fill-current' />
-                      </button>
-                    )}
-                  </div>
-                  {log.channel_name && (
-                    <span className='text-muted-foreground/70 truncate [font-family:var(--font-body)] !text-xs'>
-                      {channelName}
-                    </span>
-                  )}
+                  {sensitiveVisible ? log.username : '••••'}
                 </TooltipTrigger>
-                <TooltipContent>
-                  <div className='space-y-1'>
-                    <p>
-                      {sensitiveVisible ? channelDisplay : channelIdDisplay}
-                    </p>
-                    {channelChain && (
-                      <p className='text-muted-foreground text-xs'>
-                        {t('Chain')}: {channelChain}
-                      </p>
-                    )}
-                    {showMultiKeyIndex && (
-                      <p className='text-muted-foreground text-xs'>
-                        {t('Key')}: {multiKeyIndex}
-                      </p>
-                    )}
-                    {affinity && (
-                      <div className='border-t pt-1 text-xs'>
-                        <p className='font-medium'>{t('Channel Affinity')}</p>
-                        <p>
-                          {t('Rule')}: {affinity.rule_name || '-'}
-                        </p>
-                        <p>
-                          {t('Group')}:{' '}
-                          {sensitiveVisible
-                            ? affinity.using_group ||
-                              affinity.selected_group ||
-                              '-'
-                            : '••••'}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </TooltipContent>
+                {sensitiveVisible && log.username.length > 12 && (
+                  <TooltipContent side='top'>{log.username}</TooltipContent>
+                )}
               </Tooltip>
             </TooltipProvider>
-          )
-        },
+          </button>
+        )
       },
-      {
-        id: 'user',
-        header: t('User'),
-        accessorFn: (row) => row.username,
-        cell: function UserCell({ row }) {
-          const { sensitiveVisible, setSelectedUserId, setUserInfoDialogOpen } =
-            useUsageLogsContext()
-          const log = row.original
-
-          if (!log.username) return null
-
-          return (
-            <button
-              type='button'
-              className='flex items-center gap-1.5 text-left'
-              onClick={(e) => {
-                e.stopPropagation()
-                setSelectedUserId(log.user_id)
-                setUserInfoDialogOpen(true)
-              }}
-            >
-              <Avatar className='ring-border/60 size-6 ring-1 max-sm:hidden'>
-                <AvatarFallback
-                  className={cn(
-                    'text-[11px] font-semibold',
-                    !sensitiveVisible && 'bg-muted text-muted-foreground'
-                  )}
-                  style={
-                    sensitiveVisible
-                      ? getUserAvatarStyle(log.username)
-                      : undefined
-                  }
-                >
-                  {sensitiveVisible ? getUserAvatarFallback(log.username) : '•'}
-                </AvatarFallback>
-              </Avatar>
-              <TooltipProvider delay={300}>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <span className='text-muted-foreground max-w-[100px] truncate text-sm hover:underline' />
-                    }
-                  >
-                    {sensitiveVisible ? log.username : '••••'}
-                  </TooltipTrigger>
-                  {sensitiveVisible && log.username.length > 12 && (
-                    <TooltipContent side='top'>{log.username}</TooltipContent>
-                  )}
-                </Tooltip>
-              </TooltipProvider>
-            </button>
-          )
-        },
-      }
-    )
+    })
   }
 
   columns.push({
@@ -727,6 +937,26 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
     },
 
     {
+      id: 'status',
+      header: t('Status'),
+      cell: ({ row }) => {
+        const log = row.original
+        const status = deriveCommonLogStatus(log)
+        return (
+          <StatusBadge
+            label={t(commonStatusMapper.getLabel(status))}
+            variant={commonStatusMapper.getVariant(status)}
+            size='sm'
+            copyable={false}
+            className='-ml-1.5'
+          />
+        )
+      },
+    },
+
+    ...tokenRateColumns,
+
+    {
       accessorKey: 'prompt_tokens',
       header: 'Tokens',
       cell: ({ row }) => {
@@ -741,74 +971,117 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
           return <span className='text-muted-foreground text-xs'>-</span>
         }
 
-        const cacheReadTokens = other?.cache_tokens || 0
-        const cacheWrite5m = other?.cache_creation_tokens_5m || 0
-        const cacheWrite1h = other?.cache_creation_tokens_1h || 0
-        const hasSplitCache = cacheWrite5m > 0 || cacheWrite1h > 0
-        const cacheWriteTokens = hasSplitCache
-          ? cacheWrite5m + cacheWrite1h
-          : other?.cache_creation_tokens || 0
-
         return (
           <div className='flex flex-col gap-0.5'>
             <span className='font-mono text-xs font-medium tabular-nums'>
               {promptTokens.toLocaleString()} /{' '}
               {completionTokens.toLocaleString()}
             </span>
-            {(cacheReadTokens > 0 || cacheWriteTokens > 0) && (
-              <div className='flex items-center gap-1 text-[11px]'>
-                {cacheReadTokens > 0 && (
-                  <span className='text-muted-foreground/60'>
-                    {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
-                  </span>
-                )}
-                {cacheWriteTokens > 0 && (
-                  <span className='text-muted-foreground/60'>
-                    ↑ {cacheWriteTokens.toLocaleString()}
-                  </span>
-                )}
-              </div>
-            )}
+            <CacheTokensLine other={other} />
           </div>
         )
       },
     },
 
     {
-      accessorKey: 'quota',
+      id: 'original_price',
+      header: t('Original Price'),
+      cell: ({ row }) => {
+        const log = row.original
+        if (!isDisplayableLogType(log.type)) return null
+
+        const other = parseLogOther(log.other)
+        // 订阅抵扣不走钱包折扣，原价/折扣两列对它没有意义。
+        if (
+          other?.billing_source === 'subscription' ||
+          getLogCharges(log).subscriptionQuota > 0
+        ) {
+          return <span className='text-muted-foreground/60 text-xs'>-</span>
+        }
+        // 历史日志没有 original_quota：回退为当前费用，即“原价 = 费用”。
+        const originalQuota = other?.original_quota ?? log.quota
+        return (
+          <span className='text-muted-foreground font-mono text-xs tabular-nums'>
+            {formatLogQuota(originalQuota)}
+          </span>
+        )
+      },
+      size: 110,
+    },
+
+    {
+      id: 'discount',
+      header: t('Discount (%)'),
+      cell: ({ row }) => {
+        const log = row.original
+        if (!isDisplayableLogType(log.type)) return null
+
+        const other = parseLogOther(log.other)
+        if (other?.billing_source === 'subscription') {
+          return <span className='text-muted-foreground/60 text-xs'>-</span>
+        }
+        return (
+          <span className='font-mono text-xs tabular-nums'>
+            {formatModelDiscount(other?.discount, locale)}
+          </span>
+        )
+      },
+      size: 90,
+    },
+
+    ...subscriptionAdminColumns,
+    {
+      id: 'subscription_quota',
+      accessorFn: (log) => getLogCharges(log).subscriptionQuota,
+      header: t('Subscription Points'),
+      cell: ({ row }) => {
+        if (!isDisplayableLogType(row.original.type)) return null
+        const { subscriptionQuota } = getLogCharges(row.original)
+        if (subscriptionQuota === 0) {
+          return <span className='text-muted-foreground'>—</span>
+        }
+        return (
+          <span className='font-mono text-sm tabular-nums'>
+            {t('{{value}} points', {
+              value: formatSubscriptionPoints(subscriptionQuota),
+            })}
+          </span>
+        )
+      },
+      size: 150,
+    },
+
+    {
+      id: 'video_seconds',
+      header: t('Seconds'),
+      cell: ({ row }) => {
+        const log = row.original
+        if (!isDisplayableLogType(log.type)) return null
+        // 上游返回的视频计费秒数（wan/seedance）；非视频行/历史行缺失时显示 '-'。
+        const seconds = parseLogOther(log.other)?.video_seconds
+        if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) {
+          return <span className='text-muted-foreground/60 text-xs'>-</span>
+        }
+        return (
+          <span className='font-mono text-xs tabular-nums'>{seconds}s</span>
+        )
+      },
+      size: 80,
+    },
+
+    {
+      id: 'quota',
+      accessorFn: (log) => {
+        const { walletQuota, couponQuota } = getLogCharges(log)
+        return walletQuota + couponQuota
+      },
       header: t('Cost'),
       cell: ({ row }) => {
         const log = row.original
         if (!isDisplayableLogType(log.type)) return null
 
-        const quota = row.getValue('quota') as number
-        const other = parseLogOther(log.other)
-        const isSubscription = other?.billing_source === 'subscription'
-
-        if (isSubscription) {
-          return (
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <StatusBadge
-                      label={t('Subscription')}
-                      variant='success'
-                      size='sm'
-                      copyable={false}
-                      className='cursor-help'
-                    />
-                  }
-                />
-                <TooltipContent>
-                  <span>
-                    {t('Deducted by subscription')}: {formatLogQuota(quota)}
-                  </span>
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
-          )
-        }
+        const { walletQuota, couponQuota } = getLogCharges(log)
+        const quota = walletQuota + couponQuota
 
         const quotaStr = formatLogQuota(quota)
         const quotaDisplay = splitQuotaDisplay(quotaStr)
@@ -821,10 +1094,17 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
               )}
               <span>{quotaDisplay.amount}</span>
             </span>
+            {couponQuota > 0 && (
+              <span className='text-muted-foreground text-[10px]'>
+                {t('Coupon')}
+              </span>
+            )}
           </div>
         )
       },
     },
+
+    ...upstreamAdminColumns,
 
     {
       accessorKey: 'content',
@@ -833,10 +1113,41 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
         const [dialogOpen, setDialogOpen] = useState(false)
         const log = row.original
         const other = parseLogOther(log.other)
-
         const segments = buildDetailSegments(log, other, t, isAdmin)
         const primary = segments[0]
         const hasMore = segments.length > 1
+        let primaryClass = 'text-foreground'
+        if (primary?.muted) {
+          primaryClass = 'text-muted-foreground/60'
+        } else if (primary?.danger) {
+          primaryClass = 'text-red-600 dark:text-red-400'
+        }
+        let summary: ReactNode
+        if (primary) {
+          summary = (
+            <span
+              className={cn(
+                'truncate leading-snug group-hover:underline',
+                primaryClass
+              )}
+            >
+              {primary.text}
+              {hasMore && (
+                <span className='text-muted-foreground/40 ml-0.5'>
+                  +{segments.length - 1}
+                </span>
+              )}
+            </span>
+          )
+        } else if (log.content) {
+          summary = (
+            <span className='text-muted-foreground truncate group-hover:underline'>
+              {log.content}
+            </span>
+          )
+        } else {
+          summary = <span className='text-muted-foreground/40'>—</span>
+        }
 
         return (
           <>
@@ -846,31 +1157,7 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
               onClick={() => setDialogOpen(true)}
               title={t('Click to view full details')}
             >
-              {primary ? (
-                <span
-                  className={cn(
-                    'truncate leading-snug group-hover:underline',
-                    primary.muted
-                      ? 'text-muted-foreground/60'
-                      : primary.danger
-                        ? 'text-red-600 dark:text-red-400'
-                        : 'text-foreground'
-                  )}
-                >
-                  {primary.text}
-                  {hasMore && (
-                    <span className='text-muted-foreground/40 ml-0.5'>
-                      +{segments.length - 1}
-                    </span>
-                  )}
-                </span>
-              ) : log.content ? (
-                <span className='text-muted-foreground truncate group-hover:underline'>
-                  {log.content}
-                </span>
-              ) : (
-                <span className='text-muted-foreground/40'>—</span>
-              )}
+              {summary}
             </button>
             <DetailsDialog
               log={log}
@@ -885,6 +1172,60 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
       maxSize: 200,
     }
   )
+
+  columns.push({
+    id: 'task_id',
+    header: t('Task ID'),
+    accessorFn: (row) => parseLogOther(row.other)?.task_id ?? '',
+    cell: ({ row }) => {
+      const taskId = row.getValue('task_id') as string
+      if (!taskId) {
+        return <span className='text-muted-foreground/60 text-xs'>-</span>
+      }
+      return (
+        <StatusBadge
+          label={taskId}
+          copyText={taskId}
+          variant='neutral'
+          size='sm'
+          className='border-border/60 bg-muted/30 !text-foreground max-w-[170px] truncate rounded-md border px-1.5 py-0.5 font-mono'
+        />
+      )
+    },
+  })
+
+  // 行尾显式详情按钮：仅运营工作台（admin 视角）展示，对所有获准进入工作台的角色
+  // 一致；常规个人页（self/agent）对所有人（含超管）都只保留摘要文本列入口。
+  if (isAdmin) {
+    columns.push({
+      id: 'details_action',
+      header: t('Actions'),
+      cell: function DetailsActionCell({ row }) {
+        const [open, setOpen] = useState(false)
+        const log = row.original
+        return (
+          <>
+            <button
+              type='button'
+              onClick={() => setOpen(true)}
+              title={t('Click to view full details')}
+              className='text-foreground flex items-center gap-1 text-xs hover:underline'
+            >
+              <Info className='size-3.5' />
+              <span>{t('Protocol Details')}</span>
+            </button>
+            <CommonLogDetailsDialog
+              log={log}
+              scope={scope}
+              open={open}
+              onOpenChange={setOpen}
+            />
+          </>
+        )
+      },
+      size: 90,
+    })
+  }
 
   return columns
 }

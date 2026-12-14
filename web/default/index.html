@@ -7,27 +7,99 @@
     <meta name="google" content="notranslate" />
 
     <!-- Primary Meta Tags -->
-    <title>New API</title>
+    <!-- 首屏标题留空：真实站点名要等 /api/status 返回后由 main.tsx 写入，
+         预置产品名会在慢网络下先闪一下再被替换。meta[name=title] 不在浏览器
+         UI 上显示，仅供抓取/分享预览使用，故保留项目默认名。 -->
+    <title></title>
     <meta name="title" content="New API" />
     <meta
       name="description"
       content="Unified AI API gateway and admin dashboard."
     />
 
-    <meta name="theme-color" content="#fff" />
+    <meta name="theme-color" content="#ffffff" />
+    <!-- 首屏防闪烁：在样式/JS 加载前按 cookie（默认 light）写入 html.dark/light，
+         与 src/context/theme-provider.tsx 的 DEFAULT_THEME / cookie 名保持一致。 -->
+    <script>
+      ;(function () {
+        try {
+          var stored = (document.cookie.match(
+            /(?:^|;\s*)vite-ui-theme-v3=([^;]*)/
+          ) || [])[1]
+          var theme =
+            stored === 'light' || stored === 'dark' || stored === 'system'
+              ? stored
+              : 'light'
+          var resolved = theme
+          if (theme === 'system') {
+            var prefersDark =
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches
+            resolved = prefersDark ? 'dark' : 'light'
+          }
+          document.documentElement.classList.add(resolved)
+          var meta = document.querySelector('meta[name="theme-color"]')
+          if (meta) {
+            meta.setAttribute(
+              'content',
+              resolved === 'dark' ? '#222326' : '#ffffff'
+            )
+          }
+        } catch (e) {}
+      })()
+    </script>
+    <!-- 老内核浏览器（不认 @layer/oklch/svh，如部分国产 OEM 浏览器旧 WebView）
+         会整层丢弃 Tailwind v4 样式；此处用内联样式给出降级提示，不依赖外部 CSS。 -->
+    <style>
+      .legacy-browser-banner {
+        display: none;
+        background: #7c3aed;
+        color: #fff;
+        font:
+          13px/1.6 system-ui,
+          -apple-system,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        padding: 10px 14px;
+        text-align: center;
+      }
+      html.legacy-browser .legacy-browser-banner {
+        display: block;
+      }
+    </style>
+    <script>
+      ;(function () {
+        try {
+          var modern =
+            window.CSS &&
+            CSS.supports &&
+            CSS.supports('color', 'oklch(50% 0.1 260)') &&
+            CSS.supports('height', '100svh')
+          if (!modern) {
+            document.documentElement.className += ' legacy-browser'
+          }
+        } catch (e) {}
+      })()
+    </script>
     <!--Baidu Analytics-->
     <script>
-      var _hmt = _hmt || [];
-      (function() {
-        var hm = document.createElement("script");
-        hm.src = "https://hm.baidu.com/hm.js?96de375ddc55f28c9bec2cda74941ba8";
-        var s = document.getElementsByTagName("script")[0];
-        s.parentNode.insertBefore(hm, s);
-      })();
+      var _hmt = _hmt || []
+      ;(function () {
+        var hm = document.createElement('script')
+        hm.src = 'https://hm.baidu.com/hm.js?96de375ddc55f28c9bec2cda74941ba8'
+        var s = document.getElementsByTagName('script')[0]
+        s.parentNode.insertBefore(hm, s)
+      })()
     </script>
   </head>
 
   <body>
+    <div class="legacy-browser-banner" role="alert">
+      当前浏览器内核过旧，页面样式可能显示异常，建议改用微信内置浏览器、Chrome
+      或更新系统浏览器。 / Your browser kernel is too old for this site's
+      styles; please open in WeChat, Chrome, or an updated system browser.
+    </div>
     <div id="root" translate="no" class="notranslate"></div>
   </body>
 </html>

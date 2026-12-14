@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/types"
 
@@ -104,24 +106,56 @@ type RelayInfo struct {
 	RelayMode              int
 	OriginModelName        string
 	RequestURLPath         string
-	RequestHeaders         map[string]string
-	ShouldIncludeUsage     bool
-	DisablePing            bool // 是否禁止向下游发送自定义 Ping
-	ClientWs               *websocket.Conn
-	TargetWs               *websocket.Conn
-	InputAudioFormat       string
-	OutputAudioFormat      string
-	RealtimeTools          []dto.RealTimeTool
-	IsFirstRequest         bool
-	AudioUsage             bool
-	ReasoningEffort        string
-	UserSetting            dto.UserSetting
-	UserEmail              string
-	UserQuota              int
-	RelayFormat            types.RelayFormat
-	SendResponseCount      int
-	ReceivedResponseCount  int
-	FinalPreConsumedQuota  int // 最终预消耗的配额
+	// UpstreamRequestURL 本次 relay 拼接完成的最终上游地址（含 path 与 query），
+	// 由 channel.DoApiRequest/DoTaskApiRequest 等发送入口统一填写，
+	// 凭据 query 值已脱敏，落库后供日志详情「传入参数」展示。
+	UpstreamRequestURL string
+	RequestHeaders     map[string]string
+	ShouldIncludeUsage bool
+	DisablePing        bool // 是否禁止向下游发送自定义 Ping
+	// TransportKeepAlive 传输层保活：客户端是 SSE 但上游可能长时间不发响应头
+	// （生图 JSON-as-stream），DoRequest 等待期间无条件发 PING，不受
+	// PingIntervalEnabled（用户可见 ping 功能开关）门控。
+	TransportKeepAlive bool
+	// ResponseSnapshot 上游原始响应体（生图 JSON-as-stream 路径填写）：客户端
+	// 断开时 handler 停写，旁路捕获只剩心跳评论，协议快照以此为权威「输出
+	// 参数」，避免计费成功但日志响应为空。
+	ResponseSnapshot  []byte
+	ClientWs          *websocket.Conn
+	TargetWs          *websocket.Conn
+	InputAudioFormat  string
+	OutputAudioFormat string
+	RealtimeTools     []dto.RealTimeTool
+	IsFirstRequest    bool
+	AudioUsage        bool
+	ReasoningEffort   string
+	UserSetting       dto.UserSetting
+	// ModelDiscounts 是管理员为本用户配置的按模型折扣 JSON（随用户快照下发，空=无折扣）。
+	ModelDiscounts string
+	// UserModelDiscount 为本次请求模型命中的折扣比例（1=原价），预扣与结算共用同一值，
+	// 读取请走 ModelDiscountRatio()，它在字段未初始化时回退为原价。
+	UserModelDiscount float64
+	// QuotaBeforeUserDiscount 是任务提交时打折前的额度（保留时长/分辨率等乘数），
+	// 仅用于消费日志的「原价」展示，不参与任何资金计算；0 表示无折扣。
+	QuotaBeforeUserDiscount int
+	UserEmail               string
+	UserQuota               int
+	// OrgId / OrgName 是本次请求归属的企业（组织），OrgId=0 表示非企业成员。
+	// 仅用于消费日志 other 与 quota_data 的企业维度统计；实际扣费由
+	// BillingSession 的 OrganizationFunding 决定，两者互不依赖。
+	OrgId                 int
+	OrgName               string
+	RelayFormat           types.RelayFormat
+	SendResponseCount     int
+	ReceivedResponseCount int
+	FinalPreConsumedQuota int // 最终预消耗的配额
+	// ResponseCacheKey 非空表示本次请求参与响应缓存：命中则直接回放缓存、不打上游，
+	// 未命中则在结算时把响应回写 Redis。由 service.PrepareResponseCache 在预扣费前填充。
+	ResponseCacheKey string
+	// ResponseCacheTTL 回写缓存的存活时间（秒）：企业成员取企业配置，否则取全局配置
+	ResponseCacheTTL int
+	// CacheHit 为 true 表示本次响应来自缓存回放，quota 记 0，日志 other 里带 cache_hit 标记
+	CacheHit bool
 	// ForcePreConsume 为 true 时禁用 BillingSession 的信任额度旁路，
 	// 强制预扣全额。用于异步任务（视频/音乐生成等），因为请求返回后任务仍在运行，
 	// 必须在提交前锁定全额。
@@ -133,7 +167,11 @@ type RelayInfo struct {
 	// "" or "wallet" => wallet; "subscription" => subscription
 	BillingSource string
 	// SubscriptionId is the user_subscriptions.id used when BillingSource == "subscription"
-	SubscriptionId int
+	// SubscriptionGrossProfitPercent 是已选订阅的购买快照，仅用于订阅加价。
+	SubscriptionPointsRatio        float64
+	SubscriptionQuotaBeforeMarkup  int
+	SubscriptionGrossProfitPercent float64
+	SubscriptionId                 int
 	// SubscriptionPreConsumed is the amount pre-consumed on subscription item (quota units or 1)
 	SubscriptionPreConsumed int64
 	// SubscriptionPostDelta is the post-consume delta applied to amount_used (quota units; can be negative).
@@ -141,6 +179,8 @@ type RelayInfo struct {
 	// SubscriptionPlanId / SubscriptionPlanTitle are used for logging/UI display.
 	SubscriptionPlanId    int
 	SubscriptionPlanTitle string
+	// CouponId is the coupons.id used when BillingSource == "coupon"
+	CouponId int
 	// RequestId is used for idempotent pre-consume/refund
 	RequestId string
 	// SubscriptionAmountTotal / SubscriptionAmountUsedAfterPreConsume are used to compute remaining in logs.
@@ -475,6 +515,7 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 		UserGroup:  common.GetContextKeyString(c, constant.ContextKeyUserGroup),
 		UserQuota:  common.GetContextKeyInt(c, constant.ContextKeyUserQuota),
 		UserEmail:  common.GetContextKeyString(c, constant.ContextKeyUserEmail),
+		OrgId:      common.GetContextKeyInt(c, constant.ContextKeyUserOrgId),
 
 		OriginModelName: common.GetContextKeyString(c, constant.ContextKeyOriginalModel),
 
@@ -516,7 +557,22 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 		info.UserSetting = userSetting
 	}
 
+	// 用户按模型折扣：与 UserSetting 同样来自用户快照 context（TokenAuth 写入），
+	// 在此一次性解析，文本/图片与任务（视频）计费路径共用同一折扣值。
+	info.ModelDiscounts = common.GetContextKeyString(c, constant.ContextKeyUserModelDiscounts)
+	info.UserModelDiscount = common.ResolveEffectiveModelDiscount(info.ModelDiscounts, info.OriginModelName, billing_setting.GetPublicModelDiscountFor(info.OriginModelName))
+
 	return info
+}
+
+// ModelDiscountRatio 返回本次请求命中的用户模型折扣比例。
+// 未初始化（0）、超出 (0,1] 或 NaN 一律按原价处理：折扣为 0 会让整条计费链免费。
+func (info *RelayInfo) ModelDiscountRatio() float64 {
+	ratio := info.UserModelDiscount
+	if math.IsNaN(ratio) || ratio <= 0 || ratio > 1 {
+		return common.NoModelDiscount
+	}
+	return ratio
 }
 
 func cloneRequestHeaders(c *gin.Context) map[string]string {
@@ -681,6 +737,20 @@ type TaskRelayInfo struct {
 
 	ConsumeQuota bool
 
+	// HasVideoInput 标记视频生成请求是否包含视频输入（video_url）。
+	// 由 seedance 适配器在校验/估算阶段写入，提交后存入 BillingContext.HasVideo，
+	// 供轮询结算阶段按响应分辨率重算 video_input 倍率时复用。
+	HasVideoInput bool
+
+	// SeedanceResolution 是 seedance 请求的分辨率参数（480p/720p/1080p/4k，可为空）。
+	// 由 seedance 适配器在校验阶段写入，供预扣费按档绝对单价合成模型倍率。
+	SeedanceResolution string
+
+	// WanResolution 是 wan 按秒计费请求的分辨率参数（480p/720p/1080p/4k，可为空）。
+	// 由 ali 适配器在校验阶段写入，供预扣费按档每秒绝对单价计费；
+	// 为空表示用户未显式指定，预扣按已配置最高档兜底，结算按上游真实分辨率重算。
+	WanResolution string
+
 	// LockedChannel holds the full channel object when the request is bound to
 	// a specific channel (e.g., remix on origin task's channel). Stored as any
 	// to avoid an import cycle with model; callers type-assert to *model.Channel.
@@ -770,15 +840,18 @@ func (t *TaskSubmitReq) UnmarshalMetadata(v any) error {
 }
 
 type TaskInfo struct {
-	Code             int    `json:"code"`
-	TaskID           string `json:"task_id"`
-	Status           string `json:"status"`
-	Reason           string `json:"reason,omitempty"`
-	Url              string `json:"url,omitempty"`
-	RemoteUrl        string `json:"remote_url,omitempty"`
-	Progress         string `json:"progress,omitempty"`
-	CompletionTokens int    `json:"completion_tokens,omitempty"` // 用于按倍率计费
-	TotalTokens      int    `json:"total_tokens,omitempty"`      // 用于按倍率计费
+	Code             int     `json:"code"`
+	TaskID           string  `json:"task_id"`
+	Status           string  `json:"status"`
+	Reason           string  `json:"reason,omitempty"`
+	Url              string  `json:"url,omitempty"`
+	RemoteUrl        string  `json:"remote_url,omitempty"`
+	Progress         string  `json:"progress,omitempty"`
+	CompletionTokens int     `json:"completion_tokens,omitempty"` // 用于按倍率计费
+	TotalTokens      int     `json:"total_tokens,omitempty"`      // 用于按倍率计费
+	Resolution       string  `json:"resolution,omitempty"`        // 上游返回的实际输出分辨率，用于 seedance/wan 按分辨率结算
+	Duration         float64 `json:"duration,omitempty"`          // 上游返回的计费时长（秒，可为浮点），用于 wan 按秒结算
+	FinishTime       int64   `json:"finish_time,omitempty"`       // 上游报告的终态时间（unix 秒），0 表示未知，结算时回退到本地检测时刻
 }
 
 func FailTaskInfo(reason string) *TaskInfo {

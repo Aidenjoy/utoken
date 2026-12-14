@@ -751,10 +751,13 @@ export function processUserChartData(
   if (!data || data.length === 0) return emptyResult
 
   const userQuotaTotal = new Map<string, number>()
+  const userCouponTotal = new Map<string, number>()
   data.forEach((item) => {
     const username = item.username || 'unknown'
     const prev = userQuotaTotal.get(username) || 0
     userQuotaTotal.set(username, prev + (Number(item.quota) || 0))
+    const prevCoupon = userCouponTotal.get(username) || 0
+    userCouponTotal.set(username, prevCoupon + (Number(item.coupon_quota) || 0))
   })
 
   const sorted = Array.from(userQuotaTotal.entries()).sort(
@@ -768,6 +771,7 @@ export function processUserChartData(
     User: username,
     rawQuota: quota,
     Usage: Number((quota / quotaPerUnit).toFixed(4)),
+    couponQuota: userCouponTotal.get(username) || 0,
   }))
 
   const userColorMap = topUsers.reduce<Record<string, string>>(
@@ -779,6 +783,7 @@ export function processUserChartData(
   )
 
   const timeUserMap = new Map<string, Map<string, number>>()
+  const timeUserCouponMap = new Map<string, Map<string, number>>()
   const allTimePoints = new Set<string>()
 
   data.forEach((item) => {
@@ -790,6 +795,13 @@ export function processUserChartData(
     if (!timeUserMap.has(timeKey)) timeUserMap.set(timeKey, new Map())
     const map = timeUserMap.get(timeKey)!
     map.set(user, (map.get(user) || 0) + (Number(item.quota) || 0))
+    const couponMap =
+      timeUserCouponMap.get(timeKey) ?? new Map<string, number>()
+    couponMap.set(
+      user,
+      (couponMap.get(user) || 0) + (Number(item.coupon_quota) || 0)
+    )
+    timeUserCouponMap.set(timeKey, couponMap)
   })
 
   const sortedTimePoints = Array.from(allTimePoints).sort()
@@ -798,6 +810,7 @@ export function processUserChartData(
     User: string
     rawQuota: number
     Usage: number
+    couponQuota: number
   }> = []
 
   sortedTimePoints.forEach((time) => {
@@ -808,6 +821,7 @@ export function processUserChartData(
         User: user,
         rawQuota: q,
         Usage: Number((q / quotaPerUnit).toFixed(4)),
+        couponQuota: timeUserCouponMap.get(time)?.get(user) || 0,
       })
     })
   })
@@ -855,13 +869,21 @@ export function processUserChartData(
               datum?: Record<string, unknown>
             }>
           ) => {
+            const extras: Array<{ key: string; value: string | number }> = []
             for (let i = 0; i < array.length; i++) {
               const rawQuota = array[i].datum?.rawQuota
               const value =
                 rawQuota === undefined ? array[i].value : Number(rawQuota)
               array[i].value = formatVal(Number(value) || 0)
+              const coupon = Number(array[i].datum?.couponQuota) || 0
+              if (coupon > 0) {
+                extras.push({
+                  key: tt('Coupon Consumption'),
+                  value: formatVal(coupon),
+                })
+              }
             }
-            return array
+            return [...array, ...extras]
           },
         },
       },
@@ -901,6 +923,25 @@ export function processUserChartData(
                 formatVal(Number(datum?.rawQuota) || 0),
             },
           ],
+          updateContent: (
+            array: Array<{
+              key: string
+              value: string | number
+              datum?: Record<string, unknown>
+            }>
+          ) => {
+            const extras: Array<{ key: string; value: string | number }> = []
+            for (const item of array) {
+              const coupon = Number(item.datum?.couponQuota) || 0
+              if (coupon > 0) {
+                extras.push({
+                  key: tt('Coupon Consumption'),
+                  value: formatVal(coupon),
+                })
+              }
+            }
+            return [...array, ...extras]
+          },
         },
         dimension: {
           content: [

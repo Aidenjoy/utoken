@@ -68,6 +68,8 @@ export interface ContentPart {
 export interface ChatCompletionRequest {
   model: string
   group?: string
+  /** Super-admin explicit channel pin (0/absent = auto routing) */
+  channel_id?: number
   messages: ChatCompletionMessage[]
   stream: boolean
   temperature?: number
@@ -119,6 +121,8 @@ export interface ChatCompletionResponse {
 export interface PlaygroundConfig {
   model: string
   group: string
+  /** 显式指定渠道（0=自动，走渠道优先级选路；仅超管可见选择器） */
+  channelId: number
   temperature: number
   top_p: number
   max_tokens: number
@@ -151,10 +155,26 @@ export interface GroupOption {
 }
 
 // Video mode types
-export type VideoMode = 'reference' | 'first_last_frame' | 'first_frame' | 'text_to_video'
-export type AspectRatio = 'smart' | '21:9' | '16:9' | '4:3' | '1:1' | '3:4' | '9:16'
+export type VideoMode =
+  | 'reference'
+  | 'first_last_frame'
+  | 'first_frame'
+  | 'text_to_video'
+export type AspectRatio =
+  | 'smart'
+  | '21:9'
+  | '16:9'
+  | '4:3'
+  | '1:1'
+  | '3:4'
+  | '9:16'
 export type Resolution = '480P' | '720P' | '1080P' | '4K'
-export type VideoTaskStatus = 'queued' | 'in_progress' | 'completed' | 'failed' | 'cancelled'
+export type VideoTaskStatus =
+  | 'queued'
+  | 'in_progress'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
 
 export interface MediaItem {
   /** Local preview URL (blob: or data:) */
@@ -166,11 +186,53 @@ export interface MediaItem {
   type: 'image' | 'video' | 'audio'
   /** Original file name */
   name: string
+  /** Upstream asset ID (set when this item comes from the asset library) */
+  assetId?: string
+  /** Channel the asset was registered on (asset:// is only valid there) */
+  assetChannelId?: number
+}
+
+// Asset library (virtual portrait library) types
+export type AssetType = 'Image' | 'Video' | 'Audio'
+export type AssetStatus = 'pending' | 'active' | 'failed'
+
+export interface Asset {
+  id: number
+  created_at: number
+  updated_at: number
+  user_id: number
+  channel_id: number
+  asset_id: string
+  name: string
+  asset_type: AssetType
+  status: AssetStatus
+  source_url: string
+  preview_url: string
+  group_id: string
+  project_name: string
+  error_msg: string
+  /** Present only in the super-admin cross-user view */
+  username?: string
+}
+
+export interface AssetProvider {
+  id: number
+  name: string
+  protocol: string
+}
+
+/** 体验页渠道选择器候选渠道（仅超管可见；id/name/models，不暴露 key） */
+export interface PlaygroundChannel {
+  id: number
+  name: string
+  models: string[]
 }
 
 export interface VideoConfig {
   model: string
   group: string
+  /** 显式指定渠道（0=自动，走渠道优先级选路） */
+  channelId: number
   mode: VideoMode
   ratio: AspectRatio
   resolution: Resolution
@@ -196,14 +258,30 @@ export interface VideoTask {
   completedAt?: number
 }
 
+// Volcano Ark official protocol content item
+// ({base}/api/v3/contents/generations/tasks)
+export interface ArkContentItem {
+  type: 'text' | 'image_url' | 'video_url' | 'audio_url'
+  text?: string
+  image_url?: { url: string }
+  video_url?: { url: string }
+  audio_url?: { url: string }
+  role?: string
+}
+
+// Request body of the Volcano Ark official protocol; the gateway passes it
+// through to upstream as-is. `group` is a gateway-specific extension for
+// group selection and is ignored by the official protocol.
 export interface VideoSubmitRequest {
   model: string
-  prompt: string
-  group?: string
-  images?: string[]
+  content: ArkContentItem[]
+  generate_audio?: boolean
+  ratio?: string
+  resolution?: string
   duration?: number
-  seconds?: string
-  metadata?: Record<string, unknown>
+  watermark?: boolean
+  group?: string
+  channel_id?: number
 }
 
 export interface VideoSubmitResponse {
@@ -232,4 +310,92 @@ export interface VideoTaskResponse {
     message: string
     code: string
   }
+}
+
+// Image mode types
+export type ImageOutputFormat = 'png' | 'jpeg' | 'webp'
+export type ImageTaskStatus = 'pending' | 'completed' | 'failed' | 'cancelled'
+
+/**
+ * The three image-generation scenarios Ark serves on one endpoint: they differ
+ * only in how many reference images travel with the prompt.
+ */
+export type ImageMode = 'text_to_image' | 'single_image' | 'multi_image'
+
+/**
+ * An image held by the playground, either a reference picked by the user
+ * (inline data URL) or a generated result (public URL or inline base64).
+ * The id is a stable React key; `src` is what goes on the wire.
+ */
+export interface ImageItem {
+  id: string
+  src: string
+}
+
+export interface ImageConfig {
+  model: string
+  group: string
+  /** 显式指定渠道（0=自动，走渠道优先级选路；仅超管可见选择器） */
+  channelId: number
+  mode: ImageMode
+  /** Ark preset (1K/1.5K/2K/4K) or explicit WxH; OpenAI-compatible providers only take WxH */
+  size: string
+  /** Aspect ratio paired with the Ark resolution tier; 'auto' lets the model decide */
+  ratio: string
+  count: number
+  outputFormat: ImageOutputFormat
+  /** Reference images for image-to-image */
+  referenceImages: ImageItem[]
+}
+
+export interface ImageTask {
+  id: string
+  status: ImageTaskStatus
+  model: string
+  prompt: string
+  size: string
+  /** Generated images */
+  images: ImageItem[]
+  /** Reference images the task was generated from */
+  referenceImages: ImageItem[]
+  /** True when the generated images were inline base64 and did not survive a refresh */
+  imagesExpired?: boolean
+  error?: string
+  createdAt: number
+  completedAt?: number
+}
+
+// OpenAI-compatible /v1/images/generations body. `group` is a gateway-specific
+// extension for group selection and is dropped before the request goes upstream.
+// Ark accepts `image` as a single URL/base64 string or an array of them, and
+// documents the same reference list as `images` on Seedream 4.5/5.0.
+export interface ImageGenerationRequest {
+  model: string
+  prompt: string
+  group?: string
+  /** Super-admin explicit channel pin (0/absent = auto routing) */
+  channel_id?: number
+  n?: number
+  size?: string
+  output_format?: string
+  response_format?: string
+  watermark?: boolean
+  seed?: number
+  image?: string | string[]
+  images?: string[]
+  stream?: boolean
+  /** Ark multi-output switch: Seedream ignores `n`, so several images need this */
+  sequential_image_generation?: 'auto' | 'disabled'
+  sequential_image_generation_options?: { max_images?: number }
+}
+
+export interface ImageGenerationDataItem {
+  url?: string
+  b64_json?: string
+  revised_prompt?: string
+}
+
+export interface ImageGenerationResponse {
+  created: number
+  data: ImageGenerationDataItem[]
 }

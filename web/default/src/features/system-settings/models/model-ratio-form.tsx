@@ -56,13 +56,16 @@ type ModelFormValues = {
   ExposeRatioEnabled: boolean
   BillingMode: string
   BillingExpr: string
+  WanConfig: string
+  SeedanceConfig: string
+  SeedreamConfig: string
 }
 
 type ModelRatioFormProps = {
   form: UseFormReturn<ModelFormValues>
   savedValues: ModelFormValues
   onSave: (values: ModelFormValues) => Promise<void>
-  onReset: () => void
+  onReset?: () => void
   isSaving: boolean
   isResetting: boolean
 }
@@ -195,16 +198,18 @@ export const ModelRatioForm = memo(function ModelRatioForm({
   return (
     <div className='space-y-6'>
       <div className='flex flex-wrap justify-end gap-2'>
-        <Button
-          type='button'
-          variant='destructive'
-          size='sm'
-          onClick={onReset}
-          disabled={isResetting}
-        >
-          <RotateCcw data-icon='inline-start' />
-          {t('Reset prices')}
-        </Button>
+        {onReset && (
+          <Button
+            type='button'
+            variant='destructive'
+            size='sm'
+            onClick={onReset}
+            disabled={isResetting}
+          >
+            <RotateCcw data-icon='inline-start' />
+            {t('Reset prices')}
+          </Button>
+        )}
         {editMode === 'json' && (
           <Button
             type='button'
@@ -246,6 +251,9 @@ export const ModelRatioForm = memo(function ModelRatioForm({
               savedAudioCompletionRatio={savedValues.AudioCompletionRatio}
               savedBillingMode={savedValues.BillingMode}
               savedBillingExpr={savedValues.BillingExpr}
+              savedWanConfig={savedValues.WanConfig}
+              savedSeedanceConfig={savedValues.SeedanceConfig}
+              savedSeedreamConfig={savedValues.SeedreamConfig}
               modelPrice={form.watch('ModelPrice')}
               modelRatio={form.watch('ModelRatio')}
               cacheRatio={form.watch('CacheRatio')}
@@ -256,12 +264,18 @@ export const ModelRatioForm = memo(function ModelRatioForm({
               audioCompletionRatio={form.watch('AudioCompletionRatio')}
               billingMode={form.watch('BillingMode')}
               billingExpr={form.watch('BillingExpr')}
+              wanConfig={form.watch('WanConfig')}
+              seedanceConfig={form.watch('SeedanceConfig')}
+              seedreamConfig={form.watch('SeedreamConfig')}
               onSave={handleSave}
               isSaving={isSaving}
               onChange={(field, value) => {
                 const fieldMap: Record<string, keyof ModelFormValues> = {
                   'billing_setting.billing_mode': 'BillingMode',
                   'billing_setting.billing_expr': 'BillingExpr',
+                  'billing_setting.wan_config': 'WanConfig',
+                  'billing_setting.seedance_config': 'SeedanceConfig',
+                  'billing_setting.seedream_config': 'SeedreamConfig',
                 }
                 const formField =
                   fieldMap[field] || (field as keyof ModelFormValues)

@@ -16,54 +16,59 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { FieldPath } from 'react-hook-form'
+import type { FieldPath } from "react-hook-form";
 
-import type { ChannelFormValues } from './channel-form'
+import type { ChannelFormValues } from "./channel-form";
 
 type ChannelFormErrorMap = Partial<
   Record<FieldPath<ChannelFormValues>, unknown>
->
+>;
 
 const ADVANCED_SETTINGS_FIELDS = new Set<FieldPath<ChannelFormValues>>([
-  'priority',
-  'weight',
-  'test_model',
-  'auto_ban',
-  'tag',
-  'remark',
-  'param_override',
-  'header_override',
-  'status_code_mapping',
-  'advanced_custom',
-  'force_format',
-  'thinking_to_content',
-  'pass_through_body_enabled',
-  'proxy',
-  'system_prompt',
-  'system_prompt_override',
-  'allow_service_tier',
-  'disable_store',
-  'allow_safety_identifier',
-  'allow_include_obfuscation',
-  'allow_inference_geo',
-  'allow_speed',
-  'claude_beta_query',
-  'disable_task_polling_sleep',
-  'upstream_model_update_check_enabled',
-  'upstream_model_update_auto_sync_enabled',
-  'upstream_model_update_ignored_models',
-])
+  "priority",
+  "weight",
+  "test_model",
+  "auto_ban",
+  "tag",
+  "remark",
+  "param_override",
+  "header_override",
+  "status_code_mapping",
+  "advanced_custom",
+  "force_format",
+  "thinking_to_content",
+  "pass_through_body_enabled",
+  "proxy",
+  "system_prompt",
+  "system_prompt_override",
+  "allow_service_tier",
+  "disable_store",
+  "allow_safety_identifier",
+  "allow_include_obfuscation",
+  "allow_inference_geo",
+  "allow_speed",
+  "claude_beta_query",
+  "disable_task_polling_sleep",
+  "upstream_model_update_check_enabled",
+  "upstream_model_update_auto_sync_enabled",
+  "upstream_model_update_ignored_models",
+  "upstream_test_mode",
+  "upstream_test_trial_quota_usd",
+  "upstream_test_commercial_at",
+]);
 
 export function isAdvancedSettingsField(
-  fieldName: string
+  fieldName: string,
 ): fieldName is FieldPath<ChannelFormValues> {
-  return ADVANCED_SETTINGS_FIELDS.has(fieldName as FieldPath<ChannelFormValues>)
+  return ADVANCED_SETTINGS_FIELDS.has(
+    fieldName as FieldPath<ChannelFormValues>,
+  );
 }
 
 export function hasAdvancedSettingsErrors(
-  errors: ChannelFormErrorMap
+  errors: ChannelFormErrorMap,
 ): boolean {
   return Object.keys(errors).some((fieldName) =>
-    isAdvancedSettingsField(fieldName)
-  )
+    isAdvancedSettingsField(fieldName),
+  );
 }

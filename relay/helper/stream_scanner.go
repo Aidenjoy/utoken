@@ -32,6 +32,17 @@ const (
 	streamWriteTimeout = 30 * time.Second
 )
 
+// TransportPingInterval caps the keepalive cadence of transport-layer guards
+// (image JSON-as-stream): reverse proxies commonly cut idle reads at 60s, so
+// the first PING must land well before that even when the admin-configured
+// chat ping cadence (PingIntervalSeconds, default 60) is slower.
+func TransportPingInterval(configured time.Duration) time.Duration {
+	if configured <= 0 || configured > DefaultPingInterval {
+		return DefaultPingInterval
+	}
+	return configured
+}
+
 func getScannerBufferSize() int {
 	if constant.StreamScannerMaxBufferMB > 0 {
 		return constant.StreamScannerMaxBufferMB << 20
@@ -229,7 +240,8 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 
 			ticker.Reset(streamingTimeout)
 			data := scanner.Text()
-			logger.LogDebug(c, "stream scanner data: %s", data)
+			// 文件日志只记元信息：SSE 正文已旁路落 log_bodies，不再逐块双写。
+			logger.LogDebug(c, "stream scanner chunk: %d bytes", len(data))
 
 			if len(data) < 6 {
 				continue

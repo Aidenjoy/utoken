@@ -28,7 +28,7 @@ export const DEFAULT_ENDPOINT = '/api/pricing'
 //
 // Identification on the frontend should rely on the stable negative ID alone.
 // `*_NAME` and `*_BASE_URL` are kept for diagnostics, custom channel
-// detection, and backwards compatibility with the classic frontend.
+// detection, and backwards compatibility with older data.
 // ---------------------------------------------------------------------------
 
 export const OFFICIAL_CHANNEL_ID = -100
@@ -68,6 +68,9 @@ export const RATIO_TYPE_OPTIONS = [
   { label: 'Audio completion ratio', value: 'audio_completion_ratio' },
   { label: 'Fixed price', value: 'model_price' },
   { label: 'Expression billing', value: 'billing_expr' },
+  { label: 'Wan config', value: 'wan_config' },
+  { label: 'Seedance config', value: 'seedance_config' },
+  { label: 'Seedream config', value: 'seedream_config' },
 ] as const
 
 export const CHANNEL_STATUS_CONFIG = {

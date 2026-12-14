@@ -25,6 +25,12 @@ func SubscriptionRequestWaffoPancakePay(c *gin.Context) {
 		return
 	}
 
+	// 企业钱包守卫：禁用个人账户时不得购买个人订阅（子账号永远拦截）
+	if denyKey := checkOrgPersonalWalletPermission(c.GetInt("id")); denyKey != "" {
+		common.ApiErrorI18n(c, denyKey)
+		return
+	}
+
 	var req SubscriptionWaffoPancakePayRequest
 	if err := c.ShouldBindJSON(&req); err != nil || req.PlanId <= 0 {
 		common.ApiErrorMsg(c, "参数错误")
@@ -53,6 +59,14 @@ func SubscriptionRequestWaffoPancakePay(c *gin.Context) {
 	}
 
 	userId := c.GetInt("id")
+	// 支付前先拦截已有订阅；实际开通时还会在事务内再次校验。
+	if active, err := model.HasActiveUserSubscription(userId); err != nil {
+		common.ApiError(c, err)
+		return
+	} else if active {
+		common.ApiErrorMsg(c, "已有有效订阅，请在到期或取消后重新开通")
+		return
+	}
 	user, err := model.GetUserById(userId, false)
 	if err != nil {
 		common.ApiError(c, err)

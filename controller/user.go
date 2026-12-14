@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -102,6 +103,8 @@ func loginMethodFromContext(c *gin.Context) string {
 	switch c.FullPath() {
 	case "/api/user/login":
 		return "password"
+	case "/api/desktop-auth/session":
+		return "desktop_pkce"
 	case "/api/user/login/2fa":
 		return "2fa"
 	case "/api/user/passkey/login/finish":
@@ -197,6 +200,7 @@ func Register(c *gin.Context) {
 	}
 	user.Username = strings.TrimSpace(user.Username)
 	user.Email = model.NormalizeEmail(user.Email)
+	user.Phone = model.NormalizePhone(user.Phone)
 	if user.Username == "" {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
@@ -205,7 +209,10 @@ func Register(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": err.Error()})
 		return
 	}
-	if common.EmailVerificationEnabled {
+	// 注册方式二选一：手机号验证开启且提交了手机号时走手机方式，
+	// 否则回落到邮箱方式（邮件验证开启时邮箱+邮箱码必填）。
+	usePhoneMethod := common.PhoneVerificationEnabled && user.Phone != ""
+	if common.EmailVerificationEnabled && !usePhoneMethod {
 		if user.Email == "" || user.VerificationCode == "" {
 			common.ApiErrorI18n(c, i18n.MsgUserEmailVerificationRequired)
 			return
@@ -217,6 +224,24 @@ func Register(c *gin.Context) {
 		if err := model.EnsureEmailAvailable(user.Email, 0); err != nil {
 			if errors.Is(err, model.ErrEmailAlreadyTaken) {
 				common.ApiErrorI18n(c, i18n.MsgUserEmailAlreadyTaken)
+				return
+			}
+			common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+			return
+		}
+	}
+	if usePhoneMethod {
+		if user.VerificationCode == "" {
+			common.ApiErrorI18n(c, i18n.MsgUserPhoneVerificationRequired)
+			return
+		}
+		if !common.VerifyCodeWithKey(user.Phone, user.VerificationCode, common.PhoneVerificationPurpose) {
+			common.ApiErrorI18n(c, i18n.MsgUserVerificationCodeError)
+			return
+		}
+		if err := model.EnsurePhoneAvailable(user.Phone, 0); err != nil {
+			if errors.Is(err, model.ErrPhoneAlreadyTaken) {
+				common.ApiErrorI18n(c, i18n.MsgUserPhoneAlreadyTaken)
 				return
 			}
 			common.ApiErrorI18n(c, i18n.MsgDatabaseError)
@@ -239,26 +264,70 @@ func Register(c *gin.Context) {
 	}
 	affCode := user.AffCode // this code is the inviter's code, not the user's own code
 	inviterId, _ := model.GetUserIdByAffCode(affCode)
+	// 邀请码：注册时原子消费，把新用户绑定到码归属的代理商。码本身不带折扣、不发佣金，
+	// 因此不改 InviterId、不触发 aff 奖励；绑定后该用户能调哪些模型、能享多少折扣，
+	// 全由代理商的授权配置与其为成员单独设置的按模型折扣决定。
+	// 归属管理员的码只做引流记录，agentId 保持 0（不受模型白名单限制）。
+	var consumedInviteCode *model.InviteCode
+	agentId := 0
+	if code := strings.TrimSpace(user.InviteCode); code != "" {
+		ic, consumeErr := model.ConsumeInviteCode(code)
+		if consumeErr != nil {
+			respondInviteCodeError(c, consumeErr)
+			return
+		}
+		consumedInviteCode = ic
+		if ic.OwnerType == model.OwnerTypeAgent {
+			// 存 agents 表主键而不是 user_id：它才是 DeleteAgent 解绑与
+			// InvalidateAgentMembersCache 失效缓存所用的同一个键。
+			if agent, agentErr := model.GetAgentByUserId(ic.OwnerUserId); agentErr != nil {
+				// 码还挂在一个已被删除的代理商名下：不阻断注册，按无归属处理并回滚码次数。
+				// 否则用户会被绑到一个不存在的代理，白名单只能永远 fail-open。
+				common.SysLog(fmt.Sprintf("invite code %s references missing agent (owner user %d): %s", ic.Code, ic.OwnerUserId, agentErr.Error()))
+				model.ReleaseInviteCode(ic.Id)
+				consumedInviteCode = nil
+			} else {
+				agentId = agent.Id
+			}
+		}
+	}
 	cleanUser := model.User{
 		Username:    user.Username,
 		Password:    user.Password,
 		DisplayName: user.Username,
 		InviterId:   inviterId,
 		Role:        common.RoleCommonUser, // 明确设置角色为普通用户
+		AgentId:     agentId,
 	}
-	// If inviter is an agent, new user inherits the agent's group
+	// 邀请人在企业内时，新用户继承企业归属与分组并登记为普通成员。
+	// 邀请裂变是企业扩员的主要来源；成员登记失败只记日志，不阻断注册。
+	inviterOrgId := 0
 	if inviterId > 0 {
-		inviter, err := model.GetUserById(inviterId, false)
-		if err == nil && inviter.Role == common.RoleAgentUser {
-			cleanUser.Group = inviter.Group
+		if inviterOrg, inviterMember, orgErr := model.GetActiveOrganizationForUser(inviterId); orgErr != nil {
+			common.SysLog(fmt.Sprintf("failed to load inviter organization for user %d: %s", inviterId, orgErr.Error()))
+		} else if inviterOrg != nil && inviterMember != nil {
+			inviterOrgId = inviterOrg.Id
+			cleanUser.OrgId = inviterOrg.Id
+			cleanUser.Group = inviterOrg.Group
 		}
 	}
-	if common.EmailVerificationEnabled {
+	if common.EmailVerificationEnabled && !usePhoneMethod {
 		cleanUser.Email = user.Email
 	}
+	if usePhoneMethod {
+		cleanUser.Phone = user.Phone
+	}
 	if err := cleanUser.Insert(inviterId); err != nil {
+		// 注册失败，补偿回滚已消费的邀请码次数，避免占用名额。
+		if consumedInviteCode != nil {
+			model.ReleaseInviteCode(consumedInviteCode.Id)
+		}
 		if errors.Is(err, model.ErrEmailAlreadyTaken) {
 			common.ApiErrorI18n(c, i18n.MsgUserEmailAlreadyTaken)
+			return
+		}
+		if errors.Is(err, model.ErrPhoneAlreadyTaken) {
+			common.ApiErrorI18n(c, i18n.MsgUserPhoneAlreadyTaken)
 			return
 		}
 		common.ApiError(c, err)
@@ -270,6 +339,25 @@ func Register(c *gin.Context) {
 	if err := model.DB.Where("username = ?", cleanUser.Username).First(&insertedUser).Error; err != nil {
 		common.ApiErrorI18n(c, i18n.MsgUserRegisterFailed)
 		return
+	}
+	// 补登成员记录：User.OrgId 只是归属快照，鉴权与计费均以 org_members 为准
+	if inviterOrgId > 0 {
+		if err := model.AddOrgMember(&model.OrgMember{
+			OrgId:   inviterOrgId,
+			UserId:  insertedUser.Id,
+			OrgRole: model.OrgRoleMember,
+		}); err != nil {
+			common.SysLog(fmt.Sprintf("failed to attach new user %d to organization %d: %s", insertedUser.Id, inviterOrgId, err.Error()))
+			// 成员记录没登记上就同步撤掉快照：留着 org_id 会让用户归属一个
+			// org_members 里查无此人的企业——企业侧看不到这个成员，他却按企业分组走量。
+			if rbErr := model.DB.Model(&model.User{}).Where("id = ?", insertedUser.Id).
+				Updates(map[string]interface{}{"org_id": 0, "group": model.DefaultUserGroup}).Error; rbErr != nil {
+				common.SysLog(fmt.Sprintf("failed to clear organization snapshot for new user %d: %s", insertedUser.Id, rbErr.Error()))
+			}
+			if cacheErr := model.InvalidateUserCache(insertedUser.Id); cacheErr != nil {
+				common.SysLog(fmt.Sprintf("failed to invalidate user cache for new user %d: %s", insertedUser.Id, cacheErr.Error()))
+			}
+		}
 	}
 	// 生成默认令牌
 	if constant.GenerateDefaultToken {
@@ -307,23 +395,23 @@ func Register(c *gin.Context) {
 	return
 }
 
-func GetAllUsers(c *gin.Context) {
-	myRole := c.GetInt("role")
-	if myRole == common.RoleAgentUser {
-		// Agents can only see users in their own group
-		myGroup := c.GetString("group")
-		pageInfo := common.GetPageQuery(c)
-		users, total, err := model.SearchUsers("", myGroup, nil, nil, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		pageInfo.SetTotal(int(total))
-		pageInfo.SetItems(users)
-		common.ApiSuccess(c, pageInfo)
-		return
+// respondInviteCodeError 把邀请码类型化错误映射为 i18n 响应。
+func respondInviteCodeError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, model.ErrInviteCodeNotFound):
+		common.ApiErrorI18n(c, i18n.MsgInviteCodeNotFound)
+	case errors.Is(err, model.ErrInviteCodeDisabled):
+		common.ApiErrorI18n(c, i18n.MsgInviteCodeDisabled)
+	case errors.Is(err, model.ErrInviteCodeExpired):
+		common.ApiErrorI18n(c, i18n.MsgInviteCodeExpired)
+	case errors.Is(err, model.ErrInviteCodeExhausted):
+		common.ApiErrorI18n(c, i18n.MsgInviteCodeExhausted)
+	default:
+		common.ApiError(c, err)
 	}
+}
 
+func GetAllUsers(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	users, total, err := model.GetAllUsers(pageInfo)
 	if err != nil {
@@ -341,11 +429,9 @@ func GetAllUsers(c *gin.Context) {
 func SearchUsers(c *gin.Context) {
 	keyword := c.Query("keyword")
 	group := c.Query("group")
-	myRole := c.GetInt("role")
-	if myRole == common.RoleAgentUser {
-		// Agents can only search within their own group
-		group = c.GetString("group")
-	}
+	// 归属筛选：agent 命中代理商名下的人与其名下企业的成员，org 只命中该企业的成员。
+	agentKeyword := c.Query("agent")
+	orgKeyword := c.Query("org")
 	var role *int
 	if roleStr := c.Query("role"); roleStr != "" {
 		if parsed, err := strconv.Atoi(roleStr); err == nil {
@@ -359,7 +445,7 @@ func SearchUsers(c *gin.Context) {
 		}
 	}
 	pageInfo := common.GetPageQuery(c)
-	users, total, err := model.SearchUsers(keyword, group, role, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	users, total, err := model.SearchUsers(keyword, group, role, status, agentKeyword, orgKeyword, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -391,14 +477,10 @@ func GetUser(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionSameLevel)
 		return
 	}
-	if myRole == common.RoleAgentUser {
-		myGroup := c.GetString("group")
-		if user.Group != myGroup {
-			common.ApiErrorI18n(c, i18n.MsgUserNoPermissionSameLevel)
-			return
-		}
-	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
+	if attachErr := model.AttachCouponQuotaUsed([]*model.User{user}); attachErr != nil {
+		common.SysError("failed to attach coupon quota used: " + attachErr.Error())
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -513,33 +595,96 @@ func GetSelf(c *gin.Context) {
 	// 获取用户设置并提取sidebar_modules
 	userSetting := user.GetSetting()
 
+	// 企业（组织）上下文：前端据此决定是否展示"组织"入口以及是否按企业管理员渲染。
+	// 无企业时下发 org_id=0，不是错误状态。
+	orgId := 0
+	orgName := ""
+	orgRole := ""
+	// 成员子额度随 self 下发：前端创作功能门禁据此判断企业代付来源，
+	// 个人余额为 0 但子额度不限（limit<=0）或仍有剩余时不应拦截。
+	orgQuotaLimit := 0
+	orgQuotaUsed := 0
+	if org, member, orgErr := model.GetActiveOrganizationForUser(id); orgErr != nil {
+		common.SysLog(fmt.Sprintf("failed to load organization context for user %d: %s", id, orgErr.Error()))
+	} else if org != nil && member != nil {
+		orgId = org.Id
+		orgName = org.DisplayName
+		if orgName == "" {
+			orgName = org.Name
+		}
+		orgRole = member.OrgRole
+		orgQuotaLimit = member.QuotaLimit
+		orgQuotaUsed = member.QuotaUsed
+	}
+
+	// 代理商身份：前端据此决定是否展示"代理商控制台"入口（按 is_agent 而非角色 gating），
+	// 并拿到自己的授权配置（授权模型清单 + 每模型折扣下限）用于成员折扣编辑器。
+	// 仅启用状态的代理商才算数；查不到或已禁用一律按普通用户处理，不阻断。
+	isAgent := false
+	agentModelDiscounts := map[string]float64{}
+	agentMenuVisibility := []string{}
+	if agent, agentErr := model.GetAgentByUserId(id); agentErr == nil && agent != nil && agent.Status == model.AgentStatusEnabled {
+		isAgent = true
+		if floors := agent.ModelFloors(); floors != nil {
+			agentModelDiscounts = model.FilterDiscountsToOnlineModels(floors)
+		}
+		agentMenuVisibility = agent.MenuVisibilityList
+	}
+
+	// 本人按模型折扣明细：个人资料页徽章按模型列出自己的折扣，仅下发给本人。
+	// 无折扣时下发空对象，前端据此隐藏徽章。
+	selfModelDiscounts := model.FilterDiscountsToOnlineModels(common.ParseModelDiscounts(user.ModelDiscounts))
+
 	// 构建响应数据，包含用户信息和权限
+	if attachErr := model.AttachCouponQuotaUsed([]*model.User{user}); attachErr != nil {
+		common.SysError("failed to attach coupon quota used: " + attachErr.Error())
+	}
 	responseData := map[string]interface{}{
-		"id":                user.Id,
-		"username":          user.Username,
-		"display_name":      user.DisplayName,
-		"role":              user.Role,
-		"status":            user.Status,
-		"email":             user.Email,
-		"github_id":         user.GitHubId,
-		"discord_id":        user.DiscordId,
-		"oidc_id":           user.OidcId,
-		"wechat_id":         user.WeChatId,
-		"telegram_id":       user.TelegramId,
-		"group":             user.Group,
-		"quota":             user.Quota,
-		"used_quota":        user.UsedQuota,
-		"request_count":     user.RequestCount,
-		"aff_code":          user.AffCode,
-		"aff_count":         user.AffCount,
-		"aff_quota":         user.AffQuota,
-		"aff_history_quota": user.AffHistoryQuota,
-		"inviter_id":        user.InviterId,
-		"linux_do_id":       user.LinuxDOId,
-		"setting":           user.Setting,
-		"stripe_customer":   user.StripeCustomer,
-		"sidebar_modules":   userSetting.SidebarModules, // 正确提取sidebar_modules字段
-		"permissions":       permissions,                // 新增权限字段
+		"id":                         user.Id,
+		"username":                   user.Username,
+		"display_name":               user.DisplayName,
+		"role":                       user.Role,
+		"status":                     user.Status,
+		"email":                      user.Email,
+		"github_id":                  user.GitHubId,
+		"discord_id":                 user.DiscordId,
+		"oidc_id":                    user.OidcId,
+		"wechat_id":                  user.WeChatId,
+		"telegram_id":                user.TelegramId,
+		"group":                      user.Group,
+		"quota":                      user.Quota,
+		"used_quota":                 user.UsedQuota,
+		"request_count":              user.RequestCount,
+		"subscription_request_count": user.SubscriptionRequestCount,
+		"aff_code":                   user.AffCode,
+		"aff_count":                  user.AffCount,
+		"aff_quota":                  user.AffQuota,
+		"aff_history_quota":          user.AffHistoryQuota,
+		"inviter_id":                 user.InviterId,
+		"linux_do_id":                user.LinuxDOId,
+		"setting":                    user.Setting,
+		"stripe_customer":            user.StripeCustomer,
+		"sidebar_modules":            userSetting.SidebarModules, // 正确提取sidebar_modules字段
+		"permissions":                permissions,                // 新增权限字段
+		"org_id":                     orgId,
+		"org_name":                   orgName,
+		"org_role":                   orgRole,
+		"org_quota_limit":            orgQuotaLimit,
+		"org_quota_used":             orgQuotaUsed,
+		"coupon_quota_used":          user.CouponQuotaUsed,
+		// has_model_discount 仅告知本人“是否配有模型折扣”，前端据此决定使用日志
+		// 原价/折扣两列是否默认显示。
+		"has_model_discount": common.HasEffectiveModelDiscount(selfModelDiscounts),
+		// model_discounts 是本人按模型折扣明细 {模型名: 付费倍率}，供个人资料页
+		// 徽章展示；他人视角的接口不下发该字段。
+		"model_discounts": selfModelDiscounts,
+		"is_agent":        isAgent,
+		// agent_model_discounts 是本人作为代理商的授权配置 {模型名: 折扣下限}，
+		// 非代理商时为空对象。前端用它约束「成员折扣编辑器」的模型下拉与百分比下限。
+		"agent_model_discounts": agentModelDiscounts,
+		// agent_menu_visibility 是本人作为代理商被允许在侧栏看到的功能菜单键集合，
+		// 空数组表示全部隐藏（代理商默认只发展客户）。非代理商恒为空数组，前端据此不隐藏任何菜单。
+		"agent_menu_visibility": agentMenuVisibility,
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -559,25 +704,28 @@ func calculateUserPermissions(userRole int) map[string]interface{} {
 		// 超级管理员不需要边栏设置功能
 		permissions["sidebar_settings"] = false
 		permissions["sidebar_modules"] = map[string]interface{}{}
-	} else if userRole == common.RoleAgentUser {
-		// 代理可以设置边栏，但只能访问用户管理
-		permissions["sidebar_settings"] = true
-		permissions["sidebar_modules"] = map[string]interface{}{
-			"admin": map[string]interface{}{
-				"channel":      false,
-				"models":       false,
-				"redemption":   false,
-				"user":         true,
-				"setting":      false,
-				"subscription": false,
-			},
-		}
 	} else if userRole == common.RoleAdminUser {
 		// 管理员可以设置边栏，但不包含系统设置功能
 		permissions["sidebar_settings"] = true
 		permissions["sidebar_modules"] = map[string]interface{}{
 			"admin": map[string]interface{}{
 				"setting": false, // 管理员不能访问系统设置
+			},
+		}
+	} else if userRole == common.RoleUserManager {
+		// 用户管理员（运营）：边栏仅开放用户管理入口
+		permissions["sidebar_settings"] = true
+		permissions["sidebar_modules"] = map[string]interface{}{
+			"admin": map[string]interface{}{
+				"enabled":      true,
+				"channel":      false,
+				"models":       false,
+				"redemption":   false,
+				"user":         true,
+				"organization": false,
+				"setting":      false,
+				"subscription": false,
+				"log":          false,
 			},
 		}
 	} else {
@@ -600,6 +748,7 @@ func generateDefaultSidebarConfig(userRole int) string {
 		"enabled":    true,
 		"playground": true,
 		"chat":       true,
+		"prompt":     true,
 	}
 
 	// 控制台区域 - 所有用户都可以访问
@@ -614,41 +763,47 @@ func generateDefaultSidebarConfig(userRole int) string {
 
 	// 个人中心区域 - 所有用户都可以访问
 	defaultConfig["personal"] = map[string]interface{}{
-		"enabled":  true,
-		"topup":    true,
-		"personal": true,
+		"enabled":      true,
+		"topup":        true,
+		"personal":     true,
+		"organization": true,
 	}
 
 	// 管理员区域 - 根据角色决定
-	if userRole == common.RoleAgentUser {
-		// 代理只能访问用户管理
-		defaultConfig["admin"] = map[string]interface{}{
-			"enabled":    true,
-			"channel":    false,
-			"models":     false,
-			"redemption": false,
-			"user":       true,
-			"setting":    false,
-		}
-	} else if userRole == common.RoleAdminUser {
+	if userRole == common.RoleAdminUser {
 		// 管理员可以访问管理员区域，但不能访问系统设置
 		defaultConfig["admin"] = map[string]interface{}{
-			"enabled":    true,
-			"channel":    true,
-			"models":     true,
-			"redemption": true,
-			"user":       true,
-			"setting":    false, // 管理员不能访问系统设置
+			"enabled":      true,
+			"channel":      true,
+			"models":       true,
+			"redemption":   true,
+			"user":         true,
+			"organization": true,
+			"setting":      false, // 管理员不能访问系统设置
+		}
+	} else if userRole == common.RoleUserManager {
+		// 用户管理员（运营）：仅开放用户管理入口
+		defaultConfig["admin"] = map[string]interface{}{
+			"enabled":      true,
+			"channel":      false,
+			"models":       false,
+			"redemption":   false,
+			"user":         true,
+			"organization": false,
+			"setting":      false,
+			"subscription": false,
+			"log":          false,
 		}
 	} else if userRole == common.RoleRootUser {
 		// 超级管理员可以访问所有功能
 		defaultConfig["admin"] = map[string]interface{}{
-			"enabled":    true,
-			"channel":    true,
-			"models":     true,
-			"redemption": true,
-			"user":       true,
-			"setting":    true,
+			"enabled":      true,
+			"channel":      true,
+			"models":       true,
+			"redemption":   true,
+			"user":         true,
+			"organization": true,
+			"setting":      true,
 		}
 	}
 	// 普通用户不包含admin区域
@@ -673,6 +828,10 @@ func GetUserModels(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	// 代理商授权模型白名单：取**目标用户**的快照而不是当前请求者的上下文，
+	// 否则管理员代查成员可用模型时会看到自己的白名单。
+	// 过滤后的结果与分发层的拦截口径一致，避免“列表里能选、调用却 403”。
+	allowed := model.ResolveAllowedModels(user.AgentId, user.AllowedModels)
 	groups := service.GetUserUsableGroups(user.Group)
 	group := c.Query("group")
 	if group != "" {
@@ -688,7 +847,7 @@ func GetUserModels(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,
 			"message": "",
-			"data":    model.GetGroupEnabledModels(group),
+			"data":    allowed.Filter(model.GetGroupEnabledModels(group)),
 		})
 		return
 	}
@@ -704,7 +863,7 @@ func GetUserModels(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
-		"data":    models,
+		"data":    allowed.Filter(models),
 	})
 	return
 }
@@ -747,13 +906,6 @@ func UpdateUser(c *gin.Context) {
 	} else {
 		updatedUser.Role = originUser.Role
 	}
-	if myRole == common.RoleAgentUser {
-		myGroup := c.GetString("group")
-		if originUser.Group != myGroup {
-			common.ApiErrorI18n(c, i18n.MsgUserNoPermissionHigherLevel)
-			return
-		}
-	}
 	if !canManageTargetRole(myRole, originUser.Role) {
 		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionHigherLevel)
 		return
@@ -767,15 +919,20 @@ func UpdateUser(c *gin.Context) {
 		if err := updatedUser.EditWithTx(tx, updatePassword); err != nil {
 			return err
 		}
-		touched, err := updateAdminPermissionsForUserInTx(c, tx, updatedUser.Id, originUser.Role, updatedUser.AdminPermissions)
+		touched, err := updateAdminPermissionsForUserInTx(c, tx, updatedUser.Id, updatedUser.Role, updatedUser.AdminPermissions)
 		authzTouched = touched
 		return err
 	}); err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	// 管理员重置在外层事务提交后通知，回滚不撤销登录。
+	if updatePassword {
+		common.NotifyYunControlPasswordChanged(updatedUser.Id)
+	}
+
 	if authzTouched {
-		if err := authz.ReloadPolicy(); err != nil {
+		if err := authz.ReloadPolicyAndBroadcast(); err != nil {
 			common.ApiError(c, err)
 			return
 		}
@@ -833,6 +990,117 @@ func AdminClearUserBinding(c *gin.Context) {
 		"success": true,
 		"message": "success",
 	})
+}
+
+type adminBindUserEmailRequest struct {
+	Email string `json:"email"`
+}
+
+// AdminBindUserEmail 管理员为未绑定邮箱的账号（如管理员代创建的账号）补绑邮箱。
+// 已绑定的账号直接拒绝：邮箱是登录与找回密码的凭据，静默改写等于接管账号。
+func AdminBindUserEmail(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	var req adminBindUserEmailRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	email := model.NormalizeEmail(req.Email)
+	if err := common.Validate.Var(email, "required,email"); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	user, err := model.GetUserById(id, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if !canManageTargetRole(c.GetInt("role"), user.Role) {
+		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionSameLevel)
+		return
+	}
+	if user.Email != "" {
+		common.ApiErrorI18n(c, i18n.MsgUserEmailAlreadyBound)
+		return
+	}
+	if err := model.BindEmailToUser(user, email); err != nil {
+		if errors.Is(err, model.ErrEmailAlreadyTaken) {
+			common.ApiErrorI18n(c, i18n.MsgUserEmailAlreadyTaken)
+			return
+		}
+		common.ApiError(c, err)
+		return
+	}
+	recordManageAuditFor(c, user.Id, "user.email_bind", map[string]interface{}{
+		"username": user.Username,
+		"email":    email,
+	})
+	common.ApiSuccessI18n(c, i18n.MsgUpdateSuccess, nil)
+}
+
+type adminBindUserAgentRequest struct {
+	// AgentId 是 agents 表主键，0 表示解绑（恢复全模型访问、不再受白名单约束）。
+	AgentId int `json:"agent_id"`
+}
+
+// AdminBindUserAgent 管理员把用户绑定到代理商（agent_id），或传 0 解绑。
+// 绑定等价于该用户用代理商邀请码注册：成为其成员、受授权模型白名单约束、
+// 享受代理商为其配置的按模型折扣。agent_id 是权限字段，故只走此专用端点，
+// 不并入通用 UpdateUser，避免用户自行 PUT agent_id=0 绕开白名单。
+func AdminBindUserAgent(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	var req adminBindUserAgentRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	if req.AgentId < 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	user, err := model.GetUserById(id, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if !canManageTargetRole(c.GetInt("role"), user.Role) {
+		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionSameLevel)
+		return
+	}
+	// 绑定到具体代理商时校验其存在且启用；解绑（0）无需校验。
+	// 与注册消费邀请码不同：那里码已隐含一个有效代理商，这里是管理员直接指定 agent_id。
+	if req.AgentId > 0 {
+		agent, agentErr := model.GetAgentById(req.AgentId)
+		if agentErr != nil {
+			if errors.Is(agentErr, model.ErrAgentNotFound) {
+				common.ApiErrorI18n(c, i18n.MsgAgentNotFound)
+				return
+			}
+			common.ApiError(c, agentErr)
+			return
+		}
+		if agent.Status != model.AgentStatusEnabled {
+			common.ApiErrorI18n(c, i18n.MsgAgentDisabled)
+			return
+		}
+	}
+	if err := model.SetUserAgentBinding(user.Id, req.AgentId); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	recordManageAuditFor(c, user.Id, "user.agent_bind", map[string]interface{}{
+		"username": user.Username,
+		"agent_id": req.AgentId,
+	})
+	common.ApiSuccessI18n(c, i18n.MsgUpdateSuccess, nil)
 }
 
 func UpdateSelf(c *gin.Context) {
@@ -984,13 +1252,6 @@ func DeleteUser(c *gin.Context) {
 		return
 	}
 	myRole := c.GetInt("role")
-	if myRole == common.RoleAgentUser {
-		myGroup := c.GetString("group")
-		if originUser.Group != myGroup {
-			common.ApiErrorI18n(c, i18n.MsgUserNoPermissionHigherLevel)
-			return
-		}
-	}
 	if myRole <= originUser.Role {
 		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionHigherLevel)
 		return
@@ -1009,6 +1270,179 @@ func DeleteUser(c *gin.Context) {
 		"message": "",
 	})
 	return
+}
+
+// maxTokenRate 是 token 费率（计费倍率）的上限，同时约束折扣分子/分母各自的取值，防止异常放大。
+const maxTokenRate = 100
+
+// ceilTokenRate 把费率向上取整到 2 位小数（分），保证计费倍率只增不减，避免因截断/四舍五入而少收（扩损）。
+// 先按 1e-9 容差把浮点噪声吸附到最近整数，避免 1.16 这类本就是两位小数的值因 1.16*100=116.000…1 被误进位成 1.17。
+func ceilTokenRate(rate float64) float64 {
+	scaled := rate * 100
+	if rounded := math.Round(scaled); math.Abs(scaled-rounded) < 1e-9 {
+		scaled = rounded
+	}
+	return math.Ceil(scaled) / 100
+}
+
+// resolveTokenRateFromDiscounts 由客户期望折扣（分母）与渠道采购折扣（分子）计算 token 费率。
+// 费率 = 渠道采购折扣 / 客户期望折扣；结果向上取整到 2 位小数。
+// 两者皆为 0 表示清除费率（返回 0）；其余情况要求两者均为有限正数、各自不超上限，且费率落在 (0, maxTokenRate]。
+func resolveTokenRateFromDiscounts(expected, purchase float64) (float64, bool) {
+	for _, v := range []float64{expected, purchase} {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > maxTokenRate {
+			return 0, false
+		}
+	}
+	if expected == 0 && purchase == 0 {
+		return 0, true // 清除费率
+	}
+	if expected == 0 || purchase == 0 {
+		return 0, false // 单边为 0：分母（客户期望折扣）为 0 无意义，分子为 0 会把费率清零
+	}
+	rate := ceilTokenRate(purchase / expected)
+	if rate <= 0 || rate > maxTokenRate {
+		return 0, false
+	}
+	return rate, true
+}
+
+// UpdateUserTokenRate 管理员设置用户 token 消耗费率（接收客户期望折扣/渠道采购折扣，服务端算 rate=采购折扣/期望折扣；两者皆 0 表示清除恢复默认 1.0 倍）。
+// Only admin user can do this.
+func UpdateUserTokenRate(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	var req struct {
+		ExpectedDiscount float64 `json:"expected_discount"`
+		PurchaseDiscount float64 `json:"purchase_discount"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	rate, ok := resolveTokenRateFromDiscounts(req.ExpectedDiscount, req.PurchaseDiscount)
+	if !ok {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	user, err := model.GetUserById(id, false)
+	if err != nil {
+		common.ApiErrorI18n(c, i18n.MsgUserNotExists)
+		return
+	}
+	myRole := c.GetInt("role")
+	if !canManageTargetRole(myRole, user.Role) {
+		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionHigherLevel)
+		return
+	}
+	if err := model.UpdateUserTokenRate(id, rate, req.ExpectedDiscount, req.PurchaseDiscount); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	recordManageAuditFor(c, id, "user.token_rate", map[string]interface{}{
+		"token_rate":        rate,
+		"expected_discount": req.ExpectedDiscount,
+		"purchase_discount": req.PurchaseDiscount,
+	})
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+	})
+}
+
+// GetUserModelDiscounts 返回指定用户的按模型折扣（仅管理员）。
+func GetUserModelDiscounts(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	user, err := model.GetUserById(id, false)
+	if err != nil {
+		common.ApiErrorI18n(c, i18n.MsgUserNotExists)
+		return
+	}
+	if !canManageTargetRole(c.GetInt("role"), user.Role) {
+		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionHigherLevel)
+		return
+	}
+
+	discounts := model.FilterDiscountsToOnlineModels(common.ParseModelDiscounts(user.ModelDiscounts))
+	templateId, err := model.GetUserDiscountTemplateId(id)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"discounts": discounts, "template_id": templateId})
+}
+
+// UpdateUserModelDiscounts 保存指定用户的按模型折扣（仅管理员）。
+// 提交空对象视为清空折扣（恢复原价）。折扣仅影响钱包扣费，不影响订阅抵扣与充值赠送。
+func UpdateUserModelDiscounts(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	var req struct {
+		Discounts  map[string]float64 `json:"discounts"`
+		TemplateId int                `json:"template_id"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	normalized, err := common.NormalizeModelDiscounts(req.Discounts)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	user, err := model.GetUserById(id, false)
+	if err != nil {
+		common.ApiErrorI18n(c, i18n.MsgUserNotExists)
+		return
+	}
+	if !canManageTargetRole(c.GetInt("role"), user.Role) {
+		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionHigherLevel)
+		return
+	}
+
+	// 空配置落库为空串而非 "{}"，与历史“无折扣”数据一致。
+	discountsJSON := ""
+	if len(normalized) > 0 {
+		payload, err := common.Marshal(normalized)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		discountsJSON = string(payload)
+	}
+	// 套用未改动的模板以模板当前折扣为准并建立关联；否则按提交值保存并解除全部关联。
+	effective := normalized
+	linkTemplateId := 0
+	if req.TemplateId > 0 {
+		template, err := model.GetDiscountTemplateById(req.TemplateId)
+		if err != nil {
+			common.ApiErrorMsg(c, "折扣模板不存在")
+			return
+		}
+		discountsJSON = template.Discounts
+		effective = common.ParseModelDiscounts(template.Discounts)
+		linkTemplateId = req.TemplateId
+	}
+	if err := model.SetUserModelDiscountsWithTemplate(id, discountsJSON, linkTemplateId); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+
+	recordManageAuditFor(c, id, "user.model_discounts", map[string]interface{}{
+		"discounts":   effective,
+		"template_id": linkTemplateId,
+	})
+	common.ApiSuccessI18n(c, i18n.MsgUpdateSuccess, gin.H{"discounts": effective, "template_id": linkTemplateId})
 }
 
 func DeleteSelf(c *gin.Context) {
@@ -1059,10 +1493,6 @@ func CreateUser(c *gin.Context) {
 		DisplayName: user.DisplayName,
 		Role:        user.Role, // 保持管理员设置的角色
 	}
-	if myRole == common.RoleAgentUser {
-		// Agents can only create users in their own group
-		cleanUser.Group = c.GetString("group")
-	}
 	authzTouched := false
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {
 		if err := cleanUser.InsertWithTx(tx, 0); err != nil {
@@ -1076,7 +1506,7 @@ func CreateUser(c *gin.Context) {
 		return
 	}
 	if authzTouched {
-		if err := authz.ReloadPolicy(); err != nil {
+		if err := authz.ReloadPolicyAndBroadcast(); err != nil {
 			common.ApiError(c, err)
 			return
 		}
@@ -1115,12 +1545,34 @@ type ManageRequest struct {
 	Action string `json:"action"`
 	Value  int    `json:"value"`
 	Mode   string `json:"mode"`
+	// Mark 是调额时当场选择的资金性质：offline_recharge / offline_refund，
+	// 空串 = 测试额度。随审计日志落库，账单中心可事后更正。
+	Mark string `json:"mark"`
+}
+
+// normalizeQuotaAdjustMark 校验调额模式与资金性质是否自洽：线下充值只能是调增、
+// 线下退款只能是调减，覆盖模式不参与外部资金定性。返回空串表示按测试额度记账。
+func normalizeQuotaAdjustMark(mode, mark string) (string, error) {
+	if mark == "" {
+		return "", nil
+	}
+	switch mode {
+	case "add":
+		if mark == model.QuotaAdjustMarkOfflineRecharge {
+			return mark, nil
+		}
+	case "subtract":
+		if mark == model.QuotaAdjustMarkOfflineRefund {
+			return mark, nil
+		}
+	}
+	return "", errors.New("funding mark does not match the adjust mode")
 }
 
 // ManageUser Only admin user can do this
 func ManageUser(c *gin.Context) {
 	var req ManageRequest
-	err := json.NewDecoder(c.Request.Body).Decode(&req)
+	err := common.DecodeJson(c.Request.Body, &req)
 
 	if err != nil {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
@@ -1136,26 +1588,18 @@ func ManageUser(c *gin.Context) {
 		return
 	}
 	myRole := c.GetInt("role")
-	if myRole == common.RoleAgentUser {
-		myGroup := c.GetString("group")
-		if user.Group != myGroup {
-			common.ApiErrorI18n(c, i18n.MsgUserNoPermissionHigherLevel)
-			return
-		}
-		// Agents cannot adjust user quota
-		if req.Action == "add_quota" {
-			common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
-			return
-		}
-		// Agents cannot promote or demote users
-		if req.Action == "promote" || req.Action == "demote" {
-			common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
-			return
-		}
-	}
 	if !canManageTargetRole(myRole, user.Role) {
 		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionHigherLevel)
 		return
+	}
+	// 用户管理员（运营）仅允许启用/禁用/删除；调额、升/降角色等一律拒绝。
+	if myRole < common.RoleAdminUser {
+		switch req.Action {
+		case "enable", "disable", "delete":
+		default:
+			common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
+			return
+		}
 	}
 	switch req.Action {
 	case "disable":
@@ -1204,6 +1648,11 @@ func ManageUser(c *gin.Context) {
 		}
 		user.Role = common.RoleCommonUser
 	case "add_quota":
+		mark, err := normalizeQuotaAdjustMark(req.Mode, req.Mark)
+		if err != nil {
+			common.ApiErrorI18n(c, i18n.MsgUserQuotaMarkInvalid)
+			return
+		}
 		switch req.Mode {
 		case "add":
 			if req.Value <= 0 {
@@ -1214,9 +1663,14 @@ func ManageUser(c *gin.Context) {
 				common.ApiError(c, err)
 				return
 			}
-			recordManageAuditFor(c, user.Id, "user.quota_add", map[string]interface{}{
-				"quota": logger.LogQuota(req.Value),
-			})
+			params := map[string]interface{}{
+				"quota":       logger.LogQuota(req.Value),
+				"quota_value": req.Value,
+			}
+			if mark != "" {
+				params["mark"] = mark
+			}
+			recordManageAuditFor(c, user.Id, "user.quota_add", params)
 		case "subtract":
 			if req.Value <= 0 {
 				common.ApiErrorI18n(c, i18n.MsgUserQuotaChangeZero)
@@ -1226,9 +1680,14 @@ func ManageUser(c *gin.Context) {
 				common.ApiError(c, err)
 				return
 			}
-			recordManageAuditFor(c, user.Id, "user.quota_subtract", map[string]interface{}{
-				"quota": logger.LogQuota(req.Value),
-			})
+			params := map[string]interface{}{
+				"quota":       logger.LogQuota(req.Value),
+				"quota_value": req.Value,
+			}
+			if mark != "" {
+				params["mark"] = mark
+			}
+			recordManageAuditFor(c, user.Id, "user.quota_subtract", params)
 		case "override":
 			oldQuota := user.Quota
 			if err := model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("quota", req.Value).Error; err != nil {
@@ -1236,8 +1695,10 @@ func ManageUser(c *gin.Context) {
 				return
 			}
 			recordManageAuditFor(c, user.Id, "user.quota_override", map[string]interface{}{
-				"from": logger.LogQuota(oldQuota),
-				"to":   logger.LogQuota(req.Value),
+				"from":       logger.LogQuota(oldQuota),
+				"to":         logger.LogQuota(req.Value),
+				"from_value": oldQuota,
+				"to_value":   req.Value,
 			})
 		default:
 			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
@@ -1263,7 +1724,7 @@ func ManageUser(c *gin.Context) {
 			return
 		}
 		if authzTouched {
-			if err := authz.ReloadPolicy(); err != nil {
+			if err := authz.ReloadPolicyAndBroadcast(); err != nil {
 				common.ApiError(c, err)
 				return
 			}
@@ -1398,6 +1859,11 @@ func TopUp(c *gin.Context) {
 	}
 
 	id := c.GetInt("id")
+	// 企业钱包守卫：禁用个人账户时兑换码不得入个人钱包（子账号永远拦截）
+	if denyKey := checkOrgPersonalWalletPermission(id); denyKey != "" {
+		common.ApiErrorI18n(c, denyKey)
+		return
+	}
 	lock := getTopUpLock(id)
 	if !lock.TryLock() {
 		common.ApiErrorI18n(c, i18n.MsgUserTopUpProcessing)

@@ -31,6 +31,7 @@ export interface QuotaDataItem {
   token_used?: number
   count?: number
   quota?: number
+  coupon_quota?: number
 }
 
 export interface FlowQuotaDataItem {

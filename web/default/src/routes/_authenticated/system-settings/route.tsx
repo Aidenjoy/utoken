@@ -19,16 +19,56 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { SystemSettings } from '@/features/system-settings'
+import {
+  ADMIN_PERMISSION_RESOURCES,
+  SYSTEM_SETTINGS_SECTIONS,
+  getFirstGrantedSettingsSection,
+  hasPermission,
+} from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
-export const Route = createFileRoute('/_authenticated/system-settings')({
-  beforeLoad: () => {
-    const { auth } = useAuthStore.getState()
+const SETTINGS_INDEX_PATH = {
+  site: '/system-settings/site',
+  auth: '/system-settings/auth',
+  billing: '/system-settings/billing',
+  models: '/system-settings/models',
+  security: '/system-settings/security',
+  content: '/system-settings/content',
+  operations: '/system-settings/operations',
+} as const
 
-    if (auth.user?.role !== ROLE.SUPER_ADMIN) {
+export const Route = createFileRoute('/_authenticated/system-settings')({
+  beforeLoad: ({ location }) => {
+    const { auth } = useAuthStore.getState()
+    const user = auth.user
+
+    if (!user || user.role < ROLE.ADMIN) {
+      throw redirect({ to: '/403' })
+    }
+    if (user.role === ROLE.SUPER_ADMIN) {
+      return
+    }
+
+    const firstGrantedSection = getFirstGrantedSettingsSection(user)
+    if (!firstGrantedSection) {
+      throw redirect({ to: '/403' })
+    }
+
+    const requestedPath = location.pathname.split('/')[2]
+    const requestedSection = SYSTEM_SETTINGS_SECTIONS.find(
+      (section) => section.path === requestedPath
+    )
+    const canOpenRequestedSection =
+      requestedSection &&
+      hasPermission(
+        user,
+        ADMIN_PERMISSION_RESOURCES.SETTINGS,
+        requestedSection.action
+      )
+    if (!canOpenRequestedSection) {
       throw redirect({
-        to: '/403',
+        to: SETTINGS_INDEX_PATH[firstGrantedSection],
       })
     }
   },

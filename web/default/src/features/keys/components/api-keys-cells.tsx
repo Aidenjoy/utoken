@@ -16,7 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, Copy, Loader2 } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { Check, Copy, Loader2, TriangleAlert } from 'lucide-react'
 import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -30,13 +31,23 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { getAssetProviders } from '@/features/playground/api'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
 
-import { type ApiKey } from '../types'
+import { updateApiKeyChannel } from '../api'
+import { ERROR_MESSAGES } from '../constants'
+import type { ApiKey } from '../types'
 import { useApiKeys } from './api-keys-provider'
 
 export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
@@ -77,6 +88,16 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
       if (ok) markKeyCopied(apiKey.id)
     }
   }, [resolvedFullKey, resolveRealKey, apiKey.id, markKeyCopied, t])
+
+  let copyIcon = <Copy className='size-3.5' />
+  let copyTooltip = t('Copy API key')
+  if (isLoading) {
+    copyIcon = <Loader2 className='size-3.5 animate-spin' />
+    copyTooltip = t('Loading...')
+  } else if (isCopied) {
+    copyIcon = <Check className='size-3.5 text-green-600' />
+    copyTooltip = t('Copied!')
+  }
 
   return (
     <div className='flex max-w-full min-w-0 items-center'>
@@ -135,23 +156,61 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
             />
           }
         >
-          {isLoading ? (
-            <Loader2 className='size-3.5 animate-spin' />
-          ) : isCopied ? (
-            <Check className='size-3.5 text-green-600' />
-          ) : (
-            <Copy className='size-3.5' />
-          )}
+          {copyIcon}
         </TooltipTrigger>
-        <TooltipContent>
-          {isLoading
-            ? t('Loading...')
-            : isCopied
-              ? t('Copied!')
-              : t('Copy API key')}
-        </TooltipContent>
+        <TooltipContent>{copyTooltip}</TooltipContent>
       </Tooltip>
     </div>
+  )
+}
+
+export function ApiKeyTypeCell({ apiKey }: { apiKey: ApiKey }) {
+  const { t } = useTranslation()
+  const labels = {
+    '': t('Legacy Key'),
+    language: t('Language Model'),
+    image: t('Image Model'),
+    video: t('Video Model'),
+  }
+
+  return (
+    <StatusBadge
+      label={labels[apiKey.key_type || '']}
+      variant='neutral'
+      copyable={false}
+      className='-ml-1.5'
+    />
+  )
+}
+
+export function VideoKeyConfigCell({ apiKey }: { apiKey: ApiKey }) {
+  const { t } = useTranslation()
+
+  if (apiKey.key_type !== 'video') {
+    return <span className='text-muted-foreground text-xs'>-</span>
+  }
+
+  const model = apiKey.video_model || '-'
+  const quality = apiKey.video_4k ? '4K' : t('Standard')
+
+  // 模型名过长截断时，悬停展示完整模型名与分辨率档位
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<div className='flex min-w-0 items-center gap-2' />}
+      >
+        <span className='min-w-0 truncate font-mono text-xs'>{model}</span>
+        <StatusBadge
+          label={quality}
+          variant={apiKey.video_4k ? 'info' : 'neutral'}
+          copyable={false}
+          className='shrink-0'
+        />
+      </TooltipTrigger>
+      <TooltipContent side='top' className='max-w-xs break-all'>
+        {model} · {quality}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -232,5 +291,90 @@ export function IpRestrictionsCell({ apiKey }: { apiKey: ApiKey }) {
         </div>
       </TooltipContent>
     </Tooltip>
+  )
+}
+
+export function ChannelBindingCell({ apiKey }: { apiKey: ApiKey }) {
+  const { t } = useTranslation()
+  const { triggerRefresh, canManage } = useApiKeys()
+  const [saving, setSaving] = useState(false)
+  const { data: assetProviders } = useQuery({
+    queryKey: ['asset-providers'],
+    queryFn: getAssetProviders,
+    staleTime: 0,
+  })
+
+  const boundId = apiKey.channel_id ?? 0
+  // 渠道状态非启用（含 0=渠道行已删除）时标记受影响密钥，兜底 auto_ban 等自动禁用场景
+  const channelOffline =
+    boundId > 0 &&
+    apiKey.channel_status !== undefined &&
+    apiKey.channel_status !== 1
+  const providers = assetProviders ?? []
+  const boundInList = providers.some((p) => p.id === boundId)
+
+  const handleChange = useCallback(
+    async (channelId: number) => {
+      if (!canManage || channelId === (apiKey.channel_id ?? 0)) return
+      setSaving(true)
+      try {
+        const res = await updateApiKeyChannel(apiKey.id, channelId)
+        if (res.success) {
+          triggerRefresh()
+        } else {
+          toast.error(res.message || t(ERROR_MESSAGES.UNEXPECTED))
+        }
+      } catch {
+        toast.error(t(ERROR_MESSAGES.UNEXPECTED))
+      } finally {
+        setSaving(false)
+      }
+    },
+    [apiKey.id, apiKey.channel_id, canManage, triggerRefresh, t]
+  )
+
+  return (
+    <div className='flex flex-col gap-1'>
+      <Select
+        value={String(boundId)}
+        onValueChange={(v) => void handleChange(Number(v))}
+        disabled={saving || !canManage}
+      >
+        <SelectTrigger className='h-8 w-[150px] text-xs'>
+          <SelectValue placeholder={t('Not bound')} />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value='0'>{t('Not bound')}</SelectItem>
+          {/* 已下线/删除的渠道不在候选列表里，补一项保证当前绑定可回显 */}
+          {boundId > 0 && !boundInList && (
+            <SelectItem value={String(boundId)}>
+              {apiKey.channel_name || t('Channel')} (#{boundId})
+            </SelectItem>
+          )}
+          {providers.map((p) => (
+            <SelectItem key={p.id} value={String(p.id)}>
+              {p.name} (#{p.id})
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {channelOffline && (
+        <Tooltip>
+          <TooltipTrigger render={<span className='w-fit' />}>
+            <StatusBadge
+              label={t('Channel offline')}
+              variant='warning'
+              icon={TriangleAlert}
+              copyable={false}
+            />
+          </TooltipTrigger>
+          <TooltipContent className='max-w-xs'>
+            {t(
+              'The bound channel is offline or deleted. Rebind this key to a working channel.'
+            )}
+          </TooltipContent>
+        </Tooltip>
+      )}
+    </div>
   )
 }

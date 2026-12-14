@@ -90,6 +90,11 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	if relayInfo.UsePrice {
 		return nil
 	}
+	// 券计费在会话结束时由 PostWssConsumeQuota -> SettleBilling 一次性结算，
+	// 这里不能再按段扣钱包，否则既误查钱包余额又与券结算重复扣费。
+	if relayInfo.BillingSource == BillingSourceCoupon {
+		return nil
+	}
 	userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
 	if err != nil {
 		return err
@@ -139,11 +144,12 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	quota, clamp := calculateAudioQuota(quotaInfo)
 	noteQuotaClamp(relayInfo, clamp)
 
-	if userQuota < quota {
+	quota = ApplySubscriptionMarkup(relayInfo, quota)
+	if relayInfo.BillingSource != BillingSourceSubscription && userQuota < quota {
 		return fmt.Errorf("user quota is not enough, user quota: %s, need quota: %s", logger.FormatQuota(userQuota), logger.FormatQuota(quota))
 	}
 
-	if !token.UnlimitedQuota && token.RemainQuota < quota {
+	if relayInfo.BillingSource != BillingSourceSubscription && !token.UnlimitedQuota && token.RemainQuota < quota {
 		return fmt.Errorf("token quota is not enough, token remain quota: %s, need quota: %s", logger.FormatQuota(token.RemainQuota), logger.FormatQuota(quota))
 	}
 
@@ -205,6 +211,18 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	if tieredOk {
 		quota = tieredQuota
 	}
+	// 纯官方价（分组倍率取 1）供上游支付快照；分层命中时用表达式分组前结果。
+	officialInfo := quotaInfo
+	officialInfo.GroupRatio = 1
+	officialInfo.ModelPrice = modelPrice
+	official, _ := calculateAudioQuota(officialInfo)
+	officialQuota := decimal.NewFromInt(int64(official))
+	if tieredOk {
+		officialQuota = decimal.NewFromFloat(tieredResult.ActualQuotaBeforeGroup)
+	}
+	// 用户按模型折扣：实时（WSS）结算同样打折，折前额度记入日志。
+	quota, quotaBeforeDiscount := applyUserModelDiscount(relayInfo, quota)
+	quota = ApplySubscriptionMarkup(relayInfo, quota)
 
 	totalTokens := usage.TotalTokens
 	var logContent string
@@ -220,12 +238,18 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 		// in this case, must be some error happened
 		// we cannot just return, because we may have to return the pre-consumed quota
 		quota = 0
+		quotaBeforeDiscount = 0
 		logContent += "（可能是上游超时）"
 		logger.LogError(ctx, fmt.Sprintf("total tokens is 0, cannot consume quota, userId %d, channelId %d, "+
 			"tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, modelName, relayInfo.FinalPreConsumedQuota))
 	} else {
-		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, quota)
-		model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
+		model.UpdateUserConsumption(relayInfo.UserId, quota, relayInfo.BillingSource == BillingSourceSubscription, relayInfo.BillingSource == BillingSourceOrganization, true)
+		if relayInfo.BillingSource != BillingSourceSubscription {
+			model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
+		}
+		if relayInfo.ChannelId > 0 && !relayInfo.CacheHit {
+			model.AccumulateChannelUpstreamCost(relayInfo.ChannelId, modelName, usage.InputTokens, usage.OutputTokens)
+		}
 	}
 
 	if err := SettleBilling(ctx, relayInfo, quota); err != nil {
@@ -242,6 +266,10 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 		InjectTieredBillingInfo(other, relayInfo, tieredResult)
 	}
 	attachQuotaSaturation(ctx, relayInfo, other)
+	appendModelDiscountInfo(other, relayInfo.ModelDiscountRatio(), quotaBeforeDiscount)
+	if totalTokens > 0 {
+		attachUpstreamPaid(other, relayInfo.ChannelId, modelName, officialQuota)
+	}
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     usage.InputTokens,
@@ -328,6 +356,18 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	if tieredOk {
 		quota = tieredQuota
 	}
+	// 纯官方价（分组倍率取 1）供上游支付快照；分层命中时用表达式分组前结果。
+	officialInfo := quotaInfo
+	officialInfo.GroupRatio = 1
+	officialInfo.ModelPrice = modelPrice
+	official, _ := calculateAudioQuota(officialInfo)
+	officialQuota := decimal.NewFromInt(int64(official))
+	if tieredOk {
+		officialQuota = decimal.NewFromFloat(tieredResult.ActualQuotaBeforeGroup)
+	}
+	// 用户按模型折扣：音频结算同样打折，折前额度记入日志。
+	quota, quotaBeforeDiscount := applyUserModelDiscount(relayInfo, quota)
+	quota = ApplySubscriptionMarkup(relayInfo, quota)
 
 	totalTokens := usage.TotalTokens
 	var logContent string
@@ -343,12 +383,18 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		// in this case, must be some error happened
 		// we cannot just return, because we may have to return the pre-consumed quota
 		quota = 0
+		quotaBeforeDiscount = 0
 		logContent += "（可能是上游超时）"
 		logger.LogError(ctx, fmt.Sprintf("total tokens is 0, cannot consume quota, userId %d, channelId %d, "+
 			"tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, relayInfo.OriginModelName, relayInfo.FinalPreConsumedQuota))
 	} else {
-		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, quota)
-		model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
+		model.UpdateUserConsumption(relayInfo.UserId, quota, relayInfo.BillingSource == BillingSourceSubscription, relayInfo.BillingSource == BillingSourceOrganization, true)
+		if relayInfo.BillingSource != BillingSourceSubscription {
+			model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
+		}
+		if relayInfo.ChannelId > 0 && !relayInfo.CacheHit {
+			model.AccumulateChannelUpstreamCost(relayInfo.ChannelId, relayInfo.OriginModelName, usage.PromptTokens, usage.CompletionTokens)
+		}
 	}
 
 	if err := SettleBilling(ctx, relayInfo, quota); err != nil {
@@ -365,6 +411,10 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		InjectTieredBillingInfo(other, relayInfo, tieredResult)
 	}
 	attachQuotaSaturation(ctx, relayInfo, other)
+	appendModelDiscountInfo(other, relayInfo.ModelDiscountRatio(), quotaBeforeDiscount)
+	if totalTokens > 0 {
+		attachUpstreamPaid(other, relayInfo.ChannelId, relayInfo.OriginModelName, officialQuota)
+	}
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     usage.PromptTokens,
@@ -391,9 +441,12 @@ func PreConsumeTokenQuota(relayInfo *relaycommon.RelayInfo, quota int) error {
 	if relayInfo.IsPlayground {
 		return nil
 	}
-	//if relayInfo.TokenUnlimited {
-	//	return nil
-	//}
+	// 无限额度令牌没有余额上限：预扣与结算都不得触碰其 remain_quota。
+	// 否则异步任务（ForcePreConsume 关闭信任旁路）会因 remain_quota<=0
+	// 在 DecreaseTokenQuota 处被误判为余额不足（insufficient token quota）。
+	if relayInfo.TokenUnlimited {
+		return nil
+	}
 	token, err := model.GetTokenByKey(relayInfo.TokenKey, false)
 	if err != nil {
 		return err
@@ -434,7 +487,9 @@ func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQu
 		}
 	}
 
-	if !relayInfo.IsPlayground {
+	// 无限额度令牌不做令牌级扣减，与 PreConsumeTokenQuota 的旁路保持对称，
+	// 避免结算把 remain_quota 越扣越负。
+	if relayInfo.BillingSource != BillingSourceSubscription && !relayInfo.IsPlayground && !relayInfo.TokenUnlimited {
 		if quota > 0 {
 			err = model.DecreaseTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, quota)
 		} else {

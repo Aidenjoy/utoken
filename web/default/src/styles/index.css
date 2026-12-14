@@ -108,6 +108,16 @@ For commercial licensing, please contact support@quantumnous.com
   }
 }
 
+/* 视频工厂生成中光条（镜头图片/视频生成卡片） */
+@keyframes light-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(280%);
+  }
+}
+
 /* Override auto-skeleton-react inline styles with Vercel shimmer */
 .auto-skeleton-fade [class^='skeleton-'] {
   background: linear-gradient(
@@ -610,6 +620,427 @@ For commercial licensing, please contact support@quantumnous.com
   .terminal-demo-spin,
   .terminal-demo-pulse {
     animation: none !important;
+  }
+}
+
+/* 首页独立色板：不影响控制台主题或自定义首页。 */
+.home-page {
+  --home-paper: #fbfbfd;
+  --home-ink: #1d1d1f;
+  --home-muted: #6e6e73;
+  --home-blue: #245bdb;
+  color: var(--home-ink);
+  background: var(--home-paper);
+  font-family:
+    'Public Sans Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  text-align: center;
+}
+
+.dark .home-page {
+  --home-paper: #0e1116;
+  --home-ink: #f5f5f7;
+  --home-muted: #a1a1a6;
+  --home-blue: #8fb0ff;
+}
+
+.home-page .home-container {
+  width: min(100% - 3rem, 1080px);
+  margin-inline: auto;
+}
+
+/* 整页保持首屏的深色影院基调，向下滚动不再回到浅色，避免头重脚轻。
+   首页恒定深色，故在此强制深色色板，覆盖上方浅色默认值。 */
+.home-page {
+  --home-paper: #090c12;
+  --home-ink: #f5f5f7;
+  --home-muted: #a1a1a6;
+  --home-blue: #8fb0ff;
+  background: #090c12;
+  color: var(--home-ink);
+}
+
+.home-page .home-muted {
+  color: var(--home-muted);
+}
+
+.home-page .home-hero {
+  position: relative;
+  display: flex;
+  /* 老内核不认 svh（Chrome <108）时回退到 vh，保证满屏结构不塌 */
+  min-height: 100vh;
+  min-height: 100svh;
+  align-items: center;
+  overflow: hidden;
+  padding-block: 128px 96px;
+  background: #090c12;
+  color: #ffffff;
+}
+.home-page .home-hero-media,
+.home-page .home-hero-overlay {
+  position: absolute;
+  inset: 0;
+}
+.home-page .home-hero-media img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  animation: home-hero-fade 30s linear infinite;
+}
+.home-page .home-hero-media img:nth-child(1) {
+  animation-delay: 0s;
+}
+.home-page .home-hero-media img:nth-child(2) {
+  animation-delay: 6s;
+}
+.home-page .home-hero-media img:nth-child(3) {
+  animation-delay: 12s;
+}
+.home-page .home-hero-media img:nth-child(4) {
+  animation-delay: 18s;
+}
+.home-page .home-hero-media img:nth-child(5) {
+  animation-delay: 24s;
+}
+@keyframes home-hero-fade {
+  0% {
+    opacity: 0;
+    transform: scale(1);
+  }
+  4% {
+    opacity: 1;
+  }
+  20% {
+    opacity: 1;
+  }
+  26% {
+    opacity: 0;
+    transform: scale(1.07);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.07);
+  }
+}
+.home-page .home-hero-overlay {
+  background: linear-gradient(
+    to bottom,
+    rgba(5, 8, 15, 0.64),
+    rgba(5, 8, 15, 0.3) 36%,
+    rgba(5, 8, 15, 0.42) 68%,
+    rgba(5, 8, 15, 0.7)
+  );
+}
+.home-page .home-hero-content {
+  position: relative;
+  z-index: 1;
+}
+.home-page .home-hero .home-sub {
+  color: rgba(255, 255, 255, 0.82);
+}
+.home-page .home-hero .home-text-link {
+  color: #ffffff;
+}
+.home-page .home-hero :is(a, button):focus-visible {
+  outline-color: #ffffff;
+}
+.home-page .home-title {
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+.home-page .home-title-line {
+  display: block;
+}
+/* 第一行收小、降重，与第二行形成大小层级而不是仅靠颜色区分 */
+.home-page .home-title-line:first-child {
+  font-size: clamp(1.75rem, 4.2vw, 3.125rem);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.home-page .home-title-gradient {
+  font-size: clamp(2.75rem, 6.8vw, 5.25rem);
+  background: linear-gradient(90deg, #a78bfa 0%, #818cf8 48%, #60a5fa 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+.home-page .home-sub {
+  max-width: 44rem;
+  margin: 24px auto 0;
+  color: var(--home-muted);
+  font-size: clamp(1.05rem, 1.6vw, 1.3rem);
+  line-height: 1.6;
+  text-wrap: balance;
+}
+.home-page .home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 18px 28px;
+  margin-top: 36px;
+}
+
+.home-page .home-button-primary {
+  background: #245bdb;
+  border: 1px solid #245bdb;
+  color: #ffffff;
+  box-shadow: none;
+}
+.home-page .home-button-primary:hover {
+  background: #1949b5;
+  border-color: #1949b5;
+}
+.home-page .home-text-link {
+  color: var(--home-blue);
+}
+.home-page a.home-text-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
+.home-page :is(a, button):focus-visible {
+  outline: 2px solid var(--home-blue);
+  outline-offset: 4px;
+}
+
+.home-page .home-section {
+  padding-block: clamp(84px, 13vh, 140px);
+}
+.home-page .home-heading {
+  font-size: clamp(2rem, 4vw, 3.25rem);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.home-page .home-section .home-text-link {
+  display: inline-block;
+  margin-top: 30px;
+}
+
+/* --- Capability cards: four product lines, each with its own still.
+   Second screen of the page: full-bleed and one viewport tall on desktop,
+   mirroring the hero; on phones each card becomes a full page. --- */
+.home-page .home-caps {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100svh;
+  /* 覆盖 .home-section 的基 padding，第二屏高度完全由内容+满屏约束决定 */
+  padding-block: 0;
+}
+.home-page .home-caps-inner {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  margin-inline: auto;
+  padding-block: clamp(56px, 9vh, 96px) clamp(28px, 4vh, 48px);
+  padding-inline: clamp(20px, 4vw, 56px);
+}
+.home-page .home-caps-head {
+  margin-bottom: clamp(32px, 5vh, 56px);
+}
+.home-page .home-caps-sub {
+  max-width: 44rem;
+  margin: 18px auto 0;
+  font-size: clamp(1rem, 1.4vw, 1.15rem);
+  line-height: 1.6;
+  text-wrap: balance;
+}
+.home-page .home-caps-grid {
+  display: grid;
+  gap: clamp(16px, 1.6vw, 28px);
+  grid-template-columns: 1fr;
+}
+.home-page .home-cap-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 18px;
+  background: #0b0f16;
+  padding: 24px;
+  text-align: left;
+}
+.home-page .home-cap-eyebrow {
+  color: var(--home-blue);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+.home-page .home-cap-card-title {
+  margin-top: 10px;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+.home-page .home-cap-card-desc {
+  margin-top: 12px;
+  color: var(--home-muted);
+  font-size: 0.9rem;
+  line-height: 1.65;
+}
+.home-page .home-cap-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.home-page .home-cap-chips li {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 0.75rem;
+  color: var(--home-muted);
+}
+.home-page .home-cap-card-media {
+  margin-top: auto;
+  padding-top: 18px;
+}
+.home-page .home-cap-card-media img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+}
+@media (min-width: 680px) {
+  .home-page .home-caps-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (min-width: 1100px) {
+  .home-page .home-caps-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+/* 移动端：四张卡片各自占满一整屏，配合根滚动吸附形成翻页感。 */
+@media (max-width: 679px) {
+  html {
+    scroll-snap-type: y proximity;
+  }
+  .home-page .home-caps {
+    justify-content: flex-start;
+    min-height: 0;
+    padding-block: 0;
+  }
+  .home-page .home-caps-head {
+    margin-bottom: 0;
+    padding: clamp(56px, 9vh, 80px) 20px 28px;
+  }
+  .home-page .home-caps-inner {
+    padding-block: 0;
+  }
+  .home-page .home-caps-grid {
+    gap: 0;
+  }
+  .home-page .home-cap-card {
+    min-height: 100vh;
+    min-height: 100svh;
+    border: 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 0;
+    /* 顶部留出固定导航高度，吸附停顿时眉标不被导航遮挡 */
+    padding: 84px 20px 24px;
+    scroll-snap-align: start;
+  }
+  .home-page .home-cap-card-media {
+    flex: 1;
+    min-height: 0;
+    padding-top: 20px;
+  }
+  .home-page .home-cap-card-media img {
+    height: 100%;
+    aspect-ratio: auto;
+  }
+}
+
+/* --- Vendor strip: quiet hairline row pinned to the bottom of screen two --- */
+.home-page .home-caps-vendors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 32px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 16px clamp(20px, 4vw, 56px) 20px;
+}
+.home-page .home-caps-vendors-label {
+  color: var(--home-muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+.home-page .home-caps-vendors-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: rgba(245, 245, 247, 0.62);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.home-page .home-caps-vendors .home-text-link {
+  margin-top: 0;
+  font-size: 0.8125rem;
+}
+@media (max-width: 679px) {
+  .home-page .home-caps-vendors {
+    flex-direction: column;
+    justify-content: center;
+    gap: 10px;
+    padding-block: 20px 24px;
+    text-align: center;
+  }
+  .home-page .home-caps-vendors-list {
+    justify-content: center;
+    gap: 6px 20px;
+  }
+}
+
+/* --- Slim footer row on the dark home page --- */
+.home-footer {
+  background: #090c12;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+.home-footer,
+.home-footer a,
+.home-footer span,
+.home-footer div {
+  color: rgba(245, 245, 247, 0.45);
+}
+.home-footer a:hover {
+  color: #f5f5f7;
+}
+
+@media (max-width: 639px) {
+  .home-page .home-hero {
+    padding-block: 104px 64px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-page *,
+  .home-page *::before,
+  .home-page *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  /* 关闭轮播动画后保留首帧作为静态背景。 */
+  .home-page .home-hero-media img:first-child {
+    opacity: 1;
   }
 }
 

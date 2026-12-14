@@ -29,13 +29,56 @@ type ModelRequest struct {
 	Group string `json:"group,omitempty"`
 }
 
+// agentModelForbidden 执行代理商授权模型白名单：归属于代理商的用户只能调用
+// 该代理商授权清单内的模型。返回 true 表示请求已被拒绝（响应已写入），
+// 调用方应立即 return。
+//
+// 抽成独立函数而不是内联在 Distribute 里，是因为这段判定有四种分支
+// （无归属放行 / 授权命中放行 / 未授权拒绝 / 快照缺失 fail-open），
+// 而 Distribute 本体要跑通需要渠道、令牌、分组等一整套夹具，无法单独验证它。
+//
+// modelName 为空时放行：mj/suno 的任务查询类请求 shouldSelectChannel=false，
+// 模型名未必在请求体里，此时按空名拒绝会误伤这些查询接口。
+func agentModelForbidden(c *gin.Context, modelName string) bool {
+	if modelName == "" {
+		return false
+	}
+	agentId := common.GetContextKeyInt(c, constant.ContextKeyUserAgentId)
+	if agentId <= 0 {
+		return false
+	}
+	allowed := model.ResolveAllowedModels(agentId, common.GetContextKeyString(c, constant.ContextKeyUserAllowedModels))
+	if len(allowed) == 0 {
+		// 代理行缺失或配置损坏：fail-open 放行。白名单查不到就拒绝会让
+		// 一处配置异常放大成该代理商全部成员断服，代价远高于放行。
+		// 正常流程走不到这里：DeleteAgent 会主动把成员 agent_id 解绑。
+		common.SysError(fmt.Sprintf("agent %d has no resolvable model allowlist, fail-open for user %d", agentId, c.GetInt("id")))
+		return false
+	}
+	if allowed.Allows(modelName) {
+		return false
+	}
+	abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorUserModelForbidden, map[string]any{"Model": modelName}), types.ErrorCodeModelNotFound)
+	return true
+}
+
 func Distribute() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		var channel *model.Channel
 		channelId, ok := common.GetContextKey(c, constant.ContextKeyTokenSpecificChannelId)
+		if (strings.HasPrefix(c.Request.URL.Path, "/api/v3/contents/generations/tasks") || strings.HasPrefix(c.Request.URL.Path, "/api/v1/tasks/")) && c.Request.Method != http.MethodPost {
+			// 查询、列表和删除都使用 tasks 表保存的原渠道，不能因视频 Key 当前
+			// 改绑到其他渠道而误选渠道或阻断读取；删除处理器会自行加载原渠道。
+			ok = false
+		}
 		modelRequest, shouldSelectChannel, err := getModelRequest(c)
 		if err != nil {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
+			return
+		}
+		// 代理商授权模型白名单：与下面的令牌级模型限制同构，只是作用在用户维度。
+		// 放在「令牌指定渠道」与「自动选渠道」两条路径之前，避免令牌绑定到某渠道后绕过白名单。
+		if agentModelForbidden(c, modelRequest.Model) {
 			return
 		}
 		if ok {
@@ -57,7 +100,9 @@ func Distribute() func(c *gin.Context) {
 			// Select a channel for the user
 			// check token model mapping
 			modelLimitEnable := common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled)
-			if modelLimitEnable {
+			// 集合查询可以不指定模型，由公开 API 层逐任务应用同一套 Key 权限；
+			// 空模型不能在进入列表处理器之前被误拒绝。
+			if modelLimitEnable && (modelRequest.Model != "" || shouldSelectChannel) {
 				s, ok := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)
 				if !ok {
 					// token model limit is empty, all models are not allowed
@@ -83,8 +128,13 @@ func Distribute() func(c *gin.Context) {
 				}
 				var selectGroup string
 				usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-				// check path is /pg/chat/completions or /pg/video/generations
-				if strings.HasPrefix(c.Request.URL.Path, "/pg/chat/completions") || strings.HasPrefix(c.Request.URL.Path, "/pg/video/generations") {
+				// playground 渠道选择器：仅超级管理员可显式指定渠道（0=自动走优先级），
+				// 对话/视频/图片三条生成路径生效；普通用户忽略该字段，沿用自动选路。
+				playgroundChannelId := 0
+				// playground 的生成类接口把 group 放在 body 里：对话、视频、图片
+				if strings.HasPrefix(c.Request.URL.Path, "/pg/chat/completions") ||
+					strings.HasPrefix(c.Request.URL.Path, "/pg/video/generations") ||
+					strings.HasPrefix(c.Request.URL.Path, "/pg/images/generations") {
 					playgroundRequest := &dto.PlayGroundRequest{}
 					err = common.UnmarshalBodyReusable(c, playgroundRequest)
 					if err != nil {
@@ -99,6 +149,9 @@ func Distribute() func(c *gin.Context) {
 						usingGroup = playgroundRequest.Group
 						common.SetContextKey(c, constant.ContextKeyUsingGroup, usingGroup)
 					}
+					if c.GetInt("role") >= common.RoleRootUser {
+						playgroundChannelId = playgroundRequest.ChannelId
+					}
 				} else if strings.HasPrefix(c.Request.URL.Path, "/pg/files/upload") {
 					// File upload uses multipart/form-data, read group from query parameter
 					if group := c.Query("group"); group != "" {
@@ -111,43 +164,137 @@ func Distribute() func(c *gin.Context) {
 					}
 				}
 
-				if preferredChannelID, found := service.GetPreferredChannelByAffinity(c, modelRequest.Model, usingGroup); found {
-					affinityUsable := false
-					preferred, err := model.CacheGetChannel(preferredChannelID)
-					if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled &&
-						channelSupportsRequestPath(preferred, c.Request.URL.Path) {
-						if usingGroup == "auto" {
-							userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-							autoGroups := service.GetUserAutoGroup(userGroup)
-							for _, g := range autoGroups {
-								if model.IsChannelEnabledForGroupModel(g, modelRequest.Model, preferred.Id) {
-									selectGroup = g
-									common.SetContextKey(c, constant.ContextKeyAutoGroup, g)
-									channel = preferred
-									affinityUsable = true
-									service.MarkChannelAffinityUsed(c, g, preferred.Id)
-									break
-								}
+				// 分辨率是选路的能力维度之一（渠道 × 模型 × 分辨率），必须在首次选路
+				// 之前解析出来：控制器只在重试时才会重新选路，首次尝试直接复用这里
+				// 选定的渠道，漏传就等于分辨率过滤在主链路上完全不生效。
+				requiredResolution := ""
+				if c.GetInt("relay_mode") == relayconstant.RelayModeVideoSubmit {
+					requiredResolution = ExtractRequestedResolution(c)
+				}
+
+				// asset:// 素材引用：素材 ID 只在注册它的渠道上游有效，
+				// 命中时强制锁定到素材所属渠道，跳过亲和性与随机选择。
+				// 智能素材（yun- 引用）在此处解析、同步并改写为真实上游 ID。
+				if isVideoSubmitPath(c.Request.URL.Path) && c.Request.Method == http.MethodPost {
+					if c.GetInt("token_id") > 0 {
+						// B端视频 Key 使用创建时保存的渠道快照，并严格校验模型和 4K 档位。
+						if validationErr := validateVideoTokenRequest(c, modelRequest.Model, requiredResolution); validationErr != nil {
+							abortWithOpenAiMessage(c, http.StatusBadRequest, validationErr.Error())
+							return
+						}
+						boundChannelId := c.GetInt("token_channel_id")
+						if boundChannelId <= 0 {
+							abortWithOpenAiMessage(c, http.StatusBadRequest, service.ErrTokenChannelBindingRequired.Error())
+							return
+						}
+						boundChannel, boundGroup, lockErr := selectAssetLockedChannel(c, boundChannelId, modelRequest.Model, usingGroup)
+						if lockErr != nil {
+							abortWithOpenAiMessage(c, http.StatusBadRequest, lockErr.Error())
+							return
+						}
+						// 锁定渠道不支持本次分辨率时明确报错让 B 端换 Key，不静默降级到别的渠道。
+						if requiredResolution != "" && !model.ChannelSupportsResolution(boundChannelId, modelRequest.Model, requiredResolution) {
+							abortWithOpenAiMessage(c, http.StatusBadRequest, fmt.Sprintf("密钥绑定的渠道 %d 不支持模型 %s 的 %s 分辨率，请改用支持该分辨率的密钥", boundChannelId, modelRequest.Model, requiredResolution))
+							return
+						}
+						channel, selectGroup = boundChannel, boundGroup
+						common.SysLog(fmt.Sprintf("[TokenChannel] request bound to channel %d (group=%s, model=%s, user=%d, token=%d)",
+							channel.Id, selectGroup, modelRequest.Model, c.GetInt("id"), c.GetInt("token_id")))
+					} else {
+						// C端 playground（会话，无 Key）：沿用素材锁定 / 智能素材路由；
+						// 无素材锁定时尊重用户显式指定的渠道（渠道选择器）。
+						lockedChannelId, lockErr := ResolveAssetLockedChannelId(c, c.GetInt("id"), modelRequest.Model, usingGroup, requiredResolution, playgroundChannelId)
+						if lockErr != nil {
+							abortWithOpenAiMessage(c, http.StatusBadRequest, lockErr.Error())
+							return
+						}
+						if lockedChannelId > 0 {
+							channel, selectGroup, lockErr = selectAssetLockedChannel(c, lockedChannelId, modelRequest.Model, usingGroup)
+							if lockErr != nil {
+								abortWithOpenAiMessage(c, http.StatusBadRequest, lockErr.Error())
+								return
 							}
-						} else if model.IsChannelEnabledForGroupModel(usingGroup, modelRequest.Model, preferred.Id) {
-							channel = preferred
-							selectGroup = usingGroup
-							affinityUsable = true
-							service.MarkChannelAffinityUsed(c, usingGroup, preferred.Id)
+							common.SetContextKey(c, constant.ContextKeyRequestPinnedChannelId, channel.Id)
+							common.SysLog(fmt.Sprintf("[Asset] request locked to channel %d (group=%s, model=%s, user=%d)",
+								channel.Id, selectGroup, modelRequest.Model, c.GetInt("id")))
+						} else if playgroundChannelId > 0 {
+							channel, selectGroup, lockErr = selectAssetLockedChannel(c, playgroundChannelId, modelRequest.Model, usingGroup)
+							if lockErr != nil {
+								abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorUserChannelUnavailable, map[string]any{
+									"Channel": playgroundChannelId, "Model": modelRequest.Model,
+								}))
+								return
+							}
+							// 指定渠道不支持本次分辨率时明确报错，不静默降级到别的渠道。
+							if requiredResolution != "" && !model.ChannelSupportsResolution(playgroundChannelId, modelRequest.Model, requiredResolution) {
+								abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorUserChannelResolution, map[string]any{
+									"Channel": playgroundChannelId, "Model": modelRequest.Model, "Resolution": requiredResolution,
+								}))
+								return
+							}
+							common.SetContextKey(c, constant.ContextKeyRequestPinnedChannelId, channel.Id)
+							common.SysLog(fmt.Sprintf("[Playground] request pinned to channel %d (group=%s, model=%s, user=%d)",
+								channel.Id, selectGroup, modelRequest.Model, c.GetInt("id")))
 						}
 					}
-					if !affinityUsable && !service.ShouldKeepChannelAffinityOnChannelDisabled() {
-						service.ClearCurrentChannelAffinityCache(c)
+				}
+
+				// 对话/图片路径的超管渠道锁定（视频路径在上面的素材锁分支里已处理）：
+				// 指定渠道不可用时明确报错，不静默降级到别的渠道。
+				if channel == nil && playgroundChannelId > 0 {
+					var lockErr error
+					channel, selectGroup, lockErr = selectAssetLockedChannel(c, playgroundChannelId, modelRequest.Model, usingGroup)
+					if lockErr != nil {
+						abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorUserChannelUnavailable, map[string]any{
+							"Channel": playgroundChannelId, "Model": modelRequest.Model,
+						}))
+						return
+					}
+					common.SetContextKey(c, constant.ContextKeyRequestPinnedChannelId, channel.Id)
+					common.SysLog(fmt.Sprintf("[Playground] request pinned to channel %d (group=%s, model=%s, user=%d)",
+						channel.Id, selectGroup, modelRequest.Model, c.GetInt("id")))
+				}
+
+				if channel == nil {
+					if preferredChannelID, found := service.GetPreferredChannelByAffinity(c, modelRequest.Model, usingGroup); found {
+						affinityUsable := false
+						preferred, err := model.CacheGetChannel(preferredChannelID)
+						if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled &&
+							channelSupportsRequestPath(preferred, c.Request.URL.Path) {
+							if usingGroup == "auto" {
+								userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+								autoGroups := service.GetUserAutoGroup(userGroup)
+								for _, g := range autoGroups {
+									if model.IsChannelEnabledForGroupModel(g, modelRequest.Model, preferred.Id) {
+										selectGroup = g
+										common.SetContextKey(c, constant.ContextKeyAutoGroup, g)
+										channel = preferred
+										affinityUsable = true
+										service.MarkChannelAffinityUsed(c, g, preferred.Id)
+										break
+									}
+								}
+							} else if model.IsChannelEnabledForGroupModel(usingGroup, modelRequest.Model, preferred.Id) {
+								channel = preferred
+								selectGroup = usingGroup
+								affinityUsable = true
+								service.MarkChannelAffinityUsed(c, usingGroup, preferred.Id)
+							}
+						}
+						if !affinityUsable && !service.ShouldKeepChannelAffinityOnChannelDisabled() {
+							service.ClearCurrentChannelAffinityCache(c)
+						}
 					}
 				}
 
 				if channel == nil {
 					channel, selectGroup, err = service.CacheGetRandomSatisfiedChannel(&service.RetryParam{
-						Ctx:         c,
-						ModelName:   modelRequest.Model,
-						TokenGroup:  usingGroup,
-						RequestPath: c.Request.URL.Path,
-						Retry:       common.GetPointer(0),
+						Ctx:                c,
+						ModelName:          modelRequest.Model,
+						TokenGroup:         usingGroup,
+						RequestPath:        c.Request.URL.Path,
+						RequiredResolution: requiredResolution,
+						Retry:              common.GetPointer(0),
 					})
 					if err != nil {
 						showGroup := usingGroup
@@ -164,6 +311,10 @@ func Distribute() func(c *gin.Context) {
 						return
 					}
 					if channel == nil {
+						if requiredResolution != "" {
+							abortWithOpenAiMessage(c, http.StatusServiceUnavailable, i18n.T(c, i18n.MsgDistributorNoChannelForResolution, map[string]any{"Group": usingGroup, "Model": modelRequest.Model, "Resolution": requiredResolution}), types.ErrorCodeModelNotFound)
+							return
+						}
 						abortWithOpenAiMessage(c, http.StatusServiceUnavailable, i18n.T(c, i18n.MsgDistributorNoAvailableChannel, map[string]any{"Group": usingGroup, "Model": modelRequest.Model}), types.ErrorCodeModelNotFound)
 						return
 					}
@@ -171,6 +322,17 @@ func Distribute() func(c *gin.Context) {
 			}
 		}
 		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
+
+		// 素材前置检查：视频任务引用 asset:// 时，确认素材在目标渠道已就绪
+		// （已同步且审核通过）。未就绪则提前拒绝，避免用户等到上游报错，
+		// 也避免已提交的任务因素材不可用而失败扣费。
+		if channel != nil && isVideoSubmitPath(c.Request.URL.Path) && c.Request.Method == http.MethodPost {
+			if preflightErr := preflightAssetRefsForChannel(c, channel.Id); preflightErr != nil {
+				abortWithOpenAiMessage(c, http.StatusBadRequest, preflightErr.Error())
+				return
+			}
+		}
+
 		SetupContextForSelectedChannel(c, channel, modelRequest.Model)
 		c.Next()
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest {
@@ -259,6 +421,42 @@ func getJSONStringValue(result gjson.Result, field string) (string, error) {
 	return result.String(), nil
 }
 
+// ExtractRequestedResolution 从任务提交体中解析用户要求的分辨率，作为选路的
+// (渠道 × 模型 × 分辨率) 能力矩阵输入。覆盖官方协议顶层 resolution、万相官方
+// parameters.resolution 与统一视频协议 metadata.resolution 三种来源；都缺失
+// （走上游默认档）或非 JSON 请求体时返回空串，表示不按分辨率过滤。
+func ExtractRequestedResolution(c *gin.Context) string {
+	bodyStorage, err := common.GetBodyStorage(c)
+	if err != nil {
+		return ""
+	}
+	var probe struct {
+		Resolution string         `json:"resolution"`
+		Metadata   map[string]any `json:"metadata"`
+		Parameters *struct {
+			Resolution string `json:"resolution"`
+		} `json:"parameters"`
+	}
+	decodeErr := common.DecodeJson(bodyStorage, &probe)
+	// 读后复位，保证下游直接读 c.Request.Body 时仍拿到完整请求体
+	if _, seekErr := bodyStorage.Seek(0, io.SeekStart); seekErr == nil {
+		c.Request.Body = io.NopCloser(bodyStorage)
+	}
+	if decodeErr != nil {
+		return ""
+	}
+	res := strings.TrimSpace(probe.Resolution)
+	if res == "" && probe.Parameters != nil {
+		res = strings.TrimSpace(probe.Parameters.Resolution)
+	}
+	if res == "" {
+		if metaRes, ok := probe.Metadata["resolution"].(string); ok {
+			res = strings.TrimSpace(metaRes)
+		}
+	}
+	return strings.ToLower(res)
+}
+
 func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 	var modelRequest ModelRequest
 	shouldSelectChannel := true
@@ -322,6 +520,49 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 			if req != nil {
 				modelRequest.Model = req.Model
 			}
+		} else if c.Request.Method == http.MethodGet {
+			relayMode = relayconstant.RelayModeVideoFetchByID
+			shouldSelectChannel = false
+			modelRequest.Model = getTaskOriginModelName(c)
+		}
+		c.Set("relay_mode", relayMode)
+	} else if strings.HasPrefix(c.Request.URL.Path, "/api/v3/contents/generations/tasks") {
+		// 火山方舟官方协议透传路径：创建从请求体提取模型；列表从 filter.model
+		// 提取可选过滤；单任务查询和 DELETE 从当前用户任务回填模型，均不重新选路。
+		relayMode := relayconstant.RelayModeUnknown
+		if c.Request.Method == http.MethodPost {
+			req, err := getModelFromRequest(c)
+			if err != nil {
+				return nil, false, err
+			}
+			modelRequest.Model = req.Model
+			relayMode = relayconstant.RelayModeVideoSubmit
+		} else if c.Request.Method == http.MethodGet {
+			relayMode = relayconstant.RelayModeVideoFetchByID
+			shouldSelectChannel = false
+			if c.Param("task_id") == "" {
+				modelRequest.Model = strings.TrimSpace(c.Query("filter.model"))
+			} else {
+				modelRequest.Model = getTaskOriginModelName(c)
+			}
+		} else if c.Request.Method == http.MethodDelete {
+			relayMode = relayconstant.RelayModeVideoFetchByID
+			shouldSelectChannel = false
+			modelRequest.Model = getTaskOriginModelName(c)
+		}
+		c.Set("relay_mode", relayMode)
+	} else if strings.HasPrefix(c.Request.URL.Path, "/api/v1/services/aigc/video-generation/video-synthesis") ||
+		strings.HasPrefix(c.Request.URL.Path, "/api/v1/tasks/") {
+		// 阿里 DashScope 万相官方协议透传路径：提交从请求体提取模型；
+		// 单任务查询从当前用户任务回填模型，不重新选路。
+		relayMode := relayconstant.RelayModeUnknown
+		if c.Request.Method == http.MethodPost {
+			req, err := getModelFromRequest(c)
+			if err != nil {
+				return nil, false, err
+			}
+			modelRequest.Model = req.Model
+			relayMode = relayconstant.RelayModeVideoSubmit
 		} else if c.Request.Method == http.MethodGet {
 			relayMode = relayconstant.RelayModeVideoFetchByID
 			shouldSelectChannel = false
@@ -412,8 +653,9 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		}
 		c.Set("relay_mode", relayMode)
 	}
-	if strings.HasPrefix(c.Request.URL.Path, "/pg/chat/completions") {
-		// playground chat completions
+	// playground 对话与图片生成：模型名和分组都从 body 读取
+	if strings.HasPrefix(c.Request.URL.Path, "/pg/chat/completions") ||
+		strings.HasPrefix(c.Request.URL.Path, "/pg/images/generations") {
 		req, err := getModelFromRequest(c)
 		if err != nil {
 			return nil, false, err
@@ -434,10 +676,6 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 // modelRequest.Model 为空而误报 "This token has no access to model"。
 // 从已存储的任务记录中回填 OriginModelName 即可让校验走在正确的模型上。
 func getTaskOriginModelName(c *gin.Context) string {
-	if !common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
-		return ""
-	}
-
 	taskId := c.Param("task_id")
 	if taskId == "" {
 		// jimeng adapter

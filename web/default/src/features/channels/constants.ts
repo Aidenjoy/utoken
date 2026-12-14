@@ -77,12 +77,16 @@ export const CHANNEL_TYPES = {
   56: 'Replicate',
   57: 'ChatGPT Subscription (Codex)',
   58: 'Advanced Custom',
+  59: 'VolcEngine Video',
+  60: 'VolcEngine Image',
+  61: 'Baidu DataBuilder',
+  62: 'Wan Video',
 } as const
 
 const CHANNEL_TYPE_DISPLAY_ORDER: number[] = [
   1, 14, 33, 24, 43, 3, 41, 48, 58, 42, 34, 20, 4, 40, 27, 25, 17, 26, 15, 46,
-  23, 18, 45, 31, 35, 49, 19, 47, 37, 38, 39, 11, 8, 57, 22, 21, 44, 2, 5, 36,
-  50, 51, 52, 53, 54, 55, 56,
+  23, 18, 45, 60, 59, 61, 62, 31, 35, 49, 19, 47, 37, 38, 39, 11, 8, 57, 22, 21,
+  44, 2, 5, 36, 50, 51, 52, 53, 54, 55, 56,
 ]
 
 export const CHANNEL_TYPE_OPTIONS: { value: number; label: string }[] = (() => {
@@ -279,6 +283,7 @@ export const DEFAULT_CHANNEL_VALUES = {
   weight: 0,
   auto_ban: 1,
   remark: '',
+  info: '',
 } as const
 
 // ============================================================================
@@ -342,6 +347,7 @@ export const FIELD_PLACEHOLDERS = {
   TEST_MODEL: 'Model to use for testing',
   TAG: 'Optional tag for grouping channels',
   REMARK: 'Optional notes about this channel',
+  INFO: 'Brief description of this channel, shown on the channel card',
   PARAM_OVERRIDE: '{"temperature": 0.7}',
   HEADER_OVERRIDE: '{"X-Custom-Header": "value"}',
   STATUS_CODE_MAPPING: '{"400": "500"}',
@@ -363,7 +369,9 @@ export const FIELD_DESCRIPTIONS = {
   AUTO_BAN: 'Automatically disable channel on repeated failures',
   STATUS_CODE_MAPPING: 'Map response status codes (JSON format)',
   TAG: 'Group channels by tag for batch operations',
-  REMARK: 'Internal notes (not shown to users)',
+  REMARK:
+    'Internal notepad (opening date, commercial use, issues...). Not shown directly; hover the icon on the channel card to view.',
+  INFO: 'Display only. Not used in routing, billing, or any other logic.',
   SETTING: 'Channel-specific settings (JSON format)',
   PARAM_OVERRIDE: 'Override request parameters (JSON format)',
   HEADER_OVERRIDE: 'Override request headers (JSON format)',
@@ -389,6 +397,7 @@ export const TYPE_TO_KEY_PROMPT: Record<number, string> = {
   50: 'Format: AccessKey|SecretKey (or just ApiKey if upstream is New API)',
   51: 'Format: Access Key ID|Secret Access Key',
   57: 'Paste Codex OAuth JSON credential (access_token / refresh_token / account_id)',
+  61: 'Format: AccessKey|SecretKey',
 }
 
 export const CHANNEL_TYPE_WARNINGS: Record<number, string> = {

@@ -18,7 +18,6 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/gemini"
 	"github.com/QuantumNous/new-api/relay/channel/ollama"
 	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/service/authz"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -235,9 +234,13 @@ func FetchUpstreamModels(c *gin.Context) {
 
 	ids, err := fetchChannelUpstreamModelIDs(channel)
 	if err != nil {
+		errMsg := err.Error()
+		if c.GetInt("role") < common.RoleRootUser {
+			errMsg = common.MaskSensitiveInfo(errMsg)
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
-			"message": fmt.Sprintf("获取模型列表失败: %s", err.Error()),
+			"message": fmt.Sprintf("获取模型列表失败: %s", errMsg),
 		})
 		return
 	}
@@ -276,7 +279,7 @@ func SearchChannels(c *gin.Context) {
 	enableTagMode, _ := strconv.ParseBool(c.Query("tag_mode"))
 	channelData := make([]*model.Channel, 0)
 	if enableTagMode {
-		tags, err := model.SearchTags(keyword, group, modelKeyword, idSort)
+		tags, err := model.SearchTags(keyword, group, modelKeyword, idSort, c.GetInt("role") >= common.RoleRootUser)
 		if err != nil {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
@@ -301,7 +304,7 @@ func SearchChannels(c *gin.Context) {
 			}
 		}
 	} else {
-		channels, err := model.SearchChannels(keyword, group, modelKeyword, idSort, sortOptions)
+		channels, err := model.SearchChannels(keyword, group, modelKeyword, idSort, c.GetInt("role") >= common.RoleRootUser, sortOptions)
 		if err != nil {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
@@ -393,7 +396,8 @@ func GetChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	channel, err := model.GetChannelById(id, false)
+	// 完整密钥仅超级管理员可见，普通管理员拿到的是不含 key 的渠道数据。
+	channel, err := model.GetChannelById(id, c.GetInt("role") >= common.RoleRootUser)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -412,6 +416,10 @@ func GetChannel(c *gin.Context) {
 // GetChannelKey 获取渠道密钥（需要通过安全验证中间件）
 // 此函数依赖 SecureVerificationRequired 中间件，确保用户已通过安全验证
 func GetChannelKey(c *gin.Context) {
+	if c.GetInt("role") < common.RoleRootUser {
+		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
+		return
+	}
 	channelId, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		common.ApiError(c, fmt.Errorf("渠道ID格式错误: %v", err))
@@ -612,6 +620,14 @@ func AddChannel(c *gin.Context) {
 	}
 
 	addChannelRequest.Channel.CreatedTime = common.GetTimestamp()
+	// 机密列由专用接口管理：MaskedJSON 无 UnmarshalJSON，创建请求可携带真实值，
+	// 显式清零防止通过创建端点注入费率卡/进货折扣。
+	addChannelRequest.Channel.UpstreamPrices = ""
+	addChannelRequest.Channel.UpstreamDiscounts = ""
+	// 上游测试期计数器只由结算钩子累加，创建请求不得注入初始值。
+	addChannelRequest.Channel.UpstreamTrialCost = 0
+	addChannelRequest.Channel.UpstreamPaidCost = 0
+	addChannelRequest.Channel.UpstreamCommercialAt = 0
 	keys := make([]string, 0)
 	switch addChannelRequest.Mode {
 	case "multi_to_single":
@@ -822,11 +838,6 @@ func EditTagChannels(c *gin.Context) {
 		})
 		return
 	}
-	if (channelTag.ParamOverride != nil || channelTag.HeaderOverride != nil) &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite) {
-		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
-		return
-	}
 	if channelTag.ParamOverride != nil {
 		trimmed := strings.TrimSpace(*channelTag.ParamOverride)
 		if trimmed != "" && !json.Valid([]byte(trimmed)) {
@@ -932,6 +943,11 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
+	// 密钥内容仅超级管理员可回写；普通管理员留空 key 时 GORM 跳过该列，其余字段照常编辑。
+	if c.GetInt("role") < common.RoleRootUser && strings.TrimSpace(channel.Key) != "" {
+		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
+		return
+	}
 	clearChannelReadOnlyFields(&channel, requestData)
 
 	// 使用统一的校验函数
@@ -954,12 +970,6 @@ func UpdateChannel(c *gin.Context) {
 
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
 	channel.ChannelInfo = originChannel.ChannelInfo
-
-	if channelHasSensitiveChanges(&channel, originChannel, requestData) &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite) {
-		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
-		return
-	}
 
 	// If the request explicitly specifies a new MultiKeyMode, apply it on top of the original info.
 	if channel.MultiKeyMode != nil && *channel.MultiKeyMode != "" {
@@ -1440,6 +1450,11 @@ func ManageMultiKeys(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	// 删除密钥会改写密钥内容，仅超级管理员可操作；启停仅变更状态，管理员保留。
+	if (request.Action == "delete_key" || request.Action == "delete_disabled_keys") && c.GetInt("role") < common.RoleRootUser {
+		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
+		return
+	}
 
 	channel, err := model.GetChannelById(request.ChannelId, true)
 	if err != nil {
@@ -1457,12 +1472,6 @@ func ManageMultiKeys(c *gin.Context) {
 		})
 		return
 	}
-	if multiKeyActionRequiresSensitiveWrite(request.Action) &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite) {
-		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
-		return
-	}
-
 	// get_key_status 为只读查询，不记录审计；其余为修改操作，记录审计并跳过中间件兜底。
 	if request.Action == "get_key_status" {
 		markAuditLogged(c)
@@ -1526,10 +1535,13 @@ func ManageMultiKeys(c *gin.Context) {
 				}
 			}
 
-			// Create key preview (first 10 chars)
-			keyPreview := key
-			if len(key) > 10 {
-				keyPreview = key[:10] + "..."
+			// 密钥片段仅超级管理员可见
+			keyPreview := ""
+			if c.GetInt("role") >= common.RoleRootUser {
+				keyPreview = key
+				if len(key) > 10 {
+					keyPreview = key[:10] + "..."
+				}
 			}
 
 			allKeyStatusList = append(allKeyStatusList, KeyStatus{
@@ -1904,10 +1916,6 @@ func ManageMultiKeys(c *gin.Context) {
 		})
 		return
 	}
-}
-
-func multiKeyActionRequiresSensitiveWrite(action string) bool {
-	return action == "delete_key" || action == "delete_disabled_keys"
 }
 
 // OllamaPullModel 拉取 Ollama 模型

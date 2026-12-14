@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
@@ -79,6 +80,12 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		return modelPriceHelperTiered(c, info, promptTokens, meta, groupRatioInfo)
 	}
 
+	// seedream：同步图片按张计费，用请求侧估算预扣（输出≈n，输入≈参考图张数），
+	// 响应后由 service.calculateTextQuotaSummary 按上游 usage 的真实张数差额结算。
+	if billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeSeedream {
+		return modelPriceHelperSeedream(c, info, groupRatioInfo)
+	}
+
 	var preConsumedQuota int
 	var modelRatio float64
 	var completionRatio float64
@@ -124,6 +131,9 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		}
 		preConsumedQuota = common.QuotaFromFloat(modelPrice * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
 	}
+
+	// 用户按模型折扣：预扣与结算同比例下调，避免余额刚好够用的用户被超额冻结。
+	preConsumedQuota = common.ApplyModelDiscount(preConsumedQuota, info.ModelDiscountRatio())
 
 	// check if free model pre-consume is disabled
 	if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
@@ -171,6 +181,61 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 // ModelPriceHelperPerCall 按次/按量计费的 PriceHelper (MJ、Task)
 func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types.PriceData, error) {
 	groupRatioInfo := HandleGroupRatio(c, info)
+
+	// wan 绝对单价模式：管理员按分辨率档配置了每秒单价（wan_config）时，档价即
+	// 每秒实际单价（与按次 ModelPrice 同量纲），基础额度按 1 秒计，提交侧由适配器
+	// EstimateBilling 注入 seconds 倍率乘上真实秒数；分辨率未指定时取已配置最高档价
+	// 作预扣兜底，结算时按响应分辨率与真实时长重算。未配置档价的模型落入下方常规
+	// ModelPrice/ModelRatio 逻辑。
+	// UsePrice 必须为 false（对齐 seedance）：true 会被控制器标为 PerCallBilling，
+	// 轮询结算据此跳过差额结算，最终扣费将永远停在预扣的预估秒数（如 5 秒），
+	// 无法按上游真实 usage.duration（输入+输出总时长）重算。
+	if billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeWan {
+		if tierPrice, ok := billing_setting.GetWanTierPrice(info.OriginModelName, info.WanResolution); ok {
+			quota := common.QuotaFromFloat(tierPrice * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
+			freeModel := false
+			if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
+				if groupRatioInfo.GroupRatio == 0 {
+					quota = 0
+					freeModel = true
+				}
+			}
+			return types.PriceData{
+				FreeModel:      freeModel,
+				ModelPrice:     tierPrice,
+				UsePrice:       false,
+				Quota:          quota,
+				GroupRatioInfo: groupRatioInfo,
+			}, nil
+		}
+	}
+
+	// seedance 绝对单价模式：管理员配置了分辨率档单价（seedance_config）时，档价即每
+	// 百万 token 实际单价，按档价/2 合成模型倍率后沿用既有按量计费公式，无需再配置
+	// ModelRatio。分辨率未指定时取该「含/不含视频」变体最高档价作预扣兜底，结算时按
+	// 响应分辨率重算。未配置档价的 legacy 模型落入下方常规 ModelPrice/ModelRatio 逻辑。
+	if billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeSeedance {
+		if tierPrice, ok := billing_setting.GetSeedanceTierPrice(info.OriginModelName, info.SeedanceResolution, info.HasVideoInput); ok {
+			modelRatio := tierPrice / 2
+			// 按量计费：以模型倍率的一半作为预扣额度
+			quota := common.QuotaFromFloat(modelRatio / 2 * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
+			freeModel := false
+			if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
+				if groupRatioInfo.GroupRatio == 0 {
+					quota = 0
+					freeModel = true
+				}
+			}
+			return types.PriceData{
+				FreeModel:      freeModel,
+				ModelPrice:     -1,
+				ModelRatio:     modelRatio,
+				UsePrice:       false,
+				Quota:          quota,
+				GroupRatioInfo: groupRatioInfo,
+			}, nil
+		}
+	}
 
 	modelPrice, success := ratio_setting.GetModelPrice(info.OriginModelName, true)
 	usePrice := success
@@ -236,6 +301,16 @@ func HasModelBillingConfig(modelName string) bool {
 	if _, ok, _ := ratio_setting.GetModelRatio(modelName); ok {
 		return true
 	}
+	// seedance/seedream/wan 绝对单价配置同样是有效计费配置（无需 ModelRatio/ModelPrice）
+	if _, ok := billing_setting.GetSeedanceConfig(modelName); ok {
+		return true
+	}
+	if _, ok := billing_setting.GetSeedreamConfig(modelName); ok {
+		return true
+	}
+	if _, ok := billing_setting.GetWanConfig(modelName); ok {
+		return true
+	}
 	if billing_setting.GetBillingMode(modelName) != billing_setting.BillingModeTieredExpr {
 		return false
 	}
@@ -271,6 +346,7 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptT
 	// Expression coefficients are $/1M tokens prices; convert to quota the same way per-call billing does.
 	quotaBeforeGroup := rawCost / 1_000_000 * common.QuotaPerUnit
 	preConsumedQuota := billingexpr.QuotaRound(quotaBeforeGroup * groupRatioInfo.GroupRatio)
+	preConsumedQuota = common.ApplyModelDiscount(preConsumedQuota, info.ModelDiscountRatio())
 
 	freeModel := false
 	if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
@@ -308,4 +384,59 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptT
 
 	info.PriceData = priceData
 	return priceData, nil
+}
+
+// modelPriceHelperSeedream 为 seedream 同步图片按张计费做预扣：用请求侧估算的
+// 输入/输出图张数×配置单价×QuotaPerUnit×groupRatio 预扣，响应后由结算侧按上游
+// usage 的真实张数重算并差额结算。模型标为 seedream 但缺少单价配置时直接报错（400）。
+func modelPriceHelperSeedream(c *gin.Context, info *relaycommon.RelayInfo, groupRatioInfo types.GroupRatioInfo) (types.PriceData, error) {
+	inputImages, generatedImages := seedreamRequestImageCounts(info)
+	preConsumedQuota, _, ok := billing_setting.ComputeSeedreamQuota(info.OriginModelName, inputImages, generatedImages, groupRatioInfo.GroupRatio)
+	if !ok {
+		return types.PriceData{}, fmt.Errorf("model %s is configured as seedream but has no seedream price config", info.OriginModelName)
+	}
+	preConsumedQuota = common.ApplyModelDiscount(preConsumedQuota, info.ModelDiscountRatio())
+
+	freeModel := false
+	if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume && groupRatioInfo.GroupRatio == 0 {
+		preConsumedQuota = 0
+		freeModel = true
+	}
+
+	priceData := types.PriceData{
+		FreeModel:         freeModel,
+		UsePrice:          true,
+		GroupRatioInfo:    groupRatioInfo,
+		QuotaToPreConsume: preConsumedQuota,
+	}
+	info.PriceData = priceData
+	logger.LogDebug(c, "model_price_helper_seedream result: model=%s input=%d generated=%d preConsume=%d groupRatio=%.2f", info.OriginModelName, inputImages, generatedImages, preConsumedQuota, groupRatioInfo.GroupRatio)
+	return priceData, nil
+}
+
+// seedreamRequestImageCounts 从请求估算图张数用于预扣：输出图张数≈n（缺省 1），
+// 输入图张数≈请求携带的参考图数量（image 单张 + images 数组）。张数钳制与饱和由
+// billing_setting.ComputeSeedreamQuota 统一处理；上游响应的真实张数在结算侧覆盖，
+// 这里只需一个足够覆盖成本的估算。
+func seedreamRequestImageCounts(info *relaycommon.RelayInfo) (input, generated int) {
+	generated = 1
+	req, ok := info.Request.(*dto.ImageRequest)
+	if !ok {
+		return 0, generated
+	}
+	if req.N != nil && *req.N > 0 {
+		generated = int(*req.N)
+	}
+	if len(req.Image) > 0 && string(req.Image) != "null" {
+		input++
+	}
+	if len(req.Images) > 0 && string(req.Images) != "null" {
+		var arr []any
+		if err := common.Unmarshal(req.Images, &arr); err == nil {
+			input += len(arr)
+		} else {
+			input++
+		}
+	}
+	return input, generated
 }

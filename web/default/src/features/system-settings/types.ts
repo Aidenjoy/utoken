@@ -111,6 +111,8 @@ export type SiteSettings = {
   Notice: string
   SystemName: string
   Logo: string
+  SupportQRCode: string
+  SupportContact: string
   Footer: string
   About: string
   HomePageContent: string
@@ -125,6 +127,12 @@ export type AuthSettings = {
   PasswordLoginEnabled: boolean
   PasswordRegisterEnabled: boolean
   EmailVerificationEnabled: boolean
+  PhoneVerificationEnabled: boolean
+  SmsSdkAppId: string
+  SmsAppKey: string
+  SmsSignature: string
+  SmsNationCode: string
+  SmsTemplate: string
   RegisterEnabled: boolean
   EmailDomainRestrictionEnabled: boolean
   EmailAliasRestrictionEnabled: boolean
@@ -217,6 +225,9 @@ export type ModelSettings = {
   ExposeRatioEnabled: boolean
   'billing_setting.billing_mode': string
   'billing_setting.billing_expr': string
+  'billing_setting.wan_config': string
+  'billing_setting.seedance_config': string
+  'billing_setting.seedream_config': string
   'tool_price_setting.prices': string
   TopupGroupRatio: string
   GroupRatio: string
@@ -271,6 +282,11 @@ export type BillingSettings = {
   ExposeRatioEnabled: boolean
   'billing_setting.billing_mode': string
   'billing_setting.billing_expr': string
+  'billing_setting.wan_config': string
+  'billing_setting.seedance_config': string
+  'billing_setting.seedream_config': string
+  'billing_setting.public_discount': number
+  'billing_setting.public_model_discounts': string
   'tool_price_setting.prices': string
   TopupGroupRatio: string
   GroupRatio: string
@@ -344,10 +360,12 @@ export type OperationsSettings = {
   SMTPStartTLSEnabled: boolean
   SMTPInsecureSkipVerify: boolean
   SMTPForceAuthLogin: boolean
+  EmailDomainBlacklist: string
   WorkerUrl: string
   WorkerValidKey: string
   WorkerAllowHttpImageRequestEnabled: boolean
   LogConsumeEnabled: boolean
+  LogQueryApiCallEnabled: boolean
   'performance_setting.disk_cache_enabled': boolean
   'performance_setting.disk_cache_threshold_mb': number
   'performance_setting.disk_cache_max_size_mb': number
@@ -360,6 +378,9 @@ export type OperationsSettings = {
   'perf_metrics_setting.flush_interval': number
   'perf_metrics_setting.bucket_time': 'hour' | 'minute' | '5min'
   'perf_metrics_setting.retention_days': number
+  'response_cache_setting.enabled': boolean
+  'response_cache_setting.ttl_seconds': number
+  'response_cache_setting.max_body_bytes': number
 }
 
 export type SecuritySettings = {
@@ -401,6 +422,9 @@ export type RatioType =
   | 'model_price'
   | 'billing_mode'
   | 'billing_expr'
+  | 'wan_config'
+  | 'seedance_config'
+  | 'seedream_config'
 
 export type RatioDifference = {
   current: number | string | null

@@ -109,9 +109,81 @@ func QuotaFromDecimal(d decimal.Decimal) int {
 	return quota
 }
 
+// QuotaFromFloatInt64 converts a quota value to int64, truncating toward zero,
+// with int64 saturation and NaN logging. For 64-bit amount columns (channel
+// upstream cost counters, recharge/reconciliation flows) where the int32
+// quota-column cap does not apply; per-request charges must still use the
+// int32 helpers above.
+func QuotaFromFloatInt64(value float64) int64 {
+	switch {
+	case math.IsNaN(value):
+		SysError("quota conversion (QuotaFromFloatInt64) received NaN, falling back to 0")
+		return 0
+	case value >= float64(math.MaxInt64):
+		SysError(fmt.Sprintf("quota conversion (QuotaFromFloatInt64) overflow: %g clamped to max int64", value))
+		return math.MaxInt64
+	case value <= float64(math.MinInt64):
+		SysError(fmt.Sprintf("quota conversion (QuotaFromFloatInt64) underflow: %g clamped to min int64", value))
+		return math.MinInt64
+	default:
+		return int64(value)
+	}
+}
+
 // QuotaFromDecimalChecked is QuotaFromDecimal but also returns a non-nil
 // *QuotaClamp when the value was clamped, so billing callers can audit it.
 func QuotaFromDecimalChecked(d decimal.Decimal) (int, *QuotaClamp) {
 	f, _ := d.Round(0).Float64()
 	return saturateQuota(f, "QuotaFromDecimal")
+}
+
+// ApplyModelDiscount 按用户配置的模型折扣下调额度（四舍五入 + 饱和）。
+// 折扣必须落在 (0,1]；非法值（NaN/0/负数/>1）与 quota<=0 一律原样返回，
+// 确保折扣配置出错时最坏情况是按原价扣费，绝不会变成免费或负扣费。
+func ApplyModelDiscount(quota int, discount float64) int {
+	if quota <= 0 || math.IsNaN(discount) || discount <= 0 || discount >= 1 {
+		return quota
+	}
+	return QuotaScale(quota, discount)
+}
+
+// QuotaScale 把已取整的整数 quota 按比例缩放（半入取整 + 饱和）。下游用户
+// 折扣与渠道进货折扣必须共用本函数作用于同一整数基数：同折扣时两侧扣费/
+// 成本逐 quota 相等（利润恒 0），且快照可由落库整数×落库折扣精确复算。
+// 不走 decimal 乘法：float 与 decimal 在恰 .5 边界的取整会分叉。
+func QuotaScale(quota int, ratio float64) int {
+	quota, _ = QuotaScaleChecked(quota, ratio)
+	return quota
+}
+
+// QuotaScaleChecked is QuotaScale but also returns a non-nil *QuotaClamp when
+// the value was clamped, so billing callers can audit it.
+func QuotaScaleChecked(quota int, ratio float64) (int, *QuotaClamp) {
+	return QuotaRoundChecked(float64(quota) * ratio)
+}
+
+// SubscriptionQuotaWithMarkup 将原始正额度按套餐加价百分比换算为实际扣费额度。
+// percent=30、pointsRatio=2 表示金额换点后乘 2.6；历史比例 0 按 1 兼容。
+// 零额度不收费，异常比例返回额度上限并记录饱和标记。
+func SubscriptionQuotaWithMarkup(quota int, percent float64, pointsRatios ...float64) (int, *QuotaClamp) {
+	if quota <= 0 {
+		return 0, nil
+	}
+	pointsRatio := 1.0
+	if len(pointsRatios) > 0 && pointsRatios[0] != 0 {
+		pointsRatio = pointsRatios[0]
+	}
+	if math.IsNaN(pointsRatio) || math.IsInf(pointsRatio, 0) || pointsRatio <= 0 || pointsRatio > 1000000 {
+		SysError(fmt.Sprintf("invalid subscription points ratio: %v", pointsRatio))
+		return MaxQuota, &QuotaClamp{Op: "SubscriptionQuotaWithMarkup", Kind: QuotaClampOverflow, Original: pointsRatio, Clamped: MaxQuota}
+	}
+	if math.IsNaN(percent) || math.IsInf(percent, 0) || percent < 0 || percent > 100 {
+		SysError(fmt.Sprintf("invalid subscription gross profit percent: %v", percent))
+		return MaxQuota, &QuotaClamp{Op: "SubscriptionQuotaWithMarkup", Kind: QuotaClampNaN, Original: percent, Clamped: MaxQuota}
+	}
+	if percent == 0 && pointsRatio == 1 {
+		return quota, nil
+	}
+	ratio := decimal.NewFromInt(1).Add(decimal.NewFromFloat(percent).Div(decimal.NewFromInt(100)))
+	return QuotaFromDecimalChecked(decimal.NewFromInt(int64(quota)).Mul(ratio).Mul(decimal.NewFromFloat(pointsRatio)))
 }

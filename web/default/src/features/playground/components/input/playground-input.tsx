@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -27,7 +27,7 @@ import {
 } from '@/components/ai-elements/prompt-input'
 
 import { getSubmittableInputText } from '../../lib'
-import type { ModelOption, GroupOption } from '../../types'
+import type { ModelOption, GroupOption, PlaygroundChannel } from '../../types'
 import { PlaygroundInputControls } from './playground-input-controls'
 import { PlaygroundInputTools } from './playground-input-tools'
 
@@ -45,6 +45,19 @@ interface PlaygroundInputProps {
   onGroupChange: (value: string) => void
   hasMessages?: boolean
   onClearMessages?: () => void
+  /** 渠道选择器仅超管可见；默认 Auto 与普通用户一致 */
+  showChannelSelector?: boolean
+  channels?: PlaygroundChannel[]
+  channelValue?: number
+  onChannelChange?: (value: number) => void
+  temperatureValue: number
+  temperatureEnabled: boolean
+  onTemperatureChange: (value: number | null) => void
+  /**
+   * Text pre-filled into the composer, e.g. a template picked from the Prompt
+   * Library. It only seeds the draft — nothing is sent until the user submits.
+   */
+  initialText?: string
 }
 
 export function PlaygroundInput({
@@ -61,9 +74,24 @@ export function PlaygroundInput({
   onGroupChange,
   hasMessages = false,
   onClearMessages,
+  initialText,
+  showChannelSelector = false,
+  channels = [],
+  channelValue = 0,
+  onChannelChange,
+  temperatureValue,
+  temperatureEnabled,
+  onTemperatureChange,
 }: PlaygroundInputProps) {
   const { t } = useTranslation()
-  const [text, setText] = useState('')
+  const [text, setText] = useState(initialText ?? '')
+
+  // Re-seed when the user picks another template while the playground is
+  // already mounted. An empty value is ignored so clearing the composer by hand
+  // is not immediately undone by a re-render.
+  useEffect(() => {
+    if (initialText) setText(initialText)
+  }, [initialText])
 
   const handleSubmit = (message: PromptInputMessage) => {
     const submittableText = getSubmittableInputText(message, disabled)
@@ -85,7 +113,9 @@ export function PlaygroundInput({
           autoCorrect='off'
           autoCapitalize='off'
           spellCheck={false}
-          className='min-h-20 px-5 pt-4 pb-3 leading-7 md:min-h-24 md:text-base'
+          // 固定高度 + 内部滚动：field-sizing-content 在 Chrome 下长文本会撑破
+          // max-height，把底部工具栏挤出视口，导致无法提交/返回。
+          className='field-sizing-fixed h-24 flex-none resize-none overflow-y-auto px-5 pt-4 pb-3 leading-7 md:h-28 md:text-base'
           disabled={disabled}
           onChange={(event) => setText(event.target.value)}
           placeholder={t('Ask anything')}
@@ -104,6 +134,13 @@ export function PlaygroundInput({
             onGroupChange={onGroupChange}
             onModelChange={onModelChange}
             onStop={onStop}
+            showChannelSelector={showChannelSelector}
+            channels={channels}
+            channelValue={channelValue}
+            onChannelChange={onChannelChange}
+            temperatureValue={temperatureValue}
+            temperatureEnabled={temperatureEnabled}
+            onTemperatureChange={onTemperatureChange}
             text={text}
             tools={
               <PlaygroundInputTools

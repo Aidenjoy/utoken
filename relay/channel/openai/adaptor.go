@@ -2,6 +2,7 @@ package openai
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -323,7 +324,7 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 			request.Temperature = nil
 		}
 
-		// gpt-5系列模型适配 归零不再支持的参数
+		// gpt-5 及之后世代（gpt-6-luna 等）模型适配 归零不再支持的采样参数
 		if isGPT5Model {
 			request.Temperature = nil
 			request.TopP = nil
@@ -347,6 +348,34 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 				request.Messages[0].Role = "developer"
 			}
 		}
+	}
+
+	// Kimi 推理模型上游固定采样参数（temperature=1、top_p=0.95、penalty=0），
+	// OpenAI 兼容渠道转售 Kimi 时同样要在转发前归一化；客户端未传的字段保持省略。
+	if request.Temperature != nil && relaycommon.IsTemperatureOneOnlyModel(info.UpstreamModelName) && *request.Temperature != 1.0 {
+		request.Temperature = common.GetPointer[float64](1.0)
+	}
+	relaycommon.NormalizeKimiFixedSamplingParams(info.UpstreamModelName, request.TopP, request.PresencePenalty, request.FrequencyPenalty)
+	// Kimi 上游对工具参数 schema 里 array items 内指向复合 schema 的 $ref
+	// 解引用不完整，递归 $defs/$ref 直接被拒（infinite recursion），转发前内联并断环。
+	if relaycommon.IsKimiFixedSamplingModel(info.UpstreamModelName) && len(request.Tools) > 0 {
+		if raw, err := common.Marshal(request.Tools); err == nil && strings.Contains(string(raw), `"$ref"`) {
+			var tools []dto.ToolCallRequest
+			if err := common.Unmarshal(relaycommon.InlineKimiToolSchemaRefs(info.UpstreamModelName, raw), &tools); err == nil {
+				request.Tools = tools
+			}
+		}
+	}
+
+	// Claude 新世代（Sonnet/Haiku 5、Opus 4.7+、Fable 5.2+）拒收非默认采样参数，
+	// OpenAI 兼容渠道转售时同样转发前整体省略；早期 Fable 仅弃用 temperature
+	// （400 "'temperature' is deprecated for this model"），top_p 等保持透传。
+	if dto.IsClaudeSamplingRestrictedModel(info.UpstreamModelName) {
+		request.Temperature = nil
+		request.TopP = nil
+		request.TopK = nil
+	} else if dto.IsClaudeTemperatureDeprecatedModel(info.UpstreamModelName) {
+		request.Temperature = nil
 	}
 
 	return request, nil
@@ -379,17 +408,17 @@ func (a *Adaptor) ConvertAudioRequest(c *gin.Context, info *relaycommon.RelayInf
 			return nil, fmt.Errorf("error parsing multipart form: %w", err2)
 		}
 
-		// 打印类似 curl 命令格式的信息
-		logger.LogDebug(c.Request.Context(), "--form 'model=\"%s\"'", request.Model)
+		// 文件日志只记元信息（字段名与体积），表单值/请求正文不再写入日志文件。
+		logger.LogDebug(c.Request.Context(), "audio multipart form: model=%s", request.Model)
 
-		// 遍历表单字段并打印输出
+		// 遍历表单字段并写入上游请求
 		for key, values := range formData.Value {
 			if key == "model" {
 				continue
 			}
 			for _, value := range values {
 				writer.WriteField(key, value)
-				logger.LogDebug(c.Request.Context(), "--form '%s=\"%s\"'", key, value)
+				logger.LogDebug(c.Request.Context(), "audio multipart field: %s (%d bytes)", key, len(value))
 			}
 		}
 
@@ -401,7 +430,7 @@ func (a *Adaptor) ConvertAudioRequest(c *gin.Context, info *relaycommon.RelayInf
 
 		// 使用 formData 中的第一个文件
 		fileHeader := fileHeaders[0]
-		logger.LogDebug(c.Request.Context(), "--form 'file=@\"%s\"' (size: %d bytes, content-type: %s)",
+		logger.LogDebug(c.Request.Context(), "audio multipart file: %s (size: %d bytes, content-type: %s)",
 			fileHeader.Filename, fileHeader.Size, fileHeader.Header.Get("Content-Type"))
 
 		file, err := fileHeader.Open()
@@ -421,7 +450,7 @@ func (a *Adaptor) ConvertAudioRequest(c *gin.Context, info *relaycommon.RelayInf
 		// 关闭 multipart 编写器以设置分界线
 		writer.Close()
 		c.Request.Header.Set("Content-Type", writer.FormDataContentType())
-		logger.LogDebug(c.Request.Context(), "--header 'Content-Type: %s'", writer.FormDataContentType())
+		logger.LogDebug(c.Request.Context(), "audio multipart content-type: %s", writer.FormDataContentType())
 		return &requestBody, nil
 	}
 }
@@ -556,8 +585,143 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 		return &requestBody, nil
 
 	default:
+		// OpenAI 仅 images/edits 端点接受图片输入；若 generations 请求携带
+		// image/images，则自动改写为 edits 端点并构造 multipart 表单。
+		if images := imageEntriesToStrings(request.Image, request.Images); len(images) > 0 {
+			buffer, err := buildEditsMultipart(c, request, images)
+			if err != nil {
+				return nil, err
+			}
+			info.RequestURLPath = "/v1/images/edits"
+			return buffer, nil
+		}
 		return request, nil
 	}
+}
+
+// imageEntriesToStrings 将 image / images / mask 字段（可能是单个字符串或字符串
+// 数组）展开为 url / data-uri 字符串列表。
+func imageEntriesToStrings(raws ...json.RawMessage) []string {
+	var out []string
+	for _, raw := range raws {
+		if len(raw) == 0 {
+			continue
+		}
+		var single string
+		if err := common.Unmarshal(raw, &single); err == nil {
+			if single != "" {
+				out = append(out, single)
+			}
+			continue
+		}
+		var list []string
+		if err := common.Unmarshal(raw, &list); err == nil {
+			for _, s := range list {
+				if s != "" {
+					out = append(out, s)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// imageDataToBytes 将单个图片条目（data-uri 或远程 url）解码为字节与 mime 类型。
+func imageDataToBytes(c *gin.Context, entry string) ([]byte, string, error) {
+	var mimeType, base64Data string
+	if strings.HasPrefix(entry, "data:") {
+		m, d, err := service.DecodeBase64FileData(entry)
+		if err != nil {
+			return nil, "", err
+		}
+		mimeType, base64Data = m, d
+	} else {
+		d, m, err := service.GetBase64Data(c, types.NewURLFileSource(entry), "openai_image_edits")
+		if err != nil {
+			return nil, "", err
+		}
+		base64Data, mimeType = d, m
+	}
+	data, err := base64.StdEncoding.DecodeString(base64Data)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to decode image data: %w", err)
+	}
+	return data, mimeType, nil
+}
+
+func editsFileName(field, mimeType string) string {
+	ext := strings.TrimPrefix(mimeType, "image/")
+	if ext == "" || ext == mimeType {
+		ext = "png"
+	}
+	return field + "." + ext
+}
+
+func writeEditsImagePart(c *gin.Context, writer *multipart.Writer, field, entry string) error {
+	data, mimeType, err := imageDataToBytes(c, entry)
+	if err != nil {
+		return err
+	}
+	part, err := writer.CreatePart(textproto.MIMEHeader{
+		"Content-Disposition": []string{fmt.Sprintf(`form-data; name="%s"; filename="%s"`, field, editsFileName(field, mimeType))},
+		"Content-Type":        []string{mimeType},
+	})
+	if err != nil {
+		return err
+	}
+	_, err = part.Write(data)
+	return err
+}
+
+// buildEditsMultipart 将携带图片输入的 generations 请求转换为 OpenAI
+// images/edits 所需的 multipart/form-data 表单（图片以文件形式上传）。
+func buildEditsMultipart(c *gin.Context, request dto.ImageRequest, images []string) (*bytes.Buffer, error) {
+	var requestBody bytes.Buffer
+	writer := multipart.NewWriter(&requestBody)
+
+	writeField := func(key, value string) error {
+		if value == "" {
+			return nil
+		}
+		return writer.WriteField(key, value)
+	}
+	for _, f := range []struct{ key, value string }{
+		{"model", request.Model},
+		{"prompt", request.Prompt},
+		{"size", request.Size},
+		{"quality", request.Quality},
+		{"response_format", request.ResponseFormat},
+	} {
+		if err := writeField(f.key, f.value); err != nil {
+			return nil, err
+		}
+	}
+	if request.N != nil {
+		if err := writeField("n", fmt.Sprintf("%d", *request.N)); err != nil {
+			return nil, err
+		}
+	}
+
+	imageField := "image"
+	if len(images) > 1 {
+		imageField = "image[]"
+	}
+	for _, entry := range images {
+		if err := writeEditsImagePart(c, writer, imageField, entry); err != nil {
+			return nil, err
+		}
+	}
+	if masks := imageEntriesToStrings(request.Mask); len(masks) > 0 {
+		if err := writeEditsImagePart(c, writer, "mask", masks[0]); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+	return &requestBody, nil
 }
 
 func isJSONRequest(c *gin.Context) bool {
@@ -602,6 +766,31 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 	}
 	if info != nil && request.Reasoning != nil && request.Reasoning.Effort != "" {
 		info.ReasoningEffort = request.Reasoning.Effort
+	}
+	// Kimi 推理模型固定采样参数归一化，与 chat 路径保持一致；
+	// Responses 格式没有 penalty 字段，传 nil 表示不适用。
+	upstreamModel := request.Model
+	if info != nil && info.UpstreamModelName != "" {
+		upstreamModel = info.UpstreamModelName
+	}
+	if request.Temperature != nil && relaycommon.IsTemperatureOneOnlyModel(upstreamModel) && *request.Temperature != 1.0 {
+		request.Temperature = common.GetPointer[float64](1.0)
+	}
+	relaycommon.NormalizeKimiFixedSamplingParams(upstreamModel, request.TopP, nil, nil)
+	// Kimi 上游要求 input 历史里的工具调用项必须有配对输出，且拒绝递归
+	// 工具 schema（codex 挂载 MCP/计划类工具后必现）；与 volcengine 路径
+	// 一致，转发前修复孤立调用并内联 $ref。
+	if relaycommon.IsKimiFixedSamplingModel(upstreamModel) {
+		request.Input = relaycommon.RepairResponsesOrphanToolCalls(request.Input)
+		request.Tools = relaycommon.InlineKimiToolSchemaRefs(upstreamModel, request.Tools)
+	}
+	// Claude 新世代整组拒收非默认采样参数，早期 Fable 仅弃用 temperature，
+	// 与 chat 路径保持一致。
+	if dto.IsClaudeSamplingRestrictedModel(upstreamModel) {
+		request.Temperature = nil
+		request.TopP = nil
+	} else if dto.IsClaudeTemperatureDeprecatedModel(upstreamModel) {
+		request.Temperature = nil
 	}
 	return request, nil
 }

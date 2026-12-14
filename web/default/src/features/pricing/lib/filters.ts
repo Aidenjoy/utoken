@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { getModelCategory, type ModelCategory } from '@/lib/model-category'
+
 import {
   SORT_OPTIONS,
   FILTER_ALL,
@@ -24,6 +26,7 @@ import {
   ENDPOINT_TYPES,
 } from '../constants'
 import type { PricingModel } from '../types'
+import { sortModelsForDisplay } from './model-display-order'
 
 // ----------------------------------------------------------------------------
 // Filter Utilities
@@ -86,6 +89,34 @@ export function filterByQuotaType(
 }
 
 /**
+ * Endpoint options that actually denote a model modality rather than a wire
+ * protocol. Their membership is decided by name-based categorization (the same
+ * source the chat page uses) so counts agree across pages; protocol options
+ * keep relying on the model's declared endpoints.
+ */
+const MODALITY_ENDPOINT_CATEGORIES: Partial<Record<string, ModelCategory>> = {
+  [ENDPOINT_TYPES.OPENAI]: 'text',
+  [ENDPOINT_TYPES.IMAGE_GENERATION]: 'image',
+  [ENDPOINT_TYPES.OPENAI_VIDEO]: 'video',
+}
+
+/**
+ * Whether a model matches an endpoint type filter. Modality types (language /
+ * image / video) use the name-based category; protocol types use the model's
+ * declared endpoints.
+ */
+export function matchesEndpointType(
+  model: PricingModel,
+  endpointType: string
+): boolean {
+  const category = MODALITY_ENDPOINT_CATEGORIES[endpointType]
+  if (category != null) {
+    return getModelCategory(model.model_name) === category
+  }
+  return model.supported_endpoint_types?.includes(endpointType) ?? false
+}
+
+/**
  * Filter models by endpoint type
  */
 export function filterByEndpointType(
@@ -93,9 +124,7 @@ export function filterByEndpointType(
   endpointType: string
 ): PricingModel[] {
   if (endpointType === ENDPOINT_TYPES.ALL) return models
-  return models.filter((m) =>
-    m.supported_endpoint_types?.includes(endpointType)
-  )
+  return models.filter((m) => matchesEndpointType(m, endpointType))
 }
 
 /**
@@ -115,6 +144,8 @@ export function sortModels(
   const sorted = [...models]
 
   switch (sortBy) {
+    case SORT_OPTIONS.RECOMMENDED:
+      return sortModelsForDisplay(models)
     case SORT_OPTIONS.NAME:
       sorted.sort((a, b) =>
         (a.model_name || '').localeCompare(b.model_name || '')
@@ -183,7 +214,7 @@ export function extractAllTags(models: PricingModel[]): string[] {
     }
   })
 
-  return Array.from(tagSet).sort((a, b) => a.localeCompare(b))
+  return [...tagSet].sort((a, b) => a.localeCompare(b))
 }
 
 /**

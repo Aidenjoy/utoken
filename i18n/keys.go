@@ -37,6 +37,7 @@ const (
 	MsgAuthUserIdFormatError     = "auth.user_id_format_error"
 	MsgAuthUserIdMismatch        = "auth.user_id_mismatch"
 	MsgAuthUserBanned            = "auth.user_banned"
+	MsgUserAutoDisabled          = "auth.user_auto_disabled"
 	MsgAuthInsufficientPrivilege = "auth.insufficient_privilege"
 )
 
@@ -50,6 +51,7 @@ const (
 	MsgTokenExpiredCannotEnable  = "token.expired_cannot_enable"
 	MsgTokenExhaustedCannotEable = "token.exhausted_cannot_enable"
 	MsgTokenInvalid              = "token.invalid"
+	MsgTokenNotFoundOrForbidden  = "token.not_found_or_forbidden"
 	MsgTokenNotProvided          = "token.not_provided"
 	MsgTokenExpired              = "token.expired"
 	MsgTokenExhausted            = "token.exhausted"
@@ -86,7 +88,12 @@ const (
 	MsgUserRequire2FA                = "user.require_2fa"
 	MsgUserEmailVerificationRequired = "user.email_verification_required"
 	MsgUserVerificationCodeError     = "user.verification_code_error"
+	MsgUserVerifyCodeSendTooFrequent = "user.verification_code_send_too_frequent"
+	MsgUserVerifyCodeSendDailyLimit  = "user.verification_code_send_daily_limit"
 	MsgUserEmailAlreadyTaken         = "user.email_already_taken"
+	MsgUserPhoneAlreadyTaken         = "user.phone_already_taken"
+	MsgUserPhoneVerificationRequired = "user.phone_verification_required"
+	MsgUserEmailAlreadyBound         = "user.email_already_bound"
 	MsgUserPasswordUnset             = "user.password_unset"
 	MsgUserPasswordResetLinkInvalid  = "user.password_reset_link_invalid"
 	MsgUserInputInvalid              = "user.input_invalid"
@@ -117,6 +124,7 @@ const (
 	MsgUserTelegramNotBound          = "user.telegram_not_bound"
 	MsgUserLinuxDOIdEmpty            = "user.linux_do_id_empty"
 	MsgUserQuotaChangeZero           = "user.quota_change_zero"
+	MsgUserQuotaMarkInvalid          = "user.quota_mark_invalid"
 )
 
 // Quota related messages
@@ -308,19 +316,30 @@ const (
 
 // Distributor related messages
 const (
-	MsgDistributorInvalidRequest          = "distributor.invalid_request"
-	MsgDistributorInvalidChannelId        = "distributor.invalid_channel_id"
-	MsgDistributorChannelDisabled         = "distributor.channel_disabled"
-	MsgDistributorAffinityChannelDisabled = "distributor.affinity_channel_disabled"
-	MsgDistributorTokenNoModelAccess      = "distributor.token_no_model_access"
-	MsgDistributorTokenModelForbidden     = "distributor.token_model_forbidden"
-	MsgDistributorModelNameRequired       = "distributor.model_name_required"
-	MsgDistributorInvalidPlayground       = "distributor.invalid_playground_request"
-	MsgDistributorGroupAccessDenied       = "distributor.group_access_denied"
-	MsgDistributorGetChannelFailed        = "distributor.get_channel_failed"
-	MsgDistributorNoAvailableChannel      = "distributor.no_available_channel"
-	MsgDistributorInvalidMidjourney       = "distributor.invalid_midjourney_request"
-	MsgDistributorInvalidParseModel       = "distributor.invalid_request_parse_model"
+	MsgDistributorInvalidRequest           = "distributor.invalid_request"
+	MsgDistributorInvalidChannelId         = "distributor.invalid_channel_id"
+	MsgDistributorChannelDisabled          = "distributor.channel_disabled"
+	MsgDistributorAffinityChannelDisabled  = "distributor.affinity_channel_disabled"
+	MsgDistributorTokenNoModelAccess       = "distributor.token_no_model_access"
+	MsgDistributorTokenModelForbidden      = "distributor.token_model_forbidden"
+	MsgDistributorUserModelForbidden       = "distributor.user_model_forbidden"
+	MsgDistributorModelNameRequired        = "distributor.model_name_required"
+	MsgDistributorInvalidPlayground        = "distributor.invalid_playground_request"
+	MsgDistributorGroupAccessDenied        = "distributor.group_access_denied"
+	MsgDistributorGetChannelFailed         = "distributor.get_channel_failed"
+	MsgDistributorNoAvailableChannel       = "distributor.no_available_channel"
+	MsgDistributorNoChannelForResolution   = "distributor.no_available_channel_for_resolution"
+	MsgDistributorInvalidMidjourney        = "distributor.invalid_midjourney_request"
+	MsgDistributorInvalidParseModel        = "distributor.invalid_request_parse_model"
+	MsgDistributorAssetNotFound            = "distributor.asset_not_found"
+	MsgDistributorAssetChannelConflict     = "distributor.asset_channel_conflict"
+	MsgDistributorAssetChannelUnavailable  = "distributor.asset_channel_unavailable"
+	MsgDistributorAssetNotReady            = "distributor.asset_not_ready"
+	MsgDistributorAssetNoProtocolChannel   = "distributor.asset_no_protocol_channel"
+	MsgDistributorAssetSmartSyncFailed     = "distributor.asset_smart_sync_failed"
+	MsgDistributorUserChannelUnavailable   = "distributor.user_channel_unavailable"
+	MsgDistributorUserChannelResolution    = "distributor.user_channel_resolution"
+	MsgDistributorUserChannelAssetConflict = "distributor.user_channel_asset_conflict"
 )
 
 // Custom OAuth provider related messages
@@ -332,4 +351,104 @@ const (
 	MsgCustomOAuthHasBindings       = "custom_oauth.has_bindings"
 	MsgCustomOAuthBindingNotFound   = "custom_oauth.binding_not_found"
 	MsgCustomOAuthProviderIdInvalid = "custom_oauth.provider_id_field_invalid"
+)
+
+// Organization (enterprise) related messages
+const (
+	MsgOrgNotFound               = "org.not_found"
+	MsgOrgDisabled               = "org.disabled"
+	MsgOrgMemberOnly             = "org.member_only"
+	MsgOrgAdminOnly              = "org.admin_only"
+	MsgOrgCrossAccessDenied      = "org.cross_access_denied"
+	MsgOrgNameInvalid            = "org.name_invalid"
+	MsgOrgNameTaken              = "org.name_taken"
+	MsgOrgDisplayNameEmpty       = "org.display_name_empty"
+	MsgOrgGroupInvalid           = "org.group_invalid"
+	MsgOrgCacheTTLInvalid        = "org.cache_ttl_invalid"
+	MsgOrgUserAlreadyInOrg       = "org.user_already_in_org"
+	MsgOrgMemberNotFound         = "org.member_not_found"
+	MsgOrgUserNotFound           = "org.user_not_found"
+	MsgOrgLastAdmin              = "org.last_admin"
+	MsgOrgRemoveSelf             = "org.remove_self"
+	MsgOrgRoleInvalid            = "org.role_invalid"
+	MsgOrgQuotaInvalid           = "org.quota_invalid"
+	MsgOrgQuotaInsufficient      = "org.quota_insufficient"
+	MsgOrgMemberQuotaExceeded    = "org.member_quota_exceeded"
+	MsgOrgMemberQuotaInvalid     = "org.member_quota_invalid"
+	MsgOrgMemberQuotaExceedsPool = "org.member_quota_exceeds_pool"
+	MsgOrgPoolBelowCommitments   = "org.pool_below_member_commitments"
+	MsgOrgCreateFailed           = "org.create_failed"
+	MsgOrgMemberCreateFailed     = "org.member_create_failed"
+	MsgOrgInviteSelf             = "org.invite_self"
+	MsgOrgUsernameRequired       = "org.username_required"
+	MsgOrgPasswordInvalid        = "org.password_invalid"
+	MsgOrgNotifyTypeInvalid      = "org.notify_type_invalid"
+	MsgOrgNotifyTargetInvalid    = "org.notify_target_invalid"
+	MsgOrgThresholdInvalid       = "org.threshold_invalid"
+	MsgOrgCacheFeatureDisabled   = "org.cache_feature_disabled"
+	MsgOrgNotEmpty               = "org.not_empty"
+	MsgOrgMemberStatusInvalid    = "org.member_status_invalid"
+	MsgOrgWalletTransferInvalid  = "org.wallet_transfer_invalid"
+	MsgOrgWalletInsufficient     = "org.wallet_insufficient"
+	// 企业钱包管控（禁用个人账户）与企业↔代理商归属
+	MsgOrgPersonalWalletDisabled   = "org.personal_wallet_disabled"
+	MsgOrgSubUserNoWallet          = "org.sub_user_no_wallet"
+	MsgOrgMemberAgentBound         = "org.member_agent_bound"
+	MsgOrgNotOwnedByAgent          = "org.not_owned_by_agent"
+	MsgOrgAlreadyBoundOtherAgent   = "org.already_bound_other_agent"
+	MsgOrgMemberIsAgent            = "org.member_is_agent"
+	MsgOrgAgentSelfBind            = "org.agent_self_bind"
+	MsgOrgDiscountBelowFloor       = "org.discount_below_floor"
+	MsgOrgDiscountInvalid          = "org.discount_invalid"
+	MsgOrgMemberDiscountFollowsOrg = "org.member_discount_follows_org"
+)
+
+// Agent (model authorization) related messages
+const (
+	MsgAgentNotFound             = "agent.not_found"
+	MsgAgentDisabled             = "agent.disabled"
+	MsgAgentAlreadyExists        = "agent.already_exists"
+	MsgAgentUserNotFound         = "agent.user_not_found"
+	MsgAgentUserInOrg            = "agent.user_in_org"
+	MsgAgentModelDiscountsEmpty  = "agent.model_discounts_empty"
+	MsgAgentModelDiscountInvalid = "agent.model_discounts_invalid"
+	MsgAgentModelNotAuthorized   = "agent.model_not_authorized"
+	MsgAgentDiscountBelowFloor   = "agent.discount_below_floor"
+	MsgAgentDiscountLowered      = "agent.discount_lowered"
+	MsgAgentMemberNotOwned       = "agent.member_not_owned"
+)
+
+// Invite code related messages
+// 邀请码只做「用户 ↔ 代理商」绑定，本身不再携带折扣，因此原 discount_code.invalid_discount 已删除。
+const (
+	MsgInviteCodeNotFound    = "invite_code.not_found"
+	MsgInviteCodeDisabled    = "invite_code.disabled"
+	MsgInviteCodeExpired     = "invite_code.expired"
+	MsgInviteCodeExhausted   = "invite_code.exhausted"
+	MsgInviteCodeGenerateErr = "invite_code.generate_failed"
+	MsgInviteCodeNotOwned    = "invite_code.not_owned"
+)
+
+// Prompt template library related messages
+const (
+	MsgPromptNotFound             = "prompt.not_found"
+	MsgPromptForbidden            = "prompt.forbidden"
+	MsgPromptTitleEmpty           = "prompt.title_empty"
+	MsgPromptTitleTooLong         = "prompt.title_too_long"
+	MsgPromptContentEmpty         = "prompt.content_empty"
+	MsgPromptContentTooLong       = "prompt.content_too_long"
+	MsgPromptDescriptionTooLong   = "prompt.description_too_long"
+	MsgPromptVisibilityInvalid    = "prompt.visibility_invalid"
+	MsgPromptVisibilityPublicOnly = "prompt.visibility_public_root_only"
+	MsgPromptVisibilityOrgNoOrg   = "prompt.visibility_org_needs_org"
+	MsgPromptTagsTooMany          = "prompt.tags_too_many"
+	MsgPromptCreateFailed         = "prompt.create_failed"
+	MsgPromptUpdateFailed         = "prompt.update_failed"
+	MsgPromptDeleteFailed         = "prompt.delete_failed"
+)
+
+// Smart canvas related messages
+const (
+	MsgCanvasUntitledTitle = "canvas.untitled_title"
+	MsgCanvasCopySuffix    = "canvas.copy_suffix"
 )

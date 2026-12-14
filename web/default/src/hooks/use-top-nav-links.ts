@@ -16,6 +16,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import {
+  Camera,
+  Clapperboard,
+  FileText,
+  Gift,
+  Image as ImageIcon,
+  Images,
+  Layers,
+  Megaphone,
+  Package,
+  Scissors,
+  Shirt,
+  ShoppingCart,
+  UserRound,
+  Users,
+  Utensils,
+  Workflow,
+  ZoomIn,
+} from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -30,6 +49,8 @@ export type TopNavLink = {
   requiresAuth?: boolean
   external?: boolean
   sameTab?: boolean
+  icon?: React.ElementType
+  children?: TopNavLink[]
 }
 
 /**
@@ -68,40 +89,169 @@ export function useTopNavLinks(): TopNavLink[] {
     title: '主页',
     href: 'http://model.uyaogui.com',
     external: true,
-    sameTab: true,
   })
 
-  // 算力商店 (was Home)
+  // 首页
   if (modules?.home !== false) {
-    links.push({ title: '算力商店', href: '/' })
+    links.push({ title: t('Home'), href: '/' })
   }
 
-  // Console -> /dashboard (new console path)
-  if (modules?.console !== false) {
-    links.push({ title: t('Console'), href: '/dashboard' })
-  }
+  // 视频工厂 — 四个视频创作方向
+  links.push({
+    title: t('Video Factory'),
+    href: '/director',
+    children: [
+      {
+        title: t('Smart Canvas'),
+        href: '/canvas',
+        requiresAuth: !isAuthed,
+        icon: Workflow,
+      },
+      {
+        title: t('Short Drama'),
+        href: '/director/drama',
+        requiresAuth: !isAuthed,
+        icon: Clapperboard,
+      },
+      {
+        title: t('E-commerce Video'),
+        href: '/director/ecommerce',
+        requiresAuth: !isAuthed,
+        icon: ShoppingCart,
+      },
+      {
+        title: t('Ad Video'),
+        href: '/director/ad',
+        requiresAuth: !isAuthed,
+        icon: Megaphone,
+      },
+      {
+        title: t('Daily Video'),
+        href: '/director/daily',
+        requiresAuth: !isAuthed,
+        icon: Camera,
+      },
+    ],
+  })
 
-  // Pricing
+  // 模特穿搭 — 自由/多件/双人换衣已上线
+  links.push({
+    title: t('Model Styling'),
+    href: '',
+    children: [
+      {
+        title: t('Dedicated Model'),
+        href: '/try-on/model-studio',
+        requiresAuth: !isAuthed,
+        icon: UserRound,
+      },
+      {
+        title: t('Free Try-On'),
+        href: '/try-on/free',
+        requiresAuth: !isAuthed,
+        icon: Shirt,
+      },
+      {
+        title: t('Multi-Item Try-On'),
+        href: '/try-on/multi',
+        requiresAuth: !isAuthed,
+        icon: Layers,
+      },
+      {
+        title: t('Duo Try-On'),
+        href: '/try-on/duo',
+        requiresAuth: !isAuthed,
+        icon: Users,
+      },
+    ],
+  })
+
+  // 爆款主图 — 主图设计已上线，套图/详情页/细节图开发中
+  links.push({
+    title: t('Viral Hero Image'),
+    href: '',
+    children: [
+      {
+        title: t('Hero Image Design'),
+        href: '/viral-hero/hero-design',
+        requiresAuth: !isAuthed,
+        icon: ImageIcon,
+      },
+      {
+        title: t('Hero Image Set'),
+        href: '/viral-hero/hero-set',
+        requiresAuth: !isAuthed,
+        icon: Images,
+      },
+      {
+        title: t('Detail Page Images'),
+        href: '/viral-hero/detail-page',
+        requiresAuth: !isAuthed,
+        icon: FileText,
+      },
+      {
+        title: t('Detail Images'),
+        href: '/viral-hero/detail-images',
+        requiresAuth: !isAuthed,
+        icon: ZoomIn,
+      },
+    ],
+  })
+
+  // 爆款设计 — 商品设计与服装设计均已上线
+  links.push({
+    title: t('Viral Design'),
+    href: '',
+    children: [
+      {
+        title: t('Fashion Design'),
+        href: '/viral-design/fashion',
+        requiresAuth: !isAuthed,
+        icon: Scissors,
+      },
+      {
+        title: t('Merchandise Design'),
+        href: '/viral-design/merchandise',
+        requiresAuth: !isAuthed,
+        icon: Package,
+      },
+      {
+        title: t('Food Design'),
+        href: '/viral-design/food',
+        requiresAuth: !isAuthed,
+        icon: Utensils,
+      },
+      {
+        title: t('Packaging Design'),
+        href: '/viral-design/packaging',
+        requiresAuth: !isAuthed,
+        icon: Gift,
+      },
+    ],
+  })
+
+  // Models and the dedicated price overview share the pricing module switch.
   const pricing = modules?.pricing
   if (pricing && typeof pricing === 'object' && pricing.enabled) {
     const requiresAuth = pricing.requireAuth && !isAuthed
-    links.push({ title: t('Model Square'), href: '/pricing', requiresAuth })
+    links.push({ title: t('Models'), href: '/pricing', requiresAuth })
+    links.push({ title: t('Price'), href: '/prices', requiresAuth })
   }
 
-  // Rankings — displayed as Model Square
+  // Rankings — displayed as Models
   const rankings = modules?.rankings
   if (rankings && typeof rankings === 'object' && rankings.enabled) {
     const requiresAuth = rankings.requireAuth && !isAuthed
-    links.push({ title: t('Model Square'), href: '/pricing', requiresAuth })
+    links.push({ title: t('Models'), href: '/pricing', requiresAuth })
   }
 
-  // Docs (supports external links) — hidden by default, enable via backend config
-  if (modules?.docs === true) {
-    if (docsLink) {
-      links.push({ title: t('Docs'), href: docsLink, external: true })
-    } else {
-      links.push({ title: t('Docs'), href: '/docs' })
-    }
+  // 文档 — 原「教程」一级菜单提升为直链，统一命名为「文档」。
+  // 联系客服不在此列，改由各页头/页脚独立渲染的 SupportPopover 弹窗承载。
+  links.push({ title: t('Docs'), href: '/docs' })
+
+  // 外部文档链接 — 仅在后台配置了外部 docsLink 时追加，避免出现重复的 /docs 菜单。
+  if (modules?.docs === true && docsLink) {
+    links.push({ title: t('Docs'), href: docsLink, external: true })
   }
 
   // About — hidden by default, enable via backend config
@@ -109,5 +259,11 @@ export function useTopNavLinks(): TopNavLink[] {
     links.push({ title: t('About'), href: '/about' })
   }
 
-  return links
+  // 去除标题与地址完全相同的重复项（例如 pricing 与 rankings 同时开启）。
+  return links.filter(
+    (link, index) =>
+      links.findIndex(
+        (item) => item.title === link.title && item.href === link.href
+      ) === index
+  )
 }

@@ -20,16 +20,22 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getPricing } from '../api'
+import { sanitizeDiscountRatio } from '../lib/effective-discount'
 
-export function usePricingData() {
+export function usePricingData(options?: { enabled?: boolean }) {
   const { status } = useStatus()
+  // 分组价格与可用分组随登录身份变化，queryKey 带上用户 id，
+  // 避免登录/登出后命中另一身份的 5 分钟新鲜缓存。
+  const userId = useAuthStore((s) => s.auth.user?.id)
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['pricing'],
+    queryKey: ['pricing', userId ?? 'anonymous'],
     queryFn: getPricing,
     staleTime: 5 * 60 * 1000,
+    enabled: options?.enabled ?? true,
   })
 
   // Ensure rates never reach zero to prevent division errors
@@ -46,6 +52,7 @@ export function usePricingData() {
     if (!data?.data || !data?.vendors) return []
 
     const vendorMap = new Map(data.vendors.map((v) => [v.id, v]))
+    const siteDiscounts = data.public_model_discounts ?? {}
 
     return data.data.map((model) => {
       const vendor = model.vendor_id
@@ -58,6 +65,8 @@ export function usePricingData() {
         vendor_icon: vendor?.icon,
         vendor_description: vendor?.description,
         group_ratio: data.group_ratio,
+        // 网站折扣按模型解析；个人折扣仅在计费链路生效，不影响展示。
+        site_discount: sanitizeDiscountRatio(siteDiscounts[model.model_name]),
       }
     })
   }, [data])

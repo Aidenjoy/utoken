@@ -40,10 +40,13 @@ const defaultOperationsSettings: OperationsSettings = {
   SMTPStartTLSEnabled: false,
   SMTPInsecureSkipVerify: false,
   SMTPForceAuthLogin: false,
+  EmailDomainBlacklist: '',
   WorkerUrl: '',
   WorkerValidKey: '',
   WorkerAllowHttpImageRequestEnabled: false,
   LogConsumeEnabled: false,
+  // 后端默认开启查询类 API 调用审计（common.LogQueryApiCallEnabled = true）
+  LogQueryApiCallEnabled: true,
   'performance_setting.disk_cache_enabled': false,
   'performance_setting.disk_cache_threshold_mb': 10,
   'performance_setting.disk_cache_max_size_mb': 1024,
@@ -56,6 +59,9 @@ const defaultOperationsSettings: OperationsSettings = {
   'perf_metrics_setting.flush_interval': 5,
   'perf_metrics_setting.bucket_time': 'hour',
   'perf_metrics_setting.retention_days': 0,
+  'response_cache_setting.enabled': false,
+  'response_cache_setting.ttl_seconds': 300,
+  'response_cache_setting.max_body_bytes': 1048576,
 }
 
 export function OperationsSettings() {

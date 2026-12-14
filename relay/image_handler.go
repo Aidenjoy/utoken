@@ -23,6 +23,14 @@ import (
 func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 	info.InitChannelMeta(c)
 
+	// SSE 头一旦提交（keepalive PING 已写），状态码改不了，换渠道重试还会往
+	// 同一条流里写第二份响应：失败只能补发 SSE error 事件并禁止重试。
+	defer func() {
+		if newAPIError != nil && helper.IsStreamCommitted(c) {
+			newAPIError.MarkSkipRetry()
+		}
+	}()
+
 	imageReq, ok := info.Request.(*dto.ImageRequest)
 	if !ok {
 		return types.NewErrorWithStatusCode(fmt.Errorf("invalid request type, expected dto.ImageRequest, got %T", info.Request), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
@@ -32,6 +40,20 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	if err != nil {
 		return types.NewError(fmt.Errorf("failed to copy request to ImageRequest: %w", err), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
+
+	// Playground 请求的 stream 只描述「浏览器 ↔ 网关」这一段：上游调用一律降为
+	// 非流式（Seedream 5.0 Pro 直接拒绝 stream 字段），再由 JSON-as-stream 包装器
+	// 在等待出图期间向浏览器发 SSE keepalive，避免反向代理读超时把成功的生成
+	// 误报成 504。info.IsStream 保持原值，响应仍按 SSE 包装返回。
+	if info.IsPlayground {
+		request.Stream = nil
+	}
+
+	// 生图上游（Seedream 等）的非流式响应要等整张图渲染完才发响应头，
+	// DoRequest 等待期间客户端连接完全空闲，反向代理读超时（约 60s）会把
+	// 成功的生成误报成 504。客户端侧是 SSE 时无条件开启传输层保活，
+	// 在等待上游响应头期间就发 PING，而不是等响应头到达后才开始。
+	info.TransportKeepAlive = info.IsStream
 
 	err = helper.ModelMappedHelper(c, info, request)
 	if err != nil {
@@ -76,7 +98,8 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 				}
 			}
 
-			logger.LogDebug(c, "image request body: %s", jsonData)
+			// 文件日志只记元信息：请求/响应正文已落 log_bodies，不再双写。
+			logger.LogDebug(c, "image upstream request: %d bytes", len(jsonData))
 			body, size, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
 			if err != nil {
 				return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())

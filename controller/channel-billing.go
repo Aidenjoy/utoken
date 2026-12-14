@@ -441,6 +441,10 @@ func UpdateChannelBalance(c *gin.Context) {
 	}
 	balance, err := updateChannelBalance(channel)
 	if err != nil {
+		// 部分上游余额接口把 key 放在 URL query，错误原文可能带出密钥
+		if c.GetInt("role") < common.RoleRootUser {
+			err = errors.New(common.MaskSensitiveInfo(err.Error()))
+		}
 		common.ApiError(c, err)
 		return
 	}

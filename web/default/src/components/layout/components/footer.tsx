@@ -42,6 +42,12 @@ interface FooterProps {
   className?: string
   /** Default false = show it. Set to true to hide the "© New API. 版权所有..." line. */
   hideProjectAttribution?: boolean
+  /**
+   * Render only a single thin copyright/legal row instead of the full
+   * multi-column footer. Used by the public home page, whose closing
+   * title-card already ends the page and only needs the legal line.
+   */
+  slim?: boolean
 }
 
 const NEW_API_FOOTER_ATTRIBUTION_KEY = [
@@ -164,7 +170,12 @@ export function Footer(props: FooterProps) {
   // Logo filename as dynamic switch: true.png → show New API attribution, other → slogan
   const logoFileName = displayLogo.split('/').pop() || ''
   const showAttributionByLogo = logoFileName === 'true.png'
-  const displayName = systemName || props.name || 'New API'
+  // No product-name fallback: the copyright line stays blank while
+  // /api/status is in flight instead of flashing a name that gets replaced.
+  const displayName = systemName || props.name || ''
+  // “© 2026 .” reads as a typo, so the period travels with the name and is
+  // omitted entirely when there is nothing to put in front of it.
+  const copyrightName = displayName ? `${displayName}. ` : ''
   const isDemoSiteMode = Boolean(demoSiteEnabled)
   const currentYear = new Date().getFullYear()
 
@@ -226,6 +237,34 @@ export function Footer(props: FooterProps) {
   )
 
   const displayColumns = props.columns ?? fallbackColumns
+
+  if (props.slim) {
+    return (
+      <footer className={cn('border-t', props.className)}>
+        <div className='mx-auto flex w-full max-w-6xl flex-wrap items-center justify-center gap-x-3 gap-y-1 px-6 py-5 text-xs'>
+          {footerHtml ? (
+            <div
+              className='custom-footer min-w-0 text-center'
+              dangerouslySetInnerHTML={{ __html: footerHtml }}
+            />
+          ) : (
+            <>
+              <span>
+                &copy; {currentYear} {copyrightName}
+                {props.copyright ?? t('footer.defaultCopyright')}
+              </span>
+              <LegalLinks leadingSeparator />
+              {showAttributionByLogo ? (
+                <ProjectAttribution currentYear={currentYear} inline />
+              ) : (
+                <span>{t('One API. All models.')}</span>
+              )}
+            </>
+          )}
+        </div>
+      </footer>
+    )
+  }
 
   if (footerHtml) {
     return (
@@ -306,7 +345,7 @@ export function Footer(props: FooterProps) {
         <div className='border-border/30 mt-12 flex flex-col items-center justify-between gap-x-3 gap-y-2 border-t pt-6 sm:flex-row'>
           <div className='text-muted-foreground/40 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs sm:justify-start'>
             <span>
-              &copy; {currentYear} {displayName}.{' '}
+              &copy; {currentYear} {copyrightName}
               {props.copyright ?? t('footer.defaultCopyright')}
             </span>
             <LegalLinks leadingSeparator />

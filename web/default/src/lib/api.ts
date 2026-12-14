@@ -182,6 +182,12 @@ export async function getSelf() {
   const res = await api.get('/api/user/self', {
     // Avoid global 401 toast during guards/preloads
     skipErrorHandler: true,
+    // 会话验证用于路由 beforeLoad 守卫：必须是有界请求。axios 实例默认无超时，
+    // 一旦该请求挂起（网络 stalls / 反向代理空闲连接 / 后端慢），beforeLoad 的
+    // await 永不 resolve，路由会一直停在 pending（顶部进度条无限走、页面不出结果），
+    // 且去重 Map 会长期持有这个挂起的 promise。加超时让挂起快速失败，守卫既有的
+    // “网络错误/超时放行”逻辑随即渲染页面，下次导航重验即可自愈，无需手动刷新。
+    timeout: 10000,
   })
   return res.data
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -14,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
+	"github.com/QuantumNous/new-api/service/sms"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -21,6 +23,17 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+// LocalUploadFile 服务本地回退上传的文件（会话鉴权，仅归属用户可读；
+// <img> 请求无法携带 New-Api-User 头，故不走 UserAuth）
+func LocalUploadFile(c *gin.Context) {
+	path, owner, ok := common.LocalUploadPath(c.Param("name"))
+	if !ok || owner != c.GetInt("id") {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	c.File(path)
+}
 
 func TestStatus(c *gin.Context) {
 	err := model.PingDB()
@@ -41,6 +54,20 @@ func TestStatus(c *gin.Context) {
 	return
 }
 
+// GetHealth 供负载均衡健康探测使用：只返回进程内存信息，不查询数据库、Redis 或任何上游，
+// 因此进程一旦崩溃或卡死，探测必然失败，可据此摘除节点。
+func GetHealth(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"success":    true,
+		"message":    "ok",
+		"node_name":  common.GetNodeIdentity().Name,
+		"is_master":  common.IsMasterNode,
+		"version":    common.Version,
+		"start_time": common.StartTime,
+	})
+	return
+}
+
 func GetStatus(c *gin.Context) {
 
 	cs := console_setting.GetConsoleSetting()
@@ -54,6 +81,7 @@ func GetStatus(c *gin.Context) {
 		"version":                     common.Version,
 		"start_time":                  common.StartTime,
 		"email_verification":          common.EmailVerificationEnabled,
+		"phone_verification":          common.PhoneVerificationEnabled,
 		"github_oauth":                common.GitHubOAuthEnabled,
 		"github_client_id":            common.GitHubClientId,
 		"discord_oauth":               system_setting.GetDiscordSettings().Enabled,
@@ -66,6 +94,8 @@ func GetStatus(c *gin.Context) {
 		"theme":                       system_setting.GetThemeSettings().Frontend,
 		"system_name":                 common.SystemName,
 		"logo":                        common.Logo,
+		"support_qrcode":              common.OptionMap["SupportQRCode"],
+		"support_contact":             common.OptionMap["SupportContact"],
 		"footer_html":                 common.Footer,
 		"wechat_qrcode":               common.WeChatAccountQRCodeImageURL,
 		"wechat_login":                common.WeChatAuthEnabled,
@@ -265,6 +295,15 @@ func SendEmailVerification(c *gin.Context) {
 			return
 		}
 	}
+	for _, domain := range common.EmailDomainBlacklist {
+		if domainPart == domain {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": "该邮箱域名不允许注册",
+			})
+			return
+		}
+	}
 	if common.EmailAliasRestrictionEnabled {
 		containsSpecialSymbols := strings.Contains(localPart, "+") || strings.Contains(localPart, ".")
 		if containsSpecialSymbols {
@@ -278,6 +317,10 @@ func SendEmailVerification(c *gin.Context) {
 
 	if model.IsEmailAlreadyTaken(email) {
 		common.ApiErrorI18n(c, i18n.MsgUserEmailAlreadyTaken)
+		return
+	}
+	if common.CheckSendInterval(email, common.EmailVerificationPurpose) > 0 {
+		common.ApiErrorI18n(c, i18n.MsgUserVerifyCodeSendTooFrequent)
 		return
 	}
 	code := common.GenerateVerificationCode(6)
@@ -298,10 +341,63 @@ func SendEmailVerification(c *gin.Context) {
 	return
 }
 
+var phoneRegex = regexp.MustCompile(`^\+?[0-9]{6,20}$`)
+
+// SendPhoneVerification 下发注册短信验证码（云大师通道，配置见 Sms* 选项）。
+func SendPhoneVerification(c *gin.Context) {
+	if !common.PhoneVerificationEnabled {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	phone := model.NormalizePhone(c.Query("phone"))
+	if !phoneRegex.MatchString(phone) {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	if err := model.EnsurePhoneAvailable(phone, 0); err != nil {
+		if errors.Is(err, model.ErrPhoneAlreadyTaken) {
+			common.ApiErrorI18n(c, i18n.MsgUserPhoneAlreadyTaken)
+			return
+		}
+		common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+		return
+	}
+	if common.CheckSendInterval(phone, common.PhoneVerificationPurpose) > 0 {
+		common.ApiErrorI18n(c, i18n.MsgUserVerifyCodeSendTooFrequent)
+		return
+	}
+	if !common.CheckDailySendLimit(phone, common.PhoneVerificationPurpose, common.SmsDailyLimitPerPhone) ||
+		!common.CheckDailySendLimit(c.ClientIP(), common.PhoneVerificationPurpose, common.SmsDailyLimitPerIP) {
+		common.ApiErrorI18n(c, i18n.MsgUserVerifyCodeSendDailyLimit)
+		return
+	}
+	code := common.GenerateNumericVerificationCode(6)
+	if code == "" {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	common.RegisterVerificationCodeWithKey(phone, code, common.PhoneVerificationPurpose)
+	if err := sms.SendVerificationCode(phone, code); err != nil {
+		common.DeleteKey(phone, common.PhoneVerificationPurpose)
+		common.SysError("failed to send sms verification code: " + err.Error())
+		common.ApiError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+	})
+	return
+}
+
 func SendPasswordResetEmail(c *gin.Context) {
 	email := model.NormalizeEmail(c.Query("email"))
 	if err := common.Validate.Var(email, "required,email"); err != nil {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	if common.CheckSendInterval(email, common.PasswordResetPurpose) > 0 {
+		common.ApiErrorI18n(c, i18n.MsgUserVerifyCodeSendTooFrequent)
 		return
 	}
 	if _, err := model.GetUniqueUserByEmail(email); err == nil {

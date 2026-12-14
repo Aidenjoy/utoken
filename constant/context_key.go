@@ -37,6 +37,10 @@ const (
 	ContextKeyChannelIsMultiKey        ContextKey = "channel_is_multi_key"
 	ContextKeyChannelMultiKeyIndex     ContextKey = "channel_multi_key_index"
 	ContextKeyChannelKey               ContextKey = "channel_key"
+	// ContextKeyRequestPinnedChannelId 标记本次请求被分发层锁定到指定渠道
+	//（体验页超管渠道选择器 / 素材归属渠道）。重试只能留在该渠道换 Key 再试，
+	// 不得回落到优先级选路，否则任务会静默落到其他渠道。
+	ContextKeyRequestPinnedChannelId ContextKey = "request_pinned_channel_id"
 
 	ContextKeyAutoGroup           ContextKey = "auto_group"
 	ContextKeyAutoGroupIndex      ContextKey = "auto_group_index"
@@ -45,12 +49,27 @@ const (
 	/* user related keys */
 	ContextKeyUserId      ContextKey = "id"
 	ContextKeyUserSetting ContextKey = "user_setting"
-	ContextKeyUserQuota   ContextKey = "user_quota"
-	ContextKeyUserStatus  ContextKey = "user_status"
-	ContextKeyUserEmail   ContextKey = "user_email"
-	ContextKeyUserGroup   ContextKey = "user_group"
-	ContextKeyUsingGroup  ContextKey = "group"
-	ContextKeyUserName    ContextKey = "username"
+	// ContextKeyUserModelDiscounts 携带用户的按模型折扣 JSON（管理员配置，空=无折扣），
+	// 由 UserBase.WriteContext 写入，计费链路据此解析当前模型折扣。
+	ContextKeyUserModelDiscounts ContextKey = "user_model_discounts"
+	ContextKeyUserQuota          ContextKey = "user_quota"
+	ContextKeyUserStatus         ContextKey = "user_status"
+	ContextKeyUserEmail          ContextKey = "user_email"
+	ContextKeyUserGroup          ContextKey = "user_group"
+	ContextKeyUsingGroup         ContextKey = "group"
+	ContextKeyUserName           ContextKey = "username"
+
+	// 企业（组织）上下文：OrgId=0 表示无企业，OrgRole 取 model.OrgRoleAdmin / OrgRoleMember。
+	// 企业管理员不是系统角色，权限仅在本企业内生效。
+	ContextKeyUserOrgId   ContextKey = "org_id"
+	ContextKeyUserOrgRole ContextKey = "org_role"
+
+	// 代理商授权上下文：AgentId=0 表示该用户不属于任何代理商，模型访问不受限。
+	// AllowedModels 是代理商授权模型清单的 JSON 数组（精确模型名，不含通配），
+	// 由 UserBase.WriteContext 写入。AgentId>0 而 AllowedModels 为空表示代理配置
+	// 解析失败（代理行缺失或 JSON 损坏），分发层据此走 fail-open 并记录错误。
+	ContextKeyUserAgentId       ContextKey = "user_agent_id"
+	ContextKeyUserAllowedModels ContextKey = "user_allowed_models"
 
 	ContextKeyLocalCountTokens ContextKey = "local_count_tokens"
 

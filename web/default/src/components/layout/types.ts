@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type LinkProps } from '@tanstack/react-router'
-import { type TFunction } from 'i18next'
+import type { LinkProps } from '@tanstack/react-router'
+import type { TFunction } from 'i18next'
 
 /**
  * Base navigation item type
@@ -34,6 +34,13 @@ type BaseNavItem = {
    * `useSidebarView`). Route-level guards still enforce access independently.
    */
   requiredRole?: number
+  /**
+   * Menu permission action gating this item for admins, overriding the
+   * URL-based default map. Lets two sidebar entries share one URL (e.g. the
+   * read-only operations Users entry and the admin Users page) while being
+   * granted independently.
+   */
+  menuPermission?: string
 }
 
 /**
@@ -98,6 +105,8 @@ export type TopNavLink = {
   requiresAuth?: boolean
   external?: boolean
   sameTab?: boolean
+  icon?: React.ElementType
+  children?: TopNavLink[]
 }
 
 /**

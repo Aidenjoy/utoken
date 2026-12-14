@@ -1,10 +1,13 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -58,7 +61,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	}
 	// 2) 调整令牌额度
 	var tokenErr error
-	if !s.relayInfo.IsPlayground {
+	if s.tokenQuotaTracked() {
 		if delta > 0 {
 			tokenErr = model.DecreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, delta)
 		} else {
@@ -101,6 +104,7 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	tokenConsumed := s.tokenConsumed
 	extraReserved := s.extraReserved
 	subscriptionId := s.relayInfo.SubscriptionId
+	couponId := s.relayInfo.CouponId
 	funding := s.funding
 
 	gopool.Go(func() {
@@ -111,6 +115,11 @@ func (s *BillingSession) Refund(c *gin.Context) {
 		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 {
 			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
 				common.SysLog("error refunding subscription extra reserved quota: " + err.Error())
+			}
+		}
+		if extraReserved > 0 && funding.Source() == BillingSourceCoupon && couponId > 0 {
+			if _, err := model.SettleCouponDelta(couponId, "", -int64(extraReserved)); err != nil {
+				common.SysLog("error refunding coupon extra reserved quota: " + err.Error())
 			}
 		}
 		// 2) 退还令牌额度
@@ -137,8 +146,21 @@ func (s *BillingSession) needsRefundLocked() bool {
 	if s.tokenConsumed > 0 {
 		return true
 	}
+	// 钱包可能在 tokenConsumed=0 时仍预扣了额度（如无限额度令牌不扣令牌余额）
+	if wallet, ok := s.funding.(*WalletFunding); ok && wallet.consumed > 0 {
+		return true
+	}
 	// 订阅可能在 tokenConsumed=0 时仍预扣了额度
 	if sub, ok := s.funding.(*SubscriptionFunding); ok && sub.preConsumed > 0 {
+		return true
+	}
+	// 券同理
+	if coupon, ok := s.funding.(*CouponFunding); ok && coupon.preConsumed > 0 {
+		return true
+	}
+	// 企业额度池同理：信任旁路关闭后 consumed 与 tokenConsumed 同步，
+	// 但异步任务（ForcePreConsume）等场景下仍应独立判定。
+	if org, ok := s.funding.(*OrganizationFunding); ok && org.consumed > 0 {
 		return true
 	}
 	return false
@@ -153,6 +175,7 @@ func (s *BillingSession) Reserve(targetQuota int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	targetQuota = ApplySubscriptionMarkup(s.relayInfo, targetQuota)
 	if s.settled || s.refunded || s.trusted || targetQuota <= s.preConsumedQuota {
 		return nil
 	}
@@ -171,7 +194,9 @@ func (s *BillingSession) Reserve(targetQuota int) error {
 	}
 
 	s.preConsumedQuota += delta
-	s.tokenConsumed += delta
+	if s.tokenQuotaTracked() {
+		s.tokenConsumed += delta
+	}
 	s.extraReserved += delta
 	s.syncRelayInfo()
 	return nil
@@ -181,7 +206,7 @@ func (s *BillingSession) Reserve(targetQuota int) error {
 // PreConsume — 统一预扣费入口（含信任额度旁路）
 // ---------------------------------------------------------------------------
 
-// preConsume 执行预扣费：信任检查 -> 令牌预扣 -> 资金来源预扣。
+// preConsume 执行预扣费；订阅先选择资金来源及加价快照，再按实际预扣额校验令牌。
 // 任一步骤失败时原子回滚已完成的步骤。
 func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIError {
 	effectiveQuota := quota
@@ -195,16 +220,53 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		logger.LogInfo(c, fmt.Sprintf("用户 %d 需要预扣费 %s (funding=%s)", s.relayInfo.UserId, logger.FormatQuota(effectiveQuota), s.funding.Source()))
 	}
 
+	// 订阅先选择并预扣，拿到该订阅的倍率后再扣令牌；令牌失败时退还原额。
+	sub, isSubscription := s.funding.(*SubscriptionFunding)
+	if isSubscription {
+		if err := sub.PreConsume(effectiveQuota); err != nil {
+			if strings.Contains(err.Error(), "no active subscription") || strings.Contains(err.Error(), "subscription quota insufficient") {
+				return types.NewErrorWithStatusCode(fmt.Errorf("订阅额度不足或未配置订阅: %w", err), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+			}
+			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+		}
+		effectiveQuota = int(sub.preConsumed)
+		s.relayInfo.SubscriptionGrossProfitPercent = sub.GrossProfitPercent
+		s.relayInfo.SubscriptionPointsRatio = sub.PointsRatio
+		logger.LogInfo(c, fmt.Sprintf("subscription preconsume subscription=%d gross_profit_percent=%.2f charged_quota=%d", sub.subscriptionId, sub.GrossProfitPercent, effectiveQuota))
+	}
+	// 券同样先预扣（整笔判定可能不适用），再扣令牌；令牌失败时退还券预扣。
+	coupon, isCoupon := s.funding.(*CouponFunding)
+	if isCoupon {
+		if err := coupon.PreConsume(effectiveQuota); err != nil {
+			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+		}
+	}
 	// ---- 1) 预扣令牌额度 ----
-	if effectiveQuota > 0 {
+	if effectiveQuota > 0 && !isSubscription {
 		if err := PreConsumeTokenQuota(s.relayInfo, effectiveQuota); err != nil {
+			if isSubscription {
+				if refundErr := sub.Refund(); refundErr != nil {
+					common.SysError(fmt.Sprintf("subscription token preconsume rollback failed user=%d subscription=%d: %v", s.relayInfo.UserId, sub.subscriptionId, refundErr))
+				}
+			}
+			if isCoupon {
+				if refundErr := coupon.Refund(); refundErr != nil {
+					common.SysError(fmt.Sprintf("coupon token preconsume rollback failed user=%d coupon=%d: %v", s.relayInfo.UserId, coupon.couponId, refundErr))
+				}
+			}
 			return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
-		s.tokenConsumed = effectiveQuota
+		if s.tokenQuotaTracked() {
+			s.tokenConsumed = effectiveQuota
+		}
 	}
 
 	// ---- 2) 预扣资金来源 ----
-	if err := s.funding.PreConsume(effectiveQuota); err != nil {
+	var fundingErr error
+	if !isSubscription && !isCoupon {
+		fundingErr = s.funding.PreConsume(effectiveQuota)
+	}
+	if err := fundingErr; err != nil {
 		// 预扣费失败，回滚令牌额度
 		if s.tokenConsumed > 0 && !s.relayInfo.IsPlayground {
 			if rollbackErr := model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, s.tokenConsumed); rollbackErr != nil {
@@ -215,6 +277,16 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		}
 		// TODO: model 层应定义哨兵错误（如 ErrNoActiveSubscription），用 errors.Is 替代字符串匹配
 		errMsg := err.Error()
+		// 钱包/企业额度不足 / 成员子额度超限 / 企业或成员已停用：与钱包额度不足同义，
+		// 按 403 返回且不重试、不记错误日志（属于正常业务拒绝而非系统故障）。
+		if errors.Is(err, model.ErrInsufficientUserQuota) ||
+			errors.Is(err, model.ErrOrgQuotaInsufficient) || errors.Is(err, model.ErrOrgMemberQuotaExceeded) ||
+			errors.Is(err, model.ErrOrgDisabled) || errors.Is(err, model.ErrOrgMemberDisabled) {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+		}
+		if errors.Is(err, model.ErrInsufficientTokenQuota) {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+		}
 		if strings.Contains(errMsg, "no active subscription") || strings.Contains(errMsg, "subscription quota insufficient") {
 			return types.NewErrorWithStatusCode(fmt.Errorf("订阅额度不足或未配置订阅: %s", errMsg), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
@@ -248,6 +320,28 @@ func (s *BillingSession) reserveFunding(delta int) error {
 			)
 		}
 		return nil
+	case *CouponFunding:
+		if err := model.ReserveCouponDelta(funding.couponId, int64(delta)); err != nil {
+			return types.NewErrorWithStatusCode(
+				fmt.Errorf("优惠券额度不足: %s", err.Error()),
+				types.ErrorCodeInsufficientUserQuota,
+				http.StatusForbidden,
+				types.ErrOptionWithSkipRetry(),
+				types.ErrOptionWithNoRecordErrorLog(),
+			)
+		}
+		return nil
+	case *OrganizationFunding:
+		// 补扣同样走 ConsumeOrgQuota：企业池余额与成员子额度在单个事务内一起校验，
+		// 避免流式请求追加预扣时绕过子额度上限。
+		if err := model.ConsumeOrgQuota(funding.orgId, funding.userId, delta); err != nil {
+			if errors.Is(err, model.ErrOrgQuotaInsufficient) || errors.Is(err, model.ErrOrgMemberQuotaExceeded) {
+				return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+			}
+			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+		}
+		funding.consumed += delta
+		return nil
 	default:
 		return types.NewError(fmt.Errorf("unsupported funding source: %s", s.funding.Source()), types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
 	}
@@ -265,17 +359,34 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
 			common.SysLog("error rolling back subscription funding reserve: " + err.Error())
 		}
+	case *CouponFunding:
+		if _, err := model.SettleCouponDelta(funding.couponId, "", -int64(delta)); err != nil {
+			common.SysLog("error rolling back coupon funding reserve: " + err.Error())
+		}
+	case *OrganizationFunding:
+		if err := model.RefundOrgQuota(funding.orgId, funding.userId, delta); err != nil {
+			common.SysLog("error rolling back organization funding reserve: " + err.Error())
+		} else {
+			funding.consumed -= delta
+		}
 	}
 }
 
 func (s *BillingSession) reserveToken(delta int) error {
-	if delta <= 0 || s.relayInfo.IsPlayground {
+	if delta <= 0 || !s.tokenQuotaTracked() {
 		return nil
 	}
 	if err := PreConsumeTokenQuota(s.relayInfo, delta); err != nil {
 		return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 	}
 	return nil
+}
+
+// tokenQuotaTracked 报告本会话是否需要实际预扣/结算令牌额度。
+// 游乐场请求按用户计费、无限额度令牌没有余额上限，二者都不触碰 token 的
+// remain_quota；否则异步任务的强制预扣会因无限令牌 remain_quota<=0 被误拒。
+func (s *BillingSession) tokenQuotaTracked() bool {
+	return s.funding.Source() != BillingSourceSubscription && !s.relayInfo.IsPlayground && !s.relayInfo.TokenUnlimited
 }
 
 // shouldTrust 统一信任额度检查，适用于钱包和订阅。
@@ -302,16 +413,65 @@ func (s *BillingSession) shouldTrust(c *gin.Context) bool {
 
 	switch s.funding.Source() {
 	case BillingSourceWallet:
-		return s.relayInfo.UserQuota > trustQuota
+		if s.relayInfo.UserQuota <= trustQuota {
+			return false
+		}
+		// 并发闸门：信任旁路跳过预扣费，余额检查与实际消费之间存在窗口期。
+		// 高并发下大量请求可能同时通过余额检查并各自消费，导致透支。
+		// 用 Redis 计数器限制同一用户的在途信任请求数，超限则降级为正常预扣费路径。
+		return acquireTrustSlot(s.relayInfo.UserId)
 	case BillingSourceSubscription:
 		// 订阅不能启用信任旁路。原因：
 		// 1. PreConsumeUserSubscription 要求 amount>0 来创建预扣记录并锁定订阅
 		// 2. SubscriptionFunding.PreConsume 忽略参数，始终用 s.amount 预扣
 		// 3. 若信任旁路将 effectiveQuota 设为 0，会导致 preConsumedQuota 与实际订阅预扣不一致
 		return false
+	case BillingSourceOrganization:
+		// 企业计费必须关闭信任旁路：旁路会把 effectiveQuota 置 0，从而跳过
+		// ConsumeOrgQuota 里的成员子额度校验，成员就能超额消费企业池。
+		return false
+	case BillingSourceCoupon:
+		// 券必须预扣：整笔余额判定和 request_id 幂等记录都依赖实际预扣，
+		// 旁路置 0 会让券永远不被选中。
+		return false
 	default:
 		return false
 	}
+}
+
+// trustSlotTTL 信任令牌有效期：覆盖一次请求的正常耗时，
+// 过期自动释放，避免请求异常中断时槽位泄漏。
+const trustSlotTTL = 60 * time.Second
+
+// acquireTrustSlot 尝试占用一个信任令牌。
+// Redis 未启用时放行（降级为原有行为，不做并发限制）。
+func acquireTrustSlot(userId int) bool {
+	if !common.RedisEnabled {
+		return true
+	}
+	key := fmt.Sprintf("trust:active:%d", userId)
+	// INCRBY 原子递增后读取当前值，判断是否超过上限。
+	// RedisIncr 不返回新值，这里直接用底层客户端拿到结果。
+	ctx := context.Background()
+	count, err := common.RDB.Incr(ctx, key).Result()
+	if err != nil {
+		// Redis 异常时保守放行，避免因基础设施故障拒绝正常请求
+		return true
+	}
+	if count == 1 {
+		// 首次创建，设置过期时间；否则沿用既有 TTL
+		common.RDB.Expire(ctx, key, trustSlotTTL)
+	}
+	limit := common.GetTrustConcurrentLimit()
+	if limit <= 0 {
+		limit = 5
+	}
+	if count > int64(limit) {
+		// 超限：释放本次占位（避免把槽位长期占满）并降级为预扣费路径
+		common.RDB.Decr(ctx, key)
+		return false
+	}
+	return true
 }
 
 // syncRelayInfo 将 BillingSession 的状态同步到 RelayInfo 的兼容字段上。
@@ -332,6 +492,18 @@ func (s *BillingSession) syncRelayInfo() {
 		info.SubscriptionId = 0
 		info.SubscriptionPreConsumed = 0
 	}
+
+	if coupon, ok := s.funding.(*CouponFunding); ok {
+		info.CouponId = coupon.couponId
+	} else {
+		info.CouponId = 0
+	}
+
+	// 企业维度归属：供消费日志 other 与 quota_data 使用。
+	if org, ok := s.funding.(*OrganizationFunding); ok {
+		info.OrgId = org.OrgId()
+		info.OrgName = org.OrgName()
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -344,7 +516,57 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		return nil, types.NewError(fmt.Errorf("relayInfo is nil"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
 
+	// 请求级幂等：客户端重试或网关重放同一 requestId 时不得重复扣费。
+	// 计费失败（下面的 preConsume 返回错误）时会释放占位，允许用户重试；
+	// 计费成功则保留占位，重复请求在此被拒绝。
+	if !TryAcquireBillingIdempotency(relayInfo.RequestId, relayInfo.UserId, relayInfo.OriginModelName) {
+		return nil, types.NewErrorWithStatusCode(
+			fmt.Errorf("重复的请求（requestId=%s），请勿重试已受理的请求", relayInfo.RequestId),
+			types.ErrorCodeInvalidRequest, http.StatusConflict,
+			types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+	}
+
+	session, apiErr := newBillingSession(c, relayInfo, preConsumedQuota)
+	if apiErr != nil {
+		// 计费未成立：释放幂等位，允许客户端修正后用同一 requestId 重试
+		ReleaseBillingIdempotency(relayInfo.RequestId, relayInfo.UserId, relayInfo.OriginModelName)
+	}
+	return session, apiErr
+}
+
+// newBillingSession 按计费偏好创建预扣费会话（不含幂等占位）。
+func newBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota int) (*BillingSession, *types.NewAPIError) {
 	pref := common.NormalizeBillingPreference(relayInfo.UserSetting.BillingPreference)
+
+	// 企业额度池优先：成员的消费一律先扣企业池，与个人计费偏好无关
+	// （偏好描述的是"钱包 vs 订阅"，企业池是第三方资金源）。
+	// 池不足或成员子额度超限时直接报额度不足，仅当企业开启 AllowWalletFallback
+	// 才回落到下面的钱包/订阅偏好逻辑（语义对齐订阅的 AllowWalletOverflow）。
+	// 非企业成员路径完全不受影响。
+	if orgSession, orgErr, handled := tryOrganizationBilling(c, relayInfo, preConsumedQuota); handled {
+		return orgSession, orgErr
+	}
+
+	// 优惠券优先于个人计费偏好：券是带有效期的赠送额度，先过期先用。
+	// 没有可用券（无券/模型不匹配/整笔余额不足）时无感回退到订阅/钱包偏好。
+	if preConsumedQuota > 0 {
+		couponSession := &BillingSession{
+			relayInfo: relayInfo,
+			funding: &CouponFunding{
+				requestId: relayInfo.RequestId,
+				userId:    relayInfo.UserId,
+				modelName: relayInfo.OriginModelName,
+				relayInfo: relayInfo,
+			},
+		}
+		apiErr := couponSession.preConsume(c, preConsumedQuota)
+		if apiErr == nil {
+			return couponSession, nil
+		}
+		if !errors.Is(apiErr, model.ErrCouponNotApplicable) {
+			return nil, apiErr
+		}
+	}
 
 	// 钱包路径需要先检查用户额度
 	tryWallet := func() (*BillingSession, *types.NewAPIError) {
@@ -439,4 +661,91 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		}
 		return session, nil
 	}
+}
+
+// tryOrganizationBilling 尝试用企业额度池为本次请求预扣费。
+//
+// 返回值 handled 表示"结果已定"：true 时调用方必须直接返回 (session, apiErr)；
+// false 表示该用户不走企业计费（非成员 / 企业停用）或企业允许回落，
+// 调用方应继续走个人计费偏好。
+func tryOrganizationBilling(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota int) (*BillingSession, *types.NewAPIError, bool) {
+	org, member, err := model.GetActiveOrganizationForUser(relayInfo.UserId)
+	if err != nil {
+		return nil, types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry()), true
+	}
+	if org == nil || member == nil {
+		return nil, nil, false
+	}
+
+	// 日志与报表归属：无论最终由谁付费，本次请求都属于该企业。
+	relayInfo.OrgId = org.Id
+	relayInfo.OrgName = org.DisplayName
+	if relayInfo.OrgName == "" {
+		relayInfo.OrgName = org.Name
+	}
+
+	// 预检查只为尽早判定能否回落；真正的原子校验在 ConsumeOrgQuota 的事务内完成。
+	insufficient := org.Quota < preConsumedQuota ||
+		(member.QuotaLimit > 0 && member.QuotaUsed+preConsumedQuota > member.QuotaLimit)
+	if insufficient {
+		// 禁用个人账户的企业强制仅池：无视 AllowWalletFallback，池不足即终态错误
+		if !org.AllowWalletFallback || org.DisablePersonalWallet {
+			return nil, orgInsufficientError(org, member, preConsumedQuota), true
+		}
+		return nil, nil, false
+	}
+
+	session := &BillingSession{
+		relayInfo: relayInfo,
+		funding: &OrganizationFunding{
+			orgId:   org.Id,
+			userId:  relayInfo.UserId,
+			orgName: relayInfo.OrgName,
+		},
+	}
+	if apiErr := session.preConsume(c, preConsumedQuota); apiErr != nil {
+		// preConsume 已回滚令牌预扣。并发下企业池可能刚好被其他请求扣空，
+		// 此时按企业配置决定是否回落个人资金（禁用个人账户时不回落）；
+		// 其他错误（如数据库故障）不回落。
+		if org.AllowWalletFallback && !org.DisablePersonalWallet && isOrgQuotaShortage(apiErr) {
+			return nil, nil, false
+		}
+		return nil, apiErr, true
+	}
+	return session, nil, true
+}
+
+// isOrgQuotaShortage 判定预扣失败是否属于"企业额度不够"（池不足 / 子额度超限），
+// 以便与数据库故障等系统错误区分：只有前者才允许回落个人资金。
+func isOrgQuotaShortage(apiErr *types.NewAPIError) bool {
+	if apiErr == nil {
+		return false
+	}
+	return errors.Is(apiErr, model.ErrInsufficientUserQuota) ||
+		errors.Is(apiErr, model.ErrOrgQuotaInsufficient) ||
+		errors.Is(apiErr, model.ErrOrgMemberQuotaExceeded) ||
+		errors.Is(apiErr, model.ErrOrgDisabled) ||
+		errors.Is(apiErr, model.ErrOrgMemberDisabled)
+}
+
+// orgInsufficientError 构造企业额度不足的对外错误。
+// 区分"企业池没钱"与"你自己的子额度用完"两种语义，便于成员自助排查；
+// 不回落钱包时这是终态错误，因此跳过重试且不记错误日志。
+func orgInsufficientError(org *model.Organization, member *model.OrgMember, preConsumedQuota int) *types.NewAPIError {
+	var err error
+	if member.QuotaLimit > 0 && member.QuotaUsed+preConsumedQuota > member.QuotaLimit {
+		err = fmt.Errorf("%s: 子额度上限 %s，已用 %s，本次需预扣 %s",
+			model.ErrOrgMemberQuotaExceeded.Error(),
+			logger.FormatQuota(member.QuotaLimit),
+			logger.FormatQuota(member.QuotaUsed),
+			logger.FormatQuota(preConsumedQuota))
+	} else {
+		err = fmt.Errorf("%s: 企业 %s 剩余额度 %s，本次需预扣 %s",
+			model.ErrOrgQuotaInsufficient.Error(),
+			org.Name,
+			logger.FormatQuota(org.Quota),
+			logger.FormatQuota(preConsumedQuota))
+	}
+	return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden,
+		types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 }

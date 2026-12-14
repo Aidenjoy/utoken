@@ -37,7 +37,6 @@ import {
 import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -52,12 +51,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import {
-  ADMIN_PERMISSION_ACTIONS,
-  ADMIN_PERMISSION_RESOURCES,
-  hasPermission,
-} from '@/lib/admin-permissions'
-import { useAuthStore } from '@/stores/auth-store'
 
 import { MODEL_FETCHABLE_TYPES } from '../constants'
 import {
@@ -72,6 +65,7 @@ import { parseUpstreamUpdateMeta } from '../lib/upstream-update-utils'
 import type { Channel } from '../types'
 import { ChannelRowActionsLayoutContext } from './channel-row-actions-context'
 import { useChannels } from './channels-provider'
+import { ChannelOfflineGuardDialog } from './dialogs/channel-offline-guard-dialog'
 
 interface DataTableRowActionsProps {
   row: Row<Channel>
@@ -83,18 +77,14 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const channel = row.original
   const { setOpen, setCurrentRow, upstream } = useChannels()
   const queryClient = useQueryClient()
-  const currentUser = useAuthStore((s) => s.auth.user)
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  const [offlineGuard, setOfflineGuard] = useState<'disable' | 'delete' | null>(
+    null
+  )
   const [isTesting, setIsTesting] = useState(false)
   const [isTogglingStatus, setIsTogglingStatus] = useState(false)
 
   const isEnabled = isChannelEnabled(channel)
   const isMultiKey = isMultiKeyChannel(channel)
-  const canEditSensitive = hasPermission(
-    currentUser,
-    ADMIN_PERMISSION_RESOURCES.CHANNEL,
-    ADMIN_PERMISSION_ACTIONS.SENSITIVE_WRITE
-  )
 
   const handleEdit = () => {
     setCurrentRow(channel)
@@ -147,6 +137,11 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
     e?: React.MouseEvent<HTMLButtonElement>
   ) => {
     e?.stopPropagation()
+    // 下线前先评估绑定密钥影响；启用无需守卫
+    if (isEnabled) {
+      setOfflineGuard('disable')
+      return
+    }
     setIsTogglingStatus(true)
     try {
       await handleToggleChannelStatus(channel.id, channel.status, queryClient)
@@ -337,21 +332,12 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           <DropdownMenuSeparator />
 
           {/* Copy Channel */}
-          <DropdownMenuItem
-            disabled={!canEditSensitive}
-            onClick={canEditSensitive ? handleCopy : undefined}
-          >
+          <DropdownMenuItem onClick={handleCopy}>
             {t('Copy Channel')}
             <DropdownMenuShortcut>
               <Copy size={16} />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
-          {!canEditSensitive && (
-            <DropdownMenuItem disabled className='text-xs normal-case'>
-              {t('No permission to perform this action')}
-            </DropdownMenuItem>
-          )}
-
           {/* Manage Keys (only for multi-key channels) */}
           {isMultiKey && (
             <DropdownMenuItem onClick={handleManageKeys}>
@@ -366,11 +352,9 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
           {/* Delete */}
           <DropdownMenuItem
-            disabled={!canEditSensitive}
             onSelect={(e) => {
               e.preventDefault()
-              if (!canEditSensitive) return
-              setDeleteConfirmOpen(true)
+              setOfflineGuard('delete')
             }}
             className='text-destructive focus:text-destructive'
           >
@@ -382,20 +366,22 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <ConfirmDialog
-        open={deleteConfirmOpen}
-        onOpenChange={setDeleteConfirmOpen}
-        title={t('Delete Channel')}
-        desc={t(
-          'Are you sure you want to delete channel "{{name}}"? This action cannot be undone.',
-          { name: channel.name }
-        )}
-        confirmText={t('Delete')}
-        destructive
-        handleConfirm={() => {
-          if (!canEditSensitive) return
-          handleDeleteChannel(channel.id, queryClient)
-          setDeleteConfirmOpen(false)
+      <ChannelOfflineGuardDialog
+        open={offlineGuard !== null}
+        onOpenChange={(v) => !v && setOfflineGuard(null)}
+        channelIds={[channel.id]}
+        channelNames={[channel.name]}
+        action={offlineGuard ?? 'disable'}
+        onProceed={() => {
+          if (offlineGuard === 'delete') {
+            void handleDeleteChannel(channel.id, queryClient)
+          } else {
+            void handleToggleChannelStatus(
+              channel.id,
+              channel.status,
+              queryClient
+            )
+          }
         }}
       />
     </div>

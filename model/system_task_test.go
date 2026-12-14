@@ -350,3 +350,40 @@ func TestSystemTaskUpdatesRequireUnexpiredLock(t *testing.T) {
 	assert.Equal(t, SystemTaskStatusRunning, reloaded.Status)
 	assert.Empty(t, reloaded.State)
 }
+
+// TestExpireStaleSystemTaskLockRequeuesChannelRecalc 渠道重算租约过期
+// （执行节点崩溃/重启）自动重排队：保留 active_key 与断点 state，可再认领续跑。
+func TestExpireStaleSystemTaskLockRequeuesChannelRecalc(t *testing.T) {
+	truncateTables(t)
+
+	activeKey := "channel_recalc:7"
+	task, err := CreateSystemTaskWithActiveKey(SystemTaskTypeChannelRecalc, activeKey, map[string]any{"channel_id": 7}, nil)
+	require.NoError(t, err)
+	state := `{"phase":"running","last_id":123,"source_max_id":999,"processed":123}`
+	require.NoError(t, DB.Model(&SystemTask{}).Where("task_id = ?", task.TaskID).Update("state", state).Error)
+
+	_, claimed, err := ClaimSystemTaskWithLockGroup(task.ID, SystemTaskTypeChannelRecalc, activeKey, "runner-a", common.GetTimestamp()+60)
+	require.NoError(t, err)
+	require.True(t, claimed)
+
+	require.NoError(t, DB.Model(&SystemTaskLock{}).
+		Where("task_id = ?", task.TaskID).
+		Update("locked_until", common.GetTimestamp()-1).Error)
+	require.NoError(t, ExpireStaleSystemTaskLocks(common.GetTimestamp()))
+
+	reloaded, err := GetSystemTaskByTaskID(task.TaskID)
+	require.NoError(t, err)
+	require.NotNil(t, reloaded)
+	assert.Equal(t, SystemTaskStatusPending, reloaded.Status, "重算租约过期重排队而非失败")
+	require.NotNil(t, reloaded.ActiveKey)
+	assert.Equal(t, activeKey, *reloaded.ActiveKey, "去重键保留，同渠道提交仍幂等")
+	assert.Equal(t, state, reloaded.State, "断点游标保留")
+
+	var lockCount int64
+	require.NoError(t, DB.Model(&SystemTaskLock{}).Where("task_id = ?", task.TaskID).Count(&lockCount).Error)
+	assert.Equal(t, int64(0), lockCount)
+
+	_, claimed, err = ClaimSystemTaskWithLockGroup(task.ID, SystemTaskTypeChannelRecalc, activeKey, "runner-b", common.GetTimestamp()+60)
+	require.NoError(t, err)
+	assert.True(t, claimed, "重排队后可被再次认领从断点续跑")
+}

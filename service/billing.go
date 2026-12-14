@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"github.com/QuantumNous/new-api/common"
 
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -12,6 +13,11 @@ import (
 const (
 	BillingSourceWallet       = "wallet"
 	BillingSourceSubscription = "subscription"
+	// BillingSourceOrganization 表示本次消费扣的是企业（组织）额度池，
+	// 而非成员个人钱包或订阅。
+	BillingSourceOrganization = "organization"
+	// BillingSourceCoupon 表示本次消费扣的是管理员发放的代金券。
+	BillingSourceCoupon = "coupon"
 )
 
 // PreConsumeBilling 根据用户计费偏好创建 BillingSession 并执行预扣费。
@@ -34,6 +40,9 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycom
 func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuota int) error {
 	if relayInfo.Billing != nil {
 		preConsumed := relayInfo.Billing.GetPreConsumedQuota()
+		if relayInfo.BillingSource == BillingSourceSubscription && relayInfo.SubscriptionGrossProfitPercent > 0 {
+			logger.LogInfo(ctx, fmt.Sprintf("subscription markup settlement subscription=%d gross_profit_percent=%.2f charged_quota=%d preconsumed=%d", relayInfo.SubscriptionId, relayInfo.SubscriptionGrossProfitPercent, actualQuota, preConsumed))
+		}
 		delta := actualQuota - preConsumed
 
 		if delta > 0 {
@@ -60,9 +69,16 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 
 		// 发送额度通知（订阅计费使用订阅剩余额度）
 		if actualQuota != 0 {
-			if relayInfo.BillingSource == BillingSourceSubscription {
+			switch relayInfo.BillingSource {
+			case BillingSourceSubscription:
 				checkAndSendSubscriptionQuotaNotify(relayInfo)
-			} else {
+			case BillingSourceOrganization:
+				// 企业计费不动成员个人钱包，因此跳过基于钱包余额的提醒；
+				// 企业池阈值/日用量预警由 checkAndSendOrgQuotaNotify 负责。
+				checkAndSendOrgQuotaNotify(relayInfo)
+			case BillingSourceCoupon:
+				// 券计费不动钱包，跳过钱包余额提醒，避免误报。
+			default:
 				checkAndSendQuotaNotify(relayInfo, actualQuota-preConsumed, preConsumed)
 			}
 		}
@@ -75,4 +91,16 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 		return PostConsumeQuota(relayInfo, quotaDelta, relayInfo.FinalPreConsumedQuota, true)
 	}
 	return nil
+}
+
+// ApplySubscriptionMarkup 将本次基础消耗换成订阅实际消耗，供日志、统计和结算共同使用。
+// 钱包、企业、退款不经过加价；退款使用已经扣过的原额，禁止再次乘倍率。
+func ApplySubscriptionMarkup(info *relaycommon.RelayInfo, quota int) int {
+	if info == nil || info.BillingSource != BillingSourceSubscription {
+		return quota
+	}
+	info.SubscriptionQuotaBeforeMarkup = quota
+	charged, clamp := common.SubscriptionQuotaWithMarkup(quota, info.SubscriptionGrossProfitPercent, info.SubscriptionPointsRatio)
+	noteQuotaClamp(info, clamp)
+	return charged
 }

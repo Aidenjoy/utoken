@@ -66,18 +66,34 @@ import { cn } from '@/lib/utils'
 import {
   EMPTY_LANE_ENABLED,
   EMPTY_LANE_PRICES,
+  SEEDANCE_RESOLUTIONS,
+  WAN_RESOLUTIONS,
   buildPreviewRows,
   createInitialLaneState,
   createModelPricingSchema,
+  emptySeedancePrices,
+  emptySeedreamPrices,
+  emptyWanPrices,
   hasValue,
   laneConfigs,
   numericDraftRegex,
+  parseSeedanceConfig,
+  parseSeedreamConfig,
+  parseWanConfig,
   ratioFieldByLane,
+  serializeSeedanceConfig,
+  serializeSeedreamConfig,
+  serializeWanConfig,
   toNumberOrNull,
   type LaneKey,
   type ModelPricingFormValues,
   type ModelRatioData,
   type PricingMode,
+  type SeedancePriceForm,
+  type SeedanceResolution,
+  type SeedreamPriceForm,
+  type WanPriceForm,
+  type WanResolution,
 } from './model-pricing-core'
 import { PriceInput, PriceLane } from './model-pricing-inputs'
 import { formatPricingNumber } from './pricing-format'
@@ -89,6 +105,8 @@ type ModelPricingSheetProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   editData?: ModelRatioData | null
+  // 当前定价表中已存在的模型名，用于改名/新增时的重名校验。
+  existingNames?: string[]
   onSave?: () => void | Promise<void>
   isSaving?: boolean
 }
@@ -108,7 +126,7 @@ export const ModelPricingSheet = forwardRef<
   ModelPricingEditorPanelHandle,
   ModelPricingSheetProps
 >(function ModelPricingSheet(
-  { open, onOpenChange, editData, onSave, isSaving },
+  { open, onOpenChange, editData, existingNames, onSave, isSaving },
   ref
 ) {
   const { t } = useTranslation()
@@ -128,6 +146,7 @@ export const ModelPricingSheet = forwardRef<
         <ModelPricingEditorPanel
           ref={ref}
           editData={editData}
+          existingNames={existingNames}
           onSave={onSave}
           isSaving={isSaving}
           className='h-full rounded-none border-0'
@@ -141,7 +160,7 @@ export const ModelPricingEditorPanel = forwardRef<
   ModelPricingEditorPanelHandle,
   ModelPricingEditorPanelProps
 >(function ModelPricingEditorPanel(
-  { editData, className, onSave, isSaving },
+  { editData, existingNames, className, onSave, isSaving },
   ref
 ) {
   const { t } = useTranslation()
@@ -155,6 +174,13 @@ export const ModelPricingEditorPanel = forwardRef<
   })
   const [billingExpr, setBillingExpr] = useState('')
   const [requestRuleExpr, setRequestRuleExpr] = useState('')
+  const [seedancePrices, setSeedancePrices] = useState<SeedancePriceForm>(
+    emptySeedancePrices()
+  )
+  const [seedreamPrices, setSeedreamPrices] = useState<SeedreamPriceForm>(
+    emptySeedreamPrices()
+  )
+  const [wanPrices, setWanPrices] = useState<WanPriceForm>(emptyWanPrices())
   const [editorReloadToken, setEditorReloadToken] = useState(0)
   const isEditMode = !!editData
 
@@ -191,12 +217,21 @@ export const ModelPricingEditorPanel = forwardRef<
       setPricingMode(
         editData.billingMode === 'tiered_expr'
           ? 'tiered_expr'
-          : editData.price
-            ? 'per-request'
-            : 'per-token'
+          : editData.billingMode === 'wan'
+            ? 'wan'
+            : editData.billingMode === 'seedance'
+              ? 'seedance'
+              : editData.billingMode === 'seedream'
+                ? 'seedream'
+                : editData.price
+                  ? 'per-request'
+                  : 'per-token'
       )
       setBillingExpr(editData.billingExpr || '')
       setRequestRuleExpr(editData.requestRuleExpr || '')
+      setSeedancePrices(parseSeedanceConfig(editData.seedanceConfig))
+      setSeedreamPrices(parseSeedreamConfig(editData.seedreamConfig))
+      setWanPrices(parseWanConfig(editData.wanConfig))
     } else {
       form.reset({
         name: '',
@@ -212,6 +247,9 @@ export const ModelPricingEditorPanel = forwardRef<
       setPricingMode('per-token')
       setBillingExpr('')
       setRequestRuleExpr('')
+      setSeedancePrices(emptySeedancePrices())
+      setSeedreamPrices(emptySeedreamPrices())
+      setWanPrices(emptyWanPrices())
     }
 
     setPromptPrice(nextLaneState.promptPrice)
@@ -340,6 +378,37 @@ export const ModelPricingEditorPanel = forwardRef<
     }
   }
 
+  const handleSeedancePriceChange = useCallback(
+    (
+      res: SeedanceResolution,
+      field: 'withVideo' | 'withoutVideo',
+      value: string
+    ) => {
+      if (!numericDraftRegex.test(value)) return
+      setSeedancePrices((prev) => ({
+        ...prev,
+        [res]: { ...prev[res], [field]: value },
+      }))
+    },
+    []
+  )
+
+  const handleSeedreamPriceChange = useCallback(
+    (field: 'inputImagePrice' | 'outputImagePrice', value: string) => {
+      if (!numericDraftRegex.test(value)) return
+      setSeedreamPrices((prev) => ({ ...prev, [field]: value }))
+    },
+    []
+  )
+
+  const handleWanPriceChange = useCallback(
+    (res: WanResolution, value: string) => {
+      if (!numericDraftRegex.test(value)) return
+      setWanPrices((prev) => ({ ...prev, [res]: value }))
+    },
+    []
+  )
+
   const watchedValues = form.watch()
   const previewRows = useMemo(
     () =>
@@ -351,6 +420,9 @@ export const ModelPricingEditorPanel = forwardRef<
         promptPrice,
         lanePrices,
         laneEnabled,
+        seedancePrices,
+        seedreamPrices,
+        wanPrices,
         t
       ),
     [
@@ -360,7 +432,10 @@ export const ModelPricingEditorPanel = forwardRef<
       pricingMode,
       promptPrice,
       requestRuleExpr,
+      seedancePrices,
+      seedreamPrices,
       t,
+      wanPrices,
       watchedValues,
     ]
   )
@@ -458,9 +533,36 @@ export const ModelPricingEditorPanel = forwardRef<
         data.requestRuleExpr = requestRuleExpr
       }
 
+      if (pricingMode === 'wan') {
+        data.wanConfig = serializeWanConfig(wanPrices)
+        // 档价即每秒绝对单价，不依赖 ModelPrice/ModelRatio
+        data.price = ''
+        data.ratio = ''
+      }
+
+      if (pricingMode === 'seedance') {
+        data.seedanceConfig = serializeSeedanceConfig(seedancePrices)
+        // 基准价（480p 不含视频）即 ModelRatio，后端据此换算档间倍率。
+        data.ratio = seedancePrices['480p'].withoutVideo || ''
+        data.price = ''
+      }
+
+      if (pricingMode === 'seedream') {
+        data.seedreamConfig = serializeSeedreamConfig(seedreamPrices)
+        data.price = ''
+        data.ratio = ''
+      }
+
       return data
     },
-    [billingExpr, pricingMode, requestRuleExpr]
+    [
+      billingExpr,
+      pricingMode,
+      requestRuleExpr,
+      seedancePrices,
+      seedreamPrices,
+      wanPrices,
+    ]
   )
 
   useImperativeHandle(
@@ -469,10 +571,21 @@ export const ModelPricingEditorPanel = forwardRef<
       commitDraft: async () => {
         const isValid = await form.trigger()
         if (!isValid || !validatePricingValues()) return null
-        return buildSubmitData(form.getValues())
+        const data = buildSubmitData(form.getValues())
+        // 改名（或新增）撞上已有模型名时拒绝提交，避免覆盖另一模型的定价。
+        if (
+          existingNames?.includes(data.name) &&
+          data.name !== editData?.name
+        ) {
+          form.setError('name', {
+            message: t('A model with this name already exists.'),
+          })
+          return null
+        }
+        return data
       },
     }),
-    [form, validatePricingValues, buildSubmitData]
+    [form, validatePricingValues, buildSubmitData, existingNames, editData, t]
   )
 
   const showActions = Boolean(onSave)
@@ -523,11 +636,7 @@ export const ModelPricingEditorPanel = forwardRef<
                     <FormItem>
                       <FormLabel>{t('Model name')}</FormLabel>
                       <FormControl>
-                        <Input
-                          placeholder={t('gpt-4')}
-                          {...field}
-                          disabled={isEditMode}
-                        />
+                        <Input placeholder={t('gpt-4')} {...field} />
                       </FormControl>
                       <FormDescription>
                         {t(
@@ -544,7 +653,7 @@ export const ModelPricingEditorPanel = forwardRef<
                   onValueChange={handleModeChange}
                   className='gap-4'
                 >
-                  <TabsList className='grid w-full grid-cols-3'>
+                  <TabsList className='grid w-full grid-cols-6'>
                     <TabsTrigger value='per-token'>
                       {t('Per-token')}
                     </TabsTrigger>
@@ -554,6 +663,9 @@ export const ModelPricingEditorPanel = forwardRef<
                     <TabsTrigger value='tiered_expr'>
                       {t('Expression')}
                     </TabsTrigger>
+                    <TabsTrigger value='wan'>{t('Wan')}</TabsTrigger>
+                    <TabsTrigger value='seedance'>{t('Seedance')}</TabsTrigger>
+                    <TabsTrigger value='seedream'>{t('Seedream')}</TabsTrigger>
                   </TabsList>
 
                   <TabsContent value='per-token' className='pt-0'>
@@ -649,6 +761,161 @@ export const ModelPricingEditorPanel = forwardRef<
                         onBillingExprChange={setBillingExpr}
                         onRequestRuleExprChange={setRequestRuleExpr}
                       />
+                    </FieldGroup>
+                  </TabsContent>
+
+                  <TabsContent value='wan' className='pt-0'>
+                    <FieldGroup className='gap-5'>
+                      <Field>
+                        <FieldLabel>
+                          {t('Per-second resolution pricing')}
+                        </FieldLabel>
+                        <FieldDescription>
+                          {t(
+                            'Price per second of generated video for each resolution. Billing uses the actual video duration reported by the provider.'
+                          )}
+                        </FieldDescription>
+                      </Field>
+                      <div className='grid gap-3'>
+                        {WAN_RESOLUTIONS.map((res) => (
+                          <div
+                            key={res}
+                            className='grid gap-3 rounded-lg border p-3 sm:grid-cols-[64px_1fr] sm:items-center'
+                          >
+                            <span className='text-sm font-medium'>{res}</span>
+                            <InputGroup>
+                              <InputGroupAddon>$</InputGroupAddon>
+                              <InputGroupInput
+                                inputMode='decimal'
+                                placeholder='0'
+                                value={wanPrices[res]}
+                                onChange={(event) =>
+                                  handleWanPriceChange(res, event.target.value)
+                                }
+                              />
+                              <InputGroupAddon align='inline-end'>
+                                {t('per second')}
+                              </InputGroupAddon>
+                            </InputGroup>
+                          </div>
+                        ))}
+                      </div>
+                      <FieldDescription>
+                        {t(
+                          'Resolutions left empty will be rejected with a 400 for this model.'
+                        )}
+                      </FieldDescription>
+                    </FieldGroup>
+                  </TabsContent>
+
+                  <TabsContent value='seedance' className='pt-0'>
+                    <FieldGroup className='gap-5'>
+                      <Field>
+                        <FieldLabel>{t('Resolution pricing')}</FieldLabel>
+                        <FieldDescription>
+                          {t(
+                            'Price per 1M tokens for each resolution, with and without video input. The 480p without-video price is the base ratio; other tiers are scaled relative to it.'
+                          )}
+                        </FieldDescription>
+                      </Field>
+                      <div className='grid gap-3'>
+                        {SEEDANCE_RESOLUTIONS.map((res) => (
+                          <div
+                            key={res}
+                            className='grid gap-3 rounded-lg border p-3 sm:grid-cols-[64px_1fr_1fr] sm:items-end'
+                          >
+                            <span className='text-sm font-medium'>{res}</span>
+                            <Field>
+                              <FieldLabel className='text-muted-foreground text-xs'>
+                                {t('Without video input')}
+                              </FieldLabel>
+                              <PriceInput
+                                value={seedancePrices[res].withoutVideo}
+                                placeholder='0'
+                                onChange={(value) =>
+                                  handleSeedancePriceChange(
+                                    res,
+                                    'withoutVideo',
+                                    value
+                                  )
+                                }
+                              />
+                            </Field>
+                            <Field>
+                              <FieldLabel className='text-muted-foreground text-xs'>
+                                {t('With video input')}
+                              </FieldLabel>
+                              <PriceInput
+                                value={seedancePrices[res].withVideo}
+                                placeholder='0'
+                                onChange={(value) =>
+                                  handleSeedancePriceChange(
+                                    res,
+                                    'withVideo',
+                                    value
+                                  )
+                                }
+                              />
+                            </Field>
+                          </div>
+                        ))}
+                      </div>
+                      <FieldDescription>
+                        {t(
+                          'Resolutions left empty will be rejected with a 400 for this model.'
+                        )}
+                      </FieldDescription>
+                    </FieldGroup>
+                  </TabsContent>
+
+                  <TabsContent value='seedream' className='pt-0'>
+                    <FieldGroup className='gap-5'>
+                      <Field>
+                        <FieldLabel>{t('Input image price')}</FieldLabel>
+                        <InputGroup>
+                          <InputGroupAddon>$</InputGroupAddon>
+                          <InputGroupInput
+                            inputMode='decimal'
+                            placeholder='0.02'
+                            value={seedreamPrices.inputImagePrice}
+                            onChange={(event) =>
+                              handleSeedreamPriceChange(
+                                'inputImagePrice',
+                                event.target.value
+                              )
+                            }
+                          />
+                          <InputGroupAddon align='inline-end'>
+                            {t('per image')}
+                          </InputGroupAddon>
+                        </InputGroup>
+                        <FieldDescription>
+                          {t('Cost per input (reference) image.')}
+                        </FieldDescription>
+                      </Field>
+                      <Field>
+                        <FieldLabel>{t('Output image price')}</FieldLabel>
+                        <InputGroup>
+                          <InputGroupAddon>$</InputGroupAddon>
+                          <InputGroupInput
+                            inputMode='decimal'
+                            placeholder='0.3'
+                            value={seedreamPrices.outputImagePrice}
+                            onChange={(event) =>
+                              handleSeedreamPriceChange(
+                                'outputImagePrice',
+                                event.target.value
+                              )
+                            }
+                          />
+                          <InputGroupAddon align='inline-end'>
+                            {t('per image')}
+                          </InputGroupAddon>
+                        </InputGroup>
+                        <FieldDescription>
+                          {t('Cost per generated image.')}
+                        </FieldDescription>
+                      </Field>
                     </FieldGroup>
                   </TabsContent>
                 </Tabs>

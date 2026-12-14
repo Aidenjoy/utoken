@@ -144,6 +144,7 @@ export function SummaryCards() {
   const summaryTimeRange = useMemo(() => computeTimeRange(1), [])
   const remainQuota = Number(user?.quota ?? 0)
   const usedQuota = Number(user?.used_quota ?? 0)
+  const couponUsedQuota = Number(user?.coupon_quota_used ?? 0)
   const requestCount = Number(user?.request_count ?? 0)
 
   const usageTrendQuery = useQuery({
@@ -217,6 +218,8 @@ export function SummaryCards() {
     todayUsageDisplay,
     currencyEnabled,
     currencyLabel,
+    couponUsedDisplay:
+      couponUsedQuota > 0 ? formatQuota(couponUsedQuota) : undefined,
   }).map((config, index) => {
     const tones = ['rose', 'teal', 'gray'] as const
 
@@ -226,6 +229,7 @@ export function SummaryCards() {
       value: config.value,
       desc: config.description,
       icon: config.icon,
+      details: config.details,
       tone: tones[index] ?? 'gray',
       sparkline:
         config.key === 'todayUsage'
@@ -261,6 +265,7 @@ export function SummaryCards() {
                   description={it.desc}
                   icon={it.icon}
                   tone={it.tone}
+                  details={it.details}
                   sparkline={it.sparkline}
                   sparklineVariant={it.sparklineVariant}
                   loading={loading}

@@ -19,7 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 /**
  * Type definitions for usage logs
  */
+import type { LogsScope } from '@/hooks/use-admin'
+
 import type { UsageLog } from './data/schema'
+
+// Re-exported so usage-logs modules can source the scope union from '../types'
+// instead of reaching into the hooks layer directly.
+export type { LogsScope }
 
 // ============================================================================
 // Log Category Types
@@ -41,6 +47,9 @@ export interface CommonFilters {
   startTime?: Date
   endTime?: Date
   channel?: string
+  // Agent scope only: comma-joined member user ids to narrow the query. The
+  // server intersects this with the agent's allowed range (members + self).
+  userIds?: string
 }
 
 /**
@@ -53,6 +62,9 @@ export interface CommonLogFilters extends CommonFilters {
   username?: string
   requestId?: string
   upstreamRequestId?: string
+  taskId?: string
+  // 接口状态筛选：'' / 'all' 全部，'success' 成功，'error' 失败
+  status?: string
 }
 
 /**
@@ -67,6 +79,8 @@ export interface DrawingLogFilters extends CommonFilters {
  */
 export interface TaskLogFilters extends CommonFilters {
   taskId?: string
+  status?: string
+  username?: string
 }
 
 /**
@@ -94,6 +108,9 @@ export interface ChannelAffinityInfo {
 
 export interface LogOtherData {
   admin_info?: {
+    subscription_base_quota?: number
+    subscription_points_ratio?: number
+    subscription_gross_profit_percent?: number
     is_multi_key?: boolean
     multi_key_index?: number
     use_channel?: number[]
@@ -120,6 +137,30 @@ export interface LogOtherData {
       original: number
       clamped: number
     }
+    // Token-rate scaling record (seedance video tasks): the upstream usage
+    // tokens before the user's token rate was applied plus the rate itself,
+    // written at task settlement so super admins can reconcile
+    // "original tokens -> rate -> billed tokens". Admin-only (admin_info).
+    token_rate_scale?: {
+      rate: number
+      original_completion_tokens: number
+      original_total_tokens: number
+    }
+    // 渠道成本快照：计费时写入，查看时不重算。Admin-only (admin_info)。
+    // upstream_paid_quota = 渠道实收 = 渠道应收 − 优惠余额抵扣；退款冲销行为负值。
+    // upstream_discount = 快照因子（未优惠窗口内 1，窗口外渠道进货折扣）。
+    // channel_receivable_quota = 渠道应收（tokens × 官方价 × 快照因子）。
+    // channel_credit_deducted = 本行余额抵扣（仅非 0 时写入，退款为负）。
+    // channel_full_price = 请求落在未优惠时间窗口内（仅 true 时写入）。
+    // upstream_offpeak = 分时计价模型按空闲时段半价计（仅 true 时写入）。
+    // 未配置折扣的模型/历史行缺失这些键，前端显示「—」。
+    upstream_paid_quota?: number
+    upstream_discount?: number
+    upstream_official_quota?: number
+    channel_receivable_quota?: number
+    channel_credit_deducted?: number
+    channel_full_price?: boolean
+    upstream_offpeak?: boolean
   }
   // Language-independent operation descriptor (audit/login logs).
   // Frontend renders localized content from action + params via i18n templates.
@@ -140,6 +181,8 @@ export interface LogOtherData {
   login_method?: string
   user_agent?: string
   request_path?: string
+  // 拼接完成的最终上游地址（凭据 query 已脱敏），详情弹窗「传入参数」展示。
+  request_url?: string
   request_conversion?: string[]
   ws?: boolean
   audio?: boolean
@@ -190,7 +233,15 @@ export interface LogOtherData {
   is_system_prompt_overwritten?: boolean
   po?: string[]
   billing_source?: string
+  coupon_id?: number
   group?: string
+  // Organization pool billing (see model/log.go RecordConsumeLogParams)
+  org_id?: number
+  org_name?: string
+  // Response cache replay: quota is 0 and cache_saved_quota is what the
+  // upstream call would have cost.
+  cache_hit?: boolean
+  cache_saved_quota?: number
   stream_status?: {
     status?: string
     end_reason?: string
@@ -203,12 +254,24 @@ export interface LogOtherData {
   violation_fee_code?: string
   violation_fee_marker?: string
   fee_quota?: number
+  // Per-user model discount: `discount` is the ratio in (0, 1] applied to the
+  // wallet charge and `original_quota` the pre-discount quota. Both are only
+  // written when a discount actually applied, so legacy rows carry neither and
+  // render as "original price = cost, 100%".
+  discount?: number
+  original_quota?: number
   // Reject / intercept reason (admin)
   reject_reason?: string
   // Task-related fields (for refund logs, type=6)
   is_task?: boolean
   task_id?: string
   reason?: string
+  // 上游返回的视频计费秒数（wan 按秒计费 / seedance），写在 other 顶层而非
+  // admin_info：用户看自己日志也需可见；历史行缺失时秒数列显示 '-'。
+  video_seconds?: number
+  // API 审计日志（type=8/9）的响应 HTTP 状态码。新行同步落 http_status 真列，
+  // 此处保留供历史行（真列为 0）展示回落。
+  http_status?: number
   // Subscription billing fields
   subscription_plan_id?: string
   subscription_plan_title?: string
@@ -224,7 +287,9 @@ export interface LogOtherData {
  * Log statistics data
  */
 export interface LogStatistics {
+  subscription_quota: number
   quota: number
+  coupon_quota?: number
   rpm: number
   tpm: number
 }
@@ -261,22 +326,44 @@ export interface MidjourneyLog {
 // Task Logs Types
 // ============================================================================
 
+export interface TaskProperties {
+  input?: string
+  upstream_model_name?: string
+  origin_model_name?: string
+  request_url?: string
+}
+
 export interface TaskLog {
   id: number
   user_id: number
   username?: string
-  platform: string // suno, kling, runway, etc.
+  platform?: string // 管理视图可见；普通用户任务列表不暴露上游平台
   task_id: string
   action: string // MUSIC, LYRICS, GENERATE, TEXT_GENERATE, etc.
   channel_id: number
+  channel_name?: string // 管理列表回填的渠道名称（展示用）
+  channel_info?: string // 渠道信息描述（展示用）
+  group?: string
+  quota?: number
   submit_time: number // seconds
+  start_time?: number // seconds
   finish_time?: number // seconds
   progress?: string
   progress_message_en?: string
-  data?: string // JSON string
+  data?: unknown // upstream response data (JSON object/array or JSON string)
+  request_data?: unknown // user-submitted request body snapshot (base64 redacted)
   fail_reason?: string
   status: string // NOT_START, SUBMITTED, IN_PROGRESS, SUCCESS, FAILURE, QUEUED, UNKNOWN
+  result_url?: string // task result URL (video address, etc.)
+  properties?: TaskProperties
   other?: string
+  // 渠道成本快照（仅管理端 TaskDto；未配置折扣时后端省略，显示「—」）。
+  // upstream_paid_quota = 渠道实收 = 应收 − 优惠余额抵扣。
+  upstream_paid_quota?: number
+  upstream_discount?: number
+  upstream_receivable_quota?: number
+  upstream_credit_deducted?: number
+  billing_source?: string
   created_at?: number
   updated_at?: number
 }
@@ -298,6 +385,11 @@ export interface GetLogsParams {
   group?: string
   request_id?: string
   upstream_request_id?: string
+  task_id?: string
+  // 接口状态筛选：'' 全部，'success' 成功，'error' 失败（三个 scope 通用）
+  status?: string
+  // Agent scope: comma-joined member user ids (server-enforced intersection).
+  user_ids?: string
 }
 
 export interface GetLogsResponse {
@@ -322,6 +414,8 @@ export interface GetLogStatsParams {
   group?: string
   request_id?: string
   upstream_request_id?: string
+  // Agent scope: comma-joined member user ids (server-enforced intersection).
+  user_ids?: string
 }
 
 export interface GetLogStatsResponse {
@@ -341,6 +435,8 @@ export interface GetMidjourneyLogsParams {
   mj_id?: string
   start_timestamp?: number
   end_timestamp?: number
+  // Agent scope: comma-joined member user ids (server-enforced intersection).
+  user_ids?: string
 }
 
 // ============================================================================
@@ -352,8 +448,12 @@ export interface GetTaskLogsParams {
   page_size?: number
   channel_id?: string
   task_id?: string
+  status?: string
+  username?: string
   start_timestamp?: number
   end_timestamp?: number
+  // Agent scope: comma-joined member user ids (server-enforced intersection).
+  user_ids?: string
 }
 
 // ============================================================================
@@ -365,7 +465,7 @@ export interface GetTaskLogsParams {
  */
 export interface FetchLogsConfig {
   logCategory: LogCategory
-  isAdmin: boolean
+  scope: LogsScope
   page: number
   pageSize: number
   searchParams: Record<string, unknown>
@@ -382,10 +482,30 @@ export interface UserInfo {
   display_name?: string
   quota: number
   used_quota: number
+  coupon_quota_used?: number
   request_count: number
   group?: string
   aff_code?: string
   aff_count?: number
   aff_quota?: number
   remark?: string
+}
+
+// ============================================================================
+// Log Bodies (request/response snapshot) Types
+// ============================================================================
+
+// 使用日志详情的「传入/传出参数」快照：按 request_id 独立拉取，不进列表 payload。
+// 两侧均为原始字符串（base64 已脱敏、超限已截断），前端 pretty 打印后展示。
+export interface LogBodiesData {
+  request_data: string
+  response_data: string
+  // 无快照时的明确提示（英文源串，作 i18n key）：历史无快照、冷数据已迁移/清空/不可读。
+  message?: string
+}
+
+export interface GetLogBodiesResponse {
+  success: boolean
+  message?: string
+  data?: LogBodiesData
 }

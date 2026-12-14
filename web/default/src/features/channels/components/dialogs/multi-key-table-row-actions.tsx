@@ -19,24 +19,28 @@ For commercial licensing, please contact support@quantumnous.com
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import type { MultiKeyConfirmAction } from '../../types'
 
 type MultiKeyTableRowActionsProps = {
   keyIndex: number
   status: number
-  canDelete: boolean
   onAction: (action: MultiKeyConfirmAction) => void
 }
 
 export function MultiKeyTableRowActions({
   keyIndex,
   status,
-  canDelete,
   onAction,
 }: MultiKeyTableRowActionsProps) {
   const { t } = useTranslation()
   const isEnabled = status === 1
+  // 删除密钥会改写密钥内容，仅超级管理员可操作
+  const isRoot = useAuthStore(
+    (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
+  )
 
   return (
     <div className='flex justify-end gap-2'>
@@ -57,20 +61,15 @@ export function MultiKeyTableRowActions({
           {t('Enable')}
         </Button>
       )}
-      <Button
-        variant='destructive'
-        size='sm'
-        onClick={() => {
-          if (!canDelete) return
-          onAction({ type: 'delete', keyIndex })
-        }}
-        disabled={!canDelete}
-        title={
-          canDelete ? undefined : t('No permission to perform this action')
-        }
-      >
-        {t('Delete')}
-      </Button>
+      {isRoot && (
+        <Button
+          variant='destructive'
+          size='sm'
+          onClick={() => onAction({ type: 'delete', keyIndex })}
+        >
+          {t('Delete')}
+        </Button>
+      )}
     </div>
   )
 }

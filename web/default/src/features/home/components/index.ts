@@ -16,10 +16,5 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-export { CTA } from './sections/cta'
-export { Features } from './sections/features'
+export { Capabilities } from './sections/capabilities'
 export { Hero } from './sections/hero'
-export { HowItWorks } from './sections/how-it-works'
-export { ModelShowcase } from './sections/model-showcase'
-export { Stats } from './sections/stats'
-export { YouYaoSolution } from './sections/youyao-solution'

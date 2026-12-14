@@ -22,15 +22,20 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   getAllLogs,
   getUserLogs,
+  getAgentLogs,
   getAllMidjourneyLogs,
   getUserMidjourneyLogs,
+  getAgentMidjourneyLogs,
   getAllTaskLogs,
   getUserTaskLogs,
+  getAgentTaskLogs,
 } from '../api'
 import {
   LOG_TYPES,
+  LOG_TYPE_ENUM,
   DISPLAYABLE_LOG_TYPES,
   TIMING_LOG_TYPES,
+  COMMON_STATUS,
 } from '../constants'
 import type {
   GetLogsParams,
@@ -38,7 +43,11 @@ import type {
   FetchLogsConfig,
   GetMidjourneyLogsParams,
   GetTaskLogsParams,
+  LogsScope,
 } from '../types'
+import { parseLogOther } from './format'
+
+export { buildQueryParams } from './query-params'
 
 // ============================================================================
 // Type Checkers & Utilities
@@ -66,6 +75,28 @@ export function getLogTypeConfig(type: number) {
 }
 
 /**
+ * 派生通用日志的「接口状态」，口径与后端 applyCommonStatusFilter 完全一致：
+ * http_status>=400 失败；1xx-3xx 成功；http_status=0（非 API 行/历史行）时按
+ * type 兜底——type=5(错误) 失败、type=0(未知) 未知，其余类型成功。历史 API 行
+ * 真列为 0 时回落 other.http_status，保证展示准确（筛选走后端真列）。
+ */
+export function deriveCommonLogStatus(log: {
+  type: number
+  http_status?: number
+  other?: string
+}): string {
+  let httpStatus = log.http_status ?? 0
+  if (!httpStatus && log.other) {
+    httpStatus = Number(parseLogOther(log.other)?.http_status) || 0
+  }
+  if (httpStatus >= 400) return COMMON_STATUS.ERROR
+  if (httpStatus >= 100) return COMMON_STATUS.SUCCESS
+  if (log.type === LOG_TYPE_ENUM.ERROR) return COMMON_STATUS.ERROR
+  if (log.type === LOG_TYPE_ENUM.UNKNOWN) return COMMON_STATUS.UNKNOWN
+  return COMMON_STATUS.SUCCESS
+}
+
+/**
  * Check if log uses per-call billing
  */
 export function isPerCallBilling(modelPrice?: number): boolean {
@@ -89,24 +120,6 @@ export function getDefaultTimeRange(): { start: Date; end: Date } {
  */
 function timestampToSeconds(ms: number): number {
   return Math.floor(ms / 1000)
-}
-
-/**
- * Build query parameters from filters
- */
-export function buildQueryParams(
-  params: Record<string, unknown>
-): URLSearchParams {
-  const queryParams = new URLSearchParams()
-
-  Object.entries(params).forEach(([key, value]) => {
-    // Keep 0 as a valid value, only filter out undefined, null, and empty string
-    if (value !== undefined && value !== null && value !== '') {
-      queryParams.append(key, String(value))
-    }
-  })
-
-  return queryParams
 }
 
 /**
@@ -145,23 +158,35 @@ export function buildBaseParams(config: {
   page: number
   pageSize: number
   searchParams: Record<string, unknown>
+  scope: LogsScope
   useMilliseconds?: boolean
 }): {
   p: number
   page_size: number
   channel_id?: string
+  user_ids?: string
   start_timestamp?: number
   end_timestamp?: number
 } {
-  const { page, pageSize, searchParams, useMilliseconds = false } = config
+  const {
+    page,
+    pageSize,
+    searchParams,
+    scope,
+    useMilliseconds = false,
+  } = config
 
   return {
     p: page,
     page_size: pageSize,
-    ...(searchParams.channel
+    // Channel is an admin-only dimension; agents narrow by member (user_ids).
+    ...(scope === 'admin' && searchParams.channel
       ? {
           channel_id: String(searchParams.channel),
         }
+      : {}),
+    ...(scope === 'agent' && searchParams.userIds
+      ? { user_ids: String(searchParams.userIds) }
       : {}),
     ...buildTimeRangeParams(searchParams, useMilliseconds),
   }
@@ -175,9 +200,10 @@ export function buildApiParams(config: {
   pageSize: number
   searchParams: Record<string, unknown>
   columnFilters?: Array<{ id: string; value: unknown }>
-  isAdmin: boolean
+  scope: LogsScope
 }): GetLogsParams {
-  const { page, pageSize, searchParams, columnFilters = [], isAdmin } = config
+  const { page, pageSize, searchParams, columnFilters = [], scope } = config
+  const isAdmin = scope === 'admin'
 
   // Helper to process type parameter (single value from array)
   const processType = (value: unknown): number | undefined => {
@@ -209,12 +235,17 @@ export function buildApiParams(config: {
     ...(isAdmin && searchParams.username
       ? { username: String(searchParams.username) }
       : {}),
+    ...(scope === 'agent' && searchParams.userIds
+      ? { user_ids: String(searchParams.userIds) }
+      : {}),
     ...(searchParams.requestId
       ? { request_id: String(searchParams.requestId) }
       : {}),
-    ...(searchParams.upstreamRequestId
+    ...(scope !== 'agent' && searchParams.upstreamRequestId
       ? { upstream_request_id: String(searchParams.upstreamRequestId) }
       : {}),
+    ...(searchParams.taskId ? { task_id: String(searchParams.taskId) } : {}),
+    ...(searchParams.status ? { status: String(searchParams.status) } : {}),
     ...buildTimeRangeParams(searchParams, false),
   }
 
@@ -259,7 +290,7 @@ export function buildApiParams(config: {
 export async function fetchLogsByCategory(
   config: FetchLogsConfig
 ): Promise<GetLogsResponse> {
-  const { logCategory, isAdmin, page, pageSize, searchParams, columnFilters } =
+  const { logCategory, scope, page, pageSize, searchParams, columnFilters } =
     config
 
   if (logCategory === 'common') {
@@ -268,9 +299,15 @@ export async function fetchLogsByCategory(
       pageSize,
       searchParams,
       columnFilters,
-      isAdmin,
+      scope,
     })
-    return isAdmin ? await getAllLogs(params) : await getUserLogs(params)
+    if (scope === 'admin') {
+      return await getAllLogs(params)
+    }
+    if (scope === 'agent') {
+      return await getAgentLogs(params)
+    }
+    return await getUserLogs(params)
   }
 
   // For drawing and task logs
@@ -278,6 +315,7 @@ export async function fetchLogsByCategory(
     page,
     pageSize,
     searchParams,
+    scope,
     useMilliseconds: logCategory === 'drawing',
   })
 
@@ -287,18 +325,36 @@ export async function fetchLogsByCategory(
       ? { mj_id: searchParams.filter as string | undefined }
       : {}),
     ...(logCategory === 'task'
-      ? { task_id: searchParams.filter as string | undefined }
+      ? {
+          task_id: searchParams.filter as string | undefined,
+          status: searchParams.status as string | undefined,
+          username: searchParams.username as string | undefined,
+        }
       : {}),
   }
 
   if (logCategory === 'drawing') {
-    return isAdmin
-      ? await getAllMidjourneyLogs(paramsWithFilter as GetMidjourneyLogsParams)
-      : await getUserMidjourneyLogs(paramsWithFilter as GetMidjourneyLogsParams)
+    if (scope === 'admin') {
+      return await getAllMidjourneyLogs(
+        paramsWithFilter as GetMidjourneyLogsParams
+      )
+    }
+    if (scope === 'agent') {
+      return await getAgentMidjourneyLogs(
+        paramsWithFilter as GetMidjourneyLogsParams
+      )
+    }
+    return await getUserMidjourneyLogs(
+      paramsWithFilter as GetMidjourneyLogsParams
+    )
   }
 
   // task logs
-  return isAdmin
-    ? await getAllTaskLogs(paramsWithFilter as GetTaskLogsParams)
-    : await getUserTaskLogs(paramsWithFilter as GetTaskLogsParams)
+  if (scope === 'admin') {
+    return await getAllTaskLogs(paramsWithFilter as GetTaskLogsParams)
+  }
+  if (scope === 'agent') {
+    return await getAgentTaskLogs(paramsWithFilter as GetTaskLogsParams)
+  }
+  return await getUserTaskLogs(paramsWithFilter as GetTaskLogsParams)
 }

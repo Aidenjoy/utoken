@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { fetchVideoTask, submitVideoTask, uploadFile } from '../api'
+import {
+  cancelVideoTask,
+  fetchVideoTask,
+  submitVideoTask,
+  uploadFile,
+} from '../api'
 import {
   AUDIO_MAX_DURATION,
   VIDEO_MAX_DURATION,
@@ -10,9 +15,11 @@ import {
 } from '../constants'
 import {
   loadVideoTasks,
+  migrateLegacyVideoTasks,
   saveVideoTasks,
 } from '../lib/storage/video-storage'
 import type {
+  ArkContentItem,
   MediaItem,
   VideoConfig,
   VideoSubmitRequest,
@@ -40,6 +47,19 @@ function mapStatus(status: string): VideoTask['status'] {
     default:
       return 'in_progress'
   }
+}
+
+/**
+ * 400/404 task_not_exist：任务属于其他账号或已被清理，属确定性终态，
+ * 继续轮询只会造成 UI 永久卡死；与网络抖动/发版重启等临时错误必须区分。
+ */
+function isTaskUnreachableError(error: unknown): boolean {
+  const status = (error as { response?: { status?: number } })?.response?.status
+  if (status === 404 || status === 400) return true
+  const message = error instanceof Error ? error.message : String(error)
+  return (
+    message.includes('task_not_exist') || message.includes('task not found')
+  )
 }
 
 /**
@@ -73,7 +93,10 @@ function getMediaDuration(
  * crypto.randomUUID() is only available in secure contexts (HTTPS or localhost).
  */
 function generateUUID(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
     return crypto.randomUUID()
   }
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -83,63 +106,81 @@ function generateUUID(): string {
   })
 }
 
+// Build the Volcano Ark official-protocol request body
+// ({base}/api/v3/contents/generations/tasks) so the gateway can pass it
+// through to upstream unchanged.
 function buildSubmitPayload(
   config: VideoConfig,
-  prompt: string,
-  batchId: string
+  prompt: string
 ): VideoSubmitRequest {
-  const payload: VideoSubmitRequest = {
-    model: config.model,
-    prompt,
-    group: config.group,
-    duration: config.duration,
-    seconds: String(config.duration),
-  }
+  const content: ArkContentItem[] = [{ type: 'text', text: prompt }]
 
   if (config.mode === 'first_last_frame' || config.mode === 'first_frame') {
     // First/last frame and first frame modes: images are TOS URLs or base64 strings
-    if (config.images.length > 0) {
-      payload.images = config.images
-    }
+    config.images.forEach((url, index) => {
+      const role =
+        config.mode === 'first_last_frame'
+          ? index === 0
+            ? 'first_frame'
+            : 'last_frame'
+          : 'first_frame'
+      content.push({ type: 'image_url', image_url: { url }, role })
+    })
   } else if (config.mode === 'reference') {
-    // Reference mode: images (base64 or remoteUrl)
-    const imageUrls = config.mediaItems
-      .filter((item) => item.type === 'image')
-      .map((item) => item.remoteUrl || item.url)
-    if (imageUrls.length > 0) {
-      payload.images = imageUrls
+    // Reference mode: images, videos and audio uploaded to TOS
+    for (const item of config.mediaItems) {
+      const url = item.remoteUrl || item.url
+      if (!url) {
+        continue
+      }
+      if (item.type === 'image') {
+        content.push({
+          type: 'image_url',
+          image_url: { url },
+          role: 'reference_image',
+        })
+      } else if (item.type === 'video') {
+        content.push({
+          type: 'video_url',
+          video_url: { url },
+          role: 'reference_video',
+        })
+      } else if (item.type === 'audio') {
+        content.push({
+          type: 'audio_url',
+          audio_url: { url },
+          role: 'reference_audio',
+        })
+      }
     }
   }
-  // text_to_video: no images needed
+  // text_to_video: no media content needed
 
-  const metadata: Record<string, unknown> = {
-    resolution: config.resolution,
+  // Ark 视频编辑任务（含参考视频）输出比例跟随输入视频，显式 ratio 不能发送；
+  // duration 由用户在时长选择器中决定：「智能时长」(-1) 表示跟随输入视频。
+  const hasReferenceVideo =
+    config.mode === 'reference' &&
+    config.mediaItems.some(
+      (item) => item.type === 'video' && Boolean(item.remoteUrl || item.url)
+    )
+
+  const payload: VideoSubmitRequest = {
+    model: config.model,
+    content,
     generate_audio: config.audio,
-    n: config.count,
-    mode: config.mode,
+    duration: config.duration,
+    // Volcano Ark resolution enum is lowercase (480p/720p/1080p/4k)
+    resolution: config.resolution.toLowerCase(),
+    // Ark stamps a watermark onto generated videos unless watermark is
+    // explicitly false, so it is always sent: the playground offers no toggle.
+    watermark: false,
+    group: config.group,
+    // 渠道选择器：0=自动不传，走优先级选路；>0 后端锁定到该渠道。
+    channel_id: config.channelId > 0 ? config.channelId : undefined,
   }
-  if (config.ratio !== 'smart') {
-    metadata.ratio = config.ratio
+  if (config.ratio !== 'smart' && !hasReferenceVideo) {
+    payload.ratio = config.ratio
   }
-
-  // Reference mode: add video_urls and audio_urls from uploaded media
-  if (config.mode === 'reference') {
-    const videoUrls = config.mediaItems
-      .filter((item) => item.type === 'video' && item.remoteUrl)
-      .map((item) => item.remoteUrl!)
-    if (videoUrls.length > 0) {
-      metadata.video_urls = videoUrls
-    }
-    const audioUrls = config.mediaItems
-      .filter((item) => item.type === 'audio' && item.remoteUrl)
-      .map((item) => item.remoteUrl!)
-    if (audioUrls.length > 0) {
-      metadata.audio_urls = audioUrls
-    }
-  }
-
-  metadata.batch_id = batchId
-  payload.metadata = metadata
 
   return payload
 }
@@ -149,15 +190,22 @@ export function useVideoHandler(config: VideoConfig) {
   const [videoTasks, setVideoTasks] = useState<VideoTask[]>([])
   const [isGenerating, setIsGenerating] = useState(false)
   // Track upload progress: { [localUrl]: percent }
-  const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({})
+  const [uploadProgress, setUploadProgress] = useState<Record<string, number>>(
+    {}
+  )
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const activeTaskIdRef = useRef<string | null>(null)
+  const pollErrorCountRef = useRef(0)
   // A shared ID that groups all files uploaded for the same video task.
   // Used as the TOS folder name so all resources for one video are in one place.
   const batchIdRef = useRef<string>(generateUUID())
 
   // Load tasks from storage on mount and resume polling for active tasks
   useEffect(() => {
+    // Clean up the legacy non-user-scoped key so stale tasks from a previous
+    // account do not leak into the current session.
+    migrateLegacyVideoTasks()
+
     const tasks = loadVideoTasks()
     setVideoTasks(tasks)
     // Resume polling for any task that was still in progress
@@ -167,9 +215,17 @@ export function useVideoHandler(config: VideoConfig) {
     if (activeTask) {
       setIsGenerating(true)
       activeTaskIdRef.current = activeTask.taskId
+      pollErrorCountRef.current = 0
       pollTimerRef.current = setTimeout(() => {
         pollTask(activeTask.taskId)
       }, VIDEO_POLL_INTERVAL_MS)
+    }
+    // 自愈历史遗留的「轮询放弃」失败卡（如发版重启期间被误判失败）：
+    // 后端可能早已完成，回源核对一次即可把视频补回卡片。
+    for (const task of tasks
+      .filter((t) => t.status === 'failed' && !t.videoUrl)
+      .slice(-3)) {
+      void reconcileTask(task.taskId)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -182,9 +238,7 @@ export function useVideoHandler(config: VideoConfig) {
   const updateTask = useCallback(
     (taskId: string, updater: (task: VideoTask) => VideoTask) => {
       setVideoTasks((prev) => {
-        const next = prev.map((t) =>
-          t.taskId === taskId ? updater(t) : t
-        )
+        const next = prev.map((t) => (t.taskId === taskId ? updater(t) : t))
         persistTasks(next)
         return next
       })
@@ -202,6 +256,9 @@ export function useVideoHandler(config: VideoConfig) {
           console.log('[VideoTask] task was cancelled during poll, stopping')
           return
         }
+
+        // Reset error counter on successful response
+        pollErrorCountRef.current = 0
 
         // eslint-disable-next-line no-console
         console.log('[VideoTask] poll response for', taskId, ':', resp)
@@ -255,26 +312,116 @@ export function useVideoHandler(config: VideoConfig) {
           pollTask(taskId)
         }, VIDEO_POLL_INTERVAL_MS)
       } catch (error) {
-        // Network error - keep polling but log it
         // eslint-disable-next-line no-console
         console.warn('[VideoTask] poll error for', taskId, ':', error)
+
         // Don't schedule next poll if the task was cancelled
         if (activeTaskIdRef.current !== taskId) {
           return
         }
+
+        // 任务不属于当前账号或已被清理：确定性终态，本地标失败并停止轮询。
+        if (isTaskUnreachableError(error)) {
+          updateTask(taskId, (t) => ({
+            ...t,
+            status: 'failed',
+            progress: 100,
+            error:
+              t.error ||
+              (error instanceof Error ? error.message : String(error)),
+            completedAt: Date.now(),
+          }))
+          setIsGenerating(false)
+          activeTaskIdRef.current = null
+          pollErrorCountRef.current = 0
+          return
+        }
+
+        // 会话失效：暂停轮询但保留在途状态，重新登录/回到页面后 mount 会恢复。
+        const httpStatus = (error as { response?: { status?: number } })
+          ?.response?.status
+        if (httpStatus === 401 || httpStatus === 403) {
+          setIsGenerating(false)
+          activeTaskIdRef.current = null
+          pollErrorCountRef.current = 0
+          return
+        }
+
+        // 临时错误（网络抖动、发版重启、5xx）：指数退避重试且不改任务状态，
+        // 服务端恢复后下一次轮询仍能收敛到真实终态，不再误判失败丢弃结果。
+        pollErrorCountRef.current += 1
+        const delay = Math.min(
+          VIDEO_POLL_INTERVAL_MS * 2 ** Math.min(pollErrorCountRef.current, 4),
+          30000
+        )
         pollTimerRef.current = setTimeout(() => {
           pollTask(taskId)
-        }, VIDEO_POLL_INTERVAL_MS)
+        }, delay)
       }
     },
     [updateTask]
   )
 
+  /**
+   * 挂载时对「失败且无视频」的卡片回源核对一次：后端已完成则补回视频，
+   * 仍在途则恢复轮询；不可达/临时错误保持原卡片，下次挂载再试。
+   */
+  const reconcileTask = useCallback(
+    async (taskId: string) => {
+      if (activeTaskIdRef.current === taskId) return
+      try {
+        const resp: VideoTaskResponse = await fetchVideoTask(taskId)
+        if (activeTaskIdRef.current === taskId) return
+        const status = mapStatus(resp.status)
+
+        if (status === 'completed') {
+          updateTask(taskId, (t) => ({
+            ...t,
+            status: 'completed',
+            progress: 100,
+            videoUrl: resp.metadata?.url ?? t.videoUrl,
+            error: undefined,
+            completedAt: resp.completed_at ?? Date.now(),
+          }))
+          return
+        }
+
+        if (status === 'queued' || status === 'in_progress') {
+          updateTask(taskId, (t) => ({
+            ...t,
+            status,
+            progress: resp.progress ?? t.progress,
+            error: undefined,
+          }))
+          if (!activeTaskIdRef.current) {
+            activeTaskIdRef.current = taskId
+            setIsGenerating(true)
+            pollErrorCountRef.current = 0
+            pollTimerRef.current = setTimeout(() => {
+              pollTask(taskId)
+            }, VIDEO_POLL_INTERVAL_MS)
+          }
+          return
+        }
+
+        if (status === 'failed') {
+          updateTask(taskId, (t) => ({
+            ...t,
+            error: resp.error?.message ?? t.error,
+          }))
+        }
+      } catch {
+        // 不可达或临时错误：保留本地卡片，下次挂载再核对。
+      }
+    },
+    [pollTask, updateTask]
+  )
+
   const submitVideo = useCallback(
-    async (prompt: string) => {
+    async (prompt: string): Promise<boolean> => {
       if (!config.model) {
         toast.error(t('Please select a model first'))
-        return
+        return false
       }
 
       // Mode-specific validation
@@ -282,7 +429,7 @@ export function useVideoHandler(config: VideoConfig) {
         // Text-to-video: prompt is required
         if (!prompt.trim()) {
           toast.error(t('Please enter a prompt'))
-          return
+          return false
         }
       } else if (config.mode === 'reference') {
         // Reference mode: must have at least 1 image or video (not audio-only)
@@ -291,40 +438,54 @@ export function useVideoHandler(config: VideoConfig) {
         )
         if (!hasImageOrVideo) {
           toast.error(t('Reference mode requires at least one image or video'))
-          return
+          return false
         }
         // Ensure all media items are uploaded
         const pendingUploads = config.mediaItems.filter(
           (item) =>
-            (item.type === 'image' || item.type === 'video' || item.type === 'audio') &&
+            (item.type === 'image' ||
+              item.type === 'video' ||
+              item.type === 'audio') &&
             !item.remoteUrl
         )
         if (pendingUploads.length > 0) {
           toast.error(t('Please wait for all media uploads to complete'))
-          return
+          return false
         }
-      } else if (config.mode === 'first_last_frame' || config.mode === 'first_frame') {
+      } else if (
+        config.mode === 'first_last_frame' ||
+        config.mode === 'first_frame'
+      ) {
         // First/last frame and first frame modes: must have at least 1 image
         if (config.images.length === 0) {
           toast.error(t('Please upload at least one image'))
-          return
+          return false
         }
       }
 
       // Check for ongoing uploads
       if (Object.keys(uploadProgress).length > 0) {
         toast.error(t('Please wait for all media uploads to complete'))
-        return
+        return false
       }
 
-      const payload = buildSubmitPayload(config, prompt, batchIdRef.current)
+      const payload = buildSubmitPayload(config, prompt)
 
-      // Log the submit payload for debugging (truncate image data)
+      // Log the submit payload for debugging (truncate media URLs)
       const logPayload = {
         ...payload,
-        images: payload.images?.map((img) =>
-          img.length > 100 ? img.substring(0, 80) + '...(truncated)' : img
-        ),
+        content: payload.content.map((item) => {
+          const truncated = { ...item }
+          for (const key of ['image_url', 'video_url', 'audio_url'] as const) {
+            const media = truncated[key]
+            if (media && media.url.length > 100) {
+              truncated[key] = {
+                url: media.url.substring(0, 80) + '...(truncated)',
+              }
+            }
+          }
+          return truncated
+        }),
       }
       // eslint-disable-next-line no-console
       console.log('[VideoTask] Submit payload:', logPayload)
@@ -340,7 +501,7 @@ export function useVideoHandler(config: VideoConfig) {
         if (!taskId) {
           toast.error(t('Failed to submit video task'))
           setIsGenerating(false)
-          return
+          return false
         }
 
         const newTask: VideoTask = {
@@ -360,6 +521,7 @@ export function useVideoHandler(config: VideoConfig) {
         })
 
         activeTaskIdRef.current = taskId
+        pollErrorCountRef.current = 0
 
         // Regenerate batch ID for the next video task
         batchIdRef.current = generateUUID()
@@ -368,6 +530,7 @@ export function useVideoHandler(config: VideoConfig) {
         pollTimerRef.current = setTimeout(() => {
           pollTask(taskId)
         }, VIDEO_POLL_INTERVAL_MS)
+        return true
       } catch (error: unknown) {
         setIsGenerating(false)
         // Extract the actual error message from the backend response.
@@ -382,29 +545,86 @@ export function useVideoHandler(config: VideoConfig) {
         toast.error(t('Failed to submit video task'), {
           description: message,
         })
+        return false
       }
     },
     [config, t, pollTask, persistTasks]
   )
 
-  const stopPolling = useCallback(() => {
+  // 取消必须是服务端动作：只清本地计时器时，网关后台轮询仍会在上游成功后结算预扣，
+  // 于是出现「界面已取消、任务日志已成功、费用照扣」。服务端把任务 CAS 到 CANCELLED
+  // 并全额退还预扣，这里只按服务端返回的真实状态回写卡片。
+  const cancelActiveTask = useCallback(async () => {
     if (pollTimerRef.current) {
       clearTimeout(pollTimerRef.current)
       pollTimerRef.current = null
     }
     setIsGenerating(false)
-    // Mark the active task as cancelled so it doesn't resume polling on refresh
+    pollErrorCountRef.current = 0
     const taskId = activeTaskIdRef.current
     activeTaskIdRef.current = null
-    if (taskId) {
-      updateTask(taskId, (t) => ({
-        ...t,
+    if (!taskId) {
+      return
+    }
+
+    let status = ''
+    let failure = ''
+    let isNotFound = false
+    try {
+      status = (await cancelVideoTask(taskId)).status
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error)
+      // Detect "task not found" errors — the task belongs to another user or
+      // has been purged. Do NOT restart polling for an unreachable task.
+      isNotFound = isTaskUnreachableError(error)
+    }
+
+    if (status === 'CANCELLED') {
+      updateTask(taskId, (task) => ({
+        ...task,
         status: 'cancelled',
         progress: 100,
         completedAt: Date.now(),
       }))
+      return
     }
-  }, [updateTask])
+
+    // Task is unreachable (belongs to another user or was deleted): mark it
+    // failed locally and do NOT restart polling.
+    if (isNotFound) {
+      updateTask(taskId, (task) => ({
+        ...task,
+        status: 'failed',
+        progress: 100,
+        error: failure || 'Task not found',
+        completedAt: Date.now(),
+      }))
+      return
+    }
+
+    // 取消没生效（请求失败，或到达服务端前任务已进终态）：恢复轮询让卡片跟随服务端
+    // 真实状态，SUCCESS 会带回视频地址，FAILURE 由轮询自己报错——界面不再谎报已取消。
+    activeTaskIdRef.current = taskId
+    setIsGenerating(true)
+    pollTimerRef.current = setTimeout(() => {
+      pollTask(taskId)
+    }, VIDEO_POLL_INTERVAL_MS)
+    if (failure) {
+      toast.error(t('Cancel request failed, the task may still be billed'), {
+        description: failure,
+      })
+    } else if (status === 'SUCCESS') {
+      toast.info(
+        t(
+          'The task finished before the cancel reached the server, so it was billed.'
+        )
+      )
+    }
+  }, [pollTask, t, updateTask])
+
+  const stopPolling = useCallback(() => {
+    void cancelActiveTask()
+  }, [cancelActiveTask])
 
   const clearTasks = useCallback(() => {
     stopPolling()
@@ -424,7 +644,7 @@ export function useVideoHandler(config: VideoConfig) {
   /**
    * Upload a media file to the Volcengine Files API.
    * Returns a MediaItem with local preview URL, remote URL, and duration.
-   * Throws if duration exceeds limits (video ≤15s total, audio ≤15s total).
+   * Throws if duration exceeds limits (video ≤30s total, audio ≤15s total).
    */
   const uploadMediaItem = useCallback(
     async (

@@ -17,14 +17,26 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient, useIsFetching } from '@tanstack/react-query'
-import { useNavigate, getRouteApi } from '@tanstack/react-router'
-import { type Table } from '@tanstack/react-table'
-import { useState, useEffect, useCallback } from 'react'
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import type { Table } from '@tanstack/react-table'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { useIsAdmin } from '@/hooks/use-admin'
+import { MultiSelect } from '@/components/multi-select'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { useAgentMemberOptions } from '@/features/agents/hooks'
+import { useLogsScope } from '@/hooks/use-admin'
 
+import { TASK_STATUS_ALL_VALUE, TASK_STATUS_FILTERS } from '../constants'
 import { buildSearchParams } from '../lib/filter'
+import type { UsageLogsSearch } from '../lib/search-schema'
 import { getDefaultTimeRange } from '../lib/utils'
 import type { DrawingLogFilters, LogCategory, TaskLogFilters } from '../types'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
@@ -33,8 +45,7 @@ import {
   LogsFilterInput,
   LogsFilterToolbar,
 } from './logs-filter-toolbar'
-
-const route = getRouteApi('/_authenticated/usage-logs/$section')
+import { useUsageLogsContext } from './usage-logs-provider'
 
 type TaskLikeLogCategory = Extract<LogCategory, 'drawing' | 'task'>
 type TaskLogsFilters = DrawingLogFilters | TaskLogFilters
@@ -69,8 +80,13 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const searchParams = route.useSearch()
-  const isAdmin = useIsAdmin()
+  const searchParams = useSearch({ strict: false }) as UsageLogsSearch
+  const { basePath, scopeOverride } = useUsageLogsContext()
+  const personalScope = useLogsScope()
+  const scope = scopeOverride ?? personalScope
+  const isAdmin = scope === 'admin'
+  const isAgent = scope === 'agent'
+  const { options: memberOptions } = useAgentMemberOptions()
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
 
   const [filters, setFilters] = useState<TaskLogsFilters>(() => {
@@ -88,6 +104,9 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       ...(searchParams.channel
         ? { channel: String(searchParams.channel) }
         : {}),
+      ...(searchParams.userIds
+        ? { userIds: String(searchParams.userIds) }
+        : {}),
     }
     const next: TaskLogsFilters =
       props.logCategory === 'drawing'
@@ -98,6 +117,10 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
         : {
             ...baseFilters,
             ...(searchParams.filter ? { taskId: searchParams.filter } : {}),
+            ...(searchParams.status ? { status: searchParams.status } : {}),
+            ...(searchParams.username
+              ? { username: searchParams.username }
+              : {}),
           }
 
     setFilters(next)
@@ -106,7 +129,10 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     searchParams.startTime,
     searchParams.endTime,
     searchParams.channel,
+    searchParams.userIds,
     searchParams.filter,
+    searchParams.status,
+    searchParams.username,
   ])
 
   const handleChange = useCallback(
@@ -119,7 +145,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   const handleApply = useCallback(() => {
     const filterParams = buildSearchParams(filters, props.logCategory)
     navigate({
-      to: '/usage-logs/$section',
+      to: `${basePath}/$section`,
       params: { section: props.logCategory },
       search: {
         ...filterParams,
@@ -127,7 +153,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       },
     })
     queryClient.invalidateQueries({ queryKey: ['logs'] })
-  }, [filters, navigate, props.logCategory, queryClient])
+  }, [basePath, filters, navigate, props.logCategory, queryClient])
 
   const handleReset = useCallback(() => {
     const { start, end } = getDefaultTimeRange()
@@ -135,7 +161,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     setFilters(resetFilters)
 
     navigate({
-      to: '/usage-logs/$section',
+      to: `${basePath}/$section`,
       params: { section: props.logCategory },
       search: {
         page: 1,
@@ -144,7 +170,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       },
     })
     queryClient.invalidateQueries({ queryKey: ['logs'] })
-  }, [navigate, props.logCategory, queryClient])
+  }, [basePath, navigate, props.logCategory, queryClient])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -165,7 +191,12 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     props.logCategory === 'drawing'
       ? t('Filter by MjProxy task ID')
       : t('Filter by task ID')
-  const hasAdditionalFilters = !!filterValue || !!filters.channel
+  const hasAdditionalFilters =
+    !!filterValue ||
+    !!filters.channel ||
+    !!filters.userIds ||
+    !!(filters as TaskLogFilters).status ||
+    !!(filters as TaskLogFilters).username
   const dateRangeFilter = (
     <LogsFilterField wide>
       <CompactDateTimeRangePicker
@@ -200,6 +231,89 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     </LogsFilterField>
   ) : null
 
+  // Agent scope: narrow by member (both task and drawing categories). The
+  // server intersects this with the agent's allowed range, so the picker is a
+  // convenience rather than a security boundary.
+  const memberFilter = isAgent ? (
+    <LogsFilterField>
+      <MultiSelect
+        options={memberOptions}
+        selected={
+          filters.userIds ? filters.userIds.split(',').filter(Boolean) : []
+        }
+        onChange={(values) => handleChange('userIds', values.join(','))}
+        placeholder={t('Select members')}
+        maxVisibleChips={2}
+      />
+    </LogsFilterField>
+  ) : null
+
+  const usernameFilter =
+    isAdmin && props.logCategory === 'task' ? (
+      <LogsFilterField>
+        <LogsFilterInput
+          aria-label={t('Username')}
+          placeholder={t('Username')}
+          value={(filters as TaskLogFilters).username || ''}
+          onChange={(e) =>
+            setFilters((prev) => ({
+              ...(prev as TaskLogFilters),
+              username: e.target.value,
+            }))
+          }
+          onKeyDown={handleKeyDown}
+        />
+      </LogsFilterField>
+    ) : null
+
+  const statusItems = useMemo(
+    () =>
+      TASK_STATUS_FILTERS.map((status) => ({
+        value: status.value,
+        label: t(status.label),
+      })),
+    [t]
+  )
+  const statusValue =
+    props.logCategory === 'task'
+      ? (filters as TaskLogFilters).status || TASK_STATUS_ALL_VALUE
+      : TASK_STATUS_ALL_VALUE
+  const statusLabel =
+    statusItems.find((status) => status.value === statusValue)?.label ??
+    t('All Statuses')
+  const statusFilter =
+    props.logCategory === 'task' ? (
+      <LogsFilterField>
+        <Select
+          items={statusItems}
+          value={statusValue}
+          onValueChange={(value) => {
+            const nextStatus =
+              value === null || value === TASK_STATUS_ALL_VALUE
+                ? undefined
+                : value
+            setFilters((prev) => ({
+              ...(prev as TaskLogFilters),
+              status: nextStatus,
+            }))
+          }}
+        >
+          <SelectTrigger aria-label={t('Status')}>
+            <SelectValue>{statusLabel}</SelectValue>
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false}>
+            <SelectGroup>
+              {TASK_STATUS_FILTERS.map((status) => (
+                <SelectItem key={status.value} value={status.value}>
+                  {t(status.label)}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </LogsFilterField>
+    ) : null
+
   return (
     <LogsFilterToolbar
       table={props.table}
@@ -207,17 +321,31 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
         <>
           {dateRangeFilter}
           {taskIdFilter}
+          {memberFilter}
           {channelFilter}
+          {statusFilter}
+          {usernameFilter}
         </>
       }
       mobilePinnedFilters={dateRangeFilter}
       mobileFilters={
         <>
           {taskIdFilter}
+          {memberFilter}
           {channelFilter}
+          {statusFilter}
+          {usernameFilter}
         </>
       }
-      mobileFilterCount={[filterValue, filters.channel].filter(Boolean).length}
+      mobileFilterCount={
+        [
+          filterValue,
+          filters.userIds,
+          filters.channel,
+          (filters as TaskLogFilters).status,
+          (filters as TaskLogFilters).username,
+        ].filter(Boolean).length
+      }
       hasActiveFilters={hasAdditionalFilters}
       onSearch={handleApply}
       searchLoading={fetchingLogs > 0}

@@ -16,15 +16,24 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { SendIcon, SquareIcon } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Check, ChevronsUpDown, SendIcon, SquareIcon } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PromptInputButton } from '@/components/ai-elements/prompt-input'
 import { ModelGroupSelector } from '@/components/model-group-selector'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import { getModelCategory } from '@/lib/model-category'
+import { cn } from '@/lib/utils'
 
+import { TEMPERATURE_OPTIONS } from '../../constants'
 import { getInputControlState } from '../../lib'
-import type { GroupOption, ModelOption } from '../../types'
+import type { GroupOption, ModelOption, PlaygroundChannel } from '../../types'
+import { PlaygroundChannelSelector } from './playground-channel-selector'
 
 type PlaygroundInputControlsProps = {
   disabled?: boolean
@@ -39,6 +48,13 @@ type PlaygroundInputControlsProps = {
   onStop?: () => void
   text: string
   tools: ReactNode
+  showChannelSelector?: boolean
+  channels?: PlaygroundChannel[]
+  channelValue?: number
+  onChannelChange?: (value: number) => void
+  temperatureValue: number
+  temperatureEnabled: boolean
+  onTemperatureChange: (value: number | null) => void
 }
 
 export function PlaygroundInputControls({
@@ -54,6 +70,13 @@ export function PlaygroundInputControls({
   onStop,
   text,
   tools,
+  showChannelSelector = false,
+  channels = [],
+  channelValue = 0,
+  onChannelChange,
+  temperatureValue,
+  temperatureEnabled,
+  onTemperatureChange,
 }: PlaygroundInputControlsProps) {
   const { t } = useTranslation()
   const { canSubmit, isSelectorDisabled, shouldShowStop } =
@@ -67,16 +90,106 @@ export function PlaygroundInputControls({
       text,
     })
 
+  // 采样温度下拉：预设值 + “关闭”（省略 temperature 参数）。
+  // 旧版自由输入可能存下预设外的温度，把当前值补进候选，避免下拉吞掉已有配置。
+  const [temperatureOpen, setTemperatureOpen] = useState(false)
+  const temperatureOptions = TEMPERATURE_OPTIONS.includes(temperatureValue)
+    ? TEMPERATURE_OPTIONS
+    : [temperatureValue, ...TEMPERATURE_OPTIONS]
+
+  const renderTemperaturePicker = () => (
+    <label className='flex shrink-0 items-center gap-1.5'>
+      <span className='text-muted-foreground text-xs whitespace-nowrap'>
+        {t('Sampling Temperature')}
+      </span>
+      <Popover open={temperatureOpen} onOpenChange={setTemperatureOpen}>
+        <PopoverTrigger
+          render={
+            <button
+              type='button'
+              className='bg-background/80 hover:bg-accent/70 text-foreground flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors'
+              aria-label={t('Sampling Temperature')}
+              disabled={isSelectorDisabled}
+            >
+              <span>
+                {temperatureEnabled ? String(temperatureValue) : t('Off')}
+              </span>
+              <ChevronsUpDown className='text-muted-foreground size-3.5 shrink-0 opacity-60' />
+            </button>
+          }
+        />
+        <PopoverContent side='top' align='start' className='w-32 p-1'>
+          {temperatureOptions.map((value) => (
+            <button
+              type='button'
+              key={value}
+              className={cn(
+                'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs font-medium transition-colors',
+                temperatureEnabled && temperatureValue === value
+                  ? 'bg-accent'
+                  : 'hover:bg-accent'
+              )}
+              onClick={() => {
+                onTemperatureChange(value)
+                setTemperatureOpen(false)
+              }}
+            >
+              <span>{value}</span>
+              <Check
+                className={cn(
+                  'size-3.5',
+                  temperatureEnabled && temperatureValue === value
+                    ? 'opacity-100'
+                    : 'opacity-0'
+                )}
+              />
+            </button>
+          ))}
+          <button
+            type='button'
+            className={cn(
+              'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs font-medium transition-colors',
+              !temperatureEnabled ? 'bg-accent' : 'hover:bg-accent'
+            )}
+            onClick={() => {
+              onTemperatureChange(null)
+              setTemperatureOpen(false)
+            }}
+          >
+            <span>{t('Off')}</span>
+            <Check
+              className={cn(
+                'size-3.5',
+                !temperatureEnabled ? 'opacity-100' : 'opacity-0'
+              )}
+            />
+          </button>
+        </PopoverContent>
+      </Popover>
+    </label>
+  )
+
   const renderSelector = () => (
-    <ModelGroupSelector
-      selectedModel={modelValue}
-      models={models}
-      onModelChange={onModelChange}
-      selectedGroup={groupValue}
-      groups={groups}
-      onGroupChange={onGroupChange}
-      disabled={isSelectorDisabled}
-    />
+    <div className='flex min-w-0 items-center gap-2'>
+      {showChannelSelector && onChannelChange && (
+        <PlaygroundChannelSelector
+          value={channelValue}
+          channels={channels}
+          onChange={onChannelChange}
+        />
+      )}
+      <ModelGroupSelector
+        selectedModel={modelValue}
+        models={models}
+        onModelChange={onModelChange}
+        selectedGroup={groupValue}
+        groups={groups}
+        onGroupChange={onGroupChange}
+        categorizeModel={getModelCategory}
+        disabled={isSelectorDisabled}
+      />
+      {renderTemperaturePicker()}
+    </div>
   )
 
   const renderSubmitButton = () =>
@@ -105,19 +218,11 @@ export function PlaygroundInputControls({
 
   return (
     <div className='flex w-full flex-col gap-2.5 md:flex-row md:items-center md:justify-between'>
-      <div className='flex min-w-0 items-center justify-end md:hidden'>
-        {renderSelector()}
-      </div>
+      {/* Selector leads on the left, matching the image/video footers */}
+      <div className='flex min-w-0 items-center'>{renderSelector()}</div>
 
-      <div className='flex items-center justify-between gap-2 md:justify-start'>
+      <div className='flex items-center justify-between gap-2 md:justify-end'>
         {tools}
-        <div className='flex items-center gap-1.5 md:hidden'>
-          {renderSubmitButton()}
-        </div>
-      </div>
-
-      <div className='hidden min-w-0 items-center gap-2 md:flex'>
-        {renderSelector()}
         {renderSubmitButton()}
       </div>
     </div>

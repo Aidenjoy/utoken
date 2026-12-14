@@ -50,10 +50,18 @@ export type PricingModel = {
   supported_endpoint_types?: string[]
   key?: string
   group_ratio?: Record<string, number>
+  /** 网站按模型折扣（展示用），由 usePricingData 从 public_model_discounts 解析附加；1 = 原价 */
+  site_discount?: number
   /** Billing mode (e.g. "tiered_expr") used to flag dynamic pricing */
   billing_mode?: string
   /** Raw expression describing dynamic / tiered billing */
   billing_expr?: string
+  /** Raw seedance per-resolution price config JSON (billing_mode === 'seedance') */
+  seedance_config?: string
+  /** Raw seedream per-image price config JSON (billing_mode === 'seedream') */
+  seedream_config?: string
+  /** Raw wan per-second price config JSON (billing_mode === 'wan') */
+  wan_config?: string
   /** Pricing version returned by backend, useful for cache busting */
   pricing_version?: string
   /**
@@ -97,6 +105,8 @@ export type PricingData = {
   usable_group: Record<string, { desc: string; ratio: number }>
   supported_endpoint: Record<string, string>
   auto_groups: string[]
+  /** 网站按模型折扣，仅含真正打折（<1）的模型；个人折扣不下发 */
+  public_model_discounts?: Record<string, number>
 }
 
 export type TokenUnit = 'M' | 'K'

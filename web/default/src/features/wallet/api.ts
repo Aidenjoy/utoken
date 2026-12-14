@@ -35,6 +35,7 @@ import type {
   CompleteOrderRequest,
   CreemPaymentRequest,
   CreemPaymentResponse,
+  WalletFundingSummaryResponse,
   WaffoPaymentRequest,
   WaffoPaymentResponse,
   WaffoPancakePaymentRequest,
@@ -232,5 +233,11 @@ export async function completeOrder(
   request: CompleteOrderRequest
 ): Promise<ApiResponse> {
   const res = await api.post('/api/user/topup/complete', request)
+  return res.data
+}
+
+/** Three-way funding split of the personal wallet (recharge / trial / coupons). */
+export async function getWalletFundingSummary(): Promise<WalletFundingSummaryResponse> {
+  const res = await api.get('/api/user/self/wallet_summary')
   return res.data
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/QuantumNous/new-api/router"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	directorService "github.com/QuantumNous/new-api/service/director"
 	_ "github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
@@ -45,12 +46,6 @@ var buildFS embed.FS
 
 //go:embed web/default/dist/index.html
 var indexPage []byte
-
-//go:embed web/classic/dist
-var classicBuildFS embed.FS
-
-//go:embed web/classic/dist/index.html
-var classicIndexPage []byte
 
 func main() {
 	startTime := time.Now()
@@ -105,6 +100,16 @@ func main() {
 	// 热更新配置
 	go model.SyncOptions(common.SyncFrequency)
 
+	// 注入权限重载 hook：model 收到 authz 失效广播时调用（model 不能直接 import authz，避免循环引用）
+	model.AuthzReloadFunc = authz.ReloadPolicy
+
+	// 多节点即时同步：订阅 Redis 失效广播，选项/定价/渠道/权限变更时立即重建本地缓存，
+	// 不再等待 SyncOptions / SyncChannelCache 周期轮询；Redis 未启用（单机）时自动跳过。
+	go model.StartCacheSyncSubscriber()
+
+	// 查询类 API 调用审计日志缓冲冲刷：每 2 秒把 Redis/内存队列批量落库
+	model.StartApiCallLogFlusher()
+
 	// 周期性重载授权策略，保证多节点/多 master 部署下权限变更能传播到每个实例
 	go authz.StartPolicySync(common.SyncFrequency)
 
@@ -129,6 +134,10 @@ func main() {
 	// all currently alive nodes in multi-instance deployments.
 	service.StartSystemInstanceReporter()
 
+	// Redis 心跳：面向运行时协调的低延迟存活探测（负载、在线判定）。
+	// 与上面的 SystemInstance DB 上报互补，Redis 未启用时自动跳过。
+	service.StartClusterHeartbeat()
+
 	// Wire task polling adaptor factory (breaks service -> relay import cycle).
 	// Must run before the system task runner starts: the async_task_poll handler
 	// calls service.RunTaskPollingOnce, which needs this factory set.
@@ -140,6 +149,12 @@ func main() {
 		return a
 	}
 
+	// Wire asset protocol factory (breaks service -> relay/channel/asset import cycle).
+	// Must run before any asset sync/poll path: SyncAssetToChannel and PollAssetStatuses
+	// read service.AssetProtocolFactoryFunc, which stays nil (surfacing as
+	// "素材协议未初始化") until injected here.
+	controller.InitAssetProtocolFactory()
+
 	// Register the periodic channel test, upstream model update, and async task
 	// polling (Midjourney / Suno / video) jobs as scheduled system tasks
 	// (DB-lease dedup across masters + run history), then start the runner that
@@ -147,6 +162,13 @@ func main() {
 	// switch are enforced inside the runner and each handler's Enabled().
 	controller.RegisterScheduledSystemTasks()
 	service.StartSystemTaskRunner()
+	// 冷数据迁移时间窗恢复器：窗口外收尾的迁移任务在入窗后自动从断点续跑。
+	service.StartLogBodyColdMigrateResumer()
+
+	// 云导演：恢复进程重启前未完成的视频生成任务轮询（异步探测，不阻塞启动）
+	go (&directorService.VideoGenerationService{}).ResumeDirectorPolling()
+	// 智能画布：同样恢复重启前未完成的画布视频任务轮询
+	go directorService.ResumeCanvasPolling()
 
 	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
 		common.BatchUpdateEnabled = true
@@ -199,11 +221,9 @@ func main() {
 	InjectGoogleAnalytics()
 
 	// 设置路由
-	router.SetRouter(server, router.ThemeAssets{
-		DefaultBuildFS:   buildFS,
-		DefaultIndexPage: indexPage,
-		ClassicBuildFS:   classicBuildFS,
-		ClassicIndexPage: classicIndexPage,
+	router.SetRouter(server, router.WebAssets{
+		BuildFS:   buildFS,
+		IndexPage: indexPage,
 	})
 	var port = os.Getenv("PORT")
 	if port == "" {
@@ -241,6 +261,8 @@ func main() {
 	if common.DataExportEnabled {
 		model.SaveQuotaDataCache()
 	}
+	// 退出前冲刷查询类审计日志缓冲，尽量不丢未落库的轮询审计行
+	model.FlushApiCallLogBuffer()
 	common.SysLog("server exited")
 }
 
@@ -262,7 +284,6 @@ func InjectUmamiAnalytics() {
 	analyticsInject := []byte(analyticsInjectBuilder.String())
 	placeholder := []byte("<!--umami-->\n")
 	indexPage = bytes.ReplaceAll(indexPage, placeholder, analyticsInject)
-	classicIndexPage = bytes.ReplaceAll(classicIndexPage, placeholder, analyticsInject)
 }
 
 func InjectGoogleAnalytics() {
@@ -286,7 +307,6 @@ func InjectGoogleAnalytics() {
 	analyticsInject := []byte(analyticsInjectBuilder.String())
 	placeholder := []byte("<!--Google Analytics-->\n")
 	indexPage = bytes.ReplaceAll(indexPage, placeholder, analyticsInject)
-	classicIndexPage = bytes.ReplaceAll(classicIndexPage, placeholder, analyticsInject)
 }
 
 func InitResources() error {
@@ -297,6 +317,23 @@ func InitResources() error {
 		if common.DebugEnabled {
 			common.SysLog("No .env file found, using default environment variables. If needed, please create a .env file and set the relevant variables.")
 		}
+	}
+
+	// 启动时明确提示 TOS 上传是否启用，避免“本地 .env 配了、服务器没配”这类隐蔽问题
+	var tosMissing []string
+	if os.Getenv("TOS_ACCESS_KEY") == "" {
+		tosMissing = append(tosMissing, "TOS_ACCESS_KEY")
+	}
+	if os.Getenv("TOS_SECRET_KEY") == "" {
+		tosMissing = append(tosMissing, "TOS_SECRET_KEY")
+	}
+	if os.Getenv("TOS_BUCKET") == "" {
+		tosMissing = append(tosMissing, "TOS_BUCKET")
+	}
+	if len(tosMissing) == 0 {
+		common.SysLog(fmt.Sprintf("TOS upload enabled (bucket=%s)", os.Getenv("TOS_BUCKET")))
+	} else {
+		common.SysLog(fmt.Sprintf("TOS upload disabled: missing %s; playground uploads will fall back to channel forwarding", strings.Join(tosMissing, ", ")))
 	}
 
 	// 加载环境变量
@@ -338,6 +375,9 @@ func InitResources() error {
 	if err != nil {
 		return err
 	}
+
+	// 外接冷数据库（可选，只读回退）：连接失败只降级冷读，不影响启动。
+	model.InitLogBodyArchiveExternalDB()
 
 	// Initialize Redis
 	err = common.InitRedisClient()

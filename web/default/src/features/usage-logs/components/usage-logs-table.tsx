@@ -17,8 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
-import { type ColumnDef } from '@tanstack/react-table'
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import type { ColumnDef } from '@tanstack/react-table'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -28,8 +29,11 @@ import {
   useDataTable,
 } from '@/components/data-table'
 import { useMediaQuery } from '@/hooks'
-import { useIsAdmin } from '@/hooks/use-admin'
-import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { useLogsScope } from '@/hooks/use-admin'
+import {
+  useTableUrlState,
+  type NavigateFn,
+} from '@/hooks/use-table-url-state'
 import { cn } from '@/lib/utils'
 
 import {
@@ -39,13 +43,13 @@ import {
 } from '../constants'
 import { useColumnsByCategory } from '../lib/columns'
 import { parseLogOther } from '../lib/format'
+import type { UsageLogsSearch } from '../lib/search-schema'
 import { fetchLogsByCategory } from '../lib/utils'
-import type { LogCategory } from '../types'
+import type { LogCategory, LogsScope } from '../types'
 import { CommonLogsFilterBar } from './common-logs-filter-bar'
 import { TaskLogsFilterBar } from './task-logs-filter-bar'
 import { UsageLogsMobileList } from './usage-logs-mobile-card'
-
-const route = getRouteApi('/_authenticated/usage-logs/$section')
+import { useUsageLogsContext } from './usage-logs-provider'
 
 const logTypeRowTint: Record<number, string> = {
   [LOG_TYPE_ENUM.ERROR]: 'bg-rose-50/40 dark:bg-rose-950/20',
@@ -58,13 +62,55 @@ const quotaSaturationRowTint = 'bg-amber-50/60 dark:bg-amber-950/25'
 
 function getColumnVisibilityStorageKey(
   logCategory: LogCategory,
-  isAdmin: boolean
+  scope: LogsScope
 ): string {
-  return `usage-logs:${logCategory}:${isAdmin ? 'admin' : 'user'}:column-visibility`
+  // Preserve the legacy `user` bucket for the self scope so existing column
+  // preferences are not reset when the scope union is introduced.
+  const scopeKey = scope === 'self' ? 'user' : scope
+  return `usage-logs:${logCategory}:${scopeKey}:column-visibility`
+}
+
+// 「原价 / 折扣」两列曾经对未配模型折扣的用户默认隐藏，那份「隐藏」被写进了
+// localStorage。限制取消后这两列应对所有人默认可见，但旧的存档仍会把它们藏起来
+// （管理员视角尤其明显）。这里做一次一次性迁移：清掉这两列的 false 存档、其余
+// 列的偏好原样保留，并用标记键保证只跑一次，之后用户自行隐藏的选择不再被回滚。
+const DISCOUNT_COLUMN_IDS = ['original_price', 'discount'] as const
+const DISCOUNT_VISIBILITY_MIGRATED_SUFFIX = ':discount-cols-migrated-v1'
+
+function migrateDiscountColumnVisibility(storageKey: string): void {
+  if (typeof window === 'undefined') return
+  const flagKey = storageKey + DISCOUNT_VISIBILITY_MIGRATED_SUFFIX
+  try {
+    if (window.localStorage.getItem(flagKey)) return
+    const raw = window.localStorage.getItem(storageKey)
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        let changed = false
+        for (const id of DISCOUNT_COLUMN_IDS) {
+          if (parsed[id] === false) {
+            delete parsed[id]
+            changed = true
+          }
+        }
+        if (changed) {
+          window.localStorage.setItem(storageKey, JSON.stringify(parsed))
+        }
+      }
+    }
+    window.localStorage.setItem(flagKey, '1')
+  } catch {
+    // Storage can be unavailable in private mode; defaults still apply.
+  }
 }
 
 function deserializeLogTypeFilter(value: unknown): unknown[] {
-  const values = Array.isArray(value) ? value : value ? [value] : []
+  let values: unknown[] = []
+  if (Array.isArray(value)) {
+    values = value
+  } else if (value) {
+    values = [value]
+  }
   return values.filter((item) => String(item) !== LOG_TYPE_ALL_VALUE)
 }
 
@@ -74,9 +120,15 @@ interface UsageLogsTableProps {
 
 export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const { t } = useTranslation()
-  const isAdmin = useIsAdmin()
+  const { scopeOverride } = useUsageLogsContext()
+  const personalScope = useLogsScope()
+  const scope = scopeOverride ?? personalScope
+  const isAdmin = scope === 'admin'
   const isMobile = useMediaQuery('(max-width: 640px)')
-  const searchParams = route.useSearch()
+  const searchParams = useSearch({ strict: false }) as UsageLogsSearch
+  // 表格组件同时服务 /usage-logs 与 /admin-logs 两条路由，无法绑定单一路由的
+  // 严格导航类型；两条路由共用同一 search schema，运行时合并语义一致。
+  const navigateSearch = useNavigate() as NavigateFn
 
   const {
     columnFilters,
@@ -85,8 +137,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     onPaginationChange,
     ensurePageInRange,
   } = useTableUrlState({
-    search: route.useSearch(),
-    navigate: route.useNavigate(),
+    search: searchParams,
+    navigate: navigateSearch,
     pagination: { defaultPage: 1, defaultPageSize: isMobile ? 20 : 100 },
     globalFilter: { enabled: false },
     columnFilters: [
@@ -120,7 +172,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     queryKey: [
       'logs',
       logCategory,
-      isAdmin,
+      scope,
       pagination.pageIndex + 1,
       pagination.pageSize,
       columnFilters,
@@ -130,7 +182,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     queryFn: async () => {
       const result = await fetchLogsByCategory({
         logCategory,
-        isAdmin,
+        scope,
         page: pagination.pageIndex + 1,
         pageSize: pagination.pageSize,
         searchParams,
@@ -153,17 +205,21 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   })
 
   const logs = data?.items || []
-  const columns = useColumnsByCategory(logCategory, isAdmin)
+  const columns = useColumnsByCategory(logCategory, scope)
   const isLoadingData = isLoading || (isFetching && !data)
+
+  // 先跑一次性迁移再交给 useDataTable，确保它读到的存档已清掉旧的「隐藏」标记。
+  const columnVisibilityStorageKey = useMemo(() => {
+    const key = getColumnVisibilityStorageKey(logCategory, scope)
+    migrateDiscountColumnVisibility(key)
+    return key
+  }, [logCategory, scope])
 
   const { table } = useDataTable({
     data: logs as Record<string, unknown>[],
     columns: columns as ColumnDef<Record<string, unknown>>[],
     columnFilters,
-    columnVisibilityStorageKey: getColumnVisibilityStorageKey(
-      logCategory,
-      isAdmin
-    ),
+    columnVisibilityStorageKey,
     pagination,
     enableRowSelection: false,
     onPaginationChange,

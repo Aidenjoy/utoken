@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Shield, User, Users } from 'lucide-react'
+import { Shield, User, UserCog, Users } from 'lucide-react'
 
 import type { User as UserType } from './types'
 
@@ -35,6 +35,7 @@ export const isUserDeleted = (user: UserType): boolean => {
 export const USER_STATUS = {
   ENABLED: 1,
   DISABLED: 2,
+  AUTO_DISABLED: 3,
   DELETED: -1,
 } as const
 
@@ -49,6 +50,11 @@ export const USER_STATUSES = {
     variant: 'neutral' as const,
     value: USER_STATUS.DISABLED,
   },
+  [USER_STATUS.AUTO_DISABLED]: {
+    labelKey: 'Auto Disabled',
+    variant: 'danger' as const,
+    value: USER_STATUS.AUTO_DISABLED,
+  },
   [USER_STATUS.DELETED]: {
     labelKey: 'Deleted',
     variant: 'danger' as const,
@@ -59,6 +65,7 @@ export const USER_STATUSES = {
 export const getUserStatusOptions = (t: (key: string) => string) => [
   { label: t('Enabled'), value: String(USER_STATUS.ENABLED) },
   { label: t('Disabled'), value: String(USER_STATUS.DISABLED) },
+  { label: t('Auto Disabled'), value: String(USER_STATUS.AUTO_DISABLED) },
   { label: t('Deleted'), value: String(USER_STATUS.DELETED) },
 ]
 
@@ -68,7 +75,7 @@ export const getUserStatusOptions = (t: (key: string) => string) => [
 
 export const USER_ROLE = {
   USER: 1,
-  AGENT: 5,
+  USER_MANAGER: 5,
   ADMIN: 10,
   ROOT: 100,
 } as const
@@ -79,10 +86,10 @@ export const USER_ROLES = {
     value: USER_ROLE.USER,
     icon: User,
   },
-  [USER_ROLE.AGENT]: {
-    labelKey: 'Agent',
-    value: USER_ROLE.AGENT,
-    icon: User,
+  [USER_ROLE.USER_MANAGER]: {
+    labelKey: 'User Manager',
+    value: USER_ROLE.USER_MANAGER,
+    icon: UserCog,
   },
   [USER_ROLE.ADMIN]: {
     labelKey: 'Admin',
@@ -98,7 +105,11 @@ export const USER_ROLES = {
 
 export const getUserRoleOptions = (t: (key: string) => string) => [
   { label: t('User'), value: String(USER_ROLE.USER), icon: User },
-  { label: t('Agent'), value: String(USER_ROLE.AGENT), icon: User },
+  {
+    label: t('User Manager'),
+    value: String(USER_ROLE.USER_MANAGER),
+    icon: UserCog,
+  },
   { label: t('Admin'), value: String(USER_ROLE.ADMIN), icon: Users },
   { label: t('Root'), value: String(USER_ROLE.ROOT), icon: Shield },
 ]

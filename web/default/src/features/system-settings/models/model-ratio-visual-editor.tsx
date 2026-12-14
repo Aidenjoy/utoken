@@ -75,6 +75,9 @@ type ModelRatioVisualEditorProps = {
   savedAudioCompletionRatio: string
   savedBillingMode: string
   savedBillingExpr: string
+  savedWanConfig: string
+  savedSeedanceConfig: string
+  savedSeedreamConfig: string
   modelPrice: string
   modelRatio: string
   cacheRatio: string
@@ -85,6 +88,9 @@ type ModelRatioVisualEditorProps = {
   audioCompletionRatio: string
   billingMode: string
   billingExpr: string
+  wanConfig: string
+  seedanceConfig: string
+  seedreamConfig: string
   onChange: (field: string, value: string) => void
   onSave: () => void | Promise<void>
   isSaving: boolean
@@ -111,6 +117,9 @@ const ModelRatioVisualEditorComponent = forwardRef<
     savedAudioCompletionRatio,
     savedBillingMode,
     savedBillingExpr,
+    savedWanConfig,
+    savedSeedanceConfig,
+    savedSeedreamConfig,
     modelPrice,
     modelRatio,
     cacheRatio,
@@ -121,6 +130,9 @@ const ModelRatioVisualEditorComponent = forwardRef<
     audioCompletionRatio,
     billingMode,
     billingExpr,
+    wanConfig,
+    seedanceConfig,
+    seedreamConfig,
     onChange,
     onSave,
     isSaving,
@@ -192,6 +204,9 @@ const ModelRatioVisualEditorComponent = forwardRef<
       audioCompletionRatio: savedAudioCompletionRatio,
       billingMode: savedBillingMode,
       billingExpr: savedBillingExpr,
+      wanConfig: savedWanConfig,
+      seedanceConfig: savedSeedanceConfig,
+      seedreamConfig: savedSeedreamConfig,
     })
     const draftRows = buildModelSnapshots({
       modelPrice,
@@ -204,6 +219,9 @@ const ModelRatioVisualEditorComponent = forwardRef<
       audioCompletionRatio,
       billingMode,
       billingExpr,
+      wanConfig,
+      seedanceConfig,
+      seedreamConfig,
     })
 
     const savedByName = new Map(savedRows.map((row) => [row.name, row]))
@@ -240,6 +258,9 @@ const ModelRatioVisualEditorComponent = forwardRef<
     savedAudioCompletionRatio,
     savedBillingMode,
     savedBillingExpr,
+    savedWanConfig,
+    savedSeedanceConfig,
+    savedSeedreamConfig,
     modelPrice,
     modelRatio,
     cacheRatio,
@@ -250,7 +271,15 @@ const ModelRatioVisualEditorComponent = forwardRef<
     audioCompletionRatio,
     billingMode,
     billingExpr,
+    wanConfig,
+    seedanceConfig,
+    seedreamConfig,
   ])
+
+  const existingNames = useMemo(
+    () => models.map((model) => model.name),
+    [models]
+  )
 
   const modeCounts = useMemo(
     () =>
@@ -258,7 +287,10 @@ const ModelRatioVisualEditorComponent = forwardRef<
         (acc, model) => {
           const mode =
             model.billingMode === 'per-request' ||
-            model.billingMode === 'tiered_expr'
+            model.billingMode === 'tiered_expr' ||
+            model.billingMode === 'wan' ||
+            model.billingMode === 'seedance' ||
+            model.billingMode === 'seedream'
               ? model.billingMode
               : 'per-token'
           acc[mode] += 1
@@ -268,7 +300,18 @@ const ModelRatioVisualEditorComponent = forwardRef<
           'per-token': 0,
           'per-request': 0,
           tiered_expr: 0,
-        } as Record<'per-token' | 'per-request' | 'tiered_expr', number>
+          wan: 0,
+          seedance: 0,
+          seedream: 0,
+        } as Record<
+          | 'per-token'
+          | 'per-request'
+          | 'tiered_expr'
+          | 'wan'
+          | 'seedance'
+          | 'seedream',
+          number
+        >
       ),
     [models]
   )
@@ -289,11 +332,20 @@ const ModelRatioVisualEditorComponent = forwardRef<
         billingMode:
           editableModel.billingMode === 'tiered_expr'
             ? 'tiered_expr'
-            : editableModel.price && editableModel.price !== ''
-              ? 'per-request'
-              : 'per-token',
+            : editableModel.billingMode === 'wan'
+              ? 'wan'
+              : editableModel.billingMode === 'seedance'
+                ? 'seedance'
+                : editableModel.billingMode === 'seedream'
+                  ? 'seedream'
+                  : editableModel.price && editableModel.price !== ''
+                    ? 'per-request'
+                    : 'per-token',
         billingExpr: editableModel.billingExpr,
         requestRuleExpr: editableModel.requestRuleExpr,
+        wanConfig: editableModel.wanConfig,
+        seedanceConfig: editableModel.seedanceConfig,
+        seedreamConfig: editableModel.seedreamConfig,
       })
       setEditorOpen(true)
       if (isMobile) setSheetOpen(true)
@@ -364,6 +416,18 @@ const ModelRatioVisualEditorComponent = forwardRef<
         billingExpr,
         { fallback: {}, silent: true }
       )
+      const wanConfigMap = safeJsonParse<Record<string, string>>(wanConfig, {
+        fallback: {},
+        silent: true,
+      })
+      const seedanceConfigMap = safeJsonParse<Record<string, string>>(
+        seedanceConfig,
+        { fallback: {}, silent: true }
+      )
+      const seedreamConfigMap = safeJsonParse<Record<string, string>>(
+        seedreamConfig,
+        { fallback: {}, silent: true }
+      )
 
       delete priceMap[name]
       delete ratioMap[name]
@@ -375,6 +439,9 @@ const ModelRatioVisualEditorComponent = forwardRef<
       delete audioCompletionMap[name]
       delete billingModeMap[name]
       delete billingExprMap[name]
+      delete wanConfigMap[name]
+      delete seedanceConfigMap[name]
+      delete seedreamConfigMap[name]
 
       onChange('ModelPrice', JSON.stringify(priceMap, null, 2))
       onChange('ModelRatio', JSON.stringify(ratioMap, null, 2))
@@ -395,6 +462,18 @@ const ModelRatioVisualEditorComponent = forwardRef<
         'billing_setting.billing_expr',
         JSON.stringify(billingExprMap, null, 2)
       )
+      onChange(
+        'billing_setting.wan_config',
+        JSON.stringify(wanConfigMap, null, 2)
+      )
+      onChange(
+        'billing_setting.seedance_config',
+        JSON.stringify(seedanceConfigMap, null, 2)
+      )
+      onChange(
+        'billing_setting.seedream_config',
+        JSON.stringify(seedreamConfigMap, null, 2)
+      )
 
       if (editData?.name === name) {
         setEditData(null)
@@ -413,6 +492,9 @@ const ModelRatioVisualEditorComponent = forwardRef<
       audioCompletionRatio,
       billingMode,
       billingExpr,
+      wanConfig,
+      seedanceConfig,
+      seedreamConfig,
       onChange,
       editData,
     ]
@@ -452,7 +534,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
   })
 
   const persistPricingData = useCallback(
-    (data: ModelRatioData, targetNames: string[] = [data.name]) => {
+    (
+      data: ModelRatioData,
+      targetNames: string[] = [data.name],
+      staleNames: string[] = []
+    ) => {
       const priceMap = safeJsonParse<Record<string, number>>(modelPrice, {
         fallback: {},
         silent: true,
@@ -493,6 +579,18 @@ const ModelRatioVisualEditorComponent = forwardRef<
         billingExpr,
         { fallback: {}, silent: true }
       )
+      const wanConfigMap = safeJsonParse<Record<string, string>>(wanConfig, {
+        fallback: {},
+        silent: true,
+      })
+      const seedanceConfigMap = safeJsonParse<Record<string, string>>(
+        seedanceConfig,
+        { fallback: {}, silent: true }
+      )
+      const seedreamConfigMap = safeJsonParse<Record<string, string>>(
+        seedreamConfig,
+        { fallback: {}, silent: true }
+      )
 
       const setIfPresent = (
         target: Record<string, number>,
@@ -504,7 +602,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
         if (Number.isFinite(parsed)) target[name] = parsed
       }
 
-      targetNames.forEach((name) => {
+      const removeName = (name: string) => {
         delete priceMap[name]
         delete ratioMap[name]
         delete cacheMap[name]
@@ -515,6 +613,16 @@ const ModelRatioVisualEditorComponent = forwardRef<
         delete audioCompletionMap[name]
         delete billingModeMap[name]
         delete billingExprMap[name]
+        delete wanConfigMap[name]
+        delete seedanceConfigMap[name]
+        delete seedreamConfigMap[name]
+      }
+
+      // 改名时旧名的键必须一并移除，否则旧定价残留在各 map 中形成重复条目。
+      staleNames.forEach(removeName)
+
+      targetNames.forEach((name) => {
+        removeName(name)
 
         if (data.billingMode === 'tiered_expr') {
           const combined = combineBillingExpr(
@@ -537,6 +645,17 @@ const ModelRatioVisualEditorComponent = forwardRef<
           setIfPresent(imageMap, name, data.imageRatio)
           setIfPresent(audioMap, name, data.audioRatio)
           setIfPresent(audioCompletionMap, name, data.audioCompletionRatio)
+        } else if (data.billingMode === 'wan') {
+          billingModeMap[name] = 'wan'
+          if (data.wanConfig) wanConfigMap[name] = data.wanConfig
+        } else if (data.billingMode === 'seedance') {
+          billingModeMap[name] = 'seedance'
+          if (data.seedanceConfig) seedanceConfigMap[name] = data.seedanceConfig
+          // 基准价（480p 不含视频）写入 ModelRatio，后端据此换算档间倍率。
+          setIfPresent(ratioMap, name, data.ratio)
+        } else if (data.billingMode === 'seedream') {
+          billingModeMap[name] = 'seedream'
+          if (data.seedreamConfig) seedreamConfigMap[name] = data.seedreamConfig
         } else if (data.price && data.price !== '') {
           setIfPresent(priceMap, name, data.price)
         } else {
@@ -569,6 +688,18 @@ const ModelRatioVisualEditorComponent = forwardRef<
         'billing_setting.billing_expr',
         JSON.stringify(billingExprMap, null, 2)
       )
+      onChange(
+        'billing_setting.wan_config',
+        JSON.stringify(wanConfigMap, null, 2)
+      )
+      onChange(
+        'billing_setting.seedance_config',
+        JSON.stringify(seedanceConfigMap, null, 2)
+      )
+      onChange(
+        'billing_setting.seedream_config',
+        JSON.stringify(seedreamConfigMap, null, 2)
+      )
     },
     [
       modelPrice,
@@ -581,6 +712,9 @@ const ModelRatioVisualEditorComponent = forwardRef<
       audioCompletionRatio,
       billingMode,
       billingExpr,
+      wanConfig,
+      seedanceConfig,
+      seedreamConfig,
       onChange,
     ]
   )
@@ -617,12 +751,17 @@ const ModelRatioVisualEditorComponent = forwardRef<
         if (!editorOpen || !editorPanelRef.current) return true
         const data = await editorPanelRef.current.commitDraft()
         if (!data) return false
-        persistPricingData(data)
+        const originalName = editData?.name
+        persistPricingData(
+          data,
+          [data.name],
+          originalName && originalName !== data.name ? [originalName] : []
+        )
         setEditData(data)
         return true
       },
     }),
-    [editorOpen, persistPricingData]
+    [editorOpen, persistPricingData, editData]
   )
 
   const hasRows = table.getRowModel().rows.length > 0
@@ -653,6 +792,21 @@ const ModelRatioVisualEditorComponent = forwardRef<
                     label: 'Expression',
                     value: 'tiered_expr',
                     count: modeCounts.tiered_expr,
+                  },
+                  {
+                    label: 'Wan',
+                    value: 'wan',
+                    count: modeCounts.wan,
+                  },
+                  {
+                    label: 'Seedance',
+                    value: 'seedance',
+                    count: modeCounts.seedance,
+                  },
+                  {
+                    label: 'Seedream',
+                    value: 'seedream',
+                    count: modeCounts.seedream,
                   },
                 ],
               },
@@ -729,6 +883,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
             <ModelPricingEditorPanel
               ref={editorPanelRef}
               editData={editData}
+              existingNames={existingNames}
               onSave={onSave}
               isSaving={isSaving}
               className='h-full min-h-0'
@@ -767,6 +922,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
           open={sheetOpen}
           onOpenChange={setSheetOpen}
           editData={editData}
+          existingNames={existingNames}
           onSave={onSave}
           isSaving={isSaving}
         />
@@ -790,6 +946,9 @@ export const ModelRatioVisualEditor = memo(
       prevProps.audioCompletionRatio === nextProps.audioCompletionRatio &&
       prevProps.billingMode === nextProps.billingMode &&
       prevProps.billingExpr === nextProps.billingExpr &&
+      prevProps.wanConfig === nextProps.wanConfig &&
+      prevProps.seedanceConfig === nextProps.seedanceConfig &&
+      prevProps.seedreamConfig === nextProps.seedreamConfig &&
       prevProps.onChange === nextProps.onChange &&
       prevProps.onSave === nextProps.onSave &&
       prevProps.isSaving === nextProps.isSaving

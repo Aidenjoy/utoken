@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/logsnapshot"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -74,7 +76,17 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	var (
 		newAPIError *types.NewAPIError
 		ws          *websocket.Conn
+		relayInfo   *relaycommon.RelayInfo
 	)
+
+	// 使用日志「传入/传出参数」快照：包装 c.Writer 旁路捕获写给客户端的字节
+	// （流式 SSE 逐块累积、非流式整包、错误体同样入缓冲），handler 返回后异步落库。
+	// defer 在此注册，早于下方错误输出 defer，故按 LIFO 会在错误体写入之后执行，捕获到真实响应。
+	// realtime(WebSocket) 走二进制帧、非 HTTP body，跳过捕获。
+	if relayFormat != types.RelayFormatOpenAIRealtime {
+		bodyWriter := newRelayBodyWriter(c)
+		defer func() { saveRelayBodySnapshot(c, requestId, bodyWriter, relayInfo) }()
+	}
 
 	if relayFormat == types.RelayFormatOpenAIRealtime {
 		var err error
@@ -89,7 +101,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	defer func() {
 		if newAPIError != nil {
 			logger.LogError(c, fmt.Sprintf("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
-			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
+			if service.ShouldMaskUpstreamKeywordError(newAPIError) {
+				// 命中失败关键词（通常是上游渠道欠费/不可用）：对下游隐藏上游原文，统一
+				// 返回「请稍后重试」。上面这行内部日志与渠道禁用通知仍保留真实原因。
+				newAPIError.ReplaceClientMessage(common.MessageWithRequestId(service.UpstreamKeywordMaskMessage, requestId))
+			} else {
+				newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
+			}
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
 				helper.WssError(c, ws, newAPIError.ToOpenAIError())
@@ -99,9 +117,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 					"error": newAPIError.ToClaudeError(),
 				})
 			default:
-				c.JSON(newAPIError.StatusCode, gin.H{
-					"error": newAPIError.ToOpenAIError(),
-				})
+				if helper.IsStreamCommitted(c) {
+					// SSE 头已提交（生图 keepalive 等）：状态码改不了，JSON 错误体
+					// 也会被流客户端忽略，只能补发 SSE error 事件带上失败原因。
+					helper.StreamErrorEvent(c, newAPIError.Error())
+				} else {
+					c.JSON(newAPIError.StatusCode, gin.H{
+						"error": newAPIError.ToOpenAIError(),
+					})
+				}
 			}
 		}
 	}()
@@ -117,7 +141,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 
-	relayInfo, err := relaycommon.GenRelayInfo(c, relayFormat, request, ws)
+	relayInfo, err = relaycommon.GenRelayInfo(c, relayFormat, request, ws)
 	if err != nil {
 		newAPIError = types.NewError(err, types.ErrorCodeGenRelayInfoFailed)
 		return
@@ -157,6 +181,18 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	// common.SetContextKey(c, constant.ContextKeyTokenCountMeta, meta)
+
+	// 响应缓存命中直返：必须放在预扣费之前，命中时本次请求既不打上游也不产生任何扣费。
+	// 仍走 PostTextConsumeQuota 记一条 quota=0 的日志，命中率与节省额度才有数据可算。
+	if service.PrepareResponseCache(relayInfo, request) {
+		if cached := service.GetResponseCache(relayInfo.ResponseCacheKey); cached != nil {
+			relayInfo.CacheHit = true
+			relayInfo.IsStream = cached.IsStream
+			service.ReplayResponseCache(c, cached)
+			service.PostTextConsumeQuota(c, relayInfo, cached.Usage, []string{"缓存命中"})
+			return
+		}
+	}
 
 	if priceData.FreeModel {
 		logger.LogInfo(c, fmt.Sprintf("模型 %s 免费，跳过预扣费", relayInfo.OriginModelName))
@@ -210,6 +246,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
 
+		// 旁路捕获本次响应，供未命中时回写缓存；每轮重试各自一份，失败轮次的残留不会污染。
+		capture := service.BeginResponseCaptureIfNeeded(c, relayInfo)
+		c.Set(service.ResponseCaptureContextKey, capture)
+
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
 			newAPIError = relay.WssHelper(c, relayInfo)
@@ -220,14 +260,24 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		default:
 			newAPIError = relayHandler(c, relayInfo)
 		}
+		capture.Restore(c)
 
 		if newAPIError == nil {
 			relayInfo.LastError = nil
+			// 成功即清除该渠道的失败计数与熔断标记
+			service.RecordChannelSuccess(channel.Id)
 			return
 		}
 
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
+
+		// 记录失败用于分布式熔断：同一渠道在窗口期内连续失败达到阈值后，
+		// 所有节点都会暂时跳过它，避免集群同时持续撞一个故障渠道。
+		// 仅对渠道侧错误计数，用户侧错误（如额度不足、参数非法）不代表渠道故障。
+		if service.ShouldCountTowardCircuitBreaker(newAPIError) {
+			service.RecordChannelFailure(channel.Id)
+		}
 
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
 
@@ -304,6 +354,22 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 			AutoBan: &autoBanInt,
 		}, nil
 	}
+	// 体验页指定渠道 / 素材锁定渠道：重试只能留在原渠道换 Key 再试，
+	// 不得回落到优先级选路，否则任务会静默落到其他渠道，
+	// 使用日志里的渠道与用户选择不再一致。
+	if pinnedId := common.GetContextKeyInt(c, constant.ContextKeyRequestPinnedChannelId); pinnedId > 0 {
+		channel, err := model.CacheGetChannel(pinnedId)
+		if err != nil {
+			channel, err = model.GetChannelById(pinnedId, true)
+		}
+		if err != nil {
+			return nil, types.NewError(err, types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
+		}
+		if setupErr := middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName); setupErr != nil {
+			return nil, setupErr
+		}
+		return channel, nil
+	}
 	channel, selectGroup, err := service.CacheGetRandomSatisfiedChannel(retryParam)
 
 	info.PriceData.GroupRatioInfo = helper.HandleGroupRatio(c, info)
@@ -312,6 +378,9 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		return nil, types.NewError(fmt.Errorf("获取分组 %s 下模型 %s 的可用渠道失败（retry）: %s", selectGroup, info.OriginModelName, err.Error()), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
 	if channel == nil {
+		if retryParam.RequiredResolution != "" {
+			return nil, types.NewError(fmt.Errorf("分组 %s 下模型 %s 没有支持 %s 分辨率的可用渠道（retry）", selectGroup, info.OriginModelName, retryParam.RequiredResolution), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
+		}
 		return nil, types.NewError(fmt.Errorf("分组 %s 下模型 %s 的可用渠道不存在（retry）", selectGroup, info.OriginModelName), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
 
@@ -366,12 +435,14 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 
 	if constant.ErrorLogEnabled && types.IsRecordErrorLog(err) {
 		// 保存错误日志到mysql中
+		// 渠道身份（id/name/type）一律取 channelError，即构造这个错误时实际在用的渠道，
+		// 不读 gin context：重试循环里 context 的 channel_id 会被下一次选渠道覆盖，一旦
+		// 调用时序或异步化有变动，读 context 就会把渠道 A 的错误记到渠道 B 头上。
 		userId := c.GetInt("id")
 		tokenName := c.GetString("token_name")
 		modelName := c.GetString("original_model")
 		tokenId := c.GetInt("token_id")
 		userGroup := c.GetString("group")
-		channelId := c.GetInt("channel_id")
 		other := make(map[string]interface{})
 		if c.Request != nil && c.Request.URL != nil {
 			other["request_path"] = c.Request.URL.Path
@@ -379,13 +450,12 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		other["error_type"] = err.GetErrorType()
 		other["error_code"] = err.GetErrorCode()
 		other["status_code"] = err.StatusCode
-		other["channel_id"] = channelId
-		other["channel_name"] = c.GetString("channel_name")
-		other["channel_type"] = c.GetInt("channel_type")
+		other["channel_id"] = channelError.ChannelId
+		other["channel_name"] = channelError.ChannelName
+		other["channel_type"] = channelError.ChannelType
 		adminInfo := make(map[string]interface{})
 		adminInfo["use_channel"] = c.GetStringSlice("use_channel")
-		isMultiKey := common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey)
-		if isMultiKey {
+		if channelError.IsMultiKey {
 			adminInfo["is_multi_key"] = true
 			adminInfo["multi_key_index"] = common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex)
 		}
@@ -396,9 +466,15 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 			startTime = time.Now()
 		}
 		useTimeSeconds := int(time.Since(startTime).Seconds())
-		model.RecordErrorLog(c, userId, channelId, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
+		model.RecordErrorLog(c, userId, channelError.ChannelId, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
 	}
 
+	// 熔断：仅统计视频模型的上游错误（processChannelError 仅对非本地/上游错误触达）。
+	// 独立于 ErrorLogEnabled（默认关闭），否则默认部署下熔断永不计数；保留 IsRecordErrorLog
+	// 以沿用「哪些上游错误值得计入」的既有口径。1 分钟窗口内累计达阈值即自动禁用该用户。
+	if types.IsRecordErrorLog(err) && c.GetInt("relay_mode") == relayconstant.RelayModeVideoSubmit {
+		service.RecordVideoTaskError(c.GetInt("id"))
+	}
 }
 
 func RelayMidjourney(c *gin.Context) {
@@ -483,7 +559,32 @@ func RelayTaskFetch(c *gin.Context) {
 	}
 }
 
+func lockTokenBoundVideoChannel(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError {
+	if info.LockedChannel != nil || info.RelayMode != relayconstant.RelayModeVideoSubmit || c.GetInt("token_id") <= 0 {
+		return nil
+	}
+	boundChannelId := c.GetInt("token_channel_id")
+	if boundChannelId <= 0 {
+		return nil
+	}
+	channel, err := model.GetChannelById(boundChannelId, true)
+	if err != nil {
+		return service.TaskErrorWrapperLocal(err, "get_channel_failed", http.StatusInternalServerError)
+	}
+	info.LockedChannel = channel
+	return nil
+}
+
 func RelayTask(c *gin.Context) {
+	requestId := c.GetString(common.RequestIdKey)
+	defer func() {
+		// task 错误行各自持有当次上游响应（logs.content），这里只补共享的请求快照；
+		// 成功任务的请求/响应已在 tasks 表，不重复写 log_bodies。
+		if c.Writer.Status() >= http.StatusBadRequest {
+			saveRelayBodySnapshotData(c, requestId, nil)
+		}
+	}()
+
 	relayInfo, err := relaycommon.GenRelayInfo(c, types.RelayFormatTask, nil, nil)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, &dto.TaskError{
@@ -498,6 +599,10 @@ func RelayTask(c *gin.Context) {
 		respondTaskError(c, taskErr)
 		return
 	}
+	if taskErr := lockTokenBoundVideoChannel(c, relayInfo); taskErr != nil {
+		respondTaskError(c, taskErr)
+		return
+	}
 
 	var result *relay.TaskSubmitResult
 	var taskErr *dto.TaskError
@@ -508,11 +613,12 @@ func RelayTask(c *gin.Context) {
 	}()
 
 	retryParam := &service.RetryParam{
-		Ctx:         c,
-		TokenGroup:  relayInfo.TokenGroup,
-		ModelName:   relayInfo.OriginModelName,
-		RequestPath: c.Request.URL.Path,
-		Retry:       common.GetPointer(0),
+		Ctx:                c,
+		TokenGroup:         relayInfo.TokenGroup,
+		ModelName:          relayInfo.OriginModelName,
+		RequestPath:        c.Request.URL.Path,
+		RequiredResolution: middleware.ExtractRequestedResolution(c),
+		Retry:              common.GetPointer(0),
 	}
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
@@ -553,11 +659,11 @@ func RelayTask(c *gin.Context) {
 			break
 		}
 
-		if !taskErr.LocalError {
+		if channelErr := taskErrorAsChannelError(taskErr); channelErr != nil {
 			processChannelError(c,
 				*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey,
 					common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()),
-				types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode))
+				channelErr)
 		}
 
 		if !shouldRetryTaskRelay(c, channel.Id, taskErr, common.RetryTimes-retryParam.GetRetry()) {
@@ -573,15 +679,20 @@ func RelayTask(c *gin.Context) {
 
 	// ── 成功：结算 + 日志 + 插入任务 ──
 	if taskErr == nil {
+		result.Quota = service.ApplySubscriptionMarkup(relayInfo, result.Quota)
+		relayInfo.PriceData.Quota = result.Quota
 		if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
 			common.SysError("settle task billing error: " + settleErr.Error())
 		}
-		service.LogTaskConsumption(c, relayInfo)
 
 		task := model.InitTask(result.Platform, relayInfo)
 		task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
 		task.PrivateData.BillingSource = relayInfo.BillingSource
 		task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
+		task.PrivateData.CouponId = relayInfo.CouponId
+		task.PrivateData.SubscriptionGrossProfitPercent = relayInfo.SubscriptionGrossProfitPercent
+		task.PrivateData.SubscriptionPointsRatio = relayInfo.SubscriptionPointsRatio
+		task.PrivateData.OrgId = relayInfo.OrgId
 		task.PrivateData.TokenId = relayInfo.TokenId
 		task.PrivateData.NodeName = common.NodeName
 		task.PrivateData.BillingContext = &model.TaskBillingContext{
@@ -591,10 +702,32 @@ func RelayTask(c *gin.Context) {
 			OtherRatios:     relayInfo.PriceData.OtherRatios(),
 			OriginModelName: relayInfo.OriginModelName,
 			PerCallBilling:  common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice,
+			HasVideo:        relayInfo.HasVideoInput,
 		}
 		task.Quota = result.Quota
+		// 按次任务提交即精确计费，上游支付快照随任务落库（管理端任务日志展示）；
+		// token/秒任务留到终态结算回填。消费日志行的快照由 LogTaskConsumption 写入。
+		if task.PrivateData.BillingContext.PerCallBilling {
+			if snapshot, ok := service.UpstreamPaidPerCallSnapshot(relayInfo.ChannelId, relayInfo.OriginModelName, relayInfo.PriceData.ModelPrice); ok {
+				task.UpstreamPaidQuota = snapshot.Paid
+				task.UpstreamDiscount = snapshot.Ratio
+				task.UpstreamReceivableQuota = snapshot.Receivable
+				task.UpstreamCreditDeducted = snapshot.Deducted
+				task.UpstreamSnapshotted = true
+			}
+		}
 		task.Data = result.TaskData
+		// 快照只处理落库副本：素材引用从原始请求体提取（不受截断影响），
+		// request_data 列是 JSON 列，截断兜底也保证合法 JSON。
+		rawRequest := snapshotRelayRequestBody(c)
+		task.RequestData = logsnapshot.PrepareJSON(rawRequest, maxTaskRequestSnapshotBytes)
 		task.Action = relayInfo.Action
+		assetIDs := middleware.ExtractAssetIDs(rawRequest)
+		if err := model.RecordAssetInference(task.UserId, task.ChannelId, assetIDs, task.SubmitTime); err != nil {
+			common.SysError("record asset inference error: " + err.Error())
+		}
+		// 消费日志带 task_id，计费视图据此折叠后续结算/退款
+		service.LogTaskConsumption(c, relayInfo, task.TaskID)
 		if insertErr := task.Insert(); insertErr != nil {
 			common.SysError("insert task error: " + insertErr.Error())
 		}
@@ -605,16 +738,251 @@ func RelayTask(c *gin.Context) {
 	}
 }
 
+// maxTaskRequestSnapshotBytes 任务「传入参数」快照的落库上限。tasks.request_data
+// 是 JSON 列且随行频繁读取，上限比 log_bodies 更紧；超限走 logsnapshot.PrepareJSON
+// 结构化截断（保留系统提示词与首尾消息），不再整条放弃快照。
+const maxTaskRequestSnapshotBytes = 256 * 1024
+
+// relayBodyWriter 包装 gin.ResponseWriter，把写给客户端的响应字节旁路复制进有限
+// 大小缓冲：前 headCap 字节进头部缓冲，其余进只保留最近字节的尾部环形缓冲
+// （SSE 流结尾通常带 usage/终止事件，对查错更有价值）。客户端永远收到全量字节；
+// 超限时 snapshot() 拼装「头部 + 截断标记 + 尾部」，标记含原始总字节数。
+type relayBodyWriter struct {
+	gin.ResponseWriter
+	body    *bytes.Buffer // 头部缓冲（前 headCap 字节）
+	ring    []byte        // 尾部环形缓冲
+	ringPos int           // 环形缓冲下一写入位置
+	ringLen int           // 环形缓冲有效字节数（≤ len(ring)）
+	headCap int
+	total   int // 写给客户端的响应总字节数
+}
+
+func (w *relayBodyWriter) Write(b []byte) (int, error) {
+	w.capture(b)
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *relayBodyWriter) WriteString(s string) (int, error) {
+	w.capture([]byte(s))
+	return w.ResponseWriter.WriteString(s)
+}
+
+func (w *relayBodyWriter) capture(b []byte) {
+	w.total += len(b)
+	if w.body.Len() < w.headCap {
+		remain := w.headCap - w.body.Len()
+		if len(b) <= remain {
+			w.body.Write(b)
+			return
+		}
+		w.body.Write(b[:remain])
+		b = b[remain:]
+	}
+	if len(w.ring) == 0 {
+		return
+	}
+	for len(b) > 0 {
+		n := copy(w.ring[w.ringPos:], b)
+		w.ringPos = (w.ringPos + n) % len(w.ring)
+		w.ringLen += n
+		if w.ringLen > len(w.ring) {
+			w.ringLen = len(w.ring)
+		}
+		b = b[n:]
+	}
+}
+
+// snapshot 返回旁路捕获的响应快照：未超头部容量时即完整响应；超限时拼装
+// 头部 + 文本截断标记（含原始字节数）+ 尾部，总长不超过落库上限。
+func (w *relayBodyWriter) snapshot() []byte {
+	if w.total <= w.headCap {
+		return w.body.Bytes()
+	}
+	// 总量未超过 head+ring 容量时，尾部只取超出 head 的部分，避免重复保留。
+	tailWant := w.total - w.headCap
+	if tailWant > w.ringLen {
+		tailWant = w.ringLen
+	}
+	tail := make([]byte, 0, tailWant)
+	if tailWant > 0 {
+		oldest := (w.ringPos - w.ringLen + len(w.ring)) % len(w.ring)
+		idx := (oldest + (w.ringLen - tailWant)) % len(w.ring)
+		for i := 0; i < tailWant; i++ {
+			tail = append(tail, w.ring[idx])
+			idx = (idx + 1) % len(w.ring)
+		}
+	}
+	omitted := w.total - w.headCap - tailWant
+	out := make([]byte, 0, w.body.Len()+len(tail)+128)
+	out = append(out, w.body.Bytes()...)
+	if omitted > 0 {
+		out = append(out, fmt.Sprintf("\n...[snapshot truncated: original_bytes=%d, omitted_bytes=%d]...\n", w.total, omitted)...)
+	}
+	out = append(out, tail...)
+	return out
+}
+
+// newRelayBodyWriter 在同步中继入口包装 c.Writer 并返回捕获器。realtime(WebSocket)
+// 走二进制帧不适用，调用方需自行跳过。头尾容量各占落库上限一半，预留截断标记空间。
+func newRelayBodyWriter(c *gin.Context) *relayBodyWriter {
+	capture := operation_setting.GetLogSnapshotMaxBytes() - 128
+	headCap := capture / 2
+	w := &relayBodyWriter{
+		ResponseWriter: c.Writer,
+		body:           bytes.NewBuffer(nil),
+		ring:           make([]byte, capture-headCap),
+		headCap:        headCap,
+	}
+	c.Writer = w
+	return w
+}
+
+// saveRelayBodySnapshot 在 Relay handler 返回后把请求/返回体快照异步落库，不阻塞响应。
+// 两侧各自经 logsnapshot.Prepare 剥离二进制并按配置截断（含「已截断」元信息）；
+// requestId 为空或两体皆空时 SaveLogBody 自身跳过。缓冲在 handler 返回后不再被写入，
+// 异步读取安全。输出侧优先用 info.ResponseSnapshot（上游原始响应）：客户端断开时
+// 旁路捕获只有心跳评论甚至为空，不能代表真实输出。
+func saveRelayBodySnapshot(c *gin.Context, requestId string, w *relayBodyWriter, info *relaycommon.RelayInfo) {
+	if w == nil {
+		return
+	}
+	response := w.snapshot()
+	if info != nil && len(info.ResponseSnapshot) > 0 {
+		response = info.ResponseSnapshot
+	}
+	saveRelayBodySnapshotData(c, requestId, response)
+}
+
+// saveRelayBodySnapshotData 按 request_id 保存请求/响应快照，供同步中继与 task 错误
+// 两种入口复用。response 可为空：task 错误的上游响应保存在各错误行的 content 中，
+// 前端按行展示，避免同一 request_id 重试多个渠道时共享响应造成串渠道展示。
+// 读取与脱敏在调用方 goroutine 内完成，仅把最终字节交给异步写库。
+func saveRelayBodySnapshotData(c *gin.Context, requestId string, response []byte) {
+	saveBodySnapshotData(c, requestId, snapshotRelayRequestBody(c), response)
+}
+
+// saveBodySnapshotData 按 request_id 落库请求/响应快照：两侧各自经 logsnapshot.Prepare
+// 剥离二进制、超限结构化截断（保留系统提示词与首尾消息，写入截断元信息），
+// 两体皆空跳过，异步写库不阻塞响应。只处理副本，不影响转发与计费。
+func saveBodySnapshotData(c *gin.Context, requestId string, request, response []byte) {
+	reqBody := logsnapshot.Prepare(request)
+	respBody := logsnapshot.Prepare(response)
+	if len(reqBody) == 0 && len(respBody) == 0 {
+		return
+	}
+	gopool.Go(func() {
+		if err := model.SaveLogBody(requestId, reqBody, respBody); err != nil {
+			logger.LogError(c, "failed to save relay log body: "+err.Error())
+		}
+	})
+}
+
+// apiCallRequestSnapshot 抓取非计费 API 调用审计行的「传入参数」：AK/SK 验签已把原始
+// 请求体放进上下文（素材库 Action）；其余 JSON 请求复用中继的 body 存储；GET/DELETE 等
+// 无 body 请求回退「方法 路径?查询」，保证查询类接口的传入参数不为空。
+// 二进制剥离与截断统一由 saveBodySnapshotData 的 logsnapshot.Prepare 完成。
+func apiCallRequestSnapshot(c *gin.Context) []byte {
+	if raw, ok := c.Get(middleware.ArkRawBodyKey); ok {
+		if b, ok := raw.([]byte); ok && len(b) > 0 {
+			return b
+		}
+	}
+	if strings.Contains(c.Request.Header.Get("Content-Type"), "application/json") {
+		if b := snapshotRelayRequestBody(c); len(b) > 0 {
+			return b
+		}
+	}
+	line := c.Request.Method + " " + c.Request.URL.Path
+	if q := c.Request.URL.RawQuery; q != "" {
+		line += "?" + q
+	}
+	return []byte(line)
+}
+
+// saveApiCallBodySnapshot 为非计费 API 调用端点（素材库 Action）落库请求/响应快照：
+// 这些端点不经 Relay() 入口，不单独旁路捕获则协议详情恒为空。快照与审计行同
+// request_id 关联；查询类接口与审计行共用 LogQueryApiCallEnabled 开关，开关关闭时
+// 不产生孤立快照。
+func saveApiCallBodySnapshot(c *gin.Context, requestId string, isQuery bool, w *relayBodyWriter) {
+	if w == nil || (isQuery && !common.LogQueryApiCallEnabled) {
+		return
+	}
+	saveBodySnapshotData(c, requestId, apiCallRequestSnapshot(c), w.snapshot())
+}
+
+// snapshotRelayRequestBody 抓取使用日志的「传入参数」原始 JSON 请求体：仅
+// application/json 请求体（multipart 直传含二进制不入库）。二进制剥离与超限截断
+// 统一由 logsnapshot.Prepare / PrepareJSON 在落库前处理，这里返回未脱敏原始字节，
+// 供素材引用提取（ExtractAssetIDs）等需要完整原文的路径复用。
+func snapshotRelayRequestBody(c *gin.Context) []byte {
+	if !strings.Contains(c.Request.Header.Get("Content-Type"), "application/json") {
+		return nil
+	}
+	storage, err := common.GetBodyStorage(c)
+	if err != nil {
+		return nil
+	}
+	raw, err := storage.Bytes()
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	return raw
+}
+
 // respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）
 func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
 	if taskErr.StatusCode == http.StatusTooManyRequests {
 		taskErr.Message = "当前分组上游负载已饱和，请稍后再试"
+	} else if service.ShouldMaskUpstreamKeywordError(taskErrorAsChannelError(taskErr)) {
+		// 命中失败关键词（通常是上游渠道欠费/不可用）：对下游隐藏上游原文，统一返回「请稍后重试」
+		taskErr.Message = service.UpstreamKeywordMaskMessage
+	}
+	// 火山方舟官方协议路径：错误响应也对齐官方结构，客户端无需适配两种错误格式
+	if strings.HasPrefix(c.Request.URL.Path, "/api/v3/contents/generations/tasks") {
+		errorBody := gin.H{
+			"code":    taskErr.Code,
+			"message": taskErr.Message,
+		}
+		switch taskErr.Code {
+		case "ResourceNotFound":
+			errorBody["param"] = ""
+			errorBody["type"] = "NotFound"
+		case "InvalidAction.RunningTaskDeletion":
+			errorBody["param"] = ""
+			errorBody["type"] = "Conflict"
+		}
+		c.JSON(taskErr.StatusCode, gin.H{"error": errorBody})
+		return
 	}
 	c.JSON(taskErr.StatusCode, taskErr)
 }
 
+// taskErrorAsChannelError 把任务提交失败换算成「渠道视角」的错误，供 processChannelError
+// 判定是否禁用渠道、是否落错误日志；返回 nil 表示这次失败不是渠道故障（LocalError，
+// 如取渠道失败、读请求体失败、适配器校验不通过），不该走渠道错误处理。
+//
+// 本地生成的类型化错误（预扣费失败、重复 requestId 等）必须原样下传：重新包成
+// bad_response_status_code 会丢掉真实 error_code 与 SkipRetry / NoRecordErrorLog 选项，
+// 用户令牌余额不足就会被当成渠道故障——生产上曾因此把一次余额不足记成每个重试渠道
+// 各一行文案完全相同的错误日志（channel 14/5/33/27…），看起来像所有渠道同时欠费。
+// 只有来自上游响应的错误才归一化为 bad_response_status_code。
+func taskErrorAsChannelError(taskErr *dto.TaskError) *types.NewAPIError {
+	if taskErr == nil || taskErr.LocalError {
+		return nil
+	}
+	if taskErr.APIError != nil {
+		return taskErr.APIError
+	}
+	return types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode)
+}
+
 func shouldRetryTaskRelay(c *gin.Context, channelId int, taskErr *dto.TaskError, retryTimes int) bool {
 	if taskErr == nil {
+		return false
+	}
+	// 本地生成的类型化错误自带 SkipRetry 语义（预扣费失败、重复 requestId 等）：换渠道
+	// 不可能让它成功，继续重试只会在每个渠道上各产生一行同样文案的错误日志。
+	if types.IsSkipRetryError(taskErr.APIError) {
 		return false
 	}
 	if service.ShouldSkipRetryAfterChannelAffinityFailure(c) {

@@ -20,6 +20,11 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import z from 'zod'
 
 import { Users } from '@/features/users'
+import {
+  ADMIN_MENU_ACTIONS,
+  hasPermission,
+  ADMIN_PERMISSION_RESOURCES,
+} from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -28,7 +33,7 @@ const usersSearchSchema = z.object({
   pageSize: z.number().optional().catch(undefined),
   filter: z.string().optional().catch(''),
   status: z
-    .array(z.enum(['-1', '1', '2']))
+    .array(z.enum(['-1', '1', '2', '3']))
     .optional()
     .catch([]),
   role: z
@@ -42,7 +47,23 @@ export const Route = createFileRoute('/_authenticated/users/')({
   beforeLoad: () => {
     const { auth } = useAuthStore.getState()
 
-    if (!auth.user || auth.user.role < ROLE.AGENT) {
+    const user = auth.user
+    // 运营工作台只读用户菜单与管理员用户菜单同页：任一授权即可进入，
+    // 操作能力另由页面按 USERS 授权判定（只读入口写死无操作）。
+    const adminDenied =
+      user &&
+      user.role >= ROLE.ADMIN &&
+      !hasPermission(
+        user,
+        ADMIN_PERMISSION_RESOURCES.MENU,
+        ADMIN_MENU_ACTIONS.USERS
+      ) &&
+      !hasPermission(
+        user,
+        ADMIN_PERMISSION_RESOURCES.MENU,
+        ADMIN_MENU_ACTIONS.OPERATIONS_USERS
+      )
+    if (!user || user.role < ROLE.USER_MANAGER || adminDenied) {
       throw redirect({
         to: '/403',
       })

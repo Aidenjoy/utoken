@@ -16,7 +16,7 @@ type Checkin struct {
 	UserId       int    `json:"user_id" gorm:"not null;uniqueIndex:idx_user_checkin_date"`
 	CheckinDate  string `json:"checkin_date" gorm:"type:varchar(10);not null;uniqueIndex:idx_user_checkin_date"` // 格式: YYYY-MM-DD
 	QuotaAwarded int    `json:"quota_awarded" gorm:"not null"`
-	CreatedAt    int64  `json:"created_at" gorm:"bigint"`
+	CreatedAt    int64  `json:"created_at" gorm:"bigint;index"`
 }
 
 // CheckinRecord 用于API返回的签到记录（不包含敏感字段）

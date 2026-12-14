@@ -12,7 +12,7 @@ import (
 )
 
 // auditContentTemplates 将稳定的操作标识 action 映射为英文兜底模板，渲染后写入
-// Log.Content（供导出 / 经典前端等非本地化消费者使用）。占位符为 ${name}，由该
+// Log.Content（供导出等非本地化消费者使用）。占位符为 ${name}，由该
 // action 的 params 填充。本地化展示文案在前端 i18n 模板中维护，本表是语言中立的
 // 英文基线——调用方因此无需在每个埋点处手写句子（避免与 params 重复书写同一份值）。
 var auditContentTemplates = map[string]string{
@@ -47,8 +47,40 @@ var auditContentTemplates = map[string]string{
 
 	"redemption.create": "Created ${count} redemption codes named ${name} (${quota} each)",
 
+	"org.create":          "Created organization ${name} (ID: ${id}, group ${group}, quota ${quota}, owner ${owner})",
+	"org.update":          "Updated organization ${name} (ID: ${id}, fields: ${fields})",
+	"org.delete":          "Deleted organization ${name} (ID: ${id})",
+	"org.quota_adjust":    "Adjusted organization ${name} quota by ${delta} (${before} -> ${after})",
+	"org.status_update":   "Set organization ${name} status to ${status}",
+	"org.cache_config":    "Updated organization ${name} response cache (enabled=${enabled}, ttl=${ttl})",
+	"org.alert_config":    "Updated organization ${name} alert settings (threshold=${threshold}, daily=${daily}, notify=${notify})",
+	"org.member.create":   "Created organization member ${username} in ${name} (role ${role}, sub-quota ${quota_limit})",
+	"org.member.invite":   "Invited user ${username} into organization ${name} (role ${role}, sub-quota ${quota_limit})",
+	"org.member.update":   "Updated organization member ${username} in ${name} (role ${role}, sub-quota ${quota_limit}, status ${status})",
+	"org.member.remove":   "Removed member ${username} from organization ${name}",
+	"org.wallet_transfer": "Transferred ${quota} from personal wallet into organization ${name} pool (balance ${after})",
+	"org.agent_bind":      "Bound organization ${name} (ID: ${id}) to agent ${agent} (${action})",
+	"org.agent_unbind":    "Unbound organization ${name} (ID: ${id}) from agent ${agent}",
+	"org.pool_topup":      "Organization ${name} pool received online top-up of ${quota} (order ${trade_no})",
+	"org.model_discounts": "Set organization ${name} (ID: ${id}) model discounts (${models} models)",
+	"agent.member_invite": "Agent ${agent} invited user ${username} as a member",
+	"agent.member_kick":   "Agent ${agent} removed member ${username}",
+
+	"alert.org_quota_low":   "Organization ${name} quota dropped below warning threshold ${threshold}",
+	"alert.org_daily_usage": "Organization ${name} daily usage exceeded ${threshold}",
+	"alert.member_quota":    "Member ${username} organization sub-quota usage exceeded ${threshold}%",
+
 	"subscription.plan_reset":      "Reset active subscriptions for plan ${plan_id}",
 	"subscription.user_plan_reset": "Reset active plan ${plan_id} subscriptions for user ${target_user_id}",
+
+	"coupon.create": "Created ${count} coupons (${amount} each) for users ${user_ids}",
+	"coupon.revoke": "Revoked coupon ${id} (total ${amount_total}, used ${amount_used})",
+
+	"discount_template.create": "Created discount template ${name} (ID: ${id}, ${models} models)",
+	"discount_template.update": "Updated discount template ${name} (ID: ${id}, ${models} models)",
+	"discount_template.delete": "Deleted discount template ${name} (ID: ${id})",
+
+	"billing.adjust_mark": "Marked quota adjust record (log ${log_id}, ${quota}) as ${mark}",
 }
 
 // auditContentEN 按 action 模板渲染英文兜底文本；未登记的 action 退回 action 本身。

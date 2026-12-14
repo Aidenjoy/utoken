@@ -26,6 +26,8 @@ import * as z from 'zod'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { resetModelRatios } from '../api'
 import { SettingsPageTitleStatusPortal } from '../components/settings-page-context'
@@ -110,6 +112,9 @@ const createModelSchema = (t: Translate) =>
     ExposeRatioEnabled: z.boolean(),
     BillingMode: createJsonStringField(t),
     BillingExpr: createJsonStringField(t),
+    WanConfig: createJsonStringField(t),
+    SeedanceConfig: createJsonStringField(t),
+    SeedreamConfig: createJsonStringField(t),
   })
 
 const createGroupSchema = (t: Translate) =>
@@ -152,12 +157,25 @@ export function RatioSettingsCard({
   const queryClient = useQueryClient()
   const [confirmOpen, setConfirmOpen] = useState(false)
 
+  const user = useAuthStore((state) => state.auth.user)
+  const isRoot = user?.role === ROLE.SUPER_ADMIN
+  // 上游价格同步走 /api/ratio_sync、重置价格走 /api/option/rest_model_ratio，二者都仅超管可用；
+  // 被授予模型定价权限的管理员看不到这两个入口，只能编辑价格、增删模型。
+  const effectiveTabs = useMemo(
+    () =>
+      isRoot
+        ? visibleTabs
+        : visibleTabs.filter((tab) => tab !== 'upstream-sync'),
+    [isRoot, visibleTabs]
+  )
+
   const resetMutation = useMutation({
     mutationFn: resetModelRatios,
     onSuccess: (data) => {
       if (data.success) {
         toast.success(t('Model prices reset successfully'))
         queryClient.invalidateQueries({ queryKey: ['system-options'] })
+        queryClient.invalidateQueries({ queryKey: ['pricing'] })
         setConfirmOpen(false)
       } else {
         toast.error(data.message || t('Failed to reset model ratios'))
@@ -182,6 +200,9 @@ export function RatioSettingsCard({
     ExposeRatioEnabled: modelDefaults.ExposeRatioEnabled,
     BillingMode: normalizeJsonString(modelDefaults.BillingMode),
     BillingExpr: normalizeJsonString(modelDefaults.BillingExpr),
+    WanConfig: normalizeJsonString(modelDefaults.WanConfig),
+    SeedanceConfig: normalizeJsonString(modelDefaults.SeedanceConfig),
+    SeedreamConfig: normalizeJsonString(modelDefaults.SeedreamConfig),
   })
   const [savedModelValues, setSavedModelValues] = useState(
     modelNormalizedDefaults.current
@@ -218,6 +239,9 @@ export function RatioSettingsCard({
       ),
       BillingMode: formatJsonForTextarea(modelDefaults.BillingMode),
       BillingExpr: formatJsonForTextarea(modelDefaults.BillingExpr),
+      WanConfig: formatJsonForTextarea(modelDefaults.WanConfig),
+      SeedanceConfig: formatJsonForTextarea(modelDefaults.SeedanceConfig),
+      SeedreamConfig: formatJsonForTextarea(modelDefaults.SeedreamConfig),
     },
   })
 
@@ -252,6 +276,9 @@ export function RatioSettingsCard({
       ExposeRatioEnabled: modelDefaults.ExposeRatioEnabled,
       BillingMode: normalizeJsonString(modelDefaults.BillingMode),
       BillingExpr: normalizeJsonString(modelDefaults.BillingExpr),
+      WanConfig: normalizeJsonString(modelDefaults.WanConfig),
+      SeedanceConfig: normalizeJsonString(modelDefaults.SeedanceConfig),
+      SeedreamConfig: normalizeJsonString(modelDefaults.SeedreamConfig),
     }
     setSavedModelValues(modelNormalizedDefaults.current)
 
@@ -269,6 +296,9 @@ export function RatioSettingsCard({
       ),
       BillingMode: formatJsonForTextarea(modelDefaults.BillingMode),
       BillingExpr: formatJsonForTextarea(modelDefaults.BillingExpr),
+      WanConfig: formatJsonForTextarea(modelDefaults.WanConfig),
+      SeedanceConfig: formatJsonForTextarea(modelDefaults.SeedanceConfig),
+      SeedreamConfig: formatJsonForTextarea(modelDefaults.SeedreamConfig),
     })
   }, [modelDefaults, modelForm])
 
@@ -312,11 +342,17 @@ export function RatioSettingsCard({
         ExposeRatioEnabled: values.ExposeRatioEnabled,
         BillingMode: normalizeJsonString(values.BillingMode),
         BillingExpr: normalizeJsonString(values.BillingExpr),
+        WanConfig: normalizeJsonString(values.WanConfig),
+        SeedanceConfig: normalizeJsonString(values.SeedanceConfig),
+        SeedreamConfig: normalizeJsonString(values.SeedreamConfig),
       }
 
       const apiKeyMap: Record<string, string> = {
         BillingMode: 'billing_setting.billing_mode',
         BillingExpr: 'billing_setting.billing_expr',
+        WanConfig: 'billing_setting.wan_config',
+        SeedanceConfig: 'billing_setting.seedance_config',
+        SeedreamConfig: 'billing_setting.seedream_config',
       }
 
       const updates = (
@@ -396,8 +432,8 @@ export function RatioSettingsCard({
       2: 'grid-cols-2',
       3: 'grid-cols-3',
       4: 'grid-cols-4',
-    }[visibleTabs.length] ?? 'grid-cols-4'
-  const defaultTab = visibleTabs[0] ?? 'models'
+    }[effectiveTabs.length] ?? 'grid-cols-4'
+  const defaultTab = effectiveTabs[0] ?? 'models'
 
   const renderTabContent = (tab: RatioTabId) => {
     if (tab === 'models') {
@@ -406,7 +442,7 @@ export function RatioSettingsCard({
           form={modelForm}
           savedValues={savedModelValues}
           onSave={saveModelRatios}
-          onReset={handleResetRatios}
+          onReset={isRoot ? handleResetRatios : undefined}
           isSaving={updateOption.isPending}
           isResetting={resetMutation.isPending}
         />
@@ -437,6 +473,9 @@ export function RatioSettingsCard({
           AudioCompletionRatio: modelDefaults.AudioCompletionRatio,
           'billing_setting.billing_mode': modelDefaults.BillingMode,
           'billing_setting.billing_expr': modelDefaults.BillingExpr,
+          'billing_setting.wan_config': modelDefaults.WanConfig,
+          'billing_setting.seedance_config': modelDefaults.SeedanceConfig,
+          'billing_setting.seedream_config': modelDefaults.SeedreamConfig,
         }}
       />
     )
@@ -444,7 +483,7 @@ export function RatioSettingsCard({
 
   const renderTabSwitcher = () => (
     <TabsList className={`grid w-fit max-w-full ${tabsGridClass}`}>
-      {visibleTabs.map((tab) => (
+      {effectiveTabs.map((tab) => (
         <TabsTrigger key={tab} value={tab}>
           {t(tabLabels[tab])}
         </TabsTrigger>
@@ -454,7 +493,7 @@ export function RatioSettingsCard({
 
   return (
     <>
-      {visibleTabs.length === 1 ? (
+      {effectiveTabs.length === 1 ? (
         <SettingsSection title={t(titleKey)}>
           {renderTabContent(defaultTab)}
         </SettingsSection>
@@ -465,7 +504,7 @@ export function RatioSettingsCard({
           </SettingsPageTitleStatusPortal>
 
           <SettingsSection title={t(titleKey)}>
-            {visibleTabs.map((tab) => (
+            {effectiveTabs.map((tab) => (
               <TabsContent key={tab} value={tab}>
                 {renderTabContent(tab)}
               </TabsContent>

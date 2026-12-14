@@ -31,7 +31,9 @@ import type { LogStatistics, LogCategory } from './types'
  * Default log statistics when no data is available
  */
 export const DEFAULT_LOG_STATS: LogStatistics = {
+  subscription_quota: 0,
   quota: 0,
+  coupon_quota: 0,
   rpm: 0,
   tpm: 0,
 }
@@ -60,6 +62,8 @@ export const LOG_TYPE_ENUM = {
   ERROR: 5,
   REFUND: 6,
   LOGIN: 7,
+  API_CALL: 8,
+  API_QUERY: 9,
 } as const
 
 /**
@@ -98,12 +102,17 @@ export const LOG_TYPES = [
   { value: 5, label: 'Error', color: 'red' },
   { value: 6, label: 'Refund', color: 'blue' },
   { value: 7, label: 'Login', color: 'teal' },
+  // 非计费 API 调用审计行（素材库写类接口），后端 LogTypeApiCall=8
+  { value: 8, label: 'API Call', color: 'pink' },
+  // 查询类 API 调用审计行（素材库查询接口，缓冲批量落库），后端 LogTypeApiQuery=9
+  { value: 9, label: 'API Query', color: 'indigo' },
 ] as const
 
 /**
  * Log types for DataTableToolbar filters (single select mode)
  * Backend treats type=0 as "all logs" in list/stat endpoints, so the filter
  * must not expose the display-only "Unknown" label for that value.
+ * API Call(8)/API Query(9) 为素材库审计行，作为独立筛选项暴露以便按类检索。
  */
 export const LOG_TYPE_FILTERS = [
   { label: 'All Types', value: LOG_TYPE_ALL_VALUE },
@@ -114,6 +123,36 @@ export const LOG_TYPE_FILTERS = [
     })
   ),
 ] as const
+
+// ============================================================================
+// Common Logs Status Filter (接口状态：成功/失败/未知)
+// ============================================================================
+
+/**
+ * 通用日志「接口状态」筛选与展示（筛选项放在类型之后、查询接口可见性之前）。
+ * 口径与后端 model.applyCommonStatusFilter 一致；variant 沿用任务日志的
+ * green(成功)/red(失败)/neutral(未知)，格式与任务日志状态列完全对齐。
+ */
+export const COMMON_STATUS = {
+  SUCCESS: 'success',
+  ERROR: 'error',
+  UNKNOWN: 'unknown',
+} as const
+
+// 「全部状态」哨兵：非空字符串，filter-bar 选中时映射为 undefined（不下发 status）。
+export const COMMON_STATUS_ALL_VALUE = 'all' as const
+
+export const COMMON_STATUS_FILTERS = [
+  { label: 'All Statuses', value: COMMON_STATUS_ALL_VALUE },
+  { label: 'Success', value: COMMON_STATUS.SUCCESS },
+  { label: 'Failed', value: COMMON_STATUS.ERROR },
+] as const
+
+export const COMMON_STATUS_MAPPINGS: Record<string, StatusMapping> = {
+  [COMMON_STATUS.SUCCESS]: { label: 'Success', variant: 'green' },
+  [COMMON_STATUS.ERROR]: { label: 'Failed', variant: 'red' },
+  [COMMON_STATUS.UNKNOWN]: { label: 'Unknown', variant: 'neutral' },
+}
 
 // ============================================================================
 // Drawing Logs (MjProxy) Constants
@@ -198,7 +237,46 @@ export const TASK_STATUS = {
   FAILURE: 'FAILURE', // 失败
   QUEUED: 'QUEUED', // 排队中
   UNKNOWN: 'UNKNOWN', // 未知
+  TIMEOUT_UNRESOLVED: 'TIMEOUT_UNRESOLVED', // 超时未解析，挂起待人工核对（未退款）
+  CANCELLED: 'CANCELLED', // 用户取消，预扣已全额退还
 } as const
+
+/**
+ * Task status options for the task-logs filter (single select).
+ * TASK_STATUS_ALL_VALUE is a non-empty sentinel for "all statuses"; the
+ * filter bar maps it to an undefined status so no status param is sent to
+ * the backend. Labels mirror TASK_STATUS_MAPPINGS. QUEUED (renders the same
+ * "Queued" label as SUBMITTED) and the UNKNOWN fallback are intentionally
+ * omitted so every dropdown entry maps to a distinct, meaningful status.
+ */
+export const TASK_STATUS_ALL_VALUE = 'all' as const
+
+export const TASK_STATUS_FILTERS = [
+  { label: 'All Statuses', value: TASK_STATUS_ALL_VALUE },
+  { label: 'Queued', value: TASK_STATUS.SUBMITTED },
+  { label: 'In Progress', value: TASK_STATUS.IN_PROGRESS },
+  { label: 'Success', value: TASK_STATUS.SUCCESS },
+  { label: 'Failed', value: TASK_STATUS.FAILURE },
+  { label: 'Cancelled', value: TASK_STATUS.CANCELLED },
+  { label: 'Timeout Unresolved', value: TASK_STATUS.TIMEOUT_UNRESOLVED },
+] as const
+
+/**
+ * Maps the backend refetch summary code to a user-facing i18n toast key.
+ * The backend returns a machine-readable result (settled_adjusted / settled_exact /
+ * refunded / already_settled / cancelled_no_settle / no_terminal / status_changed)
+ * so the UI can report what actually happened instead of always claiming "settled".
+ */
+export const REFETCH_RESULT_TOAST: Record<string, string> = {
+  refunded: 'Re-query result: upstream failed, pre-charge refunded',
+  already_settled: 'Re-query result: already settled before, no change',
+  settled_adjusted: 'Re-query result: settled, quota adjusted by delta',
+  settled_exact: 'Re-query result: settled, pre-charge exact, usage backfilled',
+  cancelled_no_settle:
+    'Re-query result: cancelled by the user and refunded, no settlement',
+  no_terminal: 'Re-query result: upstream not terminal yet, no settlement',
+  status_changed: 'Re-query result: status changed, check task detail',
+}
 
 /**
  * Task platforms
@@ -311,8 +389,13 @@ export const TASK_STATUS_MAPPINGS: Record<string, StatusMapping> = {
   [TASK_STATUS.SUBMITTED]: { label: 'Queued', variant: 'yellow' },
   [TASK_STATUS.IN_PROGRESS]: { label: 'In Progress', variant: 'blue' },
   [TASK_STATUS.FAILURE]: { label: 'Failed', variant: 'red' },
+  [TASK_STATUS.CANCELLED]: { label: 'Cancelled', variant: 'neutral' },
   [TASK_STATUS.QUEUED]: { label: 'Queued', variant: 'orange' },
   [TASK_STATUS.UNKNOWN]: { label: 'Unknown', variant: 'neutral' },
+  [TASK_STATUS.TIMEOUT_UNRESOLVED]: {
+    label: 'Timeout Unresolved',
+    variant: 'amber',
+  },
 }
 
 /**
@@ -346,9 +429,9 @@ export const LOG_CATEGORY_LABELS: Record<LogCategory, string> = {
 /**
  * Log types that are displayable (have detailed info)
  */
-export const DISPLAYABLE_LOG_TYPES = [0, 2, 5, 6] as const
+export const DISPLAYABLE_LOG_TYPES = [0, 2, 5, 6, 8, 9] as const
 
 /**
  * Log types that show timing info
  */
-export const TIMING_LOG_TYPES = [2, 5] as const
+export const TIMING_LOG_TYPES = [2, 5, 8, 9] as const

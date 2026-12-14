@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -76,6 +78,9 @@ func buildCompletionRatioMetaValue(optionValues map[string]string) string {
 }
 
 func GetOptions(c *gin.Context) {
+	// 非超管按「系统设置子菜单授权」过滤可读的键：未授权子菜单的键、未归属任何子菜单的键
+	// 一律不下发，避免通过接口读到其它系统配置（含支付、鉴权等敏感设置）。
+	granted := grantedSettingsActions(c.GetInt("id"), c.GetInt("role"))
 	var options []*model.Option
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
@@ -87,6 +92,9 @@ func GetOptions(c *gin.Context) {
 			strings.HasSuffix(k, "secret") ||
 			strings.HasSuffix(k, "api_key")
 		if isSensitiveKey {
+			continue
+		}
+		if c.GetInt("role") < common.RoleRootUser && !optionKeyAllowed(k, granted) {
 			continue
 		}
 		options = append(options, &model.Option{
@@ -101,10 +109,13 @@ func GetOptions(c *gin.Context) {
 		}
 	}
 	common.OptionMapRWMutex.Unlock()
-	options = append(options, &model.Option{
-		Key:   "CompletionRatioMeta",
-		Value: buildCompletionRatioMetaValue(optionValues),
-	})
+	// CompletionRatioMeta 由模型定价值派生，仅随计费与支付子菜单授权下发。
+	if granted[authz.ActionSettingsBilling] {
+		options = append(options, &model.Option{
+			Key:   "CompletionRatioMeta",
+			Value: buildCompletionRatioMetaValue(optionValues),
+		})
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -125,6 +136,13 @@ func UpdateOption(c *gin.Context) {
 			"success": false,
 			"message": "无效的参数",
 		})
+		return
+	}
+	// 非超管只能修改「已授权系统设置子菜单」归属的键；其余系统配置一律拒绝，
+	// 防止越权改站点/鉴权/支付等设置（未归属任何子菜单的键仅超管可改）。
+	if c.GetInt("role") < common.RoleRootUser &&
+		!optionKeyAllowed(option.Key, grantedSettingsActions(c.GetInt("id"), c.GetInt("role"))) {
+		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
 		return
 	}
 	switch option.Value.(type) {
@@ -216,10 +234,10 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 	case "theme.frontend":
-		if option.Value != "default" && option.Value != "classic" {
+		if option.Value != "default" {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
-				"message": "无效的主题值，可选值：default（新版前端）、classic（经典前端）",
+				"message": "无效的主题值，可选值：default（新版前端）",
 			})
 			return
 		}
@@ -329,6 +347,22 @@ func UpdateOption(c *gin.Context) {
 				"success": false,
 				"message": err.Error(),
 			})
+			return
+		}
+	case "billing_setting.public_discount":
+		ratio, parseErr := strconv.ParseFloat(strings.TrimSpace(option.Value.(string)), 64)
+		if parseErr != nil || math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio <= 0 || ratio > 1 {
+			common.ApiErrorMsg(c, "公开折扣必须在 0 到 100% 之间（不含 0）")
+			return
+		}
+	case "billing_setting.public_model_discounts":
+		var discounts map[string]float64
+		if err := common.Unmarshal([]byte(option.Value.(string)), &discounts); err != nil {
+			common.ApiErrorMsg(c, "网站折扣配置不是合法的 JSON")
+			return
+		}
+		if _, err := common.NormalizeModelDiscounts(discounts); err != nil {
+			common.ApiError(c, err)
 			return
 		}
 	}

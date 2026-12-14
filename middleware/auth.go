@@ -121,10 +121,24 @@ func authHelper(c *gin.Context, minRole int) {
 		c.Abort()
 		return
 	}
-	if status.(int) == common.UserStatusDisabled {
+	if !useAccessToken {
+		if userId, ok := id.(int); ok {
+			userCache, cacheErr := model.GetUserCache(userId)
+			if cacheErr != nil {
+				common.SysLog(fmt.Sprintf("authHelper GetUserCache error for user %d: %v", userId, cacheErr))
+			} else {
+				status = userCache.Status
+			}
+		}
+	}
+	if userStatus, ok := status.(int); ok && (userStatus == common.UserStatusDisabled || userStatus == common.UserStatusAutoDisabled) {
+		msgKey := i18n.MsgAuthUserBanned
+		if userStatus == common.UserStatusAutoDisabled {
+			msgKey = i18n.MsgUserAutoDisabled
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
-			"message": common.TranslateMessage(c, i18n.MsgAuthUserBanned),
+			"message": common.TranslateMessage(c, msgKey),
 		})
 		c.Abort()
 		return
@@ -154,11 +168,17 @@ func authHelper(c *gin.Context, minRole int) {
 	c.Set("user_group", session.Get("group"))
 	c.Set("use_access_token", useAccessToken)
 
+	// 企业（组织）上下文：供 OrgMemberAuth/OrgAdminAuth 与企业维度接口使用。
+	// 取不到时按无企业处理，不影响非企业路径。
+	if userId, ok := id.(int); ok {
+		setOrgContext(c, userId)
+	}
+
 	// 管理/root 写操作审计兜底：内聚在鉴权链路里，保证任何经过 AdminAuth/RootAuth
 	// 的写接口都会自动留痕（无需在路由上单独挂审计中间件，避免漏挂）。
 	// handler 内手动埋点者会设置 ContextKeyAuditLogged，finishAdminAudit 据此跳过。
 	var auditWriter *auditResponseWriter
-	if minRole >= common.RoleAdminUser {
+	if minRole >= common.RoleUserManager {
 		auditWriter = beginAdminAudit(c)
 	}
 
@@ -190,9 +210,11 @@ func AdminAuth() func(c *gin.Context) {
 	}
 }
 
-func AgentAuth() func(c *gin.Context) {
+// UserManagerAuth 用户管理员（运营）鉴权：放行角色 >= RoleUserManager 的请求，
+// 用于用户列表/详情/添加/禁用/删除等运营接口；调额等其余管理接口仍走 AdminAuth。
+func UserManagerAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
-		authHelper(c, common.RoleAgentUser)
+		authHelper(c, common.RoleUserManager)
 	}
 }
 
@@ -202,13 +224,29 @@ func RootAuth() func(c *gin.Context) {
 	}
 }
 
+// RequirePermission 要求当前管理员拥有指定菜单权限。
+// 菜单授权只细分「管理员」（role >= RoleAdminUser）：普通用户、运营（UserManager）等
+// 其他角色由前置的 UserAuth/UserManagerAuth 等中间件各自约束，不参与菜单授权判定，
+// 因此这里直接放行，避免把运营角色误伤为无权限。
 func RequirePermission(permission authz.Permission) func(c *gin.Context) {
+	return RequireAnyPermission(permission)
+}
+
+// RequireAnyPermission 任一权限命中即放行；全部未命中返回 403。
+// 用于同一接口被多个菜单页面共用的场景（如用户列表同时服务「用户」与「费率管理」）。
+func RequireAnyPermission(permissions ...authz.Permission) func(c *gin.Context) {
 	return func(c *gin.Context) {
 		role := c.GetInt("role")
-		userID := c.GetInt("id")
-		if authz.Can(userID, role, permission) {
+		if role < common.RoleAdminUser {
 			c.Next()
 			return
+		}
+		userID := c.GetInt("id")
+		for _, permission := range permissions {
+			if authz.Can(userID, role, permission) {
+				c.Next()
+				return
+			}
 		}
 		c.JSON(http.StatusForbidden, gin.H{
 			"success": false,
@@ -229,7 +267,17 @@ func TokenOrUserAuth() func(c *gin.Context) {
 		// Try session auth first (dashboard users)
 		session := sessions.Default(c)
 		if id := session.Get("id"); id != nil {
-			if status, ok := session.Get("status").(int); ok && status == common.UserStatusEnabled {
+			status, statusOK := session.Get("status").(int)
+			if userId, ok := id.(int); ok {
+				userCache, err := model.GetUserCache(userId)
+				if err != nil {
+					common.SysLog(fmt.Sprintf("TokenOrUserAuth GetUserCache error for user %d: %v", userId, err))
+				} else {
+					status = userCache.Status
+					statusOK = true
+				}
+			}
+			if statusOK && status == common.UserStatusEnabled {
 				c.Set("id", id)
 				c.Next()
 				return
@@ -302,9 +350,13 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 			return
 		}
 		if userCache.Status != common.UserStatusEnabled {
+			msgKey := i18n.MsgAuthUserBanned
+			if userCache.Status == common.UserStatusAutoDisabled {
+				msgKey = i18n.MsgUserAutoDisabled
+			}
 			c.JSON(http.StatusForbidden, gin.H{
 				"success": false,
-				"message": common.TranslateMessage(c, i18n.MsgAuthUserBanned),
+				"message": common.TranslateMessage(c, msgKey),
 			})
 			c.Abort()
 			return
@@ -417,7 +469,11 @@ func TokenAuth() func(c *gin.Context) {
 		}
 		userEnabled := userCache.Status == common.UserStatusEnabled
 		if !userEnabled {
-			abortWithOpenAiMessage(c, http.StatusForbidden, common.TranslateMessage(c, i18n.MsgAuthUserBanned))
+			msgKey := i18n.MsgAuthUserBanned
+			if userCache.Status == common.UserStatusAutoDisabled {
+				msgKey = i18n.MsgUserAutoDisabled
+			}
+			abortWithOpenAiMessage(c, http.StatusForbidden, common.TranslateMessage(c, msgKey))
 			return
 		}
 
@@ -446,6 +502,11 @@ func TokenAuth() func(c *gin.Context) {
 		if err != nil {
 			return
 		}
+		// 密钥类型协议级隔离：语言/图片/视频 Key 不能跨协议调用（存量空类型 Key 放行）。
+		enforceTokenKeyType(c)
+		if c.IsAborted() {
+			return
+		}
 		c.Next()
 	}
 }
@@ -458,6 +519,10 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 	c.Set("token_id", token.Id)
 	c.Set("token_key", token.Key)
 	c.Set("token_name", token.Name)
+	c.Set("token_channel_id", token.ChannelId)
+	c.Set("token_key_type", token.KeyType)
+	c.Set("token_video_model", token.VideoModel)
+	c.Set("token_video_4k", token.Video4K)
 	c.Set("token_unlimited_quota", token.UnlimitedQuota)
 	if !token.UnlimitedQuota {
 		c.Set("token_quota", token.RemainQuota)

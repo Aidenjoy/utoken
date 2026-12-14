@@ -17,10 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useRef, useState } from 'react'
 import type { Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import * as z from 'zod'
 
+import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
@@ -40,6 +43,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import { uploadDirectorFile } from '@/features/director/api'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
@@ -55,11 +59,13 @@ import { useUpdateOption } from '../hooks/use-update-option'
 
 const _systemInfoSchema = z.object({
   theme: z.object({
-    frontend: z.enum(['default', 'classic']),
+    frontend: z.enum(['default']),
   }),
   SystemName: z.string().min(1),
   ServerAddress: z.string().optional(),
   Logo: z.string().url().optional().or(z.literal('')),
+  SupportQRCode: z.string().url().optional().or(z.literal('')),
+  SupportContact: z.string().optional(),
   Footer: z.string().optional(),
   About: z.string().optional(),
   HomePageContent: z.string().optional(),
@@ -86,12 +92,14 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
 
   const normalizedDefaults: SystemInfoFormValues = {
     theme: {
-      frontend:
-        defaultValues.theme?.frontend === 'classic' ? 'classic' : 'default',
+      // 主题固定为新版前端；旧库残留的其他取值由后端归一。
+      frontend: 'default',
     },
     SystemName: normalizeValue(defaultValues.SystemName),
     ServerAddress: normalizeValue(defaultValues.ServerAddress),
     Logo: normalizeValue(defaultValues.Logo),
+    SupportQRCode: normalizeValue(defaultValues.SupportQRCode),
+    SupportContact: normalizeValue(defaultValues.SupportContact),
     Footer: normalizeValue(defaultValues.Footer),
     About: normalizeValue(defaultValues.About),
     HomePageContent: normalizeValue(defaultValues.HomePageContent),
@@ -103,13 +111,15 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
 
   const systemInfoSchemaWithI18n = z.object({
     theme: z.object({
-      frontend: z.enum(['default', 'classic']),
+      frontend: z.enum(['default']),
     }),
     SystemName: z.string().min(1, {
       error: () => t('System name is required'),
     }),
     ServerAddress: z.string().optional(),
     Logo: z.string().url().optional().or(z.literal('')),
+    SupportQRCode: z.string().url().optional().or(z.literal('')),
+    SupportContact: z.string().optional(),
     Footer: z.string().optional(),
     About: z.string().optional(),
     HomePageContent: z.string().optional(),
@@ -128,51 +138,40 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
       >,
       defaultValues: normalizedDefaults,
       onSubmit: async (_data, changedFields) => {
-        // 主题切换会改变后端返回的前端产物，需放到最后处理：先更新其余设置项，
-        // 仅当它们全部成功后才提交主题切换，避免其它设置失败时就切换了主题，
-        // 导致用户停留或刷新到另一套前端不存在的路由而 404。
-        const entries = Object.entries(changedFields)
-        const themeEntry = entries.find(([key]) => key === 'theme.frontend')
-        const otherEntries = entries.filter(([key]) => key !== 'theme.frontend')
-
-        let allSucceeded = true
-        for (const [key, value] of otherEntries) {
+        for (const [key, value] of Object.entries(changedFields)) {
           let v = normalizeValue(value)
           if (key === 'ServerAddress') {
             v = v.replace(/\/+$/, '')
           }
-          const res = await updateOption.mutateAsync({
+          await updateOption.mutateAsync({
             key,
             value: v,
           })
-          if (!res.success) {
-            allSucceeded = false
-          }
-        }
-        if (themeEntry && !allSucceeded) {
-          // Theme was not submitted; keep form state consistent with backend.
-          _data.theme.frontend = normalizedDefaults.theme.frontend
-          return
-        }
-        if (themeEntry && allSucceeded) {
-          const res = await updateOption.mutateAsync({
-            key: themeEntry[0],
-            value: normalizeValue(themeEntry[1]),
-          })
-          if (res.success) {
-            // 当前路由在另一套前端中并不存在，主题切换成功后重置到首页以避免 404。
-            // 延时用于让表单脏状态先清除（移除 beforeunload 拦截）并展示成功提示后再刷新；
-            // 使用 replace 让已失效的路由不进入历史，防止返回按钮再次触发 404。
-            setTimeout(() => {
-              window.location.replace('/')
-            }, 600)
-          } else {
-            // Theme update failed; revert to the last saved value.
-            _data.theme.frontend = normalizedDefaults.theme.frontend
-          }
         }
       },
     })
+
+  const qrInputRef = useRef<HTMLInputElement>(null)
+  const [qrUploading, setQrUploading] = useState(false)
+
+  // 二维码上传复用云导演的纯文件上传：存 TOS 返回 URL，不登记素材库。
+  async function handleQrFileChange(file: File | undefined) {
+    if (!file) return
+    setQrUploading(true)
+    try {
+      const res = await uploadDirectorFile({ file })
+      if (res.success && res.data?.url) {
+        form.setValue('SupportQRCode', res.data.url, { shouldDirty: true })
+      } else {
+        toast.error(res.message || t('Failed to upload image'))
+      }
+    } catch {
+      toast.error(t('Failed to upload image'))
+    } finally {
+      setQrUploading(false)
+      if (qrInputRef.current) qrInputRef.current.value = ''
+    }
+  }
 
   return (
     <>
@@ -201,10 +200,6 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                           value: 'default',
                           label: t('Default (New Frontend)'),
                         },
-                        {
-                          value: 'classic',
-                          label: t('Classic (Legacy Frontend)'),
-                        },
                       ]}
                       onValueChange={field.onChange}
                       value={field.value}
@@ -219,16 +214,11 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                           <SelectItem value='default'>
                             {t('Default (New Frontend)')}
                           </SelectItem>
-                          <SelectItem value='classic'>
-                            {t('Classic (Legacy Frontend)')}
-                          </SelectItem>
                         </SelectGroup>
                       </SelectContent>
                     </Select>
                     <FormDescription>
-                      {t(
-                        'Switch between the new frontend and the classic frontend. Changes take effect after page reload.'
-                      )}
+                      {t('Only the new frontend is available.')}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -285,6 +275,99 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                     </FormControl>
                     <FormDescription>
                       {t('URL to your logo image (optional)')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='SupportQRCode'
+                render={({ field }) => {
+                  let qrButtonLabel = t('Upload')
+                  if (qrUploading) {
+                    qrButtonLabel = t('Uploading...')
+                  } else if (field.value) {
+                    qrButtonLabel = t('Replace')
+                  }
+                  return (
+                    <FormItem>
+                      <FormLabel>{t('Support QR Code')}</FormLabel>
+                      <FormControl>
+                        <div className='flex items-start gap-3'>
+                          {field.value ? (
+                            <img
+                              src={field.value}
+                              alt={t('Support QR Code')}
+                              className='border-border bg-card size-20 shrink-0 rounded-lg border object-contain'
+                            />
+                          ) : null}
+                          <div className='flex min-w-0 flex-1 flex-col gap-2'>
+                            <div className='flex gap-2'>
+                              <Button
+                                type='button'
+                                size='sm'
+                                variant='outline'
+                                disabled={qrUploading}
+                                onClick={() => qrInputRef.current?.click()}
+                              >
+                                {qrButtonLabel}
+                              </Button>
+                              {field.value ? (
+                                <Button
+                                  type='button'
+                                  size='sm'
+                                  variant='ghost'
+                                  onClick={() => field.onChange('')}
+                                >
+                                  {t('Remove')}
+                                </Button>
+                              ) : null}
+                            </div>
+                            <Input
+                              placeholder={t('https://example.com/qrcode.png')}
+                              {...field}
+                            />
+                          </div>
+                          <input
+                            ref={qrInputRef}
+                            type='file'
+                            accept='image/*'
+                            className='hidden'
+                            onChange={(event) =>
+                              void handleQrFileChange(event.target.files?.[0])
+                            }
+                          />
+                        </div>
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Upload a QR code image displayed on the Contact Support page.'
+                        )}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )
+                }}
+              />
+
+              <FormField
+                control={form.control}
+                name='SupportContact'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Support Contact')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder={t('support@example.com')}
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Email or other contact information displayed on the Contact Support page.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

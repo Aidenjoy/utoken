@@ -17,20 +17,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
+import { useSearch } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { Skeleton } from '@/components/ui/skeleton'
-import { useIsAdmin } from '@/hooks/use-admin'
-import { formatLogQuota } from '@/lib/format'
+import { useLogsScope } from '@/hooks/use-admin'
+import { formatLogQuota, formatSubscriptionPoints } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { getLogStats, getUserLogStats } from '../api'
+import { getLogStats, getUserLogStats, getAgentLogStats } from '../api'
 import { DEFAULT_LOG_STATS } from '../constants'
+import type { UsageLogsSearch } from '../lib/search-schema'
 import { buildApiParams } from '../lib/utils'
 import { useUsageLogsContext } from './usage-logs-provider'
-
-const route = getRouteApi('/_authenticated/usage-logs/$section')
 
 function StatBadge(props: {
   label: string
@@ -50,24 +49,30 @@ function StatBadge(props: {
 
 export function CommonLogsStats() {
   const { t } = useTranslation()
-  const isAdmin = useIsAdmin()
-  const searchParams = route.useSearch()
-  const { sensitiveVisible } = useUsageLogsContext()
+  const { sensitiveVisible, scopeOverride } = useUsageLogsContext()
+  const personalScope = useLogsScope()
+  const scope = scopeOverride ?? personalScope
+  const searchParams = useSearch({ strict: false }) as UsageLogsSearch
 
   const { data: stats, isLoading } = useQuery({
-    queryKey: ['usage-logs-stats', isAdmin, searchParams],
+    queryKey: ['usage-logs-stats', scope, searchParams],
     queryFn: async () => {
       const params = buildApiParams({
         page: 1,
         pageSize: 1,
         searchParams,
         columnFilters: [],
-        isAdmin,
+        scope,
       })
 
-      const result = isAdmin
-        ? await getLogStats(params)
-        : await getUserLogStats(params)
+      let result
+      if (scope === 'admin') {
+        result = await getLogStats(params)
+      } else if (scope === 'agent') {
+        result = await getAgentLogStats(params)
+      } else {
+        result = await getUserLogStats(params)
+      }
 
       return result.success
         ? result.data || DEFAULT_LOG_STATS
@@ -79,6 +84,7 @@ export function CommonLogsStats() {
   if (isLoading) {
     return (
       <div className='flex items-center gap-2'>
+        <Skeleton className='h-7 w-[150px] rounded-md' />
         <Skeleton className='h-7 w-[150px] rounded-md' />
         <Skeleton className='h-7 w-[100px] rounded-md' />
         <Skeleton className='h-7 w-[120px] rounded-md' />
@@ -92,6 +98,22 @@ export function CommonLogsStats() {
         label={t('Usage')}
         value={sensitiveVisible ? formatLogQuota(stats?.quota || 0) : '••••'}
         accent='bg-sky-500/70'
+      />
+      <StatBadge
+        label={t('Coupon Consumption')}
+        value={
+          sensitiveVisible ? formatLogQuota(stats?.coupon_quota || 0) : '••••'
+        }
+        accent='bg-amber-500/70'
+      />
+      <StatBadge
+        label={t('Subscription Points')}
+        value={
+          sensitiveVisible
+            ? formatSubscriptionPoints(stats?.subscription_quota || 0)
+            : '••••'
+        }
+        accent='bg-violet-500/70'
       />
       <StatBadge
         label={t('RPM')}

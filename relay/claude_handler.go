@@ -107,6 +107,19 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		info.UpstreamModelName = request.Model
 	}
 
+	// Sonnet 5 / Opus 4.7+ 世代拒收任何非默认采样参数，需整体省略，
+	// 否则上游返回 400 "... does not support non-default temperature"。
+	if dto.IsClaudeSamplingRestrictedModel(request.Model) {
+		request.Temperature = nil
+		request.TopP = nil
+		request.TopK = nil
+	}
+
+	// Fable 系列仅弃用 temperature，单独省略，top_p/top_k 保持透传。
+	if dto.IsClaudeTemperatureDeprecatedModel(request.Model) {
+		request.Temperature = nil
+	}
+
 	if info.ChannelSetting.SystemPrompt != "" {
 		if request.System == nil {
 			request.SetStringSystem(info.ChannelSetting.SystemPrompt)
@@ -182,7 +195,8 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 			}
 		}
 
-		logger.LogDebug(c, "requestBody: %s", jsonData)
+		// 文件日志只记元信息：请求/响应正文已落 log_bodies，不再双写。
+		logger.LogDebug(c, "claude upstream request: %d bytes", len(jsonData))
 		body, size, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())

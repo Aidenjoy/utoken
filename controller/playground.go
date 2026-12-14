@@ -2,24 +2,19 @@ package controller
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
-	"github.com/google/uuid"
-	tos "github.com/volcengine/ve-tos-golang-sdk/v2/tos"
 
 	"github.com/gin-gonic/gin"
 )
@@ -65,6 +60,51 @@ func Playground(c *gin.Context) {
 	_ = middleware.SetupContextForToken(c, tempToken)
 
 	Relay(c, types.RelayFormatOpenAI)
+}
+
+// PlaygroundImage handles image generation (text-to-image and image-to-image)
+// from the playground. It creates a temporary token like Playground does for chat
+// and delegates to Relay with the OpenAI image format, so the request follows the
+// exact same path as an external /v1/images/generations call.
+func PlaygroundImage(c *gin.Context) {
+	var newAPIError *types.NewAPIError
+
+	defer func() {
+		if newAPIError != nil {
+			c.JSON(newAPIError.StatusCode, gin.H{
+				"error": newAPIError.ToOpenAIError(),
+			})
+		}
+	}()
+
+	if c.GetBool("use_access_token") {
+		newAPIError = types.NewError(errors.New("暂不支持使用 access token"), types.ErrorCodeAccessDenied, types.ErrOptionWithSkipRetry())
+		return
+	}
+
+	relayInfo, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAIImage, nil, nil)
+	if err != nil {
+		newAPIError = types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+		return
+	}
+
+	userId := c.GetInt("id")
+
+	userCache, err := model.GetUserCache(userId)
+	if err != nil {
+		newAPIError = types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
+		return
+	}
+	userCache.WriteContext(c)
+
+	tempToken := &model.Token{
+		UserId: userId,
+		Name:   fmt.Sprintf("playground-image-%s", relayInfo.UsingGroup),
+		Group:  relayInfo.UsingGroup,
+	}
+	_ = middleware.SetupContextForToken(c, tempToken)
+
+	Relay(c, types.RelayFormatOpenAIImage)
 }
 
 // PlaygroundTask handles video generation task submission from the playground.
@@ -194,7 +234,8 @@ func PlaygroundTaskFetch(c *gin.Context) {
 //   - TOS_REGION:      TOS region (e.g., cn-beijing)
 //   - TOS_BUCKET:      TOS bucket name
 //
-// If TOS is not configured, it falls back to the Volcengine Files API.
+// If TOS is not configured, the request fails with an explicit error instead of
+// falling back to channel forwarding, keeping all uploads on one auditable path.
 func PlaygroundFileUpload(c *gin.Context) {
 	useAccessToken := c.GetBool("use_access_token")
 	if useAccessToken {
@@ -202,6 +243,19 @@ func PlaygroundFileUpload(c *gin.Context) {
 			"error": gin.H{
 				"message": "暂不支持使用 access token",
 				"type":    "access_denied",
+			},
+		})
+		return
+	}
+
+	// Uploads always go to the project TOS. If TOS is not fully configured, fail fast
+	// with an explicit error instead of silently forwarding to the channel, so all
+	// uploads stay on one auditable path.
+	if _, ok := common.GetTOSUploadConfig(); !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": gin.H{
+				"message": "TOS not configured, file upload unavailable; set TOS_ACCESS_KEY/TOS_SECRET_KEY/TOS_BUCKET",
+				"type":    "tos_not_configured",
 			},
 		})
 		return
@@ -220,180 +274,122 @@ func PlaygroundFileUpload(c *gin.Context) {
 	}
 	defer file.Close()
 
-	// Try TOS upload (preferred path for video generation)
-	tosAccessKey := common.GetEnvOrDefaultString("TOS_ACCESS_KEY", "")
-	tosSecretKey := common.GetEnvOrDefaultString("TOS_SECRET_KEY", "")
-	tosEndpoint := common.GetEnvOrDefaultString("TOS_ENDPOINT", "https://tos-cn-beijing.volces.com")
-	tosRegion := common.GetEnvOrDefaultString("TOS_REGION", "cn-beijing")
-	tosBucket := common.GetEnvOrDefaultString("TOS_BUCKET", "")
-
-	if tosAccessKey != "" && tosSecretKey != "" && tosBucket != "" {
-		userId := c.GetInt("id")
-		model := c.Query("model")
-		batchID := c.Query("batch_id")
-		publicURL, objectKey, err := uploadToTOS(file, fileHeader.Filename, tosEndpoint, tosRegion, tosBucket, tosAccessKey, tosSecretKey, userId, batchID)
-		if err != nil {
-			common.SysError(fmt.Sprintf("[PlaygroundFileUpload] TOS upload failed (user=%d, model=%s, batch=%s): %v", userId, model, batchID, err))
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": gin.H{
-					"message": "failed to upload file to TOS: " + err.Error(),
-					"type":    "internal_error",
-				},
-			})
-			return
-		}
-		common.SysLog(fmt.Sprintf("[PlaygroundFileUpload] User %d uploaded file (model=%s, batch=%s): %s -> %s", userId, model, batchID, objectKey, publicURL))
-		c.JSON(http.StatusOK, gin.H{
-			"id":          objectKey,
-			"content_url": publicURL,
-		})
-		return
-	}
-
-	// Fallback: use Volcengine Files API (requires channel context)
-	baseURL := common.GetContextKeyString(c, constant.ContextKeyChannelBaseUrl)
-	apiKey := common.GetContextKeyString(c, constant.ContextKeyChannelKey)
-	if baseURL == "" || apiKey == "" {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": gin.H{
-				"message": "TOS not configured and channel not selected",
-				"type":    "internal_error",
-			},
-		})
-		return
-	}
-
-	purpose := c.PostForm("purpose")
-	if purpose == "" {
-		purpose = "user_data"
-	}
-
-	// Build a new multipart request to forward to Volcengine Files API
-	var buf bytes.Buffer
-	writer := multipart.NewWriter(&buf)
-	if err := writer.WriteField("purpose", purpose); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": gin.H{
-				"message": "failed to write purpose field: " + err.Error(),
-				"type":    "internal_error",
-			},
-		})
-		return
-	}
-	part, err := writer.CreateFormFile("file", fileHeader.Filename)
+	userId := c.GetInt("id")
+	model := c.Query("model")
+	batchID := c.Query("batch_id")
+	publicURL, objectKey, err := common.UploadReaderToTOS(file, fileHeader.Filename, userId, batchID)
 	if err != nil {
+		common.SysError(fmt.Sprintf("[PlaygroundFileUpload] TOS upload failed (user=%d, model=%s, batch=%s): %v", userId, model, batchID, err))
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": gin.H{
-				"message": "failed to create form file: " + err.Error(),
+				"message": "failed to upload file to TOS: " + err.Error(),
 				"type":    "internal_error",
 			},
 		})
 		return
 	}
-	if _, err := io.Copy(part, file); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": gin.H{
-				"message": "failed to copy file: " + err.Error(),
-				"type":    "internal_error",
-			},
-		})
-		return
-	}
-	writer.Close()
-
-	// Forward to Volcengine Files API
-	uploadURL := strings.TrimSuffix(baseURL, "/") + "/api/v3/files"
-	req, err := http.NewRequest("POST", uploadURL, &buf)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": gin.H{
-				"message": "failed to create request: " + err.Error(),
-				"type":    "internal_error",
-			},
-		})
-		return
-	}
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-
-	client := &http.Client{Timeout: 120 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": gin.H{
-				"message": "failed to upload file: " + err.Error(),
-				"type":    "internal_error",
-			},
-		})
-		return
-	}
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(resp.Body)
-
-	// Add content_url to the response so the frontend can use it directly.
-	if resp.StatusCode == http.StatusOK {
-		var result map[string]interface{}
-		if err := common.Unmarshal(body, &result); err == nil {
-			if fileID, ok := result["id"].(string); ok && fileID != "" {
-				contentURL := strings.TrimSuffix(baseURL, "/") + "/api/v3/files/" + fileID + "/content"
-				result["content_url"] = contentURL
-				if updated, err := common.Marshal(result); err == nil {
-					body = updated
-				}
-			}
-		}
-	}
-
-	// Return the upstream response with the same status code
-	c.Data(resp.StatusCode, "application/json", body)
+	common.SysLog(fmt.Sprintf("[PlaygroundFileUpload] User %d uploaded file (model=%s, batch=%s): %s -> %s", userId, model, batchID, objectKey, publicURL))
+	c.JSON(http.StatusOK, gin.H{
+		"id":          objectKey,
+		"content_url": publicURL,
+	})
 }
 
-// uploadToTOS uploads a file to Volcengine TOS (Object Storage) and returns
-// the publicly accessible URL and the object key.
-// The object key is structured as {date}/{userId}_{batchId}/{filename} so that
-// all resources for the same video task are grouped in one folder.
-// If batchId is empty, a new UUID is generated (backwards compat).
-func uploadToTOS(file io.Reader, filename, endpoint, region, bucket, accessKey, secretKey string, userId int, batchID string) (publicURL, objectKey string, err error) {
-	client, err := tos.NewClientV2(endpoint, tos.WithRegion(region), tos.WithCredentials(tos.NewStaticCredentials(accessKey, secretKey)))
+// PlaygroundTaskCancel 取消体验页在途视频任务：服务端 CAS 迁到 CANCELLED 并退还预扣。
+// 响应返回任务最终状态，前端据此展示——取消晚于上游完成时如实返回 SUCCESS/FAILURE，
+// 不再出现"界面已取消、账单已扣费"的口径分裂。
+func PlaygroundTaskCancel(c *gin.Context) {
+	if c.GetBool("use_access_token") {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": gin.H{
+				"message": "暂不支持使用 access token",
+				"type":    "access_denied",
+			},
+		})
+		return
+	}
+	taskId := c.Param("task_id")
+	userId := c.GetInt("id")
+	task, exist, err := model.GetByTaskId(userId, taskId)
 	if err != nil {
-		return "", "", fmt.Errorf("create TOS client: %w", err)
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": gin.H{"message": err.Error(), "type": "query_data_error"},
+		})
+		return
 	}
-
-	// Object key: {date}/{userId}_{batchId}/{filename}
-	// All files for the same video task share the same batchId folder.
-	if batchID == "" {
-		batchID = uuid.New().String()
+	if !exist {
+		c.JSON(http.StatusNotFound, gin.H{
+			"error": gin.H{"message": "task not found", "type": "task_not_exist"},
+		})
+		return
 	}
-	date := time.Now().Format("2006-01-02")
-	objectKey = fmt.Sprintf("%s/%d_%s/%s", date, userId, batchID, filename)
-
-	// Read file content
-	content, err := io.ReadAll(file)
+	status, err := service.CancelVideoTask(c.Request.Context(), task)
 	if err != nil {
-		return "", "", fmt.Errorf("read file: %w", err)
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": gin.H{"message": err.Error(), "type": "internal_error"},
+		})
+		return
 	}
-
-	// Upload to TOS
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-
-	output, err := client.PutObjectV2(ctx, &tos.PutObjectV2Input{
-		PutObjectBasicInput: tos.PutObjectBasicInput{
-			Bucket: bucket,
-			Key:    objectKey,
-		},
-		Content: bytes.NewReader(content),
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    gin.H{"status": string(status)},
 	})
-	if err != nil {
-		return "", "", fmt.Errorf("upload to TOS: %w", err)
+}
+
+// ListPlaygroundChannels 体验页渠道选择器（仅超级管理员）：返回启用渠道的
+// id/name/models（不暴露 key），供先选渠道再选模型。?model= 按模型过滤（保留兼容），
+// 空则返回全部启用渠道；?group= 指定分组（须在用户可用分组内），auto 展开自动分组，
+// 缺省取可用分组并集。普通用户不展示选择器，走自动选路。
+func ListPlaygroundChannels(c *gin.Context) {
+	if c.GetInt("role") < common.RoleRootUser {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": gin.H{"message": "only super admin can list playground channels", "type": "access_denied"},
+		})
+		return
 	}
-	_ = output
-
-	// Construct public URL: https://{bucket}.{endpoint-host}/{object-key}
-	endpointHost := strings.TrimPrefix(endpoint, "https://")
-	endpointHost = strings.TrimPrefix(endpointHost, "http://")
-	publicURL = fmt.Sprintf("https://%s.%s/%s", bucket, endpointHost, objectKey)
-
-	return publicURL, objectKey, nil
+	userId := c.GetInt("id")
+	modelName := strings.TrimSpace(c.Query("model"))
+	group := strings.TrimSpace(c.Query("group"))
+	userGroup, _ := model.GetUserGroup(userId, false)
+	var groups []string
+	switch {
+	case group == "auto":
+		groups = service.GetUserAutoGroup(userGroup)
+	case group != "" && (group == userGroup || service.GroupInUserUsableGroups(userGroup, group)):
+		groups = []string{group}
+	default:
+		for g := range service.GetUserUsableGroups(userGroup) {
+			groups = append(groups, g)
+		}
+	}
+	channels, err := model.GetEnabledChannels()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": gin.H{"message": err.Error(), "type": "query_data_error"},
+		})
+		return
+	}
+	list := make([]gin.H, 0)
+	for _, ch := range channels {
+		if modelName != "" {
+			supported := false
+			for _, g := range groups {
+				if model.IsChannelEnabledForGroupModel(g, modelName, ch.Id) {
+					supported = true
+					break
+				}
+			}
+			if !supported {
+				continue
+			}
+		}
+		models := make([]string, 0)
+		for _, name := range strings.Split(ch.Models, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				models = append(models, name)
+			}
+		}
+		list = append(list, gin.H{"id": ch.Id, "name": ch.Name, "models": models})
+	}
+	c.JSON(http.StatusOK, gin.H{"channels": list})
 }

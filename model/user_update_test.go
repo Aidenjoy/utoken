@@ -62,6 +62,29 @@ func TestUserUpdateDoesNotOverwriteAccountingFields(t *testing.T) {
 	assert.Equal(t, 4, got.RequestCount)
 }
 
+// TestUpdateUserConsumptionOrgExclusion 锁定个人用量口径：企业池实付与订阅一样不计
+// used_quota（历史 bug 只排除订阅），也不计订阅调用次数，但计请求次数；个人钱包照计，
+// 差额修正行（countRequest=false）只动额度不动次数。
+func TestUpdateUserConsumptionOrgExclusion(t *testing.T) {
+	setupUserUpdateTestState(t)
+	require.NoError(t, DB.Create(&User{
+		Id: 1, Username: "org-member", Password: "password", Status: common.UserStatusEnabled,
+		UsedQuota: 100, RequestCount: 10, SubscriptionRequestCount: 2,
+	}).Error)
+
+	UpdateUserConsumption(1, 400, false, true, true)
+	UpdateUserConsumption(1, 50, true, false, true)
+	UpdateUserConsumption(1, 200, false, false, true)
+	UpdateUserConsumption(1, 70, false, false, false)
+	UpdateUserConsumption(1, 999, false, true, false)
+
+	var got User
+	require.NoError(t, DB.First(&got, 1).Error)
+	assert.Equal(t, 370, got.UsedQuota)
+	assert.Equal(t, 13, got.RequestCount)
+	assert.Equal(t, int64(3), got.SubscriptionRequestCount)
+}
+
 func TestUpdateUserSettingOnlyUpdatesSetting(t *testing.T) {
 	setupUserUpdateTestState(t)
 
