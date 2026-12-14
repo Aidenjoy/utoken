@@ -961,14 +961,6 @@ For commercial licensing, please contact support@quantumnous.com
   background: rgba(9, 12, 25, 0.9);
 }
 
-.yh-footer__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  flex-wrap: wrap;
-}
-
 .yh-footer__brand {
   display: flex;
   align-items: center;
@@ -987,28 +979,28 @@ For commercial licensing, please contact support@quantumnous.com
   color: #e8ecff;
 }
 
-.yh-footer__links {
-  display: flex;
-  align-items: center;
-  gap: clamp(14px, 2vw, 26px);
-  font-size: 12.5px;
-  color: var(--yh-muted);
-}
-
-.yh-footer__links a {
-  transition: color 0.25s ease;
-}
-
-.yh-footer__links a:hover {
-  color: #fff;
-}
-
 .yh-footer__legal {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   margin-top: 16px;
   padding-top: 14px;
   border-top: 1px solid rgba(150, 163, 225, 0.08);
   font-size: 11.5px;
-  color: rgba(150, 159, 184, 0.75);
+  line-height: 1.7;
+  color: rgba(160, 170, 198, 0.86);
+}
+
+.yh-footer__legal-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 28px;
+  margin: 0;
+}
+
+.yh-footer__legal-row span {
+  /* 长备案号在窄屏允许换行，避免横向溢出 */
+  overflow-wrap: anywhere;
 }
 
 /* ---------- 入场动画 ---------- */
@@ -1157,10 +1149,6 @@ For commercial licensing, please contact support@quantumnous.com
   }
   .yh-download__grid > :last-child {
     grid-column: auto;
-  }
-  .yh-footer__row {
-    flex-direction: column;
-    align-items: flex-start;
   }
   .yh-feature--tinted {
     margin-inline: 0;

@@ -161,4 +161,17 @@ export const INSTALL_TIPS: readonly string[] = [
   'macOS：首次打开若提示无法验证开发者，请在「系统设置 → 隐私与安全性」中允许本次打开。',
 ]
 
-export const COPYRIGHT = 'Copyright © 北京博研盛科科技有限公司'
+/**
+ * 页脚备案与版权信息：企业主体、ICP 备案、药品医疗器械备案、公安备案。
+ * 按行分组，宽屏两行、窄屏自动折行，避免四段信息挤成一整行。
+ */
+export const LEGAL_NOTICE: readonly (readonly string[])[] = [
+  [
+    '北京博研盛科科技有限公司 京ICP备20014826号-2',
+    'Copyright © 2023 北京博研盛科科技有限公司 版权所有',
+  ],
+  [
+    '药品医疗器械网络信息服务备案：(京)网药械信息备字（2023）第00228号',
+    '京公网安备11010502054533',
+  ],
+]

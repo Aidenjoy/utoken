@@ -16,45 +16,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Link } from '@tanstack/react-router'
+import { BRAND, LEGAL_NOTICE } from './content'
 
-import { BRAND, COPYRIGHT } from './content'
-import { scrollToSection } from './navigation'
-
-/** 页脚：品牌 + 常用链接 + 版权。链接只指向既有页面或页面内锚点。 */
+/** 页脚：品牌标识 + 备案与版权信息。 */
 export function SiteFooter() {
   return (
     <footer className='yh-footer'>
       <div className='yh-container'>
-        <div className='yh-footer__row'>
-          <div className='yh-footer__brand'>
-            <img
-              src={BRAND.logo}
-              alt='友药柜 Cabinets'
-              width={236}
-              height={86}
-            />
-            <span>
-              {BRAND.name} · {BRAND.tagline}
-            </span>
-          </div>
-
-          <nav className='yh-footer__links' aria-label='页脚导航'>
-            <a
-              href='#install-guide'
-              onClick={(event) => {
-                event.preventDefault()
-                scrollToSection('install-guide')
-              }}
-            >
-              使用指南
-            </a>
-            <Link to='/user-agreement'>用户协议</Link>
-            <Link to='/privacy-policy'>隐私政策</Link>
-          </nav>
+        <div className='yh-footer__brand'>
+          <img src={BRAND.logo} alt='友药柜 Cabinets' width={236} height={86} />
+          <span>
+            {BRAND.name} · {BRAND.tagline}
+          </span>
         </div>
 
-        <p className='yh-footer__legal'>{COPYRIGHT}</p>
+        <div className='yh-footer__legal'>
+          {LEGAL_NOTICE.map((row) => (
+            <p key={row.join('|')} className='yh-footer__legal-row'>
+              {row.map((line) => (
+                <span key={line}>{line}</span>
+              ))}
+            </p>
+          ))}
+        </div>
       </div>
     </footer>
   )
