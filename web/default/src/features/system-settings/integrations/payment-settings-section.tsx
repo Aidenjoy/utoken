@@ -311,11 +311,11 @@ export function PaymentSettingsSection({
         type: 'input' as const,
         text: t('acknowledge the related legal risks'),
       },
-      { type: 'static' as const, text: t('，and ') },
+      { type: 'static' as const, text: t('，') },
       {
         type: 'input' as const,
         text: t(
-          'confirm that I bear legal responsibility arising from deployment'
+          'and confirm that I bear legal responsibility arising from deployment'
         ),
       },
       { type: 'static' as const, text: t('、') },
