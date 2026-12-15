@@ -21,6 +21,9 @@ import (
 // 但仍拒绝荒谬值，避免管理页误填（如把字节数当 token 数）污染对外接口。
 const maxModelInfoTokens = 100_000_000
 
+// 画布目录只允许返回此视频型号，必须与桌面登录签发的视频 Key 绑定型号一致。
+const canvasVideoModel = "doubao-seedance-2.0"
+
 // 万相、海螺等视频模型有时仅以 i2v、t2v 等标记区分，不能把同系列的 t2i 图片模型一起过滤。
 var canvasVideoTaskPattern = regexp.MustCompile(`(?i)(^|[-_./])(t2v|i2v|s2v|r2v|v2v|kf2v)([-_./]|$)`)
 
@@ -31,9 +34,9 @@ func ListModelsInfo(c *gin.Context) {
 	listModelsInfo(c, "")
 }
 
-// ListCanvasModelsInfo 返回画布模型目录，视频仅展示当前密钥有权查看的指定型号。
+// ListCanvasModelsInfo 按密钥类型返回画布模型目录，type=all 也只展示该密钥可见的类别。
 func ListCanvasModelsInfo(c *gin.Context) {
-	listModelsInfo(c, "doubao-seedance-2.0")
+	listModelsInfo(c, canvasVideoModel)
 }
 
 // listModelsInfo 按 type 返回当前密钥可见的模型信息。allowedVideoModel 由路由指定，空值保留原目录。
@@ -51,6 +54,7 @@ func listModelsInfo(c *gin.Context, allowedVideoModel string) {
 		return
 	}
 
+	// 步骤1：沿用通用目录的分组、模型白名单和计费配置过滤。
 	userModelNames, groups, err := listUserModelNames(c)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
@@ -59,6 +63,27 @@ func listModelsInfo(c *gin.Context, allowedVideoModel string) {
 		})
 		return
 	}
+
+	// 步骤2：仅画布目录按密钥类型收窄范围，视频密钥还需匹配绑定型号。
+	var keyType, keyCategory string
+	if allowedVideoModel != "" {
+		keyType = c.GetString("token_key_type")
+		switch keyType {
+		case "": // 存量通用密钥保留原有分类范围。
+		case model.TokenKeyTypeLanguage:
+			keyCategory = model.ModelCategoryText
+		case model.TokenKeyTypeImage:
+			keyCategory = model.ModelCategoryImage
+		case model.TokenKeyTypeVideo:
+			keyCategory = model.ModelCategoryVideo
+			if c.GetString("token_video_model") != allowedVideoModel {
+				userModelNames = nil
+			}
+		default:
+			userModelNames = nil
+		}
+	}
+
 	infos, err := model.GetAllModelInfos()
 	if err != nil {
 		common.SysError("list models info: " + err.Error())
@@ -77,6 +102,9 @@ func listModelsInfo(c *gin.Context, allowedVideoModel string) {
 	if len(groups.ownerGroups) > 0 {
 		ownerByModel = getPreferredModelOwners(userModelNames, groups.ownerGroups)
 	}
+
+	// 步骤3：请求类型与密钥类别取交集，类型不匹配时仍返回空列表。
+	var returnedVideoModel string
 	data := make([]dto.ModelsInfoItem, 0, len(userModelNames))
 	for _, modelName := range userModelNames {
 		// 仅在信息接口过滤，不修改共用模型清单和渠道路由状态。
@@ -84,7 +112,7 @@ func listModelsInfo(c *gin.Context, allowedVideoModel string) {
 			continue
 		}
 		category := model.GetModelCategory(modelName)
-		if typeParam != "all" && category != typeParam {
+		if (typeParam != "all" && category != typeParam) || (keyCategory != "" && category != keyCategory) {
 			continue
 		}
 		base := buildOpenAIModel(modelName, ownerByModel)
@@ -114,9 +142,13 @@ func listModelsInfo(c *gin.Context, allowedVideoModel string) {
 		}
 		item.Input = item.InputModalities
 		data = append(data, item)
+		if allowedVideoModel != "" && modelName == allowedVideoModel {
+			returnedVideoModel = modelName
+		}
 	}
 	if allowedVideoModel != "" {
-		logger.LogDebug(c, "canvas models: token_id=%d type=%s count=%d", c.GetInt("token_id"), typeParam, len(data))
+		logger.LogInfo(c, fmt.Sprintf("canvas models: token_id=%d key_type=%q type=%s allowed_video_model=%s returned_video_model=%q count=%d",
+			c.GetInt("token_id"), keyType, typeParam, allowedVideoModel, returnedVideoModel, len(data)))
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
