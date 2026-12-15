@@ -84,13 +84,6 @@ export function useTopNavLinks(): TopNavLink[] {
 
   const links: TopNavLink[] = []
 
-  // 主页 — external link to model.uyaogui.com
-  links.push({
-    title: '主页',
-    href: 'http://model.uyaogui.com',
-    external: true,
-  })
-
   // 首页
   if (modules?.home !== false) {
     links.push({ title: t('Home'), href: '/' })
