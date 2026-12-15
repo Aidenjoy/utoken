@@ -133,8 +133,8 @@ func GetOrCreateDesktopVideoKey(ctx context.Context, account *User, groups []str
 	return video.Key
 }
 
-// desktopVideoChannel 在账号可用分组内检查 Seedance 任务渠道。boundID 非零时保留原绑定，
-// 否则按网关配置选择模型优先级最高、同级 ID 最小的渠道，全程只读且不加载渠道密钥。
+// desktopVideoChannel 在账号可用分组内检查 Seedance 任务渠道。boundID 非零时只检查原绑定。
+// 新建非 4K 密钥优先使用已配置的路由，无匹配时才选择支持原模型名的渠道。全程只读。
 func desktopVideoChannel(tx *gorm.DB, groups []string, boundID int) (int, error) {
 	abilities := tx.Model(&Ability{}).Select("channel_id").
 		Where(map[string]any{"group": groups, "model": CanvasVideoModel, "enabled": true})
@@ -143,10 +143,11 @@ func desktopVideoChannel(tx *gorm.DB, groups []string, boundID int) (int, error)
 		query = query.Where("id = ?", boundID)
 	}
 	var channels []Channel
-	if err := query.Select("id", "type", "setting", "settings", "model_mapping").Order("id ASC").Find(&channels).Error; err != nil {
+	if err := query.Select("id", "type", "models", "setting", "settings", "model_mapping").Order("id ASC").Find(&channels).Error; err != nil {
 		return 0, err
 	}
 	bestID, bestPriority := 0, 0
+	fallbackID := 0
 	for _, channel := range channels {
 		// GetSetting / GetOtherSettings 解析失败会回写渠道，登录只能只读解析。
 		var other dto.ChannelOtherSettings
@@ -163,10 +164,17 @@ func desktopVideoChannel(tx *gorm.DB, groups []string, boundID int) (int, error)
 			continue
 		}
 		var mapping map[string]string
-		if common.UnmarshalJsonStr(channel.GetModelMapping(), &mapping) != nil {
+		if raw := channel.GetModelMapping(); raw != "" && common.UnmarshalJsonStr(raw, &mapping) != nil {
 			continue
 		}
-		if _, ok := mapping[CanvasVideoModel]; !ok || channel.Setting == nil {
+		if _, ok := mapping[CanvasVideoModel]; !ok {
+			// 渠道已按 ID 升序排列。无映射时不使用历史路由优先级，也不修改渠道配置。
+			if fallbackID == 0 && slices.Contains(channel.GetModels(), CanvasVideoModel) {
+				fallbackID = channel.Id
+			}
+			continue
+		}
+		if channel.Setting == nil {
 			continue
 		}
 		var setting struct {
@@ -181,6 +189,10 @@ func desktopVideoChannel(tx *gorm.DB, groups []string, boundID int) (int, error)
 		if priority > bestPriority && priority <= 100 {
 			bestID, bestPriority = channel.Id, priority
 		}
+	}
+	if bestID == 0 && fallbackID != 0 {
+		common.SysLog(fmt.Sprintf("desktop video key route=original_model model=%s channel_id=%d", CanvasVideoModel, fallbackID))
+		return fallbackID, nil
 	}
 	if bestID == 0 {
 		return 0, errors.New("no available canvas video channel")
