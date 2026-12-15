@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -148,12 +149,15 @@ func resolveTokenTargetUser(c *gin.Context, requestedUserId int) (int, error) {
 	return requestedUserId, nil
 }
 
-// GetVideoKeyOptions 返回可创建的视频模型及 4K 能力，不泄露内部渠道和折扣。
+// GetVideoKeyOptions 按目标用户和分组返回视频模型及 4K 能力，筛选细节仅写入请求日志。
 func GetVideoKeyOptions(c *gin.Context) {
+	ctx := c.Request.Context()
+	callerID := c.GetInt("id")
 	requestedUserId := 0
 	if raw := c.Query("user_id"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil || parsed < 0 {
+			logger.LogWarn(ctx, fmt.Sprintf("video-options stage=request caller_id=%d reason=invalid_user_id", callerID))
 			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 			return
 		}
@@ -161,14 +165,19 @@ func GetVideoKeyOptions(c *gin.Context) {
 	}
 	ownerId, err := resolveTokenTargetUser(c, requestedUserId)
 	if err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("video-options stage=owner caller_id=%d user_id=%d error_type=%T", callerID, requestedUserId, err))
 		common.ApiError(c, err)
 		return
 	}
-	options, err := service.ListVideoKeyOptions(ownerId, c.Query("group"))
+	group := c.Query("group")
+	logger.LogInfo(ctx, fmt.Sprintf("video-options stage=request caller_id=%d user_id=%d group_provided=%t", callerID, ownerId, group != ""))
+	options, err := service.ListVideoKeyOptionsWithContext(ctx, ownerId, group)
 	if err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("video-options stage=result user_id=%d success=false error_type=%T", ownerId, err))
 		common.ApiError(c, err)
 		return
 	}
+	logger.LogInfo(ctx, fmt.Sprintf("video-options stage=result user_id=%d success=true returned=%d", ownerId, len(options)))
 	common.ApiSuccess(c, options)
 }
 

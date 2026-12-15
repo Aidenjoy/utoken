@@ -41,11 +41,17 @@ func GetAllEnableAbilityWithChannels() ([]AbilityWithChannel, error) {
 	return abilities, err
 }
 
+// GetGroupEnabledModels 保留原有只返回模型列表的接口。
 func GetGroupEnabledModels(group string) []string {
-	var models []string
-	// Find distinct models
-	DB.Table("abilities").Where(commonGroupCol+" = ? and enabled = ?", group, true).Distinct("model").Pluck("model", &models)
+	models, _ := LookupGroupEnabledModels(group)
 	return models
+}
+
+// LookupGroupEnabledModels 返回分组中已启用的模型及查询错误，供目录诊断区分空列表和读库失败。
+func LookupGroupEnabledModels(group string) ([]string, error) {
+	var models []string
+	err := DB.Table("abilities").Where(commonGroupCol+" = ? and enabled = ?", group, true).Distinct("model").Pluck("model", &models).Error
+	return models, err
 }
 
 func GetEnabledModels() []string {

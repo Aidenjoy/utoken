@@ -1,12 +1,15 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 )
 
@@ -18,17 +21,21 @@ type VideoKeyOption struct {
 	Supports4K bool   `json:"supports_4k"`
 }
 
+// videoRouteContext 保存本次视频 Key 查询、创建或改派使用的账号和授权范围。
 type videoRouteContext struct {
 	user    *model.UserBase
 	groups  []string
 	allowed model.AllowedModels
 }
 
-func newVideoRouteContext(userId int, tokenGroup string) (*videoRouteContext, error) {
+// newVideoRouteContext 解析目标账号和有效分组，按需向选项查询记录失败原因。
+func newVideoRouteContext(userId int, tokenGroup string, trace *videoOptionTrace) (*videoRouteContext, error) {
 	user, err := model.GetUserCache(userId)
 	if err != nil {
+		trace.add("reason=user_lookup_failed error_type=%T", err)
 		return nil, err
 	}
+	trace.add("account_group=%q has_agent=%t", user.Group, user.AgentId > 0)
 	if tokenGroup == "" {
 		tokenGroup = user.Group
 	}
@@ -37,11 +44,13 @@ func newVideoRouteContext(userId int, tokenGroup string) (*videoRouteContext, er
 		groups = GetUserAutoGroup(user.Group)
 	} else {
 		if !GroupInUserUsableGroups(user.Group, tokenGroup) {
+			trace.add("reason=group_denied")
 			return nil, fmt.Errorf("无权访问 %s 分组", tokenGroup)
 		}
 		groups = []string{tokenGroup}
 	}
 	if len(groups) == 0 {
+		trace.add("reason=no_auto_groups")
 		return nil, ErrNoVideoKeyChannel
 	}
 	return &videoRouteContext{
@@ -55,23 +64,31 @@ func (ctx *videoRouteContext) allowsModel(modelName string) bool {
 	return len(ctx.allowed) == 0 || ctx.allowed.Allows(modelName)
 }
 
-// videoRouteConfig 只接受模型映射行对应的路由配置，防止残留配置参与匹配。
-func videoRouteConfig(channel *model.Channel, modelName string) (dto.ChannelModelRouteConfig, bool) {
+// videoRouteConfig 只接受模型映射对应的路由配置。返回空原因表示通过，失败只给出脱敏原因。
+func videoRouteConfig(channel *model.Channel, modelName string) (dto.ChannelModelRouteConfig, string) {
 	var mapping map[string]string
-	if channel.GetModelMapping() == "" || common.UnmarshalJsonStr(channel.GetModelMapping(), &mapping) != nil {
-		return dto.ChannelModelRouteConfig{}, false
+	raw := channel.GetModelMapping()
+	if raw == "" {
+		return dto.ChannelModelRouteConfig{}, "mapping_empty"
+	}
+	if common.UnmarshalJsonStr(raw, &mapping) != nil {
+		return dto.ChannelModelRouteConfig{}, "mapping_invalid"
 	}
 	if _, ok := mapping[modelName]; !ok {
-		return dto.ChannelModelRouteConfig{}, false
+		return dto.ChannelModelRouteConfig{}, "mapping_model_missing"
 	}
 	config, ok := channel.GetSetting().ModelRouteConfigs[modelName]
-	if !ok || config.Validate(modelName) != nil {
-		return dto.ChannelModelRouteConfig{}, false
+	if !ok {
+		return dto.ChannelModelRouteConfig{}, "route_missing"
 	}
-	return config, true
+	if config.Validate(modelName) != nil {
+		return dto.ChannelModelRouteConfig{}, "priority_invalid"
+	}
+	return config, ""
 }
 
-func (ctx *videoRouteContext) matchChannel(modelName string, video4K bool) *model.Channel {
+// matchChannel 按模型、4K 要求和优先级选出渠道。仅选项查询传入 trace，创建 Key 不记录筛选过程。
+func (ctx *videoRouteContext) matchChannel(modelName string, video4K bool, trace *videoOptionTrace) *model.Channel {
 	if modelName == "" || !ctx.allowsModel(modelName) {
 		return nil
 	}
@@ -81,24 +98,65 @@ func (ctx *videoRouteContext) matchChannel(modelName string, video4K bool) *mode
 	}
 	seen := make(map[int]bool)
 	candidates := make([]candidate, 0)
+	// 步骤1：沿用分组和渠道去重规则，记录实际取得的 ID，区分空候选和读库失败。
+	trace.add("4k=%t", video4K)
 	for _, group := range ctx.groups {
-		for _, channelId := range model.GetEnabledChannelIdsForGroupModel(group, modelName) {
+		ids, lookupErr := model.LookupEnabledChannelIdsForGroupModel(group, modelName)
+		trace.add("group=%q channel_ids=%v", group, ids)
+		if lookupErr != nil {
+			trace.add("reason=channel_ids_query_failed error_type=%T", lookupErr)
+		} else if len(ids) == 0 {
+			trace.add("reason=no_channel_ids")
+		}
+		for _, channelId := range ids {
 			if seen[channelId] {
+				trace.add("channel_id=%d reason=duplicate", channelId)
 				continue
 			}
 			seen[channelId] = true
+			// 步骤2：按原短路顺序记录第一个不符合条件的原因，避免多读取渠道配置。
 			channel, err := model.GetChannelById(channelId, true)
-			if err != nil || channel.Status != common.ChannelStatusEnabled || !VideoKeyBindableChannel(channel) {
+			if err != nil {
+				trace.add("channel_id=%d reason=channel_read_failed error_type=%T", channelId, err)
 				continue
 			}
-			config, ok := videoRouteConfig(channel, modelName)
-			if !ok || config.Priority == nil || (video4K && !config.Supports4K) {
+			if channel.Status != common.ChannelStatusEnabled {
+				trace.add("channel_id=%d reason=disabled status=%d", channelId, channel.Status)
 				continue
 			}
+			// 现有 getter 解码失败会清空对应字段，但可能返回部分结果。单独记录异常，不重复解析或改变判定。
+			previousSettings := channel.OtherSettings
+			bindable := VideoKeyBindableChannel(channel)
+			if previousSettings != channel.OtherSettings {
+				trace.add("channel_id=%d warning=other_settings_invalid", channelId)
+			}
+			if !bindable {
+				trace.add("channel_id=%d reason=asset_protocol_missing type=%d", channelId, channel.Type)
+				continue
+			}
+			hadSetting := channel.Setting != nil
+			config, reason := videoRouteConfig(channel, modelName)
+			if hadSetting && channel.Setting == nil {
+				trace.add("channel_id=%d warning=setting_invalid", channelId)
+			}
+			switch {
+			case reason != "":
+				trace.add("channel_id=%d reason=%s", channelId, reason)
+				continue
+			case config.Priority == nil:
+				trace.add("channel_id=%d reason=priority_missing", channelId)
+				continue
+			case video4K && !config.Supports4K:
+				trace.add("channel_id=%d reason=4k_unsupported", channelId)
+				continue
+			}
+			trace.add("channel_id=%d priority=%d eligible=true", channelId, *config.Priority)
 			candidates = append(candidates, candidate{channel: channel, priority: *config.Priority})
 		}
 	}
+	// 步骤3：记录最终结果，优先级相同时仍选 ID 最小的渠道。
 	if len(candidates) == 0 {
+		trace.add("reason=no_eligible_channel")
 		return nil
 	}
 	sort.Slice(candidates, func(i, j int) bool {
@@ -107,16 +165,17 @@ func (ctx *videoRouteContext) matchChannel(modelName string, video4K bool) *mode
 		}
 		return candidates[i].channel.Id < candidates[j].channel.Id
 	})
+	trace.add("selected_channel_id=%d", candidates[0].channel.Id)
 	return candidates[0].channel
 }
 
 // MatchVideoKeyChannel 在创建视频 Key 时计算一次渠道快照，运行时不得重复调用。
 func MatchVideoKeyChannel(userId int, tokenGroup, modelName string, video4K bool) (*model.Channel, error) {
-	ctx, err := newVideoRouteContext(userId, tokenGroup)
+	ctx, err := newVideoRouteContext(userId, tokenGroup, nil)
 	if err != nil {
 		return nil, err
 	}
-	channel := ctx.matchChannel(modelName, video4K)
+	channel := ctx.matchChannel(modelName, video4K, nil)
 	if channel == nil {
 		return nil, ErrNoVideoKeyChannel
 	}
@@ -125,32 +184,66 @@ func MatchVideoKeyChannel(userId int, tokenGroup, modelName string, video4K bool
 
 // ListVideoKeyOptions 枚举当前用户至少有一个可匹配渠道的视频模型。
 func ListVideoKeyOptions(userId int, tokenGroup string) ([]VideoKeyOption, error) {
-	ctx, err := newVideoRouteContext(userId, tokenGroup)
+	return ListVideoKeyOptionsWithContext(context.Background(), userId, tokenGroup)
+}
+
+// ListVideoKeyOptionsWithContext 按目标用户和指定分组列出视频选项，用请求 ID 关联每个筛选阶段。
+func ListVideoKeyOptionsWithContext(req context.Context, userId int, tokenGroup string) ([]VideoKeyOption, error) {
+	// 步骤1：确认实际分组和代理限制，不记录授权配置或折扣。
+	var scope videoOptionTrace
+	ctx, err := newVideoRouteContext(userId, tokenGroup, &scope)
 	if err != nil {
+		logger.LogWarn(req, fmt.Sprintf("video-options stage=scope user_id=%d%s", userId, scope.String()))
 		return nil, err
 	}
+	logger.LogInfo(req, fmt.Sprintf("video-options stage=scope user_id=%d%s groups=%q allowlist_enabled=%t",
+		userId, scope.String(), ctx.groups, len(ctx.allowed) > 0))
+
+	// 步骤2：区分分组没有模型、未识别为视频、代理未授权和查询异常。
 	modelSet := make(map[string]bool)
 	for _, group := range ctx.groups {
-		for _, modelName := range model.GetGroupEnabledModels(group) {
-			if model.IsVideoModelName(modelName) && ctx.allowsModel(modelName) {
-				modelSet[modelName] = true
-			}
+		models, lookupErr := model.LookupGroupEnabledModels(group)
+		if lookupErr != nil {
+			logger.LogWarn(req, fmt.Sprintf("video-options stage=models user_id=%d group=%q reason=models_query_failed error_type=%T", userId, group, lookupErr))
 		}
+		var denied []string
+		candidates := 0
+		for _, modelName := range models {
+			if !model.IsVideoModelName(modelName) {
+				continue
+			}
+			if !ctx.allowsModel(modelName) {
+				denied = append(denied, modelName)
+				continue
+			}
+			candidates++
+			modelSet[modelName] = true
+		}
+		logger.LogInfo(req, fmt.Sprintf("video-options stage=models user_id=%d group=%q enabled=%d non_video=%d agent_denied=%q candidates=%d",
+			userId, group, len(models), len(models)-candidates-len(denied), denied, candidates))
 	}
 	modelNames := make([]string, 0, len(modelSet))
 	for modelName := range modelSet {
 		modelNames = append(modelNames, modelName)
 	}
 	sort.Strings(modelNames)
+	// 步骤3：先匹配普通渠道；仅已入选的模型才探测 4K，后者失败不影响是否展示。
+	source := "abilities"
+	if common.MemoryCacheEnabled {
+		source = "memory"
+	}
 	options := make([]VideoKeyOption, 0, len(modelNames))
 	for _, modelName := range modelNames {
-		if ctx.matchChannel(modelName, false) == nil {
-			continue
+		var trace videoOptionTrace
+		included := ctx.matchChannel(modelName, false, &trace) != nil
+		if included {
+			options = append(options, VideoKeyOption{
+				Model:      modelName,
+				Supports4K: ctx.matchChannel(modelName, true, &trace) != nil,
+			})
 		}
-		options = append(options, VideoKeyOption{
-			Model:      modelName,
-			Supports4K: ctx.matchChannel(modelName, true) != nil,
-		})
+		logger.LogInfo(req, fmt.Sprintf("video-options stage=match user_id=%d model=%q source=%s included=%t%s",
+			userId, modelName, source, included, trace.String()))
 	}
 	return options, nil
 }
@@ -164,7 +257,7 @@ func ValidateVideoTokenChannel(token *model.Token, channelID int) error {
 	if err != nil {
 		return err
 	}
-	ctx, err := newVideoRouteContext(token.UserId, token.Group)
+	ctx, err := newVideoRouteContext(token.UserId, token.Group, nil)
 	if err != nil {
 		return err
 	}
@@ -181,9 +274,21 @@ func ValidateVideoTokenChannel(token *model.Token, channelID int) error {
 	if !enabled {
 		return fmt.Errorf("渠道 %d 不支持密钥分组和模型 %s", channelID, token.VideoModel)
 	}
-	config, ok := videoRouteConfig(channel, token.VideoModel)
-	if !ok || (token.Video4K && !config.Supports4K) {
+	config, reason := videoRouteConfig(channel, token.VideoModel)
+	if reason != "" || (token.Video4K && !config.Supports4K) {
 		return fmt.Errorf("渠道 %d 不支持密钥模型 %s 或所需分辨率", channelID, token.VideoModel)
 	}
 	return nil
+}
+
+// videoOptionTrace 汇总单个模型的普通和 4K 匹配记录，每个模型只写一条日志。
+type videoOptionTrace struct {
+	strings.Builder
+}
+
+// add 仅追加 ID、分组、状态和预定义原因，不写入渠道配置或错误正文。
+func (t *videoOptionTrace) add(format string, args ...any) {
+	if t != nil {
+		fmt.Fprintf(&t.Builder, " ["+format+"]", args...)
+	}
 }
