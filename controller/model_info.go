@@ -3,11 +3,15 @@ package controller
 import (
 	"fmt"
 	"net/http"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -17,10 +21,23 @@ import (
 // 但仍拒绝荒谬值，避免管理页误填（如把字节数当 token 数）污染对外接口。
 const maxModelInfoTokens = 100_000_000
 
+// 万相、海螺等视频模型有时仅以 i2v、t2v 等标记区分，不能把同系列的 t2i 图片模型一起过滤。
+var canvasVideoTaskPattern = regexp.MustCompile(`(?i)(^|[-_./])(t2v|i2v|s2v|r2v|v2v|kf2v)([-_./]|$)`)
+
 // ListModelsInfo GET /v1/modelsinfo?type=all|text|image|video
 // 基于 /v1/models 的可见范围，额外过滤仅针对本接口禁用的模型并返回模态分类；
 // 上下文窗口与最大输出 token 数仅语言模型携带，且仅管理员配置过的模型才有。
 func ListModelsInfo(c *gin.Context) {
+	listModelsInfo(c, "")
+}
+
+// ListCanvasModelsInfo 返回画布模型目录，视频仅展示当前密钥有权查看的指定型号。
+func ListCanvasModelsInfo(c *gin.Context) {
+	listModelsInfo(c, "doubao-seedance-2.0")
+}
+
+// listModelsInfo 按 type 返回当前密钥可见的模型信息。allowedVideoModel 由路由指定，空值保留原目录。
+func listModelsInfo(c *gin.Context, allowedVideoModel string) {
 	typeParam := strings.ToLower(strings.TrimSpace(c.DefaultQuery("type", "all")))
 	switch typeParam {
 	case "all", model.ModelCategoryText, model.ModelCategoryImage, model.ModelCategoryVideo:
@@ -71,6 +88,13 @@ func ListModelsInfo(c *gin.Context) {
 			continue
 		}
 		base := buildOpenAIModel(modelName, ownerByModel)
+		// 仅收窄画布结果，避免未被通用分类识别的视频模型混入 all 或 text。
+		if allowedVideoModel != "" && modelName != allowedVideoModel &&
+			(category == model.ModelCategoryVideo ||
+				slices.Contains(base.SupportedEndpointTypes, constant.EndpointTypeOpenAIVideo) ||
+				canvasVideoTaskPattern.MatchString(modelName)) {
+			continue
+		}
 		item := dto.ModelsInfoItem{
 			Id:      base.Id,
 			Object:  base.Object,
@@ -90,6 +114,9 @@ func ListModelsInfo(c *gin.Context) {
 		}
 		item.Input = item.InputModalities
 		data = append(data, item)
+	}
+	if allowedVideoModel != "" {
+		logger.LogDebug(c, "canvas models: token_id=%d type=%s count=%d", c.GetInt("token_id"), typeParam, len(data))
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
