@@ -2,7 +2,9 @@ package controller
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -206,7 +208,7 @@ func getModelListGroups(c *gin.Context) (modelListGroups, error) {
 }
 
 func ListModels(c *gin.Context, modelType int) {
-	userModelNames, groups, err := listUserModelNames(c)
+	userModelNames, groups, err := listUserModelNames(c, false)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
@@ -270,9 +272,9 @@ func ListModels(c *gin.Context, modelType int) {
 	}
 }
 
-// listUserModelNames 计算令牌可见模型清单，/v1/models 与 /v1/modelsinfo 共用，
-// 保证两个接口的可见范围（分组、令牌模型限制、计费配置门槛、代理白名单）一致。
-func listUserModelNames(c *gin.Context) ([]string, modelListGroups, error) {
+// listUserModelNames 默认按令牌列出模型。仅画布汇总目录按账号可用分组查询，
+// 两种范围共用计费配置门槛和代理白名单，不改变请求上下文中的令牌权限。
+func listUserModelNames(c *gin.Context, accountScope bool) ([]string, modelListGroups, error) {
 	acceptUnsetRatioModel := operation_setting.SelfUseModeEnabled
 	if !acceptUnsetRatioModel {
 		userId := c.GetInt("id")
@@ -289,9 +291,8 @@ func listUserModelNames(c *gin.Context) ([]string, modelListGroups, error) {
 	if err != nil {
 		return nil, modelListGroups{}, err
 	}
-	ownerGroups := groups.ownerGroups
 	modelLimitEnable := common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled)
-	if modelLimitEnable {
+	if modelLimitEnable && !accountScope {
 		s, ok := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)
 		var tokenModelLimit map[string]bool
 		if ok {
@@ -309,8 +310,14 @@ func listUserModelNames(c *gin.Context) ([]string, modelListGroups, error) {
 		}
 	} else {
 		var models []string
-		if groups.tokenGroup == "auto" {
-			for _, autoGroup := range ownerGroups {
+		if accountScope {
+			groups.ownerGroups = slices.Sorted(maps.Keys(service.GetUserUsableGroups(groups.userGroup)))
+			models, err = model.LookupEnabledModelsForGroups(groups.ownerGroups)
+			if err != nil {
+				return nil, modelListGroups{}, err
+			}
+		} else if groups.tokenGroup == "auto" {
+			for _, autoGroup := range groups.ownerGroups {
 				groupModels := model.GetGroupEnabledModels(autoGroup)
 				for _, g := range groupModels {
 					if !common.StringsContains(models, g) {
@@ -319,7 +326,7 @@ func listUserModelNames(c *gin.Context) ([]string, modelListGroups, error) {
 				}
 			}
 		} else {
-			models = model.GetGroupEnabledModels(ownerGroups[0])
+			models = model.GetGroupEnabledModels(groups.ownerGroups[0])
 		}
 		for _, modelName := range models {
 			if !acceptUnsetRatioModel {

@@ -325,6 +325,29 @@ func SearchUserTokens(userId int, keyword string, token string, offset int, limi
 	return tokens, total, nil
 }
 
+// GetUserVideoKeyModels 只读取本人有效视频 Key 的绑定型号，同型号的普通和 4K Key 合并。
+// 沿用 checkTokenUsable 的状态、过期和额度判断，目录查询不回写令牌、不读取密钥明文。
+func GetUserVideoKeyModels(userID int) (map[string]bool, error) {
+	if userID <= 0 {
+		return nil, ErrTokenInvalid
+	}
+	var names []string
+	err := DB.Model(&Token{}).
+		Where("user_id = ? AND key_type = ? AND status = ?", userID, TokenKeyTypeVideo, common.TokenStatusEnabled).
+		Where("video_model <> ''").
+		Where("(expired_time = -1 OR expired_time >= ?)", common.GetTimestamp()).
+		Where("(unlimited_quota = ? OR remain_quota > 0)", true).
+		Distinct("video_model").Pluck("video_model", &names).Error
+	if err != nil {
+		return nil, err
+	}
+	models := make(map[string]bool, len(names))
+	for _, name := range names {
+		models[name] = true
+	}
+	return models, nil
+}
+
 // checkTokenUsable 校验令牌可用性（状态/过期/额度）。返回 ErrTokenInvalid 表示不可用。
 // 非 Redis 模式下顺带把过期/耗尽状态落库，与既有 ValidateUserToken 行为一致。
 // ValidateUserToken（sk- 密钥）与 ValidateTokenByAccessKey（Ark AK）共用本校验，避免重复。

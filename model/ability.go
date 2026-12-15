@@ -54,6 +54,17 @@ func LookupGroupEnabledModels(group string) ([]string, error) {
 	return models, err
 }
 
+// LookupEnabledModelsForGroups 一次查询指定分组的启用模型，跨分组、跨渠道去重。
+func LookupEnabledModelsForGroups(groups []string) ([]string, error) {
+	if len(groups) == 0 {
+		return nil, nil
+	}
+	var models []string
+	err := DB.Model(&Ability{}).Where(commonGroupCol+" IN ? AND enabled = ?", groups, true).
+		Distinct("model").Order("model").Pluck("model", &models).Error
+	return models, err
+}
+
 func GetEnabledModels() []string {
 	var models []string
 	// Find distinct models

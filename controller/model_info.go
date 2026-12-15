@@ -31,14 +31,18 @@ func ListModelsInfo(c *gin.Context) {
 	listModelsInfo(c, false)
 }
 
-// ListCanvasModelsInfo 按密钥类型及授权范围返回画布目录，不额外指定视频型号。
+// ListCanvasModelsInfo 显式 type=all 时汇总账号目录，其他查询沿用当前密钥的范围。
 func ListCanvasModelsInfo(c *gin.Context) {
 	listModelsInfo(c, true)
 }
 
-// listModelsInfo 按 type 返回当前密钥可见的模型信息。仅画布入口按密钥类别和绑定型号过滤。
+// listModelsInfo 按请求范围筛选模型，画布和通用目录共用原有的扁平响应结构。
 func listModelsInfo(c *gin.Context, canvas bool) {
-	typeParam := strings.ToLower(strings.TrimSpace(c.DefaultQuery("type", "all")))
+	rawType, explicitType := c.GetQuery("type")
+	typeParam := "all"
+	if explicitType {
+		typeParam = strings.ToLower(strings.TrimSpace(rawType))
+	}
 	switch typeParam {
 	case "all", model.ModelCategoryText, model.ModelCategoryImage, model.ModelCategoryVideo:
 	default:
@@ -51,9 +55,17 @@ func listModelsInfo(c *gin.Context, canvas bool) {
 		return
 	}
 
-	// 步骤1：沿用通用目录的分组、模型白名单和计费配置过滤。
-	userModelNames, groups, err := listUserModelNames(c)
+	// 步骤1：仅显式请求画布全量目录时，使用账号范围，避免视频 Key 的单模型白名单截断目录。
+	keyType := c.GetString("token_key_type")
+	canvasAll := canvas && explicitType && typeParam == "all" &&
+		slices.Contains([]string{"", model.TokenKeyTypeLanguage, model.TokenKeyTypeImage, model.TokenKeyTypeVideo}, keyType)
+	userModelNames, groups, err := listUserModelNames(c, canvasAll)
 	if err != nil {
+		if canvasAll {
+			logger.LogError(c, fmt.Sprintf("canvas models: user_id=%d stage=groups error_type=%T", c.GetInt("id"), err))
+			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "get canvas models failed"})
+			return
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": "get user group failed",
@@ -61,10 +73,17 @@ func listModelsInfo(c *gin.Context, canvas bool) {
 		return
 	}
 
-	// 步骤2：仅画布目录按密钥类型收窄范围，视频密钥还需匹配绑定型号。
-	var keyType, keyCategory, boundVideoModel string
-	if canvas {
-		keyType = c.GetString("token_key_type")
+	// 步骤2：汇总时只展示本人已配置视频 Key 的型号。单类和缺省查询仍按当前密钥过滤。
+	var keyCategory, boundVideoModel string
+	var videoKeyModels map[string]bool
+	if canvasAll {
+		videoKeyModels, err = model.GetUserVideoKeyModels(c.GetInt("id"))
+		if err != nil {
+			logger.LogError(c, fmt.Sprintf("canvas models: user_id=%d stage=video_keys error_type=%T", c.GetInt("id"), err))
+			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "get video key models failed"})
+			return
+		}
+	} else if canvas {
 		switch keyType {
 		case "": // 存量通用密钥保留原有分类范围。
 		case model.TokenKeyTypeLanguage:
@@ -103,7 +122,7 @@ func listModelsInfo(c *gin.Context, canvas bool) {
 		ownerByModel = getPreferredModelOwners(userModelNames, groups.ownerGroups)
 	}
 
-	// 步骤3：请求类型与密钥类别取交集，类型不匹配时仍返回空列表。
+	// 步骤3：保留目录禁用规则、模型元数据和视频分类。
 	var returnedVideoModels []string
 	data := make([]dto.ModelsInfoItem, 0, len(userModelNames))
 	for _, modelName := range userModelNames {
@@ -113,10 +132,13 @@ func listModelsInfo(c *gin.Context, canvas bool) {
 		}
 		base := buildOpenAIModel(modelName, ownerByModel)
 		category := model.GetModelCategory(modelName)
-		// 画布先识别只带视频端点或任务标记的模型，避免将其返回给语言密钥。
+		// 已绑定视频 Key 的自定义型号可能没有视频关键词或端点标记。
 		if canvas && category != model.ModelCategoryVideo &&
-			(slices.Contains(base.SupportedEndpointTypes, constant.EndpointTypeOpenAIVideo) || canvasVideoTaskPattern.MatchString(modelName)) {
+			(videoKeyModels[modelName] || slices.Contains(base.SupportedEndpointTypes, constant.EndpointTypeOpenAIVideo) || canvasVideoTaskPattern.MatchString(modelName)) {
 			category = model.ModelCategoryVideo
+		}
+		if canvasAll && category == model.ModelCategoryVideo && !videoKeyModels[modelName] {
+			continue
 		}
 		if (typeParam != "all" && category != typeParam) || (keyCategory != "" && category != keyCategory) {
 			continue
@@ -145,8 +167,8 @@ func listModelsInfo(c *gin.Context, canvas bool) {
 		}
 	}
 	if canvas {
-		logger.LogInfo(c, fmt.Sprintf("canvas models: token_id=%d key_type=%q type=%s bound_video_model=%q returned_video_models=%q count=%d",
-			c.GetInt("token_id"), keyType, typeParam, boundVideoModel, returnedVideoModels, len(data)))
+		logger.LogInfo(c, fmt.Sprintf("canvas models: token_id=%d key_type=%q type=%s account_scope=%t bound_video_model=%q returned_video_models=%q count=%d",
+			c.GetInt("token_id"), keyType, typeParam, canvasAll, boundVideoModel, returnedVideoModels, len(data)))
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
