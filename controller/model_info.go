@@ -21,26 +21,23 @@ import (
 // 但仍拒绝荒谬值，避免管理页误填（如把字节数当 token 数）污染对外接口。
 const maxModelInfoTokens = 100_000_000
 
-// 画布目录只允许返回此视频型号，必须与桌面登录签发的视频 Key 绑定型号一致。
-const canvasVideoModel = "doubao-seedance-2.0"
-
-// 万相、海螺等视频模型有时仅以 i2v、t2v 等标记区分，不能把同系列的 t2i 图片模型一起过滤。
+// 画布按任务标记区分 i2v、t2v 等视频模型和同系列的 t2i 图片模型。
 var canvasVideoTaskPattern = regexp.MustCompile(`(?i)(^|[-_./])(t2v|i2v|s2v|r2v|v2v|kf2v)([-_./]|$)`)
 
 // ListModelsInfo GET /v1/modelsinfo?type=all|text|image|video
 // 基于 /v1/models 的可见范围，额外过滤仅针对本接口禁用的模型并返回模态分类；
 // 上下文窗口与最大输出 token 数仅语言模型携带，且仅管理员配置过的模型才有。
 func ListModelsInfo(c *gin.Context) {
-	listModelsInfo(c, "")
+	listModelsInfo(c, false)
 }
 
-// ListCanvasModelsInfo 按密钥类型返回画布模型目录，type=all 也只展示该密钥可见的类别。
+// ListCanvasModelsInfo 按密钥类型及授权范围返回画布目录，不额外指定视频型号。
 func ListCanvasModelsInfo(c *gin.Context) {
-	listModelsInfo(c, canvasVideoModel)
+	listModelsInfo(c, true)
 }
 
-// listModelsInfo 按 type 返回当前密钥可见的模型信息。allowedVideoModel 由路由指定，空值保留原目录。
-func listModelsInfo(c *gin.Context, allowedVideoModel string) {
+// listModelsInfo 按 type 返回当前密钥可见的模型信息。仅画布入口按密钥类别和绑定型号过滤。
+func listModelsInfo(c *gin.Context, canvas bool) {
 	typeParam := strings.ToLower(strings.TrimSpace(c.DefaultQuery("type", "all")))
 	switch typeParam {
 	case "all", model.ModelCategoryText, model.ModelCategoryImage, model.ModelCategoryVideo:
@@ -65,8 +62,8 @@ func listModelsInfo(c *gin.Context, allowedVideoModel string) {
 	}
 
 	// 步骤2：仅画布目录按密钥类型收窄范围，视频密钥还需匹配绑定型号。
-	var keyType, keyCategory string
-	if allowedVideoModel != "" {
+	var keyType, keyCategory, boundVideoModel string
+	if canvas {
 		keyType = c.GetString("token_key_type")
 		switch keyType {
 		case "": // 存量通用密钥保留原有分类范围。
@@ -76,8 +73,11 @@ func listModelsInfo(c *gin.Context, allowedVideoModel string) {
 			keyCategory = model.ModelCategoryImage
 		case model.TokenKeyTypeVideo:
 			keyCategory = model.ModelCategoryVideo
-			if c.GetString("token_video_model") != allowedVideoModel {
+			boundVideoModel = c.GetString("token_video_model")
+			if boundVideoModel == "" || !slices.Contains(userModelNames, boundVideoModel) {
 				userModelNames = nil
+			} else {
+				userModelNames = []string{boundVideoModel}
 			}
 		default:
 			userModelNames = nil
@@ -104,23 +104,21 @@ func listModelsInfo(c *gin.Context, allowedVideoModel string) {
 	}
 
 	// 步骤3：请求类型与密钥类别取交集，类型不匹配时仍返回空列表。
-	var returnedVideoModel string
+	var returnedVideoModels []string
 	data := make([]dto.ModelsInfoItem, 0, len(userModelNames))
 	for _, modelName := range userModelNames {
 		// 仅在信息接口过滤，不修改共用模型清单和渠道路由状态。
 		if info, ok := infoMap[modelName]; ok && info.Enabled != nil && !*info.Enabled {
 			continue
 		}
-		category := model.GetModelCategory(modelName)
-		if (typeParam != "all" && category != typeParam) || (keyCategory != "" && category != keyCategory) {
-			continue
-		}
 		base := buildOpenAIModel(modelName, ownerByModel)
-		// 仅收窄画布结果，避免未被通用分类识别的视频模型混入 all 或 text。
-		if allowedVideoModel != "" && modelName != allowedVideoModel &&
-			(category == model.ModelCategoryVideo ||
-				slices.Contains(base.SupportedEndpointTypes, constant.EndpointTypeOpenAIVideo) ||
-				canvasVideoTaskPattern.MatchString(modelName)) {
+		category := model.GetModelCategory(modelName)
+		// 画布先识别只带视频端点或任务标记的模型，避免将其返回给语言密钥。
+		if canvas && category != model.ModelCategoryVideo &&
+			(slices.Contains(base.SupportedEndpointTypes, constant.EndpointTypeOpenAIVideo) || canvasVideoTaskPattern.MatchString(modelName)) {
+			category = model.ModelCategoryVideo
+		}
+		if (typeParam != "all" && category != typeParam) || (keyCategory != "" && category != keyCategory) {
 			continue
 		}
 		item := dto.ModelsInfoItem{
@@ -142,13 +140,13 @@ func listModelsInfo(c *gin.Context, allowedVideoModel string) {
 		}
 		item.Input = item.InputModalities
 		data = append(data, item)
-		if allowedVideoModel != "" && modelName == allowedVideoModel {
-			returnedVideoModel = modelName
+		if canvas && category == model.ModelCategoryVideo {
+			returnedVideoModels = append(returnedVideoModels, modelName)
 		}
 	}
-	if allowedVideoModel != "" {
-		logger.LogInfo(c, fmt.Sprintf("canvas models: token_id=%d key_type=%q type=%s allowed_video_model=%s returned_video_model=%q count=%d",
-			c.GetInt("token_id"), keyType, typeParam, allowedVideoModel, returnedVideoModel, len(data)))
+	if canvas {
+		logger.LogInfo(c, fmt.Sprintf("canvas models: token_id=%d key_type=%q type=%s bound_video_model=%q returned_video_models=%q count=%d",
+			c.GetInt("token_id"), keyType, typeParam, boundVideoModel, returnedVideoModels, len(data)))
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
