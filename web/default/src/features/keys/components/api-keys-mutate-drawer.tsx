@@ -419,8 +419,15 @@ export function ApiKeysMutateDrawer({
                           <Select
                             value={field.value}
                             onValueChange={(value) => {
+                              // 仅在选择模型时应用默认值，避免刷新选项时覆盖手动取消。
+                              const option = videoOptions.find(
+                                (item) => item.model === value
+                              )
                               field.onChange(value)
-                              form.setValue('video_4k', false)
+                              form.setValue(
+                                'video_4k',
+                                option?.supports_4k === true
+                              )
                             }}
                             disabled={
                               isLoadingVideoOptions || videoOptions.length === 0
