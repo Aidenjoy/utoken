@@ -213,8 +213,14 @@ func getOrCreateDesktopImageKey(account *User, now int64) string {
 		}
 		// 步骤3：图片密钥无需绑定视频渠道，也不依赖网关的视频字段。
 		stage = "create"
-		var err error
-		image, err = newDesktopMediaToken(tx, owner.Id, owner.Group, TokenKeyTypeImage, canvasImageKeyName, now)
+		slots, err := desktopMediaTokenSlots(tx, owner.Id)
+		if err != nil {
+			return err
+		}
+		if slots <= 0 {
+			return errors.New("token limit reached")
+		}
+		image, err = newDesktopMediaToken(owner.Id, owner.Group, TokenKeyTypeImage, canvasImageKeyName, now)
 		if err != nil {
 			return err
 		}
@@ -233,16 +239,17 @@ func (token *Token) usableDesktopKey(now int64) bool {
 		(token.ExpiredTime == -1 || token.ExpiredTime >= now) && (token.UnlimitedQuota || token.RemainQuota > 0)
 }
 
-// newDesktopMediaToken 在账号已锁定的事务中校验密钥上限，构造与画布按需申请一致的密钥。
-// 调用方补全对应类型的限制后再写入，确保视频密钥不会以未绑定状态落库。
-func newDesktopMediaToken(tx *gorm.DB, userID int, group, keyType, name string, now int64) (Token, error) {
+// desktopMediaTokenSlots 在账号已锁定的事务内计算剩余名额，批量签发时只查一次。
+func desktopMediaTokenSlots(tx *gorm.DB, userID int) (int64, error) {
 	var count int64
 	if err := tx.Model(&Token{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
-		return Token{}, err
+		return 0, err
 	}
-	if count >= int64(operation_setting.GetMaxUserTokens()) {
-		return Token{}, errors.New("token limit reached")
-	}
+	return int64(operation_setting.GetMaxUserTokens()) - count, nil
+}
+
+// newDesktopMediaToken 为已确认有名额的账号构造画布密钥，由调用方补齐模型和渠道限制后写入。
+func newDesktopMediaToken(userID int, group, keyType, name string, now int64) (Token, error) {
 	key, err := common.GenerateKey()
 	if err != nil {
 		return Token{}, err

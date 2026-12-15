@@ -149,7 +149,7 @@ body{background:#09090b;color:#fafafa}
 <span class="avatar">{{.Initial}}</span>
 <div class="who">
 <strong>{{.Username}}</strong>
-<span>授权后，客户端将获得登录会话。系统会按账号权限创建或复用语言、画布图片和 Seedance 2.0 视频密钥，并交给客户端。</span>
+<span>授权后，客户端将获得登录会话、语言和画布图片密钥。系统还会为账号有权使用的每个视频模型创建或复用密钥，并将这些密钥交给客户端。支持 4K 时优先签发 4K 密钥。</span>
 </div>
 </div>
 <form method="post" action="{{.AuthorizePath}}">
@@ -276,7 +276,7 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 	c.Redirect(http.StatusSeeOther, a.RedirectURI+"?"+params.Encode())
 }
 
-// DesktopExchange 校验 PKCE 授权码并返回会话及模型密钥。视频密钥仅在授权成功后按需签发。
+// DesktopExchange 校验 PKCE 授权码并返回会话及各模型密钥，保留旧客户端的单视频密钥字段。
 func DesktopExchange(c *gin.Context) {
 	var form struct {
 		GrantType   string `form:"grant_type"`
@@ -323,15 +323,19 @@ func DesktopExchange(c *gin.Context) {
 		if account.Group == "auto" {
 			groups = service.GetUserAutoGroup(account.Group)
 		}
-		// 目录范围独立于密钥签发结果，避免客户端在视频密钥暂不可用时回退到其他模型。
+		videoKeys := model.GetOrCreateDesktopVideoKeys(c.Request.Context(), account, groups, now)
+		payload["video_api_keys"] = videoKeys
+		// 旧客户端只认识 Seedance 2.0。两档同时存在时，列表中 4K 在前。
 		payload["video_model"] = model.CanvasVideoModel
-		videoKey, video4K := model.GetOrCreateDesktopVideoKey(c.Request.Context(), account, groups, now)
-		if videoKey != "" {
-			payload["video_api_key"] = "sk-" + videoKey
-			payload["video_4k"] = video4K
+		for _, video := range videoKeys {
+			if video.Model == model.CanvasVideoModel {
+				payload["video_api_key"] = video.APIKey
+				payload["video_4k"] = video.Video4K
+				break
+			}
 		}
-		common.SysLog(fmt.Sprintf("desktop authorization user_id=%d canvas_image_key_returned=%t canvas_video_key_returned=%t video_4k=%t",
-			account.Id, keys.Image != "", videoKey != "", video4K))
+		common.SysLog(fmt.Sprintf("desktop authorization user_id=%d canvas_image_key_returned=%t canvas_video_key_returned=%t video_4k=%t video_key_count=%d",
+			account.Id, keys.Image != "", len(videoKeys) > 0, payload["video_4k"] == true, len(videoKeys)))
 	}
 	c.Header("Cache-Control", "no-store")
 	c.Header("Pragma", "no-cache")
