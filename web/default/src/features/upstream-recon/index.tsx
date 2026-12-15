@@ -80,7 +80,7 @@ function getDefaultRange(): { start: Date; end: Date } {
 }
 
 function formatReconAmount(value: number): string {
-  return formatLocalCurrencyAmount(value, { digitsSmall: 6, digitsLarge: 4 })
+  return formatLocalCurrencyAmount(value, { digitsSmall: 8, digitsLarge: 8 })
 }
 
 /**

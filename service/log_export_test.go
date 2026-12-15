@@ -16,7 +16,7 @@ import (
 )
 
 // setupLogExportCurrency 固定 CNY/汇率 1/QuotaPerUnit 500000，
-// 使导出金额可断言精确字符串（quota 10000 → 0.020000）。
+// 使导出金额可断言精确字符串（quota 10000 → 0.02000000）。
 func setupLogExportCurrency(t *testing.T) {
 	t.Helper()
 	gs := operation_setting.GetGeneralSetting()
@@ -142,13 +142,13 @@ func TestLogExportUsageCSV(t *testing.T) {
 	assert.Equal(t, "req-1", rows[1][0], "请求 ID 在时间列前")
 	assert.Equal(t, "up-1", rows[1][1], "上游请求 ID 紧随请求 ID")
 	assert.Equal(t, []string{"100", "50", "0", "1", "100", "50", "0"}, rows[1][5:12], "无缩放行原始=计费、费率 1，缓存 0")
-	assert.Equal(t, "0.020000", rows[1][12])
-	assert.Equal(t, "0.010000", rows[1][13])
-	assert.Equal(t, "0.008000", rows[1][14])
-	assert.Equal(t, "0.012000", rows[1][15], "利润=费用−渠道实收")
+	assert.Equal(t, "0.02000000", rows[1][12])
+	assert.Equal(t, "0.01000000", rows[1][13])
+	assert.Equal(t, "0.00800000", rows[1][14])
+	assert.Equal(t, "0.01200000", rows[1][15], "利润=费用−渠道实收")
 	assert.NotContains(t, rows[1][12], "¥", "金额单元格不带符号（Excel 货币自动格式仅 2 位小数）")
 	assert.Contains(t, rows[1][16], "余额抵扣")
-	assert.Equal(t, "-0.020000", rows[2][12], "退款行费用带负号")
+	assert.Equal(t, "-0.02000000", rows[2][12], "退款行费用带负号")
 	assert.Contains(t, rows[2][16], "余额回补")
 	assert.Equal(t, "req-3", rows[3][0])
 	assert.Empty(t, rows[3][13], "无快照应收留空")
@@ -179,10 +179,20 @@ func TestLogExportTaskCSV(t *testing.T) {
 	require.Len(t, rows, 2)
 	assert.Equal(t, []string{"提交时间", "任务 ID", "平台", "操作", "渠道", "模型", "状态", "费用(¥)", "渠道应收(¥)", "渠道实收(¥)", "利润(¥)", "优惠状态"}, rows[0], "表头列名与任务日志页表格列名一致")
 	assert.Equal(t, task.TaskID, rows[1][1])
-	assert.Equal(t, "0.016000", rows[1][7])
-	assert.Equal(t, "0.006000", rows[1][8], "老任务无应收列回退实收")
-	assert.Equal(t, "0.006000", rows[1][9])
-	assert.Equal(t, "0.010000", rows[1][10])
+	assert.Equal(t, "0.01600000", rows[1][7])
+	assert.Equal(t, "0.00600000", rows[1][8], "老任务无应收列回退实收")
+	assert.Equal(t, "0.00600000", rows[1][9])
+	assert.Equal(t, "0.01000000", rows[1][10])
+}
+
+// TestLogExportAmountPrecision 金额保留 8 位小数：汇率 7.3 下存在 7 位小数
+// 金额（quota 1 → 0.0000146），不得按 6 位舍入成 0.000015。
+func TestLogExportAmountPrecision(t *testing.T) {
+	setupLogExportCurrency(t)
+	operation_setting.USDExchangeRate = 7.3
+	assert.Equal(t, "0.00001460", logExportAmount(1))
+	assert.Equal(t, "-0.00001460", logExportAmount(-1))
+	assert.Equal(t, "0.14600000", logExportAmount(10000))
 }
 
 // TestLogExportCancel 取消控制：每批重读 payload，取消后任务失败、半成品回收。

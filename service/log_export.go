@@ -301,7 +301,7 @@ func writeLogExportBatch(writer *csv.Writer, rows [][]string) error {
 	return writer.Error()
 }
 
-// logExportAmount 金额列纯数字（6 位小数，TOKENS 展示为整数额度）。
+// logExportAmount 金额列纯数字（8 位小数，TOKENS 展示为整数额度）。
 // 带货币符号的单元格会被 Excel 自动转成货币格式（仅 2 位小数），
 // 小额费用全显示成 0.00；符号改放表头，单元格保留全精度且可直接求和。
 func logExportAmount(quota int) string {
@@ -309,7 +309,7 @@ func logExportAmount(quota int) string {
 		return strconv.Itoa(quota)
 	}
 	usd := float64(quota) / common.QuotaPerUnit
-	return strconv.FormatFloat(usd*operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate), 'f', 6, 64)
+	return strconv.FormatFloat(usd*operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate), 'f', 8, 64)
 }
 
 // logExportAmountHeader 金额表头缀当前展示币种单位（TOKENS 展示为额度）。
