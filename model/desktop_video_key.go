@@ -61,7 +61,7 @@ func (v *desktopVideoToken) loginKey() DesktopVideoKey {
 }
 
 // GetOrCreateDesktopVideoKeys 按账号分组和换码时间复用或签发画布视频密钥。
-// 每个模型只补齐首选档位，已有普通密钥与新增 4K 密钥同时返回，同模型 4K 在前。
+// 每个模型只补齐首选档位，最多返回一把可用密钥，优先 4K。
 func GetOrCreateDesktopVideoKeys(ctx context.Context, account *User, groups []string, now int64) []DesktopVideoKey {
 	keys := make([]DesktopVideoKey, 0)
 	if account == nil || account.Id <= 0 || account.Group == "" || len(groups) == 0 {
@@ -209,6 +209,7 @@ func GetOrCreateDesktopVideoKeys(ctx context.Context, account *User, groups []st
 				account.Id, pending[i].VideoModel, pending[i].ChannelId, pending[i].Video4K))
 		}
 	}
+	// 步骤6：合并已生效的密钥后再按模型选取首条，确保新建 4K 回滚时仍能返回已有普通密钥。
 	slices.SortFunc(keys, func(a, b DesktopVideoKey) int {
 		if a.Model != b.Model {
 			return strings.Compare(a.Model, b.Model)
@@ -221,7 +222,9 @@ func GetOrCreateDesktopVideoKeys(ctx context.Context, account *User, groups []st
 		}
 		return 1
 	})
-	return keys
+	return slices.CompactFunc(keys, func(a, b DesktopVideoKey) bool {
+		return a.Model == b.Model
+	})
 }
 
 // desktopVideoRoutes 在账号启用的分组、代理授权和渠道能力交集内，按模型生成独立的绑定与新建选项。

@@ -325,7 +325,7 @@ func DesktopExchange(c *gin.Context) {
 		}
 		videoKeys := model.GetOrCreateDesktopVideoKeys(c.Request.Context(), account, groups, now)
 		payload["video_api_keys"] = videoKeys
-		// 旧客户端只认识 Seedance 2.0。两档同时存在时，列表中 4K 在前。
+		// 旧客户端只认识 Seedance 2.0，单密钥字段沿用列表为该模型选出的同一把密钥。
 		payload["video_model"] = model.CanvasVideoModel
 		for _, video := range videoKeys {
 			if video.Model == model.CanvasVideoModel {
