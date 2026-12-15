@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -14,6 +15,11 @@ import (
 )
 
 var ErrNoVideoKeyChannel = errors.New("当前模型和分辨率暂无可用渠道，请联系管理员")
+
+const (
+	videoMappingEmpty        = "mapping_empty"
+	videoMappingModelMissing = "mapping_model_missing"
+)
 
 // VideoKeyOption 只暴露用户创建视频 Key 所需的模型能力，不包含渠道路由配置。
 type VideoKeyOption struct {
@@ -69,13 +75,13 @@ func videoRouteConfig(channel *model.Channel, modelName string) (dto.ChannelMode
 	var mapping map[string]string
 	raw := channel.GetModelMapping()
 	if raw == "" {
-		return dto.ChannelModelRouteConfig{}, "mapping_empty"
+		return dto.ChannelModelRouteConfig{}, videoMappingEmpty
 	}
 	if common.UnmarshalJsonStr(raw, &mapping) != nil {
 		return dto.ChannelModelRouteConfig{}, "mapping_invalid"
 	}
 	if _, ok := mapping[modelName]; !ok {
-		return dto.ChannelModelRouteConfig{}, "mapping_model_missing"
+		return dto.ChannelModelRouteConfig{}, videoMappingModelMissing
 	}
 	config, ok := channel.GetSetting().ModelRouteConfigs[modelName]
 	if !ok {
@@ -87,7 +93,8 @@ func videoRouteConfig(channel *model.Channel, modelName string) (dto.ChannelMode
 	return config, ""
 }
 
-// matchChannel 按模型、4K 要求和优先级选出渠道。仅选项查询传入 trace，创建 Key 不记录筛选过程。
+// matchChannel 优先匹配已配置的路由，仅普通视频 Key 可回退到支持原模型名的渠道。
+// 选项查询通过 trace 记录 4K 匹配过程，创建时只记录实际选中的备用渠道。
 func (ctx *videoRouteContext) matchChannel(modelName string, video4K bool, trace *videoOptionTrace) *model.Channel {
 	if modelName == "" || !ctx.allowsModel(modelName) {
 		return nil
@@ -140,6 +147,11 @@ func (ctx *videoRouteContext) matchChannel(modelName string, video4K bool, trace
 				trace.add("channel_id=%d warning=setting_invalid", channelId)
 			}
 			switch {
+			case !video4K && (reason == videoMappingEmpty || reason == videoMappingModelMissing) &&
+				model.IsVideoModelName(modelName) && slices.Contains(channel.GetModels(), modelName):
+				// 未映射的模型按原名转发，忽略残留路由。排序值 0 低于所有显式优先级，不写入渠道配置。
+				candidates = append(candidates, candidate{channel: channel, priority: 0})
+				continue
 			case reason != "":
 				trace.add("channel_id=%d reason=%s", channelId, reason)
 				continue
@@ -165,8 +177,12 @@ func (ctx *videoRouteContext) matchChannel(modelName string, video4K bool, trace
 		}
 		return candidates[i].channel.Id < candidates[j].channel.Id
 	})
-	trace.add("selected_channel_id=%d", candidates[0].channel.Id)
-	return candidates[0].channel
+	selected := candidates[0]
+	if selected.priority == 0 {
+		common.SysLog(fmt.Sprintf("video-key route=original_model user_id=%d model=%q channel_id=%d", ctx.user.Id, modelName, selected.channel.Id))
+	}
+	trace.add("selected_channel_id=%d", selected.channel.Id)
+	return selected.channel
 }
 
 // MatchVideoKeyChannel 在创建视频 Key 时计算一次渠道快照，运行时不得重复调用。
