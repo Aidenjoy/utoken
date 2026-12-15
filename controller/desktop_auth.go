@@ -18,6 +18,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 )
@@ -148,7 +149,7 @@ body{background:#09090b;color:#fafafa}
 <span class="avatar">{{.Initial}}</span>
 <div class="who">
 <strong>{{.Username}}</strong>
-<span>授权后客户端将获得登录会话、语言模型密钥和已有的画布图片密钥</span>
+<span>授权后，客户端将获得登录会话。系统会按账号权限创建或复用语言、画布图片和 Seedance 2.0 视频密钥，并交给客户端。</span>
 </div>
 </div>
 <form method="post" action="{{.AuthorizePath}}">
@@ -275,7 +276,7 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 	c.Redirect(http.StatusSeeOther, a.RedirectURI+"?"+params.Encode())
 }
 
-// DesktopExchange 校验 PKCE 授权码，向获授权的桌面客户端返回会话及账号专用模型密钥。
+// DesktopExchange 校验 PKCE 授权码并返回会话及模型密钥。视频密钥仅在授权成功后按需签发。
 func DesktopExchange(c *gin.Context) {
 	var form struct {
 		GrantType   string `form:"grant_type"`
@@ -317,7 +318,20 @@ func DesktopExchange(c *gin.Context) {
 	// 账号信息随凭证一起返回，客户端拿到即可展示昵称，不必再请求一次资料接口。
 	if account != nil {
 		payload["user"] = desktopUserPayload(account)
-		common.SysLog(fmt.Sprintf("desktop authorization user_id=%d canvas_image_key_returned=%t", account.Id, keys.Image != ""))
+		// 会话已提交，视频渠道未配置或签发失败时保留原有登录结果。
+		groups := []string{account.Group}
+		if account.Group == "auto" {
+			groups = service.GetUserAutoGroup(account.Group)
+		}
+		// 目录范围独立于密钥签发结果，避免客户端在视频密钥暂不可用时回退到其他模型。
+		payload["video_model"] = model.CanvasVideoModel
+		videoKey := model.GetOrCreateDesktopVideoKey(c.Request.Context(), account, groups, now)
+		if videoKey != "" {
+			payload["video_api_key"] = "sk-" + videoKey
+			payload["video_4k"] = false
+		}
+		common.SysLog(fmt.Sprintf("desktop authorization user_id=%d canvas_image_key_returned=%t canvas_video_key_returned=%t",
+			account.Id, keys.Image != "", videoKey != ""))
 	}
 	c.Header("Cache-Control", "no-store")
 	c.Header("Pragma", "no-cache")

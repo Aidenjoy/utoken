@@ -1,10 +1,15 @@
 package model
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 var ErrDesktopCredentialInvalid = errors.New("invalid desktop credential")
@@ -43,13 +48,13 @@ func CreateDesktopAuthCode(code *DesktopAuthCode, now int64) error {
 	})
 }
 
-// DesktopModelKeys 仅用于桌面授权码换取凭证，图片密钥为空表示账号没有可用的画布专用密钥。
+// DesktopModelKeys 仅用于桌面授权码换取凭证，图片密钥不可用时保留登录结果。
 type DesktopModelKeys struct {
 	Language string
 	Image    string
 }
 
-// ExchangeDesktopAuthCode 校验并消费一次性授权码，在同一事务中取得账号专用密钥、创建会话并返回脱敏账号。
+// ExchangeDesktopAuthCode 校验并消费一次性授权码，提交语言密钥和会话后独立获取画布图片密钥。
 func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, now int64, session *DesktopAuthSession) (*DesktopModelKeys, *User, error) {
 	match := DB.Where("digest = ? AND client_id = ? AND redirect_uri = ? AND challenge = ? AND expires_at > ?",
 		digest, clientID, redirectURI, challenge, now)
@@ -78,23 +83,6 @@ func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, no
 		}
 		keys.Language = languageKey.Key
 
-		// 画布按最新记录优先查找。只下发本人已有的可用图片密钥，登录不创建或重置图片密钥。
-		var imageKeys []Token
-		if err := tx.Select("name", "key_type", "key").
-			Where("user_id = ? AND name = ? AND key_type = ? AND status = ?",
-				user.Id, canvasImageKeyName, TokenKeyTypeImage, common.TokenStatusEnabled).
-			Where("expired_time = -1 OR expired_time >= ?", now).
-			Where("unlimited_quota = ? OR remain_quota > 0", true).
-			Order("id DESC").Find(&imageKeys).Error; err != nil {
-			return err
-		}
-		// 部分数据库忽略大小写，跳过近似名称，避免它遮住较早的精确匹配。
-		for _, imageKey := range imageKeys {
-			if imageKey.Name == canvasImageKeyName && imageKey.KeyType == TokenKeyTypeImage && imageKey.Key != "" {
-				keys.Image = imageKey.Key
-				break
-			}
-		}
 		session.UserID = user.Id
 		account = user
 		return tx.Create(session).Error
@@ -102,6 +90,7 @@ func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, no
 	if err != nil {
 		return nil, nil, err
 	}
+	keys.Image = getOrCreateDesktopImageKey(account, now)
 	return &keys, account, nil
 }
 
@@ -183,4 +172,83 @@ func desktopCredentialError(err error) error {
 		return ErrDesktopCredentialInvalid
 	}
 	return err
+}
+
+// getOrCreateDesktopImageKey 按账号复用画布图片密钥，只有专名不存在时才签发新密钥。
+// now 与授权码交换使用相同的数据库时间。图片密钥不可用时返回空串，不影响已提交的会话。
+func getOrCreateDesktopImageKey(account *User, now int64) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var image Token
+	stage := "account"
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 步骤1：串行处理相同账号的登录，避免重登时重复创建。
+		var owner User
+		if err := lockForUpdate(tx).Select("id", "group").
+			Where("id = ? AND status = ?", account.Id, common.UserStatusEnabled).Take(&owner).Error; err != nil {
+			return err
+		}
+		// 步骤2：保留原有最新可用记录优先的规则，精确比较名称以兼容忽略大小写的数据库。
+		stage = "lookup"
+		var matches []Token
+		if err := tx.Select("name", "key_type", "key", "status", "expired_time", "unlimited_quota", "remain_quota").
+			Where("user_id = ? AND name = ?", owner.Id, canvasImageKeyName).
+			Order("id DESC").Find(&matches).Error; err != nil {
+			return err
+		}
+		nameTaken := false
+		for _, existing := range matches {
+			if existing.Name != canvasImageKeyName {
+				continue
+			}
+			nameTaken = true
+			if existing.KeyType == TokenKeyTypeImage && existing.usableDesktopKey(now) {
+				image = existing
+				return nil
+			}
+		}
+		if nameTaken {
+			stage = "existing_key"
+			return errors.New("existing canvas image key unavailable")
+		}
+		// 步骤3：图片密钥无需绑定视频渠道，也不依赖网关的视频字段。
+		stage = "create"
+		var err error
+		image, err = newDesktopMediaToken(tx, owner.Id, owner.Group, TokenKeyTypeImage, canvasImageKeyName, now)
+		if err != nil {
+			return err
+		}
+		return tx.Session(&gorm.Session{Logger: logger.Discard}).Create(&image).Error
+	})
+	if err != nil {
+		common.SysLog(fmt.Sprintf("desktop image key skipped user_id=%d stage=%s error_type=%T", account.Id, stage, err))
+		return ""
+	}
+	return image.Key
+}
+
+// usableDesktopKey 按网关的状态、过期时间和额度条件检查已有密钥，不更新原记录。
+func (token *Token) usableDesktopKey(now int64) bool {
+	return token.Key != "" && token.Status == common.TokenStatusEnabled &&
+		(token.ExpiredTime == -1 || token.ExpiredTime >= now) && (token.UnlimitedQuota || token.RemainQuota > 0)
+}
+
+// newDesktopMediaToken 在账号已锁定的事务中校验密钥上限，构造与画布按需申请一致的密钥。
+// 调用方补全对应类型的限制后再写入，确保视频密钥不会以未绑定状态落库。
+func newDesktopMediaToken(tx *gorm.DB, userID int, group, keyType, name string, now int64) (Token, error) {
+	var count int64
+	if err := tx.Model(&Token{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
+		return Token{}, err
+	}
+	if count >= int64(operation_setting.GetMaxUserTokens()) {
+		return Token{}, errors.New("token limit reached")
+	}
+	key, err := common.GenerateKey()
+	if err != nil {
+		return Token{}, err
+	}
+	return Token{
+		UserId: userID, Group: group, Name: name, Key: key, KeyType: keyType,
+		Status: common.TokenStatusEnabled, CreatedTime: now, AccessedTime: now, ExpiredTime: -1, UnlimitedQuota: true,
+	}, nil
 }
