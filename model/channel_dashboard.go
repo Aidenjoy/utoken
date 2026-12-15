@@ -50,6 +50,12 @@ type ChannelDashboardModelRow struct {
 	ChannelDashboardMetricsRow
 }
 
+// ChannelDashboardUserRow 渠道内按用户聚合行。
+type ChannelDashboardUserRow struct {
+	UserID int `gorm:"column:user_id"`
+	ChannelDashboardMetricsRow
+}
+
 // GetChannelDashboardTotals 范围内全站合计（环比的本期/上期共用）。
 func GetChannelDashboardTotals(f WorkbenchFilter) (ChannelDashboardMetricsRow, error) {
 	var row ChannelDashboardMetricsRow
@@ -91,6 +97,18 @@ func GetChannelDashboardChannelModels(f WorkbenchFilter) ([]ChannelDashboardMode
 		Select("model_name, "+channelDashboardSelect).
 		Where("channel_id = ?", f.ChannelID).
 		Group("model_name")
+	query = applyWorkbenchFilter(query, f)
+	err := query.Find(&rows).Error
+	return rows, err
+}
+
+// GetChannelDashboardChannelUsers 渠道下钻的按用户拆分（f.ChannelID 必须 >0）。
+func GetChannelDashboardChannelUsers(f WorkbenchFilter) ([]ChannelDashboardUserRow, error) {
+	var rows []ChannelDashboardUserRow
+	query := DB.Table("quota_data").
+		Select("user_id, "+channelDashboardSelect).
+		Where("channel_id = ?", f.ChannelID).
+		Group("user_id")
 	query = applyWorkbenchFilter(query, f)
 	err := query.Find(&rows).Error
 	return rows, err

@@ -60,19 +60,28 @@ type ChannelDashboardModelRow struct {
 	ChannelDashboardMetrics
 }
 
+// ChannelDashboardUserRow 下钻：渠道内按用户拆分。
+type ChannelDashboardUserRow struct {
+	UserID   int    `json:"user_id"`
+	Username string `json:"username"`
+	ChannelDashboardMetrics
+}
+
 // ChannelDashboardDailyRow 下钻：渠道内按天拆分（UTC 午夜桶）。
 type ChannelDashboardDailyRow struct {
 	Day int64 `json:"day"`
 	ChannelDashboardMetrics
 }
 
-// ChannelDashboardChannelDetail 渠道下钻数据：按模型 + 按天两张小表。
+// ChannelDashboardChannelDetail 渠道下钻数据：按模型 + 按用户 + 按天三张小表。
 // 行集封顶，分页由前端完成；DailyTruncated 表示按天行超出上限被截断（保留最近）。
 type ChannelDashboardChannelDetail struct {
 	ChannelID         int                        `json:"channel_id"`
 	ChannelName       string                     `json:"channel_name"`
 	Models            []ChannelDashboardModelRow `json:"models"`
 	ModelTotal        int                        `json:"model_total"`
+	Users             []ChannelDashboardUserRow  `json:"users"`
+	UserTotal         int                        `json:"user_total"`
 	Daily             []ChannelDashboardDailyRow `json:"daily"`
 	DailyTotal        int                        `json:"daily_total"`
 	DailyTruncated    bool                       `json:"daily_truncated"`

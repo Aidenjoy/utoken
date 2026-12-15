@@ -133,6 +133,38 @@ func TestChannelDashboardChannelModels(t *testing.T) {
 	assert.Equal(t, int64(300), byModel["m2"].RevenueQuota)
 }
 
+// TestChannelDashboardChannelUsers 渠道下钻按用户拆分：只认指定渠道，
+// 用户内合并多模型与退款全口径，时间过滤生效。
+func TestChannelDashboardChannelUsers(t *testing.T) {
+	truncateTables(t)
+	hour := int64(1_700_000_000) - (int64(1_700_000_000) % 3600)
+	seed := []QuotaData{
+		{UserID: 1, ModelName: "m1", CreatedAt: hour, ChannelID: 3, Quota: 1000, Count: 2, TokenUsed: 10, UpstreamPaidQuota: 80},
+		{UserID: 1, ModelName: "m2", CreatedAt: hour, ChannelID: 3, Quota: -100, Count: 0, UpstreamPaidQuota: -10},
+		{UserID: 2, ModelName: "m1", CreatedAt: hour, ChannelID: 3, Quota: 300, Count: 1, TokenUsed: 5, UpstreamPaidQuota: 30},
+		{UserID: 1, ModelName: "m1", CreatedAt: hour, ChannelID: 4, Quota: 900, Count: 1},
+		{UserID: 1, ModelName: "m1", CreatedAt: hour - 86400, ChannelID: 3, Quota: 999, Count: 1},
+	}
+	for i := range seed {
+		require.NoError(t, DB.Create(&seed[i]).Error)
+	}
+
+	rows, err := GetChannelDashboardChannelUsers(WorkbenchFilter{Start: hour, End: hour + 3600, ChannelID: 3})
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	byUser := make(map[int]ChannelDashboardUserRow, len(rows))
+	for _, row := range rows {
+		byUser[row.UserID] = row
+	}
+	assert.Equal(t, ChannelDashboardUserRow{
+		UserID: 1,
+		ChannelDashboardMetricsRow: ChannelDashboardMetricsRow{
+			RevenueQuota: 900, UpstreamPaidQuota: 70, RequestCount: 2, TokenUsed: 10,
+		},
+	}, byUser[1])
+	assert.Equal(t, int64(300), byUser[2].RevenueQuota)
+}
+
 // TestChannelDashboardChannelBriefs 渠道名/类型回填：已删除渠道返回空 brief，
 // 由上层回退 #id 展示；空 id 列表不查库。
 func TestChannelDashboardChannelBriefs(t *testing.T) {

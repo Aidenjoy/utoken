@@ -31,6 +31,7 @@ import type {
   ChannelDashboardDailyRow,
   ChannelDashboardMetrics,
   ChannelDashboardModelRow,
+  ChannelDashboardUserRow,
 } from '../types'
 
 function quotaCell(value: number, className?: string) {
@@ -158,6 +159,68 @@ export function ModelBreakdownTable(props: ModelBreakdownTableProps) {
         emptyTitle={t('No Records Found')}
         emptyDescription={t('No records for the current filter.')}
         skeletonKeyPrefix='channel-dashboard-model-skeleton'
+        toolbarProps={null}
+      />
+      {props.total > props.rows.length && (
+        <p className='text-muted-foreground text-xs'>
+          {t('Top {{count}} of {{total}} rows', {
+            count: props.rows.length,
+            total: props.total,
+          })}
+        </p>
+      )}
+    </div>
+  )
+}
+
+interface UserBreakdownTableProps {
+  rows: ChannelDashboardUserRow[]
+  total: number
+  loading: boolean
+  fetching: boolean
+}
+
+export function UserBreakdownTable(props: UserBreakdownTableProps) {
+  const { t } = useTranslation()
+
+  const columns = useMemo<ColumnDef<ChannelDashboardUserRow>[]>(
+    () => [
+      {
+        accessorKey: 'username',
+        header: t('User'),
+        cell: ({ row }) => (
+          <span className='block max-w-[180px] truncate font-mono text-xs'>
+            {row.original.username || `#${row.original.user_id}`}
+          </span>
+        ),
+        size: 180,
+      },
+      ...metricColumns<ChannelDashboardUserRow>(t),
+    ],
+    [t]
+  )
+
+  const { table } = useDataTable({
+    data: props.rows,
+    columns,
+    initialSorting: [{ id: 'revenue_quota', desc: true }],
+    initialPagination: { pageIndex: 0, pageSize: 10 },
+    autoResetPageIndex: true,
+  })
+
+  return (
+    <div className='space-y-1.5'>
+      <p className='text-sm font-medium'>{t('By User')}</p>
+      <DataTablePage
+        table={table}
+        columns={columns}
+        isLoading={props.loading}
+        isFetching={props.fetching}
+        fixedHeight={false}
+        paginationInFooter={false}
+        emptyTitle={t('No Records Found')}
+        emptyDescription={t('No records for the current filter.')}
+        skeletonKeyPrefix='channel-dashboard-user-skeleton'
         toolbarProps={null}
       />
       {props.total > props.rows.length && (

@@ -18,6 +18,7 @@ import (
 const (
 	channelDashboardChannelCap  = 500
 	channelDashboardModelCap    = 500
+	channelDashboardUserCap     = 500
 	channelDashboardDailyCap    = 1000
 	channelDashboardTrendDayCap = 4000
 	// 趋势自动粒度阈值：≤31 天按天，≤180 天按周（UTC 周一对齐），更长按自然月。
@@ -217,7 +218,7 @@ func buildChannelDashboardChannels(start, end int64, channelIDs []int) (*dto.Cha
 	}, nil
 }
 
-// GetChannelDashboardChannelDetail 渠道下钻：按模型 + 按天两张小表（前端分页）。
+// GetChannelDashboardChannelDetail 渠道下钻：按模型 + 按用户 + 按天三张小表（前端分页）。
 // 时间为半开区间 [start, end)，与总览/明细表口径一致。
 func GetChannelDashboardChannelDetail(channelID int, start, end int64) (*dto.ChannelDashboardChannelDetail, error) {
 	key := fmt.Sprintf("channel-dashboard:detail:%d:%d:%d", channelID, start, end)
@@ -236,6 +237,10 @@ func buildChannelDashboardChannelDetail(channelID int, start, end int64) (*dto.C
 	}
 	f := model.WorkbenchFilter{Start: start, End: end, EndExclusive: true, ChannelID: channelID}
 	modelRows, err := model.GetChannelDashboardChannelModels(f)
+	if err != nil {
+		return nil, err
+	}
+	userRows, err := model.GetChannelDashboardChannelUsers(f)
 	if err != nil {
 		return nil, err
 	}
@@ -270,6 +275,38 @@ func buildChannelDashboardChannelDetail(channelID int, start, end int64) (*dto.C
 		models = models[:channelDashboardModelCap]
 	}
 
+	users := make([]dto.ChannelDashboardUserRow, 0, len(userRows))
+	for _, row := range userRows {
+		users = append(users, dto.ChannelDashboardUserRow{
+			UserID:                  row.UserID,
+			ChannelDashboardMetrics: channelDashboardMetrics(row.ChannelDashboardMetricsRow),
+		})
+	}
+	sort.Slice(users, func(i, j int) bool {
+		if users[i].RevenueQuota != users[j].RevenueQuota {
+			return users[i].RevenueQuota > users[j].RevenueQuota
+		}
+		return users[i].UserID < users[j].UserID
+	})
+	userTotal := len(users)
+	if len(users) > channelDashboardUserCap {
+		users = users[:channelDashboardUserCap]
+	}
+	// 用户名只回填封顶后的行，避免全量扫描。
+	if len(users) > 0 {
+		ids := make([]int, 0, len(users))
+		for _, row := range users {
+			ids = append(ids, row.UserID)
+		}
+		names, err := model.GetUserNamesByIds(ids)
+		if err != nil {
+			return nil, err
+		}
+		for i := range users {
+			users[i].Username = names[users[i].UserID]
+		}
+	}
+
 	daily := make([]dto.ChannelDashboardDailyRow, 0, len(dailyRows))
 	for _, row := range dailyRows {
 		daily = append(daily, dto.ChannelDashboardDailyRow{
@@ -288,6 +325,7 @@ func buildChannelDashboardChannelDetail(channelID int, start, end int64) (*dto.C
 	return &dto.ChannelDashboardChannelDetail{
 		ChannelID: channelID, ChannelName: name,
 		Models: models, ModelTotal: modelTotal,
+		Users: users, UserTotal: userTotal,
 		Daily: daily, DailyTotal: dailyTotal, DailyTruncated: dailyTruncated,
 		DataExportEnabled: common.DataExportEnabled, Start: start, End: end,
 	}, nil

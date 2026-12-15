@@ -62,6 +62,11 @@ export interface ChannelDashboardModelRow extends ChannelDashboardMetrics {
   model_name: string
 }
 
+export interface ChannelDashboardUserRow extends ChannelDashboardMetrics {
+  user_id: number
+  username: string
+}
+
 export interface ChannelDashboardDailyRow extends ChannelDashboardMetrics {
   day: number
 }
@@ -71,6 +76,8 @@ export interface ChannelDashboardChannelDetail {
   channel_name: string
   models: ChannelDashboardModelRow[]
   model_total: number
+  users: ChannelDashboardUserRow[]
+  user_total: number
   daily: ChannelDashboardDailyRow[]
   daily_total: number
   daily_truncated: boolean

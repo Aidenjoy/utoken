@@ -29,6 +29,7 @@ import type { ChannelRange } from '../types'
 import {
   DailyBreakdownTable,
   ModelBreakdownTable,
+  UserBreakdownTable,
 } from './channel-drilldown-tables'
 
 interface ChannelDrilldownProps {
@@ -81,10 +82,16 @@ export function ChannelDrilldown(props: ChannelDrilldownProps) {
         </Button>
       }
     >
-      <div className='grid gap-4 xl:grid-cols-2'>
+      <div className='grid grid-cols-1 gap-4'>
         <ModelBreakdownTable
           rows={detail.data?.models ?? []}
           total={detail.data?.model_total ?? 0}
+          loading={detail.isLoading}
+          fetching={detail.isFetching}
+        />
+        <UserBreakdownTable
+          rows={detail.data?.users ?? []}
+          total={detail.data?.user_total ?? 0}
           loading={detail.isLoading}
           fetching={detail.isFetching}
         />

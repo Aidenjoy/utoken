@@ -100,7 +100,7 @@ func GetChannelDashboardChannels(c *gin.Context) {
 	common.ApiSuccess(c, data)
 }
 
-// GetChannelDashboardChannelDetail 渠道下钻：按模型 + 按天两张小表。
+// GetChannelDashboardChannelDetail 渠道下钻：按模型 + 按用户 + 按天三张小表。
 // 时间为半开区间 [start, end)，与总览/明细表口径一致。
 func GetChannelDashboardChannelDetail(c *gin.Context) {
 	channelID, _ := strconv.Atoi(c.Query("channel_id"))
