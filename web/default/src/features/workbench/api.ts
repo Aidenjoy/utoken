@@ -43,6 +43,7 @@ export interface TryOnGenerationResultItem {
 }
 
 export interface TryOnGenerationResponse {
+  orderId?: string
   created?: number
   data?: TryOnGenerationResultItem[]
   error?: { message?: string }
@@ -61,6 +62,7 @@ export async function generateTryOnImages(
   body: TryOnGenerationBody,
   signal?: AbortSignal
 ): Promise<TryOnGenerationResponse> {
+  if (body.model.startsWith('points:')) return pointImage(body, signal)
   const ref = decodeModelRef(body.model)
   const payload = ref
     ? { ...body, model: ref.model, serviceId: ref.serviceId }
@@ -163,8 +165,70 @@ export async function generateImageBatch(
           t('The model must return exactly one image per request')
         )
       }
-      if (setMode && !setReference) setReference = urls[0]
+      if (setMode && !setReference) {
+        setReference =
+          response.orderId && request.model.startsWith('points:')
+            ? `order://${response.orderId}`
+            : urls[0]
+      }
       onImage(urls[0], request)
     }
   }
+}
+
+// A confirmed image is a durable order. Polling never issues a second model request.
+async function pointImage(
+  body: TryOnGenerationBody,
+  signal?: AbortSignal
+): Promise<TryOnGenerationResponse> {
+  const req = {
+    Business: 'workbench',
+    Mode: 'points',
+    Code: body.model.slice(7),
+    Size: body.size,
+    Quantity: 1,
+    Images: body.image ? [body.image].flat() : [],
+    Prompt: body.prompt,
+    RequestID: crypto.randomUUID(),
+  }
+  const opts = { headers: { 'X-Operation': '1' }, signal }
+  const { data: q } = await api.post('/api/billing/quote', req, opts)
+  if (!q.success) throw new Error(q.message)
+  if (
+    !window.confirm(
+      [
+        t('Confirm platform points'),
+        q.data.Model,
+        q.data.Spec,
+        ...(q.data.Original > q.data.Points
+          ? [`${t('Regular price in points')} ${q.data.Original}`]
+          : []),
+        `${t('Quoted points')} ${q.data.Points}`,
+      ].join('\n')
+    )
+  ) {
+    throw new Error(t('Cancelled'))
+  }
+  const { data: r } = await api.post(
+    '/api/billing/submit',
+    { ...req, Quote: q.data.Quote },
+    opts
+  )
+  if (!r.success) throw new Error(r.message)
+  for (let i = 0; i < 90; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    const { data } = await api.get('/api/billing/orders', {
+      params: { id: r.data.ID },
+      signal,
+    })
+    const order = data.data?.Rows?.[0]
+    if (order?.Status === 'settled' && order.Results?.[0]) {
+      return { orderId: r.data.ID, data: [{ url: order.Results[0] }] }
+    }
+    if (order?.Status === 'refunded') throw new Error(t('Order refunded'))
+    if (!order || ['settled', 'review', 'unknown'].includes(order.Status)) break
+  }
+  throw new Error(
+    `${t('Check your orders before submitting again.')} #${r.data.ID}`
+  )
 }

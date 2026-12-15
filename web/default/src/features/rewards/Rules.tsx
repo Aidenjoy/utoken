@@ -26,7 +26,13 @@ export function Rules({ rule: r }: { rule: Benefit['Rule'] }) {
         <p>
           {t(`Ops ${r.Kind}`)} · {t(`Ops ${r.Period}`)} × {r.Target} · {r.Zone}
         </p>
-        {r.Kind === 'return' && (
+        {r.MemberOnly && <p>{t('Members only')}</p>}
+        {Number(r.Threshold) > 0 && (
+          <p>
+            {t('Minimum payment in CNY cents')} {r.Threshold}
+          </p>
+        )}
+        {['return', 'member_return'].includes(r.Kind) && (
           <p>
             {t('Ops InactiveDays')} {r.InactiveDays}
           </p>

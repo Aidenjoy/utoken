@@ -24,6 +24,9 @@ func StartOperations() {
 		defer ticker.Stop()
 		for range ticker.C {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			if err := model.RunGrowth(ctx); err != nil {
+				common.SysError("growth batch failed")
+			}
 			if err := model.RunActivityBatch(ctx); err != nil {
 				common.SysError("operation batch: " + err.Error())
 			}

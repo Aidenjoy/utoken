@@ -335,6 +335,7 @@ export function Points(p: Actions & { user: string }) {
             }
             body[action === 'refund' ? 'debit_record_id' : 'amount'] =
               data.get('amount')
+            if (action === 'grant') body.scope = data.get('scope')
             if (data.get('expires')) {
               body.expires_at =
                 new Date(String(data.get('expires'))).getTime() / 1000
@@ -360,6 +361,18 @@ export function Points(p: Actions & { user: string }) {
             {t(action === 'refund' ? 'Ops DebitRecordID' : 'Ops Amount')}
             <Input name='amount' pattern='[1-9][0-9]*' required />
           </label>
+          {action === 'grant' && (
+            <label>
+              {t('Point usage')}
+              <select name='scope' className={selectClass}>
+                {['all', 'image', 'video'].map((scope) => (
+                  <option key={scope} value={scope}>
+                    {t(`Point scope ${scope}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {action === 'grant' && (
             <label>
               {t('Ops ExpiresAt')}

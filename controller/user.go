@@ -28,7 +28,8 @@ type LoginRequest struct {
 
 // Login 校验登录入参，将认证结果映射为兼容的会话响应。
 func Login(c *gin.Context) {
-	if !common.PasswordLoginEnabled {
+	policy, err := model.AccountSettings()
+	if err != nil || !policy.Legacy || !common.PasswordLoginEnabled || http.NewCrossOriginProtection().Check(c.Request) != nil {
 		common.ApiErrorI18n(c, i18n.MsgUserPasswordLoginDisabled)
 		return
 	}
@@ -76,7 +77,24 @@ func Login(c *gin.Context) {
 // setupLogin 仅接收完成认证的本地用户，保存会话并返回原有身份字段。
 func setupLogin(user *model.User, c *gin.Context) {
 
+	token, err := model.OpenLegacySession(c.Request.Context(), user.Id, c.Request.UserAgent())
+	if err != nil {
+		common.ApiErrorI18n(c, i18n.MsgUserSessionSaveFailed)
+		return
+	}
+	finishLogin(user, c, token, false)
+}
+
+// finishLogin 轮换设备会话并返回兼容的本地身份。注册事务已追加首登事实时不重复投递。
+func finishLogin(user *model.User, c *gin.Context, token string, first bool) {
 	session := sessions.Default(c)
+	oldID, _ := session.Get("id").(int)
+	if err := model.RevokeAccountSession(oldID, session.Get("account_token")); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgUserSessionSaveFailed)
+		return
+	}
+	session.Clear()
+	session.Set("account_token", token)
 	session.Set("id", user.Id)
 	session.Set("username", user.Username)
 	session.Set("role", user.Role)
@@ -85,8 +103,10 @@ func setupLogin(user *model.User, c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserSessionSaveFailed)
 		return
 	}
-	model.UpdateUserLastLoginAt(user.Id)
-	service.RecordLogin(user)
+	if !first {
+		model.UpdateUserLastLoginAt(user.Id)
+		service.RecordLogin(user)
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"message": "",
 		"success": true,
@@ -100,8 +120,14 @@ func setupLogin(user *model.User, c *gin.Context) {
 	})
 }
 
+// Logout 校验请求来源后吊销当前登录令牌并清空 Cookie。
 func Logout(c *gin.Context) {
 	session := sessions.Default(c)
+	id, _ := session.Get("id").(int)
+	if http.NewCrossOriginProtection().Check(c.Request) != nil || model.RevokeAccountSession(id, session.Get("account_token")) != nil {
+		common.ApiErrorMsg(c, "退出失败")
+		return
+	}
 	session.Clear()
 	if err := session.Save(); err != nil {
 		c.JSON(http.StatusOK, gin.H{"message": err.Error(), "success": false})
@@ -110,8 +136,7 @@ func Logout(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "", "success": true})
 }
 
-// Register 永久关闭本地注册。
-// 账号只能来自原站登录，平台不得在本地新建任何口令账号。
+// Register 保持旧注册接口关闭，独立凭证必须走带邮箱验证的新入口。
 func Register(c *gin.Context) {
-	common.ApiErrorMsg(c, "本平台不提供本地注册，请使用原站账号登录")
+	common.ApiErrorMsg(c, "请使用登录页提供的注册方式")
 }

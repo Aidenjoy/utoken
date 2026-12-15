@@ -7,17 +7,20 @@ import (
 	"fmt"
 	"gorm.io/gorm"
 	"slices"
+	"strings"
 	"time"
 )
 
 // ActivityFact 由服务端业务构造。用户接口只允许签到与指定福利参与。
 type ActivityFact struct {
-	BusinessID                  int
-	UserID                      int
-	Kind, Source, Object, Model string
-	At                          time.Time
-	LastLogin                   int64
-	ActivityID                  int64
+	PaidAmount                           int64
+	HasBonus, FirstRecharge, FirstMember bool
+	BusinessID                           int
+	UserID                               int
+	Kind, Source, Object, Model          string
+	At                                   time.Time
+	LastLogin                            int64
+	ActivityID                           int64
 }
 
 // matchEvent 使用事件发生时用户与规则属性。首次原站注册不参与判断。
@@ -28,8 +31,21 @@ func (r ActivityRule) matchEvent(f ActivityFact, u User, newUser bool) bool {
 	if r.Audience == "new" && !newUser || r.Audience == "old" && newUser || r.Audience == "roles" && !slices.Contains(r.Roles, u.Role) || (r.Kind == "targeted" || r.Audience == "users") && !slices.Contains(r.Users, u.Id) {
 		return false
 	}
+	if f.Source == "commerce" && (f.PaidAmount < r.Threshold || f.HasBonus && !r.Stack) {
+		return false
+	}
 	switch r.Kind {
-	case "login":
+	case "order":
+		return f.Source == "commerce" && f.Kind == "ORDER_PAID"
+	case "first_order":
+		return f.Source == "commerce" && f.Kind == "FIRST_ORDER_PAID"
+	case "recharge", "first_recharge":
+		return f.Source == "commerce" && f.Kind == "RECHARGE_COMPLETED" && (r.Kind == "recharge" || f.FirstRecharge)
+	case "member_start":
+		return f.Source == "commerce" && f.Kind == "MEMBERSHIP_ACTIVATED" && f.FirstMember
+	case "member_renew":
+		return f.Source == "commerce" && f.Kind == "MEMBERSHIP_RENEWED"
+	case "login", "member_return":
 		return f.Kind == "USER_LOGIN"
 	case "welcome":
 		return f.Kind == "USER_LOGIN" && newUser && f.LastLogin == 0
@@ -43,7 +59,7 @@ func (r ActivityRule) matchEvent(f ActivityFact, u User, newUser bool) bool {
 		return f.Kind == "IMAGE_GENERATION_SUCCESS"
 	case "first_video", "video":
 		return f.Kind == "VIDEO_GENERATION_SUCCESS"
-	case "creation", "model":
+	case "creation", "model", "creative_streak":
 		return f.Kind == "IMAGE_GENERATION_SUCCESS" || f.Kind == "VIDEO_GENERATION_SUCCESS"
 	}
 	return false
@@ -52,7 +68,7 @@ func (r ActivityRule) matchEvent(f ActivityFact, u User, newUser bool) bool {
 // CaptureActivity 固化当时命中的版本。可信事件键复用业务对象，不能由外部指定奖励。
 func CaptureActivity(ctx context.Context, f ActivityFact) (ActivityEvent, error) {
 	var event ActivityEvent
-	if f.UserID <= 0 || f.Object == "" || f.At.IsZero() {
+	if f.Source == "commerce" || f.UserID <= 0 || f.Object == "" || f.At.IsZero() {
 		return event, ErrOperation
 	}
 	err := operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {
@@ -134,6 +150,10 @@ func ProcessActivityEvent(ctx context.Context, id int64) error {
 		}
 		if e.Kind == "USER_LOGIN" && len(e.Snapshots.Data) == 0 && c.Settings.Data.Enabled {
 			f := ActivityFact{UserID: e.UserID, Kind: e.Kind, Source: e.Source, LastLogin: e.PreviousLogin, At: time.UnixMilli(e.OccurredAt)}
+			// 注册首登仍来自会话。保留原事件的 signup/活动ID，仅用于限定新人活动。
+			if strings.HasPrefix(e.Source, "signup/") {
+				f.Source = "session"
+			}
 			if err := matchVersions(tx, c, f, User{Id: e.UserID, Role: e.LocalRole}, &e); err != nil {
 				return err
 			}
@@ -195,6 +215,17 @@ func advanceTask(tx *gorm.DB, s OperationSettings, a Activity, v ActivityVersion
 		return false, err
 	}
 	at := time.UnixMilli(e.OccurredAt).In(loc)
+	// 会员权益按事件发生时判断。发起邀请的人需具备会员资格，受邀人不受此限制。
+	var member UserMembership
+	if r.MemberOnly && !(r.Kind == "invitation" && e.Source == "growth" && strings.HasPrefix(e.Object, "friend_")) {
+		member, err = memberAt(lockForUpdate(tx), e.UserID, at.Unix())
+		if err != nil {
+			return false, err
+		}
+		if !slices.Contains(member.Terms.Data.Activities, a.Code) {
+			return false, nil
+		}
+	}
 	day, week, month, period := dayPeriod(at, r.Period)
 	var prev Participation
 	q := tx.Where("activity_id=? AND user_id=?", a.ID, e.UserID)
@@ -204,7 +235,7 @@ func advanceTask(tx *gorm.DB, s OperationSettings, a Activity, v ActivityVersion
 	if prev.ID != 0 && prev.Day > day {
 		return false, nil
 	}
-	if prev.Day == day && slices.Contains([]string{"checkin", "streak", "login"}, r.Kind) {
+	if prev.Day == day && slices.Contains([]string{"checkin", "streak", "login", "creative_streak"}, r.Kind) {
 		return prev.Status != "progress" && prev.Status != "limited", nil
 	}
 	if r.Kind == "first_image" || r.Kind == "first_video" || r.Kind == "welcome" {
@@ -220,6 +251,9 @@ func advanceTask(tx *gorm.DB, s OperationSettings, a Activity, v ActivityVersion
 	}
 	p := Participation{PointAudit: pointAudit("system"), ActivityID: a.ID, EventID: e.ID, UserID: e.UserID, Revision: v.Revision, Period: period, Day: day, Progress: progress, Target: r.Target, Status: "progress"}
 	if progress < r.Target {
+		if err := member.markUsed(tx); err != nil {
+			return false, err
+		}
 		return false, tx.Create(&p).Error
 	}
 	gl, err := time.LoadLocation(s.Zone)
@@ -249,6 +283,9 @@ func advanceTask(tx *gorm.DB, s OperationSettings, a Activity, v ActivityVersion
 	if reason != "" {
 		p.Status = "limited"
 		return false, tx.Create(&p).Error
+	}
+	if err := member.markUsed(tx); err != nil {
+		return false, err
 	}
 	p.Status = reward.Status
 	if err := tx.Create(&p).Error; err != nil {
@@ -357,7 +394,7 @@ func matchVersions(tx *gorm.DB, c *OperationConfig, f ActivityFact, user User, e
 	if err := q.Order("id").Find(&acts).Error; err != nil {
 		return err
 	}
-	slices.SortStableFunc(acts, func(a, b Activity) int { return b.Rule.Data.Priority - a.Rule.Data.Priority })
+	priority := make(map[int64]int)
 	// 步骤2：查询当前版本生效时间，拒绝发生在版本生效之前的事实。
 	for _, a := range acts {
 		var v ActivityVersion
@@ -369,11 +406,33 @@ func matchVersions(tx *gorm.DB, c *OperationConfig, f ActivityFact, user User, e
 		}
 		a.Rule = v.Rule
 		r := v.Rule.Data
+		// 独立注册可锁定一项关联新人活动，其他登录事件保持原规则。
+		if r.Kind == "welcome" && strings.HasPrefix(event.Source, "signup/") && event.Source != "signup/"+fmt.Sprint(a.ID) {
+			continue
+		}
 		if event.OccurredAt < c.Opened.Data[r.Category] {
 			continue
 		}
 		if a.Runtime(s, f.At.Unix()) != "running" || !r.matchEvent(f, user, user.Id > c.HistoricalID) {
 			continue
+		}
+		if r.Kind == "member_return" {
+			ok, err := recalledMember(tx, user.Id, f.At.Unix(), r.InactiveDays)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+		}
+		if r.MemberOnly {
+			m, err := memberAt(tx, user.Id, f.At.Unix())
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(m.Terms.Data.Activities, a.Code) {
+				continue
+			}
 		}
 		if r.Kind == "first_image" || r.Kind == "first_video" {
 			var previous int64
@@ -391,9 +450,12 @@ func matchVersions(tx *gorm.DB, c *OperationConfig, f ActivityFact, user User, e
 			}
 		}
 		if v.EffectiveAt <= event.OccurredAt {
+			priority[v.ID] = r.Priority
 			event.Snapshots.Data = append(event.Snapshots.Data, v.ID)
 		}
 	}
+	// 步骤3：互斥活动按事件发生时的版本优先级结算，同级保留活动 ID 顺序。
+	slices.SortStableFunc(event.Snapshots.Data, func(a, b int64) int { return priority[b] - priority[a] })
 	return nil
 }
 

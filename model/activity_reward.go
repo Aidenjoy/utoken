@@ -74,7 +74,11 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 			return nil
 		default:
 			// 步骤2：奖励保留专用命名空间，保存点失败仅提交可重试状态。
-			result, err := applyPointsOn(tx, w.UserID, w.UserID, PointCommand{Action: "grant", RequestKey: fmt.Sprintf("reward_%d", w.ID), Amount: w.Amount, ExpiresAt: w.ExpiresAt})
+			var version ActivityVersion
+			if err := tx.Where("activity_id=? AND revision=?", w.ActivityID, w.Revision).First(&version).Error; err != nil {
+				return err
+			}
+			result, err := applyPointsOn(tx, w.UserID, w.UserID, PointCommand{Action: "grant", Source: "activity", Scope: version.Rule.Data.PointScope, RequestKey: fmt.Sprintf("reward_%d", w.ID), Amount: w.Amount, ExpiresAt: w.ExpiresAt})
 			w.Attempts++
 			if err != nil {
 				common.SysError(fmt.Sprintf("reward settlement failed id=%d: %v", w.ID, err))
@@ -114,7 +118,7 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 // AdjustPoints 人工调账必须经管理员确认，审计失败则撤销本次记账。
 func AdjustPoints(ctx context.Context, actor *User, userID int, cmd PointCommand, reason string, confirm bool) (PointResult, error) {
 	var result PointResult
-	if !confirm || strings.TrimSpace(reason) == "" || len(reason) > 500 || strings.HasPrefix(cmd.RequestKey, "reward_") {
+	if !confirm || !slices.Contains([]string{"grant", "debit", "refund"}, cmd.Action) || cmd.Source != "" || cmd.Scope != "" && cmd.Action != "grant" || cmd.OrderID != 0 || strings.HasPrefix(cmd.RequestKey, "shop_") || strings.TrimSpace(reason) == "" || len(reason) > 500 || strings.HasPrefix(cmd.RequestKey, "reward_") || strings.HasPrefix(cmd.RequestKey, "bill_") {
 		return result, ErrOperation
 	}
 	err := operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {

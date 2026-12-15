@@ -42,6 +42,9 @@ func getDirectorConfig(userID int, serviceType string) (directorCallConfig, erro
 	if err != nil {
 		return directorCallConfig{}, err
 	}
+	if err := model.AllowLegacy("director", resolved.Model); err != nil {
+		return directorCallConfig{}, err
+	}
 	return directorCallConfig{
 		UserID: userID, ServiceID: resolved.ServiceID, CredentialVersion: resolved.CredentialVersion,
 		BaseURL: resolved.BaseURL, APIKey: resolved.APIKey, Model: resolved.Model,

@@ -20,7 +20,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { useAvailableModels } from '@/features/model-services/use-available-models'
+import { useWorkbenchModels } from '@/features/workbench/use-workbench-models'
 
 import { generateImageBatch } from '../api'
 import type { ResultPhase } from '../components/result-panel'
@@ -38,10 +38,12 @@ export function useDesignGeneration(title: string) {
   const [error, setError] = useState('')
   const running = useRef(false)
   const controller = useRef<AbortController | null>(null)
-  const { options: modelOptions } = useAvailableModels('image')
-  const imageModel = modelOptions.some((option) => option.value === model)
-    ? model
-    : (modelOptions[0]?.value ?? '')
+  const { options: modelOptions } = useWorkbenchModels()
+  const imageModel =
+    model.startsWith('points:') ||
+    modelOptions.some((option) => option.value === model)
+      ? model
+      : (modelOptions[0]?.value ?? '')
   useEffect(() => () => controller.current?.abort(), [])
 
   const generate = async (plan: DesignPlan, resolution: string) => {

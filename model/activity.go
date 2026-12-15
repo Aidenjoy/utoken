@@ -22,7 +22,7 @@ var (
 	ErrRevision   = errors.New("版本已变更，请刷新后核对")
 	ErrBudget     = errors.New("预算不足或低于已有占用")
 	Categories    = []string{"new", "login", "creation", "invite", "client", "benefit", "holiday", "model", "membership", "payment", "creator", "redeem"}
-	ActivityKinds = []string{"welcome", "login", "checkin", "streak", "benefit", "targeted", "return", "first_image", "first_video", "image", "video", "creation", "model"}
+	ActivityKinds = []string{"welcome", "login", "checkin", "streak", "benefit", "targeted", "return", "first_image", "first_video", "image", "video", "creation", "model", "invitation", "voucher", "bulk", "creative_streak", "order", "first_order", "recharge", "first_recharge", "member_start", "member_renew", "member_return"}
 	codePattern   = regexp.MustCompile("^[a-zA-Z0-9_-]{1,60}$")
 )
 
@@ -38,6 +38,14 @@ type OperationSettings struct {
 
 // ActivityRule 是唯一可执行的活动及任务配置，不接受脚本。
 type ActivityRule struct {
+	PointScope                                                                             string
+	MemberOnly                                                                             bool
+	Threshold                                                                              int64
+	RegisteredFrom, RegisteredUntil, ActiveFrom, ActiveUntil                               int64
+	CreatedKind                                                                            string
+	FriendPoints, InviteDaily, InviteTotal, CodeUses                                       int64
+	BindDays                                                                               int
+	Trigger, TaskCode, Tiers                                                               string
 	Name, Category, Kind, Description, Cover, Instructions, Position, Zone                 string
 	Priority                                                                               int
 	Enabled, Visible, Stack, Repeat                                                        bool
@@ -193,7 +201,7 @@ func (OperationSweep) TableName() string { return "operation_sweep_log" }
 
 // InitOperations 只初始化一次历史边界与默认关闭策略，重启不覆盖运营配置。
 func InitOperations() error {
-	if err := DB.AutoMigrate(&OperationConfig{}, &Activity{}, &ActivityVersion{}, &ActivityEvent{}, &Participation{}, &Reward{}, &OperationRisk{}, &OperationAudit{}, &OperationSweep{}); err != nil {
+	if err := DB.AutoMigrate(&OperationConfig{}, &Activity{}, &ActivityVersion{}, &ActivityEvent{}, &Participation{}, &Reward{}, &OperationRisk{}, &OperationAudit{}, &OperationSweep{}, &Invitation{}, &Voucher{}, &Redemption{}, &BenefitTask{}); err != nil {
 		return err
 	}
 	cfg := OperationConfig{PointAudit: pointAudit("system"), Scope: "global", Revision: 1}
@@ -250,8 +258,11 @@ func validLimits(values ...int64) bool {
 
 // Validate 只允许有实际执行路径的规则，草稿同样不得保存无效配置。
 func (r ActivityRule) Validate() error {
-	if strings.TrimSpace(r.Name) == "" || len(r.Name) > 180 || !slices.Contains(Categories, r.Category) || !slices.Contains(ActivityKinds, r.Kind) || r.Zone == "" {
+	if !validPointScope(r.PointScope) || strings.TrimSpace(r.Name) == "" || len(r.Name) > 180 || !slices.Contains(Categories, r.Category) || !slices.Contains(ActivityKinds, r.Kind) || r.Zone == "" {
 		return ErrOperation
+	}
+	if err := r.validateGrowth(); err != nil {
+		return err
 	}
 	if _, err := time.LoadLocation(r.Zone); err != nil {
 		return ErrOperation
@@ -272,15 +283,27 @@ func (r ActivityRule) Validate() error {
 			return ErrOperation
 		}
 	}
-	if r.Kind == "return" && (r.InactiveDays <= 0 || r.InactiveDays > 36500) || r.Kind == "model" && strings.TrimSpace(r.Model) == "" {
+	if (r.Kind == "return" || r.Kind == "member_return") && (r.InactiveDays <= 0 || r.InactiveDays > 36500) || r.Kind == "model" && strings.TrimSpace(r.Model) == "" {
 		return ErrOperation
 	}
 	source := "director"
 	switch r.Kind {
-	case "login", "welcome", "return":
+	case "order", "first_order", "recharge", "first_recharge", "member_start", "member_renew":
+		source = "commerce"
+		category := "payment"
+		if r.Kind == "member_start" || r.Kind == "member_renew" {
+			category = "membership"
+		}
+		if r.Category != category || r.Target != 1 || r.UserTotal < r.Amount || !validLimits(r.Threshold) {
+			return ErrOperation
+		}
+	case "login", "welcome", "return", "member_return":
 		source = "session"
 	case "checkin", "streak", "benefit", "targeted":
 		source = "user"
+	}
+	if source != "commerce" && r.Threshold != 0 || r.Kind == "member_return" && (r.MemberOnly || r.Category != "membership") || r.Kind == "bulk" && r.MemberOnly {
+		return ErrOperation
 	}
 	if r.Source != "" && r.Source != source || r.Model != "" && source != "director" || r.Priority < 0 || r.Priority > 1000000 || len(r.Model) > 128 || len(r.Description)+len(r.Instructions)+len(r.Cover)+len(r.Task)+len(r.TaskDescription)+len(r.Position) > 8000 || len(r.Users) > 1000 {
 		return ErrOperation
@@ -291,7 +314,7 @@ func (r ActivityRule) Validate() error {
 	if !slices.Contains([]string{"once", "daily", "weekly", "monthly", "continuous", "cumulative", "limited"}, r.Period) || r.Target < 1 || r.Target > 1000000 || r.Period == "limited" && r.End == 0 {
 		return ErrOperation
 	}
-	if (r.Kind == "streak") != (r.Period == "continuous") || r.Kind == "streak" && r.Target < 2 {
+	if (r.Kind == "streak" || r.Kind == "creative_streak") != (r.Period == "continuous") || r.Kind == "streak" && r.Target < 2 {
 		return ErrOperation
 	}
 	if slices.Contains([]string{"welcome", "first_image", "first_video"}, r.Kind) && (r.Target != 1 || r.Period != "once") {
@@ -397,6 +420,12 @@ func ChangeActivity(ctx context.Context, actor *User, in ActivityChange) (Activi
 				return ErrOperation
 			}
 			a.Status = state
+		}
+		if a.Rule.Data.Kind == "invitation" && a.Rule.Data.Trigger == "task" && (in.Action == "publish" || in.Action == "edit" || in.Action == "enable" || in.Action == "accept") {
+			var target Activity
+			if tx.Where("code=? AND status=?", a.Rule.Data.TaskCode, "published").First(&target).Error != nil || !slices.Contains([]string{"checkin", "streak", "creative_streak", "creation", "model", "image", "video", "first_image", "first_video"}, target.Rule.Data.Kind) {
+				return ErrOperation
+			}
 		}
 		if in.Action == "end" {
 			a.Proposal.Data = nil

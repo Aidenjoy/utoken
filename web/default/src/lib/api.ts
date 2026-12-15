@@ -105,6 +105,10 @@ api.interceptors.response.use(
     if (status === 401) {
       try {
         useAuthStore.getState().auth.reset()
+        // 路由预检会静默处理 401。仅传递需要重新登录的提示，不保存会话数据。
+        if (error?.response?.data?.code === 'ACCOUNT_SESSION_UPGRADE') {
+          sessionStorage.setItem('yh-session-upgrade', '1')
+        }
       } catch {
         /* empty */
       }

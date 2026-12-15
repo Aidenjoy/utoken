@@ -7,7 +7,13 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
 import type { Campaign, Config, Fields, Row } from './lib/api'
-import { defaults, identitySchema, options, sections } from './lib/schema'
+import {
+  commerceKinds,
+  defaults,
+  identitySchema,
+  options,
+  sections,
+} from './lib/schema'
 
 export const selectClass =
   'rounded-lg border bg-background px-2 h-9 text-sm w-full'
@@ -43,7 +49,35 @@ export function Field({
       update.Repeat = true
       update.Source = ''
       update.Model = ''
-      if (next === 'streak') {
+      update.Threshold = 0
+      if (commerceKinds.includes(String(next))) {
+        update.Category = String(next).startsWith('member_')
+          ? 'membership'
+          : 'payment'
+        update.Source = 'commerce'
+        update.Period = 'cumulative'
+      }
+      if (next === 'member_return') {
+        update.Category = 'membership'
+        update.Source = 'session'
+        update.Period = 'once'
+        update.Repeat = false
+      }
+      if (next === 'bulk' || next === 'member_return') update.MemberOnly = false
+      if (next === 'invitation' || next === 'voucher') {
+        update.Category = next === 'invitation' ? 'invite' : 'redeem'
+        update.Trigger = 'login'
+        update.Period = 'cumulative'
+        update.Mode = 'auto'
+      }
+      if (next === 'bulk') {
+        update.Category = 'benefit'
+        update.Period = 'once'
+        update.Mode = 'auto'
+        update.Repeat = false
+      }
+      if (next === 'creative_streak') update.Category = 'creation'
+      if (next === 'streak' || next === 'creative_streak') {
         update.Period = 'continuous'
         update.Target = 2
       }
@@ -81,7 +115,9 @@ export function Field({
       >
         {options[name].map((o) => (
           <option key={o} value={o}>
-            {t(`Ops ${o || 'any'}`)}
+            {name === 'PointScope' && o
+              ? t(`Point scope ${o}`)
+              : t(`Ops ${o || 'any'}`)}
           </option>
         ))}
       </select>
@@ -103,7 +139,17 @@ export function Field({
         }
       />
     )
-  } else if (['Start', 'End', 'ExpireAt'].includes(name)) {
+  } else if (
+    [
+      'Start',
+      'End',
+      'ExpireAt',
+      'RegisteredFrom',
+      'RegisteredUntil',
+      'ActiveFrom',
+      'ActiveUntil',
+    ].includes(name)
+  ) {
     control = (
       <Input
         type='datetime-local'
@@ -185,6 +231,27 @@ export function Editor({
   const label = item ? t('Save changes') : t('Save draft')
   const hidden = new Set([
     propose && 'Enabled',
+    ...(rule.Kind === 'invitation'
+      ? []
+      : [
+          'Trigger',
+          'InviteDaily',
+          'InviteTotal',
+          'FriendPoints',
+          'Tiers',
+          'BindDays',
+        ]),
+    (rule.Kind !== 'invitation' || rule.Trigger !== 'task') && 'TaskCode',
+    rule.Kind !== 'voucher' && 'CodeUses',
+    ...(rule.Kind === 'bulk'
+      ? []
+      : [
+          'RegisteredFrom',
+          'RegisteredUntil',
+          'ActiveFrom',
+          'ActiveUntil',
+          'CreatedKind',
+        ]),
     ![
       'first_image',
       'first_video',
@@ -195,7 +262,9 @@ export function Editor({
     ].includes(String(rule.Kind)) && 'Model',
     rule.Audience !== 'users' && rule.Kind !== 'targeted' && 'Users',
     rule.Audience !== 'roles' && 'Roles',
-    rule.Kind !== 'return' && 'InactiveDays',
+    !commerceKinds.includes(String(rule.Kind)) && 'Threshold',
+    ['bulk', 'member_return'].includes(String(rule.Kind)) && 'MemberOnly',
+    !['return', 'member_return'].includes(String(rule.Kind)) && 'InactiveDays',
     rule.Expiry !== 'days' && 'Days',
     rule.Expiry !== 'date' && 'ExpireAt',
   ])
@@ -229,7 +298,7 @@ export function Editor({
       </div>
       <p className='text-muted-foreground text-sm'>
         {t(
-          'Only verified director results are eligible. Other studios, invitations, payments and memberships are unavailable.'
+          'Growth campaigns require a user cap. Client rewards require verified identity and are unavailable.'
         )}
       </p>
       <div className='grid gap-4 xl:grid-cols-[1fr_280px]'>
@@ -278,6 +347,16 @@ export function Editor({
         </div>
         <aside className='bg-card sticky top-0 h-fit space-y-4 rounded-xl border p-5 text-sm'>
           <h3 className='font-semibold'>{t('Rule preview')}</h3>
+          {commerceKinds.includes(String(rule.Kind)) && (
+            <p>
+              {t(
+                'Set a per-user budget. Enable stacking to reward orders with a package bonus.'
+              )}
+            </p>
+          )}
+          {rule.MemberOnly && (
+            <p>{t('Only plans listing this activity code are eligible.')}</p>
+          )}
           <strong>
             {watch('Name')} · {t(`Ops ${rule.Kind}`)}
           </strong>

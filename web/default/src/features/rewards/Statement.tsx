@@ -14,9 +14,12 @@ type Line = {
   CreateTime: string
   Action: string
   Delta: string
+  Quantity: string
   Balance: string
   ExpiresAt: number
   Remaining: string
+  Source: string
+  Scope: string
   Progress: number
   Target: number
   Status: string
@@ -66,7 +69,16 @@ export function Statement({ history }: { history: boolean }) {
           >
             <option value=''>{t('All transactions')}</option>
             <option value='batches'>{t('Point batches')}</option>
-            {['grant', 'debit', 'refund', 'expire'].map((x) => (
+            {[
+              'grant',
+              'debit',
+              'refund',
+              'refund_hold',
+              'expire',
+              'freeze',
+              'settle',
+              'release',
+            ].map((x) => (
               <option key={x} value={x}>
                 {t(`Ops ${x}`)}
               </option>
@@ -120,6 +132,8 @@ export function Statement({ history }: { history: boolean }) {
               </p>
               {row.Action === 'grant' && (
                 <p>
+                  {row.Source && <>{t(`Point source ${row.Source}`)} · </>}
+                  {row.Scope && <>{t(`Point scope ${row.Scope}`)} · </>}
                   {t('Ops Remaining')} {row.Remaining} ·{' '}
                   {row.ExpiresAt ? instant(row.ExpiresAt) : t('Ops permanent')}{' '}
                   {row.ExpiresAt > 0 &&
@@ -147,7 +161,7 @@ export function Statement({ history }: { history: boolean }) {
               <div className='text-right'>
                 <strong className='text-lg tabular-nums'>
                   {row.Action === 'grant' && '+'}
-                  {row.Delta}
+                  {row.Action === 'settle' ? row.Quantity : row.Delta}
                 </strong>
                 <p className='text-muted-foreground'>
                   {t('Ops Balance')} {row.Balance}

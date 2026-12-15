@@ -64,3 +64,52 @@
 | participations | Rows、Total。本人参与及奖励历史，含原名、进度、资格 ID、状态、金额及两个截止时间。历史可领取项沿用既有 claim 接口 |
 
 后两项 page 从 1 开始，每页 20 条，from 和 until 为 Unix 秒，左闭右开，0 不限制。日期范围以客户端本地午夜换算。未新增写接口，签到仍按所有符合条件的活动同时处理。领取检查原资格归属、状态、名单、截止时间及积分过期时间。运营开关不追溯取消已有资格。
+
+## 四期模型积分接口
+
+沿用 Session、本地用户、同源写保护和 X-Operation 头。响应检查 success、message、data。雪花 ID 传十进制字符串。订单每页 30 个，page 从 1 起，支持 id、task、user、service、model、status、upstream、business、mode、from、until，时间为 Unix 秒左闭右开。个人查询强制本人范围。
+
+|前缀|权限|GET|POST|
+|---|---|---|---|
+|/api/billing|登录用户|catalog、orders|quote、submit、cancel|
+|/api/operation/billing|运营及以上|services、prices、orders、costs|无|
+|/api/operation/billing|管理员及以上|同上|price、preview、refund、settle、query|
+|/api/operation/billing|超管额外能力|settings|service、policy、verify、cost|
+
+先读 catalog.Offers，quote 传 Code、Quantity、Prompt、RequestID。确认后原样附 Quote 提交 submit，返回 ID 和 Status。重复请求请保持全部字段相同。cancel 传 ID、RequestID、Confirm、Reason。管理核账另需 Evidence，cost 另传 Actual（分）。preview 传 Price 与 Quantity，verify 传服务快照 ID 与 Confirm。配置写入传 Revision、RequestID、Reason、Confirm 及对应 Service、Policy 或 Price，密钥仅在写服务时通过顶层 Key 传入。原 /api/operation/user/wallet 增加 Frozen 字符串。
+
+## 五期接口
+
+沿用 Session 和 X-Operation 写保护。ID 为十进制字符串。列表 page 从 1 开始，每页 50 条，activity 指定活动，status 过滤关系、单码或任务，管理端 user 过滤好友、兑换用户或收件人。未登录 401，普通访问管理端 403。
+
+|前缀|角色|GET|POST|
+|---|---|---|---|
+|/api/operation/user|本人|growth、invites、redeemed|bind、check、redeem|
+|/api/operation/admin|运营以上|growth、invites、vouchers、redeemed、deliveries|沿用原活动编辑、版本、审批和开关|
+|/api/operation/admin/growth|管理员以上|无|issue、block、allow、preview、queue、retry|
+
+bind 传 Code。check 传 Code 与 RequestID，redeem 原样附预检的 Revision。管理写入用 ID、Revision、Confirm、Reason、RequestID。issue 附 Count、Prefix，只返回一次码列表。block、allow 用单码 ID。preview 传活动 ID 与 Revision，返回 Users、Amount、Total、Budget、Snapshot。queue 附 Snapshot，retry 只处理该活动失败项。
+
+/api/billing/catalog 新增 Offers.Business。工作台 quote、submit 增加 Business=workbench、Size、Images，Quantity 必须为 1，套图最后一项可为 order://本人同服务工作台订单号。命令参数及图片摘要参与校验，服务端按原定价计算。
+
+## 第六阶段 · 独立账户和商城
+
+所有新增账户路径、请求字段及验证条件详见 [账户接口表](ACCOUNT_AUTH.md#接口)。用户侧使用 /api/account，管理侧使用 /api/operation/accounts。旧 /api/user/login、/api/user/logout、/api/user/self 与原站身份绑定仍可用。登录后使用签名 Cookie 及可撤销令牌，旧会话升级后需要重新登录。
+
+| 路由前缀 | 方法 | 后缀 | 权限 |
+| --- | --- | --- | --- |
+| /api/shop/ | GET | settings、products、orders、members、grants、refunds | 登录用户，个人范围 |
+| /api/shop/ | POST | buy、pay、query、refund | 本人购买、发起、查单、申请全额退款 |
+| /api/shop/ | POST | notify | 渠道签名。无渠道时 403，校验失败 400 |
+| /api/operation/shop/ | GET | settings、products、versions、orders、members、grants、refunds、notices、finance | 运营及以上 |
+| /api/operation/shop/ | POST | save | 运营仅草稿，管理员可编辑正式商品 |
+| /api/operation/shop/ | POST | on、off、query、retry、approve、reject、grant、revoke | 管理员及以上 |
+| /api/operation/shop/ | POST | policy | 超级管理员 |
+
+- 统一 JSON 回执 success、data、message。未登录 401，越权或跨站请求 403，业务拒绝需检查 success。除 notify 外新增 POST 使用同源 JSON 和 X-Operation 值 1。商城写入包含 Confirm 为 true、Reason 及 1–60 位字母数字下划线或连字符 RequestID。雪花 ID 用十进制字符串，本地 UserID 用整数。个人写入忽略客户端传入的用户身份。
+- GET settings 返回 Revision、Policy、Sandbox。policy 传 Revision 和完整 Policy，含 Visible、Recharge、Membership、Channel、Categories 及 Timeout 分钟。类别取 recharge、member。正式程序拒绝打开未接入的渠道或销售。
+- 列表返回 Rows、Total。page 从 1 开始，每页 30。商品按 kind 筛选，versions 必填 product。订单支持 user、order、kind、product、amount 分、status。通知支持 order、status。退款、会员与发放支持 user、order、product、kind、status。个人 user 参数始终由本地会话覆盖。
+- save 创建传 Code、Rule，编辑另传 ID 与 Revision。on、off 和 buy 传商品 ID 与 Revision。Rule 为完整配置对象，响应快照在 Rule.Data 或 Terms.Data。基础字段 Kind、Name、Description、Currency、Price、Points、Bonus、Scope、BonusScope、PointDays、BonusDays、Visible、First、Start、End、Stock、Limit、Sort、Users。会员另传 Level、Badge、Cycle、Days、Grant、Interval、Jobs、Rate、Models、Activities。
+- pay、query、refund、approve、reject、retry、revoke 使用支付订单 ID。grant 传会员商品 ID、Revision 及 UserID。refund 留空金额时按存档全额，指定较小 Amount 时只登记人工审核。回执含 ID、ProductID、Revision、Amount、Status、Issue，按命令返回适用字段，详情以服务端记录为准。notify 只接受渠道 Signed，交易参数和校验见 [支付安全](PAYMENT_SECURITY.md)。
+- finance 的 Sandbox 为布尔值，Orders、Received、Refunded、Net、Purchased、Bonus、Buyers、Active、Expired、Consumed、Estimated、Missing、Review、Unused 返回十进制字符串，Actual 为字符串或 null。统计口径见 [支付与对账](PAYMENT.md)。
+- 原人工 grant 增加可选 scope，活动规则新增 PointScope、MemberOnly、Threshold。账本查询新增 Source、Scope、OrderID 和 refund_hold 类型。模型价格新增 MemberOnly，报价包含 Original、Rate、Points。旧客户端不传新增字段时保持通用范围和免费用户原价。

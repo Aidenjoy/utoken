@@ -20,18 +20,17 @@ import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { AttributionNotice } from '@/features/legal'
+import { useOperation } from '@/features/operation/lib/api'
 import { useStatus } from '@/hooks/use-status'
 
+import { AccountForm, type AccountPolicy } from '../Account'
 import { AuthLayout } from '../auth-layout'
 import { TermsFooter } from '../components/terms-footer'
-import { SignUpForm } from './components/sign-up-form'
 
 export function SignUp() {
   const { t } = useTranslation()
   const { status } = useStatus()
-  // 本地注册已关闭：账号只能来自原站登录，直接访问该页面时给出说明而不是死表单。
-  const registerDisabled = status?.register_enabled === false
-
+  const { data: p } = useOperation<AccountPolicy>('/api/account/config', 0)
   return (
     <AuthLayout>
       <div className='w-full space-y-8'>
@@ -51,14 +50,10 @@ export function SignUp() {
           </p>
         </div>
 
-        {registerDisabled ? (
-          <p className='text-muted-foreground text-left text-sm sm:text-base'>
-            {t(
-              'Local registration is disabled. Please sign in with your upstream account.'
-            )}
-          </p>
+        {p?.Local && p.Register && p.MailReady ? (
+          <AccountForm mode='register' policy={p} />
         ) : (
-          <SignUpForm />
+          <p>{t('Email registration is currently unavailable')}</p>
         )}
 
         <TermsFooter

@@ -26,7 +26,7 @@ import { SECTION_PAGE_TITLE_CLASS } from '@/components/layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { useAvailableModels } from '@/features/model-services/use-available-models'
+import { useWorkbenchModels } from '@/features/workbench/use-workbench-models'
 import { buildImageSize } from '@/lib/image-size'
 
 import { generateImageBatch } from './api'
@@ -65,7 +65,7 @@ export function ProductDesignPage() {
   const [error, setError] = useState('')
   const isLoading = phase === 'loading'
 
-  const { options: imageModelOptions } = useAvailableModels('image')
+  const { options: imageModelOptions } = useWorkbenchModels()
 
   useEffect(() => {
     if (config.imageModel || imageModelOptions.length === 0) return

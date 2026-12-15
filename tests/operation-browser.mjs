@@ -106,7 +106,30 @@ try {
   await page.waitForURL("**/operation");
   await button("系统设置").waitFor();
   console.log("OK login");
-  if (process.env.YH_RESTART) {
+  if (process.env.YH_SHOP_E2E) {
+    const {accountSuite}=await import("./account-browser.mjs");
+    const {shopSuite}=await import("./shop-browser.mjs");
+    const p=await accountSuite({page,browser,isolatedPage,baseURL,headers,button,click});
+    if (!process.env.YH_RESTART) {
+      const setup = async (resource,body) => {
+        const res=await page.request.post("/api/operation/billing/"+resource,{
+          headers,data:{Confirm:true,Reason:"isolated",RequestID:crypto.randomUUID(),...body}
+        });
+        const result=await res.json();
+        assert.equal(result.success,true,result.message);
+      };
+      await setup("service",{Service:{Code:"demo",Name:"Platform",BaseURL:"http://127.0.0.1:38763",Account:"fixture",Models:{Data:["pic"]},DailyCost:500,Jobs:5,Status:"on"},Key:"fixture-platform-only"});
+      await setup("price",{Price:{Code:"picture",Service:"demo",Model:"pic",Business:"director",Capability:"image",Spec:"1024x1024",Unit:"image",Price:20,Cost:2,DailyCost:500,Jobs:3,Maximum:1,Status:"on"}});
+      await setup("policy",{Revision:1,Policy:{Default:"points",Legacy:true,Enabled:true,Director:true,Image:true,DailyCost:1000,DailyPoints:3000,UserPoints:1000,MaxPoints:300,UserJobs:5}});
+    }
+    await shopSuite({page,p,button,click,headers,baseURL});
+  } else if (process.env.YH_GROWTH_E2E) {
+    const {growthSuite}=await import("./growth-browser.mjs");
+    await growthSuite({page,isolatedPage,baseURL,headers,button,click});
+  } else if (process.env.YH_BILLING_E2E) {
+    const {billingSuite}=await import("./billing-browser.mjs");
+    await billingSuite({page,client,click,create,settings,button,isolatedPage,baseURL,headers});
+  } else if (process.env.YH_RESTART) {
     await click("活动管理");
     await page.getByRole("heading", { name: "Daily-A", exact: true }).waitFor();
     assert.equal(await balance(await client("member")), "20");

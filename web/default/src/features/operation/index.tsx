@@ -8,7 +8,11 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { Accounts } from './Accounts'
+import { Billing } from './Billing'
+import { Commerce } from './Commerce'
 import { Editor, Field, selectClass } from './Editor'
+import { Growth } from './Growth'
 import {
   type Campaign,
   type Config,
@@ -19,8 +23,33 @@ import {
 import { categories } from './lib/schema'
 import { type Actions, Points, Records } from './Records'
 
+const growthTabs = [
+  'growth',
+  'invites',
+  'vouchers',
+  'redeemed',
+  'deliveries',
+  'promotion',
+]
+
+const commerceTabs = [
+  'products',
+  'plans',
+  'payments',
+  'members',
+  'finance',
+  'channels',
+]
 const tabs = [
+  'accounts',
+  ...commerceTabs,
+  ...growthTabs,
   'overview',
+  'service',
+  'price',
+  'orders',
+  'policy',
+  'costs',
   'activities',
   'tasks',
   'points',
@@ -72,8 +101,12 @@ export function Operations({ role }: { role: number }) {
   }
   const p = { role, uid, busy: mutation.isPending, save }
   const allowed = tabs.filter((k) => {
-    if (['settings', 'permissions', 'audit'].includes(k)) return role === 100
-    if (['events', 'risk', 'sweeps'].includes(k)) return role >= 10
+    if (
+      ['settings', 'permissions', 'audit', 'policy', 'channels'].includes(k)
+    ) {
+      return role === 100
+    }
+    if (['events', 'risk', 'sweeps', 'accounts'].includes(k)) return role >= 10
     return true
   })
   return (
@@ -116,6 +149,19 @@ export function Operations({ role }: { role: number }) {
         {config.error && <p role='alert'>{config.error.message}</p>}
         {config.data && (
           <div key={tab}>
+            {tab === 'accounts' && <Accounts uid={uid} role={role} />}
+            {commerceTabs.includes(tab) && (
+              <Commerce uid={uid} role={role} tab={tab} />
+            )}
+            {growthTabs.includes(tab) && (
+              <Growth
+                tab={tab}
+                uid={uid}
+                role={role}
+                refresh={refresh}
+                edit={() => open('activities')}
+              />
+            )}
             {['overview', 'statistics'].includes(tab) && (
               <Summary uid={uid} stats={tab === 'statistics'} />
             )}
@@ -127,6 +173,9 @@ export function Operations({ role }: { role: number }) {
                 saved={saved}
               />
             )}
+            {['service', 'price', 'orders', 'policy', 'costs'].includes(
+              tab
+            ) && <Billing tab={tab} uid={uid} role={role} refresh={refresh} />}
             {tab === 'points' && <Points {...p} user={selected} />}
             {['users', 'permissions'].includes(tab) && (
               <Records
@@ -341,6 +390,20 @@ function Campaigns(
                 {r.Expiry === 'days' && String(r.Days)}
               </strong>
             </div>
+            {[
+              'image',
+              'video',
+              'creation',
+              'model',
+              'first_image',
+              'first_video',
+            ].includes(String(r.Kind)) && (
+              <p className='text-sm text-amber-700 dark:text-amber-300'>
+                {t(
+                  'Check reward caps against the lowest points price before publishing.'
+                )}
+              </p>
+            )}
             <div className='flex flex-wrap gap-4 text-sm'>
               {['People', 'Paid', 'Reserved', 'Remaining'].map((k) => (
                 <span key={k}>

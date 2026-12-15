@@ -23,6 +23,8 @@ var (
 
 // PointCommand 为受信调用方提供用户级幂等指令。读请求使用 balance 或 history。
 type PointCommand struct {
+	Source, Scope string
+	OrderID       int64
 	Action        string
 	RequestKey    string
 	Amount        int64
@@ -48,6 +50,11 @@ type PointResult struct {
 	History []PointEntry `json:"history,omitempty"`
 }
 
+// validPointScope 历史空值等同通用。新限制只认平台已支持的消耗能力。
+func validPointScope(scope string) bool {
+	return scope == "" || scope == "all" || scope == "image" || scope == "video"
+}
+
 // ApplyPoints 按本地用户串行结算。actorID 来自鉴权上下文，调用方负责管理权限校验。
 func ApplyPoints(ctx context.Context, userID, actorID int, cmd PointCommand) (PointResult, error) {
 	return applyPointsOn(DB.WithContext(ctx), userID, actorID, cmd)
@@ -60,16 +67,20 @@ func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointRes
 		return result, errors.New("points unavailable")
 	}
 	read := cmd.Action == "balance" || cmd.Action == "history"
-	if userID <= 0 || actorID <= 0 || cmd.Before < 0 || (!read && !pointKey.MatchString(cmd.RequestKey)) {
+	if !validPointScope(cmd.Scope) || userID <= 0 || actorID <= 0 || cmd.Before < 0 || (!read && !pointKey.MatchString(cmd.RequestKey)) {
 		return result, ErrPointInput
 	}
 	switch cmd.Action {
-	case "grant", "debit":
+	case "grant", "debit", "freeze", "settle":
 		if cmd.Amount <= 0 || cmd.DebitRecordID != 0 || cmd.ExpiresAt < 0 || (cmd.Action == "debit" && cmd.ExpiresAt != 0) {
 			return result, ErrPointInput
 		}
-	case "refund":
+	case "refund", "release":
 		if cmd.DebitRecordID <= 0 || cmd.Amount != 0 || cmd.ExpiresAt != 0 {
+			return result, ErrPointInput
+		}
+	case "refund_hold":
+		if cmd.OrderID <= 0 || cmd.Amount < 0 || cmd.DebitRecordID != 0 || cmd.ExpiresAt != 0 {
 			return result, ErrPointInput
 		}
 	case "balance", "history":
@@ -111,6 +122,16 @@ func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointRes
 		result.Balance = account.Balance
 		if read {
 			if cmd.Action == "balance" {
+				if cmd.Scope != "" {
+					var batches []PointBatch
+					if err := lockForUpdate(tx).Where("user_id=? AND remaining>0 AND (scope IS NULL OR scope IN ?)", userID, []string{"", "all", cmd.Scope}).Find(&batches).Error; err != nil {
+						return err
+					}
+					result.Balance = 0
+					for _, b := range batches {
+						result.Balance += b.Remaining
+					}
+				}
 				return nil
 			}
 			q := tx.Model(&PointRecord{}).Where("user_id = ?", userID)
@@ -128,15 +149,33 @@ func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointRes
 		replayed = lookup.RowsAffected != 0
 		if !replayed {
 			rec = PointRecord{PointAudit: pointAudit(actor), UserID: userID, RequestKey: cmd.RequestKey, Action: cmd.Action, Amount: cmd.Amount, ExpiresAt: cmd.ExpiresAt}
-			flows, err := account.allocate(tx, &rec, cmd.DebitRecordID, now)
+			flows, err := account.allocate(tx, &rec, cmd, now)
 			if err != nil {
 				return err
 			}
 			if err := account.post(tx, &rec, flows); err != nil {
 				return err
 			}
-		} else if rec.Action != cmd.Action || rec.Amount != cmd.Amount || rec.ExpiresAt != cmd.ExpiresAt || (cmd.Action == "refund" && (rec.DebitRecordID == nil || *rec.DebitRecordID != cmd.DebitRecordID)) {
+		} else if rec.Action != cmd.Action || rec.Amount != cmd.Amount || rec.ExpiresAt != cmd.ExpiresAt || (cmd.DebitRecordID != 0 && (rec.DebitRecordID == nil || *rec.DebitRecordID != cmd.DebitRecordID)) {
 			return ErrPointConflict
+		}
+		if replayed && cmd.Action == "grant" {
+			var b PointBatch
+			if err := lockForUpdate(tx).Where("user_id=? AND point_record_id=?", userID, rec.ID).First(&b).Error; err != nil {
+				return err
+			}
+			if b.Source == "manual" {
+				b.Source = ""
+			}
+			if b.Scope == "all" {
+				b.Scope = ""
+			}
+			if cmd.Scope == "all" {
+				cmd.Scope = ""
+			}
+			if b.Source != cmd.Source || b.Scope != cmd.Scope || b.OrderID != cmd.OrderID {
+				return ErrPointConflict
+			}
 		}
 		result.Entry = &PointEntry{ID: rec.ID, Action: rec.Action, Delta: rec.Delta, Balance: rec.Balance, ExpiresAt: rec.ExpiresAt, CreateTime: rec.CreateTime}
 		result.Balance = account.Balance
@@ -152,25 +191,53 @@ func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointRes
 }
 
 // allocate 根据原始发放、临期优先扣减或原路退回生成批次分配；退回不延长有效期。
-func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, debitID, now int64) ([]PointFlow, error) {
+func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, now int64) ([]PointFlow, error) {
 	var flows []PointFlow
 	switch r.Action {
 	case "grant":
 		if r.ExpiresAt != 0 && r.ExpiresAt <= now {
 			return nil, ErrPointInput
 		}
-		batch := PointBatch{PointAudit: pointAudit(r.CreateBy), UserID: a.UserID, PointRecordID: r.ID, ExpiresAt: r.ExpiresAt}
+		if cmd.Source == "" {
+			cmd.Source = "manual"
+		}
+		batch := PointBatch{Source: cmd.Source, Scope: cmd.Scope, OrderID: cmd.OrderID, PointAudit: pointAudit(r.CreateBy), UserID: a.UserID, PointRecordID: r.ID, ExpiresAt: r.ExpiresAt}
 		if err := tx.Create(&batch).Error; err != nil {
 			return nil, err
 		}
 		r.Delta = r.Amount
 		flows = append(flows, PointFlow{PointBatchID: batch.ID, Delta: r.Amount})
-	case "debit":
+	case "refund_hold":
+		// 仅整笔原路冻结。若批次已用于模型预扣、消费或过期，不从其他资产补足。
+		var batches []PointBatch
+		if err := lockForUpdate(tx).Where("user_id=? AND payment_order_id=?", a.UserID, cmd.OrderID).Order("id").Find(&batches).Error; err != nil {
+			return nil, err
+		}
+		left := cmd.Amount
+		for _, b := range batches {
+			var grant PointRecord
+			if err := tx.Where("id=? AND action=? AND user_id=?", b.PointRecordID, "grant", a.UserID).First(&grant).Error; err != nil {
+				return nil, err
+			}
+			if grant.Amount != b.Remaining || b.Remaining > left || b.ExpiresAt != 0 && b.ExpiresAt <= now {
+				return nil, ErrReview
+			}
+			left -= b.Remaining
+			flows = append(flows, PointFlow{PointBatchID: b.ID, Delta: -b.Remaining})
+		}
+		if left != 0 {
+			return nil, ErrReview
+		}
+		r.Delta = -cmd.Amount
+	case "settle":
+		// 可用余额在冻结时已扣除，结算仅登记确认数量。
+		return nil, nil
+	case "debit", "freeze":
 		if r.Amount > a.Balance {
 			return nil, ErrPointBalance
 		}
 		var batches []PointBatch
-		if err := lockForUpdate(tx).Where("user_id = ? AND remaining > 0", a.UserID).Order("CASE WHEN expires_at = 0 THEN 1 ELSE 0 END, expires_at, id").Find(&batches).Error; err != nil {
+		if err := lockForUpdate(tx).Where("user_id = ? AND remaining > 0", a.UserID).Where("scope IS NULL OR scope IN ?", []string{"", "all", cmd.Scope}).Order("CASE WHEN source = 'purchase' THEN 1 ELSE 0 END, CASE WHEN expires_at = 0 THEN 1 ELSE 0 END, expires_at, id").Find(&batches).Error; err != nil {
 			return nil, err
 		}
 		left := r.Amount
@@ -183,12 +250,17 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, debitID, now int64)
 			}
 		}
 		if left != 0 {
-			return nil, ErrDatabase
+			return nil, ErrPointBalance
 		}
 		r.Delta = -r.Amount
-	case "refund":
+	case "refund", "release":
+		debitID := cmd.DebitRecordID
 		var debit PointRecord
-		if err := tx.Where("id = ? AND user_id = ? AND action = ?", debitID, a.UserID, "debit").First(&debit).Error; err != nil {
+		source := "debit"
+		if r.Action == "release" {
+			source = "freeze"
+		}
+		if err := tx.Where("id = ? AND user_id = ? AND action = ?", debitID, a.UserID, source).First(&debit).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil, ErrPointInput
 			}

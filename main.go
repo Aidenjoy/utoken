@@ -211,6 +211,11 @@ func InitResources() error {
 		common.SysError("points unavailable: " + err.Error())
 	} else {
 		service.StartOperations()
+		service.StartBilling()
+		service.StartCommerce()
+		if err := model.InitAccounts(); err != nil {
+			common.SysError("account security unavailable: " + err.Error())
+		}
 	}
 
 	// Initialize options, should after model.InitDB()

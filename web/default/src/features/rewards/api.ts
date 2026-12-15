@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 export type Wallet = {
   Balance: string
+  Frozen: string
   Today: string
   Granted: string
   Consumed: string
@@ -71,10 +72,13 @@ export type Benefit = {
     Mode: string
     Period: string
     Expiry: string
+    PointScope: string
     Days: number
     ExpireAt: number
     ClaimDays: number
     InactiveDays: number
+    MemberOnly?: boolean
+    Threshold?: number
     Repeat: boolean
     Stack: boolean
     Daily: number

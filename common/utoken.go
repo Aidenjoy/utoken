@@ -99,6 +99,16 @@ func UtokenLoginEndpoint() (string, error) {
 //   - 原站 Cookie 仅用于当次登录流程内签发模型凭据；
 //   - 不在任何日志中输出密码。
 func UtokenLogin(ctx context.Context, username string, password string) (*UtokenIdentity, error) {
+	return authenticateUtoken(ctx, username, password, true)
+}
+
+// RecheckUtoken 只校验当前原站身份，不触碰模型凭证。
+func RecheckUtoken(ctx context.Context, username, password string) (*UtokenIdentity, error) {
+	return authenticateUtoken(ctx, username, password, false)
+}
+
+// authenticateUtoken 验证原站口令并返回原站身份，只有正常原站登录允许同步模型凭证。
+func authenticateUtoken(ctx context.Context, username, password string, withModel bool) (*UtokenIdentity, error) {
 	endpoint, err := UtokenLoginEndpoint()
 	if err != nil {
 		return nil, err
@@ -109,7 +119,7 @@ func UtokenLogin(ctx context.Context, username string, password string) (*Utoken
 			return http.ErrUseLastResponse
 		},
 	}
-	if CreativeModelBaseURL != "" {
+	if withModel && CreativeModelBaseURL != "" {
 		client.Jar, err = cookiejar.New(nil)
 		if err != nil {
 			return nil, ErrUtokenBadResponse
@@ -119,7 +129,7 @@ func UtokenLogin(ctx context.Context, username string, password string) (*Utoken
 	if err != nil {
 		return nil, err
 	}
-	if CreativeModelBaseURL != "" && identity.Status == UserStatusEnabled {
+	if withModel && CreativeModelBaseURL != "" && identity.Status == UserStatusEnabled {
 		identity.ModelAPIKey, err = utokenModelKey(ctx, client, endpoint, identity.UserID)
 		if err != nil {
 			return nil, err

@@ -1,3 +1,8 @@
+import { Main } from '@/components/layout'
+import {
+  CardStaggerContainer,
+  CardStaggerItem,
+} from '@/components/page-transition'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,11 +21,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Main } from '@/components/layout'
-import {
-  CardStaggerContainer,
-  CardStaggerItem,
-} from '@/components/page-transition'
+import { AccountSecurity } from '@/features/auth/Account'
 
 import { AboutLicenseCard } from './components/about-license-card'
 import { LanguagePreferencesCard } from './components/language-preferences-card'
@@ -47,6 +48,9 @@ export function Profile() {
             />
           </CardStaggerItem>
 
+          <CardStaggerItem>
+            <AccountSecurity />
+          </CardStaggerItem>
           <CardStaggerItem>
             <LanguagePreferencesCard
               profile={profile}

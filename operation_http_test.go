@@ -41,6 +41,8 @@ func TestOperationHTTP(t *testing.T) {
 	require.NoError(t, model.MigrateCreativeTables())
 	require.NoError(t, model.InitPoints())
 	require.NoError(t, model.InitOperations())
+	require.NoError(t, model.InitAccounts())
+	require.NoError(t, model.InitCommerce())
 	common.PasswordLoginEnabled = true
 	common.TurnstileCheckEnabled = false
 	common.RedisEnabled = false
@@ -120,6 +122,22 @@ func TestOperationHTTP(t *testing.T) {
 				tx.AddError(model.ErrDatabase)
 			}
 		}))
+		if os.Getenv("YH_BILLING_E2E") != "" || os.Getenv("YH_GROWTH_E2E") != "" || os.Getenv("YH_SHOP_E2E") != "" {
+			platformFixture(t)
+		}
+		service.StartBilling()
+		if os.Getenv("YH_SHOP_E2E") != "" {
+			// 仅向临时目录写入旧版签名会话，浏览器走真实鉴权和重新登录提示。
+			req := httptest.NewRequest("GET", "/api/user/self", nil)
+			legacy, err := store.New(req, "session")
+			require.NoError(t, err)
+			legacy.Values["id"] = 3
+			writer := httptest.NewRecorder()
+			require.NoError(t, store.Save(req, writer, legacy))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "legacy-cookie"), []byte(writer.Result().Cookies()[0].Value), 0600))
+			shopFixture(t, app)
+		}
+		service.StartCommerce()
 		service.StartOperations()
 		srv := http.Server{Addr: "127.0.0.1:38762", Handler: app, ReadHeaderTimeout: 5 * time.Second}
 		go func() {
@@ -147,6 +165,9 @@ func TestOperationHTTP(t *testing.T) {
 		app.ServeHTTP(w, r)
 		return w
 	}
+	// 常规程序即使收到构造的付款通知也不能打开测试渠道。
+	assert.Equal(t, 403, request("POST", "/api/shop/notify", `{"Status":"paid"}`, nil, "").Code)
+	assert.Contains(t, request("GET", "/api/account/config", "", nil, "").Body.String(), `"Register":false`)
 	path := "/api/operation/admin/overview"
 	assert.Equal(t, 401, request("GET", path, "", nil, "").Code)
 	for _, name := range []string{"admin", "ops", "member"} {
@@ -154,6 +175,17 @@ func TestOperationHTTP(t *testing.T) {
 		require.Contains(t, w.Body.String(), `"success":true`)
 		ck := w.Result().Cookies()[0]
 		res := request("GET", path, "", ck, "")
+		assert.Contains(t, request("GET", "/api/shop/settings", "", ck, "").Body.String(), `"Sandbox":false`)
+		assert.Equal(t, 403, request("POST", "/api/shop/buy", "{}", ck, "https://outside.invalid").Code)
+		if name != "admin" {
+			for _, action := range []string{"policy", "approve", "retry", "grant", "on", "revoke"} {
+				assert.Equal(t, 403, request("POST", "/api/operation/shop/"+action, "{}", ck, "").Code)
+			}
+		}
+		if name == "member" {
+			assert.Equal(t, 403, request("POST", "/api/operation/shop/save", "{}", ck, "").Code)
+			assert.Equal(t, 403, request("GET", "/api/operation/accounts", "", ck, "").Code)
+		}
 		if name == "member" {
 			assert.Equal(t, 403, res.Code)
 		} else {

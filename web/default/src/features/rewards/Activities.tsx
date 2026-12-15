@@ -12,6 +12,7 @@ import { Rules } from './Rules'
 import { useParticipation, type Participation } from './use-participation'
 
 const creative = new Set([
+  'creative_streak',
   'image',
   'video',
   'first_image',
@@ -132,6 +133,9 @@ function ActivityCard({
           className='h-1.5 w-full accent-indigo-500'
         />
       </div>
+      {r.PointScope && r.PointScope !== 'all' && (
+        <p className='text-xs'>{t(`Point scope ${r.PointScope}`)}</p>
+      )}
       <Rules rule={r} />
       {b.Last && <RewardStatus reward={b.Last} mutation={mutation} />}
       <div className='mt-auto flex flex-wrap items-center justify-between gap-2 text-sm'>

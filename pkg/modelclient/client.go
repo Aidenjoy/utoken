@@ -153,7 +153,19 @@ func newHTTPClient() *http.Client {
 				return nil, errors.New("模型服务 DNS 解析到未授权网络地址")
 			}
 		}
-		return dialer.DialContext(ctx, network, addr)
+		// Connect only to an address already validated above, never resolve the hostname twice.
+		var last error
+		for _, resolved := range ips {
+			conn, e := dialer.DialContext(ctx, network, net.JoinHostPort(resolved.IP.String(), port))
+			if e == nil {
+				return conn, nil
+			}
+			last = e
+		}
+		if last == nil {
+			last = errors.New("模型服务无可用地址")
+		}
+		return nil, last
 	}
 	return &http.Client{
 		Transport: transport,

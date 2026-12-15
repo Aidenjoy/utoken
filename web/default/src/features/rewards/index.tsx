@@ -7,10 +7,17 @@ import { Button } from '@/components/ui/button'
 
 import { Activities } from './Activities'
 import { useRewards, type Wallet } from './api'
+import { Consumption } from './Consumption'
+import { Growth } from './Growth'
+import { Shop } from './Shop'
 import { Statement } from './Statement'
 
 // Render account totals independently from the selected activity or history view.
-export function Rewards({ tab }: { tab?: 'ledger' | 'history' }) {
+export function Rewards({
+  tab,
+}: {
+  tab?: 'ledger' | 'history' | 'orders' | 'recharge' | 'membership' | 'payments'
+}) {
   const { t } = useTranslation()
   const client = useQueryClient()
   const { data: w, isError } = useRewards<Wallet>('wallet')
@@ -49,10 +56,11 @@ export function Rewards({ tab }: { tab?: 'ledger' | 'history' }) {
               </Link>
             </div>
             <p className='text-xs text-indigo-100'>
-              {t('Points cannot offset model fees.')}
+              {t('Points apply only to confirmed points orders.')}
             </p>
-            <dl className='mt-6 grid grid-cols-2 gap-4 border-t border-white/20 pt-4 sm:grid-cols-5'>
+            <dl className='mt-6 grid grid-cols-2 gap-4 border-t border-white/20 pt-4 sm:grid-cols-3 lg:grid-cols-6'>
               {[
+                [t('Frozen points'), w.Frozen],
                 [t('Earned today'), w.Today],
                 [t('Total earned'), w.Granted],
                 [t('Total debited'), w.Consumed],
@@ -75,7 +83,17 @@ export function Rewards({ tab }: { tab?: 'ledger' | 'history' }) {
           !isError && <p>{t('Loading...')}</p>
         )}
         <nav className='flex flex-wrap gap-4 border-b text-sm font-medium'>
-          {([undefined, 'ledger', 'history'] as const).map((item, i) => (
+          {(
+            [
+              undefined,
+              'ledger',
+              'history',
+              'orders',
+              'recharge',
+              'membership',
+              'payments',
+            ] as const
+          ).map((item, i) => (
             <Link
               key={item ?? 'activities'}
               to='/rewards'
@@ -87,15 +105,33 @@ export function Rewards({ tab }: { tab?: 'ledger' | 'history' }) {
                   : 'text-muted-foreground pb-3'
               }
             >
-              {[t('Activities'), t('Points details'), t('Reward updates')][i]}
+              {
+                [
+                  t('Activities'),
+                  t('Points details'),
+                  t('Reward updates'),
+                  t('My orders'),
+                  t('Top up points'),
+                  t('Membership center'),
+                  t('Payment orders'),
+                ][i]
+              }
             </Link>
           ))}
         </nav>
-        {tab ? (
-          <Statement key={tab} history={tab === 'history'} />
-        ) : (
-          <Activities />
+        {tab === 'orders' && <Consumption />}
+        {tab && ['recharge', 'membership', 'payments'].includes(tab) && (
+          <Shop tab={tab} />
         )}
+        {(!tab || tab === 'history' || tab === 'ledger') &&
+          (tab ? (
+            <Statement key={tab} history={tab === 'history'} />
+          ) : (
+            <>
+              <Growth />
+              <Activities />
+            </>
+          ))}
       </div>
     </main>
   )

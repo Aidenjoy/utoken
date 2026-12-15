@@ -54,6 +54,7 @@ import { useDebounce } from '@/hooks'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
+import {PointStudio} from './PointStudio'
 import { deleteDirectorProject, getDirectorProjects } from './api'
 import { ProjectCard } from './components/project-card'
 import { ProjectDialog } from './components/project-dialog'
@@ -197,6 +198,7 @@ export function DirectorListPage(props: DirectorListPageProps) {
           </Button>
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
+          <PointStudio />
           {renderProjects()}
 
           {totalPages > 1 && (

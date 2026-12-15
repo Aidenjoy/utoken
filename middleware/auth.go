@@ -17,12 +17,14 @@ import (
 func authHelper(c *gin.Context, minRole int) {
 	session := sessions.Default(c)
 	id, ok := session.Get("id").(int)
-	if !ok || id <= 0 {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"success": false,
-			"message": common.TranslateMessage(c, i18n.MsgAuthNotLoggedIn),
-		})
-		c.Abort()
+	token, _ := session.Get("account_token").(string)
+	if !ok || id <= 0 || !model.SessionActive(id, token) {
+		result := gin.H{"success": false, "message": common.TranslateMessage(c, i18n.MsgAuthNotLoggedIn)}
+		// 缺少设备令牌的历史签名 Cookie 才展示升级提示，普通访客和自然到期不受影响。
+		if ok && id > 0 && token == "" {
+			result["code"] = "ACCOUNT_SESSION_UPGRADE"
+		}
+		c.AbortWithStatusJSON(http.StatusUnauthorized, result)
 		return
 	}
 	user, err := model.GetUserById(id, false)
@@ -67,13 +69,15 @@ func authHelper(c *gin.Context, minRole int) {
 	c.Next()
 }
 
-// TryUserAuth 仅解析会话中的用户 ID，不拦截未登录请求。
+// TryUserAuth 仅为会话有效且当前仍启用的用户设置本地 ID，不拦截未登录请求。
 // 用于 <img>/<video> 等无法携带自定义头的媒体请求，handler 内自行校验归属。
 func TryUserAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		session := sessions.Default(c)
-		if id, ok := session.Get("id").(int); ok && id > 0 {
-			c.Set("id", id)
+		if id, ok := session.Get("id").(int); ok && id > 0 && model.SessionActive(id, session.Get("account_token")) {
+			if user, err := model.GetUserById(id, false); err == nil && user.Status == common.UserStatusEnabled {
+				c.Set("id", id)
+			}
 		}
 		c.Next()
 	}

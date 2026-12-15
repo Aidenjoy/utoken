@@ -4,11 +4,12 @@ import (
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/gin-gonic/gin"
+	"net/http"
 )
 
 // setCreativeRouter 注册纯创作平台的全部 HTTP 接口。
 // 平台自带身份认证，所有模型调用直连用户配置的外部服务，
-// 不注册任何中转站转发、渠道、计费、资金或支付路由。
+// 不注册中转站路由。创作积分与独立商城使用本地用户身份。
 func setCreativeRouter(r *gin.Engine) {
 	api := r.Group("/api", middleware.RouteTag("api"), middleware.BodyStorageCleanup(), middleware.GlobalAPIRateLimit())
 	api.GET("/status", controller.GetStatus)
@@ -25,6 +26,9 @@ func setCreativeRouter(r *gin.Engine) {
 	api.PUT("/user/self", middleware.UserAuth(), controller.CreativeUpdateSelf)
 	registerPointRoutes(api)
 	registerOperationRoutes(api)
+	registerBillingRoutes(api)
+	registerAccountRoutes(api)
+	registerCommerceRoutes(api)
 	registerSourceAssetRoutes(r)
 	registerDirectorRoutes(api)
 
@@ -50,6 +54,12 @@ func registerPointRoutes(api *gin.RouterGroup) {
 // registerOperationRoutes 使用显式角色组，先认证再解析写请求。
 func registerOperationRoutes(api *gin.RouterGroup) {
 	user := api.Group("/operation/user", middleware.UserAuth())
+	for _, k := range []string{"growth", "invites", "redeemed"} {
+		user.GET("/"+k, controller.GrowthRead(k, true))
+	}
+	for _, k := range []string{"bind", "check", "redeem"} {
+		user.POST("/"+k, middleware.OperationWrite, middleware.AnonymousRequestBodyLimit(), controller.GrowthWrite(k))
+	}
 	for _, resource := range []string{"ledger", "participations", "benefits", "wallet", "activities", "tasks", "progress", "rewards", "checkin"} {
 		user.GET("/"+resource, controller.OperationRead(resource, true))
 	}
@@ -63,6 +73,12 @@ func registerOperationRoutes(api *gin.RouterGroup) {
 	for _, resource := range []string{"events", "risk", "sweeps"} {
 		admin.GET("/"+resource, middleware.OperationAuth(true), controller.OperationRead(resource, false))
 	}
+	for _, k := range []string{"growth", "invites", "vouchers", "redeemed", "deliveries"} {
+		admin.GET("/"+k, controller.GrowthRead(k, false))
+	}
+	for _, k := range []string{"preview", "queue", "retry", "issue", "block", "allow"} {
+		admin.POST("/growth/"+k, middleware.OperationAuth(true), middleware.OperationWrite, middleware.AnonymousRequestBodyLimit(), controller.GrowthWrite(k))
+	}
 	admin.GET("/audit", middleware.RootOperation, controller.OperationRead("audit", false))
 	admin.Use(middleware.OperationWrite, middleware.AnonymousRequestBodyLimit())
 	for _, action := range []string{"create", "edit", "copy", "submit", "propose"} {
@@ -73,5 +89,29 @@ func registerOperationRoutes(api *gin.RouterGroup) {
 	}
 	for _, action := range []string{"settings", "role"} {
 		admin.POST("/"+action, middleware.RootOperation, controller.OperationWrite(action))
+	}
+}
+
+// registerBillingRoutes 独立积分模式只接受显式提交，所有写入复用同源防护。
+func registerBillingRoutes(api *gin.RouterGroup) {
+	user := api.Group("/billing", middleware.UserAuth())
+	for _, k := range []string{"catalog", "orders"} {
+		user.GET("/"+k, controller.BillingRead(k, true))
+	}
+	user.Use(middleware.OperationWrite, func(c *gin.Context) { c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 12<<20) })
+	for _, k := range []string{"quote", "submit", "cancel"} {
+		user.POST("/"+k, controller.BillingWrite(k))
+	}
+	admin := api.Group("/operation/billing", middleware.UserAuth(), middleware.OperationAuth(false))
+	for _, k := range []string{"services", "prices", "orders", "costs"} {
+		admin.GET("/"+k, controller.BillingRead(k, false))
+	}
+	admin.GET("/settings", middleware.RootOperation, controller.BillingRead("settings", false))
+	admin.Use(middleware.OperationWrite, middleware.AnonymousRequestBodyLimit())
+	for _, k := range []string{"price", "preview", "refund", "settle", "query"} {
+		admin.POST("/"+k, middleware.OperationAuth(true), controller.BillingWrite(k))
+	}
+	for _, k := range []string{"service", "policy", "verify", "cost"} {
+		admin.POST("/"+k, middleware.RootOperation, controller.BillingWrite(k))
 	}
 }

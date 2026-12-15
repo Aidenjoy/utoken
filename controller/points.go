@@ -13,6 +13,7 @@ import (
 
 // PointRequest 仅接受业务参数，操作人和动作由会话与固定路由提供。
 type PointRequest struct {
+	Scope         string `json:"scope"`
 	Reason        string `json:"reason"`
 	Confirm       bool   `json:"confirm"`
 	RequestKey    string `json:"request_key"`
@@ -41,6 +42,7 @@ func Points(action string) gin.HandlerFunc {
 				common.ApiErrorMsg(c, "积分参数无效")
 				return
 			}
+			cmd.Scope = req.Scope
 			cmd.RequestKey = req.RequestKey
 			cmd.Amount = req.Amount
 			cmd.ExpiresAt = req.ExpiresAt

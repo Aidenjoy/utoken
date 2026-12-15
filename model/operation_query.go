@@ -45,9 +45,31 @@ func ActivityList(ctx context.Context, userID int) ([]ActivityView, error) {
 		byID[row.ActivityID] = row
 	}
 	out := []ActivityView{}
+	var member *UserMembership
 	for _, a := range rows {
 		r := a.Rule.Data
 		if userID != 0 {
+			if r.MemberOnly {
+				if member == nil {
+					current, err := memberAt(db, userID, time.Now().Unix())
+					if err != nil {
+						return nil, err
+					}
+					member = &current
+				}
+				if !slices.Contains(member.Terms.Data.Activities, a.Code) {
+					continue
+				}
+			}
+			if r.Kind == "member_return" {
+				eligible, err := recalledMember(db, userID, time.Now().Unix(), r.InactiveDays)
+				if err != nil {
+					return nil, err
+				}
+				if !eligible {
+					continue
+				}
+			}
 			if !r.Visible || r.Kind == "welcome" && user.Id <= c.HistoricalID || !slices.Contains([]string{"published", "ended"}, a.Status) || ((r.Kind == "targeted" || r.Audience == "users") && !slices.Contains(r.Users, user.Id)) || r.Audience == "roles" && !slices.Contains(r.Roles, user.Role) || r.Audience == "new" && user.Id <= c.HistoricalID || r.Audience == "old" && user.Id > c.HistoricalID {
 				continue
 			}
@@ -118,6 +140,12 @@ func Overview(ctx context.Context) (OperationStats, error) {
 		daily  bool
 	}{{"grant", &s.Today, true}, {"grant", &s.Granted, false}, {"debit", &s.Consumed, false}, {"expire", &s.Expired, false}} {
 		q := db.Model(&PointRecord{}).Where("action=?", m.action)
+		if m.action == "debit" {
+			if err := db.Model(&PointRecord{}).Where("action IN ?", []string{"settle", "debit"}).Select("COALESCE(SUM(amount),0)").Scan(m.value).Error; err != nil {
+				return s, err
+			}
+			continue
+		}
 		if m.daily {
 			q = q.Where("create_time>=?", start)
 		}
@@ -158,12 +186,12 @@ func AccountSummary(ctx context.Context, uid, actor int) (PointSummary, error) {
 	if err != nil {
 		return summary, err
 	}
-	var rows []struct{ Action, Amount string }
-	if err = DB.WithContext(ctx).Model(&PointRecord{}).Select("action,SUM(ABS(delta)) AS amount").Where("user_id=?", uid).Group("action").Scan(&rows).Error; err != nil {
+	var rows []struct{ Kind, Amount string }
+	if err = DB.WithContext(ctx).Model(&PointRecord{}).Select("CASE WHEN action='settle' THEN 'debit' WHEN action='release' THEN 'refund' ELSE action END AS kind,SUM(CASE WHEN action='settle' THEN amount ELSE ABS(delta) END) AS amount").Where("user_id=?", uid).Group("kind").Scan(&rows).Error; err != nil {
 		return summary, err
 	}
 	for _, r := range rows {
-		switch r.Action {
+		switch r.Kind {
 		case "grant":
 			summary.Granted = r.Amount
 		case "debit":

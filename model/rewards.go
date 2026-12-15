@@ -10,6 +10,7 @@ import (
 type Wallet struct {
 	PointSummary
 	Today, Soon string
+	Frozen      int64 `json:",string"`
 	Next        int64
 	Open        bool
 	Claims      int64
@@ -22,6 +23,21 @@ func UserWallet(ctx context.Context, uid int) (Wallet, error) {
 	w := Wallet{PointSummary: summary}
 	if err != nil {
 		return w, err
+	}
+	if billingReady.Load() {
+		if err = db.Model(&ConsumeOrder{}).Select("COALESCE(SUM(points),0)").Where("user_id=? AND status NOT IN ?", uid, []string{"settled", "refunded"}).Scan(&w.Frozen).Error; err != nil {
+			return w, err
+		}
+	}
+	if commerceDB.Load() == DB {
+		var held int64
+		if err = db.Model(&PaymentRefund{}).Where("user_id=? AND status=?", uid, "refunding").Select("COALESCE(SUM(held),0)").Scan(&held).Error; err != nil {
+			return w, err
+		}
+		if held > int64(1<<63-1)-w.Frozen {
+			return w, ErrPointBalance
+		}
+		w.Frozen += held
 	}
 	var cfg OperationConfig
 	if err = db.First(&cfg).Error; err != nil {
@@ -201,17 +217,19 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 
 // StatementLine 用原始版本名称标识来源，不返回配置名单、请求键或审计字段。
 type StatementLine struct {
-	ID                        int64 `json:",string"`
-	CreateTime                time.Time
-	Rule                      ConfigJSON[ActivityRule] `json:"-"`
-	Name, Action              string
-	ExpiresAt                 int64
-	Delta, Balance, Remaining int64 `json:",string"`
-	Status                    string
-	Progress, Target          int
-	RewardID                  int64 `json:"-"`
-	Amount, Deadline          int64 `json:"-"`
-	Reward                    *Receipt
+	OrderID                             int64 `json:",string" gorm:"column:payment_order_id"`
+	Source, Scope                       string
+	ID                                  int64 `json:",string"`
+	CreateTime                          time.Time
+	Rule                                ConfigJSON[ActivityRule] `json:"-"`
+	Name, Action                        string
+	ExpiresAt                           int64
+	Delta, Balance, Remaining, Quantity int64 `json:",string"`
+	Status                              string
+	Progress, Target                    int
+	RewardID                            int64 `json:"-"`
+	Amount, Deadline                    int64 `json:"-"`
+	Reward                              *Receipt
 }
 
 // Statement 以固定大小分页展示用户积分或参与历史。
@@ -223,7 +241,7 @@ type Statement struct {
 // UserStatement 在会话用户范围内筛选，from 含起点，until 不含终点。
 func UserStatement(ctx context.Context, uid, page int, history, batches bool, action string, from, until int64) (Statement, error) {
 	var result Statement
-	if uid <= 0 || page < 1 || from < 0 || until < 0 || until != 0 && until <= from || !slices.Contains([]string{"", "grant", "debit", "refund", "expire"}, action) {
+	if uid <= 0 || page < 1 || from < 0 || until < 0 || until != 0 && until <= from || !slices.Contains([]string{"", "grant", "debit", "refund", "expire", "freeze", "settle", "release", "refund_hold"}, action) {
 		return result, ErrOperation
 	}
 	db := DB.WithContext(ctx)
@@ -244,7 +262,7 @@ func UserStatement(ctx context.Context, uid, page int, history, batches bool, ac
 			q = q.Where("p.action=?", action)
 		}
 		q = q.Joins("LEFT JOIN point_batch_info b ON b.point_record_id=p.id AND b.user_id=p.user_id").Joins("LEFT JOIN activity_reward_record w ON w.point_record_id=p.id AND w.user_id=p.user_id").Joins("LEFT JOIN activity_snapshot v ON v.activity_id=w.activity_id AND v.revision=w.revision")
-		columns = "p.id,p.create_time,p.action,p.delta,p.balance,p.expires_at,b.remaining,v.rule"
+		columns = "p.id,p.create_time,p.action,p.delta,p.balance,p.amount AS quantity,p.expires_at,b.remaining,b.source,b.scope,b.payment_order_id,v.rule"
 	}
 	if from > 0 {
 		q = q.Where("p.create_time>=?", time.Unix(from, 0).UTC())

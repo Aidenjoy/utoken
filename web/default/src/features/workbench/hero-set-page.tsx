@@ -34,7 +34,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { useAvailableModels } from '@/features/model-services/use-available-models'
+import { useWorkbenchModels } from '@/features/workbench/use-workbench-models'
 import { buildImageSize } from '@/lib/image-size'
 
 import { generateImageBatch } from './api'
@@ -81,7 +81,7 @@ export function HeroSetPage() {
   const [error, setError] = useState('')
   const isLoading = phase === 'loading'
 
-  const { options: imageModelOptions } = useAvailableModels('image')
+  const { options: imageModelOptions } = useWorkbenchModels()
 
   useEffect(() => {
     if (config.imageModel || imageModelOptions.length === 0) return

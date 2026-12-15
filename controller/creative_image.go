@@ -47,6 +47,10 @@ func CreativeImageGeneration(c *gin.Context) {
 		creativeImageError(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := model.AllowLegacy("workbench", cfg.Model); err != nil {
+		creativeImageError(c, http.StatusForbidden, err.Error())
+		return
+	}
 	// serviceId 只用于本平台解析凭证，不转发给上游，避免污染请求体。
 	delete(body, "serviceId")
 	body["model"] = cfg.Model

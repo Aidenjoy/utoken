@@ -84,3 +84,84 @@
 - 3G 验收完成。隔离 SQLite 两轮 Chrome 验收退出 0，包括移动端用户、配置热更新、同库重启、模拟异步视频、异常重试和七个旧页面。最终 go test -count=1 ./... 和六包 -race 通过。Apifox 本地 status 200，测试服务自动停止后重启补验匿名 wallet 401。服务已关闭。全量 Lint 既有错误待专项处理。下一步文档和一次本地提交。
 
 - 3G 交付。docs/operation/TEST_REPORT.md、DELIVERY.md 已写入 27 项场景、复现方式和范围。增量 oxlint 与新增页面格式检查通过，全量 lint 仍有 44 项既有错误。git diff --check 通过，无新增迁移。按最新授权将三期累计的 57 个相关文件仅提交本地一次，随后停止等待验收。
+
+## 四期 2026-12-15 · yunb-creative-operation · 6dd97c3b5
+- 4A 完成。检查分支、源码、已有文档和两份表规范，新增 MODEL_BILLING.md。model/activity_test.go 修复三期测试共享 MySQL 的残留活动与固定版本假设。临时 MySQL 8 go test -race -count=1 ./model -run Test(Point|Activity|Billing) 通过。无表或接口变更。下一步 4B。
+
+- 4B。model/billing.go、billing_test.go 定义 model_billing_config、platform_service_snapshot、model_price_snapshot（未启迁移），权限、加密指纹、价格版本、整数规格校验。controller/creative_image.go、service/director/relay.go 新增原轨开关，pkg/modelclient/client.go 固定已校验 DNS 地址。go test ./model ./controller ./service/director ./pkg/modelclient -run TestBillingUnits 通过，后三包仅编译。无 HTTP 变更。下一步 4C。
+
+- 4C 完成。model/{consume,billing,billing_test,point_ledger,activity_reward,rewards,operation_query}.go。新增 consume_order_info、consume_order_log 定义，复用 point_flow 冻结，settle 零余额变动，release 原路退回，禁止人工退款引用冻结。SQLite go test ./model -run TestBilling 和隔离 MySQL -race 同组通过，两进程仅一个预算预留。无 HTTP 变更。下一步 4D。
+
+- 4D 核心完成。main.go、service/billing.go、model/consume_task.go、model/billing_test.go。启用五表初始化、提交权和查询租约、独立视频轮询、成功导演结果同事务写入、未知转人工核账。SQLite go test ./model -run TestBilling 通过，覆盖变价、取消、冻结中到期与异常重复退款。当前只支持返回 HTTPS URL 的平台。下一步 API 与管理入口。
+
+- 4E 接口。controller/billing.go、router/creative_api.go 新增 /api/billing 与 /api/operation/billing 目录、报价、提交、订单、核账、服务、价格、验证、成本及策略入口，model/rewards.go 的 wallet 增加 Frozen。无额外迁移。go test ./controller ./router ./model -run TestBilling 通过（前两包编译）。下一步控制台。
+
+- 4E 完成。web/default/src/features/operation/{Billing,BillingOrders,index}.tsx、i18n/locales/{en,zh}.json 增加五个菜单、预览、验证、编辑与历史、筛选、核账审计和成本分列。bun run typecheck、增量 oxlint 通过。无额外表和接口变化。下一步 4F。
+
+- 4F 完成。web/default/src/features/director/{director-list-page,PointStudio}.tsx、features/rewards/{Consumption,Statement,index}.tsx、api.ts、routes/_authenticated/rewards.tsx、en/zh 语言包。视频工厂独立积分入口，报价确认、消费记录及资产刷新。bun run typecheck、增量 oxlint、build 通过。未接工作台直出或项目内部批量调用。下一步 4G。
+
+- 4G 首轮浏览器。billing_http_test.go、operation_http_test.go、tests/{operation-browser,billing-browser}.mjs。GO 测试服务 SQLite + 双回环，Chrome 首次和重启脚本均退出 0。300 签到、20 正常、422 退回、504 未知冻结 20、视频冻结 250、关停轮换后原凭证结算、无重复提交。无生产调用。下一步补超时与并发覆盖。
+
+- 4G 并发。model/billing_test.go 增加同用户双报价抢 30 分、手工结算与实付成本重复登记。临时 MySQL 8 执行 go test -race -count=1 ./model -run 'Test(Point|Activity|Billing)' 通过（11.266s）。服务限频、成本登记和奖励风险提示更新，前端增量检查与构建通过。下一步核对网络超时。
+
+- 4G 网络与回归。service/billing_test.go 新增回环上游完成后触发客户端取消（DeadlineExceeded 原因）及部分结果测试。全仓 go test -count=1 -timeout 120s ./... 有测试的 11 包通过，相关七包 -race 通过。tests/billing-browser.mjs 最新两轮 Chrome 通过。下一步复核三期回归并写交付报告。
+
+- 4G 兼容回归。三期 tests/operation-browser.mjs 首次与重启均通过，覆盖活动、登录、异步视频及七页。Apifox 对 127.0.0.1:38762 的 status 为 200，匿名 billing/orders、operation/billing/services 均 401。已停止临时 MySQL 容器。下一步归档。
+
+- 4G 运维文档。新增 MODEL_PRICE_RULES、CONSUME_ORDER、POINT_FREEZE、COST_CONTROL、BILLING_ADMIN_GUIDE、BILLING_RECOVERY 六份说明。核对价格单位、状态、权限及恢复边界。下一步汇总交付清单。
+
+- 4G 完成。同步 docs/operation 下 API、DATABASE、TEST_REPORT、ARCHITECTURE、DEVELOPMENT_PLAN、EVENT_CONTRACT、ACTIVITY_RULES、FRONTEND_DESIGN、USER_REWARDS_GUIDE、ADMIN_GUIDE、DEPLOYMENT 和 DELIVERY。交付报告列出 24 项与 53 个变更文件。git diff --check 通过，暂存区为空。风险为真实上游主体、协议、账单和未测数据库版本。停止等待人工验收。
+
+## 五期 2026-12-15 · yunb-creative-operation · 6dd97c3b5
+
+- 5A 审查。git status 显示四期 53 文件，git diff --check 通过。检查 20 份运营文档、表规范与工作台共用 generateImageBatch、导演 relay、平台 RunConsumption。计划按逐张订单接入本地上传图，拒绝无可信规格或结果的任务。未读取 .env。
+
+- 5A。model/{billing,consume,consume_task,image_input}.go、service/billing.go、router/creative_api.go、controller/billing.go、前端 workbench 模型选择与 api、PointStudio、Billing。新增 image_input_snapshot，报价与提交扩展 Business、Size、Images，逐张确认，仅支持本地 PNG/JPEG，终态清空输入。go test ./model ./controller ./router -run TestBilling 通过（后两包仅编译）。套图后续远程锚图暂不支持。下一步邀请。
+
+- 5B 核心。model/{activity,activity_engine,growth}.go、service/operation.go 新增 invitation_rel、签名邀请码、首登与创作/任务事实、双边和阶梯奖励、恢复扫描。复用 advanceTask。go test ./model -run 'TestActivity|TestBilling' 通过，专项与 HTTP 待 5F/5G。下一步兑换。
+
+- 5C。model/voucher.go、activity.go 迁移 voucher_info、redemption_record。批次复用 voucher 活动。128 位随机、仅留摘要尾号，预检不占用、确认锁内复核并同步记账。go test ./model -run TestActivity 通过。下一步批量任务。
+
+- 5D。model/{activity,growth,benefit_task,voucher}.go 新增 benefit_task。注册/活跃/作品/角色及用户筛选、范围预览、摘要复核、按用户短事务与重试、暂停复查。go test ./model -run TestActivity 通过。下一步推广与增长接口。
+
+- 5E。model/activity.go、activity_engine.go、growth.go、前端 Editor、schema、Activities。连续创作按日去重，指定任务白名单，复用累计任务、阶梯多活动、模型版本排期与召回。缺少可信客户端证明，禁发 client。静态核对用户主动入口不可构造创作事件，联调待 5G。
+
+- 5F 接口。controller/growth.go、router/creative_api.go、model/growth.go 接入本人 growth、invites、redeemed、bind、check、redeem，后台查询与 growth 动作，复用风控和审计。go test ./model ./controller ./router -run TestActivity 通过，后两包编译。下一步界面。
+
+- 5F 页面。operation/{Growth,Editor,index,Billing}、lib/schema、rewards/{Growth,Activities,index}、sign-in 路由和中英文资源。配置、一次下载、预览确认、历史、邀请码跨跳转、兑换及统计。bun run typecheck、主要组件 oxlint、build 通过。下一步浏览器和跨进程验证。
+
+- 5G 首轮。tests/{growth-browser,operation-browser}.mjs、model/growth_test.go。SQLite TestGrowth 通过。Chrome 首轮发现空邀请记录为 null 导致渲染失败，controller/growth.go 改为空数组。复测邀请跨登录绑定、13+4 奖励、兑换 10、批量 10、角色与重启均通过。下一步 MySQL 和高级场景。
+
+- 5G 补充。隔离 MySQL 8 go test -race -count=1 ./model -run 'Test(Point|Activity|Billing|Growth)' 首轮 15.760s 通过。model/growth_test.go 验证暂停/失败重试、竞争与回滚、图片签名和清空。修正工作台使用真实 2K/4K 尺寸（原页面无 1K），套图锚点只允许本人同服务已结算订单，模型失效不回落。tests/growth-browser.mjs 及回环夹具验证 2K PNG 订单从 14 结算到 4，重启通过。四期回归两轮通过。
+
+- 5G 复测。增加历史首登拒绝、客户端拒绝、首次创作与失效兑换测试。MySQL 8 -race 同组复跑通过（51.435s），29 个 TS/TSX 增量 oxlint、bun --no-env-file run typecheck 和 build 通过。全仓普通测试 11 包通过，首次全仓竞态与前端重建同时执行，根包 go:embed 找不到尚未写出的 dist/index.html，待构建完成后按序复跑。
+
+- 5G 复核。构建完成后 go test -count=1 -timeout 120s ./...、go test -race -count=1 ./... 各 11 包通过。三期移动端、异步视频、七页回归和重启通过，已清理临时 MySQL 容器。新增 GROWTH.md、更新 API 和 DATABASE。下一步 Apifox 验证与最终清单。
+
+- 5G 交付。自动审批额度用尽，额外启动 Apifox 专用回环夹具的命令未执行，未绕过审批。已同步 TEST_REPORT、DELIVERY、GROWTH、API、DATABASE 和已有架构、计划、规则、事件、操作与部署说明。git diff --check 通过，工作区四五期共 83 项，未暂存。详见 DELIVERY 第五阶段 22 项。剩余 Apifox、真实供应商和其他数据库验证不计通过。停在人工验收。
+
+## 六期 2026-12-15 · yunb-creative-operation · 6dd97c3b5
+
+- 6A 核对 83 项未提交改动、21 份运营文档、两份数据库规范、认证与绑定、积分及模型订单、活动与管理权限。git diff --check 通过。原站凭证按绑定同步，不能拿 users.email 自动认领；原批次无来源/用途/支付归属，必须新增元数据并按来源原批次回收。模拟渠道仅测试程序注入。新隔离 MySQL8 容器已启动，仅回环，未读 .env。下一步 6B 认证和供后续联调的模型契约。
+
+- 6B/6C 接线中。model/account.go 已落地凭据、验证码与会话基础。model/commerce.go 增加商品、不可变版本、全局配置及交易数据结构，model/point.go、point_ledger.go、activity_reward.go 为现有批次添加来源、用途和支付订单，禁止人工调账使用内部键。完成 gofmt 和调用点检查，尚待接入签名支付和测试。
+
+- 6C/6D 商城、支付、退款和对账主体已接线。model/{commerce,commerce_query,payment}.go、internal/payment、internal/paytest、service/commerce.go、controller/commerce.go、router/commerce.go、main.go 新增商品与快照、订单与状态日志、通知、退款记录，复用 operation_audit_log。通过 go test ./model ./controller ./router -run '^TestPointLedger$'。6E 会员 SQLite 5 个用例首次 -race 通过，6F 在原 /operation、/rewards 接好账户和商城标签。待跑签名异常、MySQL 竞争和浏览器。
+
+- 6B 已接入账户策略、原站重验绑定、独立密码、密码重置、会话和权限查询。model/account*.go、controller/account*.go、router/account.go、middleware/auth.go、controller/user.go、前端 Account/Accounts、ACCOUNT_AUTH 与 ACCOUNT_MIGRATION。隔离账户及原站回归通过。6E model/membership*.go、member_events.go、consume.go 和活动/定价编辑器、MEMBERSHIP 与 ENTITLEMENT，7 项会员 SQLite -race 通过。6F 新增 Commerce/ProductEditor、shop/、Shop、COMMERCIAL_ADMIN_GUIDE；类型检查、构建通过。浏览器已跑到模拟全额退款和财务页，净收款 3499 分，已将汇总字段切到整数字符串避免 JS 精度损失，补充退款冻结显示，正复测重启。
+
+- 6G 第一轮。六期 Chrome 登录升级、充值/赠分、重复通知、20→10 模拟图片、会员、全额退款及重启到期均通过，三四五期 Chrome 两轮均通过。Go 全仓普通及 -race 各 11 包通过；SQLite TestCommerce 五项 -race 通过。回环 MySQL 8 TestCommerceRace 通过，初次合跑 TestBillingRecovery、TestBillingConcurrentFreeze、TestGrowthWorkbench 被上轮会员报价测试的排队订单干扰。已将 model/membership_test.go 改为验证后走 DecideOrder 正常取消，准备在全新内存盘重新跑整组。
+
+- 6G 补充。全新隔离 MySQL 8 七组共 37 项通过（38.464s）。Apifox 回环 /api/status、/api/account/config 200，原站开启、独立与注册关闭，/api/shop/orders、/api/operation/shop/finance、/api/operation/billing/services 匿名访问均 401，服务已关闭。补齐商品 BonusScope、活动 PointScope、人工 grant scope、部分退款只审核、账户布尔列规范，新增商品库存/分用途/到期与部分退款测试。再次全新 MySQL 共 39 项 -race 通过（45.787s），TestCommerceRace 3.22s。最终 tsgo、42 个文件增量 oxlint、build、全仓 Go 与 -race 各 11 包、六期 Chrome 首轮和重启均通过。下一步旧功能最终回归与文档交付。
+
+- 6G 交付核对。补充 commerce_http_test.go、tests/account-browser.mjs、tests/shop-browser.mjs 的历史素材归属、跨用户隔离和回调 HTTP 路由验证，篡改金额 400，合法重复通知无重复入账。六期 Chrome 重跑与重启通过，全仓 go test -count=1 -timeout 120s ./... 和 go test -race -count=1 ./... 最后复核各 11 包通过。三四五期 Chrome 各两轮通过。已新增八份专题说明并更新 API、DATABASE、TEST_REPORT、DELIVERY、ARCHITECTURE、DEVELOPMENT_PLAN、DEPLOYMENT 及相关操作文档。工作区 131 个路径含既有四五期，暂存区空，未提交、推送、合并、部署。没有遗留测试进程或本次临时 MySQL 容器。下一步仅人工验收。正式渠道、真实邮件投递、付费模型及其他数据库未验收，详见 DELIVERY 第六阶段第 22–24 项。
+
+## 第六阶段收口审查 · 2026-12-15
+
+- **基线保护**　已核对 yunb-creative-operation、6dd97c3b5c765bd1b5c89702359da9cfd65db7cd，原暂存区为空。为 63 项跟踪修改、68 个新增文件逐一记录初始校验值。按领域通读收口前全部 29 份运营文档，核对路由、业务、后台任务、迁移与验收脚本。
+- **账户**　controller/account.go、middleware/auth.go、model/account*.go、web/default/src/lib/api.ts、登录页及中英文词条补充实时权限、目标与设备复核、验证码更新、旧 Cookie 提示。operation_http_test.go 和 tests/account-browser.mjs 用旧签名验证 401、提示及重登。空库演练复现 root 占位用户阻断管理员切换，model/main.go 移除默认弱口令及日志，model/account_admin.go 只豁免从未使用且无任一登录绑定的其他 root 占位记录。隔离 SQLite 复测切换成功，真实管理员无备用路径时仍拒绝。
+- **交易和资产**　model/commerce.go、payment.go、membership.go、point_ledger.go 区分新增与更新，避免雪花主键或商品编码碰撞覆盖，锁内限制重复通知补偿，整段逾期的待交付会员转核对，释放重放核对原冻结。用第三阶段批次结构连续两轮迁移，75 → 50 → 75，异单重放被拒。
+- **模型和活动**　model/billing.go、consume*.go、service/billing.go、PointStudio、use-workbench-models 统一目录和报价折扣，处理任务串号、过期排队、密钥及重复链接。model/activity_engine.go 按事实时版本排序并修复注册欢迎匹配。运营 Growth.tsx 修复两个表单提交按钮，tests/growth-browser.mjs 验证真实下载、核销后检索及脱敏。
+- **首次验证**　前端类型、43 文件增量 Lint、构建、Go 全仓及竞态、独立 MySQL 8 的 39 项、Chrome 三至六期各两轮已通过。Chrome 初次定位 main 与搜索按钮存在歧义，限定余额文本和兑换码表单后复跑。上述验收早于最后的空库占位修复。下一步在最终代码复跑，复核敏感信息、暂存内容及交付记录，只在通过后创建一次本地提交。
+- **最终复测**　空库占位修复后重新执行全仓与全仓竞态，各 11 包通过。重新创建独立 MySQL 8 内存盘，最终 39 项通过，39.058 秒。另核对重复商品编码不会覆盖现有上架商品。六期浏览器两轮复跑通过。Apifox 新一轮 2 个公开 200、5 个匿名 401。回环测试服务和容器已停止。
+- **交付范围**　新增 RELEASE_READINESS.md，同步 DELIVERY、TEST_REPORT、账户、冻结和恢复说明。相对父提交共 134 项，原 131 项均在范围内。测试输入及临时数据库、口令、日志与构建缓存不纳入提交。用 `git log -1 --diff-filter=A --format='%H %P' -- docs/operation/RELEASE_READINESS.md` 定位本次节点。下一步为人工验收与生产条件复核，不开展第七阶段。

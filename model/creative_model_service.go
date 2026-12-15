@@ -300,6 +300,15 @@ func ResolveCreativeModel(userID int, capability string) (modelclient.Config, er
 			return modelclient.Config{}, err
 		}
 		if len(services) == 0 {
+			if accountReady() {
+				var local int64
+				if err := DB.Model(&AccountCredential{}).Where("user_id=? AND accepted_revision>0", userID).Count(&local).Error; err != nil {
+					return modelclient.Config{}, err
+				}
+				if local > 0 {
+					return modelclient.Config{}, errors.New("当前功能需要原站模型凭据，独立账户请使用已开放的积分创作入口")
+				}
+			}
 			return modelclient.Config{}, errors.New("请重新登录获取模型凭据")
 		}
 		serviceID = services[0].ID

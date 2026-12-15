@@ -16,12 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Link, useSearch } from '@tanstack/react-router'
+import { useSearch } from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import { AttributionNotice } from '@/features/legal'
+import { useOperation } from '@/features/operation/lib/api'
 import { useStatus } from '@/hooks/use-status'
 
+import { AccountForm, type AccountPolicy } from '../Account'
 import { AuthLayout } from '../auth-layout'
 import { TermsFooter } from '../components/terms-footer'
 import { UserAuthForm } from './components/user-auth-form'
@@ -30,7 +34,22 @@ export function SignIn() {
   const { t } = useTranslation()
   const { redirect } = useSearch({ from: '/(auth)/sign-in' })
   const { status } = useStatus()
+  const [upgradeNotice] = useState(() => {
+    try {
+      return sessionStorage.getItem('yh-session-upgrade') === '1'
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    if (upgradeNotice) sessionStorage.removeItem('yh-session-upgrade')
+  }, [upgradeNotice])
 
+  const { data: p } = useOperation<AccountPolicy>('/api/account/config', 0)
+  const [choice, change] = useState<'legacy' | 'login' | 'register' | 'reset'>(
+    'legacy'
+  )
+  const mode = choice === 'legacy' && p?.Legacy === false ? 'login' : choice
   return (
     <AuthLayout>
       <div className='w-full space-y-8'>
@@ -38,23 +57,55 @@ export function SignIn() {
           <h2 className='text-center text-2xl font-semibold tracking-tight sm:text-left'>
             {t('Sign in')}
           </h2>
-          {!status?.self_use_mode_enabled &&
-            status?.register_enabled !== false && (
-              <p className='text-muted-foreground text-left text-sm sm:text-base'>
-                {t("Don't have an account?")}{' '}
-                <Link
-                  to='/sign-up'
-                  className='hover:text-primary font-medium underline underline-offset-4'
-                >
-                  {t('Sign up')}
-                </Link>
-                .
-              </p>
-            )}
+          {upgradeNotice && (
+            <p role='status' className='text-muted-foreground text-sm'>
+              {t('Account security has been upgraded. Please sign in again.')}
+            </p>
+          )}
         </div>
-
-        <UserAuthForm redirectTo={redirect} />
-
+        {p?.Local && (
+          <div className='flex flex-wrap gap-2'>
+            {p.Legacy && (
+              <Button
+                variant={mode === 'legacy' ? 'default' : 'outline'}
+                onClick={() => change('legacy')}
+              >
+                {t('Original login')}
+              </Button>
+            )}
+            <Button
+              variant={mode === 'login' ? 'default' : 'outline'}
+              onClick={() => change('login')}
+            >
+              {t('Local login')}
+            </Button>
+            {p.Register && p.MailReady && (
+              <Button
+                variant={mode === 'register' ? 'default' : 'outline'}
+                onClick={() => change('register')}
+              >
+                {t('Email registration')}
+              </Button>
+            )}
+            {p.MailReady && (
+              <Button variant='link' onClick={() => change('reset')}>
+                {t('Forgot password?')}
+              </Button>
+            )}
+          </div>
+        )}
+        {mode === 'legacy' ? (
+          <UserAuthForm redirectTo={redirect} />
+        ) : (
+          p && (
+            <AccountForm
+              key={mode}
+              mode={mode}
+              policy={p}
+              redirectTo={redirect}
+            />
+          )
+        )}
         <TermsFooter
           variant='sign-in'
           status={status}

@@ -30,6 +30,8 @@ func (PointAccount) TableName() string { return "point_account_info" }
 
 // PointBatch 保存单次发放形成的批次，零到期时间代表永久有效。
 type PointBatch struct {
+	Source, Scope string `gorm:"size:24"`
+	OrderID       int64  `json:",string" gorm:"column:payment_order_id;index:idx_point_batch_info_payment_order_id"`
 	PointAudit
 	UserID        int   `gorm:"index:idx_point_batch_info_user_id_expires_at;not null"`
 	ExpiresAt     int64 `gorm:"index:idx_point_batch_info_user_id_expires_at;not null"`

@@ -4,7 +4,18 @@ import { z } from 'zod'
 import { Rewards } from '@/features/rewards'
 
 export const Route = createFileRoute('/_authenticated/rewards')({
-  validateSearch: z.object({ tab: z.enum(['ledger', 'history']).optional() }),
+  validateSearch: z.object({
+    tab: z
+      .enum([
+        'ledger',
+        'history',
+        'orders',
+        'recharge',
+        'membership',
+        'payments',
+      ])
+      .optional(),
+  }),
   component: RewardsPage,
 })
 

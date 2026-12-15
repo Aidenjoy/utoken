@@ -18,6 +18,10 @@ import (
 func activityFixture(t *testing.T) (*User, *User, OperationSettings) {
 	ledgerDB(t)
 	require.NoError(t, InitOperations())
+	// 回环 MySQL 用例共享测试库，归档上一用例的活动以隔离跨用例签到与预算。
+	if os.Getenv("YH_TEST_MYSQL_PASSWORD") != "" {
+		require.NoError(t, DB.Model(&Activity{}).Where("status <> ?", "archived").Update("status", "archived").Error)
+	}
 	root := &User{Username: fmt.Sprint("root", time.Now().UnixNano()), Role: 100}
 	require.NoError(t, root.Insert())
 	user := &User{Username: root.Username + "u"}
@@ -464,7 +468,9 @@ func TestActivityBenefits(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, cards)
 	s.Enabled = false
-	require.NoError(t, ChangePolicy(ctx, root, "settings", PolicyChange{Settings: s, Revision: 2, RequestID: in.Code + "off", Reason: "test"}))
+	var cfg OperationConfig
+	require.NoError(t, DB.First(&cfg).Error)
+	require.NoError(t, ChangePolicy(ctx, root, "settings", PolicyChange{Settings: s, Revision: cfg.Revision, RequestID: in.Code + "off", Reason: "test"}))
 	_, err = SettleReward(ctx, u, RewardDecision{Action: "claim", ID: card.Last.ID})
 	require.NoError(t, err)
 	w, err := UserWallet(ctx, u.Id)
