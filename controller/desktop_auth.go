@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -147,7 +148,7 @@ body{background:#09090b;color:#fafafa}
 <span class="avatar">{{.Initial}}</span>
 <div class="who">
 <strong>{{.Username}}</strong>
-<span>授权后客户端将获得登录会话与模型密钥</span>
+<span>授权后客户端将获得登录会话、语言模型密钥和已有的画布图片密钥</span>
 </div>
 </div>
 <form method="post" action="{{.AuthorizePath}}">
@@ -274,6 +275,7 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 	c.Redirect(http.StatusSeeOther, a.RedirectURI+"?"+params.Encode())
 }
 
+// DesktopExchange 校验 PKCE 授权码，向获授权的桌面客户端返回会话及账号专用模型密钥。
 func DesktopExchange(c *gin.Context) {
 	var form struct {
 		GrantType   string `form:"grant_type"`
@@ -297,7 +299,7 @@ func DesktopExchange(c *gin.Context) {
 	now := model.GetDBTimestamp()
 	ttl := int64(desktopTokenTTL / time.Second)
 	hash := sha256.Sum256([]byte(form.Verifier))
-	languageKey, account, err := model.ExchangeDesktopAuthCode(desktopDigest(form.Code), form.ClientID, form.RedirectURI, base64.RawURLEncoding.EncodeToString(hash[:]),
+	keys, account, err := model.ExchangeDesktopAuthCode(desktopDigest(form.Code), form.ClientID, form.RedirectURI, base64.RawURLEncoding.EncodeToString(hash[:]),
 		now, &model.DesktopAuthSession{Digest: desktopDigest(token), ExpiresAt: now + ttl})
 	if errors.Is(err, model.ErrDesktopCredentialInvalid) {
 		desktopOAuthError(c, http.StatusBadRequest, "invalid_grant")
@@ -308,10 +310,14 @@ func DesktopExchange(c *gin.Context) {
 		return
 	}
 
-	payload := gin.H{"access_token": token, "token_type": "Bearer", "expires_in": ttl, "language_api_key": "sk-" + languageKey.Key}
+	payload := gin.H{"access_token": token, "token_type": "Bearer", "expires_in": ttl, "language_api_key": "sk-" + keys.Language}
+	if keys.Image != "" {
+		payload["image_api_key"] = "sk-" + keys.Image
+	}
 	// 账号信息随凭证一起返回，客户端拿到即可展示昵称，不必再请求一次资料接口。
 	if account != nil {
 		payload["user"] = desktopUserPayload(account)
+		common.SysLog(fmt.Sprintf("desktop authorization user_id=%d canvas_image_key_returned=%t", account.Id, keys.Image != ""))
 	}
 	c.Header("Cache-Control", "no-store")
 	c.Header("Pragma", "no-cache")

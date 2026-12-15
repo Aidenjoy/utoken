@@ -9,7 +9,10 @@ import (
 
 var ErrDesktopCredentialInvalid = errors.New("invalid desktop credential")
 
-const desktopLanguageKeyName = "客户端语言模型专用（不建议用于其他用途）"
+const (
+	desktopLanguageKeyName = "客户端语言模型专用（不建议用于其他用途）"
+	canvasImageKeyName     = "yuncanvas-auto-image"
+)
 
 // DesktopAuthCode stores only a digest of the short-lived browser authorization code.
 type DesktopAuthCode struct {
@@ -40,10 +43,14 @@ func CreateDesktopAuthCode(code *DesktopAuthCode, now int64) error {
 	})
 }
 
-// ExchangeDesktopAuthCode 消费一次性授权码，签发语言模型密钥与会话记录。
-// 第二个返回值是授权码所属的账号快照（已剔除密码与 access_token），
-// 供调用方随凭证一并下发给客户端，省掉一次资料查询。
-func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, now int64, session *DesktopAuthSession) (*Token, *User, error) {
+// DesktopModelKeys 仅用于桌面授权码换取凭证，图片密钥为空表示账号没有可用的画布专用密钥。
+type DesktopModelKeys struct {
+	Language string
+	Image    string
+}
+
+// ExchangeDesktopAuthCode 校验并消费一次性授权码，在同一事务中取得账号专用密钥、创建会话并返回脱敏账号。
+func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, now int64, session *DesktopAuthSession) (*DesktopModelKeys, *User, error) {
 	match := DB.Where("digest = ? AND client_id = ? AND redirect_uri = ? AND challenge = ? AND expires_at > ?",
 		digest, clientID, redirectURI, challenge, now)
 	var code DesktopAuthCode
@@ -51,7 +58,7 @@ func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, no
 		return nil, nil, desktopCredentialError(err)
 	}
 
-	var languageKey Token
+	var keys DesktopModelKeys
 	var account *User
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		deleted := tx.Where("digest = ? AND expires_at > ?", digest, now).Delete(&DesktopAuthCode{})
@@ -65,9 +72,28 @@ func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, no
 		if err != nil {
 			return err
 		}
-		languageKey, err = getOrCreateDesktopLanguageKey(tx, user.Id, now)
+		languageKey, err := getOrCreateDesktopLanguageKey(tx, user.Id, now)
 		if err != nil {
 			return err
+		}
+		keys.Language = languageKey.Key
+
+		// 画布按最新记录优先查找。只下发本人已有的可用图片密钥，登录不创建或重置图片密钥。
+		var imageKeys []Token
+		if err := tx.Select("name", "key_type", "key").
+			Where("user_id = ? AND name = ? AND key_type = ? AND status = ?",
+				user.Id, canvasImageKeyName, TokenKeyTypeImage, common.TokenStatusEnabled).
+			Where("expired_time = -1 OR expired_time >= ?", now).
+			Where("unlimited_quota = ? OR remain_quota > 0", true).
+			Order("id DESC").Find(&imageKeys).Error; err != nil {
+			return err
+		}
+		// 部分数据库忽略大小写，跳过近似名称，避免它遮住较早的精确匹配。
+		for _, imageKey := range imageKeys {
+			if imageKey.Name == canvasImageKeyName && imageKey.KeyType == TokenKeyTypeImage && imageKey.Key != "" {
+				keys.Image = imageKey.Key
+				break
+			}
 		}
 		session.UserID = user.Id
 		account = user
@@ -76,7 +102,7 @@ func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, no
 	if err != nil {
 		return nil, nil, err
 	}
-	return &languageKey, account, nil
+	return &keys, account, nil
 }
 
 // GetOrCreateDesktopLanguageKey 复用桌面客户端的专用语言模型 Key。
