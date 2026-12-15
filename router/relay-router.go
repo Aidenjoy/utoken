@@ -48,6 +48,7 @@ func SetRelayRouter(router *gin.Engine) {
 	modelsInfoRouter.Use(middleware.TokenAuth())
 	{
 		modelsInfoRouter.GET("", controller.ListModelsInfo)
+		modelsInfoRouter.GET("/canvas", controller.ListCanvasModelsInfo)
 	}
 
 	geminiRouter := router.Group("/v1beta/models")
