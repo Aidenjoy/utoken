@@ -63,6 +63,7 @@ export type Work = {
   Tags: string[]
   Prompt: string
   TemplateID: string
+  HasTemplate?: boolean
   Status: string
   Quality: boolean
   Featured: boolean

@@ -10,6 +10,7 @@ export async function socialSuite({
   click,
   workID,
   secondWorkID,
+  qualification,
   restart,
 }) {
   assert.equal(baseURL, "http://127.0.0.1:38762");
@@ -101,6 +102,7 @@ export async function socialSuite({
     assert.equal(key in published, false);
   }
   assert.equal((await other.request.get(media)).status(), 200);
+  await qualification("creator_total");
   await moderate("work", published, "remove");
   await read(other, `${user}work?id=${draft.ID}`, false);
   assert.equal((await other.request.get(media)).status(), 404);

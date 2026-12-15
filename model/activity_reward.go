@@ -64,9 +64,6 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 					return ErrOperation
 				}
 			}
-			if d.Action == "approve" && prior != "review" {
-				return ErrOperation
-			}
 		case "retry":
 			if !admin || prior != "failed" {
 				return ErrOperation
@@ -102,6 +99,9 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 				var e ActivityEvent
 				if err := tx.Where("id IN (?)", tx.Model(&Participation{}).Select("event_id").Where("id=?", w.ParticipationID)).First(&e).Error; err != nil {
 					return err
+				}
+				if e.Source == "creator" && admin && actor.Id == w.UserID {
+					return ErrOperation
 				}
 				if e.Source == "creator" && (!creatorEligible(tx, e) || slices.Contains(c.Settings.Data.Blacklist, w.UserID)) {
 					if actor != nil {

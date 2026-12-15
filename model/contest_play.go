@@ -174,11 +174,11 @@ func PlayContest(ctx context.Context, uid int, action string, in ContestCommand)
 				return ErrOperation
 			}
 			// 同一人多次投稿只产生一个参赛事件，不使用投票数直接发奖。
-			return creatorFact(tx, cfg, uid, "contest_join", c.ID, work.Model)
+			return creatorFact(tx, cfg, uid, "contest_join", c.ID, work.Model, entry.ID)
 		}
 		// 步骤3：投票和打分只认可同一场比赛的原发布批次，禁止自评与自投。
 		var entry contestEntry
-		if in.EntryID <= 0 || tx.Where("contest_id=?", c.ID).First(&entry, in.EntryID).Error != nil || entry.UserID == uid || contestConflict(tx, uid, []int{entry.UserID}) {
+		if in.EntryID <= 0 || tx.Where("contest_id=? AND withdrawal_log_id IS NULL", c.ID).First(&entry, in.EntryID).Error != nil || entry.UserID == uid || contestConflict(tx, uid, []int{entry.UserID}) {
 			return ErrOperation
 		}
 		work, err := communityWork(tx, uid, entry.WorkID)
@@ -218,7 +218,7 @@ func PlayContest(ctx context.Context, uid int, action string, in ContestCommand)
 // contestEntries 只关联当前仍公开、审核通过且发布批次未变的作品。先过滤权限再返回作品信息。
 func contestEntries(tx *gorm.DB, viewer int, contestID int64) *gorm.DB {
 	return publishedWorks(tx, viewer).Joins("JOIN contest_entry_record AS e ON e.work_id=community_work_info.id AND e.publication_id=community_work_info.publication_id AND e.user_id=community_work_info.user_id AND e.digest=community_work_info.digest").
-		Where("e.contest_id=? AND community_work_info.is_reviewed=?", contestID, true)
+		Where("e.contest_id=? AND e.withdrawal_log_id IS NULL AND community_work_info.is_reviewed=?", contestID, true)
 }
 
 // contestWorkIDs 供作品广场筛选，关闭、暂停和已取消的比赛不再产生公开条目。
@@ -240,4 +240,27 @@ func contestParticipants(tx *gorm.DB) (int64, error) {
 	var n int64
 	err := tx.Model(&contestEntry{}).Where("contest_id IN (?)", tx.Model(&contestInfo{}).Select("id").Where("status IN ?", []string{"published", "ended"})).Distinct("user_id").Count(&n).Error
 	return n, err
+}
+
+// withdrawUnscoredEntries 仅处理作者主动屏蔽指定评委的场次。屏蔽和退赛凭证同事务落库，
+// 不返还名额，不因解除屏蔽而恢复，也不能借屏蔽已评分的评委移除低分。
+func withdrawUnscoredEntries(tx *gorm.DB, author, judge int, logID, now int64) error {
+	entered := tx.Model(&contestEntry{}).Select("contest_id").Where("user_id=? AND withdrawal_log_id IS NULL", author)
+	var contests []contestInfo
+	if err := tx.Select("id", "rule").Where("status IN ? AND id IN (?)", []string{"published", "paused"}, entered).Find(&contests).Error; err != nil {
+		return err
+	}
+	var ids []int64
+	for _, c := range contests {
+		r := c.Rule.Data
+		if r.WithdrawOnJudgeBlock && now < r.ReviewEnd && slices.Contains(r.Judges, judge) {
+			ids = append(ids, c.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	scored := tx.Model(&contestScore{}).Select("contest_entry_id").Where("contest_id IN ? AND user_id=?", ids, judge)
+	return tx.Model(&contestEntry{}).Where("user_id=? AND contest_id IN ? AND withdrawal_log_id IS NULL", author, ids).
+		Where("id NOT IN (?)", scored).Update("withdrawal_log_id", logID).Error
 }

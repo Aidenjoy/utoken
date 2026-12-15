@@ -221,9 +221,34 @@ model/activity_creator.go、activity*.go、controller/operation.go 和 features/
 
 ## 第九阶段 · 9G 暂停交付检查点
 
-按用户最新指令保存第七至九阶段现状并推送开发分支。起点 f59ee4606，保留前两阶段所有 120 个改动路径。此处记录暂停时的验证范围。
+暂停时已将第七至九阶段现状保存为本地提交 `d86af5b5a`。用户随后指定自行处理远程提交。起点 f59ee4606，保留前两阶段所有 120 个改动路径。此处记录暂停时的验证范围。
 
 - 数据与兼容性　本轮新增社区 8 表、模板 6 表、比赛 7 表。只使用隔离 SQLite，未执行真实 MySQL/PostgreSQL 迁移。
 - 接口与页面　operation_http_test.go、tests/{operation,community,social,market,contest}-browser.mjs，使用回环模拟服务。
 - 验证与限制　Go 全仓和 race 首轮通过，前端类型、增量 Lint、生产构建通过。第 3–9 阶段浏览器套件均退出 0，覆盖账户、旧创作、积分、会员、画布、触达、社区、模板和比赛，重启验证通过。未跑独立 yunCanvas、真实模型、真实支付或邮件。
 - 续做　暂停点尚未完成最终安全复核、全部修改后的全套重跑、Apifox 复核与正式验收。恢复时先核对分支和未提交状态，不进入第十阶段。
+
+## 第九阶段迁移与回滚清单
+
+初始化入口在 `main.go` 的 `InitResources`。积分可用后调用 `InitCommunity`，成功后分别调用 `InitMarket` 和 `InitContests`。模型、账本、用户与历史项目都不做批量改写。单独运行 `cmd/creative-migrate` 只覆盖原创作表，不能代替上述运营初始化。主程序仍可在部分初始化失败时启动，必须检查日志及实际表结构再开放社区。
+
+| 分组 | 新表 | 保证 |
+| --- | --- | --- |
+| 作品与治理 8 张 | `community_config`、`community_work_info`、`community_media_info`、`creator_profile_info`、`community_rel`、`community_comment_info`、`community_case_record`、`community_log` | 用户与摘要、媒体分块、关系自然键、用户与请求号等唯一约束。配置仅首次建默认值 |
+| 模板 6 张 | `market_template_info`、`market_template_snapshot`、`market_favorite_rel`、`market_project_info`、`market_execution_record`、`market_usage_record` | 来源、版本、收藏、独立副本、执行与有效使用分离 |
+| 比赛 7 张 | `contest_info`、`contest_snapshot`、`contest_entry_record`、`contest_vote_record`、`contest_score_record`、`contest_result_snapshot`、`contest_prize_record` | 同场作品与摘要、票、评分、名次、预留奖励分别去重 |
+
+相对 `d86af5b5a`，只新增可空列 `contest_entry_record.withdrawal_log_id`，引用屏蔽日志主键。历史行留空，无需填充。规则 JSON 中缺失 `WithdrawOnJudgeBlock` 按关闭处理。退赛记录仍占名额，统计参与人次保留历史事实。测得 SQLite 新表共 36 个索引，最长索引名 55 字符。新增列和原有字段逐行比对见 [测试报告](TEST_REPORT.md)。
+
+1. 上线前用目标数据库脱敏副本检查字符集、表锁、索引、可用空间、备份和恢复耗时。对业务库做一致性备份并保存应用版本、策略、活动、订单、冻结、账本、比赛与消息任务基准。多实例先让单个迁移进程完成结构变更，逐项核对日志。需确认原有积分节点 ID 不冲突。
+2. 保持新入口关闭。先核对表和列，再核对历史行、索引与权限。所有实例支持新规则后才能启用带退赛条款的比赛。混跑旧实例会忽略新列。监控媒体写入、屏蔽操作涉及的投稿检索、锁榜与活动事务耗时。
+3. 回滚时先停发新活动、暂停相关比赛、关闭社区和关联投放，记录在途任务，核对预留、到账与重试状态。保留表、列和审核证据，不删表，不改写历史积分。回退到不认识退赛标记的版本时禁止重新开放受影响场次。涉及数据恢复时先在独立实例演练，逐笔核对备份后新增的订单、积分与消息，禁止直接覆盖发生新交易的业务库。
+
+## 第九阶段 · 9G 收口完成 · 2026-12-15
+
+从 `d86af5b5a` 继续，替代上面的暂停状态。`controller/community.go`、`router/community.go`、`model/{community*,market*,contest*,activity_creator,activity_reward}.go`、前端 `features/{community,contest}`、导航和语言文件及 `tests/{community,social,market,contest}-browser.mjs` 已完成权限、幂等、旧版凭证、模板、比赛和奖励复核。
+
+- 数据与兼容性　第九阶段共 21 张表。暂停后仅增量增加可空的 `contest_entry_record.withdrawal_log_id`，原行保持空值。规则开关沿用审批 JSON，默认关闭。未新建积分或用户体系。
+- 接口与页面　审核预览分离至 `/api/operation/community/{avatar,cover,media}/:id`。新增创作者状态原值校验、明确移除模板关联，以及指定评委赛的可选 `WithdrawOnJudgeBlock` 退赛条款。公示、投稿与屏蔽确认同步更新。
+- 验证与限制　Go 全仓和 race、前端类型、76 份 TS/TSX 增量 Lint 和构建、第三至第九阶段隔离浏览器首轮及重启通过。Apifox 一项 200、八项 401。SQLite 升级前后 21 张表原列数据一致。见 [测试报告](TEST_REPORT.md)。未做真实模型、邮件、支付、外部画布及 MySQL/PostgreSQL 验证。
+- 续做　已停回环服务并清理本轮临时文件。`yunb-creative-operation` 上保留 47 个未暂存文件，未新增提交、推送、合并或部署。后续先核对当前 HEAD 与本地差异，保留此次未提交修改。等待第十阶段指令。

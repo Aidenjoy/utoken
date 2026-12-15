@@ -184,7 +184,7 @@ func (c *contestInfo) settle(tx *gorm.DB, cfg *OperationConfig, actor int, now i
 			return err
 		}
 		work, err := communityWork(tx, 0, e.WorkID)
-		if err != nil || !p.Rewards || !work.Reviewed || work.PublicationID != e.PublicationID || work.Digest != e.Digest || work.UserID != e.UserID {
+		if err != nil || e.WithdrawalLogID != nil || !p.Rewards || !work.Reviewed || work.PublicationID != e.PublicationID || work.Digest != e.Digest || work.UserID != e.UserID {
 			out.Pending++
 			continue
 		}

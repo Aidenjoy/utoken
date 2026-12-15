@@ -60,6 +60,13 @@ export function ContestInfo({
           ))}
       </dl>
       <p className='whitespace-pre-wrap'>{r.Rules}</p>
+      {r.WithdrawOnJudgeBlock && (
+        <p className='font-medium'>
+          {t(
+            'If you block an assigned judge before reviews close, entries they have not scored are permanently withdrawn.'
+          )}
+        </p>
+      )}
       <p>
         {t('Entries per person')}: {r.Entries} · {t('Votes per day')}:{' '}
         {r.DailyVotes}
@@ -149,7 +156,15 @@ function Enter({ row, items }: { row: Contest; items: Entry[] }) {
         if (
           !choices?.some((w) => w.ID === WorkID) ||
           !window.confirm(
-            t('Submit this public work? Entries cannot be replaced.')
+            [
+              t('Submit this public work? Entries cannot be replaced.'),
+              r.WithdrawOnJudgeBlock &&
+                t(
+                  'If you block an assigned judge before reviews close, entries they have not scored are permanently withdrawn.'
+                ),
+            ]
+              .filter(Boolean)
+              .join('\n')
           )
         ) {
           return

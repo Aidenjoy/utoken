@@ -48,6 +48,9 @@ func marketSource(tx *gorm.DB, uid int, source string, id int64) (MarketSource, 
 	// 步骤1、逐个校验实际完成状态。禁止引用经过人工核账或无可信产物的订单。
 	keys := make(map[int64]string)
 	for i, d := range deps {
+		if d.ConsumeOrderID <= 0 || keys[d.ConsumeOrderID] != "" {
+			return out, ErrOperation
+		}
 		var o ConsumeOrder
 		err := tx.Select("id", "terms", "model", "quantity", "capability").Where("user_id=? AND business=? AND deleted=0 AND status='settled' AND issue NOT LIKE ? AND results NOT IN ?", uid, source, "reconciled%", []string{"", "null", "[]"}).First(&o, d.ConsumeOrderID).Error
 		if err != nil || o.Terms.Data.Business != source || o.Model != o.Terms.Data.Model || o.Capability != o.Terms.Data.Capability {

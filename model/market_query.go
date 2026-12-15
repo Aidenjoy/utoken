@@ -174,18 +174,37 @@ type MarketWorkspace struct {
 	MarketSpec
 }
 
-// MarketProjects 只按当前登录用户查询，副本不得变成绕开作者屏蔽的访问路径。
-func MarketProjects(ctx context.Context, uid int, page int) (CommunityPage[MarketWorkspace], error) {
-	out := CommunityPage[MarketWorkspace]{Rows: []MarketWorkspace{}}
-	db := DB.WithContext(ctx)
-	if _, err := marketAccess(db, uid); err != nil || page < 0 || page > 1000000 {
-		return out, ErrOperation
+// reusableProjects 仅返回本人可用的副本，供列表、编辑及执行共用。新版发布不能复活后审被驳回的旧稿。
+func reusableProjects(db *gorm.DB, uid int) (*gorm.DB, error) {
+	if _, err := marketAccess(db, uid); err != nil {
+		return nil, err
 	}
 	visible, err := visibleTemplates(db, uid)
 	if err != nil {
+		return nil, err
+	}
+	// 每次 save 在同一事务中递增一次 Version 并追加一条快照。
+	// 用审核时累计的保存次数匹配旧版，无需按数据库方言读取 JSON 或改写历史副本。
+	version := db.Table("market_template_snapshot AS saved").Select("COUNT(*)").
+		Where("saved.market_template_id=approval.market_template_id AND saved.action='save' AND saved.revision<approval.revision")
+	approved := db.Table("market_template_snapshot AS approval").Select("1").
+		Where("approval.market_template_id=market_project_info.market_template_id AND approval.action='approve' AND approval.deleted=0").
+		Where("market_project_info.version=(?)", version)
+	visible = visible.Select("1").Where("market_template_info.id=market_project_info.market_template_id").
+		Where("(market_template_info.version=market_project_info.version OR EXISTS (?))", approved)
+	return db.Model(&marketProject{}).Where("user_id=? AND deleted=0 AND EXISTS (?)", uid, visible), nil
+}
+
+// MarketProjects 只按当前登录用户查询，副本不得变成绕开作者屏蔽的访问路径。
+func MarketProjects(ctx context.Context, uid int, page int) (CommunityPage[MarketWorkspace], error) {
+	out := CommunityPage[MarketWorkspace]{Rows: []MarketWorkspace{}}
+	if page < 0 || page > 1000000 {
+		return out, ErrOperation
+	}
+	q, err := reusableProjects(DB.WithContext(ctx), uid)
+	if err != nil {
 		return out, err
 	}
-	q := db.Model(&marketProject{}).Where("user_id=? AND market_template_id IN (?)", uid, visible.Select("id"))
 	if err := q.Count(&out.Total).Error; err != nil {
 		return out, err
 	}

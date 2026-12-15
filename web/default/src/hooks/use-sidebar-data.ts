@@ -52,7 +52,8 @@ import type { Settings } from '@/features/community/lib/types'
 export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
 
-  const policy = useCommunity<Settings>('config').data?.Policy
+  const community = useCommunity<Settings>('config').data
+  const policy = community?.Policy
   const navGroups: SidebarData['navGroups'] = [
     {
       id: 'director',
@@ -174,7 +175,7 @@ export function useSidebarData(): SidebarData {
                 url: '/community' as const,
                 icon: GalleryHorizontalEnd,
               },
-              ...(policy.Templates
+              ...(!community?.Restricted && policy.Templates
                 ? [
                     {
                       title: t('Template market'),
@@ -183,7 +184,7 @@ export function useSidebarData(): SidebarData {
                     },
                   ]
                 : []),
-              ...(policy.Contests
+              ...(!community?.Restricted && policy.Contests
                 ? [
                     {
                       title: t('Creative contests'),

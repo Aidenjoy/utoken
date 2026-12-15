@@ -47,6 +47,8 @@ function Decide(props: {
       action = 'creator'
       body = {
         UserID: item.UserID,
+        PreviousRestricted: item.Restricted,
+        PreviousHonor: item.Honor,
         Restricted: fields.Restricted,
         Honor: fields.Honor,
       }
@@ -109,6 +111,13 @@ function Decide(props: {
         {form.formState.errors.Reason && (
           <p role='alert'>{t('Enter a reason')}</p>
         )}
+        {change.isError && (
+          <p role='alert'>
+            {t(
+              'Refresh the record and check the current permissions and status before trying again.'
+            )}
+          </p>
+        )}
         <Button
           variant={choice.danger ? 'destructive' : 'default'}
           type='submit'
@@ -121,7 +130,13 @@ function Decide(props: {
   )
 }
 
-function Decisions({ item }: { item: RecordItem }) {
+function Decisions({
+  item,
+  recommendations,
+}: {
+  item: RecordItem
+  recommendations: boolean
+}) {
   const { t } = useTranslation()
   const [selected, select] = useState<Decision>()
   const choices: Decision[] = []
@@ -139,34 +154,36 @@ function Decisions({ item }: { item: RecordItem }) {
       item.Status === 'pending' ||
       (item.Status === 'published' && !item.Reviewed)
     ) {
-      choices.push(
-        { name: 'approve', label: t('Approve') },
-        { name: 'reject', label: t('Reject'), danger: true }
-      )
+      if (!item.Author.Restricted) {
+        choices.push({ name: 'approve', label: t('Approve') })
+      }
+      choices.push({ name: 'reject', label: t('Reject'), danger: true })
     }
     if (item.Status === 'published') {
       if ('Title' in item && item.Reviewed && !item.Author.Restricted) {
-        choices.push(
-          {
+        if (recommendations || item.Featured) {
+          choices.push({
             name: 'feature',
             active: !item.Featured,
             label: item.Featured ? t('Remove feature') : t('Feature work'),
-          },
-          {
+          })
+        }
+        if (recommendations || item.Recommended) {
+          choices.push({
             name: 'recommend',
             active: !item.Recommended,
             label: item.Recommended
               ? t('Stop recommending')
               : t('Recommend work'),
-          }
-        )
+          })
+        }
         if (!item.Quality) {
           choices.push({ name: 'quality', label: t('Mark as high quality') })
         }
       }
       choices.push({ name: 'remove', label: t('Take down'), danger: true })
     }
-    if (item.Status === 'removed') {
+    if (item.Status === 'removed' && !item.Author.Restricted) {
       choices.push({ name: 'restore', label: t('Restore') })
     }
   }
@@ -206,22 +223,18 @@ function ReviewWork({ work }: { work: Work }) {
   const [show, open] = useState(false)
   return (
     <div className='grid min-w-0 gap-4 sm:grid-cols-[9rem_minmax(0,1fr)]'>
-      {work.Status === 'withdrawn' ? (
-        <span className='text-muted-foreground text-xs'>{t('Withdrawn')}</span>
-      ) : (
-        <button
-          className='self-start'
-          type='button'
-          onClick={() => open(true)}
-          aria-label={t('Preview work')}
-        >
-          <WorkMedia work={work} />
-        </button>
-      )}
+      <button
+        className='self-start'
+        type='button'
+        onClick={() => open(true)}
+        aria-label={t('Preview work')}
+      >
+        <WorkMedia work={work} admin previewCover />
+      </button>
       <Dialog open={show} onOpenChange={open}>
         <DialogContent className='max-h-[90dvh] overflow-auto sm:max-w-3xl'>
           <DialogTitle className='break-words'>{work.Title}</DialogTitle>
-          {show && <WorkMedia work={work} full />}
+          {show && <WorkMedia work={work} full admin />}
         </DialogContent>
       </Dialog>
       <div className='space-y-2'>
@@ -253,9 +266,11 @@ function ReviewWork({ work }: { work: Work }) {
 export function RecordCard({
   item,
   canEdit,
+  recommendations,
 }: {
   item: RecordItem
   canEdit: boolean
+  recommendations: boolean
 }) {
   const { t } = useTranslation()
   return (
@@ -268,6 +283,9 @@ export function RecordCard({
         {'Author' in item && (
           <>
             <strong>{item.Author.Nickname}</strong>
+            {item.Author.Restricted && (
+              <span className='text-destructive'>{t('Restricted')}</span>
+            )}
             <Timestamp at={item.Created} />
             <Status state={item.Status} />
             {item.Status === 'published' && !item.Reviewed && (
@@ -279,7 +297,7 @@ export function RecordCard({
       {'Nickname' in item && (
         <>
           <div className='flex flex-wrap items-center gap-2'>
-            <Avatar author={item} />
+            <Avatar author={item} admin />
             <strong>{item.Nickname}</strong>
             {item.Honor && <span>{item.Honor}</span>}
             {item.Restricted && (
@@ -305,7 +323,13 @@ export function RecordCard({
           {t('Decision reason')} · {item.Reason}
         </p>
       )}
-      {canEdit && <Decisions item={item} />}
+      {canEdit && (
+        <Decisions
+          key={String(recommendations)}
+          item={item}
+          recommendations={recommendations}
+        />
+      )}
     </article>
   )
 }

@@ -19,7 +19,7 @@ import { CreatorLink, Notice, Status, Timestamp } from './Shared'
 export function Discussion({ cfg, work }: { cfg: Settings; work?: Work }) {
   const { t } = useTranslation()
   const [page, go] = useState(0)
-  const [reply, setReply] = useState<Comment>()
+  const [replyID, setReply] = useState<string>()
   const form = useForm({ resolver: zodResolver(response) })
   const change = useChange()
   const scope = work ? `work=${work.ID}` : 'mine=1'
@@ -28,6 +28,9 @@ export function Discussion({ cfg, work }: { cfg: Settings; work?: Work }) {
     return <Notice error={q.isError} busy={q.isLoading} retry={q.refetch} />
   }
   const rows = q.data.Rows ?? []
+  // Keep the reply intent, never a copy of text removed by moderation or a block.
+  const reply = rows.find((row) => row.ID === replyID)
+  const unavailable = !!replyID && !reply
   const author = cfg.Me.UserID
   return (
     <section className='bg-card space-y-4 rounded-2xl border p-4 md:p-6'>
@@ -37,11 +40,12 @@ export function Discussion({ cfg, work }: { cfg: Settings; work?: Work }) {
       {work && (
         <form
           className='space-y-2'
-          onSubmit={form.handleSubmit(({ Body }) =>
+          onSubmit={form.handleSubmit(({ Body }) => {
+            if (unavailable) return
             change.mutate(
               {
                 action: 'comment',
-                body: { WorkID: work.ID, ParentID: reply?.ID || '0', Body },
+                body: { WorkID: work.ID, ParentID: replyID || '0', Body },
               },
               {
                 onSuccess: () => {
@@ -54,13 +58,17 @@ export function Discussion({ cfg, work }: { cfg: Settings; work?: Work }) {
                 },
               }
             )
-          )}
+          })}
         >
-          {reply && (
+          {replyID && (
             <div className='bg-muted flex items-center gap-2 rounded-lg px-3'>
               <Reply className='size-4 shrink-0' />
-              <p className='min-w-0 flex-1 truncate'>
-                {reply.Author.Nickname} · {reply.Body}
+              <p className='line-clamp-2 min-w-0 flex-1 break-words'>
+                {reply
+                  ? `${reply.Author.Nickname} · ${reply.Body}`
+                  : t(
+                      'This comment is no longer on the page. Select another comment or cancel your reply.'
+                    )}
               </p>
               <Button
                 type='button'
@@ -83,9 +91,9 @@ export function Discussion({ cfg, work }: { cfg: Settings; work?: Work }) {
           {form.formState.errors.Body && (
             <p role='alert'>{t('Write a comment before sending.')}</p>
           )}
-          <Button type='submit' disabled={change.isPending}>
+          <Button type='submit' disabled={change.isPending || unavailable}>
             <Send />
-            {reply ? t('Send reply') : t('Post comment')}
+            {replyID ? t('Send reply') : t('Post comment')}
           </Button>
         </form>
       )}
@@ -134,7 +142,7 @@ export function Discussion({ cfg, work }: { cfg: Settings; work?: Work }) {
                     variant='ghost'
                     disabled={change.isPending}
                     onClick={() => {
-                      setReply(row)
+                      setReply(row.ID)
                       form.setFocus('Body')
                     }}
                   >
@@ -159,14 +167,10 @@ export function Discussion({ cfg, work }: { cfg: Settings; work?: Work }) {
                           )
                         )
                       ) {
-                        change.mutate(
-                          { action: 'remove', body: { ID: row.ID } },
-                          {
-                            onSuccess: () => {
-                              if (reply?.ID === row.ID) setReply(undefined)
-                            },
-                          }
-                        )
+                        change.mutate({
+                          action: 'remove',
+                          body: { ID: row.ID, Confirm: true },
+                        })
                       }
                     }}
                   >

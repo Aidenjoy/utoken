@@ -212,7 +212,9 @@ type CommunityChange struct {
 	SourceID                                                              int64 `json:",string"`
 	Revision                                                              int64
 	UserID, Index                                                         int
-	Confirm, Active, RemoveAvatar, Restricted                             bool
+	PreviousRestricted                                                    *bool
+	PreviousHonor                                                         *string
+	Confirm, Active, RemoveAvatar, RemoveTemplate, Restricted             bool
 	Title, Description, Category, Prompt, Source, Cover                   string
 	Tags                                                                  []string
 	Nickname, Bio, Avatar, Honor, Action, Reason, RequestID, Body, Target string

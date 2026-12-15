@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,6 +38,7 @@ type ContestRule struct {
 	Start, End, VoteStart, VoteEnd, ReviewStart, ReviewEnd, AnnounceAt int64
 	Entries, DailyVotes, VoteWeight                                    int
 	Judges                                                             []int
+	WithdrawOnJudgeBlock                                               bool
 	Criteria                                                           []ContestCriterion
 	Awards                                                             []ContestAward
 	Budget                                                             int64
@@ -68,11 +70,12 @@ func (contestSnapshot) TableName() string { return "contest_snapshot" }
 // contestEntry 绑定发布批次与作品摘要，禁止撤回后以相同 ID 更换参赛内容。
 type contestEntry struct {
 	PointAudit
-	ContestID     int64  `gorm:"uniqueIndex:uk_contest_entry_record_contest_id_work_id;uniqueIndex:uk_contest_entry_record_contest_id_digest;index:idx_contest_entry_record_contest_id_user_id"`
-	WorkID        int64  `gorm:"uniqueIndex:uk_contest_entry_record_contest_id_work_id"`
-	Digest        string `gorm:"size:64;uniqueIndex:uk_contest_entry_record_contest_id_digest"`
-	UserID        int    `gorm:"index:idx_contest_entry_record_contest_id_user_id"`
-	PublicationID int64
+	ContestID       int64  `gorm:"uniqueIndex:uk_contest_entry_record_contest_id_work_id;uniqueIndex:uk_contest_entry_record_contest_id_digest;index:idx_contest_entry_record_contest_id_user_id"`
+	WorkID          int64  `gorm:"uniqueIndex:uk_contest_entry_record_contest_id_work_id"`
+	Digest          string `gorm:"size:64;uniqueIndex:uk_contest_entry_record_contest_id_digest"`
+	UserID          int    `gorm:"index:idx_contest_entry_record_contest_id_user_id"`
+	PublicationID   int64
+	WithdrawalLogID *int64
 }
 
 func (contestEntry) TableName() string { return "contest_entry_record" }
@@ -148,6 +151,36 @@ type ContestView struct {
 	Reserved, Pending                   int
 }
 
+// contestPrizeCapacity 仅扣除已到账、不会再释放的占用。待处理资格和全局限制由实际预留再次复核。
+func contestPrizeCapacity(tx *gorm.DB, a Activity) (int64, error) {
+	r := a.Rule.Data
+	if r.Amount <= 0 || r.UserTotal < r.Amount || r.UserDaily > 0 && r.UserDaily < r.Amount || r.DailyBudget > 0 && r.DailyBudget < r.Amount {
+		return 0, ErrBudget
+	}
+	// Total 是单人累计次数。活动允许跨场重复获奖时，既有用户不再次占用独立人数名额。
+	maxWins := r.Total
+	if !r.Repeat || r.Period == "once" {
+		maxWins = 1
+	} else if maxWins == 0 {
+		maxWins = math.MaxInt64
+	}
+	paid := tx.Model(&Reward{}).Where("activity_id=? AND status=?", a.ID, "paid").
+		Select("user_id, COUNT(*) AS win_count, SUM(amount) AS user_points").Group("user_id")
+	var usage struct{ Spent, Users, Repeatable int64 }
+	err := tx.Table("(?) AS paid_users", paid).
+		Select("COALESCE(SUM(user_points),0) AS spent, COUNT(*) AS users, COUNT(CASE WHEN win_count < ? AND user_points <= ? THEN 1 END) AS repeatable", maxWins, r.UserTotal-r.Amount).
+		Scan(&usage).Error
+	if err != nil {
+		return 0, err
+	}
+	places := (r.Budget - usage.Spent) / r.Amount
+	if r.Participants > 0 {
+		// 本场每位作者最多一奖，不可把可重复获奖的一个账号当作多个名额。
+		places = min(places, max(0, r.Participants-usage.Users)+usage.Repeatable)
+	}
+	return places, nil
+}
+
 // validate 检查完整的时间线、评分权重、参赛限制和只读奖励来源。
 func (r *ContestRule) validate(tx *gorm.DB, release bool) error {
 	r.Name = strings.TrimSpace(r.Name)
@@ -170,6 +203,9 @@ func (r *ContestRule) validate(tx *gorm.DB, release bool) error {
 		return ErrOperation
 	}
 	if r.VoteWeight < 100 && (r.ReviewStart < r.End || r.ReviewEnd <= r.ReviewStart || r.AnnounceAt < r.ReviewEnd) {
+		return ErrOperation
+	}
+	if r.WithdrawOnJudgeBlock && len(r.Judges) == 0 {
 		return ErrOperation
 	}
 	if r.VoteWeight == 0 {
@@ -209,7 +245,7 @@ func (r *ContestRule) validate(tx *gorm.DB, release bool) error {
 	}
 	var required int64
 	names := map[string]bool{}
-	byActivity := map[int64]int64{}
+	remainingPlaces := map[int64]int64{}
 	for i, slot := range r.Awards {
 		slot.Name = strings.TrimSpace(slot.Name)
 		if slot.Name == "" || names[slot.Name] || !communityText(slot.Name, 60) || slot.Places < 1 || slot.Places > 100 || slot.ActivityID <= 0 {
@@ -227,11 +263,19 @@ func (r *ContestRule) validate(tx *gorm.DB, release bool) error {
 		if release && (!rule.Enabled || slot.Revision != a.Revision || rule.Start > r.AnnounceAt || rule.End != 0 && rule.End <= r.AnnounceAt || rule.Expiry == "date" && rule.ExpireAt <= r.AnnounceAt) {
 			return ErrRevision
 		}
-		if rule.Amount > (r.Budget-required)/int64(slot.Places) || rule.Amount > (rule.Budget-byActivity[a.ID])/int64(slot.Places) {
+		places, seen := remainingPlaces[a.ID]
+		if !seen {
+			var err error
+			places, err = contestPrizeCapacity(tx, a)
+			if err != nil {
+				return err
+			}
+		}
+		if rule.Amount > (r.Budget-required)/int64(slot.Places) || int64(slot.Places) > places {
 			return ErrBudget
 		}
 		required += rule.Amount * int64(slot.Places)
-		byActivity[a.ID] += rule.Amount * int64(slot.Places)
+		remainingPlaces[a.ID] = places - int64(slot.Places)
 		r.Awards[i] = ContestAward{Name: slot.Name, Places: slot.Places, ActivityID: a.ID, Revision: a.Revision, Points: rule.Amount, Expiry: rule.Expiry, Days: rule.Days, ExpireAt: rule.ExpireAt, Scope: rule.PointScope}
 	}
 	if len(r.Awards) == 0 && r.Budget != 0 {

@@ -74,19 +74,31 @@ export function Notice(props: {
 export function Avatar({
   author,
   large,
+  admin = false,
 }: {
   author: Creator
   large?: boolean
+  admin?: boolean
 }) {
   const className = cn(
     'flex shrink-0 items-center justify-center rounded-full bg-indigo-100 font-semibold text-indigo-900',
     large ? 'size-20 text-2xl' : 'size-7 text-xs'
   )
-  if (author.Avatar?.startsWith('/api/community/')) {
+  const avatarBase = admin
+    ? '/api/operation/community/avatar/'
+    : '/api/community/avatar/'
+  if (
+    author.Avatar?.startsWith(avatarBase) ||
+    (admin && author.Avatar?.startsWith('/api/community/avatar/'))
+  ) {
     return (
       <img
         className={cn(className, 'object-cover')}
-        src={author.Avatar}
+        src={
+          admin
+            ? author.Avatar.replace('/api/community/avatar/', avatarBase)
+            : author.Avatar
+        }
         alt=''
         loading='lazy'
       />
@@ -123,14 +135,19 @@ export function CreatorLink({ author }: { author: Creator }) {
 export function WorkMedia({
   work,
   full = false,
+  admin = false,
+  previewCover = false,
 }: {
   work: Work
   full?: boolean
+  admin?: boolean
+  previewCover?: boolean
 }) {
   const { t } = useTranslation()
   const [broken, fail] = useState(false)
-  const cover = `/api/community/cover/${work.ID}?v=${work.Revision}`
-  const media = `/api/community/media/${work.ID}?v=${work.Revision}`
+  const base = admin ? '/api/operation/community' : '/api/community'
+  const cover = `${base}/cover/${work.ID}?v=${work.Revision}`
+  const media = `${base}/media/${work.ID}?v=${work.Revision}`
   if (broken) {
     return (
       <span className='bg-muted text-muted-foreground grid aspect-[4/3] w-full place-content-center justify-items-center gap-2 text-xs'>
@@ -157,18 +174,18 @@ export function WorkMedia({
     <span className='bg-muted relative block w-full overflow-hidden rounded-xl'>
       <img
         src={full ? media : cover}
-        loading={full ? 'eager' : 'lazy'}
+        loading={full || previewCover ? 'eager' : 'lazy'}
         decoding='async'
         alt={work.Title}
         onError={() => fail(true)}
         className={cn(
           'w-full',
-          full
+          full || previewCover
             ? 'max-h-[72dvh] object-contain'
             : 'aspect-[4/3] object-cover motion-safe:transition-transform motion-safe:group-hover:scale-[1.035]'
         )}
       />
-      {!full && work.Kind === 'video' && (
+      {!full && !previewCover && work.Kind === 'video' && (
         <span className='absolute right-2 bottom-2 flex items-center gap-1 rounded-full bg-black/70 px-2 py-1 text-xs text-white'>
           <Play className='size-3' />
           {t('Video')}

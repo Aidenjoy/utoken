@@ -49,6 +49,7 @@ export type Rule = Record<Period, number> & {
   DailyVotes: number
   VoteWeight: number
   Judges: number[] | null
+  WithdrawOnJudgeBlock: boolean
   Criteria: { Name: string; Weight: number }[] | null
   Awards: Award[] | null
   Budget: number

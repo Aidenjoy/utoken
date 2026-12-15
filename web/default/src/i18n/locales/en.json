@@ -3364,6 +3364,17 @@
     "Your community access is restricted. You can manage your content or appeal.": "Your community access is restricted. You can manage your content or appeal.",
     "All nodes in the source canvas run must have settled successfully.": "All nodes in the source canvas run must have settled successfully.",
     "Every eligible work needs scores from the full designated panel or at least one administrator when no panel is assigned.": "Every eligible work needs scores from the full designated panel or at least one administrator when no panel is assigned.",
-    "Judges cannot vote. Direct referral partners cannot vote for or score each other. Blocking an assigned judge prevents entry.": "Judges cannot vote. Direct referral partners cannot vote for or score each other. Blocking an assigned judge prevents entry."
+    "Judges cannot vote. Direct referral partners cannot vote for or score each other. Blocking an assigned judge prevents entry.": "Judges cannot vote. Direct referral partners cannot vote for or score each other. Blocking an assigned judge prevents entry.",
+    "Check the selected result, cover format and public text. Remove any private details or links.": "Check the selected result, cover format and public text. Remove any private details or links.",
+    "Community access is off. Your settings will take effect when access is enabled.": "Community access is off. Your settings will take effect when access is enabled.",
+    "Edit this draft to remove or replace its unavailable template before submitting.": "Edit this draft to remove or replace its unavailable template before submitting.",
+    "Individual charts stay hidden until leaderboards are enabled.": "Individual charts stay hidden until leaderboards are enabled.",
+    "Refresh the record and check the current permissions and status before trying again.": "Refresh the record and check the current permissions and status before trying again.",
+    "The linked template is unavailable. I confirm that saving will unlink it from this work.": "The linked template is unavailable. I confirm that saving will unlink it from this work.",
+    "This comment is no longer on the page. Select another comment or cancel your reply.": "This comment is no longer on the page. Select another comment or cancel your reply.",
+    "Use hourly limits of 1–1000, up to 500 user IDs and up to 200 categories or tags of 32 characters each. Avoid double quotes, %, underscores and backslashes.": "Use hourly limits of 1–1000, up to 500 user IDs and up to 200 categories or tags of 32 characters each. Avoid double quotes, %, underscores and backslashes.",
+    "In contests with a withdrawal rule, blocking an assigned judge before reviews close permanently withdraws entries they have not scored.": "In contests with a withdrawal rule, blocking an assigned judge before reviews close permanently withdraws entries they have not scored.",
+    "If you block an assigned judge before reviews close, entries they have not scored are permanently withdrawn.": "If you block an assigned judge before reviews close, entries they have not scored are permanently withdrawn.",
+    "Withdraw entries still awaiting a judge’s score if the author blocks that judge before reviews close. Requires judge IDs.": "Withdraw entries still awaiting a judge’s score if the author blocks that judge before reviews close. Requires judge IDs."
   }
 }

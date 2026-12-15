@@ -13,6 +13,7 @@ import type {
   Creator,
   Page,
   Stats,
+  Settings,
   Ticket,
   Work,
 } from './lib/types'
@@ -66,7 +67,7 @@ function Statistics() {
   )
 }
 
-function Records({ tab, role }: AdminProps) {
+function Records({ tab, role, uid }: AdminProps) {
   const { t } = useTranslation()
   const [page, go] = useState(0)
   const [status, filter] = useState('')
@@ -79,6 +80,9 @@ function Records({ tab, role }: AdminProps) {
     reports: 'cases',
   }
   const resource = resources[tab]
+  const config = useCommunity<Settings>('config', true, tab === 'works')
+  const policy = config.data?.Policy
+  const recommendations = !!(policy?.Enabled && policy.Recommendations)
   const query = new URLSearchParams({ page: String(page), status })
   if (search.q.trim()) query.set('q', search.q.trim())
   if (search.id) query.set(resource === 'creators' ? 'user' : 'id', search.id)
@@ -97,7 +101,6 @@ function Records({ tab, role }: AdminProps) {
       ['rejected', t('Rejected')]
     )
   }
-  if (tab === 'works') options.push(['withdrawn', t('Withdrawn')])
   const label = tab === 'creators' ? t('User ID') : t('Content ID')
   return (
     <section className='space-y-3'>
@@ -164,6 +167,14 @@ function Records({ tab, role }: AdminProps) {
           {t('Refresh')}
         </Button>
       </form>
+      {tab === 'works' && config.isError && (
+        <Notice error retry={config.refetch} />
+      )}
+      {tab === 'works' && policy && !recommendations && (
+        <p className='text-muted-foreground text-xs'>
+          {t('Recommendations and features')} · {t('Off')}
+        </p>
+      )}
       {!q.data && (
         <Notice error={q.isError} busy={q.isLoading} retry={q.refetch} />
       )}
@@ -173,10 +184,11 @@ function Records({ tab, role }: AdminProps) {
           key={
             'ID' in row
               ? row.ID + ('Revision' in row ? ':' + row.Revision : row.Status)
-              : row.UserID
+              : JSON.stringify([row.UserID, row.Restricted, row.Honor])
           }
           item={row}
-          canEdit={role >= 10}
+          canEdit={role >= 10 && uid !== row.UserID}
+          recommendations={recommendations}
         />
       ))}
       {q.data && <Pager index={page} go={go} total={q.data.Total} />}

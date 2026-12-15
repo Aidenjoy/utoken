@@ -135,7 +135,7 @@ export async function contestSuite({
   assert.equal((await read(page, engine + "/rewards?activity=" + activity.ID)).Total, 0);
   const before = (await entries(locked)).Items[0];
   assert.equal(before.RewardState, "pending");
-  await write(page, engine + "/edit", { ...key(constrained), Rule: { ...editedRule, Budget: 37 } });
+  let latest = await write(page, engine + "/edit", { ...key(constrained), Rule: { ...editedRule, Budget: 37 } });
   const settled = await concurrent(page, admin + "/award", key(locked));
   assert.equal(settled.Reserved, 1);
   await write(page, admin + "/settle", key(settled), false);
@@ -148,6 +148,69 @@ export async function contestSuite({
   assert.equal(losingView.Items[0].RewardID, "0");
   assert.equal(losingView.Items[0].Jury, undefined);
   assert.equal(losingView.Items[0].Total, before.Total);
+  // One person has already received 37. Reuse that history to distinguish unique users from wins.
+  async function capacity(limits, slots, accepted) {
+    const repeat = { ...rule, Budget: 111, UserTotal: 74, Period: "cumulative", Repeat: true, ...limits };
+    latest = await write(page, engine + "/edit", { ...key(latest), Rule: repeat });
+    const time = Math.floor(Date.now() / 1000);
+    const plan = {
+      Name: "Fixture capacity " + latest.Revision, Rules: "Per-author limits", Kind: "image", Media: "image",
+      Start: time, End: time + 60, VoteStart: time + 60, VoteEnd: time + 120, AnnounceAt: time + 120,
+      Entries: 1, DailyVotes: 1, VoteWeight: 100, Budget: slots * 37,
+      Awards: Array.from({ length: slots }, (_, i) => ({ Name: "Award " + i, Places: 1, ActivityID: activity.ID })),
+    };
+    await write(page, admin + "/create", { Rule: plan }, accepted);
+  }
+  await capacity({ UserDaily: 36 }, 1, false);
+  await capacity({ DailyBudget: 36 }, 1, false);
+  await capacity({ Budget: 74 }, 2, false);
+  await capacity({ Participants: 1, Total: 2 }, 2, false);
+  await capacity({ Participants: 1, Total: 1 }, 1, false);
+  await capacity({ Participants: 1, UserTotal: 37 }, 1, false);
+  await capacity({ Participants: 1, Period: "once" }, 1, false);
+  await capacity({ Participants: 1, Total: 2 }, 1, true);
+  await capacity({ Participants: 3, Total: 1, DailyBudget: 37 }, 2, true);
+  await verify(settled);
+  console.log("OK contest prize capacity, daily minima, cumulative limits and distinct returning winners");
+  // An opted-in jury contest must stay settleable without bypassing a block.
+  const start = Math.floor(Date.now() / 1000);
+  const juryRule = {
+    Name: "Review conflicts", Rules: "Withdraw unscored entries on author block", Kind: "holiday", Media: "any",
+    Start: start - 10, End: start + 5, ReviewStart: start + 5, ReviewEnd: start + 10, AnnounceAt: start + 10,
+    Entries: 1, VoteWeight: 0, Judges: [1], WithdrawOnJudgeBlock: true,
+    Criteria: [{ Name: "Quality", Weight: 100 }], Awards: [], Budget: 0,
+  };
+  await write(page, admin + "/create", { Rule: { ...juryRule, Judges: [] } }, false);
+  const proposal = await write(page, admin + "/create", { Rule: juryRule });
+  const approval = await write(page, admin + "/submit", key(proposal));
+  const jury = key(await write(page, admin + "/publish", key(approval)));
+  await write(p, user + "/enter", { ...jury, WorkID: String(workID) });
+  await write(other, user + "/enter", { ...jury, WorkID: String(secondWorkID) });
+  const beforeBlock = await read(p, user + "/" + jury.ID);
+  assert.equal(beforeBlock.Rows[0].Rule.WithdrawOnJudgeBlock, true);
+  const own = beforeBlock.Items.find((w) => w.Mine);
+  const kept = beforeBlock.Items.find((w) => !w.Mine);
+  const block = async (browser, UserID) => {
+    for (const Active of [true, false]) await write(browser, "/api/community/block", { UserID, Active });
+  };
+  await block(page, 3);
+  assert.equal((await entries(jury)).Items.length, 2);
+  const paused = await write(page, admin + "/pause", jury);
+  await block(p, 1);
+  const resumed = key(await write(page, admin + "/resume", key(paused)));
+  assert.deepEqual((await entries(resumed)).Items.map((w) => w.ID), [kept.ID]);
+  await write(p, user + "/enter", { ...resumed, WorkID: String(workID) }, false);
+  await pauseUntil(juryRule.ReviewStart);
+  await write(page, user + "/score", { ...resumed, EntryID: own.ID, Scores: [99] }, false);
+  await write(page, user + "/score", { ...resumed, EntryID: kept.ID, Scores: [87] });
+  await block(other, 1);
+  await pauseUntil(juryRule.AnnounceAt);
+  const complete = await write(page, admin + "/settle", resumed);
+  const final = await entries(complete);
+  assert.deepEqual(final.Items.map((w) => [w.ID, w.Place, w.Total]), [[kept.ID, 1, 8700]]);
+  await verify(settled);
+  console.log("OK opt-in author withdrawal, reverse block, pause, scored entry and prior locked result");
+
   await p.goto("/contests?contest=c" + settled.ID);
   await p.getByRole("heading", { name: title, exact: true }).waitFor();
   await p.locator("article").getByText(prize, { exact: false }).first().waitFor();

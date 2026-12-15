@@ -137,7 +137,7 @@ func marketAccess(tx *gorm.DB, uid int) (CommunityPolicy, error) {
 
 // marketReadable 屏蔽和下架即时作用于详情、收藏、榜单与已复制的项目。
 func marketReadable(tx *gorm.DB, uid int, m marketTemplate) bool {
-	if m.Status != "published" || !communityAllowed(tx, m.UserID) || communityBlocked(tx, uid, m.UserID) {
+	if m.Deleted != 0 || m.Status != "published" || !communityAllowed(tx, m.UserID) || communityBlocked(tx, uid, m.UserID) {
 		return false
 	}
 	if m.MemberOnly && uid != m.UserID {
@@ -340,13 +340,11 @@ func MarketWrite(ctx context.Context, actor *User, action string, in MarketChang
 			}
 		}
 		// 步骤4、只有独立审核通过、运营明确评优才形成奖励事实，发布和修改不以客户端为准。
-		if policy.Enabled && policy.Templates && policy.Rewards {
-			if action == "approve" {
-				return creatorFact(tx, c, m.UserID, "template_publish", m.ID, m.Spec.Data.Nodes[0].Model)
-			}
-			if action == "quality" && m.Quality && !before.Quality {
-				return creatorFact(tx, c, m.UserID, "template_quality", m.ID, m.Spec.Data.Nodes[0].Model)
-			}
+		if action == "approve" {
+			return creatorFact(tx, c, m.UserID, "template_publish", m.ID, m.Spec.Data.Nodes[0].Model, m.Version)
+		}
+		if action == "quality" && m.Quality && !before.Quality {
+			return creatorFact(tx, c, m.UserID, "template_quality", m.ID, m.Spec.Data.Nodes[0].Model, m.Version)
 		}
 		return nil
 	})

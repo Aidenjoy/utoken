@@ -167,14 +167,13 @@ func persistMedia(tx *gorm.DB, work *CommunityWork, media PublicationMedia, acto
 }
 
 // CommunityBytes 所有媒体访问与详情共用可见性，不向浏览器重定向临时签名 URL。
-func CommunityBytes(ctx context.Context, uid, role int, resource, id string) ([]byte, string, error) {
+func CommunityBytes(ctx context.Context, uid int, admin bool, resource, id string) ([]byte, string, error) {
 	db := DB.WithContext(ctx)
 	key, err := strconv.ParseInt(id, 10, 64)
 	if err != nil || key < 1 {
 		return nil, "", ErrOperation
 	}
 	p, err := communityPolicy(db)
-	admin := slices.Contains([]int{5, 10, 100}, role)
 	if err != nil || !admin && !p.Enabled {
 		return nil, "", ErrOperation
 	}
@@ -192,7 +191,11 @@ func CommunityBytes(ctx context.Context, uid, role int, resource, id string) ([]
 	if db.Select("user_id,status").First(&w, key).Error != nil || w.Status == "deleted" {
 		return nil, "", ErrOperation
 	}
-	if uid != w.UserID && (!admin || w.Status == "draft" || w.Status == "withdrawn") {
+	// 运营审核仅能预览已提交的内容。普通路径不因访问者的角色放宽权限。
+	if admin && (w.Status == "draft" || w.Status == "withdrawn") {
+		return nil, "", ErrOperation
+	}
+	if uid != w.UserID && !admin {
 		if _, err := communityWork(db, uid, key); err != nil {
 			return nil, "", err
 		}

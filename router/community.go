@@ -22,6 +22,9 @@ func registerCommunityRoutes(api *gin.RouterGroup) {
 	for _, k := range []string{"config", "works", "creators", "comments", "cases", "stats"} {
 		admin.GET("/"+k, controller.CommunityRead(k, true))
 	}
+	for _, k := range []string{"media", "cover", "avatar"} {
+		admin.GET("/"+k+"/:id", controller.CommunityRead(k, true))
+	}
 	admin.Use(middleware.OperationWrite, middleware.OperationAuth(true))
 	for _, k := range []string{"work", "comment", "creator", "resolve"} {
 		admin.POST("/"+k, controller.CommunityWrite(k, true))

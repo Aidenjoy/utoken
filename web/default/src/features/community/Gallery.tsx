@@ -203,7 +203,11 @@ function Artwork({
               {work.Reason}
             </p>
           )}
-          <OwnerActions work={work} cfg={cfg} />
+          <OwnerActions
+            key={`${work.Revision}:${work.TemplateID}:${cfg.Revision}`}
+            work={work}
+            cfg={cfg}
+          />
         </>
       )}
     </article>
@@ -238,6 +242,7 @@ export function Gallery(props: {
     props.collection || (tabs.some(([k]) => k === sort) ? sort : 'latest')
   const query = new URLSearchParams({ sort: active, page: String(page) })
   for (const [k, v] of Object.entries(filters)) {
+    if (k === 'contest' && !p.Contests) continue
     if (v.trim()) query.set(k, v.trim())
   }
   if (props.creator) query.set('user', String(props.creator))

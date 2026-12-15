@@ -99,6 +99,18 @@ function SettingsEditor({
         )}
       </div>
       <fieldset className='space-y-4' disabled={!root || change.isPending}>
+        {!policy.Enabled && (
+          <p role='status' className='text-muted-foreground text-xs'>
+            {t(
+              'Community access is off. Your settings will take effect when access is enabled.'
+            )}
+          </p>
+        )}
+        {boards && !policy.Boards && (
+          <p role='status' className='text-muted-foreground text-xs'>
+            {t('Individual charts stay hidden until leaderboards are enabled.')}
+          </p>
+        )}
         <div className='grid gap-2 sm:grid-cols-2 xl:grid-cols-3'>
           {switches.map(([name, title]) => (
             <label
@@ -188,7 +200,14 @@ function SettingsEditor({
             {Object.keys(form.formState.errors).length > 0 && (
               <p role='alert'>
                 {t(
-                  'Check the limits, up to 500 positive user IDs and up to 200 entries per list, each up to 32 characters.'
+                  'Use hourly limits of 1–1000, up to 500 user IDs and up to 200 categories or tags of 32 characters each. Avoid double quotes, %, underscores and backslashes.'
+                )}
+              </p>
+            )}
+            {change.isError && (
+              <p role='alert'>
+                {t(
+                  'Refresh the record and check the current permissions and status before trying again.'
                 )}
               </p>
             )}

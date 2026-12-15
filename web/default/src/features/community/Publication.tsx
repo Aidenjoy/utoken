@@ -148,6 +148,11 @@ function DetailsForm(props: {
     },
   })
   const tags = splitItems(watch('Tags'))
+  const template = watch('TemplateID')
+  const unavailableTemplate = !!work?.HasTemplate && work.TemplateID === '0'
+  const [confirmedRemoval, confirmRemoval] = useState(false)
+  const needsConfirmation =
+    unavailableTemplate && template === '0' && !confirmedRemoval
   // A dictionary change may retire tags from a saved draft. Keep them removable.
   const retiredTags = policy.Tags?.length
     ? tags.filter((tag) => !policy.Tags.includes(tag))
@@ -155,7 +160,15 @@ function DetailsForm(props: {
   const invalidTags =
     tags.length > 8 || tags.some((x) => x.length > 32 || /[%_\\"]/.test(x))
   const submit = handleSubmit((fields) => {
-    if (retiredTags.length || invalidTags || busy || change.isPending) return
+    if (
+      needsConfirmation ||
+      retiredTags.length ||
+      invalidTags ||
+      busy ||
+      change.isPending
+    ) {
+      return
+    }
     if (source?.Kind === 'video' && !cover) {
       toast.error(t('Choose a video cover'))
       return
@@ -168,6 +181,8 @@ function DetailsForm(props: {
       SourceID: source?.SourceID,
       Index: source?.Index,
       Tags: tags,
+      TemplateID: policy.Templates ? fields.TemplateID : '0',
+      RemoveTemplate: !!work?.HasTemplate && fields.TemplateID === '0',
       Prompt: share ? fields.Prompt : '',
       Cover: cover,
     }
@@ -300,9 +315,23 @@ function DetailsForm(props: {
         )}
         {policy.Templates && (
           <TemplateSelect
-            value={watch('TemplateID')}
+            value={template}
             update={(id) => setValue('TemplateID', id)}
           />
+        )}
+        {unavailableTemplate && template === '0' && (
+          <label className='bg-muted flex items-start gap-2 rounded-lg p-3'>
+            <input
+              required
+              className='mt-1'
+              type='checkbox'
+              checked={confirmedRemoval}
+              onChange={(e) => confirmRemoval(e.target.checked)}
+            />
+            {t(
+              'The linked template is unavailable. I confirm that saving will unlink it from this work.'
+            )}
+          </label>
         )}
         <label className='flex items-center gap-2'>
           <input
@@ -320,13 +349,22 @@ function DetailsForm(props: {
             <Textarea rows={3} maxLength={2000} {...register('Prompt')} />
           </label>
         )}
+        {change.isError && (
+          <p role='alert'>
+            {t(
+              'Check the selected result, cover format and public text. Remove any private details or links.'
+            )}
+          </p>
+        )}
         {Object.keys(formState.errors).length > 0 && (
           <p role='alert'>{t('Check the title and public fields.')}</p>
         )}
         <div className='flex flex-wrap gap-2'>
           <Button
             type='submit'
-            disabled={busy || invalidTags || retiredTags.length > 0}
+            disabled={
+              busy || invalidTags || retiredTags.length > 0 || needsConfirmation
+            }
           >
             <LockKeyhole />
             {t('Save draft')}
@@ -396,11 +434,23 @@ export function OwnerActions({ work, cfg }: { work: Work; cfg: Settings }) {
   }
   return (
     <div className='flex flex-wrap gap-1.5'>
-      {canSubmit && state === 'draft' && (
-        <Button size='sm' onClick={() => select('submit')}>
-          {titles.submit}
-        </Button>
-      )}
+      {canSubmit &&
+        state === 'draft' &&
+        work.HasTemplate &&
+        work.TemplateID === '0' && (
+          <p className='text-muted-foreground w-full text-xs'>
+            {t(
+              'Edit this draft to remove or replace its unavailable template before submitting.'
+            )}
+          </p>
+        )}
+      {canSubmit &&
+        state === 'draft' &&
+        !(work.HasTemplate && work.TemplateID === '0') && (
+          <Button size='sm' onClick={() => select('submit')}>
+            {titles.submit}
+          </Button>
+        )}
       {canSubmit && ['draft', 'rejected', 'withdrawn'].includes(state) && (
         <Button variant='outline' size='sm' onClick={() => select('edit')}>
           {t('Edit work')}
@@ -471,7 +521,15 @@ export function OwnerActions({ work, cfg }: { work: Work; cfg: Settings }) {
               <h3 className='font-medium break-words'>{work.Title}</h3>
               {action === 'submit' && (
                 <>
-                  <WorkMedia work={work} full />
+                  <div className='grid items-start gap-4 sm:grid-cols-[minmax(0,1fr)_9rem]'>
+                    <WorkMedia work={work} full />
+                    <figure className='max-w-36 space-y-1'>
+                      <figcaption className='text-muted-foreground text-xs'>
+                        {t('Cover')}
+                      </figcaption>
+                      <WorkMedia work={work} previewCover />
+                    </figure>
+                  </div>
                   <p className='break-words whitespace-pre-wrap'>
                     {work.Description}
                   </p>
@@ -500,6 +558,13 @@ export function OwnerActions({ work, cfg }: { work: Work; cfg: Settings }) {
                 <p>
                   {t(
                     'This removes the community copy. Your private source stays unchanged.'
+                  )}
+                </p>
+              )}
+              {change.isError && (
+                <p role='alert'>
+                  {t(
+                    'Refresh the record and check the current permissions and status before trying again.'
                   )}
                 </p>
               )}

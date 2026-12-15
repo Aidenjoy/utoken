@@ -112,9 +112,14 @@ export function Follow(props: {
           if (
             !creator.Blocked &&
             !window.confirm(
-              t(
-                'Block this creator? You will no longer see each other’s content.'
-              )
+              [
+                t(
+                  'Block this creator? You will no longer see each other’s content.'
+                ),
+                t(
+                  'In contests with a withdrawal rule, blocking an assigned judge before reviews close permanently withdraws entries they have not scored.'
+                ),
+              ].join('\n')
             )
           ) {
             return

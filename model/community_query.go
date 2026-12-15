@@ -40,7 +40,7 @@ type WorkCard struct {
 	UserID                                                                    int
 	Title, Description, Category, Prompt, Kind, Origin, Model, Status, Reason string
 	Tags                                                                      []string
-	Featured, Recommended, Reviewed, Quality, Liked, Saved                    bool
+	HasTemplate, Featured, Recommended, Reviewed, Quality, Liked, Saved       bool
 	Likes, Saves, Comments                                                    int64
 	Author                                                                    Creator
 }
@@ -113,6 +113,11 @@ func workView(tx *gorm.DB, w CommunityWork, viewer int, admin bool, p CommunityP
 	card := WorkCard{ID: w.ID, Revision: w.Revision, Created: w.CreateTime.Unix(), UserID: w.UserID, Title: w.Title, Description: w.Description, Prompt: w.Prompt, Category: w.Category, Tags: w.Tags.Data, Kind: w.Kind, Origin: w.Origin, Model: w.Model, Status: w.Status, Featured: w.Featured, Recommended: w.Recommended, Reviewed: w.Reviewed, Quality: w.Quality}
 	if admin || viewer == w.UserID {
 		card.Reason = w.Reason
+		card.HasTemplate = w.TemplateID > 0
+	}
+	if !admin && !p.Recommendations {
+		card.Featured = false
+		card.Recommended = false
 	}
 	if w.TemplateID > 0 && (admin || p.Templates && marketVisible(tx, viewer, w.TemplateID)) {
 		card.TemplateID = w.TemplateID

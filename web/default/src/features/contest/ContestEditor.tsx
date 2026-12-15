@@ -88,6 +88,7 @@ export function ContestEditor({
       VoteWeight: r?.VoteWeight ?? 100,
       Budget: r?.Budget ?? 0,
       Judges: r?.Judges?.join(', ') ?? '',
+      WithdrawOnJudgeBlock: r?.WithdrawOnJudgeBlock ?? false,
       Criteria: r?.Criteria ?? [],
       Awards: r?.Awards ?? [],
     },
@@ -117,6 +118,8 @@ export function ContestEditor({
     const rule = {
       ...v,
       Judges: v.VoteWeight === 100 ? [] : panel.data,
+      WithdrawOnJudgeBlock:
+        v.VoteWeight < 100 && panel.data.length > 0 && v.WithdrawOnJudgeBlock,
       CoverID: v.CoverID || '0',
       DailyVotes: v.VoteWeight ? v.DailyVotes : 0,
     }
@@ -272,6 +275,16 @@ export function ContestEditor({
               )}
               {...register('Judges')}
             />
+          </label>
+          <label className='flex items-start gap-2'>
+            <input
+              type='checkbox'
+              className='mt-1'
+              {...register('WithdrawOnJudgeBlock')}
+            />
+            {t(
+              'Withdraw entries still awaiting a judge’s score if the author blocks that judge before reviews close. Requires judge IDs.'
+            )}
           </label>
           <p>
             {t('Check panel IDs and weights. All weights must total 100%.')}

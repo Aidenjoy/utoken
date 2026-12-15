@@ -3364,6 +3364,17 @@
     "Your community access is restricted. You can manage your content or appeal.": "你的社区权限已受限。你可以管理自己的内容或提出申诉。",
     "All nodes in the source canvas run must have settled successfully.": "参赛作品所在画布工作流的全部节点必须已成功结算。",
     "Every eligible work needs scores from the full designated panel or at least one administrator when no panel is assigned.": "每件有效作品均须由全部指定评委打分。未指定评委时，每件作品至少需要一名管理员打分。",
-    "Judges cannot vote. Direct referral partners cannot vote for or score each other. Blocking an assigned judge prevents entry.": "评委不可投票。直接邀请双方不可互投或互评。与指定评委存在屏蔽关系时不可参赛。"
+    "Judges cannot vote. Direct referral partners cannot vote for or score each other. Blocking an assigned judge prevents entry.": "评委不可投票。直接邀请双方不可互投或互评。与指定评委存在屏蔽关系时不可参赛。",
+    "Check the selected result, cover format and public text. Remove any private details or links.": "请检查所选结果、封面格式及公开文字，移除隐私信息和链接。",
+    "Community access is off. Your settings will take effect when access is enabled.": "社区总开关已关闭。重新开启后，各项配置才会生效。",
+    "Edit this draft to remove or replace its unavailable template before submitting.": "关联模板暂不可用，请编辑草稿，移除或更换模板后再提交。",
+    "Individual charts stay hidden until leaderboards are enabled.": "榜单总开关已关闭，单项榜单暂不展示。",
+    "Refresh the record and check the current permissions and status before trying again.": "请刷新记录，核对当前权限和内容状态后再试。",
+    "The linked template is unavailable. I confirm that saving will unlink it from this work.": "关联模板暂不可用。我确认保存时移除此作品的模板关联。",
+    "This comment is no longer on the page. Select another comment or cancel your reply.": "当前页已无这条评论，请重新选择评论或取消回复。",
+    "Use hourly limits of 1–1000, up to 500 user IDs and up to 200 categories or tags of 32 characters each. Avoid double quotes, %, underscores and backslashes.": "每小时次数设为 1 至 1,000，免审用户最多 500 人。分类与标签各最多 200 项，每项不超过 32 字，请勿使用英文双引号、百分号、下划线或反斜杠。",
+    "In contests with a withdrawal rule, blocking an assigned judge before reviews close permanently withdraws entries they have not scored.": "若比赛设有退赛规则，评审截止前屏蔽指定评委将永久撤回该评委尚未评分的参赛作品。",
+    "If you block an assigned judge before reviews close, entries they have not scored are permanently withdrawn.": "评审截止前屏蔽指定评委，将永久撤回对方尚未评分的参赛作品。解除屏蔽也无法恢复。",
+    "Withdraw entries still awaiting a judge’s score if the author blocks that judge before reviews close. Requires judge IDs.": "评审截止前，作者屏蔽指定评委时，永久撤回该评委尚未评分的作品。仅指定评委后生效。"
   }
 }

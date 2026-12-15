@@ -27,6 +27,7 @@ func ChangeCommunity(ctx context.Context, actor *User, action string, in Communi
 	digest := fmt.Sprintf("%x", sha256.Sum256(data))
 	var out any = true
 	err = operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {
+		// 步骤1：在运营事务锁内重新核准操作人和当前策略，用户接口不得继承审核权限。
 		var settings communitySettings
 		if err := tx.First(&settings).Error; err != nil {
 			return err
@@ -40,11 +41,12 @@ func ChangeCommunity(ctx context.Context, actor *User, action string, in Communi
 			if err := operationActor(tx, actor, min); err != nil {
 				return err
 			}
-			if !communityText(in.Reason, 500) || strings.TrimSpace(in.Reason) == "" {
+			if !in.Confirm || !communityText(in.Reason, 500) || strings.TrimSpace(in.Reason) == "" {
 				return ErrOperation
 			}
 		} else {
-			if !p.Enabled || !communityAllowed(tx, uid) && !slices.Contains([]string{"appeal", "withdraw", "delete", "remove", "block"}, action) {
+			protective := slices.Contains([]string{"appeal", "withdraw", "delete", "remove"}, action) || action == "block" && !in.Active
+			if !p.Enabled || !protective && !communityAllowed(tx, uid) {
 				return ErrOperation
 			}
 		}
@@ -52,6 +54,7 @@ func ChangeCommunity(ctx context.Context, actor *User, action string, in Communi
 		if admin && (action == "work" || action == "comment") {
 			key += "_" + in.Action
 		}
+		// 步骤2：先查已提交的请求和指纹，防止重复动作或复用请求号修改意图。
 		var log communityLog
 		if err := tx.Where("user_id=? AND request_id=?", uid, in.RequestID).Limit(1).Find(&log).Error; err != nil {
 			return err
@@ -72,10 +75,11 @@ func ChangeCommunity(ctx context.Context, actor *User, action string, in Communi
 			return nil
 		}
 		log = communityLog{PointAudit: pointAudit(name), UserID: uid, RequestID: in.RequestID, Fingerprint: digest, Action: key, ObjectID: in.ID}
+		// 步骤3：按动作核验目标归属、可操作状态和用户确认。
 		var before, after any
 		switch {
 		case action == "policy" && admin:
-			if !in.Confirm || settings.Revision != in.Revision || !in.Policy.valid() {
+			if settings.Revision != in.Revision || !in.Policy.valid() {
 				return ErrOperation
 			}
 			before = p
@@ -99,8 +103,12 @@ func ChangeCommunity(ctx context.Context, actor *User, action string, in Communi
 			before = row
 			log.ObjectID = int64(target)
 			if admin {
-				if !communityText(in.Honor, 60) {
+				if target == uid || !communityText(in.Honor, 60) {
 					return ErrOperation
+				}
+				// 防止旧荣誉表单覆盖另一管理员刚设置的限制。
+				if in.PreviousRestricted == nil || in.PreviousHonor == nil || *in.PreviousRestricted != row.Restricted || *in.PreviousHonor != row.Honor {
+					return ErrRevision
 				}
 				row.Restricted, row.Honor = in.Restricted, strings.TrimSpace(in.Honor)
 				log.RecipientID = target
@@ -127,14 +135,14 @@ func ChangeCommunity(ctx context.Context, actor *User, action string, in Communi
 				for _, b := range hash[:7] {
 					id = id<<8 | int64(b)
 				}
-				if err := creatorFact(tx, c, target, "creator_growth", id, row.Honor); err != nil {
+				if err := creatorFact(tx, c, target, "creator_growth", id, row.Honor, id); err != nil {
 					return err
 				}
 			}
 		case action == "work" && admin || !admin && slices.Contains([]string{"save", "submit", "withdraw", "delete"}, action):
 			var w CommunityWork
 			if in.ID != 0 {
-				if in.ID < 1 || tx.First(&w, in.ID).Error != nil || w.Revision != in.Revision || w.Status == "deleted" || !admin && w.UserID != uid {
+				if in.ID < 1 || tx.First(&w, in.ID).Error != nil || w.Revision != in.Revision || w.Status == "deleted" || admin && w.UserID == uid || !admin && w.UserID != uid {
 					return ErrOperation
 				}
 			} else if action != "save" || len(media.Data) == 0 {
@@ -165,7 +173,7 @@ func ChangeCommunity(ctx context.Context, actor *User, action string, in Communi
 				}
 				before = row
 				if admin {
-					if row.Revision != in.Revision {
+					if row.UserID == uid || row.Revision != in.Revision {
 						return ErrOperation
 					}
 					status, err := reviewStatus(row.Status, row.Reviewed, in.Action)
@@ -223,7 +231,7 @@ func ChangeCommunity(ctx context.Context, actor *User, action string, in Communi
 			}
 		case admin && action == "resolve":
 			var row communityCase
-			if in.ID <= 0 || tx.Where("status='pending'").First(&row, in.ID).Error != nil || !slices.Contains([]string{"resolved", "dismissed"}, in.Action) {
+			if in.ID <= 0 || tx.Where("status='pending'").First(&row, in.ID).Error != nil || row.UserID == uid || !slices.Contains([]string{"resolved", "dismissed"}, in.Action) {
 				return ErrOperation
 			}
 			before = row
@@ -237,6 +245,7 @@ func ChangeCommunity(ctx context.Context, actor *User, action string, in Communi
 			return ErrOperation
 		}
 		if admin {
+			// 步骤4：审计与状态在同一事务写入，消息工作线程仅消费已提交日志。
 			if err := auditOperation(tx, actor, "community_"+key, fmt.Sprintf("%s/%d", action, log.ObjectID), in.Reason, in.RequestID, before, after); err != nil {
 				return err
 			}
@@ -279,6 +288,9 @@ func changeWork(tx *gorm.DB, c *OperationConfig, w *CommunityWork, p CommunityPo
 		if !p.Publishing || !slices.Contains([]string{"draft", "rejected", "withdrawn"}, w.Status) || strings.TrimSpace(in.Title) == "" || !communityText(in.Title, 120) || !communityText(in.Description, 2000) || !communityText(in.Prompt, 2000) || !communityText(in.Category, 32) || len(in.Tags) > 8 || in.TemplateID < 0 || in.TemplateID > 0 && (!p.Templates || !marketOwned(tx, w.UserID, in.TemplateID)) {
 			return ErrOperation
 		}
+		if w.TemplateID != 0 && in.TemplateID == 0 && !in.RemoveTemplate {
+			return ErrOperation
+		}
 		if in.ID != 0 && len(m.Data) != 0 {
 			return ErrOperation
 		}
@@ -304,11 +316,14 @@ func changeWork(tx *gorm.DB, c *OperationConfig, w *CommunityWork, p CommunityPo
 			fact = "work_publish"
 		}
 	case "withdraw":
-		if w.Status != "pending" && w.Status != "published" {
+		if !in.Confirm || w.Status != "pending" && w.Status != "published" {
 			return ErrOperation
 		}
 		w.Status = "withdrawn"
 	case "delete":
+		if !in.Confirm {
+			return ErrOperation
+		}
 		w.Status = "deleted"
 		w.Title, w.Prompt, w.Description = "", "", ""
 		w.Tags.Data = nil
@@ -318,6 +333,9 @@ func changeWork(tx *gorm.DB, c *OperationConfig, w *CommunityWork, p CommunityPo
 	case "work":
 		switch in.Action {
 		case "feature", "recommend", "quality":
+			if !p.Recommendations && in.Action != "quality" && in.Active {
+				return ErrOperation
+			}
 			if w.Status != "published" || !w.Reviewed || !communityAllowed(tx, w.UserID) {
 				return ErrOperation
 			}
@@ -371,7 +389,7 @@ func changeWork(tx *gorm.DB, c *OperationConfig, w *CommunityWork, p CommunityPo
 		return err
 	}
 	if fact != "" {
-		return creatorFact(tx, c, w.UserID, fact, w.ID, w.Model)
+		return creatorFact(tx, c, w.UserID, fact, w.ID, w.Model, w.PublicationID)
 	}
 	return nil
 }
@@ -416,6 +434,11 @@ func communityEdge(tx *gorm.DB, p CommunityPolicy, in CommunityChange, log *comm
 		edge = communityRelation{PointAudit: pointAudit(strconv.Itoa(uid)), Kind: kind, UserID: uid, OwnerID: owner, TargetID: target}
 		if kind == "like" || kind == "follow" {
 			log.RecipientID = owner
+		}
+	}
+	if kind == "block" && in.Active {
+		if err := withdrawUnscoredEntries(tx, uid, owner, log.ID, time.Now().Unix()); err != nil {
+			return err
 		}
 	}
 	edge.Active = in.Active

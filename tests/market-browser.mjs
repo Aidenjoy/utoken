@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 // TestOperationHTTP is the sole target. The model, credentials and ledger below belong to its loopback fixture.
-export async function marketSuite({page,p,other,headers,button,workID,restart}){
+export async function marketSuite({page,p,other,headers,button,workID,restart,qualification}){
  const base='/api/market'
  const admin='/api/operation/market'
  const canvas='/api/canvas/'
@@ -29,7 +29,9 @@ export async function marketSuite({page,p,other,headers,button,workID,restart}){
  if(restart){
   const rows=(await chart()).Rows
   assert.ok(rows.some(row=>row.Title==='Market studio'&&row.Uses===1))
-  assert.ok((await get(other,base+'/projects')).Rows.some(r=>r.Nodes[0].Prompt==='private copy'))
+  const stored=await get(other,base+'/projects')
+  assert.ok(stored.Rows.some(r=>r.Nodes[0].Prompt==='private copy'))
+  assert.equal(stored.Rows.some(r=>r.Version===2),false)
   console.log('OK market persisted copies and verified usage after restart')
   return
  }
@@ -94,28 +96,65 @@ export async function marketSuite({page,p,other,headers,button,workID,restart}){
   const offered=await change(other,'quote',task)
   assert.equal(offered.Total,12)
   const signed={...task,Inputs:[{Quote:offered.Offers[0].Quote}]}
-  const accepted=await change(other,'run',signed)
-  assert.equal((await change(other,'run',signed)).ID,accepted.ID)
+  const [accepted,replayed]=await Promise.all([change(other,'run',signed),change(other,'run',signed)])
+  assert.equal(replayed.ID,accepted.ID)
   assert.equal((await settled(other,accepted.ID))[0].Settled,12)
+  await change(other,'save',{...spec,SourceID:accepted.ID,CoverID:'0'},false)
  }
  assert.equal(Number((await catalog()).Balance),Number(before.Balance)-24)
  await waitFor(chart,result=>result.Rows.some(row=>row.ID===approved.ID&&row.Uses===1))
+ const pending={...input,RequestID:crypto.randomUUID()}
+ const quoted=await change(other,'quote',pending)
+ const signed={...pending,Inputs:[{Quote:quoted.Offers[0].Quote}]}
+ const unavailable=async()=>{
+  await get(other,url,false)
+  assert.equal((await get(other,base+'/projects')).Total,0)
+  await change(other,'update',{...identity(updated),Nodes:updated.Nodes},false)
+  await change(other,'quote',pending,false)
+  await change(other,'run',signed,false)
+ }
+ const block=Active=>post(p,'/api/community/block',{UserID:4,Active,RequestID:crypto.randomUUID()})
+ await block(true)
+ await unavailable()
+ await change(other,'copy',copy,false)
+ await block(false)
  const exclusive=await decide(approved,'access',{MemberOnly:true})
- await get(other,url,false)
- await change(other,'quote',input,false)
+ await unavailable()
  const opened=await decide(exclusive,'access',{MemberOnly:false})
  const hidden=await decide(opened,'hide')
- await get(other,url,false)
+ await unavailable()
  await change(other,'copy',identity(hidden),false)
  const restored=await decide(hidden,'restore')
  const featured=await decide(restored,'quality',{Quality:true})
+ for(const kind of ['template_first','template_quality','template_use'])await qualification(kind)
  const withdrawn=await change(p,'withdraw',identity(featured))
- await get(other,url,false)
+ await unavailable()
+ assert.equal(Number((await catalog()).Balance),Number(before.Balance)-24)
+ // A post-review copy must stay inaccessible after rejection, even when a clean successor goes live.
+ const reviewMode=async Review=>{
+  const settings=await get(page,'/api/operation/community/config')
+  await config('/api/operation/community/policy',{Revision:settings.Revision,Policy:{...settings.Policy,Review}})
+ }
+ await reviewMode('post')
  const version=await change(p,'save',{...spec,...identity(withdrawn),Description:'updated'})
  assert.equal(version.Version,2)
  const next=await change(p,'submit',identity(version))
- await decide(next,'approve')
- const previous=(await get(other,base+'/projects')).Rows.find(v=>v.ID===project.ID)
+ assert.equal(next.Status,'published')
+ const interim=await change(other,'copy',identity(next))
+ const interimTask={...identity(interim),Inputs:[{}],RequestID:crypto.randomUUID()}
+ const interimQuote=await change(other,'quote',interimTask)
+ const rejected=await decide(next,'reject')
+ await reviewMode('pre')
+ const replacement=await change(p,'save',{...spec,...identity(rejected),Description:'reviewed replacement'})
+ const live=await decide(await change(p,'submit',identity(replacement)),'approve')
+ assert.equal(live.Version,3)
+ await change(other,'copy',{...copy,...identity(live)},false)
+ await change(other,'update',{...identity(interim),Nodes:interim.Nodes},false)
+ await change(other,'quote',interimTask,false)
+ await change(other,'run',{...interimTask,Inputs:[{Quote:interimQuote.Offers[0].Quote}]},false)
+ const projects=await get(other,base+'/projects')
+ assert.equal(projects.Total,1)
+ const previous=projects.Rows.find(v=>v.ID===project.ID)
  assert.equal(previous.Version,1)
  assert.equal(previous.Nodes[0].Prompt,'private copy')
  await other.goto('/templates?template=t'+approved.ID)

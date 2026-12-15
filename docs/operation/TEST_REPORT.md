@@ -281,9 +281,36 @@ model/activity_creator.go、activity*.go、controller/operation.go 和 features/
 
 ## 第九阶段 · 9G 暂停交付检查点
 
-按用户最新指令保存第七至九阶段现状并推送开发分支。起点 f59ee4606，保留前两阶段所有 120 个改动路径。此处记录暂停时的验证范围。
+暂停时已将第七至九阶段现状保存为本地提交 `d86af5b5a`。用户随后指定自行处理远程提交。起点 f59ee4606，保留前两阶段所有 120 个改动路径。此处记录暂停时的验证范围。
 
 - 数据与兼容性　本轮新增社区 8 表、模板 6 表、比赛 7 表。只使用隔离 SQLite，未执行真实 MySQL/PostgreSQL 迁移。
 - 接口与页面　operation_http_test.go、tests/{operation,community,social,market,contest}-browser.mjs，使用回环模拟服务。
 - 验证与限制　Go 全仓和 race 首轮通过，前端类型、增量 Lint、生产构建通过。第 3–9 阶段浏览器套件均退出 0，覆盖账户、旧创作、积分、会员、画布、触达、社区、模板和比赛，重启验证通过。未跑独立 yunCanvas、真实模型、真实支付或邮件。
 - 续做　暂停点尚未完成最终安全复核、全部修改后的全套重跑、Apifox 复核与正式验收。恢复时先核对分支和未提交状态，不进入第十阶段。
+
+## 第九阶段最终隔离验收 · 2026-12-15
+
+基线 `d86af5b5a` 加本地修改。未调整 `.env` 或读取其数据源。`TestOperationHTTP` 显式连接每轮新建的临时 SQLite，清空 SQL、日志数据库等外部连接变量，模拟原站登录、模型、邮件和支付。Chrome 只访问回环服务。浏览器脚本通过 `tests/operation-browser.mjs` 调度，不向真实业务服务发送请求。
+
+| 检查 | 结果及证据 |
+| --- | --- |
+| Go | `go test -count=1 -timeout 120s ./...` 与 `go test -race -count=1 -timeout 180s ./...` 退出码均为 0，各有 11 个含测试包通过，另 17 个无测试文件。该结果不代表执行了外部数据库可选套件 |
+| 前端 | `web/default` 下 `bun --no-env-file run typecheck`、`bun --no-env-file run build` 和按 `f59ee4606` 以来 76 份变更 TS/TSX 执行的 oxlint 均返回 0 |
+| 作品与治理 | `community-browser.mjs`、`social-browser.mjs` 验证私有来源、提示词及凭证保护、媒体审核权限、同请求重放、管理员自处理与旧表单拒绝、移动端编辑提交、审核下架恢复、撤回删除、点赞收藏关注、评论回复、举报、申诉、屏蔽及消息。关闭社区后直连受限，媒体返回 404 |
+| 模板 | `market-browser.mjs` 验证来源、非法节点及参数拒绝、独立复制、跨版请求冲突、后审驳回后再发版、会员门槛、价格变化、旧报价拒绝、真实本地账本结算与有效使用去重。上游由模拟服务代替 |
+| 比赛 | `contest-browser.mjs` 覆盖投稿所有权、重复和自投限制、投票并发、双维度评分、九组奖励容量组合、锁榜并发、原活动限额变化和恢复重试。两条历史总分 9920、5200 未变。同一奖励只到账 37 分一次。另验证反向屏蔽不退赛、暂停时作者屏蔽未评分评委后解除仍退赛、已评分不受影响。锁榜仅保留 8700 分的有效作品，退赛行能关联唯一屏蔽日志 |
+| 创作者激励 | 十类均触发资格路径。两笔首次发布各 9 分、比赛获奖 37 分，共 3 笔到账 55 分。其余 8 条资格走撤销或失效复核，未按十类均实际到账计算。首个参赛凭证撤回不能用其他投稿替代，原奖励期限已过时延长当前活动也不能补发 |
+| 重启和回归 | 第 3、4、5、6、7、8、9 阶段均以同一后端构建分别完成首轮和重启，7 组退出码均为 0。覆盖原站与邮箱账户、旧 Cookie 提示、福利签到、定向领取、预算和一次重试、图片与异步视频、工作台参考图、邀请兑换、模拟支付回调与退款、会员周期、桌面授权、画布部分失败与冻结恢复、分群投放、触达及退订。访问视频工厂、穿搭、主图、设计、素材、设置及个人页。重启后举报处理、模板副本、用量、排名、发奖和 55 分统计仍一致 |
+| Apifox | 本机快捷请求 GET `/api/status` 返回 200。无登录 GET `/api/community/works`、`/api/operation/community/config`、`/api/operation/community/media/1`、`/api/market`、`/api/operation/market`、`/api/contests`、`/api/operation/contests`、`/api/operation/billing/services` 均返回 401 和 `success=false`。普通用户访问后台 403 由浏览器套件另行验证 |
+| 迁移 | 复制本轮新增退赛列前已完成验证的 SQLite 库，以当前构建启动。对 21 张社区相关表按主键比较所有旧列及全部行，21 张一致。旧 4 条投稿新列均为空，保留 3 条锁榜结果与 1 条奖励关联。迁移库与新库 `integrity_check` 均为 `ok`，新库 `foreign_key_check` 无异常 |
+
+**证据范围**　未在真实 MySQL 或 PostgreSQL 执行迁移、跨进程并发或大场次压测。没有覆盖真实视频全编码、外部 yunCanvas、硬件安装证明、真实邮件、支付、付费模型或第三方审核。浏览器使用模拟产物，原有创作页可访问不能推导出所有生产模型均已实测。
+
+## 第九阶段 · 9G 收口完成 · 2026-12-15
+
+从 `d86af5b5a` 继续，替代上面的暂停状态。`controller/community.go`、`router/community.go`、`model/{community*,market*,contest*,activity_creator,activity_reward}.go`、前端 `features/{community,contest}`、导航和语言文件及 `tests/{community,social,market,contest}-browser.mjs` 已完成权限、幂等、旧版凭证、模板、比赛和奖励复核。
+
+- 数据与兼容性　第九阶段共 21 张表。暂停后仅增量增加可空的 `contest_entry_record.withdrawal_log_id`，原行保持空值。规则开关沿用审批 JSON，默认关闭。未新建积分或用户体系。
+- 接口与页面　审核预览分离至 `/api/operation/community/{avatar,cover,media}/:id`。新增创作者状态原值校验、明确移除模板关联，以及指定评委赛的可选 `WithdrawOnJudgeBlock` 退赛条款。公示、投稿与屏蔽确认同步更新。
+- 验证与限制　Go 全仓和 race、前端类型、76 份 TS/TSX 增量 Lint 和构建、第三至第九阶段隔离浏览器首轮及重启通过。Apifox 一项 200、八项 401。SQLite 升级前后 21 张表原列数据一致。见 [测试报告](TEST_REPORT.md)。未做真实模型、邮件、支付、外部画布及 MySQL/PostgreSQL 验证。
+- 续做　已停回环服务并清理本轮临时文件。`yunb-creative-operation` 上保留 47 个未暂存文件，未新增提交、推送、合并或部署。后续先核对当前 HEAD 与本地差异，保留此次未提交修改。等待第十阶段指令。

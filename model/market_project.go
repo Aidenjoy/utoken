@@ -13,32 +13,32 @@ import (
 func ChangeMarketProject(ctx context.Context, uid int, action string, in MarketChange) (MarketWorkspace, error) {
 	var out MarketWorkspace
 	err := operationTx(ctx, func(tx *gorm.DB, _ *OperationConfig) error {
-		if _, err := marketAccess(tx, uid); err != nil || in.ID <= 0 || in.Revision <= 0 {
+		if in.ID <= 0 || in.Revision <= 0 {
 			return ErrOperation
 		}
 		who := strconv.Itoa(uid)
 		var p marketProject
 		switch action {
 		case "copy":
-			if !in.Confirm || !codePattern.MatchString(in.RequestID) {
+			if _, err := marketAccess(tx, uid); err != nil || !in.Confirm || !codePattern.MatchString(in.RequestID) {
 				return ErrOperation
 			}
 			var m marketTemplate
 			if err := tx.First(&m, in.ID).Error; err != nil || !marketReadable(tx, uid, m) {
 				return ErrOperation
 			}
+			if m.Revision != in.Revision {
+				return ErrRevision
+			}
 			if err := tx.Where("user_id=? AND request_key=?", uid, in.RequestID).Limit(1).Find(&p).Error; err != nil {
 				return err
 			}
 			if p.ID != 0 {
-				if p.MarketTemplateID != in.ID || p.RequestKey != in.RequestID {
+				if p.Deleted != 0 || p.MarketTemplateID != in.ID || p.RequestKey != in.RequestID || p.Version != m.Version {
 					return ErrPointConflict
 				}
 				out = p.view()
 				return nil
-			}
-			if m.Revision != in.Revision {
-				return ErrRevision
 			}
 			if _, err := marketEstimate(tx, uid, m.Spec.Data.Nodes); err != nil {
 				return err
@@ -59,7 +59,8 @@ func ChangeMarketProject(ctx context.Context, uid int, action string, in MarketC
 				return err
 			}
 		case "update":
-			if err := lockForUpdate(tx).Where("user_id=?", uid).First(&p, in.ID).Error; err != nil || !marketVisible(tx, uid, p.MarketTemplateID) {
+			projects, err := reusableProjects(tx, uid)
+			if err != nil || lockForUpdate(projects).First(&p, in.ID).Error != nil {
 				return ErrOperation
 			}
 			if p.Revision != in.Revision {
@@ -114,22 +115,23 @@ type MarketExecutionRequest struct {
 
 // checkRun 在画布冻结事务中重检副本版本、发布状态及实时模型配置。
 func (p marketProject) checkRun(tx *gorm.DB, uid int) error {
+	projects, err := reusableProjects(tx, uid)
+	if err != nil {
+		return err
+	}
 	var current marketProject
-	if err := lockForUpdate(tx).Where("user_id=?", uid).First(&current, p.ID).Error; err != nil || current.Revision != p.Revision || current.MarketTemplateID != p.MarketTemplateID {
+	if err := lockForUpdate(projects).First(&current, p.ID).Error; err != nil || current.Revision != p.Revision || current.MarketTemplateID != p.MarketTemplateID || current.Version != p.Version {
 		return ErrRevision
 	}
-	if !marketVisible(tx, uid, p.MarketTemplateID) {
-		return ErrOperation
-	}
-	_, err := marketEstimate(tx, uid, p.Spec.Data.Nodes)
+	_, err = marketEstimate(tx, uid, p.Spec.Data.Nodes)
 	return err
 }
 
 // RunMarketProject 用私有副本重建画布请求。报价与提交共用现有计费校验、事务及异步执行。
 func RunMarketProject(ctx context.Context, uid int, in MarketExecutionRequest, submit bool) (CanvasQuote, error) {
-	db := DB.WithContext(ctx)
+	projects, err := reusableProjects(DB.WithContext(ctx), uid)
 	var p marketProject
-	if in.ID <= 0 || in.Revision <= 0 || db.Where("user_id=? AND revision=?", uid, in.Revision).First(&p, in.ID).Error != nil || !marketVisible(db, uid, p.MarketTemplateID) || len(in.Inputs) != len(p.Spec.Data.Nodes) {
+	if err != nil || in.ID <= 0 || in.Revision <= 0 || projects.Where("revision=?", in.Revision).First(&p, in.ID).Error != nil || len(in.Inputs) != len(p.Spec.Data.Nodes) {
 		return CanvasQuote{}, ErrOperation
 	}
 	req := CanvasRequest{Mode: "points", RequestID: in.RequestID}

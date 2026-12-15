@@ -81,7 +81,13 @@ function WorkDetail({ id, cfg }: { id: string; cfg: Settings }) {
           {own && work.Reason && (
             <p className='text-muted-foreground'>{work.Reason}</p>
           )}
-          {own && <OwnerActions work={work} cfg={cfg} />}
+          {own && (
+            <OwnerActions
+              key={`${work.Revision}:${work.TemplateID}:${cfg.Revision}`}
+              work={work}
+              cfg={cfg}
+            />
+          )}
         </div>
       </article>
       {visible && cfg.Policy.Comments && <Discussion cfg={cfg} work={work} />}

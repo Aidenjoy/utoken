@@ -34,7 +34,7 @@ func CommunityRead(resource string, admin bool) gin.HandlerFunc {
 				m, e := service.PreparePublication(ctx, uid, f, "")
 				data, mime, err = m.Data, m.Mime, e
 			} else {
-				data, mime, err = model.CommunityBytes(ctx, uid, c.GetInt("role"), resource, c.Param("id"))
+				data, mime, err = model.CommunityBytes(ctx, uid, admin, resource, c.Param("id"))
 			}
 			if err != nil {
 				c.Status(http.StatusNotFound)
@@ -65,6 +65,16 @@ func CommunityWrite(action string, admin bool) gin.HandlerFunc {
 		}
 		actor := &model.User{Id: c.GetInt("id"), Role: c.GetInt("role")}
 		ctx := c.Request.Context()
+		// 投稿和互动复用用户/IP 风控，撤回、删除、申诉等保护性操作不受营销黑名单影响。
+		switch action {
+		case "save", "submit", "profile", "like", "savepoint", "follow", "comment", "report":
+			if !admin {
+				if err := model.CheckRisk(ctx, actor.Id, c.ClientIP()); err != nil {
+					operationResponse(c, nil, err)
+					return
+				}
+			}
+		}
 		var media model.PublicationMedia
 		if action == "save" || action == "profile" {
 			var f model.CommunityQuery
