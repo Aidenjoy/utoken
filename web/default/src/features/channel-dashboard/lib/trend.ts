@@ -66,6 +66,15 @@ export function buildChannelTrendSpec(
   formatValue: (value: number) => string,
   granularity: ChannelTrendGranularity
 ) {
+  // 悬停在数据点上走 mark tooltip，两点之间走 dimension tooltip，
+  // 两者必须用同一格式化，否则后者会露出原始 quota 整数。
+  const tooltipContent = [
+    {
+      key: (datum: Record<string, unknown>) => datum?.Series,
+      value: (datum: Record<string, unknown>) =>
+        formatValue(Number(datum?.value) || 0),
+    },
+  ]
   return {
     type: 'line' as const,
     data: [
@@ -87,15 +96,8 @@ export function buildChannelTrendSpec(
       },
     ],
     tooltip: {
-      mark: {
-        content: [
-          {
-            key: (datum: Record<string, unknown>) => datum?.Series,
-            value: (datum: Record<string, unknown>) =>
-              formatValue(Number(datum?.value) || 0),
-          },
-        ],
-      },
+      mark: { content: tooltipContent },
+      dimension: { content: tooltipContent },
     },
     background: { fill: 'transparent' },
     animation: true,

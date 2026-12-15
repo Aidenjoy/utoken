@@ -67,3 +67,12 @@ test('trend spec is a band-axis line chart over the three series', () => {
   assert.equal(spec.data[0].values.length, 3)
   assert.equal(spec.data[0].values[0].Time, '2026-12')
 })
+
+test('tooltip formats quota in both point and between-point hover modes', () => {
+  const spec = buildChannelTrendSpec(points, labels, (v) => `$${v}`, 'day')
+  const datum = { Series: 'Revenue', value: 1000 }
+  for (const mode of [spec.tooltip.mark, spec.tooltip.dimension]) {
+    assert.equal(mode.content[0].key(datum), 'Revenue')
+    assert.equal(mode.content[0].value(datum), '$1000')
+  }
+})
