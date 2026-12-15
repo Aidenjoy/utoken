@@ -190,7 +190,19 @@ export function VideoKeyConfigCell({ apiKey }: { apiKey: ApiKey }) {
     return <span className='text-muted-foreground text-xs'>-</span>
   }
 
-  const model = apiKey.video_model || '-'
+  // 渠道型视频 Key（超管按渠道创建）：模型跟随绑定渠道，不锁 4K 档位。
+  if (!apiKey.video_model) {
+    return (
+      <StatusBadge
+        label={t('Follows bound channel')}
+        variant='neutral'
+        copyable={false}
+        className='-ml-1.5'
+      />
+    )
+  }
+
+  const model = apiKey.video_model
   const quality = apiKey.video_4k ? '4K' : t('Standard')
 
   // 模型名过长截断时，悬停展示完整模型名与分辨率档位

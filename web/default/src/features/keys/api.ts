@@ -26,6 +26,7 @@ import type {
   SearchApiKeysParams,
   ApiKeyFormData,
   VideoKeyOption,
+  VideoKeyChannelOption,
 } from './types'
 
 // ============================================================================
@@ -77,6 +78,21 @@ export async function getVideoKeyOptions(params: {
   const query = queryParams.toString()
   const res = await api.get(
     `/api/token/video-options${query ? `?${query}` : ''}`
+  )
+  return res.data
+}
+
+// 超管「按渠道」创建视频 Key：渠道候选及其可用视频模型（仅管理员可访问）
+export async function getVideoKeyChannels(params: {
+  group?: string
+  userId?: number
+}): Promise<ApiResponse<VideoKeyChannelOption[]>> {
+  const queryParams = new URLSearchParams()
+  if (params.group) queryParams.set('group', params.group)
+  if (params.userId != null) queryParams.set('user_id', String(params.userId))
+  const query = queryParams.toString()
+  const res = await api.get(
+    `/api/token/video-channels${query ? `?${query}` : ''}`
   )
   return res.data
 }

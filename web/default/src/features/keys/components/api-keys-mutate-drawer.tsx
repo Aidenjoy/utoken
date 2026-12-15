@@ -80,6 +80,7 @@ import {
   updateApiKey,
   getApiKey,
   getVideoKeyOptions,
+  getVideoKeyChannels,
 } from '../api'
 import { ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
 import {
@@ -109,10 +110,14 @@ export function ApiKeysMutateDrawer({
 }: ApiKeyMutateDrawerProps) {
   const { t } = useTranslation()
   const isUpdate = !!currentRow
-  const { triggerRefresh, owner, createKeyType } = useApiKeys()
+  const { triggerRefresh, owner, createKeyType, isAdmin } = useApiKeys()
   const { status } = useStatus()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  // 超管创建视频 Key 的两种模式：按模型（默认，所有人）/ 按渠道（仅超管，模型跟随渠道）
+  const [videoBindMode, setVideoBindMode] = useState<'model' | 'channel'>(
+    'model'
+  )
   const defaultUseAutoGroup = status?.default_use_auto_group === true
 
   // Fetch models
@@ -142,7 +147,9 @@ export function ApiKeysMutateDrawer({
     })
   )
   const backendHasAuto = groups.some((g) => g.value === 'auto')
-  const schema = getApiKeyFormSchema(t)
+  const schema = getApiKeyFormSchema(t, {
+    allowEmptyVideoModel: !isUpdate && isAdmin && videoBindMode === 'channel',
+  })
 
   const form = useForm<ApiKeyFormValues>({
     resolver: zodResolver(schema),
@@ -154,6 +161,7 @@ export function ApiKeysMutateDrawer({
   const selectedGroup = form.watch('group')
   const selectedKeyType = form.watch('key_type')
   const selectedVideoModel = form.watch('video_model')
+  const selectedChannelId = form.watch('channel_id') ?? 0
   const isVideoKey = selectedKeyType === 'video'
   const targetUserId = owner.kind === 'user' ? owner.id : undefined
   const { data: videoOptionsResponse, isLoading: isLoadingVideoOptions } =
@@ -170,9 +178,27 @@ export function ApiKeysMutateDrawer({
   const selectedVideoOption = videoOptions.find(
     (option) => option.model === selectedVideoModel
   )
+  // 超管创建视频 Key 时拉取渠道候选：按渠道模式选渠道，按模型模式可选指定渠道
+  const { data: videoChannelsResponse, isLoading: isLoadingVideoChannels } =
+    useQuery({
+      queryKey: ['video-key-channels', selectedGroup, targetUserId],
+      queryFn: () =>
+        getVideoKeyChannels({ group: selectedGroup, userId: targetUserId }),
+      enabled: open && !isUpdate && createKeyType === 'video' && isAdmin,
+      staleTime: 0,
+    })
+  const videoChannels = videoChannelsResponse?.success
+    ? (videoChannelsResponse.data ?? [])
+    : []
+  const selectedVideoChannel = videoChannels.find(
+    (channel) => channel.id === selectedChannelId
+  )
 
   // Load existing data when updating
   useEffect(() => {
+    if (open) {
+      setVideoBindMode('model')
+    }
     if (open && isUpdate && currentRow) {
       void getApiKey(currentRow.id)
         .then((result) => {
@@ -206,6 +232,7 @@ export function ApiKeysMutateDrawer({
     if (!open || isUpdate || createKeyType !== 'video') return
     form.setValue('video_model', '')
     form.setValue('video_4k', false)
+    form.setValue('channel_id', 0)
   }, [open, isUpdate, createKeyType, selectedGroup, targetUserId, form])
 
   // Correct group after groups load: if the form value is not in available groups, fall back
@@ -330,6 +357,21 @@ export function ApiKeysMutateDrawer({
     videoModelDescription = t('No video models are available for this group')
   }
 
+  let videoChannelDescription = t(
+    'The key cannot be used until a channel is bound in the list'
+  )
+  if (isLoadingVideoChannels) {
+    videoChannelDescription = t('Loading channels...')
+  } else if (videoChannelsResponse?.success === false) {
+    videoChannelDescription =
+      videoChannelsResponse.message || t(ERROR_MESSAGES.UNEXPECTED)
+  } else if (selectedVideoChannel) {
+    videoChannelDescription = t(
+      'Available models: {{models}}. Resolution is checked per request against the channel.',
+      { models: selectedVideoChannel.models.join(', ') }
+    )
+  }
+
   return (
     <Sheet
       open={open}
@@ -392,6 +434,7 @@ export function ApiKeysMutateDrawer({
                           if (!isUpdate && createKeyType === 'video') {
                             form.setValue('video_model', '')
                             form.setValue('video_4k', false)
+                            form.setValue('channel_id', 0)
                           }
                         }}
                         placeholder={t('Select a group')}
@@ -405,87 +448,231 @@ export function ApiKeysMutateDrawer({
 
               {isVideoKey && (
                 <>
-                  <FormField
-                    control={form.control}
-                    name='video_model'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('Video Model')}</FormLabel>
-                        {isUpdate ? (
-                          <FormControl>
-                            <Input {...field} readOnly />
-                          </FormControl>
-                        ) : (
+                  {isAdmin && !isUpdate && (
+                    <FormItem>
+                      <FormLabel>{t('Creation Mode')}</FormLabel>
+                      <Select
+                        value={videoBindMode}
+                        onValueChange={(value) => {
+                          setVideoBindMode(
+                            value === 'channel' ? 'channel' : 'model'
+                          )
+                          form.setValue('video_model', '')
+                          form.setValue('video_4k', false)
+                          form.setValue('channel_id', 0)
+                        }}
+                      >
+                        <SelectTrigger className='w-full'>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value='model'>{t('By model')}</SelectItem>
+                          <SelectItem value='channel'>
+                            {t('By channel')}
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <FormDescription>
+                        {videoBindMode === 'channel'
+                          ? t(
+                              'Bind a channel directly; the key can call all video models on that channel'
+                            )
+                          : t('Each video Key can use only the selected model')}
+                      </FormDescription>
+                    </FormItem>
+                  )}
+
+                  {videoBindMode === 'channel' && !isUpdate ? (
+                    <FormField
+                      control={form.control}
+                      name='channel_id'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Bind Channel')}</FormLabel>
                           <Select
-                            value={field.value}
-                            onValueChange={(value) => {
-                              field.onChange(value)
-                              form.setValue('video_4k', false)
-                            }}
-                            disabled={
-                              isLoadingVideoOptions || videoOptions.length === 0
+                            value={String(field.value ?? 0)}
+                            onValueChange={(value) =>
+                              field.onChange(Number(value))
                             }
+                            disabled={isLoadingVideoChannels}
                           >
                             <FormControl>
                               <SelectTrigger className='w-full'>
                                 <SelectValue
-                                  placeholder={t('Select a video model')}
+                                  placeholder={t('Select a channel')}
                                 />
                               </SelectTrigger>
                             </FormControl>
                             <SelectContent>
-                              {videoOptions.map((option) => (
+                              <SelectItem value='0'>
+                                {t('Do not bind for now')}
+                              </SelectItem>
+                              {videoChannels.map((channel) => (
                                 <SelectItem
-                                  key={option.model}
-                                  value={option.model}
+                                  key={channel.id}
+                                  value={String(channel.id)}
                                 >
-                                  {option.model}
+                                  {channel.name} (#{channel.id})
                                 </SelectItem>
                               ))}
                             </SelectContent>
                           </Select>
-                        )}
-                        {!isUpdate && (
                           <FormDescription>
-                            {videoModelDescription}
+                            {videoChannelDescription}
                           </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  ) : (
+                    <>
+                      <FormField
+                        control={form.control}
+                        name='video_model'
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('Video Model')}</FormLabel>
+                            {isUpdate ? (
+                              <FormControl>
+                                <Input
+                                  {...field}
+                                  value={
+                                    field.value || t('Follows bound channel')
+                                  }
+                                  readOnly
+                                />
+                              </FormControl>
+                            ) : (
+                              <Select
+                                value={field.value}
+                                onValueChange={(value) => {
+                                  field.onChange(value)
+                                  form.setValue('video_4k', false)
+                                  form.setValue('channel_id', 0)
+                                }}
+                                disabled={
+                                  isLoadingVideoOptions ||
+                                  videoOptions.length === 0
+                                }
+                              >
+                                <FormControl>
+                                  <SelectTrigger className='w-full'>
+                                    <SelectValue
+                                      placeholder={t('Select a video model')}
+                                    />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent>
+                                  {videoOptions.map((option) => (
+                                    <SelectItem
+                                      key={option.model}
+                                      value={option.model}
+                                    >
+                                      {option.model}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            )}
+                            {!isUpdate && (
+                              <FormDescription>
+                                {videoModelDescription}
+                              </FormDescription>
+                            )}
+                            <FormMessage />
+                          </FormItem>
                         )}
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                      />
 
-                  <FormField
-                    control={form.control}
-                    name='video_4k'
-                    render={({ field }) => (
-                      <FormItem className='flex items-start gap-3 rounded-lg border p-4'>
-                        <FormControl>
-                          <Checkbox
-                            checked={field.value}
-                            onCheckedChange={(checked) =>
-                              field.onChange(checked === true)
-                            }
-                            disabled={
-                              isUpdate || !selectedVideoOption?.supports_4k
-                            }
-                          />
-                        </FormControl>
-                        <div className='space-y-1'>
-                          <FormLabel>{t('Supports 4K')}</FormLabel>
-                          <FormDescription>
-                            {isUpdate
-                              ? t(
-                                  'The video model and 4K setting cannot be changed after creation'
-                                )
-                              : t(
-                                  'When enabled, this Key only accepts requests explicitly set to 4K'
+                      <FormField
+                        control={form.control}
+                        name='video_4k'
+                        render={({ field }) => (
+                          <FormItem className='flex items-start gap-3 rounded-lg border p-4'>
+                            <FormControl>
+                              <Checkbox
+                                checked={field.value}
+                                onCheckedChange={(checked) =>
+                                  field.onChange(checked === true)
+                                }
+                                disabled={
+                                  isUpdate || !selectedVideoOption?.supports_4k
+                                }
+                              />
+                            </FormControl>
+                            <div className='space-y-1'>
+                              <FormLabel>{t('Supports 4K')}</FormLabel>
+                              <FormDescription>
+                                {isUpdate
+                                  ? t(
+                                      'The video model and 4K setting cannot be changed after creation'
+                                    )
+                                  : t(
+                                      'When enabled, this Key only accepts requests explicitly set to 4K'
+                                    )}
+                              </FormDescription>
+                            </div>
+                          </FormItem>
+                        )}
+                      />
+
+                      {isAdmin && !isUpdate && (
+                        <FormField
+                          control={form.control}
+                          name='channel_id'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>
+                                {t('Specify Channel (optional)')}
+                              </FormLabel>
+                              <Select
+                                value={String(field.value ?? 0)}
+                                onValueChange={(value) =>
+                                  field.onChange(Number(value))
+                                }
+                                disabled={
+                                  !selectedVideoModel || isLoadingVideoChannels
+                                }
+                              >
+                                <FormControl>
+                                  <SelectTrigger className='w-full'>
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent>
+                                  <SelectItem value='0'>
+                                    {t('Auto match (highest priority)')}
+                                  </SelectItem>
+                                  {videoChannels
+                                    .filter(
+                                      (channel) =>
+                                        !!selectedVideoModel &&
+                                        channel.models.includes(
+                                          selectedVideoModel
+                                        )
+                                    )
+                                    .map((channel) => (
+                                      <SelectItem
+                                        key={channel.id}
+                                        value={String(channel.id)}
+                                      >
+                                        {channel.name} (#{channel.id})
+                                      </SelectItem>
+                                    ))}
+                                </SelectContent>
+                              </Select>
+                              <FormDescription>
+                                {t(
+                                  'Leave auto match to pick the highest-priority channel for the selected model'
                                 )}
-                          </FormDescription>
-                        </div>
-                      </FormItem>
-                    )}
-                  />
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      )}
+                    </>
+                  )}
                 </>
               )}
 
@@ -699,12 +886,16 @@ export function ApiKeysMutateDrawer({
                       <FormItem>
                         <FormLabel>{t('Model Limits')}</FormLabel>
                         <Input
-                          value={selectedVideoModel || ''}
+                          value={
+                            selectedVideoModel || t('Follows bound channel')
+                          }
                           readOnly
                           aria-readonly
                         />
                         <FormDescription>
-                          {t('Video Keys are always limited to one model')}
+                          {selectedVideoModel
+                            ? t('Video Keys are always limited to one model')
+                            : t('Models follow the bound channel')}
                         </FormDescription>
                       </FormItem>
                     ) : (

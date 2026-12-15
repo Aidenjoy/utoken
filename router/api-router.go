@@ -440,6 +440,8 @@ func SetApiRouter(router *gin.Engine) {
 			tokenRoute.GET("/", controller.GetAllTokens)
 			tokenRoute.GET("/search", middleware.SearchRateLimit(), controller.SearchTokens)
 			tokenRoute.GET("/video-options", controller.GetVideoKeyOptions)
+			// 渠道候选暴露路由结构，仅超管「按渠道」创建视频 Key 时可用。
+			tokenRoute.GET("/video-channels", middleware.AdminAuth(), controller.GetVideoKeyChannels)
 			tokenRoute.GET("/:id", controller.GetToken)
 			tokenRoute.POST("/:id/key", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.GetTokenKey)
 			tokenRoute.POST("/:id/access-key", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.GetTokenAccessKey)

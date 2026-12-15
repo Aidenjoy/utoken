@@ -172,6 +172,35 @@ func GetVideoKeyOptions(c *gin.Context) {
 	common.ApiSuccess(c, options)
 }
 
+// GetVideoKeyChannels 超管「按渠道」创建视频 Key 时返回渠道候选及其可用视频模型。
+// 路由层已经 AdminAuth 拦截，控制器再自检一次，避免渠道信息经其他入口泄露。
+func GetVideoKeyChannels(c *gin.Context) {
+	if !model.IsAdmin(c.GetInt("id")) {
+		common.ApiError(c, errors.New("仅管理员可查看渠道候选"))
+		return
+	}
+	requestedUserId := 0
+	if raw := c.Query("user_id"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
+		requestedUserId = parsed
+	}
+	ownerId, err := resolveTokenTargetUser(c, requestedUserId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	options, err := service.ListVideoKeyChannels(ownerId, c.Query("group"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, options)
+}
+
 func GetAllTokens(c *gin.Context) {
 	scopeUserID := tokenOwnerScope(c)
 	// 已软删的令牌只对管理员可见：运营需要在页面上核对客户「删掉」的密钥（明文仍在库里），
@@ -394,6 +423,7 @@ func AddToken(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	isAdmin := model.IsAdmin(c.GetInt("id"))
 	token.KeyType = strings.TrimSpace(token.KeyType)
 	switch token.KeyType {
 	case "", model.TokenKeyTypeLanguage, model.TokenKeyTypeImage, model.TokenKeyTypeVideo:
@@ -404,11 +434,19 @@ func AddToken(c *gin.Context) {
 	if token.KeyType == model.TokenKeyTypeVideo {
 		token.VideoModel = strings.TrimSpace(token.VideoModel)
 		if token.VideoModel == "" {
-			common.ApiError(c, errors.New("视频模型 Key 必须选择模型"))
-			return
+			// 渠道型视频 Key：仅超管可不绑定模型创建，模型跟随绑定渠道；
+			// 普通用户仍必须选择模型。未绑定渠道前 Key 不可用，需在列表绑定后使用。
+			if !isAdmin {
+				common.ApiError(c, errors.New("视频模型 Key 必须选择模型"))
+				return
+			}
+			token.Video4K = false
+			token.ModelLimitsEnabled = false
+			token.ModelLimits = ""
+		} else {
+			token.ModelLimitsEnabled = true
+			token.ModelLimits = token.VideoModel
 		}
-		token.ModelLimitsEnabled = true
-		token.ModelLimits = token.VideoModel
 	} else {
 		token.VideoModel = ""
 		token.Video4K = false
@@ -439,16 +477,27 @@ func AddToken(c *gin.Context) {
 		})
 		return
 	}
-	// 视频 Key 仅在创建时匹配一次最高优先级渠道；存量类型保留管理员手动绑定能力。
+	// 视频 Key 默认在创建时匹配一次最高优先级渠道；超管可显式指定渠道
+	// （按渠道创建或单模型手动选路），普通用户传入的 channel_id 被忽略。
 	bindChannelId := 0
 	if token.KeyType == model.TokenKeyTypeVideo {
-		channel, matchErr := service.MatchVideoKeyChannel(ownerId, token.Group, token.VideoModel, token.Video4K)
-		if matchErr != nil {
-			common.ApiError(c, matchErr)
-			return
+		token.UserId = ownerId
+		if isAdmin && token.ChannelId > 0 {
+			if verr := service.ValidateVideoTokenChannel(&token, token.ChannelId); verr != nil {
+				common.ApiError(c, verr)
+				return
+			}
+			bindChannelId = token.ChannelId
+		} else if token.VideoModel != "" {
+			channel, matchErr := service.MatchVideoKeyChannel(ownerId, token.Group, token.VideoModel, token.Video4K)
+			if matchErr != nil {
+				common.ApiError(c, matchErr)
+				return
+			}
+			bindChannelId = channel.Id
 		}
-		bindChannelId = channel.Id
-	} else if token.KeyType == "" && token.ChannelId > 0 && model.IsAdmin(c.GetInt("id")) {
+		// 超管按渠道创建但未指定渠道：保持未绑定，需在列表绑定渠道后才可用。
+	} else if token.KeyType == "" && token.ChannelId > 0 && isAdmin {
 		if verr := service.ValidateTokenBindChannel(token.ChannelId); verr != nil {
 			common.ApiError(c, verr)
 			return
@@ -579,8 +628,14 @@ func UpdateToken(c *gin.Context) {
 		cleanToken.AllowIps = token.AllowIps
 		if cleanToken.KeyType == model.TokenKeyTypeVideo {
 			// 视频 Key 的模型、4K、分组与渠道快照在创建后保持固定，仅渠道可由管理员改派。
-			cleanToken.ModelLimitsEnabled = true
-			cleanToken.ModelLimits = cleanToken.VideoModel
+			// 渠道型 Key（未绑定单一模型）模型跟随渠道，不启用模型白名单。
+			if cleanToken.VideoModel != "" {
+				cleanToken.ModelLimitsEnabled = true
+				cleanToken.ModelLimits = cleanToken.VideoModel
+			} else {
+				cleanToken.ModelLimitsEnabled = false
+				cleanToken.ModelLimits = ""
+			}
 		} else {
 			cleanToken.ModelLimitsEnabled = token.ModelLimitsEnabled
 			cleanToken.ModelLimits = token.ModelLimits

@@ -115,6 +115,13 @@ export interface VideoKeyOption {
   supports_4k: boolean
 }
 
+// 超管「按渠道」创建视频 Key 的渠道候选（仅管理员接口返回）
+export interface VideoKeyChannelOption {
+  id: number
+  name: string
+  models: string[]
+}
+
 export interface ApiKeyFormData {
   user_id?: number
   name: string

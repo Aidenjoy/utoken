@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -348,4 +349,155 @@ func TestAdminVideoTokenReassignmentChecksCapabilities(t *testing.T) {
 	require.NoError(t, common.Unmarshal(response.Data, &item))
 	assert.Equal(t, 3, item.ChannelID)
 	assert.Equal(t, 3, loadVideoToken(t, db, token.Id).ChannelId)
+}
+
+// TestAddChannelBoundVideoTokenPermissions 锁定「按渠道创建」的权限矩阵：
+// 普通用户仍必须选模型且注入的 channel_id 被忽略；超管可不选模型创建
+// （未指定渠道时保持未绑定），也可显式指定渠道（含单模型 Key 手动选路）。
+func TestAddChannelBoundVideoTokenPermissions(t *testing.T) {
+	db := setupVideoTokenControllerTest(t)
+	seedVideoTokenUser(t, db, 1, common.RoleCommonUser, 0)
+	seedVideoTokenUser(t, db, 10, common.RoleAdminUser, 0)
+	seedVideoTokenChannel(t, db, 1, videoTokenPriority(80), false)
+	seedVideoTokenChannel(t, db, 2, videoTokenPriority(20), true)
+	seedVideoTokenModelChannel(t, db, 3, "gpt-4o", videoTokenPriority(50), false)
+
+	baseBody := func() map[string]any {
+		return map[string]any{
+			"name":            "channel-bound",
+			"key_type":        model.TokenKeyTypeVideo,
+			"group":           "default",
+			"expired_time":    -1,
+			"unlimited_quota": true,
+		}
+	}
+
+	t.Run("ordinary user still requires a model", func(t *testing.T) {
+		deniedCtx, deniedRecorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/", baseBody(), 1)
+		AddToken(deniedCtx)
+		assert.False(t, decodeAPIResponse(t, deniedRecorder).Success)
+	})
+
+	t.Run("admin without model and channel stays unbound", func(t *testing.T) {
+		created := createVideoToken(t, 10, baseBody())
+		stored := loadVideoToken(t, db, created.ID)
+		assert.Zero(t, stored.ChannelId)
+		assert.Empty(t, stored.VideoModel)
+		assert.False(t, stored.Video4K)
+		assert.False(t, stored.ModelLimitsEnabled)
+		assert.Empty(t, stored.ModelLimits)
+	})
+
+	t.Run("admin binds explicit channel without model", func(t *testing.T) {
+		body := baseBody()
+		body["channel_id"] = 2
+		created := createVideoToken(t, 10, body)
+		assert.Equal(t, 2, created.ChannelID)
+		stored := loadVideoToken(t, db, created.ID)
+		assert.Equal(t, 2, stored.ChannelId)
+		assert.Empty(t, stored.VideoModel)
+		assert.False(t, stored.ModelLimitsEnabled)
+	})
+
+	t.Run("admin can create channel-bound key for target user", func(t *testing.T) {
+		body := baseBody()
+		body["user_id"] = 1
+		body["channel_id"] = 1
+		created := createVideoToken(t, 10, body)
+		stored := loadVideoToken(t, db, created.ID)
+		assert.Equal(t, 1, stored.UserId)
+		assert.Equal(t, 1, stored.ChannelId)
+	})
+
+	t.Run("admin explicit channel overrides auto match for single model", func(t *testing.T) {
+		body := baseBody()
+		body["video_model"] = controllerVideoModel
+		body["channel_id"] = 2
+		created := createVideoToken(t, 10, body)
+		stored := loadVideoToken(t, db, created.ID)
+		assert.Equal(t, 2, stored.ChannelId)
+		assert.True(t, stored.ModelLimitsEnabled)
+		assert.Equal(t, controllerVideoModel, stored.ModelLimits)
+	})
+
+	t.Run("channel without video models rejected for channel-bound key", func(t *testing.T) {
+		body := baseBody()
+		body["channel_id"] = 3
+		deniedCtx, deniedRecorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/", body, 10)
+		AddToken(deniedCtx)
+		assert.False(t, decodeAPIResponse(t, deniedRecorder).Success)
+	})
+
+	t.Run("ordinary user injected channel still ignored", func(t *testing.T) {
+		body := baseBody()
+		body["video_model"] = controllerVideoModel
+		body["channel_id"] = 2
+		created := createVideoToken(t, 1, body)
+		assert.Equal(t, 1, loadVideoToken(t, db, created.ID).ChannelId)
+	})
+}
+
+// TestChannelBoundVideoTokenUpdateAndRebind 锁定渠道型 Key 的后续管理契约：
+// 普通用户编辑不得启用模型白名单或改绑定；超管行内改派只要求渠道有可用视频模型。
+func TestChannelBoundVideoTokenUpdateAndRebind(t *testing.T) {
+	db := setupVideoTokenControllerTest(t)
+	seedVideoTokenUser(t, db, 1, common.RoleCommonUser, 0)
+	seedVideoTokenUser(t, db, 10, common.RoleAdminUser, 0)
+	seedVideoTokenChannel(t, db, 1, nil, false)
+	seedVideoTokenChannel(t, db, 2, nil, true)
+	token := seedToken(t, db, 1, "channel-type", "channel-type-key-12345")
+	require.NoError(t, db.Model(token).Updates(map[string]any{
+		"key_type":   model.TokenKeyTypeVideo,
+		"channel_id": 1,
+	}).Error)
+
+	ctx, recorder := newAuthenticatedContext(t, http.MethodPut, "/api/token/", map[string]any{
+		"id":                   token.Id,
+		"name":                 "renamed",
+		"status":               common.TokenStatusEnabled,
+		"expired_time":         -1,
+		"unlimited_quota":      true,
+		"model_limits_enabled": true,
+		"model_limits":         "gpt-4o",
+		"channel_id":           2,
+	}, 1)
+	UpdateToken(ctx)
+	require.True(t, decodeAPIResponse(t, recorder).Success)
+	stored := loadVideoToken(t, db, token.Id)
+	assert.False(t, stored.ModelLimitsEnabled)
+	assert.Empty(t, stored.ModelLimits)
+	assert.Equal(t, 1, stored.ChannelId)
+
+	rebindCtx, rebindRecorder := newAuthenticatedContext(t, http.MethodPut, "/api/token/?channel_only=true", map[string]any{
+		"id":              token.Id,
+		"channel_id":      2,
+		"unlimited_quota": true,
+		"expired_time":    -1,
+	}, 10)
+	UpdateToken(rebindCtx)
+	require.True(t, decodeAPIResponse(t, rebindRecorder).Success)
+	assert.Equal(t, 2, loadVideoToken(t, db, token.Id).ChannelId)
+}
+
+// TestGetVideoKeyChannelsAdminOnly 锁定渠道候选接口的权限与输出口径：
+// 普通用户拒绝；超管拿到可绑定渠道及其视频模型，不含进价/路由细节。
+func TestGetVideoKeyChannelsAdminOnly(t *testing.T) {
+	db := setupVideoTokenControllerTest(t)
+	seedVideoTokenUser(t, db, 1, common.RoleCommonUser, 0)
+	seedVideoTokenUser(t, db, 10, common.RoleAdminUser, 0)
+	seedVideoTokenChannel(t, db, 1, videoTokenPriority(5), false)
+
+	deniedCtx, deniedRecorder := newAuthenticatedContext(t, http.MethodGet, "/api/token/video-channels", nil, 1)
+	GetVideoKeyChannels(deniedCtx)
+	assert.False(t, decodeAPIResponse(t, deniedRecorder).Success)
+
+	ctx, recorder := newAuthenticatedContext(t, http.MethodGet, "/api/token/video-channels?group=default", nil, 10)
+	GetVideoKeyChannels(ctx)
+	response := decodeAPIResponse(t, recorder)
+	require.True(t, response.Success, response.Message)
+	var options []service.VideoKeyChannelOption
+	require.NoError(t, common.Unmarshal(response.Data, &options))
+	require.Len(t, options, 1)
+	assert.Equal(t, 1, options[0].Id)
+	assert.Equal(t, []string{controllerVideoModel}, options[0].Models)
 }

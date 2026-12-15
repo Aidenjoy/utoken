@@ -28,7 +28,10 @@ import type { ApiKeyFormData, ApiKey, ApiKeyType } from '../types'
 // Form Schema
 // ============================================================================
 
-export function getApiKeyFormSchema(t: TFunction) {
+export function getApiKeyFormSchema(
+  t: TFunction,
+  options?: { allowEmptyVideoModel?: boolean }
+) {
   return z
     .object({
       name: z.string().min(1, t('Please enter a name')),
@@ -46,7 +49,12 @@ export function getApiKeyFormSchema(t: TFunction) {
       tokenCount: z.number().min(1).optional(),
     })
     .superRefine((data, ctx) => {
-      if (data.key_type === 'video' && !data.video_model?.trim()) {
+      // 超管「按渠道」创建时模型跟随渠道，允许不选模型；其余场景仍必选。
+      if (
+        data.key_type === 'video' &&
+        !options?.allowEmptyVideoModel &&
+        !data.video_model?.trim()
+      ) {
         ctx.addIssue({
           code: 'custom',
           path: ['video_model'],
@@ -124,7 +132,9 @@ export function transformFormDataToPayload(
       : -1,
     unlimited_quota: data.unlimited_quota,
     model_limits_enabled:
-      data.key_type === 'video' || data.model_limits.length > 0,
+      data.key_type === 'video'
+        ? !!data.video_model?.trim()
+        : data.model_limits.length > 0,
     model_limits:
       data.key_type === 'video'
         ? data.video_model || ''

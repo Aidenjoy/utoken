@@ -275,3 +275,69 @@ func TestWanChannelSelectableWithoutAssetProtocol(t *testing.T) {
 		})
 	}
 }
+
+// TestChannelBoundVideoKeyFollowsChannelModels 锁定渠道型视频 Key（VideoModel 为空）契约：
+// 模型跟随绑定渠道而非创建时快照，候选/改派校验只要求渠道在 Key 分组下
+// 至少有一个可用视频模型；渠道后续新增模型后，同一 Key 无需改动即可调用。
+func TestChannelBoundVideoKeyFollowsChannelModels(t *testing.T) {
+	setupVideoRouteTest(t)
+	seedVideoRouteUser(t, 1, "default", 0)
+	seedVideoRouteChannel(t, videoRouteChannelFixture{id: 1, modelName: videoRouteModel20, priority: videoRoutePriority(80)})
+	seedVideoRouteChannel(t, videoRouteChannelFixture{id: 2, modelName: videoRouteModel25, supports4K: true})
+	seedVideoRouteChannel(t, videoRouteChannelFixture{id: 3, modelName: videoRouteModel20, noProtocol: true})
+	seedVideoRouteChannel(t, videoRouteChannelFixture{id: 4, modelName: "gpt-4o"})
+
+	token := &model.Token{UserId: 1, Group: "default", KeyType: model.TokenKeyTypeVideo}
+	assert.NoError(t, ValidateVideoTokenChannel(token, 1))
+	assert.NoError(t, ValidateVideoTokenChannel(token, 2))
+	// 无素材协议的普通渠道不可绑定；没有视频模型的渠道也不能承接渠道型 Key。
+	assert.Error(t, ValidateVideoTokenChannel(token, 3))
+	assert.Error(t, ValidateVideoTokenChannel(token, 4))
+	// 解绑（channelID 0）合法，对应「暂不绑定」创建。
+	assert.NoError(t, ValidateVideoTokenChannel(token, 0))
+
+	options, err := ListVideoKeyChannels(1, "default")
+	require.NoError(t, err)
+	assert.Equal(t, []VideoKeyChannelOption{
+		{Id: 1, Name: "video-route-channel-1", Models: []string{videoRouteModel20}},
+		{Id: 2, Name: "video-route-channel-2", Models: []string{videoRouteModel25}},
+	}, options)
+
+	channel, err := model.GetChannelById(1, true)
+	require.NoError(t, err)
+	assert.True(t, VideoChannelAllowsModel(channel, videoRouteModel20))
+	assert.False(t, VideoChannelAllowsModel(channel, videoRouteModel25))
+	assert.False(t, VideoChannelAllowsModel(channel, "gpt-4o"))
+
+	// 渠道 1 追加第二个视频模型（含映射、路由配置与分组能力）后，候选与校验动态跟随。
+	mappingJSON, err := common.Marshal(map[string]string{
+		videoRouteModel20: videoRouteModel20 + "-upstream",
+		videoRouteModel25: videoRouteModel25 + "-upstream",
+	})
+	require.NoError(t, err)
+	settingJSON, err := common.Marshal(dto.ChannelSettings{
+		ModelRouteConfigs: map[string]dto.ChannelModelRouteConfig{
+			videoRouteModel20: {Priority: videoRoutePriority(80)},
+			videoRouteModel25: {},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Updates(map[string]interface{}{
+		"models":        videoRouteModel20 + "," + videoRouteModel25,
+		"model_mapping": string(mappingJSON),
+		"setting":       string(settingJSON),
+	}).Error)
+	require.NoError(t, model.DB.Create(&model.Ability{
+		Group: "default", Model: videoRouteModel25, ChannelId: 1, Enabled: true,
+	}).Error)
+
+	options, err = ListVideoKeyChannels(1, "default")
+	require.NoError(t, err)
+	require.Len(t, options, 2)
+	assert.Equal(t, []string{videoRouteModel20, videoRouteModel25}, options[0].Models)
+
+	channel, err = model.GetChannelById(1, true)
+	require.NoError(t, err)
+	assert.True(t, VideoChannelAllowsModel(channel, videoRouteModel25))
+	assert.NoError(t, ValidateVideoTokenChannel(token, 1))
+}
