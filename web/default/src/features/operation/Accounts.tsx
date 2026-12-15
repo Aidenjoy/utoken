@@ -10,6 +10,7 @@ import {
   type AccountPolicy,
   type AccountView,
 } from '@/features/auth/Account'
+import { ClientDevices } from '@/features/auth/ClientAccess'
 
 import { useOperation, write, type Row } from './lib/api'
 
@@ -172,6 +173,7 @@ export function Accounts({ uid, role }: { uid: number; role: number }) {
           </Button>
         </form>
       )}
+      <ClientDevices uid={uid} role={role} />
       <section className='grid min-w-0 gap-3 rounded-xl border p-5 text-sm'>
         <form
           className='flex items-end gap-2'

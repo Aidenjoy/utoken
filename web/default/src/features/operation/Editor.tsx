@@ -8,6 +8,9 @@ import { Input } from '@/components/ui/input'
 
 import type { Campaign, Config, Fields, Row } from './lib/api'
 import {
+  canvasKinds,
+  creatorKinds,
+  clientKinds,
   commerceKinds,
   defaults,
   identitySchema,
@@ -33,11 +36,13 @@ export function Field({
   values,
   onChange,
   locked = false,
+  scope,
 }: {
   name: string
   values: Fields
   onChange: (v: Fields) => void
   locked?: boolean
+  scope?: 'creator' | 'canvas' | 'client'
 }) {
   const { t } = useTranslation()
   const v = values[name]
@@ -50,6 +55,45 @@ export function Field({
       update.Source = ''
       update.Model = ''
       update.Threshold = 0
+      if (
+        values.Category === 'creator' ||
+        values.Category === 'canvas' ||
+        values.Category === 'client'
+      ) {
+        update.Category = 'login'
+      }
+      if (values.Kind === 'canvas_streak' || next === 'canvas_streak') {
+        update.Tiers = ''
+      }
+      const canvas = canvasKinds.includes(String(next))
+      const client = clientKinds.includes(String(next))
+      if (creatorKinds.includes(String(next))) {
+        update.Category = update.Source = 'creator'
+        update.Period = 'once'
+        update.Repeat = false
+        if (next === 'contest_win') {
+          update.Mode = 'auto'
+          update.Audience = 'all'
+          update.MemberOnly = false
+        }
+      }
+      if (canvas || client) {
+        update.Category = client ? 'client' : 'canvas'
+        update.Source = update.Category
+        if (client) {
+          update.Enabled = false
+          update.Visible = false
+        }
+        if (next === 'canvas_streak' || next === 'client_streak') {
+          update.Period = 'continuous'
+          update.Target = 2
+        } else if (next === 'canvas_total' || next === 'client_invite') {
+          update.Period = 'cumulative'
+        } else if (next !== 'canvas_daily') {
+          update.Period = 'once'
+          update.Repeat = false
+        }
+      }
       if (commerceKinds.includes(String(next))) {
         update.Category = String(next).startsWith('member_')
           ? 'membership'
@@ -89,7 +133,16 @@ export function Field({
     }
     onChange(update)
   }
-  const label = t(`Ops ${name}`)
+  let label = t(`Ops ${name}`)
+  if (name === 'Tiers' && values.Kind === 'canvas_streak') {
+    label = t('Intermediate rewards by day')
+  }
+  if (
+    name === 'Target' &&
+    ['canvas_streak', 'client_streak'].includes(String(values.Kind))
+  ) {
+    label = t('Consecutive active days')
+  }
   if (typeof v === 'boolean') {
     return (
       <label className='flex items-center gap-2 text-sm'>
@@ -105,6 +158,10 @@ export function Field({
   }
   let control
   if (options[name]) {
+    let choices = options[name]
+    if (name === 'Kind' && scope) {
+      choices = {canvas: canvasKinds, creator: creatorKinds, client: clientKinds}[scope]
+    }
     control = (
       <select
         aria-label={label}
@@ -113,7 +170,7 @@ export function Field({
         disabled={locked}
         onChange={(e) => set(e.target.value)}
       >
-        {options[name].map((o) => (
+        {choices.map((o) => (
           <option key={o} value={o}>
             {name === 'PointScope' && o
               ? t(`Point scope ${o}`)
@@ -195,8 +252,10 @@ export function Editor({
   close,
   busy,
   propose,
+  scope,
 }: {
   propose: boolean
+  scope?: 'creator' | 'canvas' | 'client'
   item?: Campaign
   config: Config
   save: (action: string, body: Row) => void
@@ -208,7 +267,14 @@ export function Editor({
     item?.Rule.Data ?? {
       ...defaults,
       Zone: config.Settings.Data.Zone,
-      Visible: config.Settings.Data.DefaultVisible,
+      Visible: scope === 'client' ? false : config.Settings.Data.DefaultVisible,
+      ...(scope && {
+        Category: scope,
+        Source: scope,
+        Kind: scope === 'creator' ? 'work_first' : `${scope}_first`,
+        Period: 'once',
+        Repeat: false,
+      }),
     }
   )
   const {
@@ -229,19 +295,22 @@ export function Editor({
   )
   const saveAction = item ? 'edit' : 'create'
   const label = item ? t('Save changes') : t('Save draft')
+  const canvas = canvasKinds.includes(String(rule.Kind))
+  const client = clientKinds.includes(String(rule.Kind))
+  const inviting = ['invitation', 'client_invite'].includes(String(rule.Kind))
   const hidden = new Set([
-    propose && 'Enabled',
-    ...(rule.Kind === 'invitation'
+    (propose || client) && 'Enabled',
+    client && 'Visible',
+    (canvas || client) && rule.Period === 'once' && 'Target',
+    (canvas || client) &&
+      (rule.Period === 'once' || rule.Kind === 'client_invite') &&
+      'Repeat',
+    rule.Kind === 'client_invite' && 'Target',
+    !inviting && rule.Kind !== 'canvas_streak' && 'Tiers',
+    ...(inviting
       ? []
-      : [
-          'Trigger',
-          'InviteDaily',
-          'InviteTotal',
-          'FriendPoints',
-          'Tiers',
-          'BindDays',
-        ]),
-    (rule.Kind !== 'invitation' || rule.Trigger !== 'task') && 'TaskCode',
+      : ['Trigger', 'InviteDaily', 'InviteTotal', 'FriendPoints', 'BindDays']),
+    (!inviting || rule.Trigger !== 'task') && 'TaskCode',
     rule.Kind !== 'voucher' && 'CodeUses',
     ...(rule.Kind === 'bulk'
       ? []
@@ -259,6 +328,8 @@ export function Editor({
       'video',
       'creation',
       'model',
+      ...creatorKinds.filter((k) => k !== 'contest_win'),
+      'canvas_model',
     ].includes(String(rule.Kind)) && 'Model',
     rule.Audience !== 'users' && rule.Kind !== 'targeted' && 'Users',
     rule.Audience !== 'roles' && 'Roles',
@@ -272,6 +343,10 @@ export function Editor({
     Number(rule.Amount) <= 0 ||
     Number(rule.Amount) > Number(rule.Budget) ||
     Number(rule.Target) < 1 ||
+    ((canvas || client || creatorKinds.includes(String(rule.Kind))) &&
+      Number(rule.UserTotal) < Number(rule.Amount)) ||
+    (rule.Kind === 'canvas_model' && !String(rule.Model).trim()) ||
+    (rule.Kind === 'canvas_streak' && !!rule.Tiers && !rule.Repeat) ||
     (rule.Expiry === 'days' && !rule.Days) ||
     (rule.Expiry === 'date' && !rule.ExpireAt) ||
     (!!rule.End && Number(rule.Start) >= Number(rule.End))
@@ -301,6 +376,25 @@ export function Editor({
           'Growth campaigns require a user cap. Client rewards require verified identity and are unavailable.'
         )}
       </p>
+      {canvas && (
+        <p>
+          {t(
+            'Only verified canvas results count. A workflow requires every node to succeed.'
+          )}
+        </p>
+      )}
+      {client && (
+        <p role='status'>
+          {t('Client identity is unverified. Publishing is disabled.')}
+        </p>
+      )}
+      {rule.Kind === 'canvas_streak' && (
+        <p>
+          {t(
+            'For a seven-day target, enter 3:5,5:10 for day three and day five. The main reward applies on day seven. Enable repeat for multiple tiers.'
+          )}
+        </p>
+      )}
       <div className='grid gap-4 xl:grid-cols-[1fr_280px]'>
         <div className='space-y-4'>
           {sections.map(([title, ...keys], i) => (
@@ -334,10 +428,13 @@ export function Editor({
                       name={k}
                       values={rule}
                       onChange={set}
+                      scope={scope}
                       locked={
-                        !!item &&
-                        item.Status !== 'draft' &&
-                        ['Kind', 'Zone'].includes(k)
+                        ((canvas || client) &&
+                          ['Category', 'Source', 'Period'].includes(k)) ||
+                        (!!item &&
+                          item.Status !== 'draft' &&
+                          ['Kind', 'Zone'].includes(k))
                       }
                     />
                   ))}
@@ -364,11 +461,19 @@ export function Editor({
             {String(rule.Amount)}{' '}
             <small className='text-sm'>{t('Points')}</small>
           </div>
-          <p>
-            {t('Maximum issuance')} · {String(rule.Budget)} /{' '}
-            {Math.floor(Number(rule.Budget) / Math.max(1, Number(rule.Amount)))}{' '}
-            {t('Rewards')}
-          </p>
+          {rule.Kind === 'canvas_streak' && rule.Tiers ? (
+            <p>
+              {t('Ops Budget')} · {String(rule.Budget)} {t('Points')}
+            </p>
+          ) : (
+            <p>
+              {t('Maximum issuance')} · {String(rule.Budget)} /{' '}
+              {Math.floor(
+                Number(rule.Budget) / Math.max(1, Number(rule.Amount))
+              )}{' '}
+              {t('Rewards')}
+            </p>
+          )}
           <p>
             {t(`Ops ${rule.Mode}`)} · {t(`Ops ${rule.Expiry}`)}{' '}
             {rule.Expiry === 'days' && String(rule.Days)}

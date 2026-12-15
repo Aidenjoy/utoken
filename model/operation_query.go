@@ -17,7 +17,11 @@ type ActivityView struct {
 
 // ActivityList 一次聚合各活动预算。普通用户只看可展示且本人符合范围的配置。
 func ActivityList(ctx context.Context, userID int) ([]ActivityView, error) {
-	db := DB.WithContext(ctx)
+	return activityListAt(DB.WithContext(ctx), userID, 0, time.Now().Unix())
+}
+
+// activityListAt 复用调用方事务与同一时刻的会员、受众和预算，activityID 为零时返回全部。
+func activityListAt(db *gorm.DB, userID int, activityID, now int64) ([]ActivityView, error) {
 	var c OperationConfig
 	if err := db.First(&c).Error; err != nil {
 		return nil, err
@@ -29,12 +33,17 @@ func ActivityList(ctx context.Context, userID int) ([]ActivityView, error) {
 		}
 	}
 	var rows []Activity
-	if err := db.Order("id DESC").Find(&rows).Error; err != nil {
+	activities, rewards := db.Model(&Activity{}), db.Model(&Reward{})
+	if activityID != 0 {
+		activities = activities.Where("id=?", activityID)
+		rewards = rewards.Where("activity_id=?", activityID)
+	}
+	if err := activities.Order("id DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	type totals struct{ ActivityID, People, Paid, Reserved, Released int64 }
 	var sums []totals
-	if err := db.Model(&Reward{}).Select(`activity_id,COUNT(DISTINCT user_id) AS people,
+	if err := rewards.Select(`activity_id,COUNT(DISTINCT user_id) AS people,
  SUM(CASE WHEN status='paid' THEN amount ELSE 0 END) AS paid,
  SUM(CASE WHEN status IN ('expired','cancelled') THEN amount ELSE 0 END) AS released,
  SUM(CASE WHEN status NOT IN ('expired','cancelled','paid') THEN amount ELSE 0 END) AS reserved`).Group("activity_id").Scan(&sums).Error; err != nil {
@@ -51,7 +60,7 @@ func ActivityList(ctx context.Context, userID int) ([]ActivityView, error) {
 		if userID != 0 {
 			if r.MemberOnly {
 				if member == nil {
-					current, err := memberAt(db, userID, time.Now().Unix())
+					current, err := memberAt(db, userID, now)
 					if err != nil {
 						return nil, err
 					}
@@ -62,7 +71,7 @@ func ActivityList(ctx context.Context, userID int) ([]ActivityView, error) {
 				}
 			}
 			if r.Kind == "member_return" {
-				eligible, err := recalledMember(db, userID, time.Now().Unix(), r.InactiveDays)
+				eligible, err := recalledMember(db, userID, now, r.InactiveDays)
 				if err != nil {
 					return nil, err
 				}
@@ -80,7 +89,7 @@ func ActivityList(ctx context.Context, userID int) ([]ActivityView, error) {
 			a.UpdateBy = ""
 		}
 		t := byID[a.ID]
-		out = append(out, ActivityView{Activity: a, Runtime: a.Runtime(c.Settings.Data, time.Now().Unix()), Paid: t.Paid, Reserved: t.Reserved, Released: t.Released, People: t.People, Remaining: r.Budget - t.Paid - t.Reserved})
+		out = append(out, ActivityView{Activity: a, Runtime: a.Runtime(c.Settings.Data, now), Paid: t.Paid, Reserved: t.Reserved, Released: t.Released, People: t.People, Remaining: r.Budget - t.Paid - t.Reserved})
 	}
 	slices.SortStableFunc(out, func(a, b ActivityView) int { return b.Rule.Data.Priority - a.Rule.Data.Priority })
 	return out, nil

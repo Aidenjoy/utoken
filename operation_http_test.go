@@ -1,7 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -41,7 +46,13 @@ func TestOperationHTTP(t *testing.T) {
 	require.NoError(t, model.MigrateCreativeTables())
 	require.NoError(t, model.InitPoints())
 	require.NoError(t, model.InitOperations())
+	require.NoError(t, model.InitSegments())
+	require.NoError(t, model.InitReach())
+	require.NoError(t, model.InitCommunity())
+	require.NoError(t, model.InitMarket())
+	require.NoError(t, model.InitContests())
 	require.NoError(t, model.InitAccounts())
+	require.NoError(t, model.InitClientAuth())
 	require.NoError(t, model.InitCommerce())
 	common.PasswordLoginEnabled = true
 	common.TurnstileCheckEnabled = false
@@ -122,10 +133,26 @@ func TestOperationHTTP(t *testing.T) {
 				tx.AddError(model.ErrDatabase)
 			}
 		}))
-		if os.Getenv("YH_BILLING_E2E") != "" || os.Getenv("YH_GROWTH_E2E") != "" || os.Getenv("YH_SHOP_E2E") != "" {
+		if os.Getenv("YH_COMMUNITY_E2E") != "" && os.Getenv("YH_RESTART") == "" {
+			// 固定、互不相同的本人作品，原始提示词与私有引用不得出现在社区响应中。
+			for i, uid := range []int{3, 4, 3, 4, 3, 4} {
+				img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+				img.SetRGBA(0, 0, color.RGBA{R: uint8(20 * i), G: 150, A: 255})
+				var buf bytes.Buffer
+				require.NoError(t, png.Encode(&buf, img))
+				at := time.Now().Unix() - int64(i+1)
+				require.NoError(t, db.Create(&model.DirectorImageGeneration{UserID: uid, CreatedAt: at, CompletedAt: &at, Model: "mock", Prompt: "PRIVATE-FIXTURE", ReferenceImages: "PRIVATE-REFERENCE", ImageURL: "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), Status: model.DirectorGenStatusSuccess}).Error)
+			}
+		}
+		if os.Getenv("YH_CANVAS_E2E") != "" && os.Getenv("YH_RESTART") == "" {
+			_, err := model.ApplyPoints(t.Context(), 3, 3, model.PointCommand{Action: "grant", Amount: 1500, RequestKey: "canvas_fixture"})
+			require.NoError(t, err)
+		}
+		if os.Getenv("YH_COMMUNITY_E2E") != "" || os.Getenv("YH_CANVAS_E2E") != "" || os.Getenv("YH_BILLING_E2E") != "" || os.Getenv("YH_GROWTH_E2E") != "" || os.Getenv("YH_SHOP_E2E") != "" {
 			platformFixture(t)
 		}
 		service.StartBilling()
+		service.StartMarket()
 		if os.Getenv("YH_SHOP_E2E") != "" {
 			// 仅向临时目录写入旧版签名会话，浏览器走真实鉴权和重新登录提示。
 			req := httptest.NewRequest("GET", "/api/user/self", nil)
@@ -137,8 +164,18 @@ func TestOperationHTTP(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "legacy-cookie"), []byte(writer.Result().Cookies()[0].Value), 0600))
 			shopFixture(t, app)
 		}
+		// 仅在第八阶段回环验收重启时模拟已持久化的完成事实。无渠道调用、收款或权益写入。
+		if os.Getenv("YH_REACH_E2E") != "" && os.Getenv("YH_RESTART") != "" {
+			completed := time.Now().Unix()
+			for i, kind := range []string{"recharge", "recharge", "member"} {
+				order := model.PaymentOrder{PointAudit: model.PointAudit{ID: int64(i + 1), CreateBy: "fixture", UpdateBy: "fixture"}, UserID: 3, RequestKey: fmt.Sprintf("conversion-%d", i), Trade: fmt.Sprintf("fixture-%d", i), Kind: kind, Channel: "offline_fixture", Amount: 1, Status: "done", PaidAt: completed}
+				require.NoError(t, db.Create(&order).Error)
+				require.NoError(t, db.Create(&model.DirectorImageGeneration{UserID: 3, Status: model.DirectorGenStatusSuccess, ImageURL: "/fixture.png", CompletedAt: &completed}).Error)
+			}
+		}
 		service.StartCommerce()
 		service.StartOperations()
+		service.StartNotifications()
 		srv := http.Server{Addr: "127.0.0.1:38762", Handler: app, ReadHeaderTimeout: 5 * time.Second}
 		go func() {
 			for range time.NewTicker(time.Second).C {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // Wallet 在本地用户余额上附加业务日统计、未来七日到期金额与活动入口状态。
@@ -70,6 +72,7 @@ func UserWallet(ctx context.Context, uid int) (Wallet, error) {
 type Benefit struct {
 	ID                     int64 `json:",string"`
 	Rule                   ActivityRule
+	Remaining              int64
 	Runtime, Reason, Today string
 	Progress, Streak       int
 	Calendar               []string
@@ -96,7 +99,11 @@ func receipt(w Reward, now int64) *Receipt {
 
 // Benefits 读取可展示的活动，按引擎相同口径预检预算；该读操作不预留资格。
 func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
-	db := DB.WithContext(ctx)
+	return benefitsAt(DB.WithContext(ctx), uid, 0, time.Now())
+}
+
+// benefitsAt 在当前事务内按福利中心口径预检；指定活动时仅查询该活动及本人的相关进度。
+func benefitsAt(db *gorm.DB, uid int, activityID int64, now time.Time) ([]Benefit, error) {
 	var c OperationConfig
 	if err := db.First(&c).Error; err != nil {
 		return nil, err
@@ -106,18 +113,25 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 	if !s.Enabled {
 		return out, nil
 	}
-	list, err := ActivityList(ctx, uid)
+	list, err := activityListAt(db, uid, activityID, now.Unix())
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
+	if len(list) == 0 {
+		return out, nil
+	}
 	gl, err := time.LoadLocation(s.Zone)
 	if err != nil {
 		return nil, err
 	}
 	// 步骤1：在个人记录内选择各任务最后一次推进和最近签到日，避免按历史总量加载。
+	progress, grants := db.Model(&Participation{}), db.Model(&Reward{})
+	if activityID != 0 {
+		progress = progress.Where("activity_id=?", activityID)
+		grants = grants.Where("activity_id=?", activityID)
+	}
 	var latest []Participation
-	if err = db.Where("id IN (?)", db.Model(&Participation{}).Select("MAX(id)").Where("user_id=?", uid).Group("activity_id")).Find(&latest).Error; err != nil {
+	if err = db.Where("id IN (?)", progress.Select("MAX(id)").Where("user_id=?", uid).Group("activity_id")).Find(&latest).Error; err != nil {
 		return nil, err
 	}
 	byActivity := map[int64]Participation{}
@@ -125,7 +139,7 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 		byActivity[p.ActivityID] = p
 	}
 	var rewards []Reward
-	if err = db.Where("id IN (?)", db.Model(&Reward{}).Select("MAX(id)").Where("user_id=?", uid).Group("activity_id")).Find(&rewards).Error; err != nil {
+	if err = db.Where("id IN (?)", grants.Select("MAX(id)").Where("user_id=?", uid).Group("activity_id")).Find(&rewards).Error; err != nil {
 		return nil, err
 	}
 	byParticipation := map[int64]Reward{}
@@ -134,7 +148,7 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 	}
 	var signIDs []int64
 	for _, a := range list {
-		if a.Rule.Data.Kind == "checkin" || a.Rule.Data.Kind == "streak" {
+		if slices.Contains([]string{"checkin", "streak", "canvas_streak"}, a.Rule.Data.Kind) {
 			signIDs = append(signIDs, a.ID)
 		}
 	}
@@ -162,16 +176,16 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 		at := now.In(loc)
 		day, week, month, period := dayPeriod(at, r.Period)
 		p := byActivity[a.ID]
-		b := Benefit{ID: a.ID, Rule: r, Runtime: a.Runtime, Today: day}
+		b := Benefit{ID: a.ID, Rule: r, Remaining: a.Remaining, Runtime: a.Runtime, Today: day}
 		if p.Period == period && p.ID != 0 {
 			b.Progress = p.Progress
 			b.Last = receipt(byParticipation[p.ID], now.Unix())
 		}
-		if r.Kind == "streak" || r.Kind == "checkin" {
-			if p.Day == day {
+		if r.Kind == "streak" || r.Kind == "checkin" || r.Kind == "canvas_streak" {
+			if p.Day == day && r.Kind != "canvas_streak" {
 				b.Reason = "checked"
 			}
-			if p.Day != day && p.Day != at.AddDate(0, 0, -1).Format("2006-01-02") && r.Kind == "streak" {
+			if p.Day != day && p.Day != at.AddDate(0, 0, -1).Format("2006-01-02") && r.Period == "continuous" {
 				b.Progress = 0
 				b.Last = nil
 			}
@@ -202,7 +216,15 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 		// 当天尝试因预算被拦截时，不能只显示已签到而掩盖未发奖原因。
 		limitedToday := b.Reason == "checked" && p.Status == "limited"
 		if b.Runtime == "running" && (b.Reason == "" || limitedToday) {
-			b.Reason, err = rewardLimit(db, s, r, r, &totals, Reward{ActivityID: a.ID, UserID: uid, Day: day, Week: week, Month: month, GlobalDay: now.In(gl).Format("2006-01-02"), Amount: r.Amount})
+			amount := r.Amount
+			if r.Kind == "canvas_streak" && r.Tiers != "" {
+				// 预览使用下一档积分，避免中间档可领取时误报最终档预算不足。
+				_, amount, err = r.canvasMilestone(b.Progress % r.Target)
+				if err != nil {
+					return nil, err
+				}
+			}
+			b.Reason, err = rewardLimit(db, s, r, r, &totals, Reward{ActivityID: a.ID, UserID: uid, Day: day, Week: week, Month: month, GlobalDay: now.In(gl).Format("2006-01-02"), Amount: amount})
 			if err != nil {
 				return nil, err
 			}

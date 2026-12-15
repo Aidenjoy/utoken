@@ -27,6 +27,23 @@ export function Rules({ rule: r }: { rule: Benefit['Rule'] }) {
           {t(`Ops ${r.Kind}`)} · {t(`Ops ${r.Period}`)} × {r.Target} · {r.Zone}
         </p>
         {r.MemberOnly && <p>{t('Members only')}</p>}
+        {r.Category === 'canvas' && (
+          <p>
+            {t(
+              'Only verified canvas results count. A workflow requires every node to succeed.'
+            )}
+          </p>
+        )}
+        {r.Kind === 'canvas_streak' &&
+          r.Tiers &&
+          r.Tiers.split(',').map((tier) => {
+            const [day, points] = tier.split(':')
+            return (
+              <p key={day}>
+                {t('Day {{day}} earns {{points}} points', { day, points })}
+              </p>
+            )
+          })}
         {Number(r.Threshold) > 0 && (
           <p>
             {t('Minimum payment in CNY cents')} {r.Threshold}

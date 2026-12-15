@@ -1,3 +1,5 @@
+import { useSearch } from '@tanstack/react-router'
+
 import { Main } from '@/components/layout'
 import {
   CardStaggerContainer,
@@ -22,6 +24,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { AccountSecurity } from '@/features/auth/Account'
+import { ClientApproval, ClientDevices } from '@/features/auth/ClientAccess'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { AboutLicenseCard } from './components/about-license-card'
 import { LanguagePreferencesCard } from './components/language-preferences-card'
@@ -31,11 +35,18 @@ import { useProfile } from './hooks'
 
 export function Profile() {
   const { profile, loading, refreshProfile } = useProfile()
+  const { desktop } = useSearch({ from: '/_authenticated/profile/' })
+  const user = useAuthStore((s) => s.auth.user)
 
   return (
     <Main>
       <div className='min-h-0 flex-1 overflow-auto px-3 py-3 sm:px-4 sm:py-6'>
         <CardStaggerContainer className='mx-auto flex w-full max-w-3xl flex-col gap-4 sm:gap-6'>
+          {desktop && user && (
+            <CardStaggerItem>
+              <ClientApproval request={desktop} username={user.username} />
+            </CardStaggerItem>
+          )}
           <CardStaggerItem>
             <ProfileHeader profile={profile} loading={loading} />
           </CardStaggerItem>
@@ -50,6 +61,9 @@ export function Profile() {
 
           <CardStaggerItem>
             <AccountSecurity />
+          </CardStaggerItem>
+          <CardStaggerItem>
+            {user && <ClientDevices uid={user.id} />}
           </CardStaggerItem>
           <CardStaggerItem>
             <LanguagePreferencesCard

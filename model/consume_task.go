@@ -33,7 +33,7 @@ func ClaimConsumption(ctx context.Context) (ConsumeOrder, error) {
 			if err := tx.Model(&ConsumeLog{}).Where("consume_order_id=?", o.ID).Order("id").Pluck("status", &states).Error; err != nil {
 				return err
 			}
-			if o.FreezeID > 0 && o.RecordID == 0 && o.Upstream == "" && o.TaskRef == nil && slices.Equal(states, []string{"pending", "frozen", "queued"}) {
+			if (o.FreezeID > 0 || o.Free && o.Points == 0) && o.RecordID == 0 && o.Upstream == "" && o.TaskRef == nil && slices.Equal(states, []string{"pending", "frozen", "queued"}) {
 				o.Issue = "expired before dispatch"
 				return o.finish(tx, false)
 			}
@@ -63,12 +63,22 @@ func ClaimConsumption(ctx context.Context) (ConsumeOrder, error) {
 
 // RecordConsumption 仅供后台使用，按当前提交权核对结果，不接受客户端成功信号。
 func RecordConsumption(ctx context.Context, job ConsumeOrder, state, task string, urls []string) error {
+	return recordConsumption(ctx, job, state, task, urls, false, -1, -1)
+}
+
+// RecordCanvasConsumption 仅由服务端工作流适配器回传结果，未提供可信用量时传入 -1。
+func RecordCanvasConsumption(ctx context.Context, job ConsumeOrder, state, task string, outputs []string, inputTokens, outputTokens int64) error {
+	return recordConsumption(ctx, job, state, task, outputs, true, inputTokens, outputTokens)
+}
+
+// recordConsumption 校验任务所属业务和本次租约，在同一事务保存成果与结算。
+func recordConsumption(ctx context.Context, job ConsumeOrder, state, task string, urls []string, canvas bool, inputTokens, outputTokens int64) error {
 	return billingTx(ctx, func(tx *gorm.DB, _ *BillingConfig) error {
 		var o ConsumeOrder
 		if err := tx.First(&o, job.ID).Error; err != nil {
 			return err
 		}
-		if o.Status != job.Status || o.NextCheck != job.NextCheck || o.Status != "submitting" && o.Status != "generating" {
+		if (o.Terms.Data.Business == "canvas") != canvas || o.Status != job.Status || o.NextCheck != job.NextCheck || o.Status != "submitting" && o.Status != "generating" {
 			return ErrPointConflict
 		}
 		o.NextCheck = time.Now().Unix() + 3
@@ -97,6 +107,38 @@ func RecordConsumption(ctx context.Context, job ConsumeOrder, state, task string
 		case "success":
 			if len(urls) == 0 || o.Capability == "image" && int64(len(urls)) != o.Quantity || o.Capability == "video" && len(urls) != 1 {
 				return ErrOperation
+			}
+			if canvas {
+				if o.Capability != "image" && len(urls) != 1 {
+					return ErrOperation
+				}
+				for _, item := range urls {
+					if strings.TrimSpace(item) == "" {
+						return ErrOperation
+					}
+				}
+				if o.Capability == "audio" {
+					var err error
+					urls, err = persistCanvasAudio(tx, o, urls)
+					if err != nil {
+						return err
+					}
+				}
+				body, err := common.Marshal(urls)
+				if err != nil || len(body) > 65000 {
+					o.Issue = "result exceeds storage limit"
+					return o.transition(tx, "review")
+				}
+				o.Results.Data = urls
+				if o.Terms.Data.Unit == "token" {
+					o.InputTokens, o.OutputTokens = inputTokens, outputTokens
+					if _, err := o.tokenSettlement(); err != nil {
+						o.Issue = "missing or out of range token usage"
+						common.SysError(fmt.Sprintf("billing usage review required order=%d", o.ID))
+						return o.transition(tx, "review")
+					}
+				}
+				return o.finish(tx, true)
 			}
 			// 与账本同事务写入导演结果。回滚时不会留下可被活动扫描的伪成功行。
 			now := time.Now().Unix()
@@ -132,6 +174,7 @@ func taskReference(service, task string) string {
 
 // OrderDecision 手工核账必须提供独立证据编号及原因，仅在异常状态允许。
 type OrderDecision struct {
+	InputTokens, OutputTokens   int64
 	ID                          int64 `json:",string"`
 	Actual                      *int64
 	RequestID, Reason, Evidence string
@@ -157,6 +200,14 @@ func DecideOrder(ctx context.Context, actor *User, action string, d OrderDecisio
 			return err
 		}
 		prior := o.Status
+		// 人工核实可能替代上游异常用量，审计同时保留核实前后的数字。
+		var before any = prior
+		if o.Terms.Data.Unit == "token" {
+			before = struct {
+				Status                    string
+				InputTokens, OutputTokens int64
+			}{prior, o.InputTokens, o.OutputTokens}
+		}
 		o.UpdateBy = strconv.Itoa(actor.Id)
 		switch action {
 		case "cost":
@@ -190,6 +241,9 @@ func DecideOrder(ctx context.Context, actor *User, action string, d OrderDecisio
 			if prior != "review" && prior != "unknown" {
 				return ErrOperation
 			}
+			if action == "settle" && o.Terms.Data.Unit == "token" {
+				o.InputTokens, o.OutputTokens = d.InputTokens, d.OutputTokens
+			}
 			o.Issue = "reconciled " + d.Evidence
 			if err := o.finish(tx, action == "settle"); err != nil {
 				return err
@@ -197,9 +251,10 @@ func DecideOrder(ctx context.Context, actor *User, action string, d OrderDecisio
 		default:
 			return ErrOperation
 		}
-		return auditOperation(tx, actor, "billing_"+action, fmt.Sprint("order/", o.ID), d.Reason, d.RequestID, prior, struct {
-			Status, Evidence string
-			Actual           *int64
-		}{o.Status, d.Evidence, o.Actual})
+		return auditOperation(tx, actor, "billing_"+action, fmt.Sprint("order/", o.ID), d.Reason, d.RequestID, before, struct {
+			Status, Evidence                             string
+			Actual                                       *int64
+			InputTokens, OutputTokens, Settled, Returned int64
+		}{o.Status, d.Evidence, o.Actual, o.InputTokens, o.OutputTokens, o.Settled, o.Returned})
 	})
 }

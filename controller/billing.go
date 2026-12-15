@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -115,6 +116,9 @@ func BillingWrite(action string) gin.HandlerFunc {
 
 // personalOrder 不输出采购成本、内部凭证、上游编号或其他用户数据。
 type personalOrder struct {
+	Business, CanvasMode                                 string
+	Free, Promotion                                      bool
+	Revision, InputTokens, OutputTokens, InputPrice      int64
 	ID                                                   int64 `json:",string"`
 	Model, Capability, Spec, Unit, Status, Issue         string
 	Points, Settled, Returned, Quantity, Price, Deadline int64
@@ -140,6 +144,7 @@ func BillingRead(resource string, self bool) gin.HandlerFunc {
 			if err = db.First(&cfg).Error; err == nil {
 				var rows []model.BillingOffer
 				rows, err = model.BillingOffers(ctx, uid)
+				rows = slices.DeleteFunc(rows, func(offer model.BillingOffer) bool { return offer.Business == "canvas" })
 				p := cfg.Policy.Data
 				data = struct {
 					Offers  []model.BillingOffer
@@ -168,12 +173,12 @@ func BillingRead(resource string, self bool) gin.HandlerFunc {
 			data = rows
 		case "costs":
 			type totals struct {
-				Day, Service, Model                             string
-				Orders, Estimated, Reserved, Completed, Missing int64
-				Actual                                          *int64
+				Day, Service, Model                                             string
+				Orders, Calls, Settled, Estimated, Reserved, Completed, Missing int64
+				Actual                                                          *int64
 			}
 			var rows []totals
-			err = db.Model(&model.ConsumeOrder{}).Select("day,service,model,COUNT(*) AS orders,SUM(estimated) AS estimated,SUM(CASE WHEN status NOT IN ('settled','refunded') THEN estimated ELSE 0 END) AS reserved,SUM(CASE WHEN status='settled' THEN estimated ELSE 0 END) AS completed,SUM(actual) AS actual,COUNT(*)-COUNT(actual) AS missing").Group("day,service,model").Order("day DESC,service,model").Limit(500).Scan(&rows).Error
+			err = db.Model(&model.ConsumeOrder{}).Select("day,service,model,COUNT(*) AS orders,COUNT(CASE WHEN EXISTS (SELECT 1 FROM consume_order_log l WHERE l.consume_order_id=consume_order_info.id AND l.status='submitting') THEN 1 END) AS calls,SUM(settled) AS settled,SUM(estimated) AS estimated,SUM(CASE WHEN status NOT IN ('settled','refunded') THEN estimated ELSE 0 END) AS reserved,SUM(CASE WHEN status='settled' THEN estimated ELSE 0 END) AS completed,SUM(actual) AS actual,COUNT(*)-COUNT(actual) AS missing").Group("day,service,model").Order("day DESC,service,model").Limit(500).Scan(&rows).Error
 			data = rows
 		case "orders":
 			page, x := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -209,15 +214,22 @@ func BillingRead(resource string, self bool) gin.HandlerFunc {
 					}
 				}
 			}
-			if c.Query("business") != "" && c.Query("business") != "director" && c.Query("business") != "workbench" || c.Query("mode") != "" && c.Query("mode") != "points" {
+			if c.Query("mode") != "" && c.Query("mode") != "points" {
 				q = q.Where("1=0")
 			}
-			if b := c.Query("business"); b != "" {
+			switch c.Query("business") {
+			case "":
+			case "canvas":
+				q = q.Where("business = ?", "canvas")
+			case "director", "workbench":
+				// 新列为空的历史订单仍按原工作台快照区分。
 				op := "IN"
-				if b == "director" {
+				if c.Query("business") == "director" {
 					op = "NOT IN"
 				}
-				q = q.Where("id "+op+" (?)", db.Model(&model.ImageInput{}).Select("consume_order_id"))
+				q = q.Where("(business IS NULL OR business<>?) AND id "+op+" (?)", "canvas", db.Model(&model.ImageInput{}).Select("consume_order_id"))
+			default:
+				q = q.Where("1=0")
 			}
 			var total int64
 			var rows []model.ConsumeOrder
@@ -228,13 +240,25 @@ func BillingRead(resource string, self bool) gin.HandlerFunc {
 				personal := []personalOrder{}
 				for _, o := range rows {
 					p := o.Terms.Data
-					personal = append(personal, personalOrder{o.ID, o.Model, o.Capability, p.Spec, p.Unit, o.Status, o.Issue, o.Points, o.Settled, o.Returned, o.Quantity, p.Price, o.Deadline, o.Results.Data, o.CreateTime})
+					if o.Status != "settled" {
+						o.Results.Data = nil
+					}
+					if o.Promotion {
+						p.Price, p.InputPrice = p.PromoPrice, p.PromoInputPrice
+					}
+					personal = append(personal, personalOrder{ID: o.ID, Model: o.Model, Capability: o.Capability, Spec: p.Spec, Unit: p.Unit, Status: o.Status, Issue: o.Issue, Points: o.Points, Settled: o.Settled, Returned: o.Returned, Quantity: o.Quantity, Price: p.Price, Deadline: o.Deadline, Results: o.Results.Data, Created: o.CreateTime,
+						Business: p.Business, CanvasMode: p.CanvasMode, Free: o.Free, Promotion: o.Promotion, Revision: p.Revision, InputTokens: o.InputTokens, OutputTokens: o.OutputTokens, InputPrice: p.InputPrice})
 				}
 				data = struct {
 					Rows  []personalOrder
 					Total int64
 				}{personal, total}
 			} else {
+				for i := range rows {
+					if rows[i].Terms.Data.Business == "canvas" {
+						rows[i].Results.Data = nil
+					}
+				}
 				var logs []model.ConsumeLog
 				var audit []model.OperationAudit
 				if err == nil && len(rows) == 1 {

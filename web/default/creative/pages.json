@@ -6,6 +6,12 @@
     "/viral-hero/(hero-design|hero-set|detail-page|detail-images)",
     "/viral-design/(fashion|merchandise|food|packaging)",
     "/operation",
+    "/canvas",
+    "/community",
+    "/templates",
+    "/contests",
+    "/campaign/[a-z0-9][a-z0-9-]{0,59}",
+    "/messages",
     "/rewards",
     "/profile"
   ],

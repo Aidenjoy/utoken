@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -23,14 +24,17 @@ var (
 
 // PointCommand 为受信调用方提供用户级幂等指令。读请求使用 balance 或 history。
 type PointCommand struct {
-	Source, Scope string
-	OrderID       int64
-	Action        string
-	RequestKey    string
-	Amount        int64
-	ExpiresAt     int64
-	DebitRecordID int64
-	Before        int64
+	// 限制来源、预览和部分解冻只允许服务端计费事务设置。
+	sources          []string
+	partial, preview bool
+	Source, Scope    string
+	OrderID          int64
+	Action           string
+	RequestKey       string
+	Amount           int64
+	ExpiresAt        int64
+	DebitRecordID    int64
+	Before           int64
 }
 
 // PointEntry 是按操作汇总的流水，雪花 ID 按字符串输出以避免浏览器精度损失。
@@ -52,7 +56,7 @@ type PointResult struct {
 
 // validPointScope 历史空值等同通用。新限制只认平台已支持的消耗能力。
 func validPointScope(scope string) bool {
-	return scope == "" || scope == "all" || scope == "image" || scope == "video"
+	return scope == "" || scope == "all" || scope == "image" || scope == "video" || scope == "text" || scope == "audio" || scope == "asr"
 }
 
 // ApplyPoints 按本地用户串行结算。actorID 来自鉴权上下文，调用方负责管理权限校验。
@@ -76,7 +80,7 @@ func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointRes
 			return result, ErrPointInput
 		}
 	case "refund", "release":
-		if cmd.DebitRecordID <= 0 || cmd.Amount != 0 || cmd.ExpiresAt != 0 {
+		if cmd.DebitRecordID <= 0 || cmd.ExpiresAt != 0 || cmd.Amount != 0 && (!cmd.partial || cmd.Action != "release" || cmd.Amount < 0) {
 			return result, ErrPointInput
 		}
 	case "refund_hold":
@@ -129,7 +133,9 @@ func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointRes
 					}
 					result.Balance = 0
 					for _, b := range batches {
-						result.Balance += b.Remaining
+						if cmd.canUse(b) {
+							result.Balance += b.Remaining
+						}
 					}
 				}
 				return nil
@@ -184,10 +190,22 @@ func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointRes
 	if err != nil {
 		return PointResult{}, err
 	}
-	if !read {
+	if !read && !cmd.preview {
 		common.SysLog(fmt.Sprintf("points %s user=%d actor=%d record=%d delta=%d replayed=%t", cmd.Action, userID, actorID, result.Entry.ID, result.Entry.Delta, replayed))
 	}
 	return result, nil
+}
+
+// canUse 空来源仅代表历史批次，不能在限制来源时默认当作已充值积分。
+func (cmd PointCommand) canUse(batch PointBatch) bool {
+	if len(cmd.sources) == 0 {
+		return true
+	}
+	source := batch.Source
+	if source == "" {
+		source = "legacy"
+	}
+	return slices.Contains(cmd.sources, source)
 }
 
 // allocate 根据原始发放、临期优先扣减或原路退回生成批次分配；退回不延长有效期。
@@ -242,6 +260,9 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 		}
 		left := r.Amount
 		for _, b := range batches {
+			if !cmd.canUse(b) {
+				continue
+			}
 			used := min(left, b.Remaining)
 			flows = append(flows, PointFlow{PointBatchID: b.ID, Delta: -used})
 			left -= used
@@ -274,19 +295,35 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 			return nil, ErrPointConflict
 		}
 		r.DebitRecordID = &debitID
+		// Token 按冻结时的原始顺序保留实扣部分，剩余部分逐批退还且不复活过期积分。
+		var held []struct{ PointBatchID, Delta, ExpiresAt int64 }
 		if err := tx.Model(&PointFlow{}).
-			Select("point_flow.point_batch_id, point_flow.delta").
+			Select("point_flow.point_batch_id, point_flow.delta, b.expires_at").
 			Joins("JOIN point_batch_info b ON b.id = point_flow.point_batch_id").
-			Where("point_flow.point_record_id = ? AND b.user_id = ? AND (b.expires_at = 0 OR b.expires_at > ?)", debitID, a.UserID, now).Find(&flows).Error; err != nil {
+			Where("point_flow.point_record_id = ? AND b.user_id = ?", debitID, a.UserID).Order("point_flow.id").Scan(&held).Error; err != nil {
 			return nil, err
 		}
-		for i := range flows {
-			f := &flows[i]
-			if f.Delta >= 0 || f.Delta < r.Delta-debit.Amount {
+		left, retain := debit.Amount, int64(0)
+		if cmd.partial {
+			if cmd.Amount <= 0 || cmd.Amount >= left {
+				return nil, ErrPointInput
+			}
+			retain = left - cmd.Amount
+		}
+		for _, f := range held {
+			if f.Delta >= 0 || f.Delta < -left {
 				return nil, ErrDatabase
 			}
-			f.Delta = -f.Delta
-			r.Delta += f.Delta
+			left += f.Delta
+			used := min(retain, -f.Delta)
+			retain -= used
+			if delta := -f.Delta - used; delta > 0 && (f.ExpiresAt == 0 || f.ExpiresAt > now) {
+				flows = append(flows, PointFlow{PointBatchID: f.PointBatchID, Delta: delta})
+				r.Delta += delta
+			}
+		}
+		if left != 0 {
+			return nil, ErrDatabase
 		}
 	}
 	return flows, nil

@@ -58,6 +58,8 @@ export type Benefit = {
     Description: string
     Instructions: string
     Kind: string
+    Category: string
+    Tiers: string
     Cover: string
     Task: string
     TaskDescription: string

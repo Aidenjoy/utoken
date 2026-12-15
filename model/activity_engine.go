@@ -13,6 +13,7 @@ import (
 
 // ActivityFact 由服务端业务构造。用户接口只允许签到与指定福利参与。
 type ActivityFact struct {
+	firstCanvas, firstCreator            bool
 	PaidAmount                           int64
 	HasBonus, FirstRecharge, FirstMember bool
 	BusinessID                           int
@@ -31,10 +32,28 @@ func (r ActivityRule) matchEvent(f ActivityFact, u User, newUser bool) bool {
 	if r.Audience == "new" && !newUser || r.Audience == "old" && newUser || r.Audience == "roles" && !slices.Contains(r.Roles, u.Role) || (r.Kind == "targeted" || r.Audience == "users") && !slices.Contains(r.Users, u.Id) {
 		return false
 	}
+	if f.Source == "creator" {
+		switch f.Kind {
+		case "work_publish":
+			return r.Kind == "work_first" && f.firstCreator || r.Kind == "creator_total"
+		case "template_publish":
+			return r.Kind == "template_first" && f.firstCreator
+		case "contest_win":
+			return r.Kind == "contest_win" && f.ActivityID > 0
+		default:
+			return r.Kind == f.Kind && r.Category == "creator"
+		}
+	}
 	if f.Source == "commerce" && (f.PaidAmount < r.Threshold || f.HasBonus && !r.Stack) {
 		return false
 	}
 	switch r.Kind {
+	case "canvas_first":
+		return f.Source == "canvas" && f.Kind == canvasSuccess && f.firstCanvas
+	case "workflow_first":
+		return f.Source == "canvas" && f.Kind == workflowSuccess && f.firstCanvas
+	case "canvas_daily", "canvas_total", "canvas_model", "canvas_streak":
+		return f.Source == "canvas" && f.Kind == canvasSuccess
 	case "order":
 		return f.Source == "commerce" && f.Kind == "ORDER_PAID"
 	case "first_order":
@@ -68,34 +87,48 @@ func (r ActivityRule) matchEvent(f ActivityFact, u User, newUser bool) bool {
 // CaptureActivity 固化当时命中的版本。可信事件键复用业务对象，不能由外部指定奖励。
 func CaptureActivity(ctx context.Context, f ActivityFact) (ActivityEvent, error) {
 	var event ActivityEvent
-	if f.Source == "commerce" || f.UserID <= 0 || f.Object == "" || f.At.IsZero() {
+	if f.Source == "creator" || f.Source == "commerce" || f.Source == "client" || f.Source == "canvas" || f.Kind == canvasSuccess || f.Kind == workflowSuccess || f.UserID <= 0 || f.Object == "" || f.At.IsZero() {
 		return event, ErrOperation
 	}
 	err := operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {
-		s := c.Settings.Data
-		key := fmt.Sprintf("%s:%d:%s", f.Kind, f.UserID, f.Object)
-		found := tx.Where("event_key=?", key).Limit(1).Find(&event)
-		if found.Error != nil || found.RowsAffected != 0 {
-			return found.Error
-		}
-		var user User
-		if err := tx.Where("status=1").First(&user, f.UserID).Error; err != nil {
-			return err
-		}
-		event = ActivityEvent{PointAudit: pointAudit("system"), EventKey: key, BusinessID: f.BusinessID, UserID: user.Id, Kind: f.Kind, Source: f.Source, Object: f.Object, Model: f.Model, OccurredAt: f.At.UnixMilli(), Status: "done"}
-		// 步骤1：开关关闭的事实也记为终态，重新开启不能追发。
-		if !s.Enabled || slices.Contains(s.Blacklist, user.Id) {
-			return tx.Create(&event).Error
-		}
-		if err := matchVersions(tx, c, f, user, &event); err != nil {
-			return err
-		}
-		if len(event.Snapshots.Data) > 0 {
-			event.Status = "pending"
-		}
-		return tx.Create(&event).Error
+		return captureActivity(tx, c, f, &event)
 	})
 	return event, err
+}
+
+// captureActivity 在运营锁内按业务唯一键保存事件和生效版本，允许画布节点和工作流同事务入库。
+func captureActivity(tx *gorm.DB, c *OperationConfig, f ActivityFact, event *ActivityEvent) error {
+	s := c.Settings.Data
+	key := fmt.Sprintf("%s:%d:%s", f.Kind, f.UserID, f.Object)
+	found := tx.Where("event_key=?", key).Limit(1).Find(event)
+	if found.Error != nil || found.RowsAffected != 0 {
+		return found.Error
+	}
+	var user User
+	if err := tx.Where("status=1").First(&user, f.UserID).Error; err != nil {
+		return err
+	}
+	*event = ActivityEvent{PointAudit: pointAudit("system"), EventKey: key, BusinessID: f.BusinessID, UserID: user.Id, Kind: f.Kind, Source: f.Source, Object: f.Object, Model: f.Model, OccurredAt: f.At.UnixMilli(), Status: "done"}
+	// 步骤1：开关关闭的事实也记为终态，重新开启不能追发。
+	if !s.Enabled || slices.Contains(s.Blacklist, user.Id) {
+		return tx.Create(event).Error
+	}
+	if f.Source == "creator" || f.Source == "canvas" {
+		// 包括未命中活动、类别关闭期间的成功事实，防止重复领取首次奖励。
+		var prior ActivityEvent
+		if err := tx.Select("id").Where("user_id=? AND kind=? AND source=?", user.Id, f.Kind, f.Source).Limit(1).Find(&prior).Error; err != nil {
+			return err
+		}
+		f.firstCanvas = prior.ID == 0
+		f.firstCreator = prior.ID == 0
+	}
+	if err := matchVersions(tx, c, f, user, event); err != nil {
+		return err
+	}
+	if len(event.Snapshots.Data) > 0 {
+		event.Status = "pending"
+	}
+	return tx.Create(event).Error
 }
 
 // CheckRisk 将每次用户主动操作按分钟计入本地用户和来源两个维度，拒绝也留痕。
@@ -210,6 +243,12 @@ func ProcessActivityEvent(ctx context.Context, id int64) error {
 // advanceTask 依据业务日推进连续或周期任务，达标时用相同事务预留资格。
 func advanceTask(tx *gorm.DB, s OperationSettings, a Activity, v ActivityVersion, e ActivityEvent) (bool, error) {
 	r := v.Rule.Data
+	if e.Source == "creator" && !creatorEligible(tx, e) {
+		return false, nil
+	}
+	if r.Category == "client" || e.Source == "client" || r.Category == "canvas" && e.Source != "canvas" {
+		return false, nil
+	}
 	loc, err := time.LoadLocation(r.Zone)
 	if err != nil {
 		return false, err
@@ -235,10 +274,18 @@ func advanceTask(tx *gorm.DB, s OperationSettings, a Activity, v ActivityVersion
 	if prev.ID != 0 && prev.Day > day {
 		return false, nil
 	}
+	if (r.Kind == "canvas_total" || r.Kind == "creator_total") && !r.Repeat && prev.Progress >= r.Target {
+		// 一次性累计任务已完成，后续创作不得冲掉福利卡上的领取凭据。
+		return false, nil
+	}
+	if prev.Day == day && (r.Kind == "canvas_streak" || r.Kind == "canvas_daily" && prev.Progress >= r.Target) {
+		// 同日的新节点可以触发其他活动，不能被前一个节点已经拿到的奖励拦截。
+		return false, nil
+	}
 	if prev.Day == day && slices.Contains([]string{"checkin", "streak", "login", "creative_streak"}, r.Kind) {
 		return prev.Status != "progress" && prev.Status != "limited", nil
 	}
-	if r.Kind == "first_image" || r.Kind == "first_video" || r.Kind == "welcome" {
+	if slices.Contains([]string{"first_image", "first_video", "welcome", "canvas_first", "workflow_first", "canvas_model"}, r.Kind) {
 		if prev.ID != 0 {
 			return false, nil
 		}
@@ -250,7 +297,14 @@ func advanceTask(tx *gorm.DB, s OperationSettings, a Activity, v ActivityVersion
 		}
 	}
 	p := Participation{PointAudit: pointAudit("system"), ActivityID: a.ID, EventID: e.ID, UserID: e.UserID, Revision: v.Revision, Period: period, Day: day, Progress: progress, Target: r.Target, Status: "progress"}
-	if progress < r.Target {
+	amount := r.Amount
+	if r.Kind == "canvas_streak" {
+		amount, _, err = r.canvasMilestone(progress)
+		if err != nil {
+			return false, err
+		}
+	}
+	if progress < r.Target && (r.Kind != "canvas_streak" || amount == 0) {
 		if err := member.markUsed(tx); err != nil {
 			return false, err
 		}
@@ -260,7 +314,7 @@ func advanceTask(tx *gorm.DB, s OperationSettings, a Activity, v ActivityVersion
 	if err != nil {
 		return false, err
 	}
-	reward := Reward{PointAudit: pointAudit("system"), UserID: e.UserID, ActivityID: a.ID, Revision: v.Revision, ParticipationID: p.ID, Amount: r.Amount, Day: day, Week: week, Month: month, GlobalDay: at.In(gl).Format("2006-01-02"), Status: map[string]string{"auto": "ready", "manual": "claim", "review": "review"}[r.Mode]}
+	reward := Reward{PointAudit: pointAudit("system"), UserID: e.UserID, ActivityID: a.ID, Revision: v.Revision, ParticipationID: p.ID, Amount: amount, Day: day, Week: week, Month: month, GlobalDay: at.In(gl).Format("2006-01-02"), Status: map[string]string{"auto": "ready", "manual": "claim", "review": "review"}[r.Mode]}
 	if r.ClaimDays > 0 {
 		reward.Deadline = at.AddDate(0, 0, r.ClaimDays).Unix()
 	}

@@ -9,6 +9,7 @@ export const categories = [
   'new',
   'login',
   'creation',
+  'canvas',
   'invite',
   'client',
   'benefit',
@@ -19,6 +20,28 @@ export const categories = [
   'creator',
   'redeem',
 ]
+export const creatorKinds = [
+  'work_first',
+  'work_quality',
+  'work_feature',
+  'creator_total',
+  'template_first',
+  'template_quality',
+  'template_use',
+  'contest_join',
+  'contest_win',
+  'creator_growth',
+]
+export const canvasKinds = [
+  'canvas_first',
+  'workflow_first',
+  'canvas_daily',
+  'canvas_streak',
+  'canvas_total',
+  'canvas_model',
+]
+export const clientKinds = ['client_first', 'client_streak', 'client_invite']
+export const pointScopes = ['all', 'image', 'video', 'text', 'audio', 'asr']
 export const commerceKinds = [
   'order',
   'first_order',
@@ -30,6 +53,9 @@ export const commerceKinds = [
 export const options: Record<string, string[]> = {
   Category: categories,
   Kind: [
+    ...creatorKinds,
+    ...canvasKinds,
+    ...clientKinds,
     ...commerceKinds,
     'member_return',
     'invitation',
@@ -63,9 +89,18 @@ export const options: Record<string, string[]> = {
     'limited',
   ],
   Mode: ['auto', 'manual', 'review'],
-  PointScope: ['', 'all', 'image', 'video'],
+  PointScope: ['', ...pointScopes],
   Expiry: ['permanent', 'today', 'days', 'date'],
-  Source: ['', 'session', 'director', 'user', 'commerce'],
+  Source: [
+    '',
+    'session',
+    'director',
+    'user',
+    'commerce',
+    'canvas',
+    'client',
+    'creator',
+  ],
 }
 export const sections = [
   [

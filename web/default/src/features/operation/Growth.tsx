@@ -46,7 +46,7 @@ export function Growth({
     ] ?? 'voucher'
   const items = list.data?.filter((x) => x.Rule.Data.Kind === kind) ?? []
   const current = items.find((x) => x.ID === activity)
-  const stats = tab === 'growth' || tab === 'promotion'
+  const stats = tab === 'growth'
   const query = useOperation<Page>(
     stats ? 'growth' : `${tab}?page=${page}&activity=${activity}&${filters}`,
     uid
@@ -95,9 +95,6 @@ export function Growth({
     } finally {
       lock(false)
     }
-  }
-  if (tab === 'promotion') {
-    return <p>{t('Client identity is unverified. Publishing is disabled.')}</p>
   }
   if (query.error || list.error) {
     return <p role='alert'>{t('Records unavailable')}</p>

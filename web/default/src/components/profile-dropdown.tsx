@@ -86,6 +86,9 @@ export function ProfileDropdown() {
 
           <DropdownMenuSeparator />
 
+          <DropdownMenuItem onClick={() => navigate({ to: '/canvas' })}>
+            {t('Smart canvas')}
+          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => navigate({ to: '/rewards', search: { tab: 'ledger' } })}>
             {t('Points details')}
           </DropdownMenuItem>

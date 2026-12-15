@@ -9,9 +9,11 @@ import type { Participation } from './use-participation'
 export function RewardStatus({
   reward,
   mutation,
+  label,
 }: {
   reward: Receipt
   mutation: Participation
+  label?: string
 }) {
   const { t } = useTranslation()
   return (
@@ -34,7 +36,7 @@ export function RewardStatus({
             disabled={mutation.isPending}
             onClick={() => mutation.mutate({ action: 'claim', id: reward.ID })}
           >
-            {t('Claim points')}
+            {label || t('Claim points')}
           </Button>
         </>
       )}

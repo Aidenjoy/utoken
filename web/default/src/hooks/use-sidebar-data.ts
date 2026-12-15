@@ -18,6 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   Camera,
+  Trophy,
+  PanelsTopLeft,
+  GalleryHorizontalEnd,
   Clapperboard,
   FileText,
   Gift,
@@ -33,19 +36,23 @@ import {
   UserRound,
   Users,
   Utensils,
+  Workflow,
   ZoomIn,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'
+import { useCommunity } from '@/features/community/lib/api'
+import type { Settings } from '@/features/community/lib/types'
 
 /**
- * 纯创作平台侧边栏：只包含四大业务（视频工厂、模特穿搭、爆款主图、爆款设计）
+ * 创作平台侧边栏：原有创作入口、智能画布
  * 与账户设置，不含任何钱包、额度、渠道、Token 或中转站后台入口。
  */
 export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
 
+  const policy = useCommunity<Settings>('config').data?.Policy
   const navGroups: SidebarData['navGroups'] = [
     {
       id: 'director',
@@ -160,6 +167,38 @@ export function useSidebarData(): SidebarData {
       id: 'account',
       title: t('Account'),
       items: [
+        ...(policy?.Enabled
+          ? [
+              {
+                title: t('Community'),
+                url: '/community' as const,
+                icon: GalleryHorizontalEnd,
+              },
+              ...(policy.Templates
+                ? [
+                    {
+                      title: t('Template market'),
+                      url: '/templates' as const,
+                      icon: PanelsTopLeft,
+                    },
+                  ]
+                : []),
+              ...(policy.Contests
+                ? [
+                    {
+                      title: t('Creative contests'),
+                      url: '/contests' as const,
+                      icon: Trophy,
+                    },
+                  ]
+                : []),
+            ]
+          : []),
+        {
+          title: t('Smart canvas'),
+          url: '/canvas',
+          icon: Workflow,
+        },
         {
           title: t('Asset Library'),
           url: '/director/assets',

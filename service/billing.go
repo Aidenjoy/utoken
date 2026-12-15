@@ -67,6 +67,8 @@ func RunConsumption(ctx context.Context, o model.ConsumeOrder) error {
 	}
 	cfg.Model = o.Model
 	// 步骤1：只允许服务端构造的受限定价参数。上游未知响应统一转入核账。
+	canvas := o.Terms.Data.Business == "canvas"
+	input, output := int64(-1), int64(-1)
 	state, task := "unknown", ""
 	var urls []string
 	if o.Status == "generating" {
@@ -94,7 +96,24 @@ func RunConsumption(ctx context.Context, o model.ConsumeOrder) error {
 		}
 	} else if o.Status == "submitting" {
 		key := fmt.Sprint("yh-", o.ID)
-		if o.Capability == "image" {
+		var media model.CanvasMedia
+		if canvas {
+			var node model.CanvasNode
+			if err := model.DB.WithContext(ctx).Select("payload").Where("consume_order_id=? AND user_id=?", o.ID, o.UserID).First(&node).Error; err != nil {
+				return err
+			}
+			if err := common.Unmarshal(node.Payload, &media); err != nil {
+				return err
+			}
+		}
+		if canvas && (o.Capability == "text" || o.Capability == "audio" || o.Capability == "asr") {
+			var result string
+			result, input, output, err = canvasContent(ctx, cfg, o, media, key)
+			if err == nil && result != "" {
+				urls = []string{result}
+				state = "success"
+			}
+		} else if o.Capability == "image" {
 			body := struct {
 				Images []string `json:"image,omitempty"`
 				Model  string   `json:"model"`
@@ -113,7 +132,11 @@ func RunConsumption(ctx context.Context, o model.ConsumeOrder) error {
 				}
 			}
 			var out struct{ Data []struct{ URL string } }
-			err = modelclient.PostJSON(ctx, cfg, "/v1/images/generations", body, &out, key)
+			if canvas && media.Image != "" {
+				err = canvasUpload(ctx, cfg, o, media, key, &out)
+			} else {
+				err = modelclient.PostJSON(ctx, cfg, "/v1/images/generations", body, &out, key)
+			}
 			if err == nil && int64(len(out.Data)) == o.Quantity {
 				for _, item := range out.Data {
 					urls = append(urls, item.URL)
@@ -131,7 +154,15 @@ func RunConsumption(ctx context.Context, o model.ConsumeOrder) error {
 				Model    string   `json:"model"`
 				Prompt   string   `json:"prompt"`
 				Metadata metadata `json:"metadata"`
-			}{o.Model, o.Prompt, metadata{"text", o.Quantity, o.Terms.Data.Spec, 1}}
+				Images   []string `json:"images,omitempty"`
+			}{o.Model, o.Prompt, metadata{"text", o.Quantity, o.Terms.Data.Spec, 1}, nil}
+			if canvas {
+				body.Metadata.Mode = "text_to_video"
+				if media.Image != "" {
+					body.Metadata.Mode = "first_frame"
+					body.Images = []string{media.Image}
+				}
+			}
 			var out struct{ ID string }
 			err = modelclient.PostJSON(ctx, cfg, "/v1/video/generations", body, &out, key)
 			if err == nil && platformTask.MatchString(out.ID) && !strings.Contains(out.ID, cfg.APIKey) {
@@ -152,6 +183,9 @@ func RunConsumption(ctx context.Context, o model.ConsumeOrder) error {
 	// 步骤2：只确认完整、非重复的媒体链接。部分成功、异常响应或 504 均不退款。
 	seen := map[string]bool{}
 	for _, raw := range urls {
+		if canvas && o.Capability != "image" && o.Capability != "video" {
+			break
+		}
 		u, err := url.Parse(raw)
 		if err != nil || u.User != nil || u.Hostname() == "" || u.Scheme != "https" || len(raw) > 512 {
 			state = "unknown"
@@ -169,5 +203,8 @@ func RunConsumption(ctx context.Context, o model.ConsumeOrder) error {
 	// 步骤3：上游超时后仍需独立上下文持久化未知状态。
 	save, stop := context.WithTimeout(context.Background(), 10*time.Second)
 	defer stop()
+	if canvas {
+		return model.RecordCanvasConsumption(save, o, state, task, urls, input, output)
+	}
 	return model.RecordConsumption(save, o, state, task, urls)
 }

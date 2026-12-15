@@ -172,7 +172,7 @@ func lockCommerceOperation(tx *gorm.DB) error {
 
 // Validate 对积分和时间边界使用整数校验。当前仅接受人民币和一次一件。
 func (r ProductRule) Validate() error {
-	if !validPointScope(r.BonusScope) || strings.TrimSpace(r.Name) == "" || len(r.Name) > 160 || len(r.Description) > 2000 || r.Currency != "CNY" || !slices.Contains([]string{"all", "image", "video"}, r.Scope) || !validLimits(r.Price, r.Points, r.Bonus, r.Start, r.End, r.Stock, r.Limit, r.Sort) || r.Price < 1 || r.Points+r.Bonus > 9007199254740991 || r.End != 0 && r.End <= r.Start || r.End > 253402300799 || r.Start > 253402300799 || min(r.PointDays, r.BonusDays) < 0 || max(r.PointDays, r.BonusDays) > 36500 || len(r.Users) > 1000 {
+	if !validPointScope(r.BonusScope) || strings.TrimSpace(r.Name) == "" || len(r.Name) > 160 || len(r.Description) > 2000 || r.Currency != "CNY" || r.Scope == "" || !validPointScope(r.Scope) || !validLimits(r.Price, r.Points, r.Bonus, r.Start, r.End, r.Stock, r.Limit, r.Sort) || r.Price < 1 || r.Points+r.Bonus > 9007199254740991 || r.End != 0 && r.End <= r.Start || r.End > 253402300799 || r.Start > 253402300799 || min(r.PointDays, r.BonusDays) < 0 || max(r.PointDays, r.BonusDays) > 36500 || len(r.Users) > 1000 {
 		return ErrShop
 	}
 	for _, id := range r.Users {

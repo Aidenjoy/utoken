@@ -16,8 +16,13 @@ import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/
 import { Route as authRouteRouteImport } from './routes/(auth)/route'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SetupIndexRouteImport } from './routes/setup/index'
+import { Route as AuthenticatedTemplatesRouteImport } from './routes/_authenticated/templates'
 import { Route as AuthenticatedRewardsRouteImport } from './routes/_authenticated/rewards'
 import { Route as AuthenticatedOperationRouteImport } from './routes/_authenticated/operation'
+import { Route as AuthenticatedMessagesRouteImport } from './routes/_authenticated/messages'
+import { Route as AuthenticatedContestsRouteImport } from './routes/_authenticated/contests'
+import { Route as AuthenticatedCommunityRouteImport } from './routes/_authenticated/community'
+import { Route as AuthenticatedCanvasRouteImport } from './routes/_authenticated/canvas'
 import { Route as errors503RouteImport } from './routes/(errors)/503'
 import { Route as errors500RouteImport } from './routes/(errors)/500'
 import { Route as errors404RouteImport } from './routes/(errors)/404'
@@ -44,6 +49,7 @@ import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenti
 import { Route as AuthenticatedDirectorSettingsRouteImport } from './routes/_authenticated/director/settings'
 import { Route as AuthenticatedDirectorAssetsRouteImport } from './routes/_authenticated/director/assets'
 import { Route as AuthenticatedDirectorCategoryRouteImport } from './routes/_authenticated/director/$category'
+import { Route as AuthenticatedCampaignSlugRouteImport } from './routes/_authenticated/campaign.$slug'
 import { Route as AuthenticatedDirectorCategoryIndexRouteImport } from './routes/_authenticated/director/$category/index'
 import { Route as AuthenticatedDirectorCategoryProjectIdRouteImport } from './routes/_authenticated/director/$category/$projectId'
 import { Route as AuthenticatedDirectorCategoryProjectIdIndexRouteImport } from './routes/_authenticated/director/$category/$projectId.index'
@@ -82,6 +88,11 @@ const SetupIndexRoute = SetupIndexRouteImport.update({
   path: '/setup/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthenticatedTemplatesRoute = AuthenticatedTemplatesRouteImport.update({
+  id: '/templates',
+  path: '/templates',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedRewardsRoute = AuthenticatedRewardsRouteImport.update({
   id: '/rewards',
   path: '/rewards',
@@ -90,6 +101,26 @@ const AuthenticatedRewardsRoute = AuthenticatedRewardsRouteImport.update({
 const AuthenticatedOperationRoute = AuthenticatedOperationRouteImport.update({
   id: '/operation',
   path: '/operation',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedMessagesRoute = AuthenticatedMessagesRouteImport.update({
+  id: '/messages',
+  path: '/messages',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedContestsRoute = AuthenticatedContestsRouteImport.update({
+  id: '/contests',
+  path: '/contests',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedCommunityRoute = AuthenticatedCommunityRouteImport.update({
+  id: '/community',
+  path: '/community',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedCanvasRoute = AuthenticatedCanvasRouteImport.update({
+  id: '/canvas',
+  path: '/canvas',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const errors503Route = errors503RouteImport.update({
@@ -237,6 +268,12 @@ const AuthenticatedDirectorCategoryRoute =
     path: '/director/$category',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedCampaignSlugRoute =
+  AuthenticatedCampaignSlugRouteImport.update({
+    id: '/campaign/$slug',
+    path: '/campaign/$slug',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedDirectorCategoryIndexRoute =
   AuthenticatedDirectorCategoryIndexRouteImport.update({
     id: '/',
@@ -275,9 +312,15 @@ export interface FileRoutesByFullPath {
   '/404': typeof errors404Route
   '/500': typeof errors500Route
   '/503': typeof errors503Route
+  '/canvas': typeof AuthenticatedCanvasRoute
+  '/community': typeof AuthenticatedCommunityRoute
+  '/contests': typeof AuthenticatedContestsRoute
+  '/messages': typeof AuthenticatedMessagesRoute
   '/operation': typeof AuthenticatedOperationRoute
   '/rewards': typeof AuthenticatedRewardsRoute
+  '/templates': typeof AuthenticatedTemplatesRoute
   '/setup/': typeof SetupIndexRoute
+  '/campaign/$slug': typeof AuthenticatedCampaignSlugRoute
   '/director/$category': typeof AuthenticatedDirectorCategoryRouteWithChildren
   '/director/assets': typeof AuthenticatedDirectorAssetsRoute
   '/director/settings': typeof AuthenticatedDirectorSettingsRoute
@@ -314,9 +357,15 @@ export interface FileRoutesByTo {
   '/404': typeof errors404Route
   '/500': typeof errors500Route
   '/503': typeof errors503Route
+  '/canvas': typeof AuthenticatedCanvasRoute
+  '/community': typeof AuthenticatedCommunityRoute
+  '/contests': typeof AuthenticatedContestsRoute
+  '/messages': typeof AuthenticatedMessagesRoute
   '/operation': typeof AuthenticatedOperationRoute
   '/rewards': typeof AuthenticatedRewardsRoute
+  '/templates': typeof AuthenticatedTemplatesRoute
   '/setup': typeof SetupIndexRoute
+  '/campaign/$slug': typeof AuthenticatedCampaignSlugRoute
   '/director/assets': typeof AuthenticatedDirectorAssetsRoute
   '/director/settings': typeof AuthenticatedDirectorSettingsRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
@@ -354,9 +403,15 @@ export interface FileRoutesById {
   '/(errors)/404': typeof errors404Route
   '/(errors)/500': typeof errors500Route
   '/(errors)/503': typeof errors503Route
+  '/_authenticated/canvas': typeof AuthenticatedCanvasRoute
+  '/_authenticated/community': typeof AuthenticatedCommunityRoute
+  '/_authenticated/contests': typeof AuthenticatedContestsRoute
+  '/_authenticated/messages': typeof AuthenticatedMessagesRoute
   '/_authenticated/operation': typeof AuthenticatedOperationRoute
   '/_authenticated/rewards': typeof AuthenticatedRewardsRoute
+  '/_authenticated/templates': typeof AuthenticatedTemplatesRoute
   '/setup/': typeof SetupIndexRoute
+  '/_authenticated/campaign/$slug': typeof AuthenticatedCampaignSlugRoute
   '/_authenticated/director/$category': typeof AuthenticatedDirectorCategoryRouteWithChildren
   '/_authenticated/director/assets': typeof AuthenticatedDirectorAssetsRoute
   '/_authenticated/director/settings': typeof AuthenticatedDirectorSettingsRoute
@@ -395,9 +450,15 @@ export interface FileRouteTypes {
     | '/404'
     | '/500'
     | '/503'
+    | '/canvas'
+    | '/community'
+    | '/contests'
+    | '/messages'
     | '/operation'
     | '/rewards'
+    | '/templates'
     | '/setup/'
+    | '/campaign/$slug'
     | '/director/$category'
     | '/director/assets'
     | '/director/settings'
@@ -434,9 +495,15 @@ export interface FileRouteTypes {
     | '/404'
     | '/500'
     | '/503'
+    | '/canvas'
+    | '/community'
+    | '/contests'
+    | '/messages'
     | '/operation'
     | '/rewards'
+    | '/templates'
     | '/setup'
+    | '/campaign/$slug'
     | '/director/assets'
     | '/director/settings'
     | '/errors/$error'
@@ -473,9 +540,15 @@ export interface FileRouteTypes {
     | '/(errors)/404'
     | '/(errors)/500'
     | '/(errors)/503'
+    | '/_authenticated/canvas'
+    | '/_authenticated/community'
+    | '/_authenticated/contests'
+    | '/_authenticated/messages'
     | '/_authenticated/operation'
     | '/_authenticated/rewards'
+    | '/_authenticated/templates'
     | '/setup/'
+    | '/_authenticated/campaign/$slug'
     | '/_authenticated/director/$category'
     | '/_authenticated/director/assets'
     | '/_authenticated/director/settings'
@@ -566,6 +639,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SetupIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authenticated/templates': {
+      id: '/_authenticated/templates'
+      path: '/templates'
+      fullPath: '/templates'
+      preLoaderRoute: typeof AuthenticatedTemplatesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/rewards': {
       id: '/_authenticated/rewards'
       path: '/rewards'
@@ -578,6 +658,34 @@ declare module '@tanstack/react-router' {
       path: '/operation'
       fullPath: '/operation'
       preLoaderRoute: typeof AuthenticatedOperationRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/messages': {
+      id: '/_authenticated/messages'
+      path: '/messages'
+      fullPath: '/messages'
+      preLoaderRoute: typeof AuthenticatedMessagesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/contests': {
+      id: '/_authenticated/contests'
+      path: '/contests'
+      fullPath: '/contests'
+      preLoaderRoute: typeof AuthenticatedContestsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/community': {
+      id: '/_authenticated/community'
+      path: '/community'
+      fullPath: '/community'
+      preLoaderRoute: typeof AuthenticatedCommunityRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/canvas': {
+      id: '/_authenticated/canvas'
+      path: '/canvas'
+      fullPath: '/canvas'
+      preLoaderRoute: typeof AuthenticatedCanvasRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/(errors)/503': {
@@ -762,6 +870,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedDirectorCategoryRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/campaign/$slug': {
+      id: '/_authenticated/campaign/$slug'
+      path: '/campaign/$slug'
+      fullPath: '/campaign/$slug'
+      preLoaderRoute: typeof AuthenticatedCampaignSlugRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/director/$category/': {
       id: '/_authenticated/director/$category/'
       path: '/'
@@ -846,8 +961,14 @@ const AuthenticatedDirectorCategoryRouteWithChildren =
   )
 
 interface AuthenticatedRouteRouteChildren {
+  AuthenticatedCanvasRoute: typeof AuthenticatedCanvasRoute
+  AuthenticatedCommunityRoute: typeof AuthenticatedCommunityRoute
+  AuthenticatedContestsRoute: typeof AuthenticatedContestsRoute
+  AuthenticatedMessagesRoute: typeof AuthenticatedMessagesRoute
   AuthenticatedOperationRoute: typeof AuthenticatedOperationRoute
   AuthenticatedRewardsRoute: typeof AuthenticatedRewardsRoute
+  AuthenticatedTemplatesRoute: typeof AuthenticatedTemplatesRoute
+  AuthenticatedCampaignSlugRoute: typeof AuthenticatedCampaignSlugRoute
   AuthenticatedDirectorCategoryRoute: typeof AuthenticatedDirectorCategoryRouteWithChildren
   AuthenticatedDirectorAssetsRoute: typeof AuthenticatedDirectorAssetsRoute
   AuthenticatedDirectorSettingsRoute: typeof AuthenticatedDirectorSettingsRoute
@@ -869,8 +990,14 @@ interface AuthenticatedRouteRouteChildren {
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
+  AuthenticatedCanvasRoute: AuthenticatedCanvasRoute,
+  AuthenticatedCommunityRoute: AuthenticatedCommunityRoute,
+  AuthenticatedContestsRoute: AuthenticatedContestsRoute,
+  AuthenticatedMessagesRoute: AuthenticatedMessagesRoute,
   AuthenticatedOperationRoute: AuthenticatedOperationRoute,
   AuthenticatedRewardsRoute: AuthenticatedRewardsRoute,
+  AuthenticatedTemplatesRoute: AuthenticatedTemplatesRoute,
+  AuthenticatedCampaignSlugRoute: AuthenticatedCampaignSlugRoute,
   AuthenticatedDirectorCategoryRoute:
     AuthenticatedDirectorCategoryRouteWithChildren,
   AuthenticatedDirectorAssetsRoute: AuthenticatedDirectorAssetsRoute,

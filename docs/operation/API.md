@@ -113,3 +113,152 @@ bind 传 Code。check 传 Code 与 RequestID，redeem 原样附预检的 Revisio
 - pay、query、refund、approve、reject、retry、revoke 使用支付订单 ID。grant 传会员商品 ID、Revision 及 UserID。refund 留空金额时按存档全额，指定较小 Amount 时只登记人工审核。回执含 ID、ProductID、Revision、Amount、Status、Issue，按命令返回适用字段，详情以服务端记录为准。notify 只接受渠道 Signed，交易参数和校验见 [支付安全](PAYMENT_SECURITY.md)。
 - finance 的 Sandbox 为布尔值，Orders、Received、Refunded、Net、Purchased、Bonus、Buyers、Active、Expired、Consumed、Estimated、Missing、Review、Unused 返回十进制字符串，Actual 为字符串或 null。统计口径见 [支付与对账](PAYMENT.md)。
 - 原人工 grant 增加可选 scope，活动规则新增 PointScope、MemberOnly、Threshold。账本查询新增 Source、Scope、OrderID 和 refund_hold 类型。模型价格新增 MemberOnly，报价包含 Original、Rate、Points。旧客户端不传新增字段时保持通用范围和免费用户原价。
+
+## 第七阶段增量
+
+- [桌面授权协议](CLIENT_AUTH.md) 包含申请、网页确认、换票、短会话、撤销、个人信息、余额、会员及授权管理。客户端没有运营角色。
+- [画布工作流协议与示例](CANVAS_INTEGRATION.md) 包含 `/api/canvas` 的目录、报价、确认、历史、取消及受保护音频。旧 `/api/billing` 不提供画布下单。
+- [价格与核账](MODEL_PRICING.md) 和 [活动条件](CANVAS_ACTIVITIES.md) 沿用原有管理 API、版本和鉴权，新增参数随当前策略与价格版本返回。
+
+## 第八阶段 · 8A 现状与实施计划
+
+基于 yunb-creative-operation f59ee4606，保留原 72 项。首页复用 /director/drama，工作区 SidebarInset 挂共享内容位，福利中心区分会员标签，campaign 独立鉴权。原素材依赖个人归属与对象存储，新增受控运营图片。现有通知以交互提示为主。复用 ActivityList、Benefits、SettleReward 和运营角色、审计，投放与积分资格分开。
+
+- 数据与兼容性　计划共享配置、内容、快照、图片、事件，分群定义与名单、消息任务和收件箱独立迁移。开关默认关闭。
+- 接口与页面　计划 /api/operation/{content,segments,messages}、/api/{reach,messages}，接入 /operation、/messages、/campaign/:slug 及八个业务页面。
+- 验证与限制　静态核对原路由、素材、工作台、活动生命周期与历史测试文档。旧 claim 未拦截暂停，8C 补充。未运行服务。
+- 续做　8B 内容审批与频控，8C 专题，8D 分群，8E 持久消息，8F 统计与控制台，8G 隔离回归和差异检查。禁止触碰真实连接与独立画布仓。
+
+## 第八阶段 · 8B 内容与频控
+
+model/reach*.go、controller/reach.go、router/reach.go 和 features/reach 共同实现可版本化投放、图片校验、置顶已读、互斥与跨刷新限频。详见 CONTENT_MANAGEMENT.md。
+
+- 数据与兼容性　新增 reach_config、reach_content_info、reach_content_snapshot、reach_image_info、reach_event_record。独立迁移，发布和审计同事务。
+- 接口与页面　/api/operation/content 及 lifecycle、policy、image；/api/reach、image/:digest 和 open、close、read。工作区共享 top/bottom。
+- 验证与限制　model 编译通过。控制台联调、完整浏览器和并发验证归入 8G，审批未强制不同管理员。
+- 续做　8C 复用福利接口，明确暂停与旧资格语义。
+
+## 第八阶段 · 8C 动态专题与真实资格
+
+features/reach/Campaign.tsx、routes/_authenticated/campaign.$slug.tsx、creative/pages.json、model/reach_delivery.go 与 activity_reward.go 联动。布局组件只发起正式活动请求，专题命中不等于活动命中，旧资格保留原时限。
+
+- 数据与兼容性　不增加表。专题与内容共用快照。Benefit 新增 Remaining，读最新 ActivityView。
+- 接口与页面　/campaign/:slug，GET /api/reach/campaign/:slug；复用 /api/operation/user/{checkin,join,claim} 和会员商品接口。
+- 验证与限制　静态核查资格、个人进度、余额与暂停事务；主动领取在活动 paused 期间拒绝，恢复后按原资格重新校验。专题暂停只撤展示。待 8G 验证。
+- 续做　8D 发布分群、快照和名单复用，8F 集成编辑器和预览。
+
+## 第八阶段 · 8D 分群与活动复用
+
+model/segment*.go、operation_query.go、rewards.go、controller 与 router/segment.go、features/operation/Segments.tsx 提供组合条件、预览、审批与动态或固定名单。活动通过管理员导出 ID 白名单复用，独立复核活动规则。
+
+- 数据与兼容性　新增 user_segment_info、user_segment_snapshot、user_segment_rel。固定名单首发冻结；暂停不会变为全量。
+- 接口与页面　GET /api/operation/segments，POST /preview、/create、/edit、/submit、/publish、/reject、/pause、/resume、/archive、/users。
+- 验证与限制　内存 SQLite 驱动验证重复迁移、余额到期、创作去重、会员与模型、活动预算、动态和固定、权限及停用账号。客户端授权不等于可信安装。
+- 续做　8E 消息与偏好复用分群；8G 运行 tests/segment-browser.mjs。
+
+## 第八阶段 · 8E 站内消息与恢复
+
+model/notification*.go、service、controller、router/notification.go、features/notifications 和 routes/_authenticated/messages.tsx 已接线。模板、手动和定时任务、后台事实扫描独立运行，不侵入主交易。
+
+- 数据与兼容性　新增 notification_config、notification_preference_config、notification_task、notification_record；任务断点与去重投递同事务。
+- 接口与页面　/api/messages 的 list、unread、read、read-all、preference；/api/operation/messages 的 settings、templates、tasks、deliveries、save、submit、publish、reject、pause、archive、retry。
+- 验证与限制　SQLite 隔离驱动覆盖 17 类自动模板配置、13 条事实投递、重扫、退订与越权拒绝。未接邮件和推送。
+- 续做　8F 汇总控制台与统计，8G 验证批次、定时与重启。
+
+## 第八阶段 · 8F 控制台与效果统计
+
+features/operation/index.tsx、ReachAnalytics.tsx、model/reach_analytics.go 接入十个菜单和真实统计。入口复用 app-header、authenticated-layout 与原福利中心，使用中英词条。
+
+- 数据与兼容性　复用 reach_event_record 及版本快照，关联现有参与记录、积分流水、有效成功任务及已履约订单，不新增资产表。
+- 接口与页面　GET /api/operation/content/analytics，按 from、to、page、position、activity、segment 查询。口径详见 OPERATION_ANALYTICS.md。
+- 验证与限制　首次全仓 Go、竞态、前端构建及类型检查通过，oxlint 3 条模板字符串提示已修复。测试订单不计真实付费。
+- 续做　8G 先跑 3–7 历史套件和第八阶段新脚本，再核查差异、敏感信息和临时目录。
+
+## 第八阶段 · 8G 隔离验证与交付
+
+operation_http_test.go 与 tests/operation-browser.mjs 接入 tests/{reach,reach-ui,segment,notification}-browser.mjs。第 3–8 阶段分别用全新 SQLite 运行浏览器首次与重启流程，保留本地两阶段工作区。
+
+- 数据与兼容性　复核 12 张新增表、35 份内容快照、消息无重复、3 条完成审计与唯一 17 分到账。SQLite integrity_check 返回 ok。未执行 MySQL、PostgreSQL 或生产迁移。
+- 接口与页面　匿名内容、分群、统计和消息接口返回 401；普通用户读管理端及运营发布返回 403。有效曝光、专题联动、暂停领奖、抢占、去重、退订和跨用户已读验证通过。
+- 验证与限制　Go 全仓及竞态各 11 包通过，48 个增量 TS/TSX 文件 Lint 无输出，类型检查及生产构建通过。git diff --check 通过，敏感匹配仅为第七阶段文档占位符。详见 TEST_REPORT.md。
+- 续做　第八阶段停止。等待第九阶段指令；保持开关关闭、未暂存且不提交，不自动进行跨仓适配。
+
+### 第八阶段接口速查
+
+接口沿用登录 Cookie 和本地账户，管理端拒绝普通用户。写入要求同源、`Content-Type: application/json` 和 `X-Operation: 1`。普通错误也需检查 `success`，越权看 HTTP 401/403。雪花 ID 用十进制字符串，未关联使用 `"0"`。编辑、审核必须提交当前 Revision，RequestID 为唯一请求号，Reason 为非空操作原因。内容与分群另要求 Confirm=true，图片只需 RequestID 和 Image。角色 5 可以管理草稿和送审，10/100 负责审批和上下架，策略与必要站内公告的发布只允许 100。内容的维护、故障展示与站内信的必要系统公告独立。
+
+| 根路径 | GET | POST |
+|---|---|---|
+| `/api/operation/content` | 根、`/analytics` | `/create /edit /copy /submit /publish /reject /pause /resume /archive /policy /image` |
+| `/api/reach` | 根、`/campaign/:slug /image/:digest` | `/open /view /click /close /read` |
+| `/api/operation/segments` | 根，支持 `?published=1` | `/preview /create /edit /submit /publish /reject /pause /resume /archive /users` |
+| `/api/operation/messages` | `/settings /tasks /templates /deliveries` | `/settings /save /submit /publish /reject /pause /archive /retry` |
+| `/api/messages` | `/list /unread` | `/read /read-all /preference` |
+
+- 内容管理 GET 返回策略版本 Revision、Policy、Rows。Policy 含 Enabled、Banner、Popup、Notice、Service、Campaign、Analytics 和 WindowHours。草稿提交 Kind、Slug 和 Spec，完整字段见 `model/reach.go` 与 `features/reach/types.ts`。审核类提交 ID 与 Revision。复制另给新 Slug。上传 Image 为 PNG/JPEG 的 data URL，返回受保护的站内路径。
+- GET `/api/reach?page=rewards&visit=<随机导航号>` 返回 Rows。专题以同一 visit 参数获取单条记录。弹窗列表不提供正文，触发时 POST open 传 Page、Visit、Trigger，无匹配时 data 为空。后续动作传 ID、Revision、Page、Visit、Ticket。行为接口不接受客户端提交的参与、转化或奖励。匿名访问受保护图片被拒绝，未命中引用内容时返回 404。
+- 专题命中时可附带 Benefit 和当前 Remaining。没有 Benefit 仅展示静态部分。签到、主动参与、领取继续走原 user 接口，活动处于 paused 时 claim 拒绝，原有领取期限不延长。仅暂停专题不会暂停活动。
+- 统计查询参数与归因见 [统计口径](OPERATION_ANALYTICS.md)。分群规则和名单接口见 [用户分群](USER_SEGMENTATION.md)，消息参数、分页和自动事件见 [站内消息](NOTIFICATION.md)。
+
+## 第九阶段 · 9A 源码与方案
+
+核实 yunb-creative-operation f59ee4606 暂存区空，保留第七、第八阶段全部 120 项。已梳理画布 CanvasRun/Node、消费订单与导演生成记录、素材 TOS 私有归属、用户角色、会员、活动引擎、投放与站内信。方案见 COMMUNITY.md。
+
+- 数据与兼容性　作品、媒体、创作者资料、治理、模板版本和参赛结果独立。历史创作不回填。所有新总开关关闭，默认人工先审。
+- 接口与页面　计划 /community、/templates、/contests，复用 /operation、/rewards 与第八阶段站内跳转。
+- 验证与限制　静态核对。旧工作台透传、素材库源文件、缺少真实媒体的订单不能作为发布依据。外部 yunCanvas 未操作。
+- 续做　9B 独立作品快照，9C 互动和治理，9D 安全模板，9E 竞赛，9F 奖励与后台，9G 隔离验证。
+
+## 第九阶段 · 9B 作品广场与创作者资料
+
+model/community*.go、service/community.go、controller/community.go、router/community.go 接入本人成功结果、私有草稿、确认公开、撤回删除、分页广场和独立资料。前端 features/community 正在联调。
+
+- 数据与兼容性　新增 community_config、creator_profile_info、community_work_info、community_media_info，不回填。原图和封面分开保存。
+- 接口与页面　/community，GET /api/community/{config,sources,source,works,work,creator,cover/:id,media/:id,avatar/:id}，POST profile/save/submit/withdraw/delete。
+- 验证与限制　Go 五包空测试编译通过。仅支持可验证的导演记录、结算订单与安全媒体，未验收浏览器。
+- 续做　接入治理、屏蔽、消息并验证跨用户访问。
+
+## 第九阶段 · 9C 互动与内容治理
+
+model/community_write.go、community_query.go、notification*.go 和 features/community 实现审批、双向屏蔽、关系唯一键、评论回复、工单、站内提醒和超管策略。
+
+- 数据与兼容性　community_rel、community_comment_info、community_case_record、community_log，管理操作并写 operation_audit_log。
+- 接口与页面　/api/community/{like,follow,savepoint,block,comment,remove,report,appeal}；/api/operation/community/{policy,work,comment,creator,resolve,config,works,comments,cases,creators,stats}。
+- 验证与限制　Go 全仓和竞态首轮通过。隔离 HTTP 已验证越权拒绝、两用户审核、首次各 9 分。浏览器发布入口出现 500 边界页面，跟踪中。
+- 续做　继续核对模板市场和浏览器，消息需发布 community 自动模板。
+
+## 第九阶段 · 9D 免费模板与会员限制
+
+model/market*.go、service/market.go、controller/market.go、router/market.go 和 features/market 已实现可信来源、版本审核、独立副本、报价执行、有效使用核实。
+
+- 数据与兼容性　market_template_info、market_template_snapshot、market_favorite_rel、market_project_info、market_execution_record、market_usage_record。复用画布订单。
+- 接口与页面　/templates；GET /api/market、sources、projects；POST save/submit/withdraw/archive/favorite/copy/update/quote/run；/api/operation/market 下 approve/reject/hide/restore/quality/access。
+- 验证与限制　隔离 Chrome 通过模板清理、会员限制、改价、复制、执行结算、版本与有效使用。移动端发布时间格式错误已修复，稿件审核、下架恢复、点赞评论、申诉入口及屏蔽回归中，类型检查、增量 Lint 与构建复跑通过。
+- 续做　核对比赛与重启。未修改独立 yunCanvas，不支持任意第三方工作流导入。
+
+## 第九阶段 · 9E 比赛与排行榜
+
+model/contest*.go、controller/contest.go、router/contest.go、features/contest、tests/contest-browser.mjs 和 CREATIVE_CONTEST.md 落地投稿、投票、加权评审、锁榜和发奖重试。
+
+- 数据与兼容性　contest_info、contest_snapshot、contest_entry_record、contest_vote_record、contest_score_record、contest_result_snapshot、contest_prize_record。
+- 接口与页面　/contests；GET /api/contests[/:id] 和 /api/operation/contests[/:id]；用户 POST enter/vote/score；运营 POST create/edit/submit/reject/publish/pause/resume/cancel/settle/award。
+- 验证与限制　隔离 Chrome 验证跨用户投稿拒绝、同票并发、重复评分拒绝、两件作品 9920/5200、预算降至 30 待发、恢复 37 后只发一次且沿用原 5 天规则，重启后记录一致。
+- 续做　补原活动时间复核及联动规则复核，执行旧阶段回归。
+
+## 第九阶段 · 9F 创作者激励和推广联动
+
+model/activity_creator.go、activity*.go、controller/operation.go 和 features/operation 复用已有活动、风控、奖励与账本。十类创作者规则以审核、荣誉、有效模板使用与比赛为依据。累计目标按多条可叠加规则配置。未到账资格支持管理员撤销，已到账按原人工调账审批和审计处理。
+
+- 数据与兼容性　复用活动版本、进度、奖励、审计及积分表，没有独立积分账户。
+- 接口与页面　/operation 增加九个社区菜单。现有运营投放和消息目标支持 /community?work=w<ID>、/templates?template=t<ID>、/contests?contest=c<ID>。
+- 验证与限制　浏览器验证两笔首次作品各 9 分、比赛 37 分、社区统计累计实发 55 分及站内提醒。未逐项验证十类奖励。
+- 续做　按用户指令暂停后续开发；续做时复核比赛原活动有效期和多作品参赛资格。
+
+## 第九阶段 · 9G 暂停交付检查点
+
+按用户最新指令保存第七至九阶段现状并推送开发分支。起点 f59ee4606，保留前两阶段所有 120 个改动路径。此处记录暂停时的验证范围。
+
+- 数据与兼容性　本轮新增社区 8 表、模板 6 表、比赛 7 表。只使用隔离 SQLite，未执行真实 MySQL/PostgreSQL 迁移。
+- 接口与页面　operation_http_test.go、tests/{operation,community,social,market,contest}-browser.mjs，使用回环模拟服务。
+- 验证与限制　Go 全仓和 race 首轮通过，前端类型、增量 Lint、生产构建通过。第 3–9 阶段浏览器套件均退出 0，覆盖账户、旧创作、积分、会员、画布、触达、社区、模板和比赛，重启验证通过。未跑独立 yunCanvas、真实模型、真实支付或邮件。
+- 续做　暂停点尚未完成最终安全复核、全部修改后的全套重跑、Apifox 复核与正式验收。恢复时先核对分支和未提交状态，不进入第十阶段。

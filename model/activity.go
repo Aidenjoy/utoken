@@ -21,9 +21,11 @@ var (
 	ErrOperation  = errors.New("操作无效、权限不足或规则条件不满足")
 	ErrRevision   = errors.New("版本已变更，请刷新后核对")
 	ErrBudget     = errors.New("预算不足或低于已有占用")
-	Categories    = []string{"new", "login", "creation", "invite", "client", "benefit", "holiday", "model", "membership", "payment", "creator", "redeem"}
-	ActivityKinds = []string{"welcome", "login", "checkin", "streak", "benefit", "targeted", "return", "first_image", "first_video", "image", "video", "creation", "model", "invitation", "voucher", "bulk", "creative_streak", "order", "first_order", "recharge", "first_recharge", "member_start", "member_renew", "member_return"}
-	codePattern   = regexp.MustCompile("^[a-zA-Z0-9_-]{1,60}$")
+	Categories    = []string{"new", "login", "creation", "invite", "client", "benefit", "holiday", "model", "membership", "payment", "creator", "redeem", "canvas"}
+	ActivityKinds = []string{"welcome", "login", "checkin", "streak", "benefit", "targeted", "return", "first_image", "first_video", "image", "video", "creation", "model", "invitation", "voucher", "bulk", "creative_streak", "order", "first_order", "recharge", "first_recharge", "member_start", "member_renew", "member_return",
+		"canvas_first", "workflow_first", "canvas_daily", "canvas_streak", "canvas_total", "canvas_model", "client_first", "client_streak", "client_invite",
+		"work_first", "work_quality", "work_feature", "creator_total", "template_first", "template_quality", "template_use", "contest_join", "contest_win", "creator_growth"}
+	codePattern = regexp.MustCompile("^[a-zA-Z0-9_-]{1,60}$")
 )
 
 // OperationSettings 保存运行策略，空分类白名单等于全部关闭。
@@ -237,7 +239,7 @@ func (a Activity) Runtime(s OperationSettings, now int64) string {
 	if r.End != 0 && now >= r.End {
 		return "ended"
 	}
-	if !s.Enabled || !slices.Contains(s.Categories, r.Category) || !r.Enabled {
+	if r.Category == "client" || !s.Enabled || !slices.Contains(s.Categories, r.Category) || !r.Enabled {
 		return "closed"
 	}
 	if now < r.Start {
@@ -288,6 +290,15 @@ func (r ActivityRule) Validate() error {
 	}
 	source := "director"
 	switch r.Kind {
+	case "work_first", "work_quality", "work_feature", "creator_total", "template_first", "template_quality", "template_use", "contest_join", "contest_win", "creator_growth":
+		source = "creator"
+		if r.Category != "creator" || r.UserTotal < r.Amount || (r.Kind == "contest_win" && (r.Mode != "auto" || r.Target != 1 || r.Model != "" || r.Audience != "all" || r.MemberOnly)) || ((r.Kind == "work_first" || r.Kind == "template_first") && (r.Target != 1 || r.Period != "once")) || r.Kind == "creator_total" && r.Period != "once" {
+			return ErrOperation
+		}
+	case "canvas_first", "workflow_first", "canvas_daily", "canvas_streak", "canvas_total", "canvas_model":
+		source = "canvas"
+	case "client_first", "client_streak", "client_invite":
+		source = "client"
 	case "order", "first_order", "recharge", "first_recharge", "member_start", "member_renew":
 		source = "commerce"
 		category := "payment"
@@ -305,7 +316,14 @@ func (r ActivityRule) Validate() error {
 	if source != "commerce" && r.Threshold != 0 || r.Kind == "member_return" && (r.MemberOnly || r.Category != "membership") || r.Kind == "bulk" && r.MemberOnly {
 		return ErrOperation
 	}
-	if r.Source != "" && r.Source != source || r.Model != "" && source != "director" || r.Priority < 0 || r.Priority > 1000000 || len(r.Model) > 128 || len(r.Description)+len(r.Instructions)+len(r.Cover)+len(r.Task)+len(r.TaskDescription)+len(r.Position) > 8000 || len(r.Users) > 1000 {
+	if source == "canvas" || source == "client" {
+		if r.Category != source || r.UserTotal < r.Amount || (r.Kind == "canvas_model" && strings.TrimSpace(r.Model) == "") {
+			return ErrOperation
+		}
+	} else if r.Category == "canvas" || r.Category == "client" {
+		return ErrOperation
+	}
+	if r.Source != "" && r.Source != source || r.Model != "" && source != "creator" && source != "director" && r.Kind != "canvas_model" || r.Priority < 0 || r.Priority > 1000000 || len(r.Model) > 128 || len(r.Description)+len(r.Instructions)+len(r.Cover)+len(r.Task)+len(r.TaskDescription)+len(r.Position) > 8000 || len(r.Users) > 1000 {
 		return ErrOperation
 	}
 	if (r.Kind == "login" || r.Kind == "checkin") && r.Period == "daily" && r.Target != 1 {
@@ -314,10 +332,10 @@ func (r ActivityRule) Validate() error {
 	if !slices.Contains([]string{"once", "daily", "weekly", "monthly", "continuous", "cumulative", "limited"}, r.Period) || r.Target < 1 || r.Target > 1000000 || r.Period == "limited" && r.End == 0 {
 		return ErrOperation
 	}
-	if (r.Kind == "streak" || r.Kind == "creative_streak") != (r.Period == "continuous") || r.Kind == "streak" && r.Target < 2 {
+	if slices.Contains([]string{"streak", "creative_streak", "canvas_streak", "client_streak"}, r.Kind) != (r.Period == "continuous") || r.Period == "continuous" && r.Target < 2 {
 		return ErrOperation
 	}
-	if slices.Contains([]string{"welcome", "first_image", "first_video"}, r.Kind) && (r.Target != 1 || r.Period != "once") {
+	if slices.Contains([]string{"welcome", "first_image", "first_video", "canvas_first", "workflow_first", "canvas_model", "client_first"}, r.Kind) && (r.Target != 1 || r.Period != "once") {
 		return ErrOperation
 	}
 	if !slices.Contains([]string{"auto", "manual", "review"}, r.Mode) || r.ClaimDays < 0 || r.ClaimDays > 36500 {
@@ -420,6 +438,13 @@ func ChangeActivity(ctx context.Context, actor *User, in ActivityChange) (Activi
 				return ErrOperation
 			}
 			a.Status = state
+		}
+		// 设备授权只能证明用户登录，客户端活动只能保存草稿或归档。
+		if a.Rule.Data.Category == "client" {
+			if !slices.Contains([]string{"create", "edit", "copy", "archive"}, in.Action) {
+				return ErrOperation
+			}
+			a.Rule.Data.Enabled, a.Rule.Data.Visible = false, false
 		}
 		if a.Rule.Data.Kind == "invitation" && a.Rule.Data.Trigger == "task" && (in.Action == "publish" || in.Action == "edit" || in.Action == "enable" || in.Action == "accept") {
 			var target Activity

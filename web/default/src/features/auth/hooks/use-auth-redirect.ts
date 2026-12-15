@@ -90,7 +90,8 @@ export function useAuthRedirect() {
 
     // Navigate to target page
     const targetPath = postLoginPath(redirectTo)
-    navigate({ to: targetPath, replace: true })
+    // The validated return URL may include a signed desktop authorization request.
+    navigate({ href: targetPath, replace: true })
   }
 
   /**

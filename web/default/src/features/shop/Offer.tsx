@@ -27,11 +27,6 @@ export function Offer({
     monthly: t('Monthly'),
     days: t('Every {{days}} days', { days: r.Interval }),
   }
-  const scope: Record<string, string> = {
-    all: t('All models'),
-    image: t('Image'),
-    video: t('Video'),
-  }
   return (
     <div className='space-y-2 break-words'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -66,12 +61,12 @@ export function Offer({
       )}
       <p>
         {t('Points')} <b>{r.Points}</b> · {valid(r.PointDays)} ·{' '}
-        {scope[r.Scope]}
+        {t(`Point scope ${r.Scope || 'all'}`)}
       </p>
       {r.Bonus > 0 && (
         <p>
           {t('Bonus points')} +{r.Bonus} · {valid(r.BonusDays)} ·{' '}
-          {scope[r.BonusScope || r.Scope]}
+          {t(`Point scope ${r.BonusScope || r.Scope || 'all'}`)}
         </p>
       )}
       <div className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs'>

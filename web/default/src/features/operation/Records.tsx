@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 
 import { selectClass } from './Editor'
 import { type Page, type Row, useOperation } from './lib/api'
+import { pointScopes } from './lib/schema'
 
 export type Actions = {
   uid: number
@@ -235,8 +236,15 @@ export function Records(
                         ))}
                     {p.role >= 10 &&
                       p.resource === 'rewards' &&
-                      r.Status === 'review' &&
-                      ['approve', 'cancel'].map((a) => (
+                      (r.Status === 'review' ||
+                        (!!r.Creator &&
+                          ['ready', 'failed', 'claim'].includes(
+                            String(r.Status)
+                          ))) &&
+                      (r.Status === 'review'
+                        ? ['approve', 'cancel']
+                        : ['cancel']
+                      ).map((a) => (
                         <Button
                           size='sm'
                           disabled={p.busy}
@@ -365,7 +373,7 @@ export function Points(p: Actions & { user: string }) {
             <label>
               {t('Point usage')}
               <select name='scope' className={selectClass}>
-                {['all', 'image', 'video'].map((scope) => (
+                {pointScopes.map((scope) => (
                   <option key={scope} value={scope}>
                     {t(`Point scope ${scope}`)}
                   </option>

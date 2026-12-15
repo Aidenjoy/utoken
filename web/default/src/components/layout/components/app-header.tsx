@@ -19,8 +19,9 @@ For commercial licensing, please contact support@quantumnous.com
 import { ConfigDrawer } from '@/components/config-drawer'
 import { LanguageSwitcher } from '@/components/language-switcher'
 import { ProfileDropdown } from '@/components/profile-dropdown'
-import { WalletLink } from '@/features/rewards/WalletLink'
 import { Search } from '@/components/search'
+import { MessageLink } from '@/features/notifications'
+import { WalletLink } from '@/features/rewards/WalletLink'
 
 import { Header } from './header'
 import { SystemBrand } from './system-brand'
@@ -74,7 +75,10 @@ export function AppHeader({
 
       {rightContent ?? (
         <div className='ms-auto flex items-center gap-2 sm:gap-3'>
-          {showSearch && <Search className='max-sm:w-8 max-sm:flex-none max-sm:px-0 max-sm:[&>span]:hidden' />}
+          {showSearch && (
+            <Search className='max-sm:w-8 max-sm:flex-none max-sm:px-0 max-sm:[&>span]:hidden' />
+          )}
+          <MessageLink />
           <WalletLink />
           <LanguageSwitcher />
           {showConfigDrawer && <ConfigDrawer />}

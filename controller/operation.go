@@ -230,7 +230,11 @@ func OperationRead(resource string, self bool) gin.HandlerFunc {
 		case "progress":
 			data, err = operationPage[model.Participation](q.Model(&model.Participation{}), page)
 		case "rewards":
-			data, err = operationPage[model.Reward](q.Model(&model.Reward{}), page)
+			type rewardRow struct {
+				model.Reward
+				Creator bool
+			}
+			data, err = operationPage[rewardRow](q.Model(&model.Reward{}).Select("activity_reward_record.*, EXISTS (SELECT 1 FROM activity_progress_record p JOIN activity_event_record e ON e.id=p.event_id WHERE p.id=activity_reward_record.participation_id AND e.source='creator') AS creator"), page)
 		case "events":
 			data, err = operationPage[model.ActivityEvent](q.Model(&model.ActivityEvent{}), page)
 		case "audit":

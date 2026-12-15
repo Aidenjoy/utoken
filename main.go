@@ -211,10 +211,31 @@ func InitResources() error {
 		common.SysError("points unavailable: " + err.Error())
 	} else {
 		service.StartOperations()
+		if err := model.InitSegments(); err != nil {
+			common.SysError("segments unavailable: " + err.Error())
+		}
+		if err := model.InitReach(); err != nil {
+			common.SysError("content unavailable: " + err.Error())
+		}
+		service.StartNotifications()
 		service.StartBilling()
 		service.StartCommerce()
+		if err := model.InitCommunity(); err != nil {
+			common.SysError("community unavailable: " + err.Error())
+		} else {
+			if err := model.InitMarket(); err != nil {
+				common.SysError("templates unavailable: " + err.Error())
+			} else {
+				service.StartMarket()
+			}
+			if err := model.InitContests(); err != nil {
+				common.SysError("contests unavailable: " + err.Error())
+			}
+		}
 		if err := model.InitAccounts(); err != nil {
 			common.SysError("account security unavailable: " + err.Error())
+		} else if err := model.InitClientAuth(); err != nil {
+			common.SysError("client authorization unavailable: " + err.Error())
 		}
 	}
 

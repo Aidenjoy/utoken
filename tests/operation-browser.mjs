@@ -106,7 +106,16 @@ try {
   await page.waitForURL("**/operation");
   await button("系统设置").waitFor();
   console.log("OK login");
-  if (process.env.YH_SHOP_E2E) {
+  if(process.env.YH_COMMUNITY_E2E){
+    const {communitySuite}=await import("./community-browser.mjs");
+    await communitySuite({page,client,rewards,button,click,headers,baseURL,isolatedPage});
+  }else if(process.env.YH_REACH_E2E) {
+    const {reachSuite}=await import("./reach-browser.mjs");
+    await reachSuite({page,client,button,click,create,settings,mutate,headers,rewards});
+  } else if (process.env.YH_CANVAS_E2E) {
+    const {canvasSuite}=await import("./canvas-browser.mjs");
+    await canvasSuite({page,browser,isolatedPage,baseURL,headers,button,click,client});
+  } else if (process.env.YH_SHOP_E2E) {
     const {accountSuite}=await import("./account-browser.mjs");
     const {shopSuite}=await import("./shop-browser.mjs");
     const p=await accountSuite({page,browser,isolatedPage,baseURL,headers,button,click});
@@ -123,6 +132,10 @@ try {
       await setup("policy",{Revision:1,Policy:{Default:"points",Legacy:true,Enabled:true,Director:true,Image:true,DailyCost:1000,DailyPoints:3000,UserPoints:1000,MaxPoints:300,UserJobs:5}});
     }
     await shopSuite({page,p,button,click,headers,baseURL});
+    if(!process.env.YH_RESTART){
+      const {clientSuite}=await import("./client-browser.mjs");
+      await clientSuite({page,browser,click,headers,baseURL,emailSession:p});
+    }
   } else if (process.env.YH_GROWTH_E2E) {
     const {growthSuite}=await import("./growth-browser.mjs");
     await growthSuite({page,isolatedPage,baseURL,headers,button,click});

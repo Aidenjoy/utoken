@@ -12,6 +12,7 @@ import {
 } from '@/features/shop/api'
 
 import { selectClass } from './Editor'
+import { pointScopes } from './lib/schema'
 
 export type Draft = { product?: Product; copy?: boolean }
 
@@ -179,9 +180,11 @@ export function ProductEditor({
         <label>
           {t('Point usage')}
           <select name='Scope' className={selectClass} defaultValue={r?.Scope}>
-            <option value='all'>{t('All models')}</option>
-            <option value='image'>{t('Image')}</option>
-            <option value='video'>{t('Video')}</option>
+            {pointScopes.map((scope) => (
+              <option key={scope} value={scope}>
+                {t(`Point scope ${scope}`)}
+              </option>
+            ))}
           </select>
         </label>
         {!member && (
@@ -193,7 +196,7 @@ export function ProductEditor({
               defaultValue={r?.BonusScope || ''}
             >
               <option value=''>{t('Same as top-up points')}</option>
-              {['all', 'image', 'video'].map((scope) => (
+              {pointScopes.map((scope) => (
                 <option key={scope} value={scope}>
                   {t(`Point scope ${scope}`)}
                 </option>

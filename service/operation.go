@@ -33,6 +33,9 @@ func StartOperations() {
 			if err := model.CaptureDirectorResults(ctx); err != nil {
 				common.SysError("operation director events: " + err.Error())
 			}
+			if err := model.CaptureCanvasResults(ctx); err != nil {
+				common.SysError("operation canvas events: " + err.Error())
+			}
 			cancel()
 		}
 	}()

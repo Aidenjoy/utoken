@@ -163,3 +163,127 @@ MySQL 使用 ledgerDB 的固定测试库 yh_operation_test、127.0.0.1:39367 及
 - 前端类型、43 文件增量 oxlint 和生产构建通过。复现 Chrome 三至六期时，按上文为每套使用单独空目录，首轮和重启都要向测试进程与 Node 同时传递同一 YH_E2E_DIR。六期同时设置 YH_SHOP_E2E=1，旧签名 Cookie 由服务夹具写入该临时目录。首轮因两个 main 及两个搜索按钮定位不唯一中断，改用余额文本和限定兑换码表单后，三至六期各两轮均通过。最后调整空库初始化后六期又复跑两轮通过。
 - 浏览器新增实测签名旧 Cookie、真实 401、升级提示和原站重登。五期改为通过控制台生成一个兑换码、读取下载文件、核销并筛选，核对次数和脱敏展示。Apifox 在无支付适配器的回环服务复测两个公开 200 和五个匿名 401。临时测试服务均已退出。
 - 额外的一次性集成程序仅在临时目录运行。SQLite 验证父版本批次迁移、重复初始化、冻结和释放，以及空库 root 占位阻断问题修复前后的差异。模型替身验证未派发超时、提交中断、串号视频与错误结果链接。此次没有验证真实商户、SMTP、付费模型、生产库、完整模板矩阵、MySQL 5.7 或 PostgreSQL。
+
+## 2026-12-15 · 7G 画布与客户端
+
+基线 `yunb-creative-operation@f59ee460642318187e67a8de525b074e69ad7c36`。未读取 .env 的连接做测试。Go 回环夹具用独立临时 SQLite，模拟原站登录、独立邮箱收件箱、模拟支付和无计费上游。前端命令使用 Bun 的 `--no-env-file`。测试凭证仅用于本机回环替身。测试数据不能用于推算真实价格、模型质量、真实吞吐或客户端安装量。
+
+| 检查 | 结果及证据 |
+| --- | --- |
+| Go 全仓与竞态 | `go test -count=1 -timeout 120s ./...` 和 `go test -race -count=1 ./...` 都通过，各 11 个有测试的包。新增工作流依赖后再次通过 |
+| MySQL 8.0.46 | 仅 127.0.0.1:39367/yh_operation_test，临时内存盘容器。`go test -race -count=1 ./model -run 'Test(Point\|Activity\|Billing\|Growth\|Commerce\|Member\|Account)'` 共 39 项通过，35.608 秒。包括跨进程 TestPointCompetition、TestActivityReservation、TestBillingCompetition、TestGrowthRedemption 和 TestCommerceRace |
+| 新画布跨进程 | SQLite 两进程同键一笔冻结，重复回调一笔实扣，竞争单并发位一胜一拒。MySQL 追加 11 项，父子阻塞、父文本只拼接一次、失败撤销未派发后代，总实扣 90，2000→1910。详见 [复现与证据](MODEL_PRICING.md)。独立临时程序未加入仓库 |
+| 额度与价格 | 31 项临时 SQLite 检查通过，包括促销、最低消费、免费次数与预算、等级、批次来源、超量待核、会员专属和历史空字段。冻结 75 后改价，真实用量按旧价实扣 8、退 67。管理端浏览器验证 Token 表单、预览与发布 |
+| 活动与客户端 | SQLite 校验 6 类画布活动，9 轮重复扫描得到 4 个可信节点、1 个成功工作流、8 笔奖励共 72 分。人工核销不发奖。3 类客户端推广仅草稿，服务端拒绝发布、启用、提交审核和伪造事件。授权临时集成另测来源会话过期、策略撤销、重复兑换和用户去重 |
+| 前端 | `web/default` 执行 `bun --no-env-file run build`、`bun --no-env-file run typecheck` 通过，末次 Rsbuild 7.97 秒。新增与修改 TS/TSX 共 26 项增量 oxlint 零输出。首轮 Lint 发现嵌套三元和非空断言等，已修复 |
+| Apifox 回环匿名请求 | GET `/api/status` 200。`/api/canvas/catalog`、`/api/canvas/runs`、`/api/desktop-auth/me`、`/api/operation/clients`、`/api/operation/billing/services` 均 401，未写入在线接口定义 |
+| 原业务 Chrome 回归 | 3–6 组隔离场景各首次及重启通过。原站与独立登录、旧 Cookie 升级、原 ID 及素材保留、会员折扣与周期发放、模拟支付重放与退款、增长、福利、权限、预算、失败重试、2K 工作台参考图、历史价格和旧凭证视频恢复，以及导演、穿搭、主图、设计、素材、模型设置和个人页 |
+
+### 画布浏览器测试
+
+`tests/operation-browser.mjs` 通过 `YH_CANVAS_E2E=1` 运行 `client-browser.mjs`、`canvas-activity-browser.mjs`、`canvas-browser.mjs`。使用 `go test -c` 生成临时测试可执行文件，传 `YH_E2E_DIR` 为新建的 `/tmp/yh2.XXXXXXXX` 目录，运行 `-test.run '^TestOperationHTTP$'`。仅监听 127.0.0.1 的 38762、38763。将 `YH_PLAYWRIGHT` 指向本机 Playwright 的 index.mjs，使用 Chrome，禁止浏览器加载非回环资源。首轮完成后在该目录写 stop，等待服务退出，移走 stop，服务和脚本都设 `YH_RESTART=1` 复用同一临时库。其他套件每组使用不同的空目录，3、4、5、6 分别为默认、YH_BILLING_E2E、YH_GROWTH_E2E、YH_SHOP_E2E。不得指向长期服务或生产库。
+
+- 真实浏览器登录、S256、错误 verifier 和回调、并发换票一成一拒、跨用户及越权、短会话、余额权益及撤销均通过。网页与桌面同请求号返回同一运行。客户端不能用令牌打开运营后台。
+- 首单成功 10 分。改价后未确认的旧报价被拒。三节点组一笔上游 422、一笔未派发后代、一笔成功文本，只有两次上游调用，实扣 2、释放 142。编辑、扩图、图生图、语音及 WAV 转写共 50 分，其他用户下载语音返回 404。工作流与单节点重跑回填、前置文本传递、六项待领奖励和 390×844 页面通过。
+- 3 笔超限、缺失或矛盾用量各冻结 120，图片超时保留 12。取消排队节点只退一次。图生视频再冻结 50，重启后仅查询上游并结算 50，未重复提交，剩余待核冻结 372。模拟上游不提供真实账单，未验证供应商实际扣费。
+- 首轮脚本误将其他价格版本套到编辑模式，核对 5 个独立快照后修正预期 56→50。即时切换视口时出现一次页面宽度断言失败，改为按目标视口重新加载后检查，未覆盖所有动态旋转瞬间。一次断言完成后浏览器进程未及时退出，单独核验重启后改为关闭整个测试上下文，随后首次与重启连续通过。
+
+### 未覆盖
+
+独立 yunCanvas 工程、真实安装资格、原生超分、第三方插件协议、真实账单、SMTP、支付与生产迁移未联调。未运行 PostgreSQL 实例。移动端只做指定视口回归。浏览器验证使用模拟协议响应，不涵盖真实音视频的解码与效果验收。
+
+### 最终补测及资源清理
+
+- 6、7 组增加验证后再次按新库首轮、原库重启连续通过。独立邮箱用户购买模拟会员后，用该用户的网页会话授权桌面，换票结果、本地用户 ID、有效会员等级和可用积分与网页一致，随后撤销。原站用户的授权流程另有独立验证。
+- 超管在模型价格表单创建画布 Token 价格，预览 120 与后续真实冻结一致。普通用户读运营价目、运营人员写价目和查看授权用户均返回 403。拒绝把非文本节点作为 UseParentText 的来源。允许可信文本接入图片节点，整组实扣 14，历史保留用户原提示词和依赖选择。
+- 已停止本轮回环服务，移除本轮临时 MySQL 容器、内存盘、SQLite、日志、测试可执行文件、临时口令与中间文件。保留仓库源文件、测试脚本、文档、路由生成文件及项目正常构建产物，未加入测试库或凭证。
+
+## 第八阶段隔离验收 · 2026-12-15
+
+### 环境与证据
+
+- 分支 `yunb-creative-operation`，基线 `f59ee460642318187e67a8de525b074e69ad7c36`。隔离测试明确清空 SQL_DSN、LOG_SQL_DSN、MySQL 测试口令及邮件口令，Bun 使用 `--no-env-file`。没有改动 .env，没有加载其数据库连接。Go HTTP 夹具只用不同临时目录里的 SQLite 和回环模拟服务。Chrome 无头模式拦截非回环资源，各身份独立存储。未发真实邮件、调用付费模型、真实扣款或操作生产数据库。
+- `go test -count=1 -timeout 120s ./...` 和 `go test -race -count=1 -timeout 180s ./...` 均退出 0，各 11 个含测试的包通过。无测试的包只做编译。禁用了外部 MySQL 条件测试。
+- web/default 执行 `bun --no-env-file run build`、`bun --no-env-file run typecheck` 和以 .oxlintrc.json 检查 Git 变更中的 48 个 TS/TSX 文件，全部退出 0，最终 oxlint 无诊断。未将增量检查记为全仓 Lint。
+- Apifox 快捷请求使用 `127.0.0.1:38762`。`GET /api/status` 为 200。匿名 GET `/api/reach?page=home`、`/api/operation/content`、`/api/operation/content/analytics`、`/api/operation/segments`、`/api/messages/unread`、`/api/operation/messages/tasks` 均为 401。已登录普通用户访问管理接口为 403，运营角色审批及修改内容策略为 403，缺少同源写标记为 403。
+
+### 浏览器及接口集成
+
+测试入口 `operation_http_test.go` 的 `TestOperationHTTP`、`tests/operation-browser.mjs`。每套独立创建 `/tmp/yh2.XXXXXXXX` 测试目录，设置 YH_E2E_DIR，先生产构建再编译测试二进制；服务和浏览器使用相同的阶段变量。初次和 YH_RESTART=1 复跑之间停止 HTTP 进程并保留该套 SQLite，重启进程重新迁移与读库。第八阶段入口为 YH_REACH_E2E=1。首次与重启的服务端均输出 PASS，浏览器均退出 0。
+
+| 验证 | 结果和断言 |
+|---|---|
+| 内容管理 | `reach-ui-browser.mjs` 完成 Banner 创建、桌面与移动预览、送审、发布、暂停、恢复、归档及版本回读。复制稿默认禁用，旧 Revision 与越过送审被拒绝。置顶、优先级、未来开始、按页展示及总开关符合预期。 |
+| 安全与限频 | 拒绝 HTML、脚本、伪 PNG、SVG、外链、协议相对和编码跳转。受控图片命中用户 200，未命中 404。并行同一访问只获一窗，关闭互斥、刷新间隔及人群隔离通过。会员页真实打开弹窗、关闭后刷新无重复。 |
+| 专题 | 控制台添加、调整、删除组件并回读顺序，未发布专题被拒绝。同页可见但非活动受众无 Benefit。真实规则 12 改 17 后立即更新，暂停期间即使直接调用 claim 也被拒绝，恢复后仅到账 17，再次领取失败。 |
+| 分群 | `segment-browser.mjs` 验证组合条件预览、提交审核、过期版本、指定一人、首发固定、导出活动名单及暂停恢复。隔离内存驱动另验动态重算、过期余额、创作去重、客户端换码、活动预算、账户停用。 |
+| 统计 | 打开页面不直接产生有效曝光。提前点击、改访问号或版本、跨用户重放失败。同一 Banner 两次有效访问、两次点击，独立曝光和独立点击各一人。关联活动参与、完成、领奖各一人，发放和占用均 17。普通访问的创作、充值及会员转化全为零。重启夹具构造仅存在于 SQLite 的多条成功图片与已履约订单事实，同一用户三类转化各为一。未调用支付渠道或用真实交易验证。 |
+| 站内信 | `notification-browser.mjs` 验证投放审批、手工指定与分群、拒绝冒充资产消息、退订、重复到账通知去重、可配临期提醒、分类、跨用户已读拒绝、单条与全部已读、已读统计、定时批次在重启后投递两人。移动页无横向溢出。 |
+| 消息重试 | 另用临时内存 SQLite 驱动演练 17 类自动模板、手动消息和重扫，19 条无重复。88 人故障注入首批 40 条，第二批连续五次回滚，人工重试与重新初始化后 88 人各一条，失败与完成都有审计。该临时驱动未作为单元测试入库。 |
+| 库内复核 | 最终 SQLite `PRAGMA integrity_check` 为 ok，12 张新表，35 份内容快照。事件 open 3、close 2、read 1、view 3、click 2。消息 6 条，按收件人、事件和来源分组重复数 0，3 条完成审计。仅一笔活动奖励 paid 17。 |
+| 历史回归 | 第三阶段默认套件及 YH_BILLING_E2E、YH_GROWTH_E2E、YH_SHOP_E2E、YH_CANVAS_E2E 逐套首次与重启通过。覆盖签到、预算和重试、普通用户重定向、工作台及素材、图片与异步视频、凭证轮换、邀请码和兑换、邮箱与原站登录、旧 Cookie、模拟支付退款与会员、客户端授权防重放、画布节点部分失败及异常冻结恢复。 |
+
+首轮投放记录按钮与任务卡同名造成自动化定位冲突，已限定导航范围。增量检查提示字符串写法和条件括号，已修复后重跑。最终不保留本次临时库、构建的测试可执行文件、脚本中间文件或原始日志。没有进行 MySQL、PostgreSQL 实库、多实例压力、真实渠道、真实邮件、外部画布或可信安装验证。浏览器没有穷举每个版位、所有主题和设备组合。服务端签名可以拒绝无效访问重放，无法证明真人注视。
+
+## 第九阶段 · 9A 源码与方案
+
+核实 yunb-creative-operation f59ee4606 暂存区空，保留第七、第八阶段全部 120 项。已梳理画布 CanvasRun/Node、消费订单与导演生成记录、素材 TOS 私有归属、用户角色、会员、活动引擎、投放与站内信。方案见 COMMUNITY.md。
+
+- 数据与兼容性　作品、媒体、创作者资料、治理、模板版本和参赛结果独立。历史创作不回填。所有新总开关关闭，默认人工先审。
+- 接口与页面　计划 /community、/templates、/contests，复用 /operation、/rewards 与第八阶段站内跳转。
+- 验证与限制　静态核对。旧工作台透传、素材库源文件、缺少真实媒体的订单不能作为发布依据。外部 yunCanvas 未操作。
+- 续做　9B 独立作品快照，9C 互动和治理，9D 安全模板，9E 竞赛，9F 奖励与后台，9G 隔离验证。
+
+## 第九阶段 · 9B 作品广场与创作者资料
+
+model/community*.go、service/community.go、controller/community.go、router/community.go 接入本人成功结果、私有草稿、确认公开、撤回删除、分页广场和独立资料。前端 features/community 正在联调。
+
+- 数据与兼容性　新增 community_config、creator_profile_info、community_work_info、community_media_info，不回填。原图和封面分开保存。
+- 接口与页面　/community，GET /api/community/{config,sources,source,works,work,creator,cover/:id,media/:id,avatar/:id}，POST profile/save/submit/withdraw/delete。
+- 验证与限制　Go 五包空测试编译通过。仅支持可验证的导演记录、结算订单与安全媒体，未验收浏览器。
+- 续做　接入治理、屏蔽、消息并验证跨用户访问。
+
+## 第九阶段 · 9C 互动与内容治理
+
+model/community_write.go、community_query.go、notification*.go 和 features/community 实现审批、双向屏蔽、关系唯一键、评论回复、工单、站内提醒和超管策略。
+
+- 数据与兼容性　community_rel、community_comment_info、community_case_record、community_log，管理操作并写 operation_audit_log。
+- 接口与页面　/api/community/{like,follow,savepoint,block,comment,remove,report,appeal}；/api/operation/community/{policy,work,comment,creator,resolve,config,works,comments,cases,creators,stats}。
+- 验证与限制　Go 全仓和竞态首轮通过。隔离 HTTP 已验证越权拒绝、两用户审核、首次各 9 分。浏览器发布入口出现 500 边界页面，跟踪中。
+- 续做　继续核对模板市场和浏览器，消息需发布 community 自动模板。
+
+## 第九阶段 · 9D 免费模板与会员限制
+
+model/market*.go、service/market.go、controller/market.go、router/market.go 和 features/market 已实现可信来源、版本审核、独立副本、报价执行、有效使用核实。
+
+- 数据与兼容性　market_template_info、market_template_snapshot、market_favorite_rel、market_project_info、market_execution_record、market_usage_record。复用画布订单。
+- 接口与页面　/templates；GET /api/market、sources、projects；POST save/submit/withdraw/archive/favorite/copy/update/quote/run；/api/operation/market 下 approve/reject/hide/restore/quality/access。
+- 验证与限制　隔离 Chrome 通过模板清理、会员限制、改价、复制、执行结算、版本与有效使用。移动端发布时间格式错误已修复，稿件审核、下架恢复、点赞评论、申诉入口及屏蔽回归中，类型检查、增量 Lint 与构建复跑通过。
+- 续做　核对比赛与重启。未修改独立 yunCanvas，不支持任意第三方工作流导入。
+
+## 第九阶段 · 9E 比赛与排行榜
+
+model/contest*.go、controller/contest.go、router/contest.go、features/contest、tests/contest-browser.mjs 和 CREATIVE_CONTEST.md 落地投稿、投票、加权评审、锁榜和发奖重试。
+
+- 数据与兼容性　contest_info、contest_snapshot、contest_entry_record、contest_vote_record、contest_score_record、contest_result_snapshot、contest_prize_record。
+- 接口与页面　/contests；GET /api/contests[/:id] 和 /api/operation/contests[/:id]；用户 POST enter/vote/score；运营 POST create/edit/submit/reject/publish/pause/resume/cancel/settle/award。
+- 验证与限制　隔离 Chrome 验证跨用户投稿拒绝、同票并发、重复评分拒绝、两件作品 9920/5200、预算降至 30 待发、恢复 37 后只发一次且沿用原 5 天规则，重启后记录一致。
+- 续做　补原活动时间复核及联动规则复核，执行旧阶段回归。
+
+## 第九阶段 · 9F 创作者激励和推广联动
+
+model/activity_creator.go、activity*.go、controller/operation.go 和 features/operation 复用已有活动、风控、奖励与账本。十类创作者规则以审核、荣誉、有效模板使用与比赛为依据。累计目标按多条可叠加规则配置。未到账资格支持管理员撤销，已到账按原人工调账审批和审计处理。
+
+- 数据与兼容性　复用活动版本、进度、奖励、审计及积分表，没有独立积分账户。
+- 接口与页面　/operation 增加九个社区菜单。现有运营投放和消息目标支持 /community?work=w<ID>、/templates?template=t<ID>、/contests?contest=c<ID>。
+- 验证与限制　浏览器验证两笔首次作品各 9 分、比赛 37 分、社区统计累计实发 55 分及站内提醒。未逐项验证十类奖励。
+- 续做　按用户指令暂停后续开发；续做时复核比赛原活动有效期和多作品参赛资格。
+
+## 第九阶段 · 9G 暂停交付检查点
+
+按用户最新指令保存第七至九阶段现状并推送开发分支。起点 f59ee4606，保留前两阶段所有 120 个改动路径。此处记录暂停时的验证范围。
+
+- 数据与兼容性　本轮新增社区 8 表、模板 6 表、比赛 7 表。只使用隔离 SQLite，未执行真实 MySQL/PostgreSQL 迁移。
+- 接口与页面　operation_http_test.go、tests/{operation,community,social,market,contest}-browser.mjs，使用回环模拟服务。
+- 验证与限制　Go 全仓和 race 首轮通过，前端类型、增量 Lint、生产构建通过。第 3–9 阶段浏览器套件均退出 0，覆盖账户、旧创作、积分、会员、画布、触达、社区、模板和比赛，重启验证通过。未跑独立 yunCanvas、真实模型、真实支付或邮件。
+- 续做　暂停点尚未完成最终安全复核、全部修改后的全套重跑、Apifox 复核与正式验收。恢复时先核对分支和未提交状态，不进入第十阶段。

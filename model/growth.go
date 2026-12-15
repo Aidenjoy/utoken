@@ -30,18 +30,28 @@ func (Invitation) TableName() string { return "invitation_rel" }
 
 // validateGrowth 新活动必须设置个人上限和预算，客户端身份未接入时禁止发布。
 func (r ActivityRule) validateGrowth() error {
-	if r.Category == "client" {
-		return ErrOperation
+	switch r.Kind {
+	case "canvas_daily":
+		if r.Period != "daily" {
+			return ErrOperation
+		}
+	case "canvas_total":
+		if r.Period != "cumulative" {
+			return ErrOperation
+		}
+	case "canvas_streak":
+		_, _, err := r.canvasMilestone(0)
+		return err
 	}
-	if !slices.Contains([]string{"invitation", "voucher", "bulk", "creative_streak"}, r.Kind) {
+	if !slices.Contains([]string{"invitation", "client_invite", "voucher", "bulk", "creative_streak"}, r.Kind) {
 		return nil
 	}
-	if r.UserTotal < r.Amount || r.Source != "" || r.Model != "" || r.Category == "payment" {
+	if r.UserTotal < r.Amount || r.Source != "" && r.Kind != "client_invite" || r.Model != "" || r.Category == "payment" {
 		return ErrOperation
 	}
 	switch r.Kind {
-	case "invitation":
-		if r.Category != "invite" || r.BindDays < 1 || r.BindDays > 36500 || !validLimits(r.FriendPoints, r.InviteDaily, r.InviteTotal) || r.InviteDaily < 1 || r.InviteTotal < 1 || !slices.Contains([]string{"login", "first_creation", "task"}, r.Trigger) || r.Trigger == "task" && !codePattern.MatchString(r.TaskCode) || r.FriendPoints > r.UserTotal {
+	case "invitation", "client_invite":
+		if r.Kind == "invitation" && r.Category != "invite" || r.BindDays < 1 || r.BindDays > 36500 || !validLimits(r.FriendPoints, r.InviteDaily, r.InviteTotal) || r.InviteDaily < 1 || r.InviteTotal < 1 || !slices.Contains([]string{"login", "first_creation", "task"}, r.Trigger) || r.Trigger == "task" && !codePattern.MatchString(r.TaskCode) || r.FriendPoints > r.UserTotal {
 			return ErrOperation
 		}
 		if _, err := r.inviteAmount(0); err != nil {
@@ -419,6 +429,16 @@ func GrowthSummary(ctx context.Context, uid int, self bool) (map[string]any, err
 	}
 	out["Granted"] = amounts.Granted
 	out["Reserved"] = amounts.Reserved
+	// 按实际发放关联的可信事件统计，避免活动后续调价或改名改变历史报表。
+	var canvasPaid int64
+	if err := db.Table("activity_reward_record AS w").
+		Joins("JOIN activity_progress_record AS p ON p.id=w.participation_id").
+		Joins("JOIN activity_event_record AS e ON e.id=p.event_id").
+		Where("w.status=? AND e.source=?", "paid", "canvas").
+		Select("COALESCE(SUM(w.amount),0)").Scan(&canvasPaid).Error; err != nil {
+		return nil, err
+	}
+	out["CanvasPaid"] = canvasPaid
 	var cfg OperationConfig
 	if err := db.First(&cfg).Error; err != nil {
 		return nil, err

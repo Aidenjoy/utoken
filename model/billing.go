@@ -28,6 +28,7 @@ var modelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$`)
 
 // BillingPolicy 同一时区与币种的消费总限额，零值不开放积分。
 type BillingPolicy struct {
+	Canvas, Text, Audio, ASR                                bool
 	Enabled, Legacy, Image, Video, Director, Workbench      bool
 	Default                                                 string
 	Users                                                   []int
@@ -61,7 +62,20 @@ func (PlatformService) TableName() string { return "platform_service_snapshot" }
 
 // ModelPrice 价格版本按服务、模型、能力和规格唯一匹配，成本按人民币分。
 type ModelPrice struct {
-	MemberOnly bool `gorm:"column:is_member_only"`
+	CanvasMode                                        string `gorm:"size:24"`
+	InputLimit, InputPrice, InputCost                 int64
+	LimitCharge                                       bool `gorm:"column:is_limit_charge"`
+	LimitDaily                                        bool `gorm:"column:is_limit_daily"`
+	AllowFree                                         bool `gorm:"column:is_allow_free"`
+	Promote                                           bool `gorm:"column:is_promote"`
+	LevelDiscount                                     bool `gorm:"column:is_level_discount"`
+	RestrictSources                                   bool `gorm:"column:is_restrict_sources"`
+	MaxCharge, UserDaily, FreeDaily                   int64
+	PromoStart, PromoEnd, PromoPrice, PromoInputPrice int64
+	Level                                             string `gorm:"size:64"`
+	LevelRate                                         int
+	Sources                                           ConfigJSON[[]string] `gorm:"type:text"`
+	MemberOnly                                        bool                 `gorm:"column:is_member_only"`
 	PointAudit
 	Code                                                                     string `gorm:"size:60;uniqueIndex:uk_model_price_snapshot_code_revision"`
 	Revision                                                                 int64  `gorm:"uniqueIndex:uk_model_price_snapshot_code_revision"`
@@ -85,6 +99,9 @@ type BillingChange struct {
 func InitBilling() error {
 	billingReady.Store(false)
 	if err := DB.AutoMigrate(&BillingConfig{}, &PlatformService{}, &ModelPrice{}, &ConsumeOrder{}, &ConsumeLog{}, &ImageInput{}, &UserMembership{}); err != nil {
+		return err
+	}
+	if err := InitCanvas(); err != nil {
 		return err
 	}
 	c := BillingConfig{PointAudit: pointAudit("system"), Scope: "platform", Revision: 1}
@@ -221,7 +238,7 @@ func SaveBilling(ctx context.Context, actor *User, kind string, in BillingChange
 			if p.Business == "" {
 				p.Business = "director"
 			}
-			if p.Business != "director" && (p.Business != "workbench" || p.Capability != "image" || p.Maximum != 1) {
+			if p.Business != "director" && p.Business != "canvas" && (p.Business != "workbench" || p.Capability != "image" || p.Maximum != 1) {
 				return ErrBilling
 			}
 			p.Mode = "points"
@@ -243,11 +260,11 @@ func SaveBilling(ctx context.Context, actor *User, kind string, in BillingChange
 			if old.Revision != in.Revision {
 				return ErrRevision
 			}
-			if old.ID != 0 && (p.Business != old.Business || p.Model != old.Model || p.Spec != old.Spec || p.Service != old.Service || p.Capability != old.Capability) {
+			if old.ID != 0 && (p.Business != old.Business || p.Model != old.Model || p.Spec != old.Spec || p.Service != old.Service || p.Capability != old.Capability || p.CanvasMode != old.CanvasMode) {
 				return ErrBilling
 			}
 			var count int64
-			if err := tx.Model(&ModelPrice{}).Where("service=? AND model=? AND capability=? AND spec=? AND business=? AND code<>?", p.Service, p.Model, p.Capability, p.Spec, p.Business, p.Code).Count(&count).Error; err != nil || count > 0 {
+			if err := tx.Model(&ModelPrice{}).Where("service=? AND model=? AND capability=? AND spec=? AND business=? AND COALESCE(canvas_mode, '')=? AND code<>?", p.Service, p.Model, p.Capability, p.Spec, p.Business, p.CanvasMode, p.Code).Count(&count).Error; err != nil || count > 0 {
 				return ErrBilling
 			}
 			p.Revision = old.Revision + 1
@@ -269,13 +286,28 @@ func SaveBilling(ctx context.Context, actor *User, kind string, in BillingChange
 
 // Calculate 校验实际数量/秒数与精确规格。套餐按固定最大数量，采购预算按张或秒。
 func (p ModelPrice) Calculate(n int64) (int64, int64, error) {
-	if n < 1 || n > p.Maximum || p.Price < 1 || p.Cost < 1 || p.Minimum < 0 {
+	if n < 1 || n > p.Maximum || p.Price < 1 || p.Cost < 1 || p.Minimum < 0 || !p.validCanvasPricing() {
 		return 0, 0, ErrBilling
 	}
 	switch p.Capability {
+	case "text":
+		if p.Business != "canvas" || p.Spec != "standard" || p.Maximum > 131072 {
+			return 0, 0, ErrBilling
+		}
+		if p.Unit == "token" {
+			return p.tokenCost(p.InputLimit, n)
+		}
+		if p.Unit != "call" {
+			return 0, 0, ErrBilling
+		}
+		n = 1
+	case "audio", "asr":
+		if p.Business != "canvas" || p.Maximum != 1 || p.Unit != "call" || p.Capability == "audio" && !voicePattern.MatchString(p.Spec) || p.Capability == "asr" && p.Spec != "wav" {
+			return 0, 0, ErrBilling
+		}
 	case "image":
 		validSpec := slices.Contains([]string{"1024x1024", "1024x1536", "1536x1024"}, p.Spec)
-		if p.Business == "workbench" {
+		if p.Business == "workbench" || p.Business == "canvas" {
 			width, height, ok := strings.Cut(p.Spec, "x")
 			w, e := strconv.Atoi(width)
 			h, f := strconv.Atoi(height)

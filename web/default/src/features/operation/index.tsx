@@ -6,6 +6,11 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { CommunityAdmin } from '@/features/community'
+import { ContestAdmin } from '@/features/contest'
+import { MarketAdmin } from '@/features/market'
+import { NotificationAdmin } from '@/features/notifications'
+import { ReachAdmin } from '@/features/reach/ReachAdmin'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { Accounts } from './Accounts'
@@ -21,16 +26,11 @@ import {
   write,
 } from './lib/api'
 import { categories } from './lib/schema'
+import { ReachAnalytics } from './ReachAnalytics'
 import { type Actions, Points, Records } from './Records'
+import { Segments } from './Segments'
 
-const growthTabs = [
-  'growth',
-  'invites',
-  'vouchers',
-  'redeemed',
-  'deliveries',
-  'promotion',
-]
+const growthTabs = ['growth', 'invites', 'vouchers', 'redeemed', 'deliveries']
 
 const commerceTabs = [
   'products',
@@ -40,7 +40,25 @@ const commerceTabs = [
   'finance',
   'channels',
 ]
+const contentTabs = ['content', 'banner', 'popup', 'notice', 'campaign']
+const messageTabs = ['messages', 'templates', 'notification_deliveries']
+const communityTabs = [
+  'works',
+  'creators',
+  'moderation',
+  'reports',
+  'boards',
+  'community_stats',
+]
 const tabs = [
+  ...communityTabs,
+  'market',
+  'contests',
+  'creator_rewards',
+  ...contentTabs,
+  'segments',
+  ...messageTabs,
+  'analytics',
   'accounts',
   ...commerceTabs,
   ...growthTabs,
@@ -51,6 +69,8 @@ const tabs = [
   'policy',
   'costs',
   'activities',
+  'canvas_activities',
+  'promotion',
   'tasks',
   'points',
   'users',
@@ -70,6 +90,10 @@ export function Operations({ role }: { role: number }) {
   const { t } = useTranslation()
   const uid = useAuthStore((s) => s.auth.user?.id) ?? 0
   const [tab, open] = useState('overview')
+  let scope: 'canvas' | 'client' | 'creator' | undefined
+  if (tab === 'creator_rewards') scope = 'creator'
+  if (tab === 'promotion') scope = 'client'
+  if (tab === 'canvas_activities') scope = 'canvas'
   const [saved, markSaved] = useState(0)
   const [selected, pick] = useState('')
   const client = useQueryClient()
@@ -149,6 +173,24 @@ export function Operations({ role }: { role: number }) {
         {config.error && <p role='alert'>{config.error.message}</p>}
         {config.data && (
           <div key={tab}>
+            {communityTabs.includes(tab) && (
+              <CommunityAdmin uid={uid} role={role} tab={tab} />
+            )}
+            {tab === 'market' && <MarketAdmin uid={uid} role={role} />}
+            {tab === 'contests' && <ContestAdmin uid={uid} role={role} />}
+            {contentTabs.includes(tab) && (
+              <ReachAdmin uid={uid} role={role} tab={tab} />
+            )}
+            {messageTabs.includes(tab) && (
+              <NotificationAdmin
+                uid={uid}
+                role={role}
+                tab={tab === 'notification_deliveries' ? 'deliveries' : tab}
+              />
+            )}
+            {tab === 'segments' && <Segments uid={uid} role={role} />}
+            {tab === 'analytics' && <ReachAnalytics uid={uid} />}
+
             {tab === 'accounts' && <Accounts uid={uid} role={role} />}
             {commerceTabs.includes(tab) && (
               <Commerce uid={uid} role={role} tab={tab} />
@@ -165,11 +207,18 @@ export function Operations({ role }: { role: number }) {
             {['overview', 'statistics'].includes(tab) && (
               <Summary uid={uid} stats={tab === 'statistics'} />
             )}
-            {['activities', 'tasks'].includes(tab) && (
+            {[
+              'activities',
+              'tasks',
+              'canvas_activities',
+              'promotion',
+              'creator_rewards',
+            ].includes(tab) && (
               <Campaigns
                 {...p}
                 config={config.data}
                 task={tab === 'tasks'}
+                scope={scope}
                 saved={saved}
               />
             )}
@@ -265,7 +314,12 @@ function Summary({ uid, stats }: { uid: number; stats: boolean }) {
 
 // Campaigns shares one rule editor between campaigns and their associated tasks.
 function Campaigns(
-  p: Actions & { config: Config; task: boolean; saved: number }
+  p: Actions & {
+    config: Config
+    task: boolean
+    saved: number
+    scope?: 'canvas' | 'client' | 'creator'
+  }
 ) {
   const { t } = useTranslation()
   const list = useOperation<Campaign[]>('activities', p.uid)
@@ -276,6 +330,7 @@ function Campaigns(
   const [page, turn] = useState(0)
   const rows = (list.data ?? []).filter(
     (a) =>
+      (!p.scope || a.Rule.Data.Category === p.scope) &&
       (!status || a.Runtime === status) &&
       [a.Rule.Data.Name, a.Rule.Data.Task, a.Code]
         .join(' ')
@@ -285,6 +340,7 @@ function Campaigns(
   if (editing && editing.stamp === p.saved) {
     return (
       <Editor
+        scope={p.scope}
         config={p.config}
         item={editing.a}
         propose={p.role === 5 && !!editing.a && editing.a.Status !== 'draft'}
@@ -307,6 +363,23 @@ function Campaigns(
   }
   return (
     <div className='space-y-4'>
+      {p.scope === 'client' && (
+        <p>{t('Client identity is unverified. Publishing is disabled.')}</p>
+      )}
+      {p.scope === 'creator' && (
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Use stackable cumulative rules for milestones. For creator growth, the model filter matches an awarded honor. Contest prizes require automatic delivery to all eligible entrants.'
+          )}
+        </p>
+      )}
+      {p.scope === 'canvas' && (
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Only verified canvas results count. A workflow requires every node to succeed.'
+          )}
+        </p>
+      )}
       <div className='flex flex-wrap gap-2'>
         <Input
           className='max-w-xs'
@@ -358,9 +431,16 @@ function Campaigns(
         const buttons: string[] = []
         const proposal = a.Proposal?.Data
         if (proposal && p.role >= 10) buttons.push('accept', 'decline')
-        if (a.Status === 'draft') buttons.push('submit')
+        if (a.Status === 'draft' && r.Category !== 'client') {
+          buttons.push('submit')
+        }
         if (p.role >= 10) {
-          if (['draft', 'submitted'].includes(a.Status)) buttons.push('publish')
+          if (
+            r.Category !== 'client' &&
+            ['draft', 'submitted'].includes(a.Status)
+          ) {
+            buttons.push('publish')
+          }
           if (a.Status === 'submitted') buttons.push('reject')
           if (a.Status === 'published') buttons.push('pause')
           if (a.Status === 'paused') buttons.push('resume')
@@ -390,14 +470,15 @@ function Campaigns(
                 {r.Expiry === 'days' && String(r.Days)}
               </strong>
             </div>
-            {[
-              'image',
-              'video',
-              'creation',
-              'model',
-              'first_image',
-              'first_video',
-            ].includes(String(r.Kind)) && (
+            {(r.Category === 'canvas' ||
+              [
+                'image',
+                'video',
+                'creation',
+                'model',
+                'first_image',
+                'first_video',
+              ].includes(String(r.Kind))) && (
               <p className='text-sm text-amber-700 dark:text-amber-300'>
                 {t(
                   'Check reward caps against the lowest points price before publishing.'
@@ -575,7 +656,8 @@ function Settings(p: Actions & { risk: boolean; config: Config }) {
               <label key={k} className='flex items-center gap-2 text-sm'>
                 <input
                   type='checkbox'
-                  checked={active.includes(k)}
+                  disabled={k === 'client'}
+                  checked={k !== 'client' && active.includes(k)}
                   onChange={(e) =>
                     set({
                       ...v,

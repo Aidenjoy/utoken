@@ -11,10 +11,12 @@ import { instant } from './api'
 
 type Order = {
   ID: string
+  Capability: string
   Model: string
   Spec: string
   Status: string
   Price: number
+  InputPrice: number
   Unit: string
   Quantity: number
   Points: number
@@ -91,7 +93,14 @@ export function Consumption({ compact = false }: { compact?: boolean }) {
           </div>
           <div className='text-muted-foreground'>
             #{o.ID} · {new Date(o.Created).toLocaleString()} · {o.Price} /{' '}
-            {t(`Billing ${o.Unit}`)} · {t('Billing Quantity')} {o.Quantity}
+            {t(`Billing ${o.Unit}`)}
+            {o.Unit === 'token' && (
+              <>
+                {' '}
+                · {t('Billing InputPrice')} {o.InputPrice}
+              </>
+            )}{' '}
+            · {t('Billing Quantity')} {o.Quantity}
           </div>
           <p>
             {t('Billing Points')} {o.Points} · {t('Billing Settled')}{' '}
@@ -118,17 +127,23 @@ export function Consumption({ compact = false }: { compact?: boolean }) {
               {t('Cancel')}
             </Button>
           )}
-          {o.Results?.map((url, i) => (
-            <a
-              key={url}
-              href={url}
-              target='_blank'
-              rel='noreferrer'
-              className='me-3 underline'
-            >
-              {t('Open result')} {i + 1} ↗
-            </a>
-          ))}
+          {o.Results?.map((url, i) =>
+            ['text', 'asr'].includes(o.Capability) ? (
+              <p key={o.ID} className='break-words whitespace-pre-wrap'>
+                {url}
+              </p>
+            ) : (
+              <a
+                key={url}
+                href={url}
+                target='_blank'
+                rel='noreferrer'
+                className='me-3 underline'
+              >
+                {t('Open result')} {i + 1} ↗
+              </a>
+            )
+          )}
         </article>
       ))}
       {!compact && (

@@ -19,7 +19,7 @@ type RewardDecision struct {
 	Action, Reason, RequestID string
 }
 
-// SettleReward 领取、审核和后台自动发放共用同一事务。旧资格不受后续上下架影响。
+// SettleReward 领取、审核和后台自动发放共用同一事务。暂停期间冻结主动领取，保留既有资格及原截止时间。
 func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, error) {
 	var w Reward
 	var failed bool
@@ -46,8 +46,25 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 			if actor == nil || w.UserID != actor.Id || prior != "claim" || slices.Contains(c.Settings.Data.Blacklist, actor.Id) {
 				return ErrOperation
 			}
+			// 与暂停、恢复共用 operationTx 锁，避免从其他入口绕开暂停。
+			var activity Activity
+			if err := tx.Select("id", "status").First(&activity, w.ActivityID).Error; err != nil {
+				return err
+			}
+			if activity.Status == "paused" {
+				return ErrOperation
+			}
 		case "approve", "cancel":
-			if !admin || prior != "review" {
+			if !admin {
+				return ErrOperation
+			}
+			if prior != "review" {
+				var e ActivityEvent
+				if d.Action != "cancel" || tx.Where("id IN (?) AND source='creator'", tx.Model(&Participation{}).Select("event_id").Where("id=?", w.ParticipationID)).First(&e).Error != nil {
+					return ErrOperation
+				}
+			}
+			if d.Action == "approve" && prior != "review" {
 				return ErrOperation
 			}
 		case "retry":
@@ -77,6 +94,23 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 			var version ActivityVersion
 			if err := tx.Where("activity_id=? AND revision=?", w.ActivityID, w.Revision).First(&version).Error; err != nil {
 				return err
+			}
+			if version.Rule.Data.Category == "client" {
+				return ErrOperation
+			}
+			if version.Rule.Data.Category == "creator" {
+				var e ActivityEvent
+				if err := tx.Where("id IN (?)", tx.Model(&Participation{}).Select("event_id").Where("id=?", w.ParticipationID)).First(&e).Error; err != nil {
+					return err
+				}
+				if e.Source == "creator" && (!creatorEligible(tx, e) || slices.Contains(c.Settings.Data.Blacklist, w.UserID)) {
+					if actor != nil {
+						return ErrOperation
+					}
+					w.Status = "review"
+					w.Failure = "creator eligibility requires review"
+					break
+				}
 			}
 			result, err := applyPointsOn(tx, w.UserID, w.UserID, PointCommand{Action: "grant", Source: "activity", Scope: version.Rule.Data.PointScope, RequestKey: fmt.Sprintf("reward_%d", w.ID), Amount: w.Amount, ExpiresAt: w.ExpiresAt})
 			w.Attempts++

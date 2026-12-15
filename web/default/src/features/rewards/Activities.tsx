@@ -35,7 +35,12 @@ function Calendar({ item }: { item: Benefit }) {
   return (
     <div className='space-y-2'>
       <p className='text-xs'>
-        {t('Consecutive days')} · {item.Streak} · {item.Rule.Zone}
+        {t(
+          item.Rule.Kind === 'canvas_streak'
+            ? 'Consecutive active days'
+            : 'Consecutive days'
+        )}{' '}
+        · {item.Streak} · {item.Rule.Zone}
       </p>
       <div className='grid grid-cols-7 gap-1'>
         {Array.from({ length: 7 }, (_, i) => {
@@ -116,7 +121,7 @@ function ActivityCard({
           </p>
         )}
       </div>
-      {check && <Calendar item={b} />}
+      {(check || r.Kind === 'canvas_streak') && <Calendar item={b} />}
       <div>
         <div className='mb-1 flex justify-between text-xs'>
           <span>
@@ -155,6 +160,14 @@ function ActivityCard({
           >
             {t('Participate')}
           </Button>
+        )}
+        {can && r.Category === 'canvas' && (
+          <Link
+            className='bg-primary text-primary-foreground rounded-lg px-4 py-2'
+            to='/canvas'
+          >
+            {t('Open canvas')} →
+          </Link>
         )}
         {can && studio && (
           <Link
@@ -204,6 +217,7 @@ export function Activities() {
         group = 'Daily rewards'
       }
       if (creative.has(r.Kind)) group = 'Creative tasks'
+      if (r.Category === 'canvas') group = 'Canvas tasks'
       if (['welcome', 'first_image', 'first_video'].includes(r.Kind)) {
         group = 'Newcomer rewards'
       }

@@ -23,6 +23,10 @@ type Entry = Row & {
   Code: string
   Revision: number
   Models?: { Data: string[] }
+  Sources?: { Data: string[] | null }
+  Business?: string
+  Capability?: string
+  Unit?: string
   Status: string
   Model?: string
   Service?: string
@@ -57,6 +61,53 @@ const priceFields = [
   'MemberOnly',
   'Status',
 ]
+const canvasSettings = [
+  'LimitCharge',
+  'MaxCharge',
+  'LimitDaily',
+  'UserDaily',
+  'AllowFree',
+  'FreeDaily',
+  'LevelDiscount',
+  'Level',
+  'LevelRate',
+  'Promote',
+  'PromoStart',
+  'PromoEnd',
+  'PromoPrice',
+  'RestrictSources',
+  'Sources',
+]
+const tokenFields = ['InputLimit', 'InputPrice', 'InputCost', 'PromoInputPrice']
+const sources = [
+  'purchase',
+  'member',
+  'bonus',
+  'activity',
+  'voucher',
+  'manual',
+  'legacy',
+]
+const canvasUnits: Record<string, string[]> = {
+  image: ['image', 'call', 'package'],
+  video: ['second', 'call', 'package'],
+  text: ['call', 'token'],
+  audio: ['call'],
+  asr: ['call'],
+}
+
+// 收窄动态表单范围，导演、工作台价目不能夹带画布规则。
+function pricingFields(business?: string, capability?: string, unit?: string) {
+  if (business !== 'canvas') return priceFields
+  const mode = capability === 'video' || capability === 'image'
+  return [
+    ...priceFields.flatMap((k) =>
+      k === 'Capability' && mode ? [k, 'CanvasMode'] : [k]
+    ),
+    ...canvasSettings,
+    ...(unit === 'token' ? tokenFields : []),
+  ]
+}
 const policyFields = [
   'Enabled',
   'Legacy',
@@ -64,6 +115,10 @@ const policyFields = [
   'Video',
   'Director',
   'Workbench',
+  'Canvas',
+  'Text',
+  'Audio',
+  'ASR',
   'Default',
   'Users',
   'BlockedModels',
@@ -75,6 +130,12 @@ const policyFields = [
   'UserJobs',
 ]
 const switches = new Set([
+  'LimitCharge',
+  'LimitDaily',
+  'AllowFree',
+  'Promote',
+  'LevelDiscount',
+  'RestrictSources',
   'MemberOnly',
   'Enabled',
   'Legacy',
@@ -82,8 +143,20 @@ const switches = new Set([
   'Video',
   'Director',
   'Workbench',
+  'Canvas',
+  'Text',
+  'Audio',
+  'ASR',
 ])
 const numbers = new Set([
+  'MaxCharge',
+  'UserDaily',
+  'FreeDaily',
+  'LevelRate',
+  'PromoStart',
+  'PromoEnd',
+  'PromoPrice',
+  ...tokenFields,
   'Rate',
   'DailyCost',
   'Jobs',
@@ -99,7 +172,8 @@ const numbers = new Set([
 ])
 const choices: Record<string, string[]> = {
   Status: ['off', 'on'],
-  Business: ['director', 'workbench'],
+  Business: ['director', 'workbench', 'canvas'],
+  CanvasMode: ['', 'img2img', 'edit', 'expand'],
   Capability: ['image', 'video'],
   Spec: [
     '1024x1024',
@@ -132,7 +206,7 @@ const choices: Record<string, string[]> = {
 // Billing loads only the current console section. Orders and costs have separate read projections.
 export function Billing(p: Props) {
   if (p.tab === 'orders' || p.tab === 'costs') return <BillingOrders {...p} />
-  return <Configuration {...p} />
+  return <Configuration key={p.tab} {...p} />
 }
 
 // Configuration never stores the secret in component state, mutation cache or confirmation text.
@@ -149,6 +223,13 @@ function Configuration({ tab, role, uid, refresh }: Props) {
   const [busy, setBusy] = useState(false)
   const [info, show] = useState('')
   const [service, pick] = useState('')
+  const [pricing, setPricing] = useState<{
+    business: string
+    capability: string
+    unit: string
+  }>({ business: 'director', capability: 'image', unit: 'call' })
+  const { business, capability, unit } = pricing
+  const canvas = tab === 'price' && business === 'canvas'
   if (list.error || directory.error) {
     return <p role='alert'>{t('Records unavailable')}</p>
   }
@@ -167,7 +248,19 @@ function Configuration({ tab, role, uid, refresh }: Props) {
     string,
     string[]
   >
-  let fields = priceFields
+  if (canvas) {
+    options.Capability = Object.keys(canvasUnits)
+    options.Unit = canvasUnits[capability]
+    if (capability === 'video') {
+      options.CanvasMode = ['', 'i2v']
+      options.Spec = ['480p', '720p', '1080p']
+    }
+    if (capability === 'image') delete options.Spec
+    if (capability === 'text') options.Spec = ['standard']
+    if (capability === 'audio') delete options.Spec
+    if (capability === 'asr') options.Spec = ['wav']
+  }
+  let fields = pricingFields(business, capability, unit)
   if (policy) fields = policyFields
   if (services) fields = serviceFields
   const canEdit = role === 100 || (!services && role >= 10)
@@ -178,7 +271,8 @@ function Configuration({ tab, role, uid, refresh }: Props) {
     for (const k of fields) {
       const v = String(fd.get(k) ?? '').trim()
       if (k === 'Key') continue
-      if (numbers.has(k)) row[k] = Number(v)
+      if (k === 'Sources') row[k] = { Data: fd.getAll(k) }
+      else if (numbers.has(k)) row[k] = Number(v)
       else if (switches.has(k)) row[k] = fd.has(k)
       else if (
         ['Users', 'Models', 'BlockedLegacy', 'BlockedModels'].includes(k)
@@ -224,6 +318,7 @@ function Configuration({ tab, role, uid, refresh }: Props) {
       }
       form.reset()
       setEdit(undefined)
+      setPricing({ business: 'director', capability: 'image', unit: 'call' })
       pick('')
       show('')
       await refresh()
@@ -237,7 +332,14 @@ function Configuration({ tab, role, uid, refresh }: Props) {
   return (
     <section className='space-y-4'>
       {services && <p>{t('Only verified platform accounts are permitted.')}</p>}
-      {tab === 'price' && (
+      {canvas && (
+        <p className='text-sm'>
+          {t(
+            'Canvas pricing uses CNY cents. For tokens, price and cost are per 1,000 output tokens. Set input rates separately. Preview uses the standard price before discounts.'
+          )}
+        </p>
+      )}
+      {tab === 'price' && !canvas && (
         <p>
           {t(
             'CNY cents per image or second. Check creation rewards before publishing.'
@@ -257,7 +359,47 @@ function Configuration({ tab, role, uid, refresh }: Props) {
             let value = values[k]
             if (k === 'Models') value = edit?.Models?.Data
             if (Array.isArray(value)) value = value.join(',')
-            const label = t(`Billing ${k}`)
+            let label = t(`Billing ${k}`)
+            if (canvas && k === 'Spec' && capability === 'image') {
+              label = t('Image size in pixels, e.g. 1024x1024')
+            }
+            if (canvas && k === 'Spec' && capability === 'audio') {
+              label = t('Voice ID for MP3 output')
+            }
+            if (canvas && k === 'Maximum' && capability === 'text') {
+              label = t('Maximum output tokens')
+            }
+            if (
+              canvas &&
+              k === 'Maximum' &&
+              ['audio', 'asr'].includes(capability)
+            ) {
+              label = t('Calls')
+              value = 1
+            }
+            if (k === 'Sources') {
+              return (
+                <fieldset
+                  key={k}
+                  className='col-span-full flex flex-wrap gap-4 text-sm'
+                >
+                  <legend className='mb-2'>{label}</legend>
+                  {sources.map((source) => (
+                    <label key={source} className='flex items-center gap-2'>
+                      <input
+                        name={k}
+                        type='checkbox'
+                        value={source}
+                        defaultChecked={
+                          edit?.Sources?.Data?.includes(source) ?? false
+                        }
+                      />
+                      {t(`Point source ${source}`)}
+                    </label>
+                  ))}
+                </fieldset>
+              )
+            }
             if (switches.has(k)) {
               return (
                 <label key={k} className='flex items-center gap-2'>
@@ -270,6 +412,14 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                 </label>
               )
             }
+            let selectKey = k
+            if (k === 'Model') selectKey = service
+            if (k === 'Capability') selectKey = business
+            if (['Spec', 'CanvasMode', 'Unit'].includes(k)) {
+              selectKey = business + capability + k
+            }
+            if (k === 'Capability') value = capability
+            if (k === 'Unit') value = unit
             let type = 'text'
             if (numbers.has(k)) type = 'number'
             if (k === 'Key') type = 'password'
@@ -280,27 +430,61 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                   <select
                     className={selectClass}
                     name={k}
-                    key={k === 'Model' ? service : k}
-                    required
-                    defaultValue={String(value ?? options[k][0] ?? '')}
+                    key={selectKey}
+                    required={k !== 'CanvasMode'}
+                    defaultValue={String(
+                      options[k].includes(String(value))
+                        ? value
+                        : (options[k][0] ?? '')
+                    )}
                     onChange={(e) => {
-                      if (k === 'Service') pick(e.target.value)
+                      const selected = e.target.value
+                      if (k === 'Service') pick(selected)
+                      if (k === 'Business') {
+                        setPricing({
+                          business: selected,
+                          capability: 'image',
+                          unit: selected === 'canvas' ? 'image' : 'call',
+                        })
+                      }
+                      if (k === 'Capability') {
+                        setPricing({
+                          ...pricing,
+                          capability: selected,
+                          unit: canvas ? canvasUnits[selected][0] : 'call',
+                        })
+                      }
+                      if (k === 'Unit') {
+                        setPricing({ ...pricing, unit: selected })
+                      }
                     }}
                   >
-                    {options[k].map((x) => (
-                      <option key={x} value={x}>
-                        {choices[k] && k !== 'Spec' ? t(`Billing ${x}`) : x}
-                      </option>
-                    ))}
+                    {options[k].map((x) => {
+                      let text = x
+                      if (choices[k] && k !== 'Spec') {
+                        text = x ? t(`Billing ${x}`) : t('Text prompt only')
+                      }
+                      return (
+                        <option key={x} value={x}>
+                          {text}
+                        </option>
+                      )
+                    })}
                   </select>
                 ) : (
                   <Input
+                    key={k === 'Spec' || k === 'Maximum' ? capability : k}
                     autoComplete='off'
                     type={type}
                     min={0}
                     name={k}
                     defaultValue={String(value ?? '')}
-                    readOnly={k === 'Code' && !!edit}
+                    readOnly={
+                      (k === 'Code' && !!edit) ||
+                      (canvas &&
+                        k === 'Maximum' &&
+                        ['audio', 'asr'].includes(capability))
+                    }
                     required={
                       ![
                         'Users',
@@ -309,6 +493,8 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                         'Rate',
                         'Minimum',
                         'Effective',
+                        ...canvasSettings,
+                        'PromoInputPrice',
                       ].includes(k) && !(k === 'Key' && edit)
                     }
                   />
@@ -318,7 +504,9 @@ function Configuration({ tab, role, uid, refresh }: Props) {
           })}
           {tab === 'price' && (
             <label>
-              {t('Billing Quantity')}
+              {canvas
+                ? t('Preview units or maximum output tokens')
+                : t('Billing Quantity')}
               <Input name='Quantity' type='number' defaultValue={1} min={1} />
             </label>
           )}
@@ -350,6 +538,11 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                 variant='outline'
                 onClick={() => {
                   setEdit(undefined)
+                  setPricing({
+                    business: 'director',
+                    capability: 'image',
+                    unit: 'call',
+                  })
                   pick('')
                 }}
               >
@@ -372,21 +565,28 @@ function Configuration({ tab, role, uid, refresh }: Props) {
           <span>
             {services
               ? `${String(r.Name)} ${String(r.Hint)}`
-              : `${String(r.Model)} · ${String(r.Spec)} · ${String(
+              : `${String(r.Business)} · ${String(r.CanvasMode || r.Capability)} · ${String(r.Model)} · ${String(r.Spec)} · ${String(
                   r.Price
                 )} / ${t(`Billing ${r.Unit}`)}`}
           </span>
           <details>
             <summary>{t('Details')}</summary>
             <dl>
-              {fields
+              {(services
+                ? serviceFields
+                : pricingFields(r.Business, r.Capability, r.Unit)
+              )
                 .filter((k) => k !== 'Key')
-                .map((k) => (
-                  <div key={k}>
-                    {t(`Billing ${k}`)} ·{' '}
-                    {k === 'Models' ? r.Models?.Data.join(', ') : String(r[k])}
-                  </div>
-                ))}
+                .map((k) => {
+                  let text = String(r[k])
+                  if (k === 'Models') text = r.Models?.Data.join(', ') ?? ''
+                  if (k === 'Sources') text = r.Sources?.Data?.join(', ') ?? ''
+                  return (
+                    <div key={k}>
+                      {t(`Billing ${k}`)} · {text}
+                    </div>
+                  )
+                })}
             </dl>
             {String(r.CreateTime)} · {String(r.CreateBy)}
           </details>
@@ -395,6 +595,11 @@ function Configuration({ tab, role, uid, refresh }: Props) {
               variant='outline'
               onClick={() => {
                 setEdit(r)
+                setPricing({
+                  business: r.Business ?? 'director',
+                  capability: r.Capability ?? 'image',
+                  unit: r.Unit ?? 'call',
+                })
                 pick(r.Service ?? '')
               }}
             >

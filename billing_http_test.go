@@ -30,15 +30,69 @@ func platformFixture(t *testing.T) {
 			w.WriteHeader(401)
 			return
 		}
+		if r.Method == "POST" && r.Header.Get("Idempotency-Key") == "" {
+			w.WriteHeader(400)
+			return
+		}
 		switch r.URL.Path {
+		case "/v1/chat/completions":
+			var in struct {
+				Model    string
+				Messages []struct{ Content string }
+				Limit    int `json:"max_tokens"`
+			}
+			if common.DecodeJson(r.Body, &in) != nil || in.Model != "chat" || len(in.Messages) != 1 || in.Limit < 1 {
+				w.WriteHeader(422)
+				return
+			}
+			calls.Add(1)
+			usage := `{"prompt_tokens":10,"completion_tokens":5}`
+			switch in.Messages[0].Content {
+			case "missing":
+				usage = "{}"
+			case "overflow":
+				usage = `{"prompt_tokens":10,"completion_tokens":9999}`
+			case "conflict":
+				usage = `{"prompt_tokens":10,"completion_tokens":5,"output_tokens":6}`
+			}
+			fmt.Fprintf(w, `{"choices":[{"message":{"content":"fixture answer"}}],"usage":%s}`, usage)
+		case "/v1/audio/speech":
+			var in struct{ Model, Voice, Input string }
+			if common.DecodeJson(r.Body, &in) != nil || in.Model != "voice" || in.Voice != "alloy" || in.Input == "" {
+				w.WriteHeader(422)
+				return
+			}
+			calls.Add(1)
+			w.Header().Set("Content-Type", "audio/mpeg")
+			fmt.Fprint(w, "ID3-audio-fixture")
+		case "/v1/audio/transcriptions", "/v1/images/edits":
+			if r.ParseMultipartForm(1<<20) != nil {
+				w.WriteHeader(400)
+				return
+			}
+			defer r.MultipartForm.RemoveAll()
+			calls.Add(1)
+			if r.FormValue("model") == "speech" && len(r.MultipartForm.File["file"]) == 1 {
+				fmt.Fprint(w, `{"text":"fixture transcript"}`)
+				return
+			}
+			if r.FormValue("model") != "pic" || len(r.MultipartForm.File["image"]) != 1 || r.FormValue("n") != "1" || (r.FormValue("prompt") == "masked" && len(r.MultipartForm.File["mask"]) != 1) {
+				w.WriteHeader(422)
+				return
+			}
+			fmt.Fprint(w, `{"data":[{"url":"https://media.invalid/edit.png"}]}`)
+
 		case "/v1/models":
 			fmt.Fprint(w, `{"data":[{"id":"pic"},{"id":"clip"}]}`)
 		case "/v1/images/generations", "/v1/video/generations":
 			var req struct {
 				Prompt, Model, Size string
-				Image               []string
+				Image, Images       []string
 				N                   int
-				Metadata            struct{ Duration int }
+				Metadata            struct {
+					Duration int
+					Mode     string
+				}
 			}
 			if common.DecodeJson(r.Body, &req) != nil || r.Header.Get("Idempotency-Key") == "" {
 				w.WriteHeader(400)
@@ -46,6 +100,10 @@ func platformFixture(t *testing.T) {
 			}
 			calls.Add(1)
 			if req.Model == "clip" && req.Metadata.Duration == 5 {
+				if req.Metadata.Mode == "first_frame" && len(req.Images) != 1 {
+					w.WriteHeader(422)
+					return
+				}
 				fmt.Fprint(w, `{"id":"demo-video"}`)
 				return
 			}
@@ -58,6 +116,8 @@ func platformFixture(t *testing.T) {
 				return
 			}
 			switch req.Prompt {
+			case "chain":
+				w.WriteHeader(422)
 			case "fail":
 				w.WriteHeader(422)
 				fmt.Fprint(w, key)

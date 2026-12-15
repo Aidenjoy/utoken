@@ -14,6 +14,11 @@ type Order = {
   UserID: number
   Model: string
   Points: number
+  Free: boolean
+  Promotion: boolean
+  InputTokens: number
+  OutputTokens: number
+  Member: { Data: { Rate: number; Level: string } }
   Service: string
   Upstream: string
   Estimated: number
@@ -26,6 +31,12 @@ type Order = {
   Terms: {
     Data: {
       Unit: string
+      Business: string
+      CanvasMode: string
+      InputLimit: number
+      InputPrice: number
+      PromoPrice: number
+      PromoInputPrice: number
       Price: number
       Revision: number
       Spec: string
@@ -74,7 +85,25 @@ export function BillingOrders(p: {
     )
   }
   const data = q.data as Orders
-  async function decide(id: string, action: string) {
+  async function decide(order: Order, action: string) {
+    const id = order.ID
+    let input: number | undefined
+    let output: number | undefined
+    if (action === 'settle' && order.Terms.Data.Unit === 'token') {
+      input = Number(window.prompt(t('Verified input tokens')))
+      output = Number(window.prompt(t('Verified output tokens')))
+      if (
+        !Number.isSafeInteger(input) ||
+        !Number.isSafeInteger(output) ||
+        input < 1 ||
+        output < 1 ||
+        input > order.Terms.Data.InputLimit ||
+        output > order.Quantity
+      ) {
+        toast.error(t('Check the verified token counts.'))
+        return
+      }
+    }
     const actual =
       action === 'cost' ? window.prompt(t('Billing Actual')) : undefined
     if (action === 'cost' && (!actual || !/^\d+$/.test(actual))) return
@@ -84,7 +113,7 @@ export function BillingOrders(p: {
       !evidence ||
       !reason ||
       !window.confirm(
-        `${t(`Billing ${action}`)} #${id} ${reason} ${actual ?? ''}`
+        `${t(`Billing ${action}`)} #${id} ${reason} ${actual ?? ''} ${input ?? ''} ${output ?? ''}`
       )
     ) {
       return
@@ -95,6 +124,8 @@ export function BillingOrders(p: {
         Reason: reason,
         Confirm: true,
         Evidence: evidence,
+        InputTokens: input,
+        OutputTokens: output,
         Actual: actual ? Number(actual) : undefined,
       })
       await p.refresh()
@@ -138,11 +169,25 @@ export function BillingOrders(p: {
           'until',
         ].map((k) => (
           <label key={k} className='text-xs'>
-            {t(`Billing ${k}`)}
-            <Input
-              name={k}
-              type={['from', 'until'].includes(k) ? 'datetime-local' : 'text'}
-            />
+            {k === 'business' ? t('Billing Business') : t(`Billing ${k}`)}
+            {k === 'business' ? (
+              <select
+                name={k}
+                className='bg-background h-9 w-full rounded-md border px-3'
+              >
+                <option value=''>{t('All')}</option>
+                {['director', 'workbench', 'canvas'].map((v) => (
+                  <option key={v} value={v}>
+                    {t(`Billing ${v}`)}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                name={k}
+                type={['from', 'until'].includes(k) ? 'datetime-local' : 'text'}
+              />
+            )}
           </label>
         ))}
         <Button type='submit' className='self-end'>
@@ -162,16 +207,36 @@ export function BillingOrders(p: {
             · {o.Upstream} · {o.Issue}
           </p>
           <p>
+            {o.Terms.Data.Business} {o.Terms.Data.CanvasMode} ·{' '}
             {o.Terms.Data.Code} v{o.Terms.Data.Revision} · {o.Terms.Data.Spec} ·{' '}
-            {o.Quantity} · {o.Terms.Data.Price} /{' '}
+            {o.Quantity} ·{' '}
+            {o.Promotion ? o.Terms.Data.PromoPrice : o.Terms.Data.Price} /{' '}
             {t(`Billing ${o.Terms.Data.Unit}`)}
           </p>
           <p>
+            {o.Free && <strong>{t('Free trial')} · </strong>}
+            {o.Promotion && <strong>{t('Promotional price')} · </strong>}
+            {o.Member?.Data?.Level && (
+              <span>
+                {o.Member.Data.Level} · {o.Member.Data.Rate}/10000 ·{' '}
+              </span>
+            )}
             {t('Billing Points')} {o.Points} · {t('Billing Settled')}{' '}
             {o.Settled} · {t('Billing Returned')} {o.Returned} ·{' '}
             {t('Billing Estimated')} {o.Estimated} · {t('Billing Actual')}{' '}
             {o.Actual ?? t('Unknown')}
           </p>
+          {o.Terms.Data.Unit === 'token' && (
+            <p>
+              {t('Billing InputPrice')}{' '}
+              {o.Promotion
+                ? o.Terms.Data.PromoInputPrice
+                : o.Terms.Data.InputPrice}{' '}
+              · {t('Input and output tokens')}{' '}
+              {o.InputTokens > 0 ? o.InputTokens : t('Unknown')} /{' '}
+              {o.OutputTokens > 0 ? o.OutputTokens : t('Unknown')}
+            </p>
+          )}
           <div className='flex flex-wrap gap-2'>
             <Button
               variant='outline'
@@ -185,7 +250,7 @@ export function BillingOrders(p: {
             {p.role === 100 &&
               o.Actual === null &&
               ['settled', 'refunded'].includes(o.Status) && (
-                <Button onClick={() => void decide(o.ID, 'cost')}>
+                <Button onClick={() => void decide(o, 'cost')}>
                   {t('Billing cost')}
                 </Button>
               )}
@@ -196,7 +261,7 @@ export function BillingOrders(p: {
                 'settle',
                 ...(o.Status === 'review' && o.Upstream ? ['query'] : []),
               ].map((a) => (
-                <Button key={a} onClick={() => void decide(o.ID, a)}>
+                <Button key={a} onClick={() => void decide(o, a)}>
                   {t(`Billing ${a}`)}
                 </Button>
               ))}
