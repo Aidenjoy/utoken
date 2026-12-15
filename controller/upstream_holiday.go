@@ -1,14 +1,17 @@
 package controller
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
@@ -123,4 +126,72 @@ func SaveUpstreamHolidays(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": nil})
+}
+
+type upstreamHolidayCnDay struct {
+	Name     string `json:"name"`
+	Date     string `json:"date"`
+	IsOffDay bool   `json:"isOffDay"`
+}
+
+// ImportUpstreamHolidays 服务端代理拉取公开数据集 NateScarlet/holiday-cn
+// 的指定年份数据。管理员浏览器可能无法直连 jsDelivr/GitHub，故由服务器代拉；
+// 只返回数据供前端填入编辑器核对，不落库。
+func ImportUpstreamHolidays(c *gin.Context) {
+	year, err := strconv.Atoi(c.Query("year"))
+	if err != nil || year < 2000 || year > 2100 {
+		common.ApiErrorMsg(c, "年份无效")
+		return
+	}
+	urls := []string{
+		fmt.Sprintf("https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/%d.json", year),
+		fmt.Sprintf("https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/%d.json", year),
+	}
+	client := service.GetHttpClient()
+	var days []upstreamHolidayCnDay
+	var lastErr error
+	for _, url := range urls {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			cancel()
+			lastErr = err
+			continue
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			lastErr = err
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			cancel()
+			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+			continue
+		}
+		var payload struct {
+			Days []upstreamHolidayCnDay `json:"days"`
+		}
+		err = common.DecodeJson(resp.Body, &payload)
+		resp.Body.Close()
+		cancel()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if payload.Days == nil {
+			lastErr = fmt.Errorf("数据源返回格式无效")
+			continue
+		}
+		days = payload.Days
+		lastErr = nil
+		break
+	}
+	if lastErr != nil {
+		common.SysError(fmt.Sprintf("节假日数据导入失败（year=%d）: %v", year, lastErr))
+		common.ApiErrorMsg(c, "节假日数据拉取失败，请稍后重试或手动录入")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "", "data": gin.H{"days": days}})
 }

@@ -83,6 +83,20 @@ export interface SaveUpstreamHolidaysResponse {
   message?: string
 }
 
+export interface UpstreamHolidayCnDay {
+  name: string
+  date: string
+  isOffDay: boolean
+}
+
+export interface ImportUpstreamHolidaysResponse {
+  success: boolean
+  message?: string
+  data?: {
+    days: UpstreamHolidayCnDay[]
+  }
+}
+
 // ============================================================================
 // 渠道优惠（统一优惠记录）：两种互斥类型——未优惠时间（window）/
 // 充值作废金额（amount，带符号：正=充值，负=作废/扣回）

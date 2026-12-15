@@ -30,6 +30,7 @@ import type {
   GetChannelDiscountsResponse,
   GetUpstreamDiscountsResponse,
   GetUpstreamHolidaysResponse,
+  ImportUpstreamHolidaysResponse,
   SaveUpstreamDiscountsResponse,
   SaveUpstreamHolidaysInput,
   SaveUpstreamHolidaysResponse,
@@ -77,6 +78,20 @@ export async function saveUpstreamHolidays(
   input: SaveUpstreamHolidaysInput
 ): Promise<SaveUpstreamHolidaysResponse> {
   const res = await api.post('/api/upstream-discounts/holidays', input)
+  return res.data
+}
+
+export async function importUpstreamHolidays(
+  year: number
+): Promise<ImportUpstreamHolidaysResponse> {
+  // 服务端代理拉取，两个数据源各 15s 超时，放宽请求超时；
+  // 失败提示由调用方单次弹出：跳过全局拦截器，避免重复 toast。
+  const res = await api.get('/api/upstream-discounts/holidays/import', {
+    params: { year },
+    timeout: 35000,
+    skipBusinessError: true,
+    skipErrorHandler: true,
+  })
   return res.data
 }
 

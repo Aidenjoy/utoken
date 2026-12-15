@@ -523,6 +523,7 @@ func SetApiRouter(router *gin.Engine) {
 			upstreamDiscountRoute.POST("/", controller.SaveChannelUpstreamDiscounts)
 			// 忙闲分时计价的节假日日历（放假/调休补班），与折扣同菜单权限。
 			upstreamDiscountRoute.GET("/holidays", controller.GetUpstreamHolidays)
+			upstreamDiscountRoute.GET("/holidays/import", controller.ImportUpstreamHolidays)
 			upstreamDiscountRoute.POST("/holidays", controller.SaveUpstreamHolidays)
 		}
 

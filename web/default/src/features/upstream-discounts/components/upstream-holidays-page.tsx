@@ -28,12 +28,17 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 
-import { getUpstreamHolidays, saveUpstreamHolidays } from '../api'
+import {
+  getUpstreamHolidays,
+  importUpstreamHolidays,
+  saveUpstreamHolidays,
+} from '../api'
 import type { UpstreamHolidayCalendar } from '../types'
 
 // 节假日维护（分时计价用）：按年份维护放假日期（全天空闲）与调休
-// 补班日期（周末但按工作日判定高峰）。默认手动录入；「一键导入」从公开
-// 数据集 NateScarlet/holiday-cn 拉取当年数据填入编辑器，人工核对后再保存。
+// 补班日期（周末但按工作日判定高峰）。默认手动录入；「一键导入」由后端
+// 代理拉取公开数据集 NateScarlet/holiday-cn 当年数据填入编辑器（浏览器
+// 可能无法直连 jsDelivr/GitHub），人工核对后再保存。
 // 两列表皆空保存 = 删除该年份配置（回到纯周一~五判定）。
 
 // 当前北京年份（UTC+8），与后端忙闲判定的时区口径一致。
@@ -49,37 +54,6 @@ function isValidDate(value: string): boolean {
     !Number.isNaN(parsed.getTime()) &&
     parsed.toISOString().slice(0, 10) === value
   )
-}
-
-interface HolidayCnDay {
-  name: string
-  date: string
-  isOffDay: boolean
-}
-
-// 导入源：jsDelivr CDN 优先、GitHub raw 兜底；15s 超时避免挂死。
-async function fetchHolidayCnYear(year: number): Promise<HolidayCnDay[]> {
-  const urls = [
-    `https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/${year}.json`,
-    `https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/${year}.json`,
-  ]
-  let lastError: unknown = null
-  for (const url of urls) {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 15_000)
-    try {
-      const res = await fetch(url, { signal: controller.signal })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const data = (await res.json()) as { days?: HolidayCnDay[] }
-      if (!Array.isArray(data.days)) throw new Error('invalid payload')
-      return data.days
-    } catch (e: unknown) {
-      lastError = e
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-  throw lastError instanceof Error ? lastError : new Error('fetch failed')
 }
 
 // 单组日期列表编辑器：date 输入 + 添加 + 可删除日期芯片。
@@ -252,10 +226,13 @@ export function UpstreamHolidaysPage() {
   const importYear = async () => {
     setImporting(true)
     try {
-      const days = await fetchHolidayCnYear(year)
+      const result = await importUpstreamHolidays(year)
+      if (!result.success || !result.data) {
+        throw new Error(result.message || 'import failed')
+      }
       const importedHolidays = new Set<string>()
       const importedWorkdays = new Set<string>()
-      for (const day of days) {
+      for (const day of result.data.days) {
         if (typeof day.date !== 'string' || !isValidDate(day.date)) continue
         if (Number(day.date.slice(0, 4)) !== year) continue
         if (day.isOffDay) importedHolidays.add(day.date)
