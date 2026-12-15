@@ -3,6 +3,7 @@ package router
 import (
 	"embed"
 	"net/http"
+	"path"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -30,6 +31,20 @@ func SetWebRouter(router *gin.Engine, assets WebAssets) {
 		c.Set(middleware.RouteTagKey, "web")
 		if strings.HasPrefix(c.Request.RequestURI, "/v1") || strings.HasPrefix(c.Request.RequestURI, "/api") || strings.HasPrefix(c.Request.RequestURI, "/assets") {
 			controller.RelayNotFound(c)
+			return
+		}
+		// Missing frontend assets must 404, never fall back to index.html: during a
+		// rolling upgrade the peer node may not embed this build's hashed chunks, and
+		// serving HTML for a .js/.css URL makes browsers parse HTML as an ES module and
+		// white-screen. no-store keeps the 404 from outliving the upgrade window.
+		assetExt := false
+		switch path.Ext(c.Request.URL.Path) {
+		case ".js", ".css", ".map", ".json", ".txt", ".ico", ".png", ".jpg", ".jpeg", ".svg", ".webp", ".woff", ".woff2", ".ttf":
+			assetExt = true
+		}
+		if strings.HasPrefix(c.Request.URL.Path, "/static/") || assetExt {
+			c.Header("Cache-Control", "no-store")
+			c.String(http.StatusNotFound, "404 page not found")
 			return
 		}
 		c.Header("Cache-Control", "no-cache")
