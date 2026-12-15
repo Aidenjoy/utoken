@@ -182,7 +182,7 @@ func MatchVideoKeyChannel(userId int, tokenGroup, modelName string, video4K bool
 	return channel, nil
 }
 
-// ListVideoKeyOptions 枚举当前用户至少有一个可匹配渠道的视频模型。
+// ListVideoKeyOptions 列出指定分组下用户有权查看的已启用视频模型。
 func ListVideoKeyOptions(userId int, tokenGroup string) ([]VideoKeyOption, error) {
 	return ListVideoKeyOptionsWithContext(context.Background(), userId, tokenGroup)
 }
@@ -227,7 +227,7 @@ func ListVideoKeyOptionsWithContext(req context.Context, userId int, tokenGroup 
 		modelNames = append(modelNames, modelName)
 	}
 	sort.Strings(modelNames)
-	// 步骤3：先匹配普通渠道；仅已入选的模型才探测 4K，后者失败不影响是否展示。
+	// 步骤3：分组和授权决定模型可见性。渠道匹配仅用于判断 4K 能力，创建 Key 时仍独立校验。
 	source := "abilities"
 	if common.MemoryCacheEnabled {
 		source = "memory"
@@ -235,15 +235,10 @@ func ListVideoKeyOptionsWithContext(req context.Context, userId int, tokenGroup 
 	options := make([]VideoKeyOption, 0, len(modelNames))
 	for _, modelName := range modelNames {
 		var trace videoOptionTrace
-		included := ctx.matchChannel(modelName, false, &trace) != nil
-		if included {
-			options = append(options, VideoKeyOption{
-				Model:      modelName,
-				Supports4K: ctx.matchChannel(modelName, true, &trace) != nil,
-			})
-		}
-		logger.LogInfo(req, fmt.Sprintf("video-options stage=match user_id=%d model=%q source=%s included=%t%s",
-			userId, modelName, source, included, trace.String()))
+		supports4K := ctx.matchChannel(modelName, true, &trace) != nil
+		options = append(options, VideoKeyOption{Model: modelName, Supports4K: supports4K})
+		logger.LogInfo(req, fmt.Sprintf("video-options stage=match user_id=%d model=%q source=%s included=true supports_4k=%t%s",
+			userId, modelName, source, supports4K, trace.String()))
 	}
 	return options, nil
 }
@@ -281,7 +276,7 @@ func ValidateVideoTokenChannel(token *model.Token, channelID int) error {
 	return nil
 }
 
-// videoOptionTrace 汇总单个模型的普通和 4K 匹配记录，每个模型只写一条日志。
+// videoOptionTrace 汇总分组授权或单个视频模型的 4K 能力匹配记录。
 type videoOptionTrace struct {
 	strings.Builder
 }

@@ -238,7 +238,7 @@ func TestValidateVideoTokenChannelIgnoresPriorityButChecksCapability(t *testing.
 // TestWanChannelSelectableWithoutAssetProtocol 锁定万相系渠道回归契约：
 // DashScope 上游无素材库，万相渠道（WanNative 官方透传与 Ali 统一协议）不配置
 // 素材上传协议也必须能出现在视频 Key 模型候选中并可被绑定/改派；
-// 同配置的普通渠道仍被素材协议门槛排除。
+// 同配置的普通渠道模型也可展示，但绑定渠道仍需满足素材协议要求。
 func TestWanChannelSelectableWithoutAssetProtocol(t *testing.T) {
 	wanModel := "wan3.0-video"
 	tests := []struct {
@@ -262,7 +262,10 @@ func TestWanChannelSelectableWithoutAssetProtocol(t *testing.T) {
 
 			options, err := ListVideoKeyOptions(1, "default")
 			require.NoError(t, err)
-			assert.Equal(t, []VideoKeyOption{{Model: wanModel, Supports4K: true}}, options)
+			assert.Equal(t, []VideoKeyOption{
+				{Model: videoRouteModel20, Supports4K: false},
+				{Model: wanModel, Supports4K: true},
+			}, options)
 
 			channel, err := MatchVideoKeyChannel(1, "default", wanModel, false)
 			require.NoError(t, err)
