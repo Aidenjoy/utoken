@@ -285,6 +285,6 @@ export function stringToColor(str: string): string {
 /** Use the existing quota display conversion for points, without a currency symbol. */
 export function formatSubscriptionPoints(quota: number): string {
   return quotaUnitsToDollars(quota).toLocaleString(undefined, {
-    maximumFractionDigits: 6,
+    maximumFractionDigits: 8,
   })
 }

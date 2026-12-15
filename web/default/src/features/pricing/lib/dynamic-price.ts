@@ -107,7 +107,7 @@ export function formatDynamicUnitPrice(
     displayPrice * sanitizeDiscountRatio(options.discount),
     {
       digitsLarge: 4,
-      digitsSmall: 6,
+      digitsSmall: 8,
       abbreviate: false,
     }
   )

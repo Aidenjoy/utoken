@@ -72,7 +72,7 @@ func readExportCSV(t *testing.T, taskID string) (string, [][]string) {
 	return string(data), rows
 }
 
-// TestLogExportUsageCSV 使用日志导出口径：表头（tokens 六列 + 费率列 + 金额带币种表头）、
+// TestLogExportUsageCSV 使用日志导出口径：表头（tokens 八列 + 费率列 + 金额带币种表头）、
 // 快照金额纯数字（Excel 货币自动格式回归）、利润=下游实付−渠道实收、
 // 退款行带符号、无快照行留空（绝不现算）、原始 tokens 回退缩放快照。
 func TestLogExportUsageCSV(t *testing.T) {
@@ -81,11 +81,16 @@ func TestLogExportUsageCSV(t *testing.T) {
 	seedChannel(t, 1)
 
 	// 消费行：下游实付 10000，应收 5000，抵扣 1000，实收 4000 → 利润 6000。
-	consumeOther := map[string]interface{}{"admin_info": map[string]interface{}{
-		"upstream_paid_quota": 4000, "upstream_discount": 0.8,
-		"upstream_official_quota": 5000, "channel_receivable_quota": 5000,
-		"channel_credit_deducted": 1000,
-	}}
+	consumeOther := map[string]interface{}{
+		"cache_tokens":             256,
+		"cache_creation_tokens_5m": 60,
+		"cache_creation_tokens_1h": 70,
+		"admin_info": map[string]interface{}{
+			"upstream_paid_quota": 4000, "upstream_discount": 0.8,
+			"upstream_official_quota": 5000, "channel_receivable_quota": 5000,
+			"channel_credit_deducted": 1000,
+		},
+	}
 	data, err := common.Marshal(consumeOther)
 	require.NoError(t, err)
 	require.NoError(t, model.LOG_DB.Create(&model.Log{
@@ -115,7 +120,10 @@ func TestLogExportUsageCSV(t *testing.T) {
 
 	// 费率缩放行：upstream 列缺失输出时回退缩放快照；缓存不被缩放，两口径同值。
 	scaledOther := map[string]interface{}{
-		"cache_tokens": 250,
+		"cache_tokens":             250,
+		"cache_creation_tokens":    100,
+		"cache_creation_tokens_5m": 60,
+		"cache_creation_tokens_1h": 70,
 		"admin_info": map[string]interface{}{
 			"token_rate_scale": map[string]interface{}{"rate": 0.3, "original_completion_tokens": 100},
 		},
@@ -138,25 +146,25 @@ func TestLogExportUsageCSV(t *testing.T) {
 
 	_, rows := readExportCSV(t, task.TaskID)
 	require.Len(t, rows, 5)
-	assert.Equal(t, []string{"请求 ID", "上游请求 ID", "时间", "渠道", "模型", "原始 Tokens 输入", "原始 Tokens 输出", "原始 Tokens 缓存", "费率", "Tokens 输入", "Tokens 输出", "Tokens 缓存", "费用(¥)", "渠道应收(¥)", "渠道实收(¥)", "利润(¥)", "优惠状态"}, rows[0], "表头列名与日志页表格列名一致")
+	assert.Equal(t, []string{"请求 ID", "上游请求 ID", "时间", "渠道", "模型", "原始 Tokens 输入", "原始 Tokens 输出", "原始 Tokens 缓存", "原始 Tokens 缓存写入", "费率", "Tokens 输入", "Tokens 输出", "Tokens 缓存", "Tokens 缓存写入", "费用(¥)", "渠道应收(¥)", "渠道实收(¥)", "利润(¥)", "优惠状态"}, rows[0], "表头列名与日志页表格列名一致")
 	assert.Equal(t, "req-1", rows[1][0], "请求 ID 在时间列前")
 	assert.Equal(t, "up-1", rows[1][1], "上游请求 ID 紧随请求 ID")
-	assert.Equal(t, []string{"100", "50", "0", "1", "100", "50", "0"}, rows[1][5:12], "无缩放行原始=计费、费率 1，缓存 0")
-	assert.Equal(t, "0.02000000", rows[1][12])
-	assert.Equal(t, "0.01000000", rows[1][13])
-	assert.Equal(t, "0.00800000", rows[1][14])
-	assert.Equal(t, "0.01200000", rows[1][15], "利润=费用−渠道实收")
-	assert.NotContains(t, rows[1][12], "¥", "金额单元格不带符号（Excel 货币自动格式仅 2 位小数）")
-	assert.Contains(t, rows[1][16], "余额抵扣")
-	assert.Equal(t, "-0.02000000", rows[2][12], "退款行费用带负号")
-	assert.Contains(t, rows[2][16], "余额回补")
+	assert.Equal(t, []string{"100", "50", "256", "130", "1", "100", "50", "256", "130"}, rows[1][5:14], "无缩放行原始=计费、费率 1，缓存读 256 写 130（5m+1h）")
+	assert.Equal(t, "0.02000000", rows[1][14])
+	assert.Equal(t, "0.01000000", rows[1][15])
+	assert.Equal(t, "0.00800000", rows[1][16])
+	assert.Equal(t, "0.01200000", rows[1][17], "利润=费用−渠道实收")
+	assert.NotContains(t, rows[1][14], "¥", "金额单元格不带符号（Excel 货币自动格式仅 2 位小数）")
+	assert.Contains(t, rows[1][18], "余额抵扣")
+	assert.Equal(t, "-0.02000000", rows[2][14], "退款行费用带负号")
+	assert.Contains(t, rows[2][18], "余额回补")
 	assert.Equal(t, "req-3", rows[3][0])
-	assert.Empty(t, rows[3][13], "无快照应收留空")
-	assert.Empty(t, rows[3][14], "无快照实收留空")
-	assert.Empty(t, rows[3][15], "无快照利润留空")
-	assert.Equal(t, "—", rows[3][16])
+	assert.Empty(t, rows[3][15], "无快照应收留空")
+	assert.Empty(t, rows[3][16], "无快照实收留空")
+	assert.Empty(t, rows[3][17], "无快照利润留空")
+	assert.Equal(t, "—", rows[3][18])
 	assert.Equal(t, "req-4", rows[4][0])
-	assert.Equal(t, []string{"400", "100", "250", "0.3", "400", "30", "250"}, rows[4][5:12], "原始输出回退缩放快照、费率 0.3，缓存两口径同值")
+	assert.Equal(t, []string{"400", "100", "250", "130", "0.3", "400", "30", "250", "130"}, rows[4][5:14], "原始输出回退缩放快照、费率 0.3，缓存读写两口径同值；写入取 max(总量100, 拆分130)")
 }
 
 // TestLogExportTaskCSV 任务日志导出：任务维度快照列、老任务应收回退实收。

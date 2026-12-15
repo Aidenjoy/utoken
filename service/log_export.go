@@ -171,7 +171,7 @@ func runLogExportTask(ctx context.Context, task *model.SystemTask, runnerID stri
 	}
 	writer := csv.NewWriter(file)
 	if payload.Kind == LogExportKindUsage {
-		err = writer.Write([]string{"请求 ID", "上游请求 ID", "时间", "渠道", "模型", "原始 Tokens 输入", "原始 Tokens 输出", "原始 Tokens 缓存", "费率", "Tokens 输入", "Tokens 输出", "Tokens 缓存", logExportAmountHeader("费用"), logExportAmountHeader("渠道应收"), logExportAmountHeader("渠道实收"), logExportAmountHeader("利润"), "优惠状态"})
+		err = writer.Write([]string{"请求 ID", "上游请求 ID", "时间", "渠道", "模型", "原始 Tokens 输入", "原始 Tokens 输出", "原始 Tokens 缓存", "原始 Tokens 缓存写入", "费率", "Tokens 输入", "Tokens 输出", "Tokens 缓存", "Tokens 缓存写入", logExportAmountHeader("费用"), logExportAmountHeader("渠道应收"), logExportAmountHeader("渠道实收"), logExportAmountHeader("利润"), "优惠状态"})
 	} else {
 		err = writer.Write([]string{"提交时间", "任务 ID", "平台", "操作", "渠道", "模型", "状态", logExportAmountHeader("费用"), logExportAmountHeader("渠道应收"), logExportAmountHeader("渠道实收"), logExportAmountHeader("利润"), "优惠状态"})
 	}
@@ -322,8 +322,9 @@ func logExportAmountHeader(name string) string {
 
 // logExportUsageRow 使用日志导出行。费用列（下游实付）按类型带符号（退款为负），
 // 渠道应收/实收/利润取快照原值；无快照留空，绝不现算。
-// tokens 六列口径同日志页：原始取 upstream_* 列（缺失回退缩放快照与计费值），
-// 缓存取 other.cache_tokens（费率缩放只作用于输出，缓存不被缩放）；
+// tokens 八列口径同日志页：原始取 upstream_* 列（缺失回退缩放快照与计费值），
+// 缓存读/写取 other.cache_tokens 与 cache_creation_*（费率缩放只作用于输出，缓存不被缩放），
+// 写入取 max(总量, 5m+1h) 同页面子行；
 // 费率列取 admin_info.token_rate_scale.rate（无缩放为 1），纯数字便于核算。
 func logExportUsageRow(log *model.Log) []string {
 	channel := log.ChannelName
@@ -334,6 +335,10 @@ func logExportUsageRow(log *model.Log) []string {
 	_ = common.UnmarshalJsonStr(log.Other, &other)
 	adminInfo, _ := other["admin_info"].(map[string]interface{})
 	cacheRead, _ := channelRecalcQuotaValue(other, "cache_tokens")
+	cacheCreation, _ := channelRecalcQuotaValue(other, "cache_creation_tokens")
+	cacheWrite5m, _ := channelRecalcQuotaValue(other, "cache_creation_tokens_5m")
+	cacheWrite1h, _ := channelRecalcQuotaValue(other, "cache_creation_tokens_1h")
+	cacheWrite := max(cacheCreation, cacheWrite5m+cacheWrite1h)
 	scale, _ := adminInfo["token_rate_scale"].(map[string]interface{})
 	originalPrompt, originalCompletion := log.PromptTokens, log.CompletionTokens
 	if log.UpstreamPromptTokens > 0 {
@@ -361,10 +366,12 @@ func logExportUsageRow(log *model.Log) []string {
 		strconv.Itoa(originalPrompt),
 		strconv.Itoa(originalCompletion),
 		strconv.Itoa(cacheRead),
+		strconv.Itoa(cacheWrite),
 		strconv.FormatFloat(rate, 'f', -1, 64),
 		strconv.Itoa(log.PromptTokens),
 		strconv.Itoa(log.CompletionTokens),
 		strconv.Itoa(cacheRead),
+		strconv.Itoa(cacheWrite),
 		"", "", "", "", "—",
 	}
 	billing := log.Type == model.LogTypeConsume || log.Type == model.LogTypeRefund
@@ -373,7 +380,7 @@ func logExportUsageRow(log *model.Log) []string {
 		if log.Type == model.LogTypeRefund {
 			quota = -quota
 		}
-		row[12] = logExportAmount(quota)
+		row[14] = logExportAmount(quota)
 	}
 	if adminInfo == nil {
 		return row
@@ -388,16 +395,16 @@ func logExportUsageRow(log *model.Log) []string {
 	}
 	deducted, _ := channelRecalcQuotaValue(adminInfo, "channel_credit_deducted")
 	fullPrice, _ := adminInfo["channel_full_price"].(bool)
-	row[13] = logExportAmount(receivable)
-	row[14] = logExportAmount(paid)
+	row[15] = logExportAmount(receivable)
+	row[16] = logExportAmount(paid)
 	if billing {
 		quota := log.Quota
 		if log.Type == model.LogTypeRefund {
 			quota = -quota
 		}
-		row[15] = logExportAmount(quota - paid)
+		row[17] = logExportAmount(quota - paid)
 	}
-	row[16] = logExportDiscountStatus(fullPrice, deducted)
+	row[18] = logExportDiscountStatus(fullPrice, deducted)
 	return row
 }
 

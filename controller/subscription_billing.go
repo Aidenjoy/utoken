@@ -83,7 +83,7 @@ func subscriptionBillingPoints(quota int64) string {
 		}
 		value = value / common.QuotaPerUnit * operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate)
 	}
-	return strconv.FormatFloat(value, 'f', 6, 64)
+	return strconv.FormatFloat(value, 'f', 8, 64)
 }
 
 // subscriptionBillingOptionalNumber preserves missing historical parameters instead of inventing zero.

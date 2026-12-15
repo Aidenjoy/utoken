@@ -75,6 +75,6 @@ export function unitCost(
 
 /** Prices are entered in the site's configured currency, so results keep it. */
 export function formatAmount(value: number, symbol: string): string {
-  const rounded = Math.round(value * MILLION) / MILLION
-  return `${symbol}${rounded.toLocaleString('en-US', { maximumFractionDigits: 6 })}`
+  const rounded = Math.round(value * 100_000_000) / 100_000_000
+  return `${symbol}${rounded.toLocaleString('en-US', { maximumFractionDigits: 8 })}`
 }
