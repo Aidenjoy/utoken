@@ -13,6 +13,11 @@ WorkingDirectory=/path/to/new-api  # 注意修改路径
 ExecStart=/path/to/new-api/new-api --port 3000 --log-dir /path/to/new-api/logs  # 注意修改路径和端口号
 Restart=always
 RestartSec=5
+# 与 deploy/stop.sh 对齐：SIGTERM 后进程排水 SHUTDOWN_TIMEOUT_SECONDS（默认 120s）
+# 等在途 SSE/请求收尾；systemd 默认 TimeoutStopSec=90s 会在排水中途 SIGKILL，
+# 造成上游已扣费而本地无消费日志，故放宽到 140s（排水 120s + 余量）。
+KillSignal=SIGTERM
+TimeoutStopSec=140
 
 [Install]
 WantedBy=multi-user.target

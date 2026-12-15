@@ -19,6 +19,9 @@ services:
     image: calciumion/new-api:latest
     container_name: new-api
     restart: always
+    # docker stop 默认只等 10s 就 SIGKILL，会切断在途流式请求（上游照扣、本地无日志）；
+    # 与进程排水窗口 SHUTDOWN_TIMEOUT_SECONDS（默认 120s）+ 余量对齐。
+    stop_grace_period: 140s
     command: --log-dir /app/logs
     ports:
       - "3000:3000"
