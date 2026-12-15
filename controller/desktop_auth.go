@@ -325,13 +325,13 @@ func DesktopExchange(c *gin.Context) {
 		}
 		// 目录范围独立于密钥签发结果，避免客户端在视频密钥暂不可用时回退到其他模型。
 		payload["video_model"] = model.CanvasVideoModel
-		videoKey := model.GetOrCreateDesktopVideoKey(c.Request.Context(), account, groups, now)
+		videoKey, video4K := model.GetOrCreateDesktopVideoKey(c.Request.Context(), account, groups, now)
 		if videoKey != "" {
 			payload["video_api_key"] = "sk-" + videoKey
-			payload["video_4k"] = false
+			payload["video_4k"] = video4K
 		}
-		common.SysLog(fmt.Sprintf("desktop authorization user_id=%d canvas_image_key_returned=%t canvas_video_key_returned=%t",
-			account.Id, keys.Image != "", videoKey != ""))
+		common.SysLog(fmt.Sprintf("desktop authorization user_id=%d canvas_image_key_returned=%t canvas_video_key_returned=%t video_4k=%t",
+			account.Id, keys.Image != "", videoKey != "", video4K))
 	}
 	c.Header("Cache-Control", "no-store")
 	c.Header("Pragma", "no-cache")
