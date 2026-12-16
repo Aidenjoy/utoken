@@ -22,7 +22,8 @@ import type { LogOtherData } from '../../types'
 
 // 缓存读写子行：Tokens 与原始 Tokens 两列共用。费率缩放只作用于输出 tokens，
 // 缓存不被缩放（同后端导出口径），故两列读同一份 other.cache_* 值。
-// 格式「缓存↓ 命中 / 写入」：斜杠前为缓存命中、后为缓存写入，避免另起一行挤占空间。
+// 格式「缓存↓ 命中 / 写入」：斜杠前为缓存命中、后为缓存写入；
+// 缺失补 0 不省略写入项，避免「缓存写入没出现」的观感。
 export function CacheTokensLine({
   other,
 }: {
@@ -38,15 +39,14 @@ export function CacheTokensLine({
   const cacheWriteTokens = hasSplitCache
     ? Math.max(cacheCreationTokens, cacheWrite5m + cacheWrite1h)
     : cacheCreationTokens
-  if (cacheReadTokens <= 0 && cacheWriteTokens <= 0) return null
   return (
     <div className='flex items-center gap-1 text-[11px]'>
       <span
         className='text-muted-foreground/60'
         title={`${t('Cache Hit')} / ${t('Cache Write')}`}
       >
-        {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
-        {cacheWriteTokens > 0 && ` / ${cacheWriteTokens.toLocaleString()}`}
+        {t('Cache')}↓ {cacheReadTokens.toLocaleString()} /{' '}
+        {cacheWriteTokens.toLocaleString()}
       </span>
     </div>
   )

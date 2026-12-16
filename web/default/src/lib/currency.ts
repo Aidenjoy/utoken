@@ -101,6 +101,11 @@ export interface CurrencyFormatOptions {
   compact?: boolean
   /** Whether to include the currency/custom symbol. Token displays are unchanged. */
   showSymbol?: boolean
+  /**
+   * Keep trailing zeros up to the fraction digit count (fixed-decimal display).
+   * Default trims zeros; log amounts need stable 8-decimal columns.
+   */
+  fixedDecimals?: boolean
   /** Locale used for number formatting (defaults to the runtime locale) */
   locale?: Intl.LocalesArgument | undefined
 }
@@ -137,6 +142,7 @@ const DEFAULT_FORMAT_OPTIONS: ResolvedCurrencyFormatOptions = {
   minimumNonZero: 0,
   compact: false,
   showSymbol: true,
+  fixedDecimals: false,
   locale: undefined,
 }
 
@@ -242,6 +248,7 @@ function mergeOptions(
       options.minimumNonZero ?? DEFAULT_FORMAT_OPTIONS.minimumNonZero,
     compact: options.compact ?? DEFAULT_FORMAT_OPTIONS.compact,
     showSymbol: options.showSymbol ?? DEFAULT_FORMAT_OPTIONS.showSymbol,
+    fixedDecimals: options.fixedDecimals ?? DEFAULT_FORMAT_OPTIONS.fixedDecimals,
     locale: options.locale ?? DEFAULT_FORMAT_OPTIONS.locale,
   }
 }
@@ -255,7 +262,8 @@ function formatNumberWithSuffix(
   value: number,
   digitsLarge: number,
   digitsSmall: number,
-  abbreviate: boolean
+  abbreviate: boolean,
+  keepTrailingZeros = false
 ): string {
   const abs = Math.abs(value)
   if (abbreviate && abs >= 1000) {
@@ -264,7 +272,8 @@ function formatNumberWithSuffix(
   }
 
   const digits = abs >= 1 ? digitsLarge : digitsSmall
-  return removeTrailingZeros(value.toFixed(digits))
+  const fixed = value.toFixed(digits)
+  return keepTrailingZeros ? fixed : removeTrailingZeros(fixed)
 }
 
 function adjustForMinimum(
@@ -298,19 +307,22 @@ function formatCurrencyValue(
       value,
       options.digitsLarge,
       options.digitsSmall,
-      options.abbreviate
+      options.abbreviate,
+      options.fixedDecimals
     )
   }
 
   const digits =
     Math.abs(value) >= 1 ? options.digitsLarge : options.digitsSmall
   const adjustedValue = adjustForMinimum(value, digits, options.minimumNonZero)
+  const minFraction =
+    options.fixedDecimals && !options.compact ? digits : 0
 
   if (meta.kind === 'currency') {
     if (!options.showSymbol) {
       return new Intl.NumberFormat(options.locale, {
         notation: options.compact ? 'compact' : 'standard',
-        minimumFractionDigits: 0,
+        minimumFractionDigits: minFraction,
         maximumFractionDigits: options.compact ? 1 : digits,
       }).format(adjustedValue)
     }
@@ -320,7 +332,7 @@ function formatCurrencyValue(
       currency: meta.currencyCode,
       currencyDisplay: 'narrowSymbol',
       notation: options.compact ? 'compact' : 'standard',
-      minimumFractionDigits: 0,
+      minimumFractionDigits: minFraction,
       maximumFractionDigits: options.compact ? 1 : digits,
     }).format(adjustedValue)
     return formatted
@@ -328,7 +340,7 @@ function formatCurrencyValue(
 
   const decimal = new Intl.NumberFormat(options.locale, {
     notation: options.compact ? 'compact' : 'standard',
-    minimumFractionDigits: 0,
+    minimumFractionDigits: minFraction,
     maximumFractionDigits: options.compact ? 1 : digits,
   }).format(adjustedValue)
 
@@ -408,7 +420,8 @@ export function formatCurrencyFromUSD(
       tokens,
       0,
       merged.digitsSmall,
-      merged.abbreviate
+      merged.abbreviate,
+      merged.fixedDecimals
     )
   }
 

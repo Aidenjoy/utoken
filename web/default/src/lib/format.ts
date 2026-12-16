@@ -203,13 +203,16 @@ export function formatTimeStr(date: Date): string {
 
 /**
  * Format quota for usage logs with higher precision
- * Uses 8 decimal places to show very small costs accurately
+ * Uses 8 decimal places to show very small costs accurately.
+ * fixedDecimals keeps trailing zeros so every row shows a stable 8-decimal
+ * amount (quota is integer-exact; trimming zeros made it look like 6 digits).
  */
 export function formatLogQuota(quota: number): string {
   return formatQuotaWithCurrency(quota, {
     digitsLarge: 8,
     digitsSmall: 8,
     abbreviate: false,
+    fixedDecimals: true,
   })
 }
 

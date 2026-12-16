@@ -396,9 +396,14 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
   const promptTokens = log.prompt_tokens || 0
   const completionTokens = log.completion_tokens || 0
   const cacheRead = other.cache_tokens || 0
-  const cacheWrite = other.cache_creation_tokens || 0
+  const cacheWriteTotal = other.cache_creation_tokens || 0
   const cacheWrite5m = other.cache_creation_tokens_5m || 0
   const cacheWrite1h = other.cache_creation_tokens_1h || 0
+  // 同列表子行与后端口径：总量与 5m+1h 拆分取较大者；缺失补 0 不省略。
+  const cacheWrite =
+    cacheWrite5m > 0 || cacheWrite1h > 0
+      ? Math.max(cacheWriteTotal, cacheWrite5m + cacheWrite1h)
+      : cacheWriteTotal
   const hasTokens = promptTokens > 0 || completionTokens > 0
 
   if (!hasTokens) return null
@@ -411,19 +416,15 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
     value: completionTokens.toLocaleString(),
   })
 
-  if (cacheRead > 0) {
-    rows.push({
-      label: t('Cache Read'),
-      value: cacheRead.toLocaleString(),
-    })
-  }
+  rows.push({
+    label: t('Cache Read'),
+    value: cacheRead.toLocaleString(),
+  })
 
-  if (cacheWrite > 0 && cacheWrite5m === 0 && cacheWrite1h === 0) {
-    rows.push({
-      label: t('Cache Write'),
-      value: cacheWrite.toLocaleString(),
-    })
-  }
+  rows.push({
+    label: t('Cache Write'),
+    value: cacheWrite.toLocaleString(),
+  })
 
   if (cacheWrite5m > 0) {
     rows.push({
