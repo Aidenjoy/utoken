@@ -28,7 +28,10 @@ export interface CurrencyConfig {
   displayInCurrency: boolean
   /** Currency presentation strategy configured by the admin */
   quotaDisplayType: CurrencyDisplayType
-  /** Number of quota units that equal one USD */
+  /**
+   * Divisor that turns a stored amount into USD. Backend amounts are stored in
+   * micro quota, so this is `QuotaPerUnit * MICRO_PER_QUOTA` (5e11 by default).
+   */
   quotaPerUnit: number
   /** Exchange rate from USD to the configured local currency */
   usdExchangeRate: number
@@ -37,6 +40,12 @@ export interface CurrencyConfig {
   /** Exchange rate from USD to the custom currency (used when type === CUSTOM) */
   customCurrencyExchangeRate: number
 }
+
+/** Stored amounts are micro quota: 1 quota = MICRO_PER_QUOTA micro. */
+export const MICRO_PER_QUOTA = 1_000_000
+
+/** Admin option value (quota per USD); keeps the ratio / per-call price semantics. */
+export const DEFAULT_QUOTA_PER_UNIT_OPTION = 500_000
 
 export interface SystemConfig {
   systemName: string
@@ -50,7 +59,7 @@ export interface SystemConfig {
 export const DEFAULT_CURRENCY_CONFIG: CurrencyConfig = {
   displayInCurrency: true,
   quotaDisplayType: 'USD',
-  quotaPerUnit: 500000,
+  quotaPerUnit: DEFAULT_QUOTA_PER_UNIT_OPTION * MICRO_PER_QUOTA,
   usdExchangeRate: 1,
   customCurrencySymbol: '¤',
   customCurrencyExchangeRate: 1,
@@ -63,6 +72,43 @@ interface SystemConfigState {
   setConfig: (config: Partial<SystemConfig>) => void
   setLoadedLogoUrl: (url: string) => void
   setLoading: (loading: boolean) => void
+}
+
+/** v1 stored the quota-unit divisor (500000); v2 stores the micro divisor. */
+const CURRENCY_STORAGE_VERSION = 2
+
+/**
+ * v1 persisted configs carry the pre-micro divisor, which would render every
+ * amount 1e6 times too large until `/api/status` overwrites it. Only quota-unit
+ * values are rescaled; an already-micro divisor (>= MICRO_PER_QUOTA) is kept.
+ */
+function migratePersistedCurrency(persisted: unknown, version: number): unknown {
+  if (version >= CURRENCY_STORAGE_VERSION || typeof persisted !== 'object') {
+    return persisted
+  }
+  if (persisted === null) return persisted
+
+  const state = persisted as { config?: SystemConfig }
+  const currency = state.config?.currency
+  if (
+    !currency ||
+    typeof currency.quotaPerUnit !== 'number' ||
+    currency.quotaPerUnit <= 0 ||
+    currency.quotaPerUnit >= MICRO_PER_QUOTA
+  ) {
+    return persisted
+  }
+
+  return {
+    ...state,
+    config: {
+      ...state.config,
+      currency: {
+        ...currency,
+        quotaPerUnit: currency.quotaPerUnit * MICRO_PER_QUOTA,
+      },
+    },
+  }
 }
 
 /**
@@ -95,6 +141,8 @@ export const useSystemConfigStore = create<SystemConfigState>()(
     }),
     {
       name: 'system-config-storage',
+      version: CURRENCY_STORAGE_VERSION,
+      migrate: migratePersistedCurrency,
       partialize: (state) => ({
         config: state.config,
         loadedLogoUrl: state.loadedLogoUrl,

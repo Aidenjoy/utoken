@@ -42,6 +42,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { formatQuota } from '@/lib/format'
 
 import {
   SettingsForm,
@@ -191,7 +192,7 @@ export function MonitoringSettingsSection({
             name='QuotaRemindThreshold'
             render={({ field }) => (
               <FormItem>
-                <FormLabel>{t('Quota reminder (tokens)')}</FormLabel>
+                <FormLabel>{t('Quota reminder threshold')}</FormLabel>
                 <FormControl>
                   <Input
                     type='number'
@@ -202,7 +203,12 @@ export function MonitoringSettingsSection({
                   />
                 </FormControl>
                 <FormDescription>
-                  {t('Send email alerts when a user falls below this quota')}
+                  {t(
+                    'Send email alerts when a user falls below this quota ({{formattedQuota}})',
+                    {
+                      formattedQuota: formatQuota(Number(field.value)),
+                    }
+                  )}
                 </FormDescription>
                 <FormMessage />
               </FormItem>

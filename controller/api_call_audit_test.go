@@ -47,7 +47,7 @@ func TestRelayArkAssetActionAuditLog(t *testing.T) {
 	assert.Equal(t, "ListAssets", log.ModelName)
 	assert.Equal(t, 1, log.UserId)
 	assert.Equal(t, "alice", log.Username)
-	assert.Equal(t, 0, log.Quota)
+	assert.Equal(t, int64(0), log.Quota)
 	assert.Contains(t, log.Other, `"api":"ark_asset"`)
 	assert.Contains(t, log.Other, `"http_status":200`)
 

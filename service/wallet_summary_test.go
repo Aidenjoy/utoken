@@ -15,13 +15,13 @@ func TestAllocateWalletFunding(t *testing.T) {
 	cases := []struct {
 		name              string
 		in                walletFundingInput
-		wantRechargeUsed  int
-		wantRechargeLeft  int
-		wantTestUsed      int
-		wantTestLeft      int
-		wantOtherDelta    int
-		wantWalletUsed    int
-		wantRechargeGrant int
+		wantRechargeUsed  int64
+		wantRechargeLeft  int64
+		wantTestUsed      int64
+		wantTestLeft      int64
+		wantOtherDelta    int64
+		wantWalletUsed    int64
+		wantRechargeGrant int64
 	}{
 		{
 			name: "no test grant puts all consumption on recharge",
@@ -167,8 +167,8 @@ func TestAllocateWalletFunding(t *testing.T) {
 			assert.Equal(t, tc.wantOtherDelta, got.OtherDelta)
 			assert.Equal(t, tc.in.WalletBalance,
 				got.Recharge.Remaining+got.Test.Remaining+got.OtherDelta)
-			assert.GreaterOrEqual(t, got.Recharge.Remaining, 0)
-			assert.GreaterOrEqual(t, got.Test.Remaining, 0)
+			assert.GreaterOrEqual(t, got.Recharge.Remaining, int64(0))
+			assert.GreaterOrEqual(t, got.Test.Remaining, int64(0))
 		})
 	}
 }
@@ -192,16 +192,16 @@ func TestAllocateWalletFundingCouponRow(t *testing.T) {
 		Requests: model.UserConsumeRequests{Wallet: 7, Coupon: 4, Subscription: 2},
 	}
 	got := allocateWalletFunding(in)
-	require.Equal(t, 1000, got.Coupon.Granted)
-	assert.Equal(t, 400, got.Coupon.Used)
-	assert.Equal(t, 350, got.Coupon.Remaining)
+	require.Equal(t, int64(1000), got.Coupon.Granted)
+	assert.Equal(t, int64(400), got.Coupon.Used)
+	assert.Equal(t, int64(350), got.Coupon.Remaining)
 	assert.Equal(t, 4, got.Coupon.Requests)
 	assert.Equal(t, int64(1893456000), got.Coupon.NextExpiresAt)
 	assert.Equal(t, got.Coupon.Granted,
 		got.Coupon.Used+got.Coupon.Remaining+got.Coupon.ExpiredQuota+got.Coupon.RevokedQuota)
 	// 券消耗不进入钱包两行
-	assert.Equal(t, 0, got.Recharge.Used)
-	assert.Equal(t, 0, got.Test.Used)
+	assert.Equal(t, int64(0), got.Recharge.Used)
+	assert.Equal(t, int64(0), got.Test.Used)
 }
 
 // 钱包次数按已消耗金额占比拆到两行，且两行之和必须等于日志钱包次数。
@@ -209,8 +209,8 @@ func TestAllocateWalletFundingRequestSplit(t *testing.T) {
 	cases := []struct {
 		name         string
 		walletCalls  int
-		testQuota    int
-		usedQuota    int
+		testQuota    int64
+		usedQuota    int64
 		wantTestCall int
 	}{
 		{name: "no consumption", walletCalls: 0, testQuota: 500, usedQuota: 0, wantTestCall: 0},
@@ -239,10 +239,10 @@ func TestAllocateWalletFundingRequestSplit(t *testing.T) {
 func TestSplitWalletUsedByTestGrant(t *testing.T) {
 	cases := []struct {
 		name        string
-		walletUsed  int
-		testGranted int
-		wantTest    int
-		wantCash    int
+		walletUsed  int64
+		testGranted int64
+		wantTest    int64
+		wantCash    int64
 	}{
 		{name: "all on test", walletUsed: 100, testGranted: 500, wantTest: 100, wantCash: 0},
 		{name: "test exhausted", walletUsed: 700, testGranted: 500, wantTest: 500, wantCash: 200},

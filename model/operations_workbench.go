@@ -368,9 +368,9 @@ func GetWorkbenchTestGrantedCum(start, end int64) (grantStart, grantEnd map[int]
 		if r.Source != BillingSourceUserAdjust || r.Mark != "" {
 			continue
 		}
-		grantEnd[r.UserId] += int64(r.Quota)
+		grantEnd[r.UserId] += r.Quota
 		if start > 0 && r.CreatedAt < start {
-			grantStart[r.UserId] += int64(r.Quota)
+			grantStart[r.UserId] += r.Quota
 		}
 	}
 	return grantStart, grantEnd, nil
@@ -427,12 +427,12 @@ func GetWorkbenchRechargeSplit(start, end int64) (WorkbenchRechargeSplit, error)
 	if err := query.Scan(&redeemed).Error; err != nil {
 		return split, err
 	}
-	split.OnlineQuota = int64(stat.OnlineInflowQuota)
-	split.OfflineQuota = int64(stat.OfflineInflowQuota)
+	split.OnlineQuota = stat.OnlineInflowQuota
+	split.OfflineQuota = stat.OfflineInflowQuota
 	split.RedemptionQuota = redeemed
 	// OutflowQuota 累加的是负数，退款口径取正 magnitude（与钱包页一致），CashQuota 再做减法。
-	split.RefundQuota = -int64(stat.OutflowQuota)
-	split.TestQuota = int64(stat.TestQuotaTotal)
+	split.RefundQuota = -stat.OutflowQuota
+	split.TestQuota = stat.TestQuotaTotal
 	return split, nil
 }
 
@@ -445,7 +445,7 @@ type backfillLogRow struct {
 	ModelName string
 	CreatedAt int64
 	Type      int
-	Quota     int
+	Quota     int64
 	Other     string
 	UseGroup  string
 	TokenId   int
@@ -453,9 +453,6 @@ type backfillLogRow struct {
 }
 
 type backfillOther struct {
-	AdminInfo struct {
-		UpstreamPaidQuota int `json:"upstream_paid_quota"`
-	} `json:"admin_info"`
 	TaskId        string `json:"task_id"`
 	OrgId         int    `json:"org_id"`
 	BillingSource string `json:"billing_source"`
@@ -530,11 +527,17 @@ func backfillQuotaDataPaidColumns() error {
 		// 任务行（含预扣回填的消费行与退款行）的企业归属/提交小时桶回查 tasks：
 		// 任务日志 other 不记 org_id，结算时才有企业上下文。
 		others := make([]backfillOther, len(rows))
+		upstreamPaid := make([]int64, len(rows))
 		parsed := make([]bool, len(rows))
 		taskIds := make([]string, 0)
 		for i := range rows {
 			if common.UnmarshalJsonStr(rows[i].Other, &others[i]) != nil {
 				continue
+			}
+			otherMap, _ := common.StrToMap(rows[i].Other)
+			NormalizeLogMoney(otherMap)
+			if adminInfo, _ := otherMap["admin_info"].(map[string]interface{}); adminInfo != nil {
+				upstreamPaid[i], _ = microFromJSONValue(adminInfo["upstream_paid_quota"])
 			}
 			parsed[i] = true
 			if others[i].TaskId != "" {
@@ -587,13 +590,13 @@ func backfillQuotaDataPaidColumns() error {
 				ChannelId: rows[i].ChannelId,
 			}
 			paid := buckets[key]
-			paid.Upstream += int64(o.AdminInfo.UpstreamPaidQuota)
+			paid.Upstream += upstreamPaid[i]
 			if o.BillingSource == "organization" {
 				// 日志 quota 存正 magnitude，退款行按类型取负（与实时写入路径一致）。
 				if rows[i].Type == LogTypeRefund {
-					paid.OrgPaid -= int64(rows[i].Quota)
+					paid.OrgPaid -= rows[i].Quota
 				} else {
-					paid.OrgPaid += int64(rows[i].Quota)
+					paid.OrgPaid += rows[i].Quota
 				}
 			}
 			buckets[key] = paid
@@ -635,8 +638,8 @@ func backfillQuotaDataPaidColumns() error {
 				TokenID:           key.TokenId,
 				ChannelID:         key.ChannelId,
 				NodeName:          "",
-				UpstreamPaidQuota: int(paid.Upstream),
-				OrgPaidQuota:      int(paid.OrgPaid),
+				UpstreamPaidQuota: paid.Upstream,
+				OrgPaidQuota:      paid.OrgPaid,
 			}
 			if err := DB.Table("quota_data").Create(row).Error; err != nil {
 				return err

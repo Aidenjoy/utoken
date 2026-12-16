@@ -26,6 +26,7 @@ import type {
 } from '@/features/dashboard/types'
 import { getCurrencyDisplay } from '@/lib/currency'
 import { formatChartTime, type TimeGranularity } from '@/lib/time'
+import { MICRO_PER_QUOTA } from '@/stores/system-config-store'
 
 type TFunction = (key: string) => string
 type TooltipLineItem = {
@@ -50,9 +51,11 @@ export function getDashboardChartColors(domainLength: number): string[] {
   )
 }
 
-function renderQuotaCompat(rawQuota: number, digits = 4): string {
+function renderQuotaCompat(rawQuota: number, digits = 8): string {
   const { config, meta } = getCurrencyDisplay()
-  if (meta.kind === 'tokens') return rawQuota.toLocaleString()
+  if (meta.kind === 'tokens') {
+    return (rawQuota / MICRO_PER_QUOTA).toLocaleString()
+  }
   const usd = rawQuota / config.quotaPerUnit
   const rate = 'exchangeRate' in meta ? meta.exchangeRate : 1
   const symbol = 'symbol' in meta ? meta.symbol : '$'
@@ -78,8 +81,8 @@ export function processChartData(
 
   const formatInt = (value: number) =>
     Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(value)
-  const formatQuotaValue = (value: number) => renderQuotaCompat(value, 4)
-  const formatQuotaTotal = (value: number) => renderQuotaCompat(value, 2)
+  const formatQuotaValue = (value: number) => renderQuotaCompat(value)
+  const formatQuotaTotal = (value: number) => renderQuotaCompat(value)
 
   const MAX_TOOLTIP_MODELS = 15
   const isOtherTooltipKey = (key: string) =>
@@ -325,9 +328,9 @@ export function processChartData(
     let timeData = sortedModels.map((model) => {
       const stats = timeModelMap.get(time)?.get(model)
       const rawQuota = Number(stats?.quota) || 0
-      const usd = rawQuota ? rawQuota / quotaPerUnit : 0
-      // Match legacy frontend getQuotaWithUnit(..., 4)
-      const usage = usd ? Number(usd.toFixed(4)) : 0
+      // Full precision: pre-rounding here would silently drop sub-cent usage
+      // from the stacked sums and the axis.
+      const usage = rawQuota ? rawQuota / quotaPerUnit : 0
       return {
         Time: time,
         Model: model,
@@ -364,14 +367,13 @@ export function processChartData(
     sortedModels.forEach((model) => {
       const stats = modelMap?.get(model)
       const rawQuota = Number(stats?.quota) || 0
-      const usd = rawQuota ? rawQuota / quotaPerUnit : 0
-      const usage = usd ? Number(usd.toFixed(4)) : 0
+      const usage = rawQuota ? rawQuota / quotaPerUnit : 0
       timeSum += rawQuota
       const key = topAreaModels.has(model) ? model : otherLabel
       const prev = buckets.get(key) || { rawQuota: 0, usage: 0 }
       buckets.set(key, {
         rawQuota: prev.rawQuota + rawQuota,
-        usage: Number((prev.usage + usage).toFixed(4)),
+        usage: prev.usage + usage,
       })
     })
     for (const [model, vals] of buckets) {
@@ -711,7 +713,7 @@ export function processUserChartData(
   const { config } = getCurrencyDisplay()
   const quotaPerUnit = config.quotaPerUnit
 
-  const formatVal = (raw: number) => renderQuotaCompat(raw, 2)
+  const formatVal = (raw: number) => renderQuotaCompat(raw)
 
   const emptyResult: ProcessedUserChartData = {
     spec_user_rank: {
@@ -770,7 +772,7 @@ export function processUserChartData(
   const rankValues = sorted.slice(0, limit).map(([username, quota]) => ({
     User: username,
     rawQuota: quota,
-    Usage: Number((quota / quotaPerUnit).toFixed(4)),
+    Usage: quota / quotaPerUnit,
     couponQuota: userCouponTotal.get(username) || 0,
   }))
 
@@ -820,7 +822,7 @@ export function processUserChartData(
         Time: time,
         User: user,
         rawQuota: q,
-        Usage: Number((q / quotaPerUnit).toFixed(4)),
+        Usage: q / quotaPerUnit,
         couponQuota: timeUserCouponMap.get(time)?.get(user) || 0,
       })
     })

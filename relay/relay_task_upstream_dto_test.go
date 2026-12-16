@@ -30,7 +30,7 @@ func TestTaskModel2DtoUpstreamSnapshot(t *testing.T) {
 	dto := TaskModel2Dto(task)
 	require.NotNil(t, dto.UpstreamPaidQuota)
 	require.NotNil(t, dto.UpstreamDiscount)
-	assert.Equal(t, 5000, *dto.UpstreamPaidQuota)
+	assert.Equal(t, int64(5000), *dto.UpstreamPaidQuota)
 	assert.Equal(t, 0.5, *dto.UpstreamDiscount)
 	assert.Equal(t, "wallet", dto.BillingSource)
 

@@ -15,7 +15,7 @@ func TestUpstreamPaidFromOther(t *testing.T) {
 	cases := []struct {
 		name  string
 		other map[string]interface{}
-		want  int
+		want  int64
 	}{
 		{name: "int", other: map[string]interface{}{"admin_info": map[string]interface{}{"upstream_paid_quota": 80}}, want: 80},
 		{name: "negative int", other: map[string]interface{}{"admin_info": map[string]interface{}{"upstream_paid_quota": -30}}, want: -30},
@@ -70,13 +70,13 @@ func TestLogQuotaDataUpstreamSigned(t *testing.T) {
 	require.NoError(t, DB.Order("model_name ASC").Find(&rows).Error)
 	require.Len(t, rows, 2)
 	assert.Equal(t, "m1", rows[0].ModelName)
-	assert.Equal(t, 50, rows[0].UpstreamPaidQuota)
-	assert.Equal(t, 700, rows[0].Quota)
+	assert.Equal(t, int64(50), rows[0].UpstreamPaidQuota)
+	assert.Equal(t, int64(700), rows[0].Quota)
 	assert.Equal(t, 1, rows[0].Count)
 	assert.Equal(t, "m2", rows[1].ModelName)
-	assert.Equal(t, 0, rows[1].UpstreamPaidQuota)
+	assert.Equal(t, int64(0), rows[1].UpstreamPaidQuota)
 	assert.Equal(t, 1, rows[1].CacheHits)
-	assert.Equal(t, 500, rows[1].CacheSavedQuota)
+	assert.Equal(t, int64(500), rows[1].CacheSavedQuota)
 }
 
 // TestRecordTaskBillingLogRefundKeepsSnapshotSign 任务退款行的上游快照已带符号，
@@ -112,8 +112,8 @@ func TestRecordTaskBillingLogRefundKeepsSnapshotSign(t *testing.T) {
 
 	var row QuotaData
 	require.NoError(t, DB.Where("user_id = ?", 1).First(&row).Error)
-	assert.Equal(t, -30, row.UpstreamPaidQuota)
-	assert.Equal(t, -300, row.Quota)
+	assert.Equal(t, int64(-30), row.UpstreamPaidQuota)
+	assert.Equal(t, int64(-300), row.Quota)
 	assert.Equal(t, 0, row.Count)
 	assert.Equal(t, submit-(submit%3600), row.CreatedAt)
 }

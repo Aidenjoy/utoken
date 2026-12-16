@@ -38,22 +38,22 @@ type User struct {
 	TelegramId       string  `json:"telegram_id" gorm:"column:telegram_id;index"`
 	VerificationCode string  `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
 	AccessToken      *string `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
-	Quota            int     `json:"quota" gorm:"type:int;default:0"`
-	UsedQuota        int     `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
+	Quota            int64   `json:"quota" gorm:"type:bigint;default:0"`
+	UsedQuota        int64   `json:"used_quota" gorm:"type:bigint;default:0;column:used_quota"` // used quota
 	// SubscriptionRequestCount 仅统计真实使用订阅资金来源的调用，不包含购买、补扣或退款。
 	SubscriptionRequestCount int64          `json:"subscription_request_count" gorm:"type:bigint;not null;default:0"`
 	RequestCount             int            `json:"request_count" gorm:"type:int;default:0;"` // request number
 	Group                    string         `json:"group" gorm:"type:varchar(64);default:'default'"`
 	AffCode                  string         `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
 	AffCount                 int            `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
-	AffQuota                 int            `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
-	AffHistoryQuota          int            `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
+	AffQuota                 int64          `json:"aff_quota" gorm:"type:bigint;default:0;column:aff_quota"`           // 邀请剩余额度
+	AffHistoryQuota          int64          `json:"aff_history_quota" gorm:"type:bigint;default:0;column:aff_history"` // 邀请历史额度
 	InviterId                int            `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
 	OrgId                    int            `json:"org_id" gorm:"type:int;column:org_id;index;default:0"` // 所属企业（组织），0=无企业
 	OrgName                  string         `json:"org_name" gorm:"-"`                                    // 所属企业展示名（列表返回时回填，不落库）
-	OrgQuotaLimit            int            `json:"org_quota_limit" gorm:"-"`                             // 企业子额度上限（列表返回时回填，0=不限，不落库）
-	OrgQuotaUsed             int            `json:"org_quota_used" gorm:"-"`                              // 企业子额度已用（列表返回时回填，不落库）
-	CouponQuotaUsed          int            `json:"coupon_quota_used" gorm:"-"`                           // 终生优惠券消耗（列表/详情返回时按日志回填，不落库）
+	OrgQuotaLimit            int64          `json:"org_quota_limit" gorm:"-"`                             // 企业子额度上限（列表返回时回填，0=不限，不落库）
+	OrgQuotaUsed             int64          `json:"org_quota_used" gorm:"-"`                              // 企业子额度已用（列表返回时回填，不落库）
+	CouponQuotaUsed          int64          `json:"coupon_quota_used" gorm:"-"`                           // 终生优惠券消耗（列表/详情返回时按日志回填，不落库）
 	DeletedAt                gorm.DeletedAt `gorm:"index"`
 	LinuxDOId                string         `json:"linux_do_id" gorm:"column:linux_do_id;index"`
 	Setting                  string         `json:"setting" gorm:"type:text;column:setting"`
@@ -788,10 +788,11 @@ func inviteUser(inviterId int) (err error) {
 	return DB.Save(user).Error
 }
 
-func (user *User) TransferAffQuotaToQuota(quota int) error {
+func (user *User) TransferAffQuotaToQuota(quota int64) error {
 	// 检查quota是否小于最小额度
-	if float64(quota) < common.QuotaPerUnit {
-		return fmt.Errorf("转移额度最小为%s！", logger.LogQuota(int(common.QuotaPerUnit)))
+	minQuota := common.QuotaFromFloat(common.QuotaPerUnit)
+	if quota < minQuota {
+		return fmt.Errorf("转移额度最小为%s！", logger.LogQuota(minQuota))
 	}
 
 	// 开始数据库事务
@@ -1321,7 +1322,7 @@ func ValidateAccessToken(token string) (*User, error) {
 }
 
 // GetUserQuota gets quota from Redis first, falls back to DB if needed
-func GetUserQuota(id int, fromDB bool) (quota int, err error) {
+func GetUserQuota(id int, fromDB bool) (quota int64, err error) {
 	defer func() {
 		// Update Redis cache asynchronously on successful DB read
 		if shouldUpdateRedis(fromDB, err) {
@@ -1348,7 +1349,7 @@ func GetUserQuota(id int, fromDB bool) (quota int, err error) {
 	return quota, nil
 }
 
-func GetUserUsedQuota(id int) (quota int, err error) {
+func GetUserUsedQuota(id int) (quota int64, err error) {
 	err = DB.Model(&User{}).Where("id = ?", id).Select("used_quota").Find(&quota).Error
 	return quota, err
 }
@@ -1424,12 +1425,12 @@ func GetUserSetting(id int, fromDB bool) (settingMap dto.UserSetting, err error)
 	return userBase.GetSetting(), nil
 }
 
-func IncreaseUserQuota(id int, quota int, db bool) (err error) {
+func IncreaseUserQuota(id int, quota int64, db bool) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
 	gopool.Go(func() {
-		err := cacheIncrUserQuota(id, int64(quota))
+		err := cacheIncrUserQuota(id, quota)
 		if err != nil {
 			common.SysLog("failed to increase user quota: " + err.Error())
 		}
@@ -1441,7 +1442,7 @@ func IncreaseUserQuota(id int, quota int, db bool) (err error) {
 	return increaseUserQuota(id, quota)
 }
 
-func increaseUserQuota(id int, quota int) (err error) {
+func increaseUserQuota(id int, quota int64) (err error) {
 	err = DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota + ?", quota)).Error
 	if err != nil {
 		return err
@@ -1449,7 +1450,7 @@ func increaseUserQuota(id int, quota int) (err error) {
 	return err
 }
 
-func DecreaseUserQuota(id int, quota int, db bool) (err error) {
+func DecreaseUserQuota(id int, quota int64, db bool) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
@@ -1461,7 +1462,7 @@ func DecreaseUserQuota(id int, quota int, db bool) (err error) {
 		// 缓存必须同步更新：DB 要等下次刷写才变化，若缓存不同步，
 		// 后续 GetUserQuota 会读到扣减前的旧值，导致基于旧余额的判断失真。
 		gopool.Go(func() {
-			if err := cacheDecrUserQuota(id, int64(quota)); err != nil {
+			if err := cacheDecrUserQuota(id, quota); err != nil {
 				common.SysLog("failed to decrease user quota cache: " + err.Error())
 			}
 		})
@@ -1472,7 +1473,7 @@ func DecreaseUserQuota(id int, quota int, db bool) (err error) {
 	}
 	// DB 扣减成功后才更新 Redis 缓存
 	gopool.Go(func() {
-		if err := cacheDecrUserQuota(id, int64(quota)); err != nil {
+		if err := cacheDecrUserQuota(id, quota); err != nil {
 			common.SysLog("failed to decrease user quota cache: " + err.Error())
 		}
 	})
@@ -1481,7 +1482,7 @@ func DecreaseUserQuota(id int, quota int, db bool) (err error) {
 
 // decreaseUserQuota 原子扣减用户余额。
 // WHERE quota >= quota 保证并发安全：余额不足时返回 ErrInsufficientUserQuota。
-func decreaseUserQuota(id int, quota int) error {
+func decreaseUserQuota(id int, quota int64) error {
 	result := DB.Model(&User{}).
 		Where("id = ? AND quota >= ?", id, quota).
 		Update("quota", gorm.Expr("quota - ?", quota))
@@ -1494,7 +1495,7 @@ func decreaseUserQuota(id int, quota int) error {
 	return nil
 }
 
-func DeltaUpdateUserQuota(id int, delta int) (err error) {
+func DeltaUpdateUserQuota(id int, delta int64) (err error) {
 	if delta == 0 {
 		return nil
 	}
@@ -1522,15 +1523,15 @@ func UpdateUserLastLoginAt(id int) {
 }
 
 // UpdateUserUsedQuotaAndRequestCount 保留普通钱包消费入口，每次调用累计金额和一个请求。
-func UpdateUserUsedQuotaAndRequestCount(id int, quota int) {
+func UpdateUserUsedQuotaAndRequestCount(id int, quota int64) {
 	UpdateUserConsumption(id, quota, false, false, true)
 }
 
 // UpdateUserConsumption 按实际资金来源分别统计钱包金额和调用次数。
 // subscription/organization 为真时不累计钱包总用量（企业池实付不属于个人钱包）；
 // 订阅次数只认订阅，企业付费仅计请求次数。countRequest 仅在真实调用完成时为真，差额修正不能计数。
-func UpdateUserConsumption(id int, quota int, subscription bool, organization bool, countRequest bool) {
-	requestCount, subscriptionCount := 0, 0
+func UpdateUserConsumption(id int, quota int64, subscription bool, organization bool, countRequest bool) {
+	var requestCount, subscriptionCount int64
 	if subscription || organization {
 		quota = 0
 	}
@@ -1560,7 +1561,7 @@ func UpdateUserConsumption(id int, quota int, subscription bool, organization bo
 
 // DecreaseUserUsedQuota reduces used_quota by the given amount (for refunds).
 // Unlike UpdateUserUsedQuotaAndRequestCount, this does not affect request_count.
-func DecreaseUserUsedQuota(id int, quota int) {
+func DecreaseUserUsedQuota(id int, quota int64) {
 	if quota <= 0 {
 		return
 	}
@@ -1572,8 +1573,8 @@ func DecreaseUserUsedQuota(id int, quota int) {
 }
 
 // updateUserUsedQuotaAndRequestCount 在一次更新中累计金额、总请求和套餐请求；省略套餐增量兼容旧调用。
-func updateUserUsedQuotaAndRequestCount(id int, quota int, count int, subscriptionCounts ...int) {
-	subscriptionCount := 0
+func updateUserUsedQuotaAndRequestCount(id int, quota int64, count int64, subscriptionCounts ...int64) {
+	var subscriptionCount int64
 	if len(subscriptionCounts) > 0 {
 		subscriptionCount = subscriptionCounts[0]
 	}
@@ -1595,8 +1596,8 @@ func updateUserUsedQuotaAndRequestCount(id int, quota int, count int, subscripti
 	//}
 }
 
-func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int, usedQuota int, requestCount int, subscriptionCounts ...int) {
-	subscriptionCount := 0
+func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int64, usedQuota int64, requestCount int64, subscriptionCounts ...int64) {
+	var subscriptionCount int64
 	if len(subscriptionCounts) > 0 {
 		subscriptionCount = subscriptionCounts[0]
 	}
@@ -1617,7 +1618,7 @@ func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int, usedQuota int, r
 	}
 }
 
-func updateUserUsedQuota(id int, quota int) {
+func updateUserUsedQuota(id int, quota int64) {
 	err := DB.Model(&User{}).Where("id = ?", id).Updates(
 		map[string]interface{}{
 			"used_quota": gorm.Expr("used_quota + ?", quota),

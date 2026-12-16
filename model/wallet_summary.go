@@ -9,10 +9,10 @@ import (
 // UserRechargeInflow 用户真实资金入账：线上支付、已标记线下充值的调增、兑换码，
 // 以及已标记线下退款的调减（负值）。企业池入账不计入个人钱包。
 type UserRechargeInflow struct {
-	OnlineQuota     int
-	OfflineQuota    int
-	RedemptionQuota int
-	RefundQuota     int
+	OnlineQuota     int64
+	OfflineQuota    int64
+	RedemptionQuota int64
+	RefundQuota     int64
 	OnlineCount     int
 	RedemptionCount int
 }
@@ -20,9 +20,9 @@ type UserRechargeInflow struct {
 // UserQuotaAdjustment 管理员调额按线下标记分流后的净额。
 // TestQuota 为未标记调额的带符号净额，即平台发放的测试额度。
 type UserQuotaAdjustment struct {
-	OfflineQuota int
-	RefundQuota  int
-	TestQuota    int
+	OfflineQuota int64
+	RefundQuota  int64
+	TestQuota    int64
 	OfflineCount int
 	TestCount    int
 }
@@ -67,7 +67,7 @@ func GetUserRechargeInflow(userId int) (UserRechargeInflow, error) {
 		return inflow, err
 	}
 	for _, topUp := range topUps {
-		inflow.OnlineQuota += topUpGrantedQuota(topUp)
+		inflow.OnlineQuota += topUp.CreditQuota()
 	}
 	inflow.OnlineCount = len(topUps)
 
@@ -83,7 +83,7 @@ func GetUserRechargeInflow(userId int) (UserRechargeInflow, error) {
 	if err != nil {
 		return inflow, err
 	}
-	inflow.RedemptionQuota = int(redeemed.Quota)
+	inflow.RedemptionQuota = redeemed.Quota
 	inflow.RedemptionCount = redeemed.Count
 	return inflow, nil
 }

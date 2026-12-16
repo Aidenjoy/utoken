@@ -27,6 +27,7 @@ import {
   parseTiersFromExpr,
   type ParsedTier,
 } from '@/features/pricing/lib/billing-expr'
+import { formatQuota } from '@/lib/format'
 
 import type { UsageLog } from '../data/schema'
 import type { LogOtherData, TaskLog } from '../types'
@@ -440,6 +441,23 @@ const AUDIT_TEMPLATES: Record<string, string> = {
 }
 
 /**
+ * Audit params holding stored micro quota, per action. Batch counts and the
+ * member usage alert's percent threshold are deliberately absent: formatting
+ * them as money would turn "7 channels" or "80%" into a currency amount.
+ */
+const AUDIT_MONEY_PARAMS: Record<string, string[]> = {
+  'org.create': ['quota'],
+  'org.quota_adjust': ['delta', 'before', 'after'],
+  'org.wallet_transfer': ['quota', 'after'],
+  'org.member.create': ['quota_limit'],
+  'org.member.invite': ['quota_limit'],
+  'org.member.update': ['quota_limit'],
+  'org.alert_config': ['threshold', 'daily'],
+  'alert.org_quota_low': ['threshold', 'quota'],
+  'alert.org_daily_usage': ['threshold', 'used'],
+}
+
+/**
  * Render the localized content of an audit/login log from its structured
  * `other.op` descriptor. Returns null when the log has no recognized action,
  * letting callers fall back to the raw `content` field.
@@ -452,7 +470,13 @@ export function renderAuditContent(
   if (!op?.action) return null
   const template = AUDIT_TEMPLATES[op.action]
   if (!template) return null
-  const text = t(template, (op.params ?? {}) as Record<string, unknown>)
+  const params = { ...op.params } as Record<string, unknown>
+  for (const key of AUDIT_MONEY_PARAMS[op.action] ?? []) {
+    const value = params[key]
+    // 展示态字符串金额（如 logger.LogQuota 写入的 quota）已是可读文本，不再格式化。
+    if (typeof value === 'number') params[key] = formatQuota(value)
+  }
+  const text = t(template, params)
   if (!QUOTA_ADJUST_ACTIONS.has(op.action)) return text
   return `${text} · ${t(quotaFundingLabel(op.params?.mark))}`
 }

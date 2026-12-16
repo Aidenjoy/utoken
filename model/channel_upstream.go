@@ -74,7 +74,7 @@ func AccumulateChannelUpstreamCost(channelId int, modelName string, promptTokens
 		return
 	}
 	usd := float64(promptTokens)/1e6*price.Input + float64(completionTokens)/1e6*price.Output
-	cost := int64(common.QuotaFromFloat(usd * common.QuotaPerUnit))
+	cost := common.QuotaFromFloat(usd * common.QuotaPerUnit)
 	if cost <= 0 {
 		return
 	}
@@ -94,7 +94,7 @@ func accumulateChannelUpstreamCost(channelId int, cfg dto.UpstreamTestSettings, 
 	}
 	// 额度模式：短事务 + 行锁读当前已耗额度，边界请求精确拆分
 	//（额度内部分记测试消耗，超出部分记正式消耗），扣完自动记录转正时刻。
-	trialTotal := common.QuotaFromFloatInt64(cfg.TrialQuotaUSD * common.QuotaPerUnit)
+	trialTotal := common.QuotaFromFloat(cfg.TrialQuotaUSD * common.QuotaPerUnit)
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var state struct {
 			UpstreamTrialCost    int64 `gorm:"column:upstream_trial_cost"`
@@ -168,7 +168,7 @@ func GetChannelUpstreamBillingStatus(channelId int) (*ChannelUpstreamBillingStat
 		ChannelId:          channelId,
 		Mode:               cfg.Mode,
 		TrialQuotaUSD:      cfg.TrialQuotaUSD,
-		TrialQuotaQuota:    common.QuotaFromFloatInt64(cfg.TrialQuotaUSD * common.QuotaPerUnit),
+		TrialQuotaQuota:    common.QuotaFromFloat(cfg.TrialQuotaUSD * common.QuotaPerUnit),
 		CommercialAt:       cfg.CommercialAt,
 		ConvertedAt:        channel.UpstreamCommercialAt,
 		TrialCostQuota:     channel.UpstreamTrialCost,
@@ -251,7 +251,7 @@ func EstimateRecentChannelUpstreamCost(channelId int, windowSeconds int64) (int6
 		}
 		totalUSD += float64(bucket.PromptTokens)/1e6*price.Input + float64(bucket.CompletionTokens)/1e6*price.Output
 	}
-	return int64(common.QuotaFromFloat(totalUSD * common.QuotaPerUnit)), nil
+	return common.QuotaFromFloat(totalUSD * common.QuotaPerUnit), nil
 }
 
 // channelBillingTrialCutoffs 返回各渠道「测试期免费成本」的时间截点：

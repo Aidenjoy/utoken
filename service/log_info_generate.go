@@ -52,7 +52,7 @@ func attachQuotaSaturation(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, o
 // applyUserModelDiscount 按用户配置的模型折扣下调结算额度，返回 (折后额度, 折前额度)。
 // 未命中折扣（或额度为 0）时折前额度返回 0，日志据此不写 original_quota/discount。
 // 折扣只作用于钱包扣费：订阅抵扣、充值赠送、违规扣费不走这里。
-func applyUserModelDiscount(relayInfo *relaycommon.RelayInfo, quota int) (int, int) {
+func applyUserModelDiscount(relayInfo *relaycommon.RelayInfo, quota int64) (int64, int64) {
 	if relayInfo == nil {
 		return quota, 0
 	}
@@ -67,7 +67,7 @@ func applyUserModelDiscount(relayInfo *relaycommon.RelayInfo, quota int) (int, i
 // 日志也需要看到原价/折扣，故不放 admin_info）。仅在确实打折时写入，避免日志膨胀。
 // 用 !(0 < discount < 1) 而不是 discount <= 0 || discount >= 1：NaN 与两个比较
 // 都为 false，前者会拦下 NaN，后者会把 NaN 写进日志导致 Marshal 失败。
-func appendModelDiscountInfo(other map[string]interface{}, discount float64, quotaBeforeDiscount int) {
+func appendModelDiscountInfo(other map[string]interface{}, discount float64, quotaBeforeDiscount int64) {
 	if other == nil || quotaBeforeDiscount <= 0 {
 		return
 	}

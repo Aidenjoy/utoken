@@ -57,8 +57,8 @@ func TestUserUpdateDoesNotOverwriteAccountingFields(t *testing.T) {
 	var got User
 	require.NoError(t, DB.First(&got, user.Id).Error)
 	assert.Equal(t, "after", got.DisplayName)
-	assert.Equal(t, 600, got.Quota)
-	assert.Equal(t, 420, got.UsedQuota)
+	assert.Equal(t, int64(600), got.Quota)
+	assert.Equal(t, int64(420), got.UsedQuota)
 	assert.Equal(t, 4, got.RequestCount)
 }
 
@@ -80,7 +80,7 @@ func TestUpdateUserConsumptionOrgExclusion(t *testing.T) {
 
 	var got User
 	require.NoError(t, DB.First(&got, 1).Error)
-	assert.Equal(t, 370, got.UsedQuota)
+	assert.Equal(t, int64(370), got.UsedQuota)
 	assert.Equal(t, 13, got.RequestCount)
 	assert.Equal(t, int64(3), got.SubscriptionRequestCount)
 }
@@ -109,8 +109,8 @@ func TestUpdateUserSettingOnlyUpdatesSetting(t *testing.T) {
 
 	var got User
 	require.NoError(t, DB.First(&got, user.Id).Error)
-	assert.Equal(t, 750, got.Quota)
-	assert.Equal(t, 270, got.UsedQuota)
+	assert.Equal(t, int64(750), got.Quota)
+	assert.Equal(t, int64(270), got.UsedQuota)
 	assert.Equal(t, 4, got.RequestCount)
 	assert.Equal(t, "zh", got.GetSetting().Language)
 }

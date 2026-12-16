@@ -27,7 +27,7 @@ type TaskSubmitResult struct {
 	UpstreamTaskID string
 	TaskData       []byte
 	Platform       constant.TaskPlatform
-	Quota          int
+	Quota          int64
 	//PerCallPrice   types.PriceData
 }
 
@@ -223,9 +223,10 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 
 	// 6. 将 OtherRatios 应用到基础额度（饱和转换，防止溢出成负数）
 	if !common.StringsContains(constant.TaskPricePatches, modelName) {
+		// baseQuota 已是 micro，应用倍率后不再做 quota→micro 换算
 		baseQuota := info.PriceData.Quota
 		quotaWithRatios := info.PriceData.ApplyOtherRatiosToFloat(float64(baseQuota))
-		quota, clamp := common.QuotaFromFloatChecked(quotaWithRatios)
+		quota, clamp := common.MicroFromFloatChecked(quotaWithRatios)
 		info.PriceData.Quota = quota
 		noteTaskQuotaClamp(info, clamp)
 		// 折前额度：剔除用户折扣这一乘数（时长/分辨率仍计入原价），供日志「原价」列展示。
@@ -237,7 +238,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 				}
 				multiplier *= ratio
 			}
-			info.QuotaBeforeUserDiscount = common.QuotaRound(float64(baseQuota) * multiplier)
+			info.QuotaBeforeUserDiscount = common.MicroFromFloat(float64(baseQuota) * multiplier)
 		}
 	} else if discount := info.ModelDiscountRatio(); discount != common.NoModelDiscount {
 		// 按次计费模型不套用时长/分辨率乘数，但折扣仍需生效，
@@ -297,7 +298,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 
 // recalcQuotaFromRatios 根据 adjustedRatios 重新计算 quota。
 // 公式: baseQuota × ∏(ratio) — 其中 baseQuota 是不含 OtherRatios 的基础额度。
-func recalcQuotaFromRatios(info *relaycommon.RelayInfo, ratios map[string]float64) (int, bool) {
+func recalcQuotaFromRatios(info *relaycommon.RelayInfo, ratios map[string]float64) (int64, bool) {
 	// 从 PriceData 获取不含 OtherRatios 的基础价格
 	baseQuota := info.PriceData.RemoveOtherRatiosFromFloat(float64(info.PriceData.Quota))
 	priceData := info.PriceData
@@ -306,7 +307,8 @@ func recalcQuotaFromRatios(info *relaycommon.RelayInfo, ratios map[string]float6
 	}
 	// 应用新的 ratios
 	result := priceData.ApplyOtherRatiosToFloat(baseQuota)
-	quota, clamp := common.QuotaFromFloatChecked(result)
+	// baseQuota 已是 micro 浮点（来自 info.PriceData.Quota），不再做 quota→micro 换算
+	quota, clamp := common.MicroFromFloatChecked(result)
 	noteTaskQuotaClamp(info, clamp)
 	return quota, true
 }

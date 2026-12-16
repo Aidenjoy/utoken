@@ -46,7 +46,7 @@ type TaskDto struct {
 	ChannelId   int             `json:"channel_id"`
 	ChannelName string          `json:"channel_name,omitempty"`
 	ChannelInfo string          `json:"channel_info,omitempty"`
-	Quota       int             `json:"quota"`
+	Quota       int64           `json:"quota"`
 	Action      string          `json:"action"`
 	Status      string          `json:"status"`
 	FailReason  string          `json:"fail_reason"`
@@ -61,13 +61,13 @@ type TaskDto struct {
 	// RequestData 用户提交任务时的请求体快照（base64 已截断），见 model.Task.RequestData。
 	RequestData json.RawMessage `json:"request_data,omitempty"`
 	// 上游支付快照（进货成本），仅管理端 DTO；未配置折扣时省略，前端显示「—」。
-	UpstreamPaidQuota *int     `json:"upstream_paid_quota,omitempty"`
+	UpstreamPaidQuota *int64   `json:"upstream_paid_quota,omitempty"`
 	UpstreamDiscount  *float64 `json:"upstream_discount,omitempty"`
 	// 渠道应收 = tokens×官方价×（未优惠窗口内 100%，否则进货折扣）；
 	// 渠道实收 = 应收 − 优惠余额抵扣（upstream_paid_quota）。历史行无应收
 	// 快照时省略，前端回退展示实收。
-	UpstreamReceivableQuota *int   `json:"upstream_receivable_quota,omitempty"`
-	UpstreamCreditDeducted  *int   `json:"upstream_credit_deducted,omitempty"`
+	UpstreamReceivableQuota *int64 `json:"upstream_receivable_quota,omitempty"`
+	UpstreamCreditDeducted  *int64 `json:"upstream_credit_deducted,omitempty"`
 	BillingSource           string `json:"billing_source,omitempty"`
 }
 

@@ -95,7 +95,7 @@ func TestLogExportUsageCSV(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, model.LOG_DB.Create(&model.Log{
 		CreatedAt: 1700000000, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1",
-		Quota: 10000, PromptTokens: 100, CompletionTokens: 50, ChannelId: 1,
+		Quota: 10000 * common.MicroPerQuota, PromptTokens: 100, CompletionTokens: 50, ChannelId: 1,
 		RequestId: "req-1", UpstreamRequestId: "up-1", Other: string(data),
 	}).Error)
 
@@ -109,13 +109,13 @@ func TestLogExportUsageCSV(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, model.LOG_DB.Create(&model.Log{
 		CreatedAt: 1700000100, Type: model.LogTypeRefund, UserId: 1, ModelName: "m1",
-		Quota: 10000, ChannelId: 1, RequestId: "req-2", Other: string(data),
+		Quota: 10000 * common.MicroPerQuota, ChannelId: 1, RequestId: "req-2", Other: string(data),
 	}).Error)
 
 	// 无快照行：金额留空。
 	require.NoError(t, model.LOG_DB.Create(&model.Log{
 		CreatedAt: 1700000200, Type: model.LogTypeConsume, UserId: 1, ModelName: "m2",
-		Quota: 700, ChannelId: 1, RequestId: "req-3", Other: `{}`,
+		Quota: 700 * common.MicroPerQuota, ChannelId: 1, RequestId: "req-3", Other: `{}`,
 	}).Error)
 
 	// 费率缩放行：upstream 列缺失输出时回退缩放快照；缓存不被缩放，两口径同值。
@@ -132,7 +132,7 @@ func TestLogExportUsageCSV(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, model.LOG_DB.Create(&model.Log{
 		CreatedAt: 1700000300, Type: model.LogTypeConsume, UserId: 1, ModelName: "m3",
-		Quota: 900, PromptTokens: 400, CompletionTokens: 30, ChannelId: 1,
+		Quota: 900 * common.MicroPerQuota, PromptTokens: 400, CompletionTokens: 30, ChannelId: 1,
 		UpstreamPromptTokens: 400, RequestId: "req-4", Other: string(data),
 	}).Error)
 
@@ -178,14 +178,14 @@ func TestLogExportChannelDashboardScope(t *testing.T) {
 	seedChannel(t, 4)
 
 	seed := []model.Log{
-		{CreatedAt: 1700000000, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1", Quota: 10000, ChannelId: 3, RequestId: "req-ok", Other: `{}`},
-		{CreatedAt: 1700000100, Type: model.LogTypeRefund, UserId: 1, ModelName: "m1", Quota: 10000, ChannelId: 3, RequestId: "req-refund", Other: `{}`},
-		{CreatedAt: 1700000200, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1", Quota: 500, ChannelId: 4, RequestId: "req-ch4", Other: `{}`},
+		{CreatedAt: 1700000000, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1", Quota: 10000 * common.MicroPerQuota, ChannelId: 3, RequestId: "req-ok", Other: `{}`},
+		{CreatedAt: 1700000100, Type: model.LogTypeRefund, UserId: 1, ModelName: "m1", Quota: 10000 * common.MicroPerQuota, ChannelId: 3, RequestId: "req-refund", Other: `{}`},
+		{CreatedAt: 1700000200, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1", Quota: 500 * common.MicroPerQuota, ChannelId: 4, RequestId: "req-ch4", Other: `{}`},
 		{CreatedAt: 1700000300, Type: model.LogTypeError, UserId: 1, ModelName: "m1", ChannelId: 3, HttpStatus: 500, RequestId: "req-error", Other: `{}`},
 		{CreatedAt: 1700000400, Type: model.LogTypeApiCall, UserId: 1, ModelName: "asset", ChannelId: 3, HttpStatus: 200, RequestId: "req-audit", Other: `{}`},
-		{CreatedAt: 1700000500, Type: model.LogTypeTopup, UserId: 1, Quota: 90000, RequestId: "req-topup", Other: `{}`},
-		{CreatedAt: 1699999999, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1", Quota: 700, ChannelId: 3, RequestId: "req-before", Other: `{}`},
-		{CreatedAt: 1700001000, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1", Quota: 700, ChannelId: 3, RequestId: "req-after", Other: `{}`},
+		{CreatedAt: 1700000500, Type: model.LogTypeTopup, UserId: 1, Quota: 90000 * common.MicroPerQuota, RequestId: "req-topup", Other: `{}`},
+		{CreatedAt: 1699999999, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1", Quota: 700 * common.MicroPerQuota, ChannelId: 3, RequestId: "req-before", Other: `{}`},
+		{CreatedAt: 1700001000, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1", Quota: 700 * common.MicroPerQuota, ChannelId: 3, RequestId: "req-after", Other: `{}`},
 	}
 	for i := range seed {
 		require.NoError(t, model.LOG_DB.Create(&seed[i]).Error)
@@ -219,9 +219,9 @@ func TestLogExportTaskCSV(t *testing.T) {
 	truncate(t)
 	setupLogExportCurrency(t)
 	seedChannel(t, 1)
-	task := makeTask(1, 1, 8000, 0, BillingSourceWallet, 0)
+	task := makeTask(1, 1, 8000*common.MicroPerQuota, 0, BillingSourceWallet, 0)
 	task.SubmitTime = 1700000000
-	task.UpstreamPaidQuota = 3000
+	task.UpstreamPaidQuota = 3000 * common.MicroPerQuota
 	task.UpstreamDiscount = 0.6
 	task.UpstreamSnapshotted = true
 	require.NoError(t, model.DB.Create(task).Error)
@@ -241,13 +241,21 @@ func TestLogExportTaskCSV(t *testing.T) {
 }
 
 // TestLogExportAmountPrecision 金额保留 8 位小数：汇率 7.3 下存在 7 位小数
-// 金额（quota 1 → 0.0000146），不得按 6 位舍入成 0.000015。
+// 金额（1 micro = 1e-6 quota → 0.0000146），不得按 6 位舍入成 0.000015。
 func TestLogExportAmountPrecision(t *testing.T) {
 	setupLogExportCurrency(t)
 	operation_setting.USDExchangeRate = 7.3
-	assert.Equal(t, "0.00001460", logExportAmount(1))
-	assert.Equal(t, "-0.00001460", logExportAmount(-1))
-	assert.Equal(t, "0.14600000", logExportAmount(10000))
+	assert.Equal(t, "0.00001460", logExportAmount(1*common.MicroPerQuota))
+	assert.Equal(t, "-0.00001460", logExportAmount(-1*common.MicroPerQuota))
+	assert.Equal(t, "0.14600000", logExportAmount(10000*common.MicroPerQuota))
+}
+
+// TestLogExportAmountIncidentAmount 事故金额逐位对齐上游账单：渠道应收
+// 4463.48 quota（micro 4_463_480_000）必须导出 0.00892696，
+// 而不是整数 quota 口径舍入后的 0.00892800。
+func TestLogExportAmountIncidentAmount(t *testing.T) {
+	setupLogExportCurrency(t)
+	assert.Equal(t, "0.00892696", logExportAmount(4_463_480_000))
 }
 
 // TestLogExportCancel 取消控制：每批重读 payload，取消后任务失败、半成品回收。

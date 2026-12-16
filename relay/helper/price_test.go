@@ -55,7 +55,7 @@ func TestModelPriceHelperTieredUsesPreloadedRequestInput(t *testing.T) {
 
 	priceData, err := ModelPriceHelper(ctx, info, 1000, &types.TokenCountMeta{})
 	require.NoError(t, err)
-	require.Equal(t, 1500, priceData.QuotaToPreConsume)
+	require.Equal(t, common.QuotaFromFloat(1500), priceData.QuotaToPreConsume)
 	require.NotNil(t, info.TieredBillingSnapshot)
 	require.Equal(t, "stream", info.TieredBillingSnapshot.EstimatedTier)
 	require.Equal(t, billing_setting.BillingModeTieredExpr, info.TieredBillingSnapshot.BillingMode)
@@ -86,23 +86,23 @@ func TestModelPriceHelperTieredPreConsumeMaxTokensFallback(t *testing.T) {
 		name      string
 		group     string
 		maxTokens int
-		expected  int
+		expected  int64
 	}{
 		{
 			// max_tokens omitted in a paid group -> fall back to 8192 completion tokens.
-			// p*3 + c*15 = 1000*3 + 8192*15 = 125880 -> /1e6 * 500000 = 62940
+			// p*3 + c*15 = 1000*3 + 8192*15 = 125880 -> /1e6 * 500000 = 62940 quota
 			name:      "non-free group falls back to 8192 completion tokens",
 			group:     "default",
 			maxTokens: 0,
-			expected:  62940,
+			expected:  common.QuotaFromFloat(62940),
 		},
 		{
 			// explicit max_tokens is used verbatim, no fallback.
-			// 1000*3 + 100*15 = 4500 -> /1e6 * 500000 = 2250
+			// 1000*3 + 100*15 = 4500 -> /1e6 * 500000 = 2250 quota
 			name:      "explicit max_tokens is used verbatim",
 			group:     "default",
 			maxTokens: 100,
-			expected:  2250,
+			expected:  common.QuotaFromFloat(2250),
 		},
 		{
 			// free group (ratio 0) stays zero; fallback is gated on non-zero group ratio.
@@ -167,17 +167,17 @@ func TestModelPriceHelperPerCallSeedanceAbsolutePrice(t *testing.T) {
 		resolution   string
 		hasVideo     bool
 		wantRatio    float64
-		wantQuota    int
+		wantQuota    int64
 		wantUsePrice bool
 	}{
-		// 55.44/2=27.72；预扣 27.72/2×500000×1 = 6_930_000
-		{name: "1080p不含视频", resolution: "1080p", hasVideo: false, wantRatio: 27.72, wantQuota: 6_930_000},
-		// 33.12/2=16.56；8.28×500000 浮点尾数截断为 4_139_999（QuotaFromFloat 截断语义）
-		{name: "1080p含视频", resolution: "1080p", hasVideo: true, wantRatio: 16.56, wantQuota: 4_139_999},
+		// 55.44/2=27.72；预扣 27.72/2×500000×1 = 6_930_000 quota
+		{name: "1080p不含视频", resolution: "1080p", hasVideo: false, wantRatio: 27.72, wantQuota: common.QuotaFromFloat(6_930_000)},
+		// 33.12/2=16.56；8.28×500000 = 4_140_000 quota，micro 口径下浮点尾数截断为 4_139_999_999_999
+		{name: "1080p含视频", resolution: "1080p", hasVideo: true, wantRatio: 16.56, wantQuota: 4_139_999_999_999},
 		// 空分辨率取不含视频变体最高档 55.44
-		{name: "空分辨率取最高档兜底", resolution: "", hasVideo: false, wantRatio: 27.72, wantQuota: 6_930_000},
+		{name: "空分辨率取最高档兜底", resolution: "", hasVideo: false, wantRatio: 27.72, wantQuota: common.QuotaFromFloat(6_930_000)},
 		// 空分辨率含视频：跳过零价 480p，取 33.12
-		{name: "空分辨率含视频跳过零价档", resolution: "", hasVideo: true, wantRatio: 16.56, wantQuota: 4_139_999},
+		{name: "空分辨率含视频跳过零价档", resolution: "", hasVideo: true, wantRatio: 16.56, wantQuota: 4_139_999_999_999},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -275,13 +275,13 @@ func TestModelPriceHelperPerCallWanAbsolutePrice(t *testing.T) {
 		name       string
 		resolution string
 		wantPrice  float64
-		wantQuota  int
+		wantQuota  int64
 	}{
-		// 0.6×500000×1 = 300000（1 秒基础预扣）
-		{name: "720p档价", resolution: "720p", wantPrice: 0.6, wantQuota: 300_000},
-		{name: "480p档价", resolution: "480p", wantPrice: 0.4, wantQuota: 200_000},
+		// 0.6×500000×1 = 300000 quota（1 秒基础预扣）
+		{name: "720p档价", resolution: "720p", wantPrice: 0.6, wantQuota: common.QuotaFromFloat(300_000)},
+		{name: "480p档价", resolution: "480p", wantPrice: 0.4, wantQuota: common.QuotaFromFloat(200_000)},
 		// 空分辨率取最高档 1.0 兜底
-		{name: "空分辨率取最高档兜底", resolution: "", wantPrice: 1, wantQuota: 500_000},
+		{name: "空分辨率取最高档兜底", resolution: "", wantPrice: 1, wantQuota: common.QuotaFromFloat(500_000)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

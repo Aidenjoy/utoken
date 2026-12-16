@@ -9,8 +9,8 @@ type DesktopUsageLog struct {
 	Type               int                     `json:"type"`
 	PromptTokens       int                     `json:"prompt_tokens"`
 	CompletionTokens   int                     `json:"completion_tokens"`
-	Quota              int                     `json:"quota"`
-	SubscriptionQuota  int                     `json:"subscription_quota"`
+	Quota              int64                   `json:"quota"`
+	SubscriptionQuota  int64                   `json:"subscription_quota"`
 	TokenName          string                  `json:"token_name"`
 	RequestID          string                  `json:"request_id" gorm:"column:request_id"`
 	HTTPStatus         int                     `json:"http_status" gorm:"column:http_status"`

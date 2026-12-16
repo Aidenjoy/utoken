@@ -74,7 +74,7 @@ func createRootAccountIfNeed() error {
 			Status:      common.UserStatusEnabled,
 			DisplayName: "Root User",
 			AccessToken: nil,
-			Quota:       100000000,
+			Quota:       100000000 * common.MicroPerQuota,
 		}
 		DB.Create(&rootUser)
 	}
@@ -420,6 +420,11 @@ func migrateDB() error {
 		Update("scene", AssetSceneVideoFactory).Error; err != nil {
 		return err
 	}
+	// 金额口径换算为 micro：必须在渠道优惠记录迁移之后（其产物按旧口径落库）、
+	// 任何按金额回填（InitLogDB 内的 backfill*）之前完成。
+	if err := migrateMicroQuotaMainDB(); err != nil {
+		return err
+	}
 	return dropDirectorRedundantColumns()
 }
 
@@ -643,6 +648,10 @@ func migrateLOGDB() error {
 	if err := LOG_DB.AutoMigrate(&Log{}); err != nil {
 		return err
 	}
+	// 金额口径换算为 micro：必须在下面所有按金额回填之前完成。
+	if err := migrateMicroQuotaLogDB(); err != nil {
+		return err
+	}
 	// 为改造前已存在、被用户费率缩放过的 seedance 消耗行回填 upstream_* 与费率快照。
 	// 依赖 billing_setting（InitLogDB 在 InitOptionMap 之后调用，此时已加载）。
 	if err := backfillLogUpstreamTokens(); err != nil {
@@ -748,13 +757,14 @@ func backfillLogDiscountOriginalQuota() error {
 		if err := common.UnmarshalJsonStr(lg.Other, &other); err != nil {
 			continue
 		}
+		NormalizeLogMoney(other)
 		discount, ok := other["discount"].(float64)
 		if !ok || !(discount > 0 && discount < 1) {
 			continue
 		}
-		original := int(math.Round(float64(lg.Quota) / discount))
-		if existing, exists := other["original_quota"].(float64); exists {
-			if int(existing) == original || int(existing) != lg.Quota {
+		original := int64(math.Round(float64(lg.Quota) / discount))
+		if existing, exists := microFromJSONValue(other["original_quota"]); exists {
+			if existing == original || existing != lg.Quota {
 				continue
 			}
 		}
@@ -776,7 +786,10 @@ func migrateClickHouseLogDB() error {
 	if err := LOG_DB.Exec(clickHouseLogCreateTableSQL(ttlDays)).Error; err != nil {
 		return err
 	}
-	if err := LOG_DB.Exec("ALTER TABLE logs ADD COLUMN IF NOT EXISTS subscription_quota Int32 DEFAULT 0").Error; err != nil {
+	if err := LOG_DB.Exec("ALTER TABLE logs ADD COLUMN IF NOT EXISTS subscription_quota Int64 DEFAULT 0").Error; err != nil {
+		return err
+	}
+	if err := migrateMicroQuotaClickHouse(); err != nil {
 		return err
 	}
 	return syncClickHouseLogTTL(ttlDays)
@@ -816,8 +829,8 @@ CREATE TABLE IF NOT EXISTS logs (
 	username String DEFAULT '',
 	token_name String DEFAULT '',
 	model_name String DEFAULT '',
-	quota Int32 DEFAULT 0,
-	subscription_quota Int32 DEFAULT 0,
+	quota Int64 DEFAULT 0,
+	subscription_quota Int64 DEFAULT 0,
 	prompt_tokens Int32 DEFAULT 0,
 	completion_tokens Int32 DEFAULT 0,
 	use_time Int32 DEFAULT 0,

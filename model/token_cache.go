@@ -8,10 +8,16 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 )
 
+// tokenCacheKey 返回令牌缓存键。键名带 micro 段：金额口径迁移后，迁移前写入的
+// 旧单位额度缓存绝不能被读到。
+func tokenCacheKey(hmacKey string) string {
+	return fmt.Sprintf("token:micro:%s", hmacKey)
+}
+
 func cacheSetToken(token Token) error {
 	key := common.GenerateHMAC(token.Key)
 	token.Clean()
-	err := common.RedisHSetObj(fmt.Sprintf("token:%s", key), &token, time.Duration(common.RedisKeyCacheSeconds())*time.Second)
+	err := common.RedisHSetObj(tokenCacheKey(key), &token, time.Duration(common.RedisKeyCacheSeconds())*time.Second)
 	if err != nil {
 		return err
 	}
@@ -20,7 +26,7 @@ func cacheSetToken(token Token) error {
 
 func cacheDeleteToken(key string) error {
 	key = common.GenerateHMAC(key)
-	err := common.RedisDelKey(fmt.Sprintf("token:%s", key))
+	err := common.RedisDelKey(tokenCacheKey(key))
 	if err != nil {
 		return err
 	}
@@ -29,7 +35,7 @@ func cacheDeleteToken(key string) error {
 
 func cacheIncrTokenQuota(key string, increment int64) error {
 	key = common.GenerateHMAC(key)
-	err := common.RedisHIncrBy(fmt.Sprintf("token:%s", key), constant.TokenFiledRemainQuota, increment)
+	err := common.RedisHIncrBy(tokenCacheKey(key), constant.TokenFiledRemainQuota, increment)
 	if err != nil {
 		return err
 	}
@@ -42,7 +48,7 @@ func cacheDecrTokenQuota(key string, decrement int64) error {
 
 func cacheSetTokenField(key string, field string, value string) error {
 	key = common.GenerateHMAC(key)
-	err := common.RedisHSetField(fmt.Sprintf("token:%s", key), field, value)
+	err := common.RedisHSetField(tokenCacheKey(key), field, value)
 	if err != nil {
 		return err
 	}
@@ -56,7 +62,7 @@ func cacheGetTokenByKey(key string) (*Token, error) {
 		return nil, fmt.Errorf("redis is not enabled")
 	}
 	var token Token
-	err := common.RedisHGetObj(fmt.Sprintf("token:%s", hmacKey), &token)
+	err := common.RedisHGetObj(tokenCacheKey(hmacKey), &token)
 	if err != nil {
 		return nil, err
 	}

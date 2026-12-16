@@ -75,13 +75,14 @@ func GetSubscriptionBilling(c *gin.Context) {
 }
 
 // subscriptionBillingPoints follows the existing point display conversion, without a currency symbol.
+// 存储为 micro：TOKENS 展示还原为 quota 单位的点数当量，金额展示除以 MicroPerUnit。
 func subscriptionBillingPoints(quota int64) string {
-	value := float64(quota)
+	value := float64(quota / common.MicroPerQuota)
 	if operation_setting.GetQuotaDisplayType() != operation_setting.QuotaDisplayTypeTokens {
-		if common.QuotaPerUnit <= 0 {
+		if common.MicroPerUnit() <= 0 {
 			return "unavailable"
 		}
-		value = value / common.QuotaPerUnit * operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate)
+		value = float64(quota) / common.MicroPerUnit() * operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate)
 	}
 	return strconv.FormatFloat(value, 'f', 8, 64)
 }

@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 
 import { getChannelDiscounts } from '../api'
+import { CREDIT_AMOUNT_FORMAT_OPTIONS } from '../lib'
 import type { ChannelDiscountKind, ChannelDiscountView } from '../types'
 import { ChannelCreditRecords } from './channel-credit-records'
 import { ChannelDiscountDeleteDialog } from './channel-discount-delete-dialog'
@@ -115,13 +116,19 @@ export function ChannelCreditPanel(props: { channelId: number }) {
               {t('Offer Balance')}
             </p>
             <p className='font-mono text-sm'>
-              {formatQuotaWithCurrency(credit.total_quota)}
+              {formatQuotaWithCurrency(
+                credit.total_quota,
+                CREDIT_AMOUNT_FORMAT_OPTIONS
+              )}
             </p>
           </div>
           <div className='rounded-lg border p-2'>
             <p className='text-muted-foreground text-xs'>{t('Credit Used')}</p>
             <p className='font-mono text-sm'>
-              {formatQuotaWithCurrency(credit.credit_used_total)}
+              {formatQuotaWithCurrency(
+                credit.credit_used_total,
+                CREDIT_AMOUNT_FORMAT_OPTIONS
+              )}
             </p>
           </div>
           <div className='rounded-lg border p-2'>
@@ -129,7 +136,10 @@ export function ChannelCreditPanel(props: { channelId: number }) {
               {t('Remaining Credit')}
             </p>
             <p className='font-mono text-sm'>
-              {formatQuotaWithCurrency(credit.remaining_quota)}
+              {formatQuotaWithCurrency(
+                credit.remaining_quota,
+                CREDIT_AMOUNT_FORMAT_OPTIONS
+              )}
             </p>
           </div>
         </div>

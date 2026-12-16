@@ -111,13 +111,13 @@ func truncate(t *testing.T) {
 	})
 }
 
-func seedUser(t *testing.T, id int, quota int) {
+func seedUser(t *testing.T, id int, quota int64) {
 	t.Helper()
 	user := &model.User{Id: id, Username: "test_user", Quota: quota, Status: common.UserStatusEnabled}
 	require.NoError(t, model.DB.Create(user).Error)
 }
 
-func seedToken(t *testing.T, id int, userId int, key string, remainQuota int) {
+func seedToken(t *testing.T, id int, userId int, key string, remainQuota int64) {
 	t.Helper()
 	token := &model.Token{
 		Id:          id,
@@ -151,7 +151,7 @@ func seedChannel(t *testing.T, id int) {
 	require.NoError(t, model.DB.Create(ch).Error)
 }
 
-func makeTask(userId, channelId, quota, tokenId int, billingSource string, subscriptionId int) *model.Task {
+func makeTask(userId, channelId int, quota int64, tokenId int, billingSource string, subscriptionId int) *model.Task {
 	return &model.Task{
 		TaskID:    "task_" + time.Now().Format("150405.000"),
 		UserId:    userId,
@@ -260,7 +260,7 @@ func TestComputeTaskQuotaByTokensSeedanceSnapshotRatio(t *testing.T) {
 		quota, clamp, reason, ok := computeTaskQuotaByTokens(task, 1_000_000)
 		require.True(t, ok)
 		assert.Nil(t, clamp)
-		assert.Equal(t, 27_720_000, quota)
+		assert.Equal(t, common.QuotaFromFloat(27_720_000), quota)
 		assert.Contains(t, reason, "modelRatio=27.72")
 	})
 
@@ -298,7 +298,7 @@ func TestComputeTaskQuotaBySeconds(t *testing.T) {
 		quota, ok := ComputeTaskQuotaBySeconds(task, 5, 0.25)
 		require.True(t, ok)
 		// 5s × $0.25/s × 500000 = 625000
-		assert.Equal(t, 625_000, quota)
+		assert.Equal(t, common.QuotaFromFloat(625_000), quota)
 	})
 
 	t.Run("分组倍率", func(t *testing.T) {
@@ -306,7 +306,7 @@ func TestComputeTaskQuotaBySeconds(t *testing.T) {
 		task.Group = "vip"
 		quota, ok := ComputeTaskQuotaBySeconds(task, 5, 0.25)
 		require.True(t, ok)
-		assert.Equal(t, 1_250_000, quota)
+		assert.Equal(t, common.QuotaFromFloat(1_250_000), quota)
 	})
 
 	t.Run("跳过seconds快照倍率保留折扣", func(t *testing.T) {
@@ -318,7 +318,7 @@ func TestComputeTaskQuotaBySeconds(t *testing.T) {
 		quota, ok := ComputeTaskQuotaBySeconds(task, 5, 0.25)
 		require.True(t, ok)
 		// seconds 键不重复相乘，仅折扣生效：625000 × 0.5
-		assert.Equal(t, 312_500, quota)
+		assert.Equal(t, common.QuotaFromFloat(312_500), quota)
 	})
 
 	t.Run("超长时长钳制", func(t *testing.T) {
@@ -326,7 +326,7 @@ func TestComputeTaskQuotaBySeconds(t *testing.T) {
 		quota, ok := ComputeTaskQuotaBySeconds(task, 1e9, 0.25)
 		require.True(t, ok)
 		// 钳制到 3600s：3600 × 0.25 × 500000
-		assert.Equal(t, 450_000_000, quota)
+		assert.Equal(t, common.QuotaFromFloat(450_000_000), quota)
 	})
 
 	t.Run("非法输入放弃重算", func(t *testing.T) {
@@ -358,7 +358,7 @@ func TestComputeTaskQuotaBySeconds(t *testing.T) {
 		task.Group = ""
 		quota, ok := ComputeTaskQuotaBySeconds(task, 5, 0.25)
 		require.True(t, ok)
-		assert.Equal(t, 1_250_000, quota)
+		assert.Equal(t, common.QuotaFromFloat(1_250_000), quota)
 	})
 }
 
@@ -409,28 +409,28 @@ func TestTaskBillingContextPriceDataFiltersMultiplier(t *testing.T) {
 // Read-back helpers
 // ---------------------------------------------------------------------------
 
-func getUserQuota(t *testing.T, id int) int {
+func getUserQuota(t *testing.T, id int) int64 {
 	t.Helper()
 	var user model.User
 	require.NoError(t, model.DB.Select("quota").Where("id = ?", id).First(&user).Error)
 	return user.Quota
 }
 
-func getUserUsedQuota(t *testing.T, id int) int {
+func getUserUsedQuota(t *testing.T, id int) int64 {
 	t.Helper()
 	var user model.User
 	require.NoError(t, model.DB.Select("used_quota").Where("id = ?", id).First(&user).Error)
 	return user.UsedQuota
 }
 
-func getTokenRemainQuota(t *testing.T, id int) int {
+func getTokenRemainQuota(t *testing.T, id int) int64 {
 	t.Helper()
 	var token model.Token
 	require.NoError(t, model.DB.Select("remain_quota").Where("id = ?", id).First(&token).Error)
 	return token.RemainQuota
 }
 
-func getTokenUsedQuota(t *testing.T, id int) int {
+func getTokenUsedQuota(t *testing.T, id int) int64 {
 	t.Helper()
 	var token model.Token
 	require.NoError(t, model.DB.Select("used_quota").Where("id = ?", id).First(&token).Error)
@@ -470,8 +470,8 @@ func TestRefundTaskQuota_Wallet(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 1, 1, 1
-	const initQuota, preConsumed = 10000, 3000
-	const tokenRemain = 5000
+	const initQuota, preConsumed int64 = 10000, 3000
+	const tokenRemain int64 = 5000
 
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-test-key", tokenRemain)
@@ -489,7 +489,7 @@ func TestRefundTaskQuota_Wallet(t *testing.T) {
 	assert.Equal(t, initQuota+preConsumed, getUserQuota(t, userID))
 
 	// used_quota should decrease by preConsumed (full refund)
-	assert.Equal(t, 0, getUserUsedQuota(t, userID))
+	assert.Equal(t, int64(0), getUserUsedQuota(t, userID))
 
 	// Token remain_quota should increase, used_quota should decrease
 	assert.Equal(t, tokenRemain+preConsumed, getTokenRemainQuota(t, tokenID))
@@ -508,9 +508,9 @@ func TestRefundTaskQuota_Subscription(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID, subID = 2, 2, 2, 1
-	const preConsumed = 2000
+	const preConsumed int64 = 2000
 	const subTotal, subUsed int64 = 100000, 50000
-	const tokenRemain = 8000
+	const tokenRemain int64 = 8000
 
 	seedUser(t, userID, 0)
 	seedToken(t, tokenID, userID, "sk-sub-key", tokenRemain)
@@ -539,7 +539,7 @@ func TestRefundTaskQuota_Organization(t *testing.T) {
 	setupOrgServiceFixture(t)
 
 	const userID, channelID = 20, 20
-	const poolQuota, preConsumed = 10000, 3000
+	const poolQuota, preConsumed int64 = 10000, 3000
 
 	org := seedServiceOrg(t, 1, poolQuota, model.OrgStatusEnabled, false)
 	member := seedServiceMember(t, org, userID, model.OrgRoleMember, 0, model.OrgMemberStatusEnabled)
@@ -559,7 +559,7 @@ func TestRefundTaskQuota_Organization(t *testing.T) {
 	assertMemberUsed(t, member.Id, 0)
 
 	// Member personal wallet must not receive the refund
-	assert.Equal(t, 0, getUserQuota(t, userID))
+	assert.Equal(t, int64(0), getUserQuota(t, userID))
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
@@ -580,7 +580,7 @@ func TestRefundTaskQuota_ZeroQuota(t *testing.T) {
 	RefundTaskQuota(ctx, task, "zero quota task")
 
 	// No change to user quota
-	assert.Equal(t, 5000, getUserQuota(t, userID))
+	assert.Equal(t, int64(5000), getUserQuota(t, userID))
 
 	// No log created
 	assert.Equal(t, int64(0), countLogs(t))
@@ -591,7 +591,7 @@ func TestRefundTaskQuota_NoToken(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, channelID = 4, 4
-	const initQuota, preConsumed = 10000, 1500
+	const initQuota, preConsumed int64 = 10000, 1500
 
 	seedUser(t, userID, initQuota)
 	seedChannel(t, channelID)
@@ -619,9 +619,9 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 10, 10, 10
-	const initQuota, preConsumed = 10000, 2000
-	const actualQuota = 3000 // under-charged by 1000
-	const tokenRemain = 5000
+	const initQuota, preConsumed int64 = 10000, 2000
+	const actualQuota int64 = 3000 // under-charged by 1000
+	const tokenRemain int64 = 5000
 
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-recalc-pos", tokenRemain)
@@ -652,9 +652,9 @@ func TestRecalculate_NegativeDelta(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 11, 11, 11
-	const initQuota, preConsumed = 10000, 5000
-	const actualQuota = 3000 // over-charged by 2000
-	const tokenRemain = 5000
+	const initQuota, preConsumed int64 = 10000, 5000
+	const actualQuota int64 = 3000 // over-charged by 2000
+	const tokenRemain int64 = 5000
 
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-recalc-neg", tokenRemain)
@@ -695,8 +695,8 @@ func TestRecalculate_OrganizationNegativeDelta(t *testing.T) {
 	setupOrgServiceFixture(t)
 
 	const userID, channelID = 21, 21
-	const poolQuota, preConsumed = 10000, 5000
-	const actualQuota = 3000 // over-charged by 2000
+	const poolQuota, preConsumed int64 = 10000, 5000
+	const actualQuota int64 = 3000 // over-charged by 2000
 
 	org := seedServiceOrg(t, 1, poolQuota, model.OrgStatusEnabled, false)
 	member := seedServiceMember(t, org, userID, model.OrgRoleMember, poolQuota, model.OrgMemberStatusEnabled)
@@ -714,7 +714,7 @@ func TestRecalculate_OrganizationNegativeDelta(t *testing.T) {
 	assertMemberUsed(t, member.Id, actualQuota)
 
 	// Member personal wallet must not receive the refund
-	assert.Equal(t, 0, getUserQuota(t, userID))
+	assert.Equal(t, int64(0), getUserQuota(t, userID))
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
@@ -730,8 +730,8 @@ func TestRecalculate_OrganizationLegacyTaskResolvesOrgFromMembership(t *testing.
 	setupOrgServiceFixture(t)
 
 	const userID, channelID = 22, 22
-	const poolQuota, preConsumed = 10000, 4000
-	const actualQuota = 1000
+	const poolQuota, preConsumed int64 = 10000, 4000
+	const actualQuota int64 = 1000
 
 	org := seedServiceOrg(t, 1, poolQuota, model.OrgStatusEnabled, false)
 	member := seedServiceMember(t, org, userID, model.OrgRoleMember, 0, model.OrgMemberStatusEnabled)
@@ -746,7 +746,7 @@ func TestRecalculate_OrganizationLegacyTaskResolvesOrgFromMembership(t *testing.
 
 	assertOrgPool(t, org.Id, poolQuota-preConsumed+(preConsumed-actualQuota), actualQuota)
 	assertMemberUsed(t, member.Id, actualQuota)
-	assert.Equal(t, 0, getUserQuota(t, userID))
+	assert.Equal(t, int64(0), getUserQuota(t, userID))
 }
 
 func TestRecalculate_ZeroDelta(t *testing.T) {
@@ -754,7 +754,7 @@ func TestRecalculate_ZeroDelta(t *testing.T) {
 	ctx := context.Background()
 
 	const userID = 12
-	const initQuota, preConsumed = 10000, 3000
+	const initQuota, preConsumed int64 = 10000, 3000
 
 	seedUser(t, userID, initQuota)
 
@@ -774,7 +774,7 @@ func TestRecalculate_ActualQuotaZero(t *testing.T) {
 	ctx := context.Background()
 
 	const userID = 13
-	const initQuota = 10000
+	const initQuota int64 = 10000
 
 	seedUser(t, userID, initQuota)
 
@@ -792,10 +792,10 @@ func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID, subID = 14, 14, 14, 2
-	const preConsumed = 5000
-	const actualQuota = 2000 // over-charged by 3000
+	const preConsumed int64 = 5000
+	const actualQuota int64 = 2000 // over-charged by 3000
 	const subTotal, subUsed int64 = 100000, 50000
-	const tokenRemain = 8000
+	const tokenRemain int64 = 8000
 
 	seedUser(t, userID, 0)
 	seedToken(t, tokenID, userID, "sk-sub-recalc", tokenRemain)
@@ -827,7 +827,7 @@ func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
 // simulatePollBilling reproduces the CAS + billing logic from updateVideoSingleTask.
 // It takes a persisted task (already in DB), applies the new status, and performs
 // the conditional update + billing exactly as the polling loop does.
-func simulatePollBilling(ctx context.Context, task *model.Task, newStatus model.TaskStatus, actualQuota int) {
+func simulatePollBilling(ctx context.Context, task *model.Task, newStatus model.TaskStatus, actualQuota int64) {
 	snap := task.Snapshot()
 
 	shouldRefund := false
@@ -878,8 +878,8 @@ func TestCASGuardedRefund_Win(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 20, 20, 20
-	const initQuota, preConsumed = 10000, 4000
-	const tokenRemain = 6000
+	const initQuota, preConsumed int64 = 10000, 4000
+	const tokenRemain int64 = 6000
 
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-cas-refund-win", tokenRemain)
@@ -910,8 +910,8 @@ func TestCASGuardedRefund_Lose(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 21, 21, 21
-	const initQuota, preConsumed = 10000, 4000
-	const tokenRemain = 6000
+	const initQuota, preConsumed int64 = 10000, 4000
+	const tokenRemain int64 = 6000
 
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-cas-refund-lose", tokenRemain)
@@ -942,9 +942,9 @@ func TestCASGuardedSettle_Win(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 22, 22, 22
-	const initQuota, preConsumed = 10000, 5000
-	const actualQuota = 3000 // over-charged, should get partial refund
-	const tokenRemain = 8000
+	const initQuota, preConsumed int64 = 10000, 5000
+	const actualQuota int64 = 3000 // over-charged, should get partial refund
+	const tokenRemain int64 = 8000
 
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-cas-settle-win", tokenRemain)
@@ -974,7 +974,7 @@ func TestNonTerminalUpdate_NoBilling(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, channelID = 23, 23
-	const initQuota, preConsumed = 10000, 3000
+	const initQuota, preConsumed int64 = 10000, 3000
 
 	seedUser(t, userID, initQuota)
 	seedChannel(t, channelID)
@@ -1004,7 +1004,7 @@ func TestNonTerminalUpdate_NoBilling(t *testing.T) {
 // ===========================================================================
 
 type mockAdaptor struct {
-	adjustReturn int
+	adjustReturn int64
 }
 
 func (m *mockAdaptor) Init(_ *relaycommon.RelayInfo) {}
@@ -1012,7 +1012,7 @@ func (m *mockAdaptor) FetchTask(string, string, map[string]any, string) (*http.R
 	return nil, nil
 }
 func (m *mockAdaptor) ParseTaskResult([]byte) (*relaycommon.TaskInfo, error) { return nil, nil }
-func (m *mockAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) int {
+func (m *mockAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) int64 {
 	return m.adjustReturn
 }
 
@@ -1025,8 +1025,8 @@ func TestSettle_PerCallBilling_SkipsAdaptorAdjust(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 30, 30, 30
-	const initQuota, preConsumed = 10000, 5000
-	const tokenRemain = 8000
+	const initQuota, preConsumed int64 = 10000, 5000
+	const tokenRemain int64 = 8000
 
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-percall-adaptor", tokenRemain)
@@ -1052,8 +1052,8 @@ func TestSettle_PerCallBilling_SkipsTotalTokens(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 31, 31, 31
-	const initQuota, preConsumed = 10000, 4000
-	const tokenRemain = 7000
+	const initQuota, preConsumed int64 = 10000, 4000
+	const tokenRemain int64 = 7000
 
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-percall-tokens", tokenRemain)
@@ -1079,9 +1079,9 @@ func TestSettle_NonPerCallBilling_AppliesAdaptorAdjustment(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 32, 32, 32
-	const initQuota, preConsumed = 10000, 5000
-	const adaptorQuota = 3000
-	const tokenRemain = 8000
+	const initQuota, preConsumed int64 = 10000, 5000
+	const adaptorQuota int64 = 3000
+	const tokenRemain int64 = 8000
 
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-nonpercall-adj", tokenRemain)

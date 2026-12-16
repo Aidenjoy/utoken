@@ -13,7 +13,7 @@ import (
 
 // seedUnlimitedToken 建一把无限额度令牌。前端创建无限令牌时 remain_quota 落库为 0，
 // 历史结算还可能把它扣成负数——两者都必须能正常提交异步任务。
-func seedUnlimitedToken(t *testing.T, id, userId int, key string, remainQuota int) {
+func seedUnlimitedToken(t *testing.T, id, userId int, key string, remainQuota int64) {
 	t.Helper()
 	token := &model.Token{
 		Id:             id,
@@ -37,7 +37,7 @@ func TestPreConsumeTokenQuotaUnlimitedBypasses(t *testing.T) {
 
 	cases := []struct {
 		name   string
-		remain int
+		remain int64
 	}{
 		{"新建无限令牌 remain=0", 0},
 		{"历史结算扣负 remain<0", -40_195_617},
@@ -56,7 +56,7 @@ func TestPreConsumeTokenQuotaUnlimitedBypasses(t *testing.T) {
 			// ¥2.3 的视频预扣（约 1_150_000 额度），远大于令牌余额。
 			require.NoError(t, PreConsumeTokenQuota(info, 1_150_000))
 			assert.Equal(t, tc.remain, getTokenRemainQuota(t, 10), "无限令牌 remain_quota 不应被预扣改动")
-			assert.Equal(t, 0, getTokenUsedQuota(t, 10), "无限令牌 used_quota 不应被预扣改动")
+			assert.Equal(t, int64(0), getTokenUsedQuota(t, 10), "无限令牌 used_quota 不应被预扣改动")
 		})
 	}
 }
@@ -77,9 +77,9 @@ func TestPostConsumeQuotaUnlimitedSkipsTokenDecrease(t *testing.T) {
 	}
 
 	require.NoError(t, PostConsumeQuota(info, 5000, 0, false))
-	assert.Equal(t, 1_000_000-5000, getUserQuota(t, 1), "钱包应正常扣费")
-	assert.Equal(t, -40_195_617, getTokenRemainQuota(t, 30), "无限令牌 remain_quota 不应被结算改动")
-	assert.Equal(t, 0, getTokenUsedQuota(t, 30), "无限令牌 used_quota 不应被结算改动")
+	assert.Equal(t, int64(1_000_000-5000), getUserQuota(t, 1), "钱包应正常扣费")
+	assert.Equal(t, int64(-40_195_617), getTokenRemainQuota(t, 30), "无限令牌 remain_quota 不应被结算改动")
+	assert.Equal(t, int64(0), getTokenUsedQuota(t, 30), "无限令牌 used_quota 不应被结算改动")
 }
 
 // TestNeedsRefundWalletWithoutTokenConsumed 修复连带缺口：无限令牌 tokenConsumed 恒为 0，
@@ -111,6 +111,6 @@ func TestTaskAdjustTokenQuotaUnlimitedSkips(t *testing.T) {
 	// 结算扣费与退费都不得触碰无限令牌余额。
 	taskAdjustTokenQuota(ctx, task, 5000)
 	taskAdjustTokenQuota(ctx, task, -5000)
-	assert.Equal(t, -100, getTokenRemainQuota(t, 40), "无限令牌 remain_quota 不应被任务结算改动")
-	assert.Equal(t, 0, getTokenUsedQuota(t, 40), "无限令牌 used_quota 不应被任务结算改动")
+	assert.Equal(t, int64(-100), getTokenRemainQuota(t, 40), "无限令牌 remain_quota 不应被任务结算改动")
+	assert.Equal(t, int64(0), getTokenUsedQuota(t, 40), "无限令牌 used_quota 不应被任务结算改动")
 }

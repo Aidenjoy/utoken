@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/config"
@@ -56,7 +57,7 @@ func TestAdjustBillingOnCompleteWan(t *testing.T) {
 			Duration:   5,
 		}
 		// 5s × $0.25/s × 500000 = 625000
-		assert.Equal(t, 625_000, adaptor.AdjustBillingOnComplete(wanSettleTask(), taskResult))
+		assert.Equal(t, common.QuotaFromFloat(625_000), adaptor.AdjustBillingOnComplete(wanSettleTask(), taskResult))
 	})
 
 	t.Run("浮点时长", func(t *testing.T) {
@@ -66,7 +67,7 @@ func TestAdjustBillingOnCompleteWan(t *testing.T) {
 			Duration:   5.5,
 		}
 		// 5.5s × $0.1/s × 500000 = 275000
-		assert.Equal(t, 275_000, adaptor.AdjustBillingOnComplete(wanSettleTask(), taskResult))
+		assert.Equal(t, common.QuotaFromFloat(275_000), adaptor.AdjustBillingOnComplete(wanSettleTask(), taskResult))
 	})
 
 	t.Run("非wan模式保持预扣", func(t *testing.T) {
@@ -77,7 +78,7 @@ func TestAdjustBillingOnCompleteWan(t *testing.T) {
 			Resolution: "1080p",
 			Duration:   5,
 		}
-		assert.Equal(t, 0, adaptor.AdjustBillingOnComplete(task, taskResult))
+		assert.Equal(t, int64(0), adaptor.AdjustBillingOnComplete(task, taskResult))
 	})
 
 	t.Run("缺结算依据保持预扣", func(t *testing.T) {
@@ -87,7 +88,7 @@ func TestAdjustBillingOnCompleteWan(t *testing.T) {
 			{Status: model.TaskStatusFailure, Resolution: "1080p", Duration: 5},
 		}
 		for _, taskResult := range cases {
-			assert.Equal(t, 0, adaptor.AdjustBillingOnComplete(wanSettleTask(), taskResult))
+			assert.Equal(t, int64(0), adaptor.AdjustBillingOnComplete(wanSettleTask(), taskResult))
 		}
 	})
 
@@ -97,7 +98,7 @@ func TestAdjustBillingOnCompleteWan(t *testing.T) {
 			Resolution: "720p",
 			Duration:   5,
 		}
-		assert.Equal(t, 0, adaptor.AdjustBillingOnComplete(wanSettleTask(), taskResult))
+		assert.Equal(t, int64(0), adaptor.AdjustBillingOnComplete(wanSettleTask(), taskResult))
 	})
 }
 

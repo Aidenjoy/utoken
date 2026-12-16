@@ -28,9 +28,9 @@ import (
 type BillingSession struct {
 	relayInfo        *relaycommon.RelayInfo
 	funding          FundingSource
-	preConsumedQuota int  // 实际预扣额度（信任用户可能为 0）
-	tokenConsumed    int  // 令牌额度实际扣减量
-	extraReserved    int  // 发送前补充预扣的额度（订阅退款时需要单独回滚）
+	preConsumedQuota int64 // 实际预扣额度（信任用户可能为 0）
+	tokenConsumed    int64 // 令牌额度实际扣减量
+	extraReserved    int64 // 发送前补充预扣的额度（订阅退款时需要单独回滚）
 	trusted          bool // 是否命中信任额度旁路
 	fundingSettled   bool // funding.Settle 已成功，资金来源已提交
 	settled          bool // Settle 全部完成（资金 + 令牌）
@@ -41,7 +41,7 @@ type BillingSession struct {
 // Settle 根据实际消耗额度进行结算。
 // 资金来源和令牌额度分两步提交：若资金来源已提交但令牌调整失败，
 // 会标记 fundingSettled 防止 Refund 对已提交的资金来源执行退款。
-func (s *BillingSession) Settle(actualQuota int) error {
+func (s *BillingSession) Settle(actualQuota int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.settled {
@@ -75,7 +75,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	}
 	// 3) 更新 relayInfo 上的订阅 PostDelta（用于日志）
 	if s.funding.Source() == BillingSourceSubscription {
-		s.relayInfo.SubscriptionPostDelta += int64(delta)
+		s.relayInfo.SubscriptionPostDelta += delta
 	}
 	s.settled = true
 	return tokenErr
@@ -113,12 +113,12 @@ func (s *BillingSession) Refund(c *gin.Context) {
 			common.SysLog("error refunding billing source: " + err.Error())
 		}
 		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 {
-			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
+			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -extraReserved); err != nil {
 				common.SysLog("error refunding subscription extra reserved quota: " + err.Error())
 			}
 		}
 		if extraReserved > 0 && funding.Source() == BillingSourceCoupon && couponId > 0 {
-			if _, err := model.SettleCouponDelta(couponId, "", -int64(extraReserved)); err != nil {
+			if _, err := model.SettleCouponDelta(couponId, "", -extraReserved); err != nil {
 				common.SysLog("error refunding coupon extra reserved quota: " + err.Error())
 			}
 		}
@@ -167,11 +167,11 @@ func (s *BillingSession) needsRefundLocked() bool {
 }
 
 // GetPreConsumedQuota 返回实际预扣的额度。
-func (s *BillingSession) GetPreConsumedQuota() int {
+func (s *BillingSession) GetPreConsumedQuota() int64 {
 	return s.preConsumedQuota
 }
 
-func (s *BillingSession) Reserve(targetQuota int) error {
+func (s *BillingSession) Reserve(targetQuota int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -208,7 +208,7 @@ func (s *BillingSession) Reserve(targetQuota int) error {
 
 // preConsume 执行预扣费；订阅先选择资金来源及加价快照，再按实际预扣额校验令牌。
 // 任一步骤失败时原子回滚已完成的步骤。
-func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIError {
+func (s *BillingSession) preConsume(c *gin.Context, quota int64) *types.NewAPIError {
 	effectiveQuota := quota
 
 	// ---- 信任额度旁路 ----
@@ -229,7 +229,7 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 			}
 			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
 		}
-		effectiveQuota = int(sub.preConsumed)
+		effectiveQuota = sub.preConsumed
 		s.relayInfo.SubscriptionGrossProfitPercent = sub.GrossProfitPercent
 		s.relayInfo.SubscriptionPointsRatio = sub.PointsRatio
 		logger.LogInfo(c, fmt.Sprintf("subscription preconsume subscription=%d gross_profit_percent=%.2f charged_quota=%d", sub.subscriptionId, sub.GrossProfitPercent, effectiveQuota))
@@ -301,7 +301,7 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 	return nil
 }
 
-func (s *BillingSession) reserveFunding(delta int) error {
+func (s *BillingSession) reserveFunding(delta int64) error {
 	switch funding := s.funding.(type) {
 	case *WalletFunding:
 		if err := model.DecreaseUserQuota(funding.userId, delta, false); err != nil {
@@ -310,7 +310,7 @@ func (s *BillingSession) reserveFunding(delta int) error {
 		funding.consumed += delta
 		return nil
 	case *SubscriptionFunding:
-		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, int64(delta)); err != nil {
+		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, delta); err != nil {
 			return types.NewErrorWithStatusCode(
 				fmt.Errorf("订阅额度不足或未配置订阅: %s", err.Error()),
 				types.ErrorCodeInsufficientUserQuota,
@@ -321,7 +321,7 @@ func (s *BillingSession) reserveFunding(delta int) error {
 		}
 		return nil
 	case *CouponFunding:
-		if err := model.ReserveCouponDelta(funding.couponId, int64(delta)); err != nil {
+		if err := model.ReserveCouponDelta(funding.couponId, delta); err != nil {
 			return types.NewErrorWithStatusCode(
 				fmt.Errorf("优惠券额度不足: %s", err.Error()),
 				types.ErrorCodeInsufficientUserQuota,
@@ -347,7 +347,7 @@ func (s *BillingSession) reserveFunding(delta int) error {
 	}
 }
 
-func (s *BillingSession) rollbackFundingReserve(delta int) {
+func (s *BillingSession) rollbackFundingReserve(delta int64) {
 	switch funding := s.funding.(type) {
 	case *WalletFunding:
 		if err := model.IncreaseUserQuota(funding.userId, delta, false); err != nil {
@@ -356,11 +356,11 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 			funding.consumed -= delta
 		}
 	case *SubscriptionFunding:
-		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
+		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -delta); err != nil {
 			common.SysLog("error rolling back subscription funding reserve: " + err.Error())
 		}
 	case *CouponFunding:
-		if _, err := model.SettleCouponDelta(funding.couponId, "", -int64(delta)); err != nil {
+		if _, err := model.SettleCouponDelta(funding.couponId, "", -delta); err != nil {
 			common.SysLog("error rolling back coupon funding reserve: " + err.Error())
 		}
 	case *OrganizationFunding:
@@ -372,7 +372,7 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 	}
 }
 
-func (s *BillingSession) reserveToken(delta int) error {
+func (s *BillingSession) reserveToken(delta int64) error {
 	if delta <= 0 || !s.tokenQuotaTracked() {
 		return nil
 	}
@@ -404,7 +404,10 @@ func (s *BillingSession) shouldTrust(c *gin.Context) bool {
 	// 检查令牌是否充足
 	tokenTrusted := s.relayInfo.TokenUnlimited
 	if !tokenTrusted {
-		tokenQuota := c.GetInt("token_quota")
+		var tokenQuota int64
+		if raw, ok := c.Get("token_quota"); ok {
+			tokenQuota, _ = raw.(int64)
+		}
 		tokenTrusted = tokenQuota > trustQuota
 	}
 	if !tokenTrusted {
@@ -482,10 +485,10 @@ func (s *BillingSession) syncRelayInfo() {
 
 	if sub, ok := s.funding.(*SubscriptionFunding); ok {
 		info.SubscriptionId = sub.subscriptionId
-		info.SubscriptionPreConsumed = sub.preConsumed + int64(s.extraReserved)
+		info.SubscriptionPreConsumed = sub.preConsumed + s.extraReserved
 		info.SubscriptionPostDelta = 0
 		info.SubscriptionAmountTotal = sub.AmountTotal
-		info.SubscriptionAmountUsedAfterPreConsume = sub.AmountUsedAfter + int64(s.extraReserved)
+		info.SubscriptionAmountUsedAfterPreConsume = sub.AmountUsedAfter + s.extraReserved
 		info.SubscriptionPlanId = sub.PlanId
 		info.SubscriptionPlanTitle = sub.PlanTitle
 	} else {
@@ -511,7 +514,7 @@ func (s *BillingSession) syncRelayInfo() {
 // ---------------------------------------------------------------------------
 
 // NewBillingSession 根据用户计费偏好创建 BillingSession，处理 subscription_first / wallet_first 的回退。
-func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota int) (*BillingSession, *types.NewAPIError) {
+func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota int64) (*BillingSession, *types.NewAPIError) {
 	if relayInfo == nil {
 		return nil, types.NewError(fmt.Errorf("relayInfo is nil"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
@@ -535,7 +538,7 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 }
 
 // newBillingSession 按计费偏好创建预扣费会话（不含幂等占位）。
-func newBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota int) (*BillingSession, *types.NewAPIError) {
+func newBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota int64) (*BillingSession, *types.NewAPIError) {
 	pref := common.NormalizeBillingPreference(relayInfo.UserSetting.BillingPreference)
 
 	// 企业额度池优先：成员的消费一律先扣企业池，与个人计费偏好无关
@@ -599,9 +602,9 @@ func newBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	}
 
 	trySubscription := func() (*BillingSession, *types.NewAPIError) {
-		subConsume := int64(preConsumedQuota)
+		subConsume := preConsumedQuota
 		if subConsume <= 0 {
-			subConsume = 1
+			subConsume = common.MicroPerQuota
 		}
 		session := &BillingSession{
 			relayInfo: relayInfo,
@@ -614,7 +617,7 @@ func newBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		}
 		// 必须传 subConsume 而非 preConsumedQuota，保证 SubscriptionFunding.amount、
 		// preConsume 参数和 FinalPreConsumedQuota 三者一致，避免订阅多扣费。
-		if apiErr := session.preConsume(c, int(subConsume)); apiErr != nil {
+		if apiErr := session.preConsume(c, subConsume); apiErr != nil {
 			return nil, apiErr
 		}
 		return session, nil
@@ -668,7 +671,7 @@ func newBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 // 返回值 handled 表示"结果已定"：true 时调用方必须直接返回 (session, apiErr)；
 // false 表示该用户不走企业计费（非成员 / 企业停用）或企业允许回落，
 // 调用方应继续走个人计费偏好。
-func tryOrganizationBilling(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota int) (*BillingSession, *types.NewAPIError, bool) {
+func tryOrganizationBilling(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota int64) (*BillingSession, *types.NewAPIError, bool) {
 	org, member, err := model.GetActiveOrganizationForUser(relayInfo.UserId)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry()), true
@@ -731,7 +734,7 @@ func isOrgQuotaShortage(apiErr *types.NewAPIError) bool {
 // orgInsufficientError 构造企业额度不足的对外错误。
 // 区分"企业池没钱"与"你自己的子额度用完"两种语义，便于成员自助排查；
 // 不回落钱包时这是终态错误，因此跳过重试且不记错误日志。
-func orgInsufficientError(org *model.Organization, member *model.OrgMember, preConsumedQuota int) *types.NewAPIError {
+func orgInsufficientError(org *model.Organization, member *model.OrgMember, preConsumedQuota int64) *types.NewAPIError {
 	var err error
 	if member.QuotaLimit > 0 && member.QuotaUsed+preConsumedQuota > member.QuotaLimit {
 		err = fmt.Errorf("%s: 子额度上限 %s，已用 %s，本次需预扣 %s",

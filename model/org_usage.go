@@ -21,23 +21,23 @@ import (
 
 // OrgUsageTotal 企业在时间窗内的用量总量
 type OrgUsageTotal struct {
-	Count     int `json:"count"`
-	Quota     int `json:"quota"`
-	TokenUsed int `json:"token_used"`
+	Count     int   `json:"count"`
+	Quota     int64 `json:"quota"`
+	TokenUsed int   `json:"token_used"`
 	// CacheHits 命中响应缓存的请求次数，CacheSavedQuota 是这些请求节省下来的额度。
 	// 命中请求 Quota=0，因此命中率 = CacheHits / Count，节省额度独立于 Quota 统计。
-	CacheHits       int `json:"cache_hits"`
-	CacheSavedQuota int `json:"cache_saved_quota"`
+	CacheHits       int   `json:"cache_hits"`
+	CacheSavedQuota int64 `json:"cache_saved_quota"`
 }
 
 // OrgUsageByDay 按自然日聚合，Date 为当日零点时间戳（服务器本地时区）
 type OrgUsageByDay struct {
 	Date            int64 `json:"date"`
 	Count           int   `json:"count"`
-	Quota           int   `json:"quota"`
+	Quota           int64 `json:"quota"`
 	TokenUsed       int   `json:"token_used"`
 	CacheHits       int   `json:"cache_hits"`
-	CacheSavedQuota int   `json:"cache_saved_quota"`
+	CacheSavedQuota int64 `json:"cache_saved_quota"`
 }
 
 // OrgUsageByMember 按成员聚合，QuotaLimit / QuotaUsed 取自 org_members，便于前端一次渲染成员榜
@@ -45,10 +45,10 @@ type OrgUsageByMember struct {
 	UserId     int    `json:"user_id"`
 	Username   string `json:"username"`
 	OrgRole    string `json:"org_role"`
-	QuotaLimit int    `json:"quota_limit"`
-	QuotaUsed  int    `json:"quota_used"`
+	QuotaLimit int64  `json:"quota_limit"`
+	QuotaUsed  int64  `json:"quota_used"`
 	Count      int    `json:"count"`
-	Quota      int    `json:"quota"`
+	Quota      int64  `json:"quota"`
 	TokenUsed  int    `json:"token_used"`
 }
 
@@ -56,7 +56,7 @@ type OrgUsageByMember struct {
 type OrgUsageByModel struct {
 	ModelName string `json:"model_name"`
 	Count     int    `json:"count"`
-	Quota     int    `json:"quota"`
+	Quota     int64  `json:"quota"`
 	TokenUsed int    `json:"token_used"`
 }
 
@@ -219,12 +219,12 @@ func GetOrgQuotaTotal(orgId int, startTime int64, endTime int64) (*OrgUsageTotal
 }
 
 // GetOrgDailyQuota 企业当日（服务器本地自然日）累计消耗额度，供日用量告警判定
-func GetOrgDailyQuota(orgId int, now int64) (int, error) {
+func GetOrgDailyQuota(orgId int, now int64) (int64, error) {
 	if orgId <= 0 {
 		return 0, nil
 	}
 	var result struct {
-		Quota int `gorm:"column:quota"`
+		Quota int64 `gorm:"column:quota"`
 	}
 	err := DB.Table("quota_data").
 		Select("COALESCE(sum(quota), 0) as quota").
@@ -361,7 +361,7 @@ func foldSettlementsIntoRow(row *Log, settles []*Log) {
 	if len(settles) == 0 {
 		return
 	}
-	delta := 0
+	var delta int64
 	var last *Log
 	for _, settle := range settles {
 		if settle.Type == LogTypeConsume {

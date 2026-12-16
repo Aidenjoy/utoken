@@ -231,7 +231,7 @@ func GetSeedreamConfig(model string) (SeedreamConfig, bool) {
 // [0, dto.MaxImageN]，防止上游上报的异常张数把额度算成溢出/负数；额度换算经
 // common.QuotaFromDecimalChecked 饱和，返回的 clamp 供调用方审计。模型未配置 seedream
 // 单价时返回 ok=false，调用方据此回退常规计费。
-func ComputeSeedreamQuota(model string, inputImages, generatedImages int, groupRatio float64) (int, *common.QuotaClamp, bool) {
+func ComputeSeedreamQuota(model string, inputImages, generatedImages int, groupRatio float64) (int64, *common.QuotaClamp, bool) {
 	cfg, ok := GetSeedreamConfig(model)
 	if !ok {
 		return 0, nil, false

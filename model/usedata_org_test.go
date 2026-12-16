@@ -52,14 +52,14 @@ func TestLogQuotaDataOrgPaid(t *testing.T) {
 	var rows []QuotaData
 	require.NoError(t, DB.Find(&rows).Error)
 	require.Len(t, rows, 1, "同一缓存键折回同一小时桶")
-	assert.Equal(t, 430, rows[0].Quota)
-	assert.Equal(t, 350, rows[0].OrgPaidQuota)
-	assert.Equal(t, 60, rows[0].UpstreamPaidQuota)
-	assert.Equal(t, 30, rows[0].CouponQuota)
-	assert.Equal(t, 50, rows[0].SubscriptionQuota)
+	assert.Equal(t, int64(430), rows[0].Quota)
+	assert.Equal(t, int64(350), rows[0].OrgPaidQuota)
+	assert.Equal(t, int64(60), rows[0].UpstreamPaidQuota)
+	assert.Equal(t, int64(30), rows[0].CouponQuota)
+	assert.Equal(t, int64(50), rows[0].SubscriptionQuota)
 	assert.Equal(t, 5, rows[0].Count, "退款修正行不计请求次数")
 	assert.Equal(t, 1, rows[0].CacheHits)
-	assert.Equal(t, 60, rows[0].CacheSavedQuota)
+	assert.Equal(t, int64(60), rows[0].CacheSavedQuota)
 
 	// 二次落库走 increase 路径：累加而非覆盖。
 	again := base
@@ -68,8 +68,8 @@ func TestLogQuotaDataOrgPaid(t *testing.T) {
 	SaveQuotaDataCache()
 	require.NoError(t, DB.Find(&rows).Error)
 	require.Len(t, rows, 1)
-	assert.Equal(t, 530, rows[0].Quota)
-	assert.Equal(t, 450, rows[0].OrgPaidQuota)
+	assert.Equal(t, int64(530), rows[0].Quota)
+	assert.Equal(t, int64(450), rows[0].OrgPaidQuota)
 	assert.Equal(t, 6, rows[0].Count)
 
 	consume, err := GetWorkbenchConsumptionByUser(WorkbenchFilter{})

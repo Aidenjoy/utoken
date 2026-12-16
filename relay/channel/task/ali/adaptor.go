@@ -598,7 +598,7 @@ func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInf
 // AdjustBillingOnComplete 任务成功时按上游真实 usage.duration × 实际分辨率档价重算 wan 按秒计费。
 // 提交预扣用的是请求分辨率（或最高档兜底）× 预估秒数，可能与实际输出不同；
 // 返回 > 0 触发差额结算（多退少补）；返回 0 表示保持预扣（非 wan 模式 / 响应缺结算依据 / 档未配置）。
-func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int {
+func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int64 {
 	if task == nil || taskResult == nil || taskResult.Status != model.TaskStatusSuccess {
 		return 0
 	}

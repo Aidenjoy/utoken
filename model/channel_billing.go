@@ -107,11 +107,11 @@ type ChannelBillingRecord struct {
 	// EstimatedCostQuota 为按渠道费率卡估算的正式（转商用后）上游成本（quota 口径）。
 	// 未配置该渠道价格时为 0 且 PriceConfigured=false，前端据此区分
 	// 「估算为 0」与「无法估算」，成本估算永远只是参考、token 才是对账主体。
-	EstimatedCostQuota int  `json:"estimated_cost_quota"`
+	EstimatedCostQuota int64 `json:"estimated_cost_quota"`
 	// TrialCostQuota 为测试期免费成本：行时间早于渠道转正截点（额度模式实际
 	// 转正时刻/时间模式配置时刻）的成本。展示按时间近似，边界请求的精确拆分
 	// 以渠道持久计数器为准（upstream_trial_cost/upstream_paid_cost）。
-	TrialCostQuota  int  `json:"trial_cost_quota"`
+	TrialCostQuota  int64 `json:"trial_cost_quota"`
 	PriceConfigured bool `json:"price_configured"`
 }
 
@@ -326,8 +326,8 @@ func GetChannelBillingRecords(filter ChannelBillingFilter) (records []ChannelBil
 	stat.ChannelCount = len(channelSet)
 	stat.PricedChannelCnt = len(pricedChannels)
 	for _, record := range records {
-		stat.EstimatedCost += int64(record.EstimatedCostQuota)
-		stat.TrialCost += int64(record.TrialCostQuota)
+		stat.EstimatedCost += record.EstimatedCostQuota
+		stat.TrialCost += record.TrialCostQuota
 		if !record.PriceConfigured {
 			stat.UnpricedRecordCnt++
 		}
@@ -381,6 +381,7 @@ func GetChannelBillingDetails(filter ChannelBillingFilter, pageInfo *common.Page
 	if err = tx.Order(order).Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&logs).Error; err != nil {
 		return nil, 0, err
 	}
+	NormalizeLogsMoney(logs)
 	if len(logs) == 0 {
 		return logs, total, nil
 	}

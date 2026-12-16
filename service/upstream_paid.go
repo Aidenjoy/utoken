@@ -27,11 +27,11 @@ import (
 
 // UpstreamSnapshot 一次请求的渠道成本快照（写入日志 admin_info / 任务列）。
 type UpstreamSnapshot struct {
-	Paid       int     // 渠道实收 = 应收 − 抵扣
+	Paid       int64   // 渠道实收 = 应收 − 抵扣
 	Ratio      float64 // 快照因子（窗口内 1，窗口外进货折扣；空闲时段再乘分时系数）
-	Official   int     // 官方价基准（decimal 半入取整后的整数，与下游原价同基数）
-	Receivable int     // 渠道应收（整数官方价 × 因子，带符号）
-	Deducted   int     // 本行余额抵扣（带符号，退款冲销为负）
+	Official   int64   // 官方价基准（micro 整数，与下游原价同基数）
+	Receivable int64   // 渠道应收（整数官方价 × 因子，带符号）
+	Deducted   int64   // 本行余额抵扣（带符号，退款冲销为负）
 	FullPrice  bool    // 请求时刻在未优惠时间窗口内
 	Offpeak    bool    // 分时模型且请求时刻在空闲时段（半价已计入 Ratio）
 	Clamp      *common.QuotaClamp
@@ -39,8 +39,8 @@ type UpstreamSnapshot struct {
 
 // computeUpstreamSnapshot 计算渠道成本快照并原子抵扣余额。未配置折扣
 // （缺失键）且不在窗口内、或官方价为零时 ok=false，调用方不记录上游金额
-// （前端显示「—」）。officialQuota 可为负（退款冲销行）：负值行不抵扣余额，
-// 精确回补走 AttachUpstreamPaidReversal。
+// （前端显示「—」）。officialQuota 为 quota 单位的官方价 decimal，可为负
+// （退款冲销行）：负值行不抵扣余额，精确回补走 AttachUpstreamPaidReversal。
 func computeUpstreamSnapshot(channelId int, modelName string, officialQuota decimal.Decimal) (UpstreamSnapshot, bool) {
 	return computeUpstreamSnapshotAt(channelId, modelName, officialQuota, time.Now().Unix())
 }
@@ -48,12 +48,17 @@ func computeUpstreamSnapshot(channelId int, modelName string, officialQuota deci
 // computeUpstreamSnapshotAt 按指定时刻计算快照（热路径传当前时间；测试用
 // 固定时刻验证忙闲/窗口边界，与重算按日志时间判定同口径）。
 func computeUpstreamSnapshotAt(channelId int, modelName string, officialQuota decimal.Decimal, at int64) (UpstreamSnapshot, bool) {
-	if officialQuota.IsZero() {
+	official, officialClamp := common.QuotaFromDecimalChecked(officialQuota)
+	return computeUpstreamSnapshotMicro(channelId, modelName, official, officialClamp, at)
+}
+
+// computeUpstreamSnapshotMicro 以已换算为 micro 的官方价为基准计算快照。
+// 调用方已持有 micro 官方价（及其饱和标记）时直接走这里，避免 micro → quota
+// decimal → micro 的无意义往返。
+func computeUpstreamSnapshotMicro(channelId int, modelName string, official int64, officialClamp *common.QuotaClamp, at int64) (UpstreamSnapshot, bool) {
+	if official == 0 {
 		return UpstreamSnapshot{}, false
 	}
-	// 官方价先半入取整成整数基数：渠道折扣与下游用户折扣共用 QuotaScale
-	// 作用于同一整数，同折扣时应收与下游扣费逐 quota 相等，快照可复算。
-	official, officialClamp := common.QuotaFromDecimalChecked(officialQuota)
 	credit := model.GetChannelDiscountCredit(channelId)
 	fullPrice := credit.FullPriceAt(at)
 	offpeak := model.IsChannelUpstreamOffpeakModel(channelId, modelName) && operation_setting.UpstreamOffpeakAt(at)
@@ -70,7 +75,7 @@ func computeUpstreamSnapshotAt(channelId int, modelName string, officialQuota de
 	if offpeak {
 		ratio *= operation_setting.UpstreamOffpeakFactor
 	}
-	var receivable int
+	var receivable int64
 	var clamp *common.QuotaClamp
 	if ratio == 1 {
 		receivable, clamp = official, officialClamp
@@ -111,6 +116,22 @@ func attachUpstreamPaid(other map[string]interface{}, channelId int, modelName s
 	if !ok {
 		return
 	}
+	writeUpstreamSnapshot(other, snapshot)
+}
+
+// attachUpstreamPaidMicro 与 attachUpstreamPaid 同口径，官方价已是 micro 整数。
+func attachUpstreamPaidMicro(other map[string]interface{}, channelId int, modelName string, official int64, officialClamp *common.QuotaClamp) {
+	if other == nil {
+		return
+	}
+	snapshot, ok := computeUpstreamSnapshotMicro(channelId, modelName, official, officialClamp, time.Now().Unix())
+	if !ok {
+		return
+	}
+	writeUpstreamSnapshot(other, snapshot)
+}
+
+func writeUpstreamSnapshot(other map[string]interface{}, snapshot UpstreamSnapshot) {
 	adminInfo, ok := other["admin_info"].(map[string]interface{})
 	if !ok || adminInfo == nil {
 		adminInfo = map[string]interface{}{}

@@ -27,8 +27,9 @@ func seedRecalcCredit(t *testing.T, channelId int, amount int64, startAt, endAt 
 }
 
 // seedRecalcLog 建消费/退款日志行；official≠0 时写入旧格式快照（paid/receivable
-// 置 0，由重算重建），official=0 表示无快照老日志。
-func seedRecalcLog(t *testing.T, createdAt int64, logType int, modelName string, quota int, official int, taskID string) *model.Log {
+// 置 0，由重算重建），official=0 表示无快照老日志。快照按 micro 口径写入并打
+// money_unit marker。
+func seedRecalcLog(t *testing.T, createdAt int64, logType int, modelName string, quota int64, official int64, taskID string) *model.Log {
 	t.Helper()
 	other := map[string]interface{}{}
 	if taskID != "" {
@@ -39,6 +40,7 @@ func seedRecalcLog(t *testing.T, createdAt int64, logType int, modelName string,
 		model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, 0, 0, official, 0, 0, false, false)
 		other["admin_info"] = adminInfo
 	}
+	model.MarkLogMoneyMicro(other)
 	data, err := common.Marshal(other)
 	require.NoError(t, err)
 	log := &model.Log{
@@ -130,7 +132,7 @@ func TestChannelRecalcWindowPricingAndBalanceReplay(t *testing.T) {
 	// 下游计费金额绝不触碰。
 	var row model.Log
 	require.NoError(t, model.LOG_DB.First(&row, l1.Id).Error)
-	assert.Equal(t, 10000, row.Quota)
+	assert.Equal(t, int64(10000), row.Quota)
 
 	// 幂等：再跑一遍写回 0 行，计数器不变。
 	_, again := executeChannelRecalc(t, ChannelRecalcPayload{ChannelId: 1})
@@ -158,6 +160,7 @@ func TestChannelRecalcRangeLimitedWriteback(t *testing.T) {
 			"upstream_paid_quota": 999, "upstream_discount": 0.9,
 			"upstream_official_quota": 1000, "channel_receivable_quota": 999,
 		}}
+		model.MarkLogMoneyMicro(other)
 		data, err := common.Marshal(other)
 		require.NoError(t, err)
 		require.NoError(t, model.LOG_DB.Model(&model.Log{}).Where("id = ?", id).Update("other", string(data)).Error)
@@ -194,9 +197,9 @@ func TestChannelRecalcLegacyBackfillAndSkipped(t *testing.T) {
 	assert.Equal(t, ChannelRecalcPhaseCompleted, result.Phase)
 
 	s := recalcLogSnapshot(t, backfill.Id)
-	assert.Equal(t, float64(250), s["upstream_official_quota"], "100 tokens × 2.5 反推")
-	assert.Equal(t, float64(125), s["channel_receivable_quota"], "250 × 0.5")
-	assert.Equal(t, float64(125), s["upstream_paid_quota"], "无余额不抵扣")
+	assert.Equal(t, float64(250_000_000), s["upstream_official_quota"], "100 tokens × 2.5 反推")
+	assert.Equal(t, float64(125_000_000), s["channel_receivable_quota"], "250 × 0.5")
+	assert.Equal(t, float64(125_000_000), s["upstream_paid_quota"], "无余额不抵扣")
 	assert.Equal(t, true, s["official_backfilled"], "反推快照必须带可重推标记")
 
 	require.Equal(t, 1, result.SkippedTotal)
@@ -246,6 +249,7 @@ func TestChannelRecalcUnconfiguredAndExcludedRows(t *testing.T) {
 		"upstream_paid_quota": 300, "upstream_discount": 0.5,
 		"upstream_official_quota": 600, "channel_receivable_quota": 300,
 	}}
+	model.MarkLogMoneyMicro(other)
 	data, err := common.Marshal(other)
 	require.NoError(t, err)
 	unconfigured := &model.Log{CreatedAt: 1000, Type: model.LogTypeConsume, UserId: 1, ModelName: "other-model", Quota: 500, ChannelId: 1, Other: string(data)}
@@ -294,7 +298,9 @@ func TestChannelRecalcContinuousRun(t *testing.T) {
 	const total = 5100
 	adminInfo := map[string]interface{}{}
 	model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, 0, 0, 1000, 0, 0, false, false)
-	data, err := common.Marshal(map[string]interface{}{"admin_info": adminInfo})
+	other := map[string]interface{}{"admin_info": adminInfo}
+	model.MarkLogMoneyMicro(other)
+	data, err := common.Marshal(other)
 	require.NoError(t, err)
 	logs := make([]*model.Log, 0, total)
 	for i := 0; i < total; i++ {
@@ -355,11 +361,13 @@ func TestChannelRecalcPauseResumeFromCursor(t *testing.T) {
 	common.MemoryCacheEnabled = false
 	t.Cleanup(func() { common.MemoryCacheEnabled = prev })
 
-	seedSnapshotLog := func(createdAt int64, paid, receivable, deducted int) *model.Log {
+	seedSnapshotLog := func(createdAt int64, paid, receivable, deducted int64) *model.Log {
 		t.Helper()
 		adminInfo := map[string]interface{}{}
 		model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, paid, 0.5, 1000, receivable, deducted, false, false)
-		data, err := common.Marshal(map[string]interface{}{"admin_info": adminInfo})
+		other := map[string]interface{}{"admin_info": adminInfo}
+		model.MarkLogMoneyMicro(other)
+		data, err := common.Marshal(other)
 		require.NoError(t, err)
 		log := &model.Log{
 			CreatedAt: createdAt, Type: model.LogTypeConsume, UserId: 1, Username: "u1",
@@ -513,53 +521,53 @@ func TestChannelRecalcBackfillOfficialCacheAware(t *testing.T) {
 		prompt     int
 		completion int
 		other      string
-		want       int
+		want       int64
 		wantOK     bool
 	}{
 		{
 			name:   "缓存读折价（非 Claude 剔除）",
 			prompt: 100000, completion: 100,
 			other: `{"cache_tokens":90000,"cache_ratio":0.02}`,
-			// ((100000−90000) + 90000×0.02 + 100×4) × 2
-			want: 24400, wantOK: true,
+			// ((100000−90000) + 90000×0.02 + 100×4) × 2 = 24400 quota
+			want: 24_400_000_000, wantOK: true,
 		},
 		{
 			name:   "无缓存行保持原口径",
 			prompt: 100, completion: 10, other: `{}`,
-			want: 280, wantOK: true,
+			want: 280_000_000, wantOK: true,
 		},
 		{
 			name:   "缓存写入计价（非 Claude 剔除）",
 			prompt: 200000, completion: 0,
 			other: `{"cache_tokens":1000,"cache_ratio":0.1,"cache_creation_tokens":150000,"cache_creation_ratio":1.25}`,
-			// (49000 + 100 + 150000×1.25) × 2
-			want: 473200, wantOK: true,
+			// (49000 + 100 + 150000×1.25) × 2 = 473200 quota
+			want: 473_200_000_000, wantOK: true,
 		},
 		{
 			name:   "Claude 语义 5m/1h 拆分倍率",
 			prompt: 5000, completion: 0,
 			other: `{"claude":true,"cache_tokens":2000,"cache_ratio":0.1,"cache_creation_tokens":1000,"cache_creation_ratio":1.25,"cache_creation_tokens_5m":600,"cache_creation_ratio_5m":1.25,"cache_creation_tokens_1h":400,"cache_creation_ratio_1h":2}`,
-			// prompt 不剔除：(5000 + 200 + 0×1.25 + 600×1.25 + 400×2) × 2
-			want: 13500, wantOK: true,
+			// prompt 不剔除：(5000 + 200 + 0×1.25 + 600×1.25 + 400×2) × 2 = 13500 quota
+			want: 13_500_000_000, wantOK: true,
 		},
 		{
 			name:   "usage_semantic anthropic 不剔除",
 			prompt: 5000, completion: 0,
 			other: `{"usage_semantic":"anthropic","cache_tokens":2000,"cache_ratio":0.1}`,
-			want:  10400, wantOK: true,
+			want:  10_400_000_000, wantOK: true,
 		},
 		{
 			name:   "脏数据缓存大于 prompt 钳零不出负价",
 			prompt: 100, completion: 0,
 			other: `{"cache_tokens":500,"cache_ratio":0.02}`,
-			want:  20, wantOK: true,
+			want:  20_000_000, wantOK: true,
 		},
 		{
 			name:   "归一化 cache_write_tokens 优先于拆分字段",
 			prompt: 1000, completion: 0,
 			other: `{"cache_write_tokens":50,"cache_creation_tokens":100,"cache_creation_tokens_5m":60,"cache_creation_tokens_1h":70}`,
-			// ((1000−50) + 50×1) × 2，写入倍率缺失默认 1
-			want: 2000, wantOK: true,
+			// ((1000−50) + 50×1) × 2 = 2000 quota，写入倍率缺失默认 1
+			want: 2_000_000_000, wantOK: true,
 		},
 		{
 			name:   "缺 tokens 不凭空补记",
@@ -583,7 +591,7 @@ func TestChannelRecalcBackfillOfficialCacheAware(t *testing.T) {
 			ModelName: "test-model", PromptTokens: 100000, Other: `{"cache_tokens":90000,"cache_ratio":0.02}`,
 		})
 		require.True(t, ok)
-		assert.Equal(t, 250000, got, "0.5 × QuotaPerUnit")
+		assert.Equal(t, int64(250_000_000_000), got, "0.5 × QuotaPerUnit，换算成 micro")
 	})
 }
 
@@ -607,18 +615,18 @@ func TestChannelRecalcBackfillMarkerRederive(t *testing.T) {
 		return log
 	}
 	// 历史受损行：漏缓存折扣的反推快照 200000（=100000×2）+ 可重推标记。
-	damaged := seedOtherLog(1000, `{"cache_tokens":90000,"cache_ratio":0.02,"admin_info":{"upstream_official_quota":200000,"official_backfilled":true,"upstream_paid_quota":100000,"upstream_discount":0.5,"channel_receivable_quota":100000}}`)
+	damaged := seedOtherLog(1000, `{"money_unit":"micro","cache_tokens":90000,"cache_ratio":0.02,"admin_info":{"upstream_official_quota":200000,"official_backfilled":true,"upstream_paid_quota":100000,"upstream_discount":0.5,"channel_receivable_quota":100000}}`)
 	// 实时快照行：无标记，官方价 1000 为计费时权威值，不得被反推覆盖。
-	live := seedOtherLog(2000, `{"cache_tokens":90000,"cache_ratio":0.02,"admin_info":{"upstream_official_quota":1000}}`)
+	live := seedOtherLog(2000, `{"money_unit":"micro","cache_tokens":90000,"cache_ratio":0.02,"admin_info":{"upstream_official_quota":1000}}`)
 
 	_, result := executeChannelRecalc(t, ChannelRecalcPayload{ChannelId: 1})
 	assert.Equal(t, ChannelRecalcPhaseCompleted, result.Phase)
 	assert.Equal(t, 2, result.Updated)
 
 	sd := recalcLogSnapshot(t, damaged.Id)
-	assert.Equal(t, float64(23600), sd["upstream_official_quota"], "((100000−90000)+90000×0.02)×2 重新反推")
-	assert.Equal(t, float64(11800), sd["channel_receivable_quota"], "23600 × 0.5")
-	assert.Equal(t, float64(11800), sd["upstream_paid_quota"], "无余额不抵扣")
+	assert.Equal(t, float64(23_600_000_000), sd["upstream_official_quota"], "((100000−90000)+90000×0.02)×2 重新反推")
+	assert.Equal(t, float64(11_800_000_000), sd["channel_receivable_quota"], "23600 × 0.5")
+	assert.Equal(t, float64(11_800_000_000), sd["upstream_paid_quota"], "无余额不抵扣")
 	assert.Equal(t, true, sd["official_backfilled"], "修正后仍是估算值，保留标记")
 
 	sl := recalcLogSnapshot(t, live.Id)
@@ -627,19 +635,19 @@ func TestChannelRecalcBackfillMarkerRederive(t *testing.T) {
 	assert.NotContains(t, sl, "official_backfilled")
 
 	receivable, used := recalcChannelCounters(t, 1)
-	assert.Equal(t, int64(12300), receivable)
+	assert.Equal(t, int64(11_800_000_500), receivable)
 	assert.Equal(t, int64(0), used)
 
 	var row model.Log
 	require.NoError(t, model.LOG_DB.First(&row, damaged.Id).Error)
-	assert.Equal(t, 500, row.Quota, "下游计费金额绝不触碰")
+	assert.Equal(t, int64(500), row.Quota, "下游计费金额绝不触碰")
 
 	// 幂等：已标记行重新反推结果一致，不再写回。
 	_, again := executeChannelRecalc(t, ChannelRecalcPayload{ChannelId: 1})
 	assert.Equal(t, ChannelRecalcPhaseCompleted, again.Phase)
 	assert.Equal(t, 0, again.Updated)
 	receivable, used = recalcChannelCounters(t, 1)
-	assert.Equal(t, int64(12300), receivable)
+	assert.Equal(t, int64(11_800_000_500), receivable)
 	assert.Equal(t, int64(0), used)
 }
 
@@ -656,7 +664,7 @@ func TestChannelRecalcRoundingBaseConvergence(t *testing.T) {
 	live := &model.Log{
 		CreatedAt: 1000, Type: model.LogTypeConsume, UserId: 1, Username: "u1",
 		ModelName: "test-model", Quota: 14, ChannelId: 1, PromptTokens: 100,
-		Other: `{"admin_info":{"upstream_official_quota":50,"upstream_discount":0.29,"channel_receivable_quota":15,"upstream_paid_quota":15}}`,
+		Other: `{"money_unit":"micro","admin_info":{"upstream_official_quota":50,"upstream_discount":0.29,"channel_receivable_quota":15,"upstream_paid_quota":15}}`,
 	}
 	require.NoError(t, model.LOG_DB.Create(live).Error)
 
@@ -669,12 +677,12 @@ func TestChannelRecalcRoundingBaseConvergence(t *testing.T) {
 	assert.Equal(t, float64(14), s["channel_receivable_quota"], "QuotaScale(50,0.29)=14，与下游同舍入")
 	assert.Equal(t, float64(14), s["upstream_paid_quota"], "无余额不抵扣")
 	assert.NotContains(t, s, "official_backfilled")
-	assert.Equal(t, common.ApplyModelDiscount(50, 0.29), int(s["channel_receivable_quota"].(float64)), "同折扣应收==下游扣费")
+	assert.Equal(t, common.ApplyModelDiscount(50, 0.29), int64(s["channel_receivable_quota"].(float64)), "同折扣应收==下游扣费")
 
 	var row model.Log
 	require.NoError(t, model.LOG_DB.First(&row, live.Id).Error)
-	assert.Equal(t, 14, row.Quota, "下游计费金额绝不触碰")
-	assert.Equal(t, row.Quota, int(s["upstream_paid_quota"].(float64)), "利润恒 0")
+	assert.Equal(t, int64(14), row.Quota, "下游计费金额绝不触碰")
+	assert.Equal(t, row.Quota, int64(s["upstream_paid_quota"].(float64)), "利润恒 0")
 
 	receivable, used := recalcChannelCounters(t, 1)
 	assert.Equal(t, int64(14), receivable)

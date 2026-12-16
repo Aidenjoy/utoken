@@ -30,7 +30,7 @@ func setupOrgServiceFixture(t *testing.T) {
 	t.Cleanup(cleanup)
 }
 
-func seedServiceOrg(t *testing.T, id int, quota int, status int, allowFallback bool) *model.Organization {
+func seedServiceOrg(t *testing.T, id int, quota int64, status int, allowFallback bool) *model.Organization {
 	t.Helper()
 	org := &model.Organization{
 		Id:                  id,
@@ -45,7 +45,7 @@ func seedServiceOrg(t *testing.T, id int, quota int, status int, allowFallback b
 	return org
 }
 
-func seedServiceMember(t *testing.T, org *model.Organization, userId int, role string, limit int, status int) *model.OrgMember {
+func seedServiceMember(t *testing.T, org *model.Organization, userId int, role string, limit int64, status int) *model.OrgMember {
 	t.Helper()
 	user := &model.User{
 		Id:       userId,
@@ -61,7 +61,7 @@ func seedServiceMember(t *testing.T, org *model.Organization, userId int, role s
 	return member
 }
 
-func assertOrgPool(t *testing.T, orgId int, wantQuota int, wantUsed int) {
+func assertOrgPool(t *testing.T, orgId int, wantQuota int64, wantUsed int64) {
 	t.Helper()
 	org, err := model.GetOrganizationById(orgId)
 	require.NoError(t, err)
@@ -69,7 +69,7 @@ func assertOrgPool(t *testing.T, orgId int, wantQuota int, wantUsed int) {
 	assert.Equal(t, wantUsed, org.UsedQuota, "pool used")
 }
 
-func assertMemberUsed(t *testing.T, memberId int, wantUsed int) {
+func assertMemberUsed(t *testing.T, memberId int, wantUsed int64) {
 	t.Helper()
 	member, err := model.GetOrgMemberById(memberId)
 	require.NoError(t, err)
@@ -153,7 +153,7 @@ func TestShouldTrustDisabledForOrganization(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 
 	trust := common.GetTrustQuota()
-	require.Greater(t, trust, 0)
+	require.Positive(t, trust)
 
 	baseInfo := func() *relaycommon.RelayInfo {
 		return &relaycommon.RelayInfo{TokenUnlimited: true, UserQuota: trust + 1}
@@ -179,9 +179,9 @@ func TestTryOrganizationBillingFallbackPolicy(t *testing.T) {
 	tests := []struct {
 		name             string
 		allowFallback    bool
-		poolQuota        int
-		memberLimit      int
-		preConsumed      int
+		poolQuota        int64
+		memberLimit      int64
+		preConsumed      int64
 		wantHandled      bool
 		wantInsufficient bool
 	}{

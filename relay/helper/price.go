@@ -86,7 +86,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		return modelPriceHelperSeedream(c, info, groupRatioInfo)
 	}
 
-	var preConsumedQuota int
+	var preConsumedQuota int64
 	var modelRatio float64
 	var completionRatio float64
 	var cacheRatio float64
@@ -260,7 +260,7 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types
 		}
 	}
 
-	var quota int
+	var quota int64
 	freeModel := false
 
 	if usePrice {

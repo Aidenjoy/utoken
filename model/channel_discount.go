@@ -305,14 +305,14 @@ func GetChannelCreditStatus(channelId int) (*ChannelCreditStatus, error) {
 // 累计应收/已抵扣同步累加；receivable<0 为退款冲销，restoreDeducted 传原行
 // 抵扣额的负值（精确回补），缺失时不回补抵扣（保守）。返回本行抵扣额（带符号）。
 // 失败只记日志由调用方兜底（与 AccumulateChannelUpstreamCost 同口径）。
-func ApplyChannelCredit(channelId int, receivable int, restoreDeducted *int) (int, error) {
+func ApplyChannelCredit(channelId int, receivable int64, restoreDeducted *int64) (int64, error) {
 	if channelId <= 0 || receivable == 0 {
 		return 0, nil
 	}
 	// 余额 B 是配置口径，事务外读取（行锁只保护计数器；事务内再查库
 	// 会在单连接池/SQLite 场景自锁）。B 并发变更由下次重算对齐。
 	total := GetChannelDiscountCredit(channelId).TotalQuota
-	var deducted int
+	var deducted int64
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var state struct {
 			ChannelReceivableTotal int64 `gorm:"column:channel_receivable_total"`
@@ -328,8 +328,8 @@ func ApplyChannelCredit(channelId int, receivable int, restoreDeducted *int) (in
 				balance = 0
 			}
 			deducted = receivable
-			if int64(deducted) > balance {
-				deducted = int(balance)
+			if deducted > balance {
+				deducted = balance
 			}
 		} else {
 			deducted = 0
@@ -339,18 +339,18 @@ func ApplyChannelCredit(channelId int, receivable int, restoreDeducted *int) (in
 			if deducted > 0 {
 				deducted = 0
 			}
-			if int64(-deducted) > state.ChannelCreditUsedTotal {
-				deducted = -int(state.ChannelCreditUsedTotal)
+			if -deducted > state.ChannelCreditUsedTotal {
+				deducted = -state.ChannelCreditUsedTotal
 			}
 			if deducted < receivable {
 				deducted = receivable
 			}
 		}
-		newReceivable := state.ChannelReceivableTotal + int64(receivable)
+		newReceivable := state.ChannelReceivableTotal + receivable
 		if receivable > 0 && newReceivable < state.ChannelReceivableTotal {
 			newReceivable = math.MaxInt64 // int64 溢出防御（正常计费量远不会触达）
 		}
-		newUsed := state.ChannelCreditUsedTotal + int64(deducted)
+		newUsed := state.ChannelCreditUsedTotal + deducted
 		if newUsed < 0 {
 			newUsed = 0
 		}

@@ -246,7 +246,7 @@ export function CreemProductDialog({
                   <Input
                     type='number'
                     min={1}
-                    placeholder={t('e.g., 500000')}
+                    placeholder={t('e.g., 500000000000')}
                     {...safeNumberFieldProps(field)}
                   />
                 </FormControl>

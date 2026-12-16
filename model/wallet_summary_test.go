@@ -60,7 +60,7 @@ func TestGetUserCouponSummaryBuckets(t *testing.T) {
 // 都不能落进钱包次数，否则三行次数之和会超出真实调用。
 func TestCountUserConsumeRequestsBySource(t *testing.T) {
 	setupWalletSummary(t)
-	insert := func(userId int, quota int, subscriptionQuota int, other string) {
+	insert := func(userId int, quota int64, subscriptionQuota int64, other string) {
 		t.Helper()
 		require.NoError(t, DB.Create(&Log{
 			UserId:            userId,
@@ -100,7 +100,7 @@ func TestGetUserQuotaAdjustmentReadsAuditClassification(t *testing.T) {
 			Username:  "root",
 			Type:      LogTypeManage,
 			CreatedAt: common.GetTimestamp(),
-			Other:     `{"op":{"action":"` + action + `","params":` + params + `}}`,
+			Other:     `{"money_unit":"micro","op":{"action":"` + action + `","params":` + params + `}}`,
 		}
 		require.NoError(t, DB.Create(log).Error)
 		return log.Id
@@ -114,9 +114,9 @@ func TestGetUserQuotaAdjustmentReadsAuditClassification(t *testing.T) {
 
 	adjust, err := GetUserQuotaAdjustment(7)
 	require.NoError(t, err)
-	assert.Equal(t, 500, adjust.OfflineQuota)
-	assert.Equal(t, 100, adjust.RefundQuota)
-	assert.Equal(t, 500, adjust.TestQuota)
+	assert.Equal(t, int64(500), adjust.OfflineQuota)
+	assert.Equal(t, int64(100), adjust.RefundQuota)
+	assert.Equal(t, int64(500), adjust.TestQuota)
 	assert.Equal(t, 1, adjust.OfflineCount)
 	assert.Equal(t, 2, adjust.TestCount)
 }
@@ -132,7 +132,7 @@ func TestGetUserQuotaAdjustmentSplitsByMark(t *testing.T) {
 			Username:  "root",
 			Type:      LogTypeManage,
 			CreatedAt: common.GetTimestamp(),
-			Other:     `{"op":{"action":"` + action + `","params":` + params + `}}`,
+			Other:     `{"money_unit":"micro","op":{"action":"` + action + `","params":` + params + `}}`,
 		}
 		require.NoError(t, DB.Create(log).Error)
 		return log.Id
@@ -150,9 +150,9 @@ func TestGetUserQuotaAdjustmentSplitsByMark(t *testing.T) {
 
 	adjust, err := GetUserQuotaAdjustment(7)
 	require.NoError(t, err)
-	assert.Equal(t, 500, adjust.OfflineQuota)
-	assert.Equal(t, 100, adjust.RefundQuota)
-	assert.Equal(t, 150, adjust.TestQuota)
+	assert.Equal(t, int64(500), adjust.OfflineQuota)
+	assert.Equal(t, int64(100), adjust.RefundQuota)
+	assert.Equal(t, int64(150), adjust.TestQuota)
 	assert.Equal(t, 1, adjust.OfflineCount)
 	assert.Equal(t, 2, adjust.TestCount)
 }
@@ -194,8 +194,8 @@ func TestGetUserRechargeInflow(t *testing.T) {
 
 	inflow, err := GetUserRechargeInflow(7)
 	require.NoError(t, err)
-	assert.Equal(t, 300+int(2*quotaPerUnit), inflow.OnlineQuota)
+	assert.Equal(t, int64(300)+common.QuotaFromFloat(2*quotaPerUnit), inflow.OnlineQuota)
 	assert.Equal(t, 2, inflow.OnlineCount)
-	assert.Equal(t, 400, inflow.RedemptionQuota)
+	assert.Equal(t, int64(400), inflow.RedemptionQuota)
 	assert.Equal(t, 1, inflow.RedemptionCount)
 }

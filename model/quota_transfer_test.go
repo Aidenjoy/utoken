@@ -27,7 +27,7 @@ func setupTransferFixture(t *testing.T) {
 	t.Cleanup(cleanup)
 }
 
-func seedWalletUser(t *testing.T, id int, quota int) *User {
+func seedWalletUser(t *testing.T, id int, quota int64) *User {
 	t.Helper()
 	user := &User{
 		Id:       id,
@@ -41,7 +41,7 @@ func seedWalletUser(t *testing.T, id int, quota int) *User {
 	return user
 }
 
-func reloadUserQuota(t *testing.T, id int) int {
+func reloadUserQuota(t *testing.T, id int) int64 {
 	t.Helper()
 	var user User
 	require.NoError(t, DB.Select("quota").Where("id = ?", id).First(&user).Error)
@@ -61,15 +61,15 @@ func countTransfers(t *testing.T) int64 {
 func TestTransferUserQuotaToOrgGuards(t *testing.T) {
 	tests := []struct {
 		name         string
-		walletQuota  int
-		orgQuota     int
+		walletQuota  int64
+		orgQuota     int64
 		orgStatus    int
 		missingOrg   bool
-		amount       int
+		amount       int64
 		wantErr      error
-		wantWallet   int
-		wantPool     int
-		wantReturned int
+		wantWallet   int64
+		wantPool     int64
+		wantReturned int64
 		wantLedger   int64
 	}{
 		{
@@ -203,18 +203,18 @@ func TestTransferUserQuotaToOrgConcurrentNeverOverdraws(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 5, success, "exactly wallet/amount transfers should succeed")
-	assert.Equal(t, 0, reloadUserQuota(t, user.Id), "wallet must be drained to zero, never negative")
-	assert.Equal(t, success*each, reloadOrg(t, org.Id).Quota, "pool only grows by what actually left the wallet")
+	assert.Equal(t, int64(0), reloadUserQuota(t, user.Id), "wallet must be drained to zero, never negative")
+	assert.Equal(t, int64(success*each), reloadOrg(t, org.Id).Quota, "pool only grows by what actually left the wallet")
 	assert.EqualValues(t, success, countTransfers(t), "one ledger row per committed transfer")
 }
 
 // seedOnlineTopup 模拟一笔已完成的自助在线充值：既写订单台账，也把额度记到用户钱包，
 // 与真实支付回调的账务效果一致。Creem 渠道按 Amount 原值入账，便于断言精确额度。
-func seedOnlineTopup(t *testing.T, userId int, quota int, createdAt int64) {
+func seedOnlineTopup(t *testing.T, userId int, quota int64, createdAt int64) {
 	t.Helper()
 	topUp := &TopUp{
 		UserId:          userId,
-		Amount:          int64(quota),
+		Amount:          quota,
 		Money:           1,
 		TradeNo:         fmt.Sprintf("topup-%d-%d", userId, createdAt),
 		PaymentMethod:   PaymentMethodCreem,
@@ -265,8 +265,8 @@ func TestGetBillingRechargeRecordsSeparatesFundingOrigins(t *testing.T) {
 
 	poolAfterTransfer, err := TransferUserQuotaToOrg(user.Id, org.Id, 100)
 	require.NoError(t, err)
-	assert.Equal(t, 300, poolAfterTransfer)
-	assert.Equal(t, 50, reloadUserQuota(t, user.Id), "wallet: +100 online, +50 offline, -100 transferred")
+	assert.Equal(t, int64(300), poolAfterTransfer)
+	assert.Equal(t, int64(50), reloadUserQuota(t, user.Id), "wallet: +100 online, +50 offline, -100 transferred")
 
 	tests := []struct {
 		name      string
@@ -374,8 +374,8 @@ func TestGetBillingRechargeRecordsSeparatesFundingOrigins(t *testing.T) {
 		require.NotNil(t, out, "wallet side of the transfer")
 		require.NotNil(t, in, "pool side of the transfer")
 
-		assert.Equal(t, -100, out.Quota)
-		assert.Equal(t, 100, in.Quota)
+		assert.Equal(t, int64(-100), out.Quota)
+		assert.Equal(t, int64(100), in.Quota)
 		assert.NotEmpty(t, out.TradeNo, "transfer records must be pairable in the ledger and the CSV export")
 		assert.Equal(t, out.TradeNo, in.TradeNo, "both sides of one transfer share a trade number")
 		assert.Equal(t, user.Id, out.UserId)

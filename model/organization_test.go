@@ -29,7 +29,7 @@ func setupOrgFixture(t *testing.T) {
 }
 
 // seedOrg 直接写入一条企业记录，字段全部显式给定，避免 gorm default 归一化干扰断言。
-func seedOrg(t *testing.T, id int, quota int, status int) *Organization {
+func seedOrg(t *testing.T, id int, quota int64, status int) *Organization {
 	t.Helper()
 	org := &Organization{
 		Id:          id,
@@ -44,7 +44,7 @@ func seedOrg(t *testing.T, id int, quota int, status int) *Organization {
 }
 
 // seedOrgMember 写入成员记录并同步 User.OrgId/Group，模拟已加入企业的用户。
-func seedOrgMember(t *testing.T, org *Organization, userId int, role string, quotaLimit int, status int) *OrgMember {
+func seedOrgMember(t *testing.T, org *Organization, userId int, role string, quotaLimit int64, status int) *OrgMember {
 	t.Helper()
 	user := &User{Id: userId, Username: fmt.Sprintf("user-%d", userId), AffCode: fmt.Sprintf("aff-%d", userId), Status: common.UserStatusEnabled, Group: DefaultUserGroup}
 	require.NoError(t, DB.Create(user).Error)
@@ -118,14 +118,14 @@ func reloadMember(t *testing.T, id int) *OrgMember {
 func TestConsumeOrgQuotaGuards(t *testing.T) {
 	tests := []struct {
 		name         string
-		orgQuota     int
+		orgQuota     int64
 		orgStatus    int
-		memberLimit  int
+		memberLimit  int64
 		memberStatus int
-		consume      int
+		consume      int64
 		wantErr      error
-		wantPoolLeft int
-		wantUsed     int
+		wantPoolLeft int64
+		wantUsed     int64
 	}{
 		{
 			name:         "unlimited member consumes from pool",
@@ -245,9 +245,9 @@ func TestConsumeOrgQuotaConcurrentNeverOverdraws(t *testing.T) {
 	assert.Equal(t, 5, success, "exactly pool/each consumes should succeed")
 
 	after := reloadOrg(t, org.Id)
-	assert.Equal(t, 0, after.Quota, "pool must be drained to zero, never negative")
-	assert.Equal(t, 500, after.UsedQuota)
-	assert.Equal(t, 500, reloadMember(t, member.Id).QuotaUsed)
+	assert.Equal(t, int64(0), after.Quota, "pool must be drained to zero, never negative")
+	assert.Equal(t, int64(500), after.UsedQuota)
+	assert.Equal(t, int64(500), reloadMember(t, member.Id).QuotaUsed)
 }
 
 // TestRefundOrgQuotaReturnsToPool 校验退款把额度退回池并回滚成员用量，且用量不会变成负数。
@@ -260,15 +260,15 @@ func TestRefundOrgQuotaReturnsToPool(t *testing.T) {
 	require.NoError(t, RefundOrgQuota(org.Id, member.UserId, 150))
 
 	after := reloadOrg(t, org.Id)
-	assert.Equal(t, 750, after.Quota, "1000-400+150")
-	assert.Equal(t, 250, after.UsedQuota, "used 400 then rolled back 150")
-	assert.Equal(t, 250, reloadMember(t, member.Id).QuotaUsed)
+	assert.Equal(t, int64(750), after.Quota, "1000-400+150")
+	assert.Equal(t, int64(250), after.UsedQuota, "used 400 then rolled back 150")
+	assert.Equal(t, int64(250), reloadMember(t, member.Id).QuotaUsed)
 
 	// 退款超过已用量时，成员用量与池 used_quota 收敛到 0，不允许为负
 	require.NoError(t, RefundOrgQuota(org.Id, member.UserId, 9999))
 	after = reloadOrg(t, org.Id)
-	assert.GreaterOrEqual(t, after.UsedQuota, 0, "used_quota must never go negative")
-	assert.GreaterOrEqual(t, reloadMember(t, member.Id).QuotaUsed, 0, "member used must never go negative")
+	assert.GreaterOrEqual(t, after.UsedQuota, int64(0), "used_quota must never go negative")
+	assert.GreaterOrEqual(t, reloadMember(t, member.Id).QuotaUsed, int64(0), "member used must never go negative")
 }
 
 // TestIncreaseOrgQuotaAdjustsPool 校验管理员调额（正负）与不允许把池调成负数。
@@ -277,18 +277,18 @@ func TestIncreaseOrgQuotaAdjustsPool(t *testing.T) {
 	org := seedOrg(t, 1, 500, OrgStatusEnabled)
 
 	require.NoError(t, IncreaseOrgQuota(org.Id, 300))
-	assert.Equal(t, 800, reloadOrg(t, org.Id).Quota)
+	assert.Equal(t, int64(800), reloadOrg(t, org.Id).Quota)
 
 	require.NoError(t, IncreaseOrgQuota(org.Id, -200))
-	assert.Equal(t, 600, reloadOrg(t, org.Id).Quota)
+	assert.Equal(t, int64(600), reloadOrg(t, org.Id).Quota)
 
 	// 扣减超过余额必须被拒绝，池保持不变
 	require.ErrorIs(t, IncreaseOrgQuota(org.Id, -1000), ErrOrgQuotaInsufficient)
-	assert.Equal(t, 600, reloadOrg(t, org.Id).Quota)
+	assert.Equal(t, int64(600), reloadOrg(t, org.Id).Quota)
 
 	// delta=0 是 no-op
 	require.NoError(t, IncreaseOrgQuota(org.Id, 0))
-	assert.Equal(t, 600, reloadOrg(t, org.Id).Quota)
+	assert.Equal(t, int64(600), reloadOrg(t, org.Id).Quota)
 }
 
 // TestAddRemoveOrgMemberGroupLinkage 守护成员加入/移出时 User.OrgId 与 Group 的联动，
@@ -352,30 +352,30 @@ func TestGetOrgUsageAggregatesByOrgDimension(t *testing.T) {
 	// 总量：只汇总本企业（200+50+100），排除 other 的 9999
 	total, err := GetOrgQuotaTotal(org.Id, twoDaysAgo, now)
 	require.NoError(t, err)
-	assert.Equal(t, 350, total.Quota)
+	assert.Equal(t, int64(350), total.Quota)
 	assert.Equal(t, 4, total.Count)
 	assert.Equal(t, 1800, total.TokenUsed)
 	assert.Equal(t, 1, total.CacheHits)
-	assert.Equal(t, 80, total.CacheSavedQuota)
+	assert.Equal(t, int64(80), total.CacheSavedQuota)
 
 	// 当日用量：只算今日（200+50），排除两天前的 100
 	daily, err := GetOrgDailyQuota(org.Id, now)
 	require.NoError(t, err)
-	assert.Equal(t, 250, daily)
+	assert.Equal(t, int64(250), daily)
 
 	// 报表：按日应有两个自然日分桶
 	report, err := GetOrgUsage(org.Id, twoDaysAgo, now)
 	require.NoError(t, err)
 	assert.Len(t, report.ByDay, 2, "today and two-days-ago buckets")
-	assert.Equal(t, 350, report.Total.Quota)
+	assert.Equal(t, int64(350), report.Total.Quota)
 
 	// 按模型聚合：modelA=300（200+100，隔离 other）、modelB=50
-	byModel := map[string]int{}
+	byModel := map[string]int64{}
 	for _, m := range report.ByModel {
 		byModel[m.ModelName] = m.Quota
 	}
-	assert.Equal(t, 300, byModel["modelA"])
-	assert.Equal(t, 50, byModel["modelB"])
+	assert.Equal(t, int64(300), byModel["modelA"])
+	assert.Equal(t, int64(50), byModel["modelB"])
 
 	// 按成员聚合：带出角色与子额度
 	byMember := map[int]*OrgUsageByMember{}
@@ -385,9 +385,9 @@ func TestGetOrgUsageAggregatesByOrgDimension(t *testing.T) {
 	require.Contains(t, byMember, admin.UserId)
 	require.Contains(t, byMember, member.UserId)
 	assert.Equal(t, OrgRoleAdmin, byMember[admin.UserId].OrgRole)
-	assert.Equal(t, 300, byMember[admin.UserId].Quota)
+	assert.Equal(t, int64(300), byMember[admin.UserId].Quota)
 	assert.Equal(t, OrgRoleMember, byMember[member.UserId].OrgRole)
-	assert.Equal(t, 500, byMember[member.UserId].QuotaLimit, "member sub-quota limit surfaced for the ranking table")
+	assert.Equal(t, int64(500), byMember[member.UserId].QuotaLimit, "member sub-quota limit surfaced for the ranking table")
 	assert.NotContains(t, byMember, 303, "other org member must not leak into this report")
 }
 
@@ -400,30 +400,30 @@ func TestOrgMemberQuotaCommitmentCap(t *testing.T) {
 	a := seedOrgMember(t, org, 101, OrgRoleMember, 0, OrgMemberStatusEnabled)
 	b := seedOrgMember(t, org, 102, OrgRoleMember, 0, OrgMemberStatusEnabled)
 
-	require.NoError(t, UpdateOrgMemberFields(a.Id, map[string]interface{}{"quota_limit": 90}))
-	require.NoError(t, UpdateOrgMemberFields(b.Id, map[string]interface{}{"quota_limit": 10}))
-	require.ErrorIs(t, UpdateOrgMemberFields(b.Id, map[string]interface{}{"quota_limit": 11}), ErrOrgMemberQuotaExceedsPool)
-	assert.Equal(t, 10, reloadMember(t, b.Id).QuotaLimit, "rejected update must not persist")
+	require.NoError(t, UpdateOrgMemberFields(a.Id, map[string]interface{}{"quota_limit": int64(90)}))
+	require.NoError(t, UpdateOrgMemberFields(b.Id, map[string]interface{}{"quota_limit": int64(10)}))
+	require.ErrorIs(t, UpdateOrgMemberFields(b.Id, map[string]interface{}{"quota_limit": int64(11)}), ErrOrgMemberQuotaExceedsPool)
+	assert.Equal(t, int64(10), reloadMember(t, b.Id).QuotaLimit, "rejected update must not persist")
 
 	headroom, err := GetOrgQuotaHeadroom(org.Id)
 	require.NoError(t, err)
-	assert.Equal(t, 0, headroom, "pool fully committed leaves no headroom")
+	assert.Equal(t, int64(0), headroom, "pool fully committed leaves no headroom")
 
 	// 消费同时减少池与成员剩余，不变量守恒：A 消费 50 后 B 仍不能上调
 	require.NoError(t, ConsumeOrgQuota(org.Id, a.UserId, 50))
-	require.ErrorIs(t, UpdateOrgMemberFields(b.Id, map[string]interface{}{"quota_limit": 20}), ErrOrgMemberQuotaExceedsPool)
+	require.ErrorIs(t, UpdateOrgMemberFields(b.Id, map[string]interface{}{"quota_limit": int64(20)}), ErrOrgMemberQuotaExceedsPool)
 
 	// A 上限下调到已用量之下：承诺归零，释放出的余量才能再分配给 B
-	require.NoError(t, UpdateOrgMemberFields(a.Id, map[string]interface{}{"quota_limit": 30}))
-	require.NoError(t, UpdateOrgMemberFields(b.Id, map[string]interface{}{"quota_limit": 20}))
-	require.ErrorIs(t, UpdateOrgMemberFields(b.Id, map[string]interface{}{"quota_limit": 60}), ErrOrgMemberQuotaExceedsPool)
+	require.NoError(t, UpdateOrgMemberFields(a.Id, map[string]interface{}{"quota_limit": int64(30)}))
+	require.NoError(t, UpdateOrgMemberFields(b.Id, map[string]interface{}{"quota_limit": int64(20)}))
+	require.ErrorIs(t, UpdateOrgMemberFields(b.Id, map[string]interface{}{"quota_limit": int64(60)}), ErrOrgMemberQuotaExceedsPool)
 
 	// 不限（0）不承诺具体数额，始终允许
-	require.NoError(t, UpdateOrgMemberFields(b.Id, map[string]interface{}{"quota_limit": 0}))
+	require.NoError(t, UpdateOrgMemberFields(b.Id, map[string]interface{}{"quota_limit": int64(0)}))
 
 	// 存量脏数据（seed 绕过校验直接写入超承诺上限）：ratchet 只降不升
 	dirty := seedOrgMember(t, org, 103, OrgRoleMember, 5000, OrgMemberStatusEnabled)
-	require.ErrorIs(t, UpdateOrgMemberFields(dirty.Id, map[string]interface{}{"quota_limit": 6000}), ErrOrgMemberQuotaExceedsPool)
+	require.ErrorIs(t, UpdateOrgMemberFields(dirty.Id, map[string]interface{}{"quota_limit": int64(6000)}), ErrOrgMemberQuotaExceedsPool)
 
 	// 超承诺状态下新建成员：带数额承诺被拒，不限允许
 	joiner := &User{Id: 104, Username: "user-104", AffCode: "aff-104", Status: common.UserStatusEnabled, Group: DefaultUserGroup}
@@ -433,7 +433,7 @@ func TestOrgMemberQuotaCommitmentCap(t *testing.T) {
 	require.NoError(t, DB.Create(free).Error)
 	require.NoError(t, AddOrgMember(&OrgMember{OrgId: org.Id, UserId: free.Id, OrgRole: OrgRoleMember, QuotaLimit: 0}))
 
-	require.NoError(t, UpdateOrgMemberFields(dirty.Id, map[string]interface{}{"quota_limit": 40}), "lowering a dirty cap back into compliance must stay possible")
+	require.NoError(t, UpdateOrgMemberFields(dirty.Id, map[string]interface{}{"quota_limit": int64(40)}), "lowering a dirty cap back into compliance must stay possible")
 }
 
 // TestCreateOrgMemberUserCommitmentCap 校验企业内新建账号路径同样受承诺总额约束。
@@ -466,7 +466,7 @@ func TestConsumeOrgQuotaUnlimitedRespectsCommitments(t *testing.T) {
 
 	// capped 成员的承诺始终可兑付：池剩 90 时仍能消费满自己的 90
 	require.NoError(t, ConsumeOrgQuota(org.Id, capped.UserId, 90))
-	assert.Equal(t, 0, reloadOrg(t, org.Id).Quota)
+	assert.Equal(t, int64(0), reloadOrg(t, org.Id).Quota)
 }
 
 // TestIncreaseOrgQuotaRespectsMemberCommitments 校验负向调额不得低于成员子额度已承诺总额。
@@ -476,13 +476,13 @@ func TestIncreaseOrgQuotaRespectsMemberCommitments(t *testing.T) {
 	seedOrgMember(t, org, 101, OrgRoleMember, 90, OrgMemberStatusEnabled)
 
 	require.ErrorIs(t, IncreaseOrgQuota(org.Id, -20), ErrOrgPoolBelowCommitments)
-	assert.Equal(t, 100, reloadOrg(t, org.Id).Quota, "rejected deduction must not persist")
+	assert.Equal(t, int64(100), reloadOrg(t, org.Id).Quota, "rejected deduction must not persist")
 
 	require.NoError(t, IncreaseOrgQuota(org.Id, -10))
-	assert.Equal(t, 90, reloadOrg(t, org.Id).Quota)
+	assert.Equal(t, int64(90), reloadOrg(t, org.Id).Quota)
 
 	require.NoError(t, IncreaseOrgQuota(org.Id, 50), "top-up is never blocked by commitments")
-	assert.Equal(t, 140, reloadOrg(t, org.Id).Quota)
+	assert.Equal(t, int64(140), reloadOrg(t, org.Id).Quota)
 }
 
 // TestCreateOrganizationWithSetupAtomicity 锁定管理员建企业的原子性契约：
@@ -517,7 +517,7 @@ func TestCreateOrganizationWithSetupAtomicity(t *testing.T) {
 
 		created, err := GetOrganizationByName("atomic-ok")
 		require.NoError(t, err)
-		assert.Equal(t, 500, created.Quota, "initial pool quota persisted on create")
+		assert.Equal(t, int64(500), created.Quota, "initial pool quota persisted on create")
 		assert.Equal(t, 9101, created.OwnerUserId)
 
 		member, err := GetOrgMemberByUserId(9101)

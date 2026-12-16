@@ -64,7 +64,7 @@ type Log struct {
 	BillingPurchaseAmount *float64 `json:"purchase_amount,omitempty" gorm:"-"`
 	BillingPaymentMethod  string   `json:"payment_method,omitempty" gorm:"-"`
 
-	SubscriptionQuota int    `json:"subscription_quota" gorm:"type:int;not null;default:0"`
+	SubscriptionQuota int64  `json:"subscription_quota" gorm:"type:bigint;not null;default:0"`
 	Id                int    `json:"id" gorm:"index:idx_created_at_id,priority:2;index:idx_user_id_id,priority:2"`
 	UserId            int    `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1"`
 	CreatedAt         int64  `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:1;index:idx_created_at_type"`
@@ -73,7 +73,7 @@ type Log struct {
 	Username          string `json:"username" gorm:"index;index:index_username_model_name,priority:2;default:''"`
 	TokenName         string `json:"token_name" gorm:"index;default:''"`
 	ModelName         string `json:"model_name" gorm:"index;index:index_username_model_name,priority:1;default:''"`
-	Quota             int    `json:"quota" gorm:"default:0"`
+	Quota             int64  `json:"quota" gorm:"default:0"`
 	PromptTokens      int    `json:"prompt_tokens" gorm:"default:0"`
 	CompletionTokens  int    `json:"completion_tokens" gorm:"default:0"`
 	UseTime           int    `json:"use_time" gorm:"default:0"`
@@ -186,6 +186,7 @@ func StripAdminOnlyLogFields(logs []*Log) {
 		var otherMap map[string]interface{}
 		otherMap, _ = common.StrToMap(logs[i].Other)
 		if otherMap != nil {
+			NormalizeLogMoney(otherMap)
 			// Remove admin-only debug fields.
 			delete(otherMap, "admin_info")
 			delete(otherMap, "channel_id")
@@ -320,6 +321,7 @@ func RecordLogWithAdminInfo(userId int, logType int, content string, adminInfo m
 		other := map[string]interface{}{
 			"admin_info": adminInfo,
 		}
+		MarkLogMoneyMicro(other)
 		log.Other = common.MapToJsonStr(other)
 	}
 	if err := createLog(log); err != nil {
@@ -382,6 +384,7 @@ func RecordOperationAuditLog(logUserId int, content string, ip string, action st
 	if len(auditInfo) > 0 {
 		other["audit_info"] = auditInfo
 	}
+	MarkLogMoneyMicro(other)
 	log := &Log{
 		UserId:    logUserId,
 		Username:  username,
@@ -478,7 +481,7 @@ type RecordConsumeLogParams struct {
 	CompletionTokens int    `json:"completion_tokens"`
 	ModelName        string `json:"model_name"`
 	TokenName        string `json:"token_name"`
-	Quota            int    `json:"quota"`
+	Quota            int64  `json:"quota"`
 	Content          string `json:"content"`
 	TokenId          int    `json:"token_id"`
 	UseTimeSeconds   int    `json:"use_time_seconds"`
@@ -490,8 +493,8 @@ type RecordConsumeLogParams struct {
 	OrgId int `json:"org_id"`
 	// CacheHit 为 true 表示本次响应来自响应缓存回放，Quota 必为 0；
 	// CacheSavedQuota 记录“如果打上游本应扣多少”，仅用于报表统计节省额度。
-	CacheHit        bool `json:"cache_hit,omitempty"`
-	CacheSavedQuota int  `json:"cache_saved_quota,omitempty"`
+	CacheHit        bool  `json:"cache_hit,omitempty"`
+	CacheSavedQuota int64 `json:"cache_saved_quota,omitempty"`
 	// UpstreamPromptTokens/UpstreamCompletionTokens 为上游真实 token 用量，
 	// 0 表示与计费 tokens 一致（回退口径），见 Log 同名字段注释。
 	UpstreamPromptTokens     int                    `json:"upstream_prompt_tokens,omitempty"`
@@ -515,6 +518,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	if orgId == 0 {
 		orgId = common.GetContextKeyInt(c, constant.ContextKeyUserOrgId)
 	}
+	MarkLogMoneyMicro(params.Other)
 	otherStr := common.MapToJsonStr(params.Other)
 	// 判断是否需要记录 IP
 	needRecordIp := false
@@ -558,15 +562,15 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		logger.LogError(c, "failed to record log: "+err.Error())
 	}
 	if common.DataExportEnabled {
-		couponQuota := 0
+		var couponQuota int64
 		if params.Other["billing_source"] == "coupon" {
 			couponQuota = log.Quota
 		}
-		upstreamPaid := 0
+		var upstreamPaid int64
 		if !params.CacheHit {
 			upstreamPaid = upstreamPaidFromOther(params.Other)
 		}
-		orgPaid := 0
+		var orgPaid int64
 		if params.Other["billing_source"] == "organization" {
 			orgPaid = log.Quota
 		}
@@ -641,6 +645,7 @@ func RecordApiCallLog(c *gin.Context, userId int, params RecordApiCallLogParams)
 		}
 	}
 
+	MarkLogMoneyMicro(params.Other)
 	log := &Log{
 		UserId:    userId,
 		Username:  username,
@@ -679,7 +684,7 @@ type RecordTaskBillingLogParams struct {
 	Content   string
 	ChannelId int
 	ModelName string
-	Quota     int
+	Quota     int64
 	TokenId   int
 	Group     string
 	// OrgId 是任务消费归属的企业（组织）。0 时按任务发起人回查企业上下文，
@@ -742,6 +747,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		}
 		upstreamCompletion = scale.OriginalCompletionTokens
 	}
+	MarkLogMoneyMicro(params.Other)
 	log := &Log{
 		UserId:           params.UserId,
 		Username:         username,
@@ -780,11 +786,11 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		}
 		quota := log.Quota
 		subscriptionQuota := log.SubscriptionQuota
-		couponQuota := 0
+		var couponQuota int64
 		if params.Other["billing_source"] == "coupon" {
 			couponQuota = log.Quota
 		}
-		orgPaid := 0
+		var orgPaid int64
 		if params.Other["billing_source"] == "organization" {
 			orgPaid = log.Quota
 		}
@@ -906,29 +912,17 @@ func UpdateTaskConsumeLogUsage(taskID string, promptTokens, completionTokens, us
 	return res.RowsAffected, res.Error
 }
 
-// upstreamPaidFromOther 读取日志 other.admin_info.upstream_paid_quota 快照（已带符号）。
-// live 路径为 int；从 JSON 反序列化回来可能是 float64/json.Number，统一走 quota 数学 helper。
+// upstreamPaidFromOther 读取日志 other.admin_info.upstream_paid_quota 快照（已带符号，
+// micro 口径）。调用方保证 other 已是 micro 视图：新写入的 other 由 MarkLogMoneyMicro
+// 打标，从 DB 读回的 other 须先经 NormalizeLogMoney 归一化。
 // 无快照（未配置折扣）返回 0，运营工作台据此不计上游成本。
-func upstreamPaidFromOther(other map[string]interface{}) int {
+func upstreamPaidFromOther(other map[string]interface{}) int64 {
 	adminInfo, _ := other["admin_info"].(map[string]interface{})
 	if adminInfo == nil {
 		return 0
 	}
-	switch v := adminInfo["upstream_paid_quota"].(type) {
-	case int:
-		return v
-	case int64:
-		return int(v)
-	case float64:
-		return common.QuotaRound(v)
-	case json.Number:
-		f, err := v.Float64()
-		if err != nil {
-			return 0
-		}
-		return common.QuotaRound(f)
-	}
-	return 0
+	paid, _ := microFromJSONValue(adminInfo["upstream_paid_quota"])
+	return paid
 }
 
 // MergeUpstreamSnapshotIntoAdminInfo 把渠道成本快照统一写入 admin_info：
@@ -937,7 +931,7 @@ func upstreamPaidFromOther(other map[string]interface{}) int {
 // （渠道应收）、channel_credit_deducted（余额抵扣，0 时清除键）、channel_full_price
 // （未优惠时间窗口内 100% 原价，false 时清除键）、upstream_offpeak（分时模型
 // 空闲时段半价标记，false 时清除键）。热路径与重算/回填共用，保证键口径一致。
-func MergeUpstreamSnapshotIntoAdminInfo(adminInfo map[string]interface{}, paid int, ratio float64, official int, receivable int, deducted int, fullPrice bool, offpeak bool) {
+func MergeUpstreamSnapshotIntoAdminInfo(adminInfo map[string]interface{}, paid int64, ratio float64, official int64, receivable int64, deducted int64, fullPrice bool, offpeak bool) {
 	adminInfo["upstream_paid_quota"] = paid
 	adminInfo["upstream_discount"] = ratio
 	adminInfo["upstream_official_quota"] = official
@@ -962,11 +956,12 @@ func MergeUpstreamSnapshotIntoAdminInfo(adminInfo map[string]interface{}, paid i
 // mergeUpstreamPaidIntoOther 把上游支付快照合并进日志 other 的 admin_info 下，
 // 保留既有键；other 为空或非法时新建对象。合并失败时返回原串，绝不阻断回填。
 // clamp 非 nil 且行内尚无饱和标记时补记审计（提交时已记录的优先保留）。
-func mergeUpstreamPaidIntoOther(otherStr string, paid int, ratio float64, official int, receivable int, deducted int, fullPrice bool, offpeak bool, clamp *common.QuotaClamp) string {
+func mergeUpstreamPaidIntoOther(otherStr string, paid int64, ratio float64, official int64, receivable int64, deducted int64, fullPrice bool, offpeak bool, clamp *common.QuotaClamp) string {
 	other := map[string]interface{}{}
 	if strings.TrimSpace(otherStr) != "" {
 		_ = common.UnmarshalJsonStr(otherStr, &other)
 	}
+	NormalizeLogMoney(other)
 	adminInfo, _ := other["admin_info"].(map[string]interface{})
 	if adminInfo == nil {
 		adminInfo = map[string]interface{}{}
@@ -989,7 +984,7 @@ func mergeUpstreamPaidIntoOther(otherStr string, paid int, ratio float64, offici
 // 消费日志行（上游对账唯一计入行）的 other.admin_info，不改动资金字段。
 // 与 UpdateTaskConsumeLogUsage 分开调用：快照必须用 adaptor 调整后的最终
 // BillingContext 计算，而 tokens 回填发生在 adaptor 调整之前。
-func UpdateTaskConsumeLogUpstreamPaid(taskID string, paid int, ratio float64, official int, receivable int, deducted int, fullPrice bool, offpeak bool, clamp *common.QuotaClamp) (int64, error) {
+func UpdateTaskConsumeLogUpstreamPaid(taskID string, paid int64, ratio float64, official int64, receivable int64, deducted int64, fullPrice bool, offpeak bool, clamp *common.QuotaClamp) (int64, error) {
 	if taskID == "" {
 		return 0, nil
 	}
@@ -1014,11 +1009,11 @@ func UpdateTaskConsumeLogUpstreamPaid(taskID string, paid int, ratio float64, of
 // Receivable/Deducted 为渠道应收与余额抵扣（老快照缺失时 Receivable 回退 Paid、
 // Deducted=0，冲销口径与改造前一致）。
 type TaskConsumeLogUpstreamSnapshot struct {
-	Paid       int
+	Paid       int64
 	Ratio      float64
-	Official   int
-	Receivable int
-	Deducted   int
+	Official   int64
+	Receivable int64
+	Deducted   int64
 	FullPrice  bool
 	Offpeak    bool
 	Present    bool
@@ -1050,6 +1045,7 @@ func GetTaskConsumeLogUpstreamPaid(taskID string) (*TaskConsumeLogUpstreamSnapsh
 	if err := common.UnmarshalJsonStr(pre.Other, &other); err != nil {
 		return snapshot, nil
 	}
+	NormalizeLogMoney(other)
 	adminInfo, _ := other["admin_info"].(map[string]interface{})
 	if adminInfo == nil {
 		return snapshot, nil
@@ -1067,13 +1063,8 @@ func GetTaskConsumeLogUpstreamPaid(taskID string) (*TaskConsumeLogUpstreamSnapsh
 			snapshot.Ratio = f
 		}
 	}
-	switch v := adminInfo["upstream_official_quota"].(type) {
-	case float64:
-		snapshot.Official = common.QuotaRound(v)
-	case json.Number:
-		if f, err := v.Float64(); err == nil {
-			snapshot.Official = common.QuotaRound(f)
-		}
+	if official, ok := microFromJSONValue(adminInfo["upstream_official_quota"]); ok {
+		snapshot.Official = official
 	}
 	if receivable, ok := adminInfoQuotaValue(adminInfo, "channel_receivable_quota"); ok {
 		snapshot.Receivable = receivable
@@ -1088,23 +1079,11 @@ func GetTaskConsumeLogUpstreamPaid(taskID string) (*TaskConsumeLogUpstreamSnapsh
 	return snapshot, nil
 }
 
-// adminInfoQuotaValue 读取 admin_info 里的 quota 快照值（带符号）。
-// live 路径为 int；JSON 反序列化回来可能是 float64/json.Number，统一走
-// quota 数学 helper；键不存在返回 ok=false，绝不把缺失当 0。
-func adminInfoQuotaValue(adminInfo map[string]interface{}, key string) (int, bool) {
-	switch v := adminInfo[key].(type) {
-	case int:
-		return v, true
-	case int64:
-		return int(v), true
-	case float64:
-		return common.QuotaRound(v), true
-	case json.Number:
-		if f, err := v.Float64(); err == nil {
-			return common.QuotaRound(f), true
-		}
-	}
-	return 0, false
+// adminInfoQuotaValue 读取 admin_info 里的 quota 快照值（带符号，micro 口径）。
+// 键不存在返回 ok=false，绝不把缺失当 0。adminInfo 须已是 micro 视图
+// （调用方先经 NormalizeLogMoney 归一化）。
+func adminInfoQuotaValue(adminInfo map[string]interface{}, key string) (int64, bool) {
+	return microFromJSONValue(adminInfo[key])
 }
 
 // applyCommonStatusFilter 按接口成功/失败状态过滤日志（通用日志列表用）。口径与前端
@@ -1203,6 +1182,7 @@ func ScanLogsForExport(filter LogListFilter, afterId int64, offset int, limit in
 	if err != nil {
 		return nil, err
 	}
+	NormalizeLogsMoney(logs)
 	if err := attachLogChannelNames(logs); err != nil {
 		return nil, err
 	}
@@ -1236,6 +1216,7 @@ func SumChannelUpstreamSnapshotTail(channelId int, afterId int) (int64, int64, e
 			if err := common.UnmarshalJsonStr(log.Other, &other); err != nil {
 				continue
 			}
+			NormalizeLogMoney(other)
 			adminInfo, _ := other["admin_info"].(map[string]interface{})
 			if adminInfo == nil {
 				continue
@@ -1245,10 +1226,10 @@ func SumChannelUpstreamSnapshotTail(channelId int, afterId int) (int64, int64, e
 				receivable, ok = adminInfoQuotaValue(adminInfo, "upstream_paid_quota")
 			}
 			if ok {
-				receivableSum += int64(receivable)
+				receivableSum += receivable
 			}
 			if deducted, ok := adminInfoQuotaValue(adminInfo, "channel_credit_deducted"); ok {
-				deductedSum += int64(deducted)
+				deductedSum += deducted
 			}
 		}
 	}
@@ -1305,6 +1286,7 @@ func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName
 	if err != nil {
 		return nil, 0, err
 	}
+	NormalizeLogsMoney(logs)
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		assignDisplayLogIds(logs, startIdx)
 	}
@@ -1501,11 +1483,11 @@ func GetAgentScopedLogs(userIds []int, logType int, startTimestamp int64, endTim
 // Stat 返回筛选范围内的钱包用量、订阅点数、优惠券消耗及实时请求速率。
 // Quota 为含优惠券的总额口径，CouponQuota 单列其中的券消耗供展示拆分。
 type Stat struct {
-	SubscriptionQuota int `json:"subscription_quota"`
-	Quota             int `json:"quota"`
-	CouponQuota       int `json:"coupon_quota"`
-	Rpm               int `json:"rpm"`
-	Tpm               int `json:"tpm"`
+	SubscriptionQuota int64 `json:"subscription_quota"`
+	Quota             int64 `json:"quota"`
+	CouponQuota       int64 `json:"coupon_quota"`
+	Rpm               int   `json:"rpm"`
+	Tpm               int   `json:"tpm"`
 }
 
 // SumUsedQuota 按日志筛选条件分别汇总钱包金额与订阅点数，兼容点数仍存于 quota 的历史日志。
@@ -1625,14 +1607,14 @@ func SumUsedQuotaByUserIds(userIds []int, logType int, startTimestamp int64, end
 
 // SumCouponQuotaByUserIds 按用户汇总终生优惠券消耗（仅消费日志），供用户列表与
 // 用户信息弹窗把券消耗从钱包口径中单列。userIds 为空时返回空 map（绝不回退全量）。
-func SumCouponQuotaByUserIds(userIds []int) (map[int]int, error) {
-	result := make(map[int]int, len(userIds))
+func SumCouponQuotaByUserIds(userIds []int) (map[int]int64, error) {
+	result := make(map[int]int64, len(userIds))
 	if len(userIds) == 0 {
 		return result, nil
 	}
 	var rows []struct {
-		UserId      int `gorm:"column:user_id"`
-		CouponQuota int `gorm:"column:coupon_quota"`
+		UserId      int   `gorm:"column:user_id"`
+		CouponQuota int64 `gorm:"column:coupon_quota"`
 	}
 	err := LOG_DB.Table("logs").
 		Select("user_id, COALESCE(SUM(quota), 0) AS coupon_quota").

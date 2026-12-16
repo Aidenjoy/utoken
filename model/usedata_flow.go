@@ -9,7 +9,7 @@ import (
 
 // FlowQuotaData 分维度汇总金额、订阅点数及请求/Token 数，点数不计入金额用量。
 type FlowQuotaData struct {
-	SubscriptionQuota int    `json:"subscription_quota" gorm:"column:subscription_quota"`
+	SubscriptionQuota int64  `json:"subscription_quota" gorm:"column:subscription_quota"`
 	UserID            int    `json:"user_id,omitempty" gorm:"column:user_id"`
 	Username          string `json:"username,omitempty" gorm:"column:username"`
 	NodeName          string `json:"node_name,omitempty" gorm:"column:node_name"`
@@ -21,7 +21,7 @@ type FlowQuotaData struct {
 	ModelName         string `json:"model_name" gorm:"column:model_name"`
 	TokenUsed         int    `json:"token_used" gorm:"column:token_used"`
 	Count             int    `json:"count" gorm:"column:count"`
-	Quota             int    `json:"quota" gorm:"column:quota"`
+	Quota             int64  `json:"quota" gorm:"column:quota"`
 }
 
 func GetFlowQuotaData(startTime int64, endTime int64, username string, userID int, role int) ([]*FlowQuotaData, error) {

@@ -31,12 +31,12 @@ type Token struct {
 	CreatedTime        int64   `json:"created_time" gorm:"bigint"`
 	AccessedTime       int64   `json:"accessed_time" gorm:"bigint"`
 	ExpiredTime        int64   `json:"expired_time" gorm:"bigint;default:-1"` // -1 means never expired
-	RemainQuota        int     `json:"remain_quota" gorm:"default:0"`
+	RemainQuota        int64   `json:"remain_quota" gorm:"type:bigint;default:0"`
 	UnlimitedQuota     bool    `json:"unlimited_quota"`
 	ModelLimitsEnabled bool    `json:"model_limits_enabled"`
 	ModelLimits        string  `json:"model_limits" gorm:"type:text"`
 	AllowIps           *string `json:"allow_ips" gorm:"default:''"`
-	UsedQuota          int     `json:"used_quota" gorm:"default:0"` // used quota
+	UsedQuota          int64   `json:"used_quota" gorm:"type:bigint;default:0"` // used quota
 	Group              string  `json:"group" gorm:"default:''"`
 	// ChannelId 绑定渠道：>0 时该密钥的视频生成与素材上传强制走此渠道（B端可控路由），0=未绑定。
 	// 视频 Key 在创建时自动写入最高优先级渠道，之后仅超管可改派；普通用户响应中隐藏该字段。
@@ -563,7 +563,7 @@ func DeleteTokenById(id int, userId int) (err error) {
 	return token.Delete()
 }
 
-func IncreaseTokenQuota(tokenId int, key string, quota int) (err error) {
+func IncreaseTokenQuota(tokenId int, key string, quota int64) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
@@ -582,7 +582,7 @@ func IncreaseTokenQuota(tokenId int, key string, quota int) (err error) {
 	return increaseTokenQuota(tokenId, quota)
 }
 
-func increaseTokenQuota(id int, quota int) (err error) {
+func increaseTokenQuota(id int, quota int64) (err error) {
 	err = DB.Model(&Token{}).Where("id = ?", id).Updates(
 		map[string]interface{}{
 			"remain_quota":  gorm.Expr("remain_quota + ?", quota),
@@ -593,7 +593,7 @@ func increaseTokenQuota(id int, quota int) (err error) {
 	return err
 }
 
-func DecreaseTokenQuota(id int, key string, quota int) (err error) {
+func DecreaseTokenQuota(id int, key string, quota int64) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
@@ -629,7 +629,7 @@ func DecreaseTokenQuota(id int, key string, quota int) (err error) {
 
 // decreaseTokenQuota 原子扣减令牌余额。
 // WHERE remain_quota >= quota 保证并发安全：余额不足时返回 ErrInsufficientTokenQuota。
-func decreaseTokenQuota(id int, quota int) error {
+func decreaseTokenQuota(id int, quota int64) error {
 	result := DB.Model(&Token{}).
 		Where("id = ? AND remain_quota >= ?", id, quota).
 		Updates(map[string]interface{}{

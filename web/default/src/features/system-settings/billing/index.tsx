@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { MICRO_PER_QUOTA } from '@/stores/system-config-store'
+
 import { SettingsPage } from '../components/settings-page'
 import type { BillingSettings } from '../types'
 import {
@@ -108,8 +110,8 @@ const defaultBillingSettings: BillingSettings = {
   WaffoPancakeStoreID: '',
   WaffoPancakeProductID: '',
   'checkin_setting.enabled': false,
-  'checkin_setting.min_quota': 1000,
-  'checkin_setting.max_quota': 10000,
+  'checkin_setting.min_quota': 1000 * MICRO_PER_QUOTA,
+  'checkin_setting.max_quota': 10000 * MICRO_PER_QUOTA,
 }
 
 export function BillingSettings() {

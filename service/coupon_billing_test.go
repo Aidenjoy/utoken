@@ -96,12 +96,12 @@ func TestNewBillingSessionCouponPriorityAndFallthrough(t *testing.T) {
 			if tt.wantSource == BillingSourceCoupon {
 				assert.Equal(t, coupon.Id, relayInfo.CouponId)
 				assert.Equal(t, int64(100), getServiceCoupon(t, coupon.Id).AmountUsed)
-				assert.Equal(t, 10000, getUserQuota(t, 1), "wallet untouched")
+				assert.Equal(t, int64(10000), getUserQuota(t, 1), "wallet untouched")
 				assert.Equal(t, int64(0), getSubscriptionUsed(t, 1), "subscription untouched")
 			} else {
 				assert.Equal(t, 0, relayInfo.CouponId)
 				assert.Equal(t, int64(0), getServiceCoupon(t, coupon.Id).AmountUsed)
-				assert.Equal(t, 9900, getUserQuota(t, 1), "wallet charged instead")
+				assert.Equal(t, int64(9900), getUserQuota(t, 1), "wallet charged instead")
 			}
 		})
 	}
@@ -143,7 +143,7 @@ func TestShouldTrustDisabledForCoupon(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 
 	trust := common.GetTrustQuota()
-	require.Greater(t, trust, 0)
+	require.Positive(t, trust)
 	info := func() *relaycommon.RelayInfo {
 		return &relaycommon.RelayInfo{TokenUnlimited: true, UserQuota: trust + 1}
 	}
@@ -179,19 +179,19 @@ func TestCouponReserveRollbackOnTokenFailure(t *testing.T) {
 	require.Nil(t, apiErr)
 	require.NotNil(t, session)
 	assert.Equal(t, int64(50), getServiceCoupon(t, coupon.Id).AmountUsed)
-	assert.Equal(t, 50, getTokenRemainQuota(t, 1))
+	assert.Equal(t, int64(50), getTokenRemainQuota(t, 1))
 
 	// 追加到 200：券剩 950 够补 150，但令牌只剩 50 → 失败且券侧回滚
 	require.Error(t, session.Reserve(200))
 	assert.Equal(t, int64(50), getServiceCoupon(t, coupon.Id).AmountUsed)
-	assert.Equal(t, 50, session.GetPreConsumedQuota())
-	assert.Equal(t, 50, getTokenRemainQuota(t, 1))
+	assert.Equal(t, int64(50), session.GetPreConsumedQuota())
+	assert.Equal(t, int64(50), getTokenRemainQuota(t, 1))
 
 	// 追加到 80：券与令牌都够 → 两边同步 +30
 	require.NoError(t, session.Reserve(80))
 	assert.Equal(t, int64(80), getServiceCoupon(t, coupon.Id).AmountUsed)
-	assert.Equal(t, 80, session.GetPreConsumedQuota())
-	assert.Equal(t, 20, getTokenRemainQuota(t, 1))
+	assert.Equal(t, int64(80), session.GetPreConsumedQuota())
+	assert.Equal(t, int64(20), getTokenRemainQuota(t, 1))
 }
 
 // TestRefundTaskQuota_Coupon 守护任务失败退款回券不回钱包，
@@ -202,7 +202,7 @@ func TestRefundTaskQuota_Coupon(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 30, 30, 30
-	const preConsumed = 3000
+	const preConsumed int64 = 3000
 	seedUser(t, userID, 0)
 	seedToken(t, tokenID, userID, "sk-coupon-task", 8000)
 	seedChannel(t, channelID)
@@ -216,8 +216,8 @@ func TestRefundTaskQuota_Coupon(t *testing.T) {
 	RefundTaskQuota(ctx, task, "coupon task failed")
 
 	assert.Equal(t, int64(0), getServiceCoupon(t, coupon.Id).AmountUsed)
-	assert.Equal(t, 0, getUserQuota(t, userID), "wallet must not receive the refund")
-	assert.Equal(t, 0, getUserUsedQuota(t, userID))
+	assert.Equal(t, int64(0), getUserQuota(t, userID), "wallet must not receive the refund")
+	assert.Equal(t, int64(0), getUserUsedQuota(t, userID))
 	assert.Equal(t, 8000+preConsumed, getTokenRemainQuota(t, tokenID))
 
 	log := getLastLog(t)
@@ -243,7 +243,7 @@ func TestRecalculate_CouponNegativeDelta(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 31, 31, 31
-	const preConsumed, actualQuota = 5000, 3000
+	const preConsumed, actualQuota int64 = 5000, 3000
 	seedUser(t, userID, 0)
 	seedToken(t, tokenID, userID, "sk-coupon-recalc", 8000)
 	seedChannel(t, channelID)
@@ -256,7 +256,7 @@ func TestRecalculate_CouponNegativeDelta(t *testing.T) {
 	RecalculateTaskQuota(ctx, task, actualQuota, "coupon over-charge", 0, 0)
 
 	assert.Equal(t, int64(actualQuota), getServiceCoupon(t, coupon.Id).AmountUsed)
-	assert.Equal(t, 0, getUserQuota(t, userID), "wallet must not receive the delta refund")
+	assert.Equal(t, int64(0), getUserQuota(t, userID), "wallet must not receive the delta refund")
 	assert.Equal(t, 8000+(preConsumed-actualQuota), getTokenRemainQuota(t, tokenID))
 	assert.Equal(t, actualQuota, task.Quota)
 
@@ -277,7 +277,7 @@ func TestRecalculate_CouponPositiveDeltaSaturates(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 32, 32, 32
-	const preConsumed, actualQuota = 4000, 8000
+	const preConsumed, actualQuota int64 = 4000, 8000
 	seedUser(t, userID, 0)
 	seedToken(t, tokenID, userID, "sk-coupon-saturate", 8000)
 	seedChannel(t, channelID)
@@ -292,7 +292,7 @@ func TestRecalculate_CouponPositiveDeltaSaturates(t *testing.T) {
 	after := getServiceCoupon(t, coupon.Id)
 	assert.Equal(t, int64(5000), after.AmountUsed, "clamped to face value")
 	assert.Equal(t, model.CouponStatusUsedUp, after.Status)
-	assert.Equal(t, 0, getUserQuota(t, userID))
+	assert.Equal(t, int64(0), getUserQuota(t, userID))
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
@@ -319,9 +319,9 @@ func TestRefundTaskQuota_CouponMissingIdRestoresClaim(t *testing.T) {
 
 	RefundTaskQuota(ctx, task, "broken coupon task")
 
-	assert.Equal(t, 500, getUserQuota(t, 33), "wallet untouched")
+	assert.Equal(t, int64(500), getUserQuota(t, 33), "wallet untouched")
 	assert.Equal(t, int64(0), countLogs(t))
 	var reloaded model.Task
 	require.NoError(t, model.DB.Where("task_id = ?", task.TaskID).First(&reloaded).Error)
-	assert.Equal(t, 3000, reloaded.Quota, "claim restored for retry")
+	assert.Equal(t, int64(3000), reloaded.Quota, "claim restored for retry")
 }

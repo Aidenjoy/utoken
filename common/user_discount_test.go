@@ -528,24 +528,24 @@ func TestValidateModelDiscountsNotLowered(t *testing.T) {
 // TestApplyModelDiscount 校验计费不变量：折扣只减不增、非法折扣与
 // 非正额度原样返回（绝不产生负扣费或免费额度）。
 func TestApplyModelDiscount(t *testing.T) {
-	assert.Equal(t, 800, ApplyModelDiscount(1000, 0.8))
-	assert.Equal(t, 86, ApplyModelDiscount(100, 0.855))
-	assert.Equal(t, 42, ApplyModelDiscount(42, 0.999))
+	assert.Equal(t, int64(800), ApplyModelDiscount(1000, 0.8))
+	assert.Equal(t, int64(86), ApplyModelDiscount(100, 0.855))
+	assert.Equal(t, int64(42), ApplyModelDiscount(42, 0.999))
 	// 四舍五入：0.5 进位。
-	assert.Equal(t, 1, ApplyModelDiscount(1, 0.5))
-	assert.Equal(t, 3, ApplyModelDiscount(5, 0.5))
+	assert.Equal(t, int64(1), ApplyModelDiscount(1, 0.5))
+	assert.Equal(t, int64(3), ApplyModelDiscount(5, 0.5))
 
 	// 折扣 1（或越界）→ 原价。
-	assert.Equal(t, 1000, ApplyModelDiscount(1000, NoModelDiscount))
-	assert.Equal(t, 1000, ApplyModelDiscount(1000, 0))
-	assert.Equal(t, 1000, ApplyModelDiscount(1000, -0.5))
-	assert.Equal(t, 1000, ApplyModelDiscount(1000, 1.5))
-	assert.Equal(t, 1000, ApplyModelDiscount(1000, math.NaN()))
-	assert.Equal(t, 1000, ApplyModelDiscount(1000, math.Inf(1)))
+	assert.Equal(t, int64(1000), ApplyModelDiscount(1000, NoModelDiscount))
+	assert.Equal(t, int64(1000), ApplyModelDiscount(1000, 0))
+	assert.Equal(t, int64(1000), ApplyModelDiscount(1000, -0.5))
+	assert.Equal(t, int64(1000), ApplyModelDiscount(1000, 1.5))
+	assert.Equal(t, int64(1000), ApplyModelDiscount(1000, math.NaN()))
+	assert.Equal(t, int64(1000), ApplyModelDiscount(1000, math.Inf(1)))
 
 	// 非正额度原样返回（退款/零额度日志不应被折扣改写成负数）。
-	assert.Equal(t, 0, ApplyModelDiscount(0, 0.8))
-	assert.Equal(t, -100, ApplyModelDiscount(-100, 0.8))
+	assert.Equal(t, int64(0), ApplyModelDiscount(0, 0.8))
+	assert.Equal(t, int64(-100), ApplyModelDiscount(-100, 0.8))
 
 	// 极小折扣下仍不越过下界。
 	assert.Equal(t, MinQuota, ApplyModelDiscount(MinQuota, 0.8))
@@ -555,12 +555,12 @@ func TestApplyModelDiscount(t *testing.T) {
 // TestApplyModelDiscountNeverNegative 是一次快速性质检查：任意正额度配上
 // 合法折扣后结果必须仍在 [0, 原额度] 区间内。
 func TestApplyModelDiscountNeverNegative(t *testing.T) {
-	quotas := []int{1, 2, 7, 100, 12345, MaxQuota}
+	quotas := []int64{1, 2, 7, 100, 12345, MaxQuota}
 	discounts := []float64{0.0001, 0.1, 0.5, 0.7999, 0.9999}
 	for _, quota := range quotas {
 		for _, discount := range discounts {
 			got := ApplyModelDiscount(quota, discount)
-			assert.GreaterOrEqual(t, got, 0, "quota=%d discount=%v", quota, discount)
+			assert.GreaterOrEqual(t, got, int64(0), "quota=%d discount=%v", quota, discount)
 			assert.LessOrEqual(t, got, quota, "quota=%d discount=%v", quota, discount)
 		}
 	}

@@ -45,9 +45,9 @@ func TestAttachUpstreamPaid(t *testing.T) {
 		other := map[string]interface{}{}
 		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(5000))
 		adminInfo := adminInfoOf(t, other)
-		assert.Equal(t, 4000, adminInfo["upstream_paid_quota"])
+		assert.Equal(t, int64(4_000_000_000), adminInfo["upstream_paid_quota"])
 		assert.Equal(t, 0.8, adminInfo["upstream_discount"])
-		assert.Equal(t, 5000, adminInfo["upstream_official_quota"])
+		assert.Equal(t, int64(5_000_000_000), adminInfo["upstream_official_quota"])
 	})
 
 	t.Run("未配置折扣不记录", func(t *testing.T) {
@@ -72,8 +72,8 @@ func TestAttachUpstreamPaid(t *testing.T) {
 		other := map[string]interface{}{}
 		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(-5000))
 		adminInfo := adminInfoOf(t, other)
-		assert.Equal(t, -4000, adminInfo["upstream_paid_quota"])
-		assert.Equal(t, -5000, adminInfo["upstream_official_quota"])
+		assert.Equal(t, int64(-4_000_000_000), adminInfo["upstream_paid_quota"])
+		assert.Equal(t, int64(-5_000_000_000), adminInfo["upstream_official_quota"])
 	})
 
 	t.Run("保留既有 admin_info 键", func(t *testing.T) {
@@ -83,7 +83,7 @@ func TestAttachUpstreamPaid(t *testing.T) {
 		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(5000))
 		adminInfo := adminInfoOf(t, other)
 		assert.Equal(t, "https://upstream", adminInfo["request_url"])
-		assert.Equal(t, 4000, adminInfo["upstream_paid_quota"])
+		assert.Equal(t, int64(4_000_000_000), adminInfo["upstream_paid_quota"])
 	})
 
 	t.Run("nil other 不 panic", func(t *testing.T) {
@@ -105,16 +105,35 @@ func TestAttachUpstreamPaid(t *testing.T) {
 	t.Run("应收与下游折扣同基数同取整", func(t *testing.T) {
 		seedUpstreamDiscount(t, 1, "test-model", 0.31)
 		other := map[string]interface{}{}
-		// 官方价 decimal 5037.48：先半入成 5037，再与下游同函数乘 0.31。
+		// 官方价 5037.48 quota 落成 micro 整数 5037480000，应收必须由落库整数
+		// 乘折扣得出（与下游扣费同一个函数、同一基数），而非另行按 decimal 重算。
 		attachUpstreamPaid(other, 1, "test-model", decimal.RequireFromString("5037.48"))
 		adminInfo := adminInfoOf(t, other)
-		assert.Equal(t, 5037, adminInfo["upstream_official_quota"])
-		assert.Equal(t, 1561, adminInfo["channel_receivable_quota"], "round(5037×0.31)=1561，而非 round(5037.48×0.31)=1562")
-		assert.Equal(t, 1561, adminInfo["upstream_paid_quota"], "无余额不抵扣")
-		assert.Equal(t, common.ApplyModelDiscount(5037, 0.31), adminInfo["channel_receivable_quota"], "同折扣时应收==下游扣费，利润恒 0")
+		official := adminInfo["upstream_official_quota"].(int64)
+		assert.Equal(t, int64(5_037_480_000), official)
+		assert.Equal(t, common.QuotaScale(official, 0.31), adminInfo["channel_receivable_quota"])
+		assert.Equal(t, common.ApplyModelDiscount(official, 0.31), adminInfo["channel_receivable_quota"], "同折扣时应收==下游扣费，利润恒 0")
+		assert.Equal(t, adminInfo["channel_receivable_quota"], adminInfo["upstream_paid_quota"], "无余额不抵扣")
 		// 快照自洽：落库整数官方价×落库折扣可精确复算应收。
-		assert.Equal(t, common.QuotaScale(adminInfo["upstream_official_quota"].(int), adminInfo["upstream_discount"].(float64)), adminInfo["channel_receivable_quota"])
+		assert.Equal(t, common.QuotaScale(adminInfo["upstream_official_quota"].(int64), adminInfo["upstream_discount"].(float64)), adminInfo["channel_receivable_quota"])
 	})
+}
+
+// TestUpstreamSnapshotKeepsSubQuotaPrecision 复现上游账单对不上的事故：
+// 官方价 8926.96 quota、进货折扣 0.5 时，渠道应收必须是 4463.48 quota
+// （micro 4_463_480_000）。整数 quota 口径下官方价先舍入成 8927、再乘折扣得
+// 4463.5 后又舍入成 4464，两次半入取整累计误差 0.52 quota（对上游 0.012%）。
+func TestUpstreamSnapshotKeepsSubQuotaPrecision(t *testing.T) {
+	truncate(t)
+	seedChannel(t, 1)
+	seedUpstreamDiscount(t, 1, "test-model", 0.5)
+
+	snapshot, ok := computeUpstreamSnapshot(1, "test-model", decimal.RequireFromString("8926.96"))
+	require.True(t, ok)
+	assert.Equal(t, int64(8_926_960_000), snapshot.Official)
+	assert.Equal(t, int64(4_463_480_000), snapshot.Receivable)
+	assert.Equal(t, int64(4_463_480_000), snapshot.Paid, "无余额不抵扣，实收=应收")
+	assert.Nil(t, snapshot.Clamp)
 }
 
 // TestTrialChannelZeroUpstreamCostAndUnchangedDownstream 锁定测试渠道两条不变量：
@@ -130,9 +149,9 @@ func TestTrialChannelZeroUpstreamCostAndUnchangedDownstream(t *testing.T) {
 		other := map[string]interface{}{}
 		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(5000))
 		adminInfo := adminInfoOf(t, other)
-		assert.Equal(t, 0, adminInfo["upstream_paid_quota"])
+		assert.Equal(t, int64(0), adminInfo["upstream_paid_quota"])
 		assert.Equal(t, 0.0, adminInfo["upstream_discount"])
-		assert.Equal(t, 5000, adminInfo["upstream_official_quota"])
+		assert.Equal(t, int64(5_000_000_000), adminInfo["upstream_official_quota"])
 	})
 
 	t.Run("下游扣费与未配置渠道一致", func(t *testing.T) {
@@ -161,10 +180,10 @@ func TestTrialChannelZeroUpstreamCostAndUnchangedDownstream(t *testing.T) {
 		for _, id := range []int{1, 2} {
 			user, err := model.GetUserById(id, false)
 			require.NoError(t, err)
-			assert.Equal(t, 7000, user.Quota, "user %d 钱包扣费", id)
+			assert.Equal(t, int64(7000), user.Quota, "user %d 钱包扣费", id)
 			token, err := model.GetTokenById(id)
 			require.NoError(t, err)
-			assert.Equal(t, 7000, token.RemainQuota, "token %d 令牌扣费", id)
+			assert.Equal(t, int64(7000), token.RemainQuota, "token %d 令牌扣费", id)
 		}
 	})
 }
@@ -179,15 +198,15 @@ func TestAttachUpstreamPaidPerCall(t *testing.T) {
 	other := map[string]interface{}{}
 	AttachUpstreamPaidPerCall(other, 1, "test-model", 0.02)
 	adminInfo := adminInfoOf(t, other)
-	assert.Equal(t, 5000, adminInfo["upstream_paid_quota"])
-	assert.Equal(t, 10000, adminInfo["upstream_official_quota"])
+	assert.Equal(t, int64(5_000_000_000), adminInfo["upstream_paid_quota"])
+	assert.Equal(t, int64(10_000_000_000), adminInfo["upstream_official_quota"])
 
 	snapshot, ok := UpstreamPaidPerCallSnapshot(1, "test-model", 0.02)
 	require.True(t, ok)
-	assert.Equal(t, 5000, snapshot.Paid)
+	assert.Equal(t, int64(5_000_000_000), snapshot.Paid)
 	assert.Equal(t, 0.5, snapshot.Ratio)
-	assert.Equal(t, 5000, snapshot.Receivable)
-	assert.Equal(t, 0, snapshot.Deducted)
+	assert.Equal(t, int64(5_000_000_000), snapshot.Receivable)
+	assert.Equal(t, int64(0), snapshot.Deducted)
 
 	_, ok = UpstreamPaidPerCallSnapshot(2, "test-model", 0.02)
 	assert.False(t, ok)
@@ -327,15 +346,15 @@ func TestBackfillTaskUpstreamPaid(t *testing.T) {
 	otherMap, err := common.StrToMap(reloadedPre.Other)
 	require.NoError(t, err)
 	adminInfo := adminInfoOf(t, otherMap)
-	// 官方价 1000×2.5=2500（分组 2 不参与），上游支付 2500×0.8=2000
-	assert.Equal(t, float64(2000), adminInfo["upstream_paid_quota"])
+	// 官方价 1000×2.5=2500（分组 2 不参与），上游支付 2500×0.8=2000（quota）
+	assert.Equal(t, float64(2_000_000_000), adminInfo["upstream_paid_quota"])
 	assert.Equal(t, 0.8, adminInfo["upstream_discount"])
-	assert.Equal(t, float64(2500), adminInfo["upstream_official_quota"])
+	assert.Equal(t, float64(2_500_000_000), adminInfo["upstream_official_quota"])
 	assert.Equal(t, "yes", adminInfo["keep"])
 
 	var reloadedTask model.Task
 	require.NoError(t, model.DB.First(&reloadedTask, task.ID).Error)
-	assert.Equal(t, 2000, reloadedTask.UpstreamPaidQuota)
+	assert.Equal(t, int64(2_000_000_000), reloadedTask.UpstreamPaidQuota)
 	assert.Equal(t, 0.8, reloadedTask.UpstreamDiscount)
 }
 
@@ -360,7 +379,7 @@ func TestBackfillTaskUpstreamPaidUnconfigured(t *testing.T) {
 	assert.Equal(t, other, reloadedPre.Other)
 	var reloadedTask model.Task
 	require.NoError(t, model.DB.First(&reloadedTask, task.ID).Error)
-	assert.Equal(t, 0, reloadedTask.UpstreamPaidQuota)
+	assert.Equal(t, int64(0), reloadedTask.UpstreamPaidQuota)
 	assert.Equal(t, 0.0, reloadedTask.UpstreamDiscount)
 }
 
@@ -377,7 +396,7 @@ func TestRefundTaskQuotaUpstreamReversal(t *testing.T) {
 	t.Run("按次任务负向冲销并清零任务列", func(t *testing.T) {
 		task := makeTask(1, 1, 3000, 0, BillingSourceWallet, 0)
 		task.PrivateData.BillingContext.PerCallBilling = true
-		task.UpstreamPaidQuota = 5000 // 提交快照：0.02×500000×0.5
+		task.UpstreamPaidQuota = 5_000_000_000 // 提交快照：0.02×500000×0.5（micro）
 		task.UpstreamDiscount = 0.5
 		require.NoError(t, model.DB.Create(task).Error)
 
@@ -389,12 +408,12 @@ func TestRefundTaskQuotaUpstreamReversal(t *testing.T) {
 		otherMap, err := common.StrToMap(log.Other)
 		require.NoError(t, err)
 		adminInfo := adminInfoOf(t, otherMap)
-		assert.Equal(t, float64(-5000), adminInfo["upstream_paid_quota"])
-		assert.Equal(t, float64(-10000), adminInfo["upstream_official_quota"])
+		assert.Equal(t, float64(-5_000_000_000), adminInfo["upstream_paid_quota"])
+		assert.Equal(t, float64(-10_000_000_000), adminInfo["upstream_official_quota"])
 
 		var reloaded model.Task
 		require.NoError(t, model.DB.First(&reloaded, task.ID).Error)
-		assert.Equal(t, 0, reloaded.UpstreamPaidQuota)
+		assert.Equal(t, int64(0), reloaded.UpstreamPaidQuota)
 		assert.Equal(t, 0.0, reloaded.UpstreamDiscount)
 	})
 

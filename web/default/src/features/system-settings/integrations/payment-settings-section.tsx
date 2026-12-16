@@ -1570,7 +1570,7 @@ export function PaymentSettingsSection({
                         ) : (
                           <Textarea
                             rows={4}
-                            placeholder='[{"name":"Basic","productId":"prod_xxx","price":10,"quota":500000,"currency":"USD"}]'
+                            placeholder='[{"name":"Basic","productId":"prod_xxx","price":10,"quota":500000000000,"currency":"USD"}]'
                             {...field}
                             onChange={(event) =>
                               field.onChange(event.target.value)

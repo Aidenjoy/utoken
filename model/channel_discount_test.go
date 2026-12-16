@@ -75,7 +75,7 @@ func TestApplyChannelCreditSequentialDeduction(t *testing.T) {
 	seedDiscountChannel(t, 1)
 	require.NoError(t, CreateChannelDiscountRecord(&ChannelDiscountRecord{ChannelId: 1, AmountQuota: 1000}))
 
-	for _, receivable := range []int{400, 400, 400} {
+	for _, receivable := range []int64{400, 400, 400} {
 		_, err := ApplyChannelCredit(1, receivable, nil)
 		require.NoError(t, err)
 	}
@@ -88,7 +88,7 @@ func TestApplyChannelCreditSequentialDeduction(t *testing.T) {
 
 	deducted, err := ApplyChannelCredit(1, 400, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 0, deducted, "余额耗尽后不再抵扣")
+	assert.Equal(t, int64(0), deducted, "余额耗尽后不再抵扣")
 }
 
 // TestApplyChannelCreditBoundaryRow 单行跨边界：应收大于余额时只抵扣余额部分。
@@ -99,7 +99,7 @@ func TestApplyChannelCreditBoundaryRow(t *testing.T) {
 
 	deducted, err := ApplyChannelCredit(1, 500, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 300, deducted)
+	assert.Equal(t, int64(300), deducted)
 	status, err := GetChannelCreditStatus(1)
 	require.NoError(t, err)
 	assert.Equal(t, int64(500), status.ReceivableTotal)
@@ -116,10 +116,10 @@ func TestApplyChannelCreditSignedBalance(t *testing.T) {
 
 	deducted, err := ApplyChannelCredit(1, 400, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 400, deducted)
+	assert.Equal(t, int64(400), deducted)
 	deducted, err = ApplyChannelCredit(1, 400, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 200, deducted, "边界行只抵扣剩余余额 600-400=200")
+	assert.Equal(t, int64(200), deducted, "边界行只抵扣剩余余额 600-400=200")
 	status, err := GetChannelCreditStatus(1)
 	require.NoError(t, err)
 	assert.Equal(t, int64(600), status.TotalQuota, "B = 1000 - 400")
@@ -132,7 +132,7 @@ func TestApplyChannelCreditSignedBalance(t *testing.T) {
 	require.NoError(t, CreateChannelDiscountRecord(&ChannelDiscountRecord{ChannelId: 2, AmountQuota: -100}))
 	deducted, err = ApplyChannelCredit(2, 500, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 0, deducted)
+	assert.Equal(t, int64(0), deducted)
 	status, err = GetChannelCreditStatus(2)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), status.TotalQuota)
@@ -148,22 +148,22 @@ func TestApplyChannelCreditRefundRestore(t *testing.T) {
 
 	deducted, err := ApplyChannelCredit(1, 600, nil)
 	require.NoError(t, err)
-	require.Equal(t, 600, deducted)
+	require.Equal(t, int64(600), deducted)
 
-	restore := -400
+	restore := int64(-400)
 	deducted, err = ApplyChannelCredit(1, -600, &restore)
 	require.NoError(t, err)
-	assert.Equal(t, -400, deducted, "按原行抵扣精确回补")
+	assert.Equal(t, int64(-400), deducted, "按原行抵扣精确回补")
 	status, err := GetChannelCreditStatus(1)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), status.ReceivableTotal)
 	assert.Equal(t, int64(200), status.CreditUsedTotal)
 
 	// 回补超过已抵扣累计：钳制到累计值；且回补不得超过本行负应收口径。
-	restore = -9999
+	restore = int64(-9999)
 	deducted, err = ApplyChannelCredit(1, -100, &restore)
 	require.NoError(t, err)
-	assert.Equal(t, -100, deducted, "回补以本行负应收为上限")
+	assert.Equal(t, int64(-100), deducted, "回补以本行负应收为上限")
 	status, err = GetChannelCreditStatus(1)
 	require.NoError(t, err)
 	assert.Equal(t, int64(100), status.CreditUsedTotal)
@@ -173,7 +173,7 @@ func TestApplyChannelCreditRefundRestore(t *testing.T) {
 	require.NoError(t, err)
 	deducted, err = ApplyChannelCredit(1, -600, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 0, deducted)
+	assert.Equal(t, int64(0), deducted)
 }
 
 // TestApplyChannelCreditConcurrent 并发抵扣不超扣不重复扣：B=500，
@@ -184,7 +184,7 @@ func TestApplyChannelCreditConcurrent(t *testing.T) {
 	require.NoError(t, CreateChannelDiscountRecord(&ChannelDiscountRecord{ChannelId: 1, AmountQuota: 500}))
 
 	var wg sync.WaitGroup
-	deductedCh := make(chan int, 20)
+	deductedCh := make(chan int64, 20)
 	errCh := make(chan error, 20)
 	for i := 0; i < 20; i++ {
 		wg.Add(1)
@@ -204,11 +204,11 @@ func TestApplyChannelCreditConcurrent(t *testing.T) {
 	for err := range errCh {
 		require.NoError(t, err)
 	}
-	total := 0
+	var total int64
 	for deducted := range deductedCh {
 		total += deducted
 	}
-	assert.Equal(t, 500, total, "并发下总抵扣恰为余额 B")
+	assert.Equal(t, int64(500), total, "并发下总抵扣恰为余额 B")
 	status, err := GetChannelCreditStatus(1)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2000), status.ReceivableTotal)
@@ -432,7 +432,7 @@ func TestMigrateChannelDiscount46(t *testing.T) {
 	// 窗口与余额同时参与抵扣：应收 100 全额抵扣（余额充足）。
 	deducted, err := ApplyChannelCredit(46, 100, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 100, deducted)
+	assert.Equal(t, int64(100), deducted)
 	status, err := GetChannelCreditStatus(46)
 	require.NoError(t, err)
 	assert.Equal(t, credit200-100, status.RemainingQuota)

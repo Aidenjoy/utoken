@@ -57,8 +57,7 @@ func channelDiscountAmountToQuota(amount float64) (int64, error) {
 		Div(decimal.NewFromFloat(rate)).
 		Mul(decimal.NewFromFloat(common.QuotaPerUnit))
 	// 优惠余额是 64 位累计口径（可远超单请求 int32 上限），走 int64 饱和换算。
-	f, _ := quota.Round(0).Float64()
-	converted := common.QuotaFromFloatInt64(f)
+	converted := common.QuotaFromDecimal(quota)
 	if converted == 0 {
 		return 0, errors.New("金额换算后为 0，请输入更大的金额")
 	}

@@ -248,7 +248,7 @@ func TestGetChannelBillingRecordsCostEstimation(t *testing.T) {
 	unpriced := findChannelBillingRecord(records, 2, "gpt-a")
 	require.NotNil(t, unpriced)
 	assert.False(t, unpriced.PriceConfigured)
-	assert.Equal(t, 0, unpriced.EstimatedCostQuota)
+	assert.Equal(t, int64(0), unpriced.EstimatedCostQuota)
 
 	assert.Equal(t, 2, stat.ChannelCount)
 	assert.Equal(t, 1, stat.PricedChannelCnt)

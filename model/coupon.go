@@ -231,7 +231,7 @@ func SettleCouponDelta(couponId int, requestId string, delta int64) (*common.Quo
 		}
 		if newUsed > coupon.AmountTotal {
 			common.SysError(fmt.Sprintf("coupon %d settle overflow: used=%d exceeds total=%d, clamped", coupon.Id, newUsed, coupon.AmountTotal))
-			clamp = &common.QuotaClamp{Op: "CouponSettle", Kind: common.QuotaClampOverflow, Original: float64(newUsed), Clamped: int(coupon.AmountTotal)}
+			clamp = &common.QuotaClamp{Op: "CouponSettle", Kind: common.QuotaClampOverflow, Original: float64(newUsed), Clamped: coupon.AmountTotal}
 			newUsed = coupon.AmountTotal
 		}
 		applied := newUsed - coupon.AmountUsed

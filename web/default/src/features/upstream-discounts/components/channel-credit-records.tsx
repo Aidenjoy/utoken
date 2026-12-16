@@ -25,7 +25,7 @@ import { Button } from '@/components/ui/button'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatTimestamp } from '@/lib/format'
 
-import { formatSignedAmount } from '../lib'
+import { CREDIT_AMOUNT_FORMAT_OPTIONS, formatSignedAmount } from '../lib'
 import type { ChannelDiscountView, ChannelDiscountWindowStatus } from '../types'
 
 // 渠道优惠记录列表：两种互斥记录逐条平铺（添加几次就是几行，不合并）——
@@ -46,6 +46,10 @@ const WINDOW_STATUS_META: Record<
 
 // 调整链原值/新值是人类可读快照（窗口 / 带符号金额 / 备注 / 删除墓碑），
 // 脏 JSON 原样兜底。
+function formatCreditAmount(quota: number): string {
+  return formatQuotaWithCurrency(quota, CREDIT_AMOUNT_FORMAT_OPTIONS)
+}
+
 function formatDiscountValue(json: string, t: (key: string) => string): string {
   try {
     const value = JSON.parse(json) as {
@@ -65,9 +69,7 @@ function formatDiscountValue(json: string, t: (key: string) => string): string {
       parts.push(`${formatTimestamp(value.start_at)} ~ ${end}`)
     }
     if (typeof value.amount_quota === 'number' && value.amount_quota !== 0) {
-      parts.push(
-        formatSignedAmount(value.amount_quota, formatQuotaWithCurrency)
-      )
+      parts.push(formatSignedAmount(value.amount_quota, formatCreditAmount))
     }
     if (typeof value.note === 'string' && value.note !== '') {
       parts.push(value.note)
@@ -182,7 +184,7 @@ export function ChannelCreditRecords(props: {
                 <span className='font-mono'>
                   {formatSignedAmount(
                     record.effective_amount_quota,
-                    formatQuotaWithCurrency
+                    formatCreditAmount
                   )}
                 </span>
               )}

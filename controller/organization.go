@@ -149,17 +149,17 @@ type orgSummaryResponse struct {
 	Group         string `json:"group"`
 	OrgRole       string `json:"org_role"`
 	MemberStatus  int    `json:"member_status"`
-	QuotaLimit    int    `json:"quota_limit"`
-	QuotaUsed     int    `json:"quota_used"`
-	QuotaRemain   int    `json:"quota_remain"`
-	PoolQuota     int    `json:"pool_quota"`
-	PoolUsedQuota int    `json:"pool_used_quota"`
+	QuotaLimit    int64  `json:"quota_limit"`
+	QuotaUsed     int64  `json:"quota_used"`
+	QuotaRemain   int64  `json:"quota_remain"`
+	PoolQuota     int64  `json:"pool_quota"`
+	PoolUsedQuota int64  `json:"pool_used_quota"`
 	PoolHidden    bool   `json:"pool_quota_hidden"`
-	QuotaHeadroom int    `json:"quota_headroom"`
+	QuotaHeadroom int64  `json:"quota_headroom"`
 	// AvailableQuota 成员当前还能消费的额度：有上限成员即子额度余量；无上限成员
 	// 的消耗全部走共享池，可用额度就是池余额——即使企业隐藏了池余额也必须给出，
 	// 否则"无限制"对成员不含任何可用信息。
-	AvailableQuota int   `json:"available_quota"`
+	AvailableQuota int64 `json:"available_quota"`
 	MemberCount    int64 `json:"member_count"`
 	CacheEnabled   bool  `json:"cache_enabled"`
 	// 企业钱包策略（禁用个人账户）：前端据此隐藏充值/兑换/订阅入口，并在管理员充值时
@@ -263,10 +263,10 @@ func GetOrganization(c *gin.Context) {
 // 因此这些字段不在本结构内。
 type updateOrganizationRequest struct {
 	DisplayName         *string `json:"display_name"`
-	WarningThreshold    *int    `json:"warning_threshold"`
+	WarningThreshold    *int64  `json:"warning_threshold"`
 	NotifyType          *string `json:"notify_type"`
 	NotifyTarget        *string `json:"notify_target"`
-	DailyUsageAlert     *int    `json:"daily_usage_alert"`
+	DailyUsageAlert     *int64  `json:"daily_usage_alert"`
 	CacheEnabled        *bool   `json:"cache_enabled"`
 	CacheTTL            *int    `json:"cache_ttl"`
 	AllowWalletFallback *bool   `json:"allow_wallet_fallback"`
@@ -426,7 +426,7 @@ type createOrgMemberRequest struct {
 	DisplayName string `json:"display_name"`
 	Email       string `json:"email"`
 	OrgRole     string `json:"org_role"`
-	QuotaLimit  int    `json:"quota_limit"`
+	QuotaLimit  int64  `json:"quota_limit"`
 }
 
 // CreateOrgMember 建成员账号：系统角色固定为普通用户（role=1），
@@ -523,7 +523,7 @@ func createOrgMember(c *gin.Context, org *model.Organization) {
 type inviteOrgMemberRequest struct {
 	Username   string `json:"username"`
 	OrgRole    string `json:"org_role"`
-	QuotaLimit int    `json:"quota_limit"`
+	QuotaLimit int64  `json:"quota_limit"`
 }
 
 // InviteOrgMember 邀请既有用户加入企业：写入成员记录并同步其 org_id 与分组。
@@ -614,7 +614,7 @@ func inviteOrgMember(c *gin.Context, org *model.Organization) {
 // updateOrgMemberRequest 调整成员子额度 / 企业角色 / 启用状态
 type updateOrgMemberRequest struct {
 	OrgRole    *string `json:"org_role"`
-	QuotaLimit *int    `json:"quota_limit"`
+	QuotaLimit *int64  `json:"quota_limit"`
 	Status     *int    `json:"status"`
 }
 
@@ -913,7 +913,7 @@ func TransferWalletToPool(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Quota int `json:"quota"`
+		Quota int64 `json:"quota"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.Quota <= 0 {
 		common.ApiErrorI18n(c, i18n.MsgOrgWalletTransferInvalid)
@@ -954,12 +954,12 @@ type adminCreateOrganizationRequest struct {
 	Name                string `json:"name"`
 	DisplayName         string `json:"display_name"`
 	Group               string `json:"group"`
-	Quota               int    `json:"quota"`
+	Quota               int64  `json:"quota"`
 	OwnerUsername       string `json:"owner_username"`
-	WarningThreshold    int    `json:"warning_threshold"`
+	WarningThreshold    int64  `json:"warning_threshold"`
 	NotifyType          string `json:"notify_type"`
 	NotifyTarget        string `json:"notify_target"`
-	DailyUsageAlert     int    `json:"daily_usage_alert"`
+	DailyUsageAlert     int64  `json:"daily_usage_alert"`
 	CacheEnabled        bool   `json:"cache_enabled"`
 	CacheTTL            int    `json:"cache_ttl"`
 	AllowWalletFallback bool   `json:"allow_wallet_fallback"`
@@ -1126,10 +1126,10 @@ func AdminCreateOrganization(c *gin.Context) {
 type adminUpdateOrganizationRequest struct {
 	DisplayName         *string `json:"display_name"`
 	Group               *string `json:"group"`
-	WarningThreshold    *int    `json:"warning_threshold"`
+	WarningThreshold    *int64  `json:"warning_threshold"`
 	NotifyType          *string `json:"notify_type"`
 	NotifyTarget        *string `json:"notify_target"`
-	DailyUsageAlert     *int    `json:"daily_usage_alert"`
+	DailyUsageAlert     *int64  `json:"daily_usage_alert"`
 	CacheEnabled        *bool   `json:"cache_enabled"`
 	CacheTTL            *int    `json:"cache_ttl"`
 	AllowWalletFallback *bool   `json:"allow_wallet_fallback"`
@@ -1324,7 +1324,7 @@ func AdminAdjustOrgQuota(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Quota int `json:"quota"`
+		Quota int64 `json:"quota"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)

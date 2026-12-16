@@ -494,5 +494,5 @@ func TestDelegatedParseAndSettlement(t *testing.T) {
 		},
 	}
 	// 5s × $0.25/s × 500000 = 625000
-	assert.Equal(t, 625_000, a.AdjustBillingOnComplete(task, ti))
+	assert.Equal(t, common.QuotaFromFloat(625_000), a.AdjustBillingOnComplete(task, ti))
 }

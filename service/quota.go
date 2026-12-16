@@ -47,7 +47,7 @@ func hasCustomModelRatio(modelName string, currentRatio float64) bool {
 	return currentRatio != defaultRatio
 }
 
-func calculateAudioQuota(info QuotaInfo) (int, *common.QuotaClamp) {
+func calculateAudioQuota(info QuotaInfo) (int64, *common.QuotaClamp) {
 	if info.UsePrice {
 		modelPrice := decimal.NewFromFloat(info.ModelPrice)
 		quotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
@@ -215,10 +215,9 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	officialInfo := quotaInfo
 	officialInfo.GroupRatio = 1
 	officialInfo.ModelPrice = modelPrice
-	official, _ := calculateAudioQuota(officialInfo)
-	officialQuota := decimal.NewFromInt(int64(official))
+	official, officialClamp := calculateAudioQuota(officialInfo)
 	if tieredOk {
-		officialQuota = decimal.NewFromFloat(tieredResult.ActualQuotaBeforeGroup)
+		official, officialClamp = common.QuotaFromFloatChecked(tieredResult.ActualQuotaBeforeGroup)
 	}
 	// 用户按模型折扣：实时（WSS）结算同样打折，折前额度记入日志。
 	quota, quotaBeforeDiscount := applyUserModelDiscount(relayInfo, quota)
@@ -268,7 +267,7 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	attachQuotaSaturation(ctx, relayInfo, other)
 	appendModelDiscountInfo(other, relayInfo.ModelDiscountRatio(), quotaBeforeDiscount)
 	if totalTokens > 0 {
-		attachUpstreamPaid(other, relayInfo.ChannelId, modelName, officialQuota)
+		attachUpstreamPaidMicro(other, relayInfo.ChannelId, modelName, official, officialClamp)
 	}
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
@@ -360,10 +359,9 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	officialInfo := quotaInfo
 	officialInfo.GroupRatio = 1
 	officialInfo.ModelPrice = modelPrice
-	official, _ := calculateAudioQuota(officialInfo)
-	officialQuota := decimal.NewFromInt(int64(official))
+	official, officialClamp := calculateAudioQuota(officialInfo)
 	if tieredOk {
-		officialQuota = decimal.NewFromFloat(tieredResult.ActualQuotaBeforeGroup)
+		official, officialClamp = common.QuotaFromFloatChecked(tieredResult.ActualQuotaBeforeGroup)
 	}
 	// 用户按模型折扣：音频结算同样打折，折前额度记入日志。
 	quota, quotaBeforeDiscount := applyUserModelDiscount(relayInfo, quota)
@@ -413,7 +411,7 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	attachQuotaSaturation(ctx, relayInfo, other)
 	appendModelDiscountInfo(other, relayInfo.ModelDiscountRatio(), quotaBeforeDiscount)
 	if totalTokens > 0 {
-		attachUpstreamPaid(other, relayInfo.ChannelId, relayInfo.OriginModelName, officialQuota)
+		attachUpstreamPaidMicro(other, relayInfo.ChannelId, relayInfo.OriginModelName, official, officialClamp)
 	}
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
@@ -434,7 +432,7 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	})
 }
 
-func PreConsumeTokenQuota(relayInfo *relaycommon.RelayInfo, quota int) error {
+func PreConsumeTokenQuota(relayInfo *relaycommon.RelayInfo, quota int64) error {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
@@ -461,14 +459,14 @@ func PreConsumeTokenQuota(relayInfo *relaycommon.RelayInfo, quota int) error {
 	return nil
 }
 
-func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int, sendEmail bool) (err error) {
+func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota int64, preConsumedQuota int64, sendEmail bool) (err error) {
 
 	// 1) Consume from wallet quota OR subscription item
 	if relayInfo != nil && relayInfo.BillingSource == BillingSourceSubscription {
 		if relayInfo.SubscriptionId == 0 {
 			return errors.New("subscription id is missing")
 		}
-		delta := int64(quota)
+		delta := quota
 		if delta != 0 {
 			if err := model.PostConsumeUserSubscriptionDelta(relayInfo.SubscriptionId, delta); err != nil {
 				return err
@@ -509,12 +507,13 @@ func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQu
 	return nil
 }
 
-func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int) {
+func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo, quota int64, preConsumedQuota int64) {
 	gopool.Go(func() {
 		userSetting := relayInfo.UserSetting
 		threshold := common.QuotaRemindThreshold
 		if userSetting.QuotaWarningThreshold != 0 {
-			threshold = int(userSetting.QuotaWarningThreshold)
+			// 用户自设阈值沿用 quota 单位（前端按 quota 录入），比较前换算为 micro。
+			threshold = common.QuotaFromFloat(userSetting.QuotaWarningThreshold)
 		}
 
 		//noMoreQuota := userCache.Quota-(quota+preConsumedQuota) <= 0
@@ -569,12 +568,12 @@ func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 		userSetting := relayInfo.UserSetting
 		threshold := common.QuotaRemindThreshold
 		if userSetting.QuotaWarningThreshold != 0 {
-			threshold = int(userSetting.QuotaWarningThreshold)
+			threshold = common.QuotaFromFloat(userSetting.QuotaWarningThreshold)
 		}
 
 		usedAfter := relayInfo.SubscriptionAmountUsedAfterPreConsume + relayInfo.SubscriptionPostDelta
 		remaining := relayInfo.SubscriptionAmountTotal - usedAfter
-		if remaining >= int64(threshold) {
+		if remaining >= threshold {
 			return
 		}
 
@@ -590,13 +589,13 @@ func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 
 		if notifyType == dto.NotifyTypeBark {
 			content = "{{value}}，剩余额度：{{value}}，请及时充值"
-			values = []interface{}{prompt, logger.FormatQuota(int(remaining))}
+			values = []interface{}{prompt, logger.FormatQuota(remaining)}
 		} else if notifyType == dto.NotifyTypeGotify {
 			content = "{{value}}，当前剩余额度为 {{value}}，请及时充值。"
-			values = []interface{}{prompt, logger.FormatQuota(int(remaining))}
+			values = []interface{}{prompt, logger.FormatQuota(remaining)}
 		} else {
 			content = "{{value}}，当前剩余额度为 {{value}}，为了不影响您的使用，请及时充值。<br/>充值链接：<a href='{{value}}'>{{value}}</a>"
-			values = []interface{}{prompt, logger.FormatQuota(int(remaining)), topUpLink, topUpLink}
+			values = []interface{}{prompt, logger.FormatQuota(remaining), topUpLink, topUpLink}
 		}
 
 		if err := NotifyUser(relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values)); err != nil {

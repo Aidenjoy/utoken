@@ -166,16 +166,16 @@ func TestMarkQuotaAdjustOfflineRevertOverridesAuditParams(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, records, 1)
 	assert.Equal(t, QuotaAdjustMarkOfflineRecharge, records[0].Mark, "classification comes from the audit log itself")
-	assert.Equal(t, 80, stat.OfflineInflowQuota)
-	assert.Equal(t, 0, stat.TestQuotaTotal)
+	assert.Equal(t, int64(80), stat.OfflineInflowQuota)
+	assert.Equal(t, int64(0), stat.TestQuotaTotal)
 
 	require.NoError(t, MarkQuotaAdjustOffline(logId, "", "root"))
 	records, stat, err = GetBillingRechargeRecords(BillingScope{Mode: BillingScopeAll}, BillingScope{Mode: BillingScopeNone}, 0, 0)
 	require.NoError(t, err)
 	require.Len(t, records, 1)
 	assert.Empty(t, records[0].Mark)
-	assert.Equal(t, 0, stat.OfflineInflowQuota)
-	assert.Equal(t, 80, stat.TestQuotaTotal, "reverted row is a test-quota grant again")
+	assert.Equal(t, int64(0), stat.OfflineInflowQuota)
+	assert.Equal(t, int64(80), stat.TestQuotaTotal, "reverted row is a test-quota grant again")
 }
 
 // TestBillingRechargeStatRoutesAdjustsByMark 锁定调额行按线下标记分流的统计口径：
@@ -216,11 +216,11 @@ func TestBillingRechargeStatRoutesAdjustsByMark(t *testing.T) {
 	assert.Equal(t, QuotaAdjustMarkOfflineRecharge, byLogId[markedAddId].Mark)
 	assert.Equal(t, QuotaAdjustMarkOfflineRefund, byLogId[markedSubId].Mark)
 
-	assert.Equal(t, 100, stat.OfflineInflowQuota, "only marked recharge counts as offline inflow")
-	assert.Equal(t, 100, stat.InflowQuota)
-	assert.Equal(t, -40, stat.OutflowQuota, "only marked refund counts as outflow")
-	assert.Equal(t, 7, stat.TestQuotaTotal, "unmarked adjust stays in the test bucket")
-	assert.Equal(t, 67, stat.TotalQuota, "every signed row still sums into the net change")
+	assert.Equal(t, int64(100), stat.OfflineInflowQuota, "only marked recharge counts as offline inflow")
+	assert.Equal(t, int64(100), stat.InflowQuota)
+	assert.Equal(t, int64(-40), stat.OutflowQuota, "only marked refund counts as outflow")
+	assert.Equal(t, int64(7), stat.TestQuotaTotal, "unmarked adjust stays in the test bucket")
+	assert.Equal(t, int64(67), stat.TotalQuota, "every signed row still sums into the net change")
 	assert.Equal(t, 3, stat.Count)
 
 	// AgentView：未标记行连记录带统计一并消失
@@ -230,8 +230,8 @@ func TestBillingRechargeStatRoutesAdjustsByMark(t *testing.T) {
 	for _, record := range agentRecords {
 		assert.NotEmpty(t, record.Mark, "agents only see marked offline adjustments")
 	}
-	assert.Equal(t, 0, agentStat.TestQuotaTotal)
-	assert.Equal(t, 60, agentStat.TotalQuota, "100 offline recharge - 40 offline refund")
-	assert.Equal(t, 100, agentStat.OfflineInflowQuota)
-	assert.Equal(t, -40, agentStat.OutflowQuota)
+	assert.Equal(t, int64(0), agentStat.TestQuotaTotal)
+	assert.Equal(t, int64(60), agentStat.TotalQuota, "100 offline recharge - 40 offline refund")
+	assert.Equal(t, int64(100), agentStat.OfflineInflowQuota)
+	assert.Equal(t, int64(-40), agentStat.OutflowQuota)
 }

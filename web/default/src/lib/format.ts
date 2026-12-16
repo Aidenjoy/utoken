@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import dayjs from '@/lib/dayjs'
+import { MICRO_PER_QUOTA } from '@/stores/system-config-store'
 
 import {
   formatCurrencyFromUSD,
@@ -62,12 +63,12 @@ export function formatCurrencyUSD(value: number | null | undefined): string {
 }
 
 // ============================================================================
-// Quota Formatting (500,000 units = $1)
+// Quota Formatting (stored amounts are micro quota, 500000000000 micro = $1)
 // ============================================================================
 
 /**
  * Format quota into the configured display amount.
- * Quota is stored in units where `quotaPerUnit` equals 1 USD.
+ * Quota is stored in micro units where `quotaPerUnit` micro equals 1 USD.
  */
 export function formatQuota(quota: number): string {
   return formatQuotaWithCurrency(quota, {
@@ -78,16 +79,16 @@ export function formatQuota(quota: number): string {
 }
 
 /**
- * Parse quota from the current display input back to quota units.
+ * Parse quota from the current display input back to stored micro quota.
  */
 export function parseQuotaFromDollars(amount: number): number {
   if (!Number.isFinite(amount)) return 0
 
   const { config, meta } = getCurrencyDisplay()
 
-  // Tokens-only or raw quota mode
+  // Tokens-only or raw quota mode: the input is a quota count, stored as micro.
   if (meta.kind === 'tokens') {
-    return Math.round(amount)
+    return Math.round(amount * MICRO_PER_QUOTA)
   }
 
   const exchangeRate =
@@ -99,14 +100,14 @@ export function parseQuotaFromDollars(amount: number): number {
 }
 
 /**
- * Convert quota units to the configured display amount.
+ * Convert stored micro quota to the configured display amount.
  * Reverse of parseQuotaFromDollars.
  */
 export function quotaUnitsToDollars(units: number): number {
   const { config, meta } = getCurrencyDisplay()
 
   if (meta.kind === 'tokens') {
-    return units
+    return units / MICRO_PER_QUOTA
   }
 
   const usdAmount = units / config.quotaPerUnit

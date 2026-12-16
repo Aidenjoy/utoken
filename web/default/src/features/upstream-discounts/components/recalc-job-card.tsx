@@ -25,7 +25,11 @@ import { Button } from '@/components/ui/button'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatTimestamp } from '@/lib/format'
 
-import { isRecalcTaskActive, recalcDisplayStatus } from '../lib'
+import {
+  CREDIT_AMOUNT_FORMAT_OPTIONS,
+  isRecalcTaskActive,
+  recalcDisplayStatus,
+} from '../lib'
 import type { ChannelRecalcTask } from '../types'
 
 // 单个重算任务卡片：状态/阶段、进度与计数（processed/total）、累计应收/抵扣、
@@ -143,11 +147,17 @@ export function RecalcJobCard(props: {
           </span>
           <span>
             {t('Cumulative Receivable')}:{' '}
-            {formatQuotaWithCurrency(stats?.receivable_cum ?? 0)}
+            {formatQuotaWithCurrency(
+              stats?.receivable_cum ?? 0,
+              CREDIT_AMOUNT_FORMAT_OPTIONS
+            )}
           </span>
           <span>
             {t('Cumulative Deducted')}:{' '}
-            {formatQuotaWithCurrency(stats?.deducted_cum ?? 0)}
+            {formatQuotaWithCurrency(
+              stats?.deducted_cum ?? 0,
+              CREDIT_AMOUNT_FORMAT_OPTIONS
+            )}
           </span>
         </div>
       </div>

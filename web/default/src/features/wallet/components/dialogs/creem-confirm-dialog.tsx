@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { formatNumber } from '@/lib/format'
+import { MICRO_PER_QUOTA } from '@/stores/system-config-store'
 
 import { formatCreemPrice } from '../../lib/format'
 import type { CreemProduct } from '../../types'
@@ -84,7 +85,9 @@ export function CreemConfirmDialog({
         </div>
         <div className='flex items-center justify-between'>
           <span className='text-muted-foreground'>{t('Quota')}</span>
-          <span className='font-medium'>{formatNumber(product.quota)}</span>
+          <span className='font-medium'>
+            {formatNumber(product.quota / MICRO_PER_QUOTA)}
+          </span>
         </div>
       </div>
     </Dialog>

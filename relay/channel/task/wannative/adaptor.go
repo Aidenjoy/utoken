@@ -212,7 +212,7 @@ func (a *TaskAdaptor) EstimateBilling(_ *gin.Context, _ *relaycommon.RelayInfo) 
 // AdjustBillingOnComplete 任务成功时按上游真实 usage.duration × 实际分辨率档价重算。
 // DashScope 响应格式与 wan 结算逻辑与 ali 渠道完全一致，直接委托（无接收器状态依赖），
 // ali 包保持零改动。
-func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int {
+func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int64 {
 	return (&ali.TaskAdaptor{}).AdjustBillingOnComplete(task, taskResult)
 }
 

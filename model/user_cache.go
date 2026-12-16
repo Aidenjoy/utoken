@@ -18,7 +18,7 @@ type UserBase struct {
 	Id       int    `json:"id"`
 	Group    string `json:"group"`
 	Email    string `json:"email"`
-	Quota    int    `json:"quota"`
+	Quota    int64  `json:"quota"`
 	Status   int    `json:"status"`
 	Username string `json:"username"`
 	Setting  string `json:"setting"`
@@ -72,8 +72,9 @@ func (user *UserBase) GetSetting() dto.UserSetting {
 }
 
 // getUserCacheKey returns the key for user cache
+// 键名带 micro 段：金额口径迁移后，迁移前写入的旧单位余额缓存绝不能被读到。
 func getUserCacheKey(userId int) string {
-	return fmt.Sprintf("user:%d", userId)
+	return fmt.Sprintf("user:micro:%d", userId)
 }
 
 // invalidateUserCache clears user cache
@@ -211,7 +212,7 @@ func getUserGroupCache(userId int) (string, error) {
 	return cache.Group, nil
 }
 
-func getUserQuotaCache(userId int) (int, error) {
+func getUserQuotaCache(userId int) (int64, error) {
 	cache, err := GetUserCache(userId)
 	if err != nil {
 		return 0, err
@@ -255,7 +256,7 @@ func updateUserStatusCache(userId int, status bool) error {
 	return common.RedisHSetField(getUserCacheKey(userId), "Status", fmt.Sprintf("%d", statusInt))
 }
 
-func updateUserQuotaCache(userId int, quota int) error {
+func updateUserQuotaCache(userId int, quota int64) error {
 	if !common.RedisEnabled {
 		return nil
 	}

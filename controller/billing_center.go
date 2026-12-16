@@ -287,7 +287,7 @@ func ExportBillingConsumption(c *gin.Context) {
 }
 
 // billingConsumptionAmount renders actual order money without applying currency conversion twice.
-func billingConsumptionAmount(log *model.Log, quota int) string {
+func billingConsumptionAmount(log *model.Log, quota int64) string {
 	if log.BillingPurchaseAmount != nil {
 		return logger.FormatLocalCurrency(*log.BillingPurchaseAmount)
 	}

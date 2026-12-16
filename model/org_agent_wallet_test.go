@@ -283,13 +283,13 @@ func TestSettleTopUpCreditsOrgPool(t *testing.T) {
 	seedOrgMember(t, org, 100, OrgRoleAdmin, 0, OrgMemberStatusEnabled)
 	seedPendingTopUp(t, "trade-pool-1", 100, org.Id, 10, PaymentProviderEpay)
 
-	expected := int(decimal.NewFromInt(10).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).IntPart())
+	expected := common.QuotaFromDecimal(decimal.NewFromInt(10).Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
 	topUp, settled, err := SettleTopUpByTradeNo("trade-pool-1", PaymentProviderEpay, nil)
 	require.NoError(t, err)
 	assert.True(t, settled)
 	assert.Equal(t, common.TopUpStatusSuccess, topUp.Status)
-	assert.Equal(t, 500+expected, reloadOrg(t, org.Id).Quota, "充值应直入企业池")
-	assert.Equal(t, 0, reloadUserQuota(t, 100), "个人钱包不得因入池充值而变化")
+	assert.Equal(t, int64(500)+expected, reloadOrg(t, org.Id).Quota, "充值应直入企业池")
+	assert.Equal(t, int64(0), reloadUserQuota(t, 100), "个人钱包不得因入池充值而变化")
 }
 
 // TestSettleTopUpCreditsPersonalWallet OrgId=0 的订单入账计入个人钱包，企业池不变。
@@ -299,12 +299,12 @@ func TestSettleTopUpCreditsPersonalWallet(t *testing.T) {
 	seedOrgMember(t, org, 100, OrgRoleAdmin, 0, OrgMemberStatusEnabled)
 	seedPendingTopUp(t, "trade-personal-1", 100, 0, 10, PaymentProviderEpay)
 
-	expected := int(decimal.NewFromInt(10).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).IntPart())
+	expected := common.QuotaFromDecimal(decimal.NewFromInt(10).Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
 	_, settled, err := SettleTopUpByTradeNo("trade-personal-1", PaymentProviderEpay, nil)
 	require.NoError(t, err)
 	assert.True(t, settled)
 	assert.Equal(t, expected, reloadUserQuota(t, 100))
-	assert.Equal(t, 500, reloadOrg(t, org.Id).Quota, "个人充值不得动企业池")
+	assert.Equal(t, int64(500), reloadOrg(t, org.Id).Quota, "个人充值不得动企业池")
 }
 
 // TestSettleTopUpIdempotent 已成功的订单再次确认不重复入账（幂等），settled=false。
@@ -333,7 +333,7 @@ func TestSettleTopUpProviderMismatch(t *testing.T) {
 
 	_, _, err := SettleTopUpByTradeNo("trade-mismatch-1", PaymentProviderStripe, nil)
 	assert.ErrorIs(t, err, ErrPaymentMethodMismatch)
-	assert.Equal(t, 0, reloadOrg(t, org.Id).Quota)
+	assert.Equal(t, int64(0), reloadOrg(t, org.Id).Quota)
 }
 
 // TestSettleTopUpOrgMissingFallback 下单后企业被删（OrgId 悬空）时降级入个人钱包，资金不丢。
@@ -343,7 +343,7 @@ func TestSettleTopUpOrgMissingFallback(t *testing.T) {
 	// 订单快照指向一个不存在的企业 999。
 	seedPendingTopUp(t, "trade-fallback-1", 100, 999, 10, PaymentProviderEpay)
 
-	expected := int(decimal.NewFromInt(10).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).IntPart())
+	expected := common.QuotaFromDecimal(decimal.NewFromInt(10).Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
 	_, settled, err := SettleTopUpByTradeNo("trade-fallback-1", PaymentProviderEpay, nil)
 	require.NoError(t, err)
 	assert.True(t, settled)
@@ -356,18 +356,18 @@ func TestCreditQuotaProviders(t *testing.T) {
 	tests := []struct {
 		name     string
 		topUp    *TopUp
-		expected int
+		expected int64
 	}{
 		{name: "creem 按 Amount 原值", topUp: &TopUp{PaymentProvider: PaymentProviderCreem, Amount: 12345}, expected: 12345},
 		{
 			name:     "stripe 按 Money*QuotaPerUnit",
 			topUp:    &TopUp{PaymentProvider: PaymentProviderStripe, Money: 20},
-			expected: int(decimal.NewFromFloat(20).Mul(perUnit).IntPart()),
+			expected: common.QuotaFromDecimal(decimal.NewFromFloat(20).Mul(perUnit)),
 		},
 		{
 			name:     "epay 按 Amount*QuotaPerUnit",
 			topUp:    &TopUp{PaymentProvider: PaymentProviderEpay, Amount: 10},
-			expected: int(decimal.NewFromInt(10).Mul(perUnit).IntPart()),
+			expected: common.QuotaFromDecimal(decimal.NewFromInt(10).Mul(perUnit)),
 		},
 	}
 	for _, tc := range tests {
@@ -393,5 +393,5 @@ func TestSettleTopUpCreditRejectsNonPositive(t *testing.T) {
 		return SettleTopUpCredit(tx, topUp, 0)
 	})
 	assert.Error(t, err)
-	assert.Equal(t, 500, reloadOrg(t, org.Id).Quota)
+	assert.Equal(t, int64(500), reloadOrg(t, org.Id).Quota)
 }

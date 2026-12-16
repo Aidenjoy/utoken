@@ -367,7 +367,7 @@ func TestListAgentMembers(t *testing.T) {
 	}
 	require.Contains(t, byId, 201)
 	require.Contains(t, byId, 202)
-	assert.Equal(t, int64(150), byId[201].TotalRecharge, "only successful top-ups count")
+	assert.Equal(t, float64(150), byId[201].TotalRecharge, "only successful top-ups count")
 	assert.InDelta(t, 0.85, byId[201].ModelDiscounts["gpt-4o"], 1e-9)
 	assert.NotNil(t, byId[202].ModelDiscounts, "member without discounts gets an empty map, not nil")
 	assert.Empty(t, byId[202].ModelDiscounts)
@@ -400,10 +400,11 @@ func TestListAgentRechargeRecords(t *testing.T) {
 	require.NoError(t, DB.Create(&TopUp{UserId: 301, Amount: 20, Money: 20, Status: common.TopUpStatusPending, TradeNo: "t-301-pending"}).Error)
 	require.NoError(t, DB.Create(&TopUp{UserId: 302, Amount: 70, Money: 70, Status: common.TopUpStatusSuccess, TradeNo: "t-302-ok"}).Error)
 	// 成员 301 的调额：+500000 quota（=面值 1）标记为线下充值后应展示；
-	// -500000 未标记（测试额度收回）不得展示。
-	seedAdjustAudit(t, 900, "user.quota_add", map[string]interface{}{"target_user_id": 301, "quota_value": 500000})
+	// -500000 未标记（测试额度收回）不得展示。审计参数按 micro 落库。
+	adjustQuota := int64(500_000) * common.MicroPerQuota
+	seedAdjustAudit(t, 900, "user.quota_add", map[string]interface{}{"target_user_id": 301, "quota_value": adjustQuota})
 	require.NoError(t, MarkQuotaAdjustOffline(lastAdjustLogId(t, "user.quota_add"), QuotaAdjustMarkOfflineRecharge, "admin"))
-	seedAdjustAudit(t, 900, "user.quota_subtract", map[string]interface{}{"target_user_id": 301, "quota_value": 500000})
+	seedAdjustAudit(t, 900, "user.quota_subtract", map[string]interface{}{"target_user_id": 301, "quota_value": adjustQuota})
 
 	records, total, err := ListAgentRechargeRecords(1, &common.PageInfo{Page: 1, PageSize: 10})
 	require.NoError(t, err)
@@ -417,12 +418,12 @@ func TestListAgentRechargeRecords(t *testing.T) {
 	require.NotNil(t, online)
 	assert.Equal(t, 301, online.UserId)
 	assert.Equal(t, "u-301", online.Username)
-	assert.Equal(t, int64(100), online.Amount)
+	assert.Equal(t, float64(100), online.Amount)
 	offline := bySource[AgentRechargeSourceOfflineRecharge]
 	require.NotNil(t, offline, "marked offline recharge must be visible to the agent")
 	assert.Equal(t, 301, offline.UserId)
-	assert.Equal(t, int64(1), offline.Amount, "500000 quota converts to face value 1")
-	assert.Equal(t, 500000, offline.Quota)
+	assert.Equal(t, float64(1), offline.Amount, "500000 quota converts to face value 1")
+	assert.Equal(t, adjustQuota, offline.Quota)
 	assert.Empty(t, offline.TradeNo)
 
 	empty, emptyTotal, err := ListAgentRechargeRecords(999, &common.PageInfo{Page: 1, PageSize: 10})
@@ -451,12 +452,12 @@ func TestGetAgentStats(t *testing.T) {
 	stats, err := GetAgentStats(1)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), stats.MemberCount)
-	assert.Equal(t, int64(150), stats.TotalRecharge, "pending top-ups and non-members excluded")
+	assert.Equal(t, float64(150), stats.TotalRecharge, "pending top-ups and non-members excluded")
 
 	empty, err := GetAgentStats(0)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), empty.MemberCount)
-	assert.Equal(t, int64(0), empty.TotalRecharge)
+	assert.Equal(t, float64(0), empty.TotalRecharge)
 }
 
 // TestGetAgentInviteSummary 验证概览里的码数与累计使用次数按 owner 聚合，不串到别的代理商。

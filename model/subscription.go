@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/pkg/cachex"
 	"github.com/samber/hot"
 	"github.com/shopspring/decimal"
@@ -604,7 +605,7 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 	var logUserId int
 	var logPlanTitle string
 	var logMoney float64
-	var logPaidQuota int
+	var logPaidQuota int64
 	var logPaymentMethod string
 	var upgradeGroup string
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -672,7 +673,7 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		_ = UpdateUserGroupCache(logUserId, upgradeGroup)
 	}
 	if logUserId > 0 {
-		msg := fmt.Sprintf("订阅购买成功，套餐: %s，支付金额: %.2f，支付方式: %s，计入钱包总用量额度: %d", logPlanTitle, logMoney, logPaymentMethod, logPaidQuota)
+		msg := fmt.Sprintf("订阅购买成功，套餐: %s，支付金额: %.2f，支付方式: %s，计入钱包总用量额度: %s", logPlanTitle, logMoney, logPaymentMethod, logger.FormatQuota(logPaidQuota))
 		RecordLog(logUserId, LogTypeTopup, msg)
 	}
 	return nil
@@ -762,7 +763,7 @@ func AdminBindSubscription(userId int, planId int, sourceNote string) (string, e
 	return "", nil
 }
 
-func calcSubscriptionBalanceQuota(priceAmount float64) (int, error) {
+func calcSubscriptionBalanceQuota(priceAmount float64) (int64, error) {
 	if priceAmount <= 0 {
 		return 0, nil
 	}
@@ -785,7 +786,7 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 
 	var logPlanTitle string
 	var logMoney float64
-	var chargedQuota int
+	var chargedQuota int64
 	var upgradeGroup string
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		plan, err := getSubscriptionPlanByIdTx(tx, planId)
@@ -857,14 +858,14 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 	}
 
 	if chargedQuota > 0 {
-		if err := cacheDecrUserQuota(userId, int64(chargedQuota)); err != nil {
+		if err := cacheDecrUserQuota(userId, chargedQuota); err != nil {
 			common.SysLog("failed to decrease user quota cache after subscription balance purchase: " + err.Error())
 		}
 	}
 	if upgradeGroup != "" {
 		_ = UpdateUserGroupCache(userId, upgradeGroup)
 	}
-	msg := fmt.Sprintf("使用余额购买订阅成功，套餐: %s，支付金额: %.2f，扣除额度: %d", logPlanTitle, logMoney, chargedQuota)
+	msg := fmt.Sprintf("使用余额购买订阅成功，套餐: %s，支付金额: %.2f，扣除额度: %s", logPlanTitle, logMoney, logger.FormatQuota(chargedQuota))
 	RecordLog(userId, LogTypeTopup, msg)
 	return nil
 }
@@ -1380,11 +1381,10 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 				return err
 			}
 			// 每个订阅独立按购买快照加价，避免切换候选套餐时重复乘倍率。
-			baseQuota, clamp := common.QuotaFromFloatChecked(float64(amount))
-			if clamp != nil {
+			if amount > common.MaxQuota {
 				return errors.New("subscription quota insufficient: preconsume amount exceeds quota limit")
 			}
-			charged, clamp := common.SubscriptionQuotaWithMarkup(baseQuota, sub.GrossProfitPercent, sub.PointsRatio)
+			charged, clamp := common.SubscriptionQuotaWithMarkup(amount, sub.GrossProfitPercent, sub.PointsRatio)
 			if clamp != nil {
 				return errors.New("subscription quota insufficient: marked-up amount exceeds quota limit")
 			}

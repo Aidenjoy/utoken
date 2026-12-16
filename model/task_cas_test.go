@@ -285,18 +285,18 @@ func TestClaimRefundQuota_ExactlyOnce(t *testing.T) {
 
 	claimed, err := task.ClaimRefundQuota()
 	require.NoError(t, err)
-	assert.Equal(t, 8750000, claimed)
-	assert.Equal(t, 0, task.Quota, "认领后内存额度同步置零")
+	assert.Equal(t, int64(8750000), claimed)
+	assert.Equal(t, int64(0), task.Quota, "认领后内存额度同步置零")
 
 	// 另一个仍持有旧副本的调用方（并发节点 / 客户端重复查询）必须认领失败
 	stale := &Task{ID: task.ID, TaskID: task.TaskID, Status: TaskStatusFailure, Quota: 8750000}
 	claimed, err = stale.ClaimRefundQuota()
 	require.NoError(t, err)
-	assert.Equal(t, 0, claimed)
+	assert.Equal(t, int64(0), claimed)
 
 	var reloaded Task
 	require.NoError(t, DB.First(&reloaded, task.ID).Error)
-	assert.Equal(t, 0, reloaded.Quota)
+	assert.Equal(t, int64(0), reloaded.Quota)
 }
 
 func TestClaimRefundQuota_ConcurrentSingleWinner(t *testing.T) {
@@ -307,7 +307,7 @@ func TestClaimRefundQuota_ConcurrentSingleWinner(t *testing.T) {
 	insertTask(t, task)
 
 	const goroutines = 5
-	claims := make([]int, goroutines)
+	claims := make([]int64, goroutines)
 	var wg sync.WaitGroup
 	wg.Add(goroutines)
 	for i := 0; i < goroutines; i++ {
@@ -322,7 +322,7 @@ func TestClaimRefundQuota_ConcurrentSingleWinner(t *testing.T) {
 	}
 	wg.Wait()
 
-	total := 0
+	var total int64
 	winners := 0
 	for _, c := range claims {
 		total += c
@@ -331,7 +331,7 @@ func TestClaimRefundQuota_ConcurrentSingleWinner(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, winners, "并发认领只能有一个赢家")
-	assert.Equal(t, quota, total, "认领总额不得超过预扣额度")
+	assert.Equal(t, int64(quota), total, "认领总额不得超过预扣额度")
 }
 
 func TestClaimRefundQuota_ZeroQuota(t *testing.T) {
@@ -342,7 +342,7 @@ func TestClaimRefundQuota_ZeroQuota(t *testing.T) {
 
 	claimed, err := task.ClaimRefundQuota()
 	require.NoError(t, err)
-	assert.Equal(t, 0, claimed)
+	assert.Equal(t, int64(0), claimed)
 }
 
 // TestRestoreRefundQuota 锁定退款失败后的额度归还：不归还就会把一次瞬时 DB 故障
@@ -355,17 +355,17 @@ func TestRestoreRefundQuota(t *testing.T) {
 
 	claimed, err := task.ClaimRefundQuota()
 	require.NoError(t, err)
-	require.Equal(t, 6000, claimed)
+	require.Equal(t, int64(6000), claimed)
 
 	require.NoError(t, task.RestoreRefundQuota(claimed))
 	var reloaded Task
 	require.NoError(t, DB.First(&reloaded, task.ID).Error)
-	assert.Equal(t, 6000, reloaded.Quota)
+	assert.Equal(t, int64(6000), reloaded.Quota)
 
 	// 归还后可以再次认领，退款得以重试
 	claimed, err = task.ClaimRefundQuota()
 	require.NoError(t, err)
-	assert.Equal(t, 6000, claimed)
+	assert.Equal(t, int64(6000), claimed)
 }
 
 // 状态/进度同步不得复活已退款的预扣额度：并发副本内存里的旧 quota 一旦写回，
@@ -392,7 +392,7 @@ func TestUpdateWithStatus_DoesNotResurrectRefundedQuota(t *testing.T) {
 
 	var reloaded Task
 	require.NoError(t, DB.First(&reloaded, task.ID).Error)
-	assert.Equal(t, 0, reloaded.Quota, "quota 只能由 UpdateQuota/ClaimRefundQuota 写入")
+	assert.Equal(t, int64(0), reloaded.Quota, "quota 只能由 UpdateQuota/ClaimRefundQuota 写入")
 	assert.Equal(t, "100%", reloaded.Progress, "其余字段照常同步")
 	assert.JSONEq(t, `{"poll":"again"}`, string(reloaded.Data))
 }
@@ -411,6 +411,6 @@ func TestUpdate_DoesNotResurrectRefundedQuota(t *testing.T) {
 
 	var reloaded Task
 	require.NoError(t, DB.First(&reloaded, task.ID).Error)
-	assert.Equal(t, 0, reloaded.Quota)
+	assert.Equal(t, int64(0), reloaded.Quota)
 	assert.Equal(t, "100%", reloaded.Progress)
 }

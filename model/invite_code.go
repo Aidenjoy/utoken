@@ -263,9 +263,14 @@ func UpdateInviteCodeFields(id int, fields map[string]interface{}) error {
 
 // AgentStats 代理商导流概览：成员数与成员的成功充值面值总额。
 type AgentStats struct {
-	MemberCount   int64 `json:"member_count"`
-	TotalRecharge int64 `json:"total_recharge"`
+	MemberCount   int64   `json:"member_count"`
+	TotalRecharge float64 `json:"total_recharge"`
 }
+
+// 充值面值按渠道分两段聚合：Creem 的 amount 是入账额度（micro），其余渠道的
+// amount 是充值面额（美元口径），两者不能直接相加。
+const agentRechargeFaceValueSelect = "COALESCE(SUM(CASE WHEN payment_provider = 'creem' THEN 0 ELSE amount END), 0) AS usd_amount, " +
+	"COALESCE(SUM(CASE WHEN payment_provider = 'creem' THEN amount ELSE 0 END), 0) AS creem_quota"
 
 // GetAgentStats 聚合某代理商名下成员数与这些成员的成功充值面值总额。
 // 沿用两段式无 JOIN 模式（先查成员再按成员聚合充值）以保持三库兼容。
@@ -282,14 +287,20 @@ func GetAgentStats(agentId int) (*AgentStats, error) {
 	if len(userIds) == 0 {
 		return stats, nil
 	}
-	var total int64
+	var faceValue struct {
+		UsdAmount  int64 `gorm:"column:usd_amount"`
+		CreemQuota int64 `gorm:"column:creem_quota"`
+	}
 	if err := DB.Model(&TopUp{}).
-		Select("COALESCE(SUM(amount), 0) as total").
+		Select(agentRechargeFaceValueSelect).
 		Where("user_id IN ? AND status = ?", userIds, common.TopUpStatusSuccess).
-		Scan(&total).Error; err != nil {
+		Scan(&faceValue).Error; err != nil {
 		return nil, err
 	}
-	stats.TotalRecharge = total
+	stats.TotalRecharge = float64(faceValue.UsdAmount)
+	if microPerUnit := common.MicroPerUnit(); microPerUnit > 0 {
+		stats.TotalRecharge += float64(faceValue.CreemQuota) / microPerUnit
+	}
 	return stats, nil
 }
 
@@ -302,9 +313,9 @@ type AgentMember struct {
 	DisplayName    string             `json:"display_name"`
 	ModelDiscounts map[string]float64 `json:"model_discounts"`
 	CreatedAt      int64              `json:"created_at"`
-	TotalRecharge  int64              `json:"total_recharge"`
-	// Quota 成员当前钱包余额（quota 单位），供代理商判断催充时机；前端按货币格式化展示。
-	Quota int `json:"quota"`
+	TotalRecharge  float64            `json:"total_recharge"`
+	// Quota 成员当前钱包余额（micro），供代理商判断催充时机；前端按货币格式化展示。
+	Quota int64 `json:"quota"`
 }
 
 // 代理商充值记录行的来源类型：成员在线充值，或超管调额且已被标记为
@@ -323,9 +334,9 @@ type AgentRechargeRecord struct {
 	Username      string  `json:"username"`
 	DisplayName   string  `json:"display_name"`
 	Source        string  `json:"source"`
-	Amount        int64   `json:"amount"`
+	Amount        float64 `json:"amount"`
 	Money         float64 `json:"money"`
-	Quota         int     `json:"quota"`
+	Quota         int64   `json:"quota"`
 	PaymentMethod string  `json:"payment_method"`
 	TradeNo       string  `json:"trade_no"`
 }
@@ -401,20 +412,26 @@ func ListAgentMembers(agentId int, pageInfo *common.PageInfo) (members []*AgentM
 		ids = append(ids, users[i].Id)
 	}
 	type rechargeRow struct {
-		UserId int   `gorm:"column:user_id"`
-		Total  int64 `gorm:"column:total"`
+		UserId     int   `gorm:"column:user_id"`
+		UsdAmount  int64 `gorm:"column:usd_amount"`
+		CreemQuota int64 `gorm:"column:creem_quota"`
 	}
 	var rechargeRows []rechargeRow
 	if err = DB.Model(&TopUp{}).
-		Select("user_id", "COALESCE(SUM(amount), 0) as total").
+		Select("user_id, "+agentRechargeFaceValueSelect).
 		Where("user_id IN ? AND status = ?", ids, common.TopUpStatusSuccess).
 		Group("user_id").
 		Find(&rechargeRows).Error; err != nil {
 		return nil, 0, err
 	}
-	rechargeByUser := make(map[int]int64, len(rechargeRows))
+	rechargeByUser := make(map[int]float64, len(rechargeRows))
+	microPerUnit := common.MicroPerUnit()
 	for _, r := range rechargeRows {
-		rechargeByUser[r.UserId] = r.Total
+		total := float64(r.UsdAmount)
+		if microPerUnit > 0 {
+			total += float64(r.CreemQuota) / microPerUnit
+		}
+		rechargeByUser[r.UserId] = total
 	}
 	for i := range users {
 		u := &users[i]
@@ -463,15 +480,15 @@ func ListAgentRechargeRecords(agentId int, pageInfo *common.PageInfo) (records [
 		}
 		switch row.Source {
 		case BillingSourceOnlineTopup:
-			// 面值口径与 topUpGrantedQuota 一致：Stripe 按支付金额折算，其余按订单面值。
+			// 面值口径与 CreditQuota 一致：Stripe 按支付金额折算，其余按订单面值。
 			if row.Action == PaymentProviderStripe {
-				record.Amount = int64(row.Money)
+				record.Amount = row.Money
 			} else {
-				record.Amount = int64(float64(row.Quota) / common.QuotaPerUnit)
+				record.Amount = float64(row.Quota) / common.MicroPerUnit()
 			}
 		case BillingSourceUserAdjust:
 			record.Source = row.Mark
-			record.Amount = int64(float64(row.Quota) / common.QuotaPerUnit)
+			record.Amount = float64(row.Quota) / common.MicroPerUnit()
 			record.Money = 0
 			record.PaymentMethod = ""
 			record.TradeNo = ""

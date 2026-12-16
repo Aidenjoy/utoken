@@ -1,7 +1,7 @@
 package common
 
-func GetTrustQuota() int {
-	return int(10 * QuotaPerUnit)
+func GetTrustQuota() int64 {
+	return QuotaFromFloat(10 * QuotaPerUnit)
 }
 
 // GetTrustConcurrentLimit 同一用户允许同时在途的信任旁路请求数上限。

@@ -24,7 +24,7 @@ type DesktopSubscriptionBalance struct {
 type DesktopBalanceResponse struct {
 	UserID           int                          `json:"user_id"`
 	WalletBalance    float64                      `json:"wallet_balance"`
-	WalletQuota      int                          `json:"wallet_quota"`
+	WalletQuota      int64                        `json:"wallet_quota"`
 	QuotaDisplayType string                       `json:"quota_display_type"`
 	Subscriptions    []DesktopSubscriptionBalance `json:"subscriptions"`
 }
@@ -59,14 +59,15 @@ func DesktopBalance(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "server_error"})
 		return
 	}
-	factor := 1.0
+	// 存储为 micro：金额展示除以 MicroPerUnit，TOKENS 展示还原为 quota 单位的 token 当量。
+	factor := 1.0 / float64(common.MicroPerQuota)
 	if operation_setting.GetQuotaDisplayType() != operation_setting.QuotaDisplayTypeTokens {
-		if common.QuotaPerUnit <= 0 {
+		if common.MicroPerUnit() <= 0 {
 			common.SysError("desktop balance invalid quota_per_unit")
 			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "server_error"})
 			return
 		}
-		factor = operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate) / common.QuotaPerUnit
+		factor = operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate) / common.MicroPerUnit()
 	}
 	response := DesktopBalanceResponse{
 		UserID: user.Id, WalletBalance: float64(user.Quota) * factor, WalletQuota: user.Quota,

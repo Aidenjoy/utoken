@@ -116,9 +116,11 @@ func seedWorkbenchAdjust(t *testing.T, createdAt int64, action string, quota int
 	if mark != "" {
 		params["mark"] = mark
 	}
-	other, err := common.Marshal(map[string]interface{}{
+	otherMap := map[string]interface{}{
 		"op": map[string]interface{}{"action": action, "params": params},
-	})
+	}
+	MarkLogMoneyMicro(otherMap)
+	other, err := common.Marshal(otherMap)
 	require.NoError(t, err)
 	require.NoError(t, LOG_DB.Create(&Log{
 		UserId: 0, Username: "root", Type: LogTypeManage, CreatedAt: createdAt, Other: string(other),
@@ -192,20 +194,20 @@ func TestBackfillQuotaDataUpstreamPaid(t *testing.T) {
 
 	require.NoError(t, DB.Create(&Task{TaskID: "t1", SubmitTime: hour + 10}).Error)
 	require.NoError(t, LOG_DB.Create(&Log{UserId: 1, Username: "u1", ModelName: "m1", Type: LogTypeConsume,
-		CreatedAt: hour + 100, Group: "default", Other: `{"admin_info":{"upstream_paid_quota":80}}`}).Error)
+		CreatedAt: hour + 100, Group: "default", Other: `{"money_unit":"micro","admin_info":{"upstream_paid_quota":80}}`}).Error)
 	require.NoError(t, LOG_DB.Create(&Log{UserId: 1, Username: "u1", ModelName: "m1", Type: LogTypeRefund,
-		CreatedAt: nextHour + 50, Group: "default", Other: `{"admin_info":{"upstream_paid_quota":-30},"task_id":"t1"}`}).Error)
+		CreatedAt: nextHour + 50, Group: "default", Other: `{"money_unit":"micro","admin_info":{"upstream_paid_quota":-30},"task_id":"t1"}`}).Error)
 	// 无快照的行绝不为未配置折扣的模型造成本。
 	require.NoError(t, LOG_DB.Create(&Log{UserId: 1, Username: "u1", ModelName: "m2", Type: LogTypeConsume,
 		CreatedAt: hour + 100, Group: "default", Other: `{"model_ratio":2}`}).Error)
 	// 缓存命中与任务结算行排除，避免双计。
 	require.NoError(t, LOG_DB.Create(&Log{UserId: 1, Username: "u1", ModelName: "m1", Type: LogTypeConsume,
-		CreatedAt: hour + 100, Group: "default", CacheHit: true, Other: `{"admin_info":{"upstream_paid_quota":999}}`}).Error)
+		CreatedAt: hour + 100, Group: "default", CacheHit: true, Other: `{"money_unit":"micro","admin_info":{"upstream_paid_quota":999}}`}).Error)
 	require.NoError(t, LOG_DB.Create(&Log{UserId: 1, Username: "u1", ModelName: "m1", Type: LogTypeConsume,
-		CreatedAt: hour + 100, Group: "default", TaskSettle: true, Other: `{"admin_info":{"upstream_paid_quota":888}}`}).Error)
+		CreatedAt: hour + 100, Group: "default", TaskSettle: true, Other: `{"money_unit":"micro","admin_info":{"upstream_paid_quota":888}}`}).Error)
 	// 另一个小时桶没有既有聚合行 → 新建纯上游行。
 	require.NoError(t, LOG_DB.Create(&Log{UserId: 2, Username: "u2", ModelName: "m1", Type: LogTypeConsume,
-		CreatedAt: nextHour + 100, Group: "default", Other: `{"admin_info":{"upstream_paid_quota":20}}`}).Error)
+		CreatedAt: nextHour + 100, Group: "default", Other: `{"money_unit":"micro","admin_info":{"upstream_paid_quota":20}}`}).Error)
 	// 既有资金行：回填只改上游列。
 	require.NoError(t, DB.Create(&QuotaData{UserID: 1, OrgId: 0, Username: "u1", ModelName: "m1",
 		CreatedAt: hour, UseGroup: "default", Quota: 1000, Count: 1, TokenUsed: 50}).Error)
@@ -214,15 +216,15 @@ func TestBackfillQuotaDataUpstreamPaid(t *testing.T) {
 
 	var money QuotaData
 	require.NoError(t, DB.Where("user_id = ? and model_name = ? and created_at = ?", 1, "m1", hour).First(&money).Error)
-	assert.Equal(t, 50, money.UpstreamPaidQuota)
-	assert.Equal(t, 1000, money.Quota)
+	assert.Equal(t, int64(50), money.UpstreamPaidQuota)
+	assert.Equal(t, int64(1000), money.Quota)
 	assert.Equal(t, 1, money.Count)
 	assert.Equal(t, 50, money.TokenUsed)
 
 	var pure QuotaData
 	require.NoError(t, DB.Where("user_id = ? and created_at = ?", 2, nextHour).First(&pure).Error)
-	assert.Equal(t, 20, pure.UpstreamPaidQuota)
-	assert.Equal(t, 0, pure.Quota)
+	assert.Equal(t, int64(20), pure.UpstreamPaidQuota)
+	assert.Equal(t, int64(0), pure.Quota)
 	assert.Equal(t, 0, pure.Count)
 
 	var noCost int64
@@ -233,8 +235,8 @@ func TestBackfillQuotaDataUpstreamPaid(t *testing.T) {
 	require.NoError(t, DB.Where(commonKeyCol+" = ?", quotaDataBackfillOption).Delete(&Option{}).Error)
 	require.NoError(t, backfillQuotaDataPaidColumns())
 	require.NoError(t, DB.Where("user_id = ? and model_name = ? and created_at = ?", 1, "m1", hour).First(&money).Error)
-	assert.Equal(t, 50, money.UpstreamPaidQuota)
-	assert.Equal(t, 1000, money.Quota)
+	assert.Equal(t, int64(50), money.UpstreamPaidQuota)
+	assert.Equal(t, int64(1000), money.Quota)
 	var rows int64
 	require.NoError(t, DB.Model(&QuotaData{}).Count(&rows).Error)
 	assert.Equal(t, int64(2), rows)
@@ -263,7 +265,7 @@ func TestBackfillQuotaDataOrgPaid(t *testing.T) {
 	// 另一个企业：既有资金行缺失 → 新建纯快照行。
 	require.NoError(t, LOG_DB.Create(&Log{UserId: 2, Username: "u2", ModelName: "m1", Type: LogTypeConsume,
 		CreatedAt: nextHour + 100, Group: "default", Quota: 500,
-		Other: `{"org_id":9,"billing_source":"organization","admin_info":{"upstream_paid_quota":20}}`}).Error)
+		Other: `{"money_unit":"micro","org_id":9,"billing_source":"organization","admin_info":{"upstream_paid_quota":20}}`}).Error)
 	// 企业成员回落个人钱包：既不匹配扫描条件，也不得被造出池实付。
 	require.NoError(t, LOG_DB.Create(&Log{UserId: 1, Username: "u1", ModelName: "m1", Type: LogTypeConsume,
 		CreatedAt: hour + 200, Group: "default", TokenId: 4, ChannelId: 5, Quota: 150,
@@ -278,31 +280,31 @@ func TestBackfillQuotaDataOrgPaid(t *testing.T) {
 
 	var pool QuotaData
 	require.NoError(t, DB.Where("user_id = ? and token_id = ? and created_at = ?", 1, 3, hour).First(&pool).Error)
-	assert.Equal(t, 250, pool.OrgPaidQuota, "池消费 400 − 任务退款 150")
-	assert.Equal(t, 0, pool.UpstreamPaidQuota)
-	assert.Equal(t, 550, pool.Quota)
+	assert.Equal(t, int64(250), pool.OrgPaidQuota, "池消费 400 − 任务退款 150")
+	assert.Equal(t, int64(0), pool.UpstreamPaidQuota)
+	assert.Equal(t, int64(550), pool.Quota)
 	assert.Equal(t, 2, pool.Count)
 	assert.Equal(t, 90, pool.TokenUsed)
 
 	var fallback QuotaData
 	require.NoError(t, DB.Where("user_id = ? and token_id = ? and created_at = ?", 1, 4, hour).First(&fallback).Error)
-	assert.Equal(t, 0, fallback.OrgPaidQuota)
-	assert.Equal(t, 150, fallback.Quota)
+	assert.Equal(t, int64(0), fallback.OrgPaidQuota)
+	assert.Equal(t, int64(150), fallback.Quota)
 
 	var pure QuotaData
 	require.NoError(t, DB.Where("user_id = ? and org_id = ?", 2, 9).First(&pure).Error)
 	assert.Equal(t, nextHour, pure.CreatedAt)
-	assert.Equal(t, 500, pure.OrgPaidQuota)
-	assert.Equal(t, 20, pure.UpstreamPaidQuota)
-	assert.Equal(t, 0, pure.Quota)
+	assert.Equal(t, int64(500), pure.OrgPaidQuota)
+	assert.Equal(t, int64(20), pure.UpstreamPaidQuota)
+	assert.Equal(t, int64(0), pure.Quota)
 	assert.Equal(t, 0, pure.Count)
 
 	// 中断重跑：清掉 done 标记后再跑一遍，overwrite 收敛而非累加。
 	require.NoError(t, DB.Where(commonKeyCol+" = ?", quotaDataBackfillOption).Delete(&Option{}).Error)
 	require.NoError(t, backfillQuotaDataPaidColumns())
 	require.NoError(t, DB.Where("user_id = ? and token_id = ? and created_at = ?", 1, 3, hour).First(&pool).Error)
-	assert.Equal(t, 250, pool.OrgPaidQuota)
-	assert.Equal(t, 550, pool.Quota)
+	assert.Equal(t, int64(250), pool.OrgPaidQuota)
+	assert.Equal(t, int64(550), pool.Quota)
 	var total int64
 	require.NoError(t, DB.Model(&QuotaData{}).Count(&total).Error)
 	assert.Equal(t, int64(3), total)
@@ -323,13 +325,13 @@ func TestCorrectUserUsedQuotaOrgPaid(t *testing.T) {
 	require.NoError(t, DB.Create(&QuotaData{UserID: 3, OrgId: 0, CreatedAt: 3600, Quota: 300, Count: 1}).Error)
 
 	require.NoError(t, correctUserUsedQuotaOrgPaid())
-	used := make(map[int]int)
+	used := make(map[int]int64)
 	var users []User
 	require.NoError(t, DB.Find(&users).Error)
 	for _, u := range users {
 		used[u.Id] = u.UsedQuota
 	}
-	assert.Equal(t, map[int]int{1: 600, 2: 0, 3: 300}, used)
+	assert.Equal(t, map[int]int64{1: 600, 2: 0, 3: 300}, used)
 
 	require.NoError(t, correctUserUsedQuotaOrgPaid())
 	users = nil

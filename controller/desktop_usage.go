@@ -97,14 +97,15 @@ func DesktopUsageLogs(c *gin.Context) {
 	// 步骤3：仅换算展示值，沿用 Web getLogCharges / formatSubscriptionPoints，
 	// 原始 quota 和订阅额度不改写，也不重新计算任何历史扣费。
 	displayType := operation_setting.GetQuotaDisplayType()
-	factor := 1.0
+	// 存储为 micro：TOKENS 展示还原为 quota 单位，金额展示除以 MicroPerUnit。
+	factor := 1.0 / float64(common.MicroPerQuota)
 	if displayType != operation_setting.QuotaDisplayTypeTokens {
-		if common.QuotaPerUnit <= 0 {
+		if common.MicroPerUnit() <= 0 {
 			common.SysError("desktop usage invalid quota_per_unit")
 			desktopUsageError(c, 500, "usage_logs_unavailable")
 			return
 		}
-		factor = operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate) / common.QuotaPerUnit
+		factor = operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate) / common.MicroPerUnit()
 	}
 	for i := range items {
 		item := &items[i]
@@ -112,7 +113,7 @@ func DesktopUsageLogs(c *gin.Context) {
 			BillingSource string `json:"billing_source"`
 		}
 		_ = common.UnmarshalJsonStr(item.Other, &metadata)
-		walletQuota, subscriptionQuota := item.Quota, 0
+		walletQuota, subscriptionQuota := item.Quota, int64(0)
 		if item.SubscriptionQuota > 0 || metadata.BillingSource == "subscription" {
 			walletQuota = 0
 			subscriptionQuota = item.SubscriptionQuota

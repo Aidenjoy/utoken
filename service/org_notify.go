@@ -120,7 +120,8 @@ func checkOrgMemberQuotaThreshold(org *model.Organization, userId int) {
 	}
 	threshold := org.WarningThreshold
 	if setting, settingErr := model.GetUserSetting(userId, false); settingErr == nil && setting.QuotaWarningThreshold != 0 {
-		threshold = int(setting.QuotaWarningThreshold)
+		// 个人设置沿用 quota 单位（前端按 quota 录入），比较前换算为 micro。
+		threshold = common.QuotaFromFloat(setting.QuotaWarningThreshold)
 	}
 	if threshold <= 0 || member.QuotaLimit-member.QuotaUsed > threshold {
 		return
@@ -129,7 +130,7 @@ func checkOrgMemberQuotaThreshold(org *model.Organization, userId int) {
 	title := "您的企业子额度即将用尽"
 	content := "您在企业 {{value}} 的子额度剩余 {{value}}（上限 {{value}}），请联系企业管理员调整。"
 	values := []interface{}{orgAlertDisplayName(org), logger.FormatQuota(member.QuotaLimit - member.QuotaUsed), logger.FormatQuota(member.QuotaLimit)}
-	percent := 100
+	percent := int64(100)
 	if member.QuotaLimit > 0 {
 		percent = member.QuotaUsed * 100 / member.QuotaLimit
 	}

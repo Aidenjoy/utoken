@@ -155,8 +155,8 @@ func TestDesktopUsageLogsHTTP(t *testing.T) {
 		item := body.Data.Items[2]
 		assert.Equal(t, 11, item.PromptTokens)
 		assert.Equal(t, 7, item.CompletionTokens)
-		assert.Equal(t, 5, item.Quota)
-		assert.Equal(t, 9, item.SubscriptionQuota)
+		assert.Equal(t, int64(5), item.Quota)
+		assert.Equal(t, int64(9), item.SubscriptionQuota)
 		assert.Equal(t, "public-key-name", item.TokenName)
 		assert.Equal(t, "public-request", item.RequestID)
 		assert.True(t, item.IsStream)

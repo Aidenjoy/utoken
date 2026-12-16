@@ -44,7 +44,7 @@ type SubscriptionBillingRow struct {
 	TradeNo            string   `json:"trade_no"`
 	PointsRatio        *float64 `json:"points_ratio,omitempty"`
 	GrossProfitPercent *float64 `json:"gross_profit_percent,omitempty"`
-	BaseQuota          *int     `json:"base_quota,omitempty"`
+	BaseQuota          *int64   `json:"base_quota,omitempty"`
 }
 
 // SubscriptionBillingStat keeps spending/refunds scoped to the selected time range.
@@ -115,12 +115,13 @@ func GetSubscriptionBilling(f SubscriptionBillingFilter, page *common.PageInfo) 
 				PlanTitle      string `json:"subscription_plan_title"`
 				SubscriptionId int    `json:"subscription_id"`
 				AdminInfo      struct {
-					BaseQuota          *int     `json:"subscription_base_quota"`
+					BaseQuota          *int64   `json:"subscription_base_quota"`
 					PointsRatio        *float64 `json:"subscription_points_ratio"`
 					GrossProfitPercent *float64 `json:"subscription_gross_profit_percent"`
 				} `json:"admin_info"`
 			}
-			_ = common.UnmarshalJsonStr(l.Other, &other)
+			// 历史行 other 无 money_unit marker，金额键先归一化为 micro 视图再读
+			_ = common.UnmarshalJsonStr(NormalizeLogMoneyStr(l.Other), &other)
 			points := l.SubscriptionQuota
 			if points == 0 {
 				points = l.Quota

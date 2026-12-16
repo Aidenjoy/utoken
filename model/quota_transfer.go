@@ -19,7 +19,7 @@ type QuotaTransfer struct {
 	Id        int   `json:"id"`
 	UserId    int   `json:"user_id" gorm:"type:int;index;not null"`
 	OrgId     int   `json:"org_id" gorm:"type:int;index;not null"`
-	Quota     int   `json:"quota" gorm:"type:int;not null"`
+	Quota     int64 `json:"quota" gorm:"type:bigint;not null"`
 	CreatedAt int64 `json:"created_at" gorm:"autoCreateTime;column:created_at;index"`
 }
 
@@ -34,11 +34,11 @@ func (QuotaTransfer) TableName() string {
 // 条件更新（WHERE quota >= ?）兜住并发，余额不足时整体不生效。
 // 企业侧只做加额，不触碰成员子额度承诺。
 // 返回的池余额取自事务内已加锁的行，可直接用于审计与回显。
-func TransferUserQuotaToOrg(userId int, orgId int, quota int) (int, error) {
+func TransferUserQuotaToOrg(userId int, orgId int, quota int64) (int64, error) {
 	if quota <= 0 {
 		return 0, ErrQuotaTransferInvalid
 	}
-	poolQuota := 0
+	var poolQuota int64
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var org Organization
 		if err := lockForUpdate(tx).Select("id", "status", "quota").
@@ -76,7 +76,7 @@ func TransferUserQuotaToOrg(userId int, orgId int, quota int) (int, error) {
 	// 提交成功后才动 Redis 缓存，与 decreaseUserQuota 保持一致：
 	// 缓存失败只记日志，不回滚已落库的账。
 	gopool.Go(func() {
-		if cacheErr := cacheDecrUserQuota(userId, int64(quota)); cacheErr != nil {
+		if cacheErr := cacheDecrUserQuota(userId, quota); cacheErr != nil {
 			common.SysLog("failed to decrease user quota cache after wallet transfer: " + cacheErr.Error())
 		}
 	})

@@ -55,8 +55,12 @@ import type {
 // 输入，后端同样强制校验）。编辑追加调整记录（原因必填），只提交实际
 // 变化的字段；历史日志金额修正只走显式「重算」。
 
-function round2(value: number): number {
-  return Math.round(value * 100) / 100
+// 回显保留 8 位：金额以 micro 存储，两位取整会让「未改动」判定失真，
+// 也会把与上游对账的尾数在编辑时截掉。
+const ECHO_DECIMALS = 8
+
+function roundAmount(value: number): number {
+  return Number(value.toFixed(ECHO_DECIMALS))
 }
 
 export function ChannelDiscountDialog(props: {
@@ -83,7 +87,7 @@ export function ChannelDiscountDialog(props: {
   const amountEchoOf = (record: ChannelDiscountView | null): string =>
     record && record.effective_amount_quota !== 0
       ? String(
-          round2(quotaToDisplayAmount(record.effective_amount_quota, display))
+          roundAmount(quotaToDisplayAmount(record.effective_amount_quota, display))
         )
       : ''
 

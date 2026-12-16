@@ -110,26 +110,26 @@ func UpdatePendingTopUpStatus(tradeNo string, expectedPaymentProvider string, ta
 	})
 }
 
-// CreditQuota 返回订单应入账的额度（quota）：
+// CreditQuota 返回订单应入账的额度（micro）：
 //   - Creem：Amount 即产品配置的充值额度，原值入账
 //   - Stripe：Money 是经分组倍率换算后的美元数量，* QuotaPerUnit
 //   - 其他（易支付/Waffo 等）：Amount 为美元数量，* QuotaPerUnit
-func (topUp *TopUp) CreditQuota() int {
+func (topUp *TopUp) CreditQuota() int64 {
 	dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
 	switch topUp.PaymentProvider {
 	case PaymentProviderCreem:
-		return int(topUp.Amount)
+		return topUp.Amount
 	case PaymentProviderStripe:
-		return int(decimal.NewFromFloat(topUp.Money).Mul(dQuotaPerUnit).IntPart())
+		return common.QuotaFromDecimal(decimal.NewFromFloat(topUp.Money).Mul(dQuotaPerUnit))
 	default:
-		return int(decimal.NewFromInt(topUp.Amount).Mul(dQuotaPerUnit).IntPart())
+		return common.QuotaFromDecimal(decimal.NewFromInt(topUp.Amount).Mul(dQuotaPerUnit))
 	}
 }
 
 // SettleTopUpCredit 单一入账函数（事务内调用，调用方已持有订单行锁）：
 // 按下单时的 OrgId 快照路由——企业池入账（锁企业行后 quota+）或个人钱包入账。
 // 企业行缺失（下单后被删）时降级入个人钱包并记错误日志，资金不丢失。
-func SettleTopUpCredit(tx *gorm.DB, topUp *TopUp, quota int) error {
+func SettleTopUpCredit(tx *gorm.DB, topUp *TopUp, quota int64) error {
 	if quota <= 0 {
 		return errors.New("无效的充值额度")
 	}
@@ -434,7 +434,7 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 	}
 
 	if settled {
-		RecordTopupLog(topUp.UserId, fmt.Sprintf("使用Creem充值成功，充值额度: %v，支付金额：%.2f", topUp.CreditQuota(), topUp.Money), callerIp, topUp.PaymentMethod, PaymentMethodCreem)
+		RecordTopupLog(topUp.UserId, fmt.Sprintf("使用Creem充值成功，充值额度: %v，支付金额：%.2f", logger.FormatQuota(topUp.CreditQuota()), topUp.Money), callerIp, topUp.PaymentMethod, PaymentMethodCreem)
 	}
 
 	return nil

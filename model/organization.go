@@ -85,13 +85,13 @@ type Organization struct {
 	Status      int    `json:"status" gorm:"type:int;default:1"`
 	OwnerUserId int    `json:"owner_user_id" gorm:"type:int;index;default:0"`
 
-	Quota     int `json:"quota" gorm:"type:int;default:0"`      // 企业额度池余额
-	UsedQuota int `json:"used_quota" gorm:"type:int;default:0"` // 企业额度池累计消耗
+	Quota     int64 `json:"quota" gorm:"type:bigint;default:0"`      // 企业额度池余额
+	UsedQuota int64 `json:"used_quota" gorm:"type:bigint;default:0"` // 企业额度池累计消耗
 
-	WarningThreshold int    `json:"warning_threshold" gorm:"type:int;default:0"` // 企业级额度预警阈值，0=关闭
-	NotifyType       string `json:"notify_type" gorm:"size:32"`                  // 复用 dto.NotifyType*，空=未配置通知渠道
-	NotifyTarget     string `json:"notify_target" gorm:"size:512"`               // email 渠道为分号分隔邮箱列表，webhook 渠道为目标 URL
-	DailyUsageAlert  int    `json:"daily_usage_alert" gorm:"type:int;default:0"` // 日用量告警阈值，0=关闭
+	WarningThreshold int64  `json:"warning_threshold" gorm:"type:bigint;default:0"` // 企业级额度预警阈值（micro），0=关闭
+	NotifyType       string `json:"notify_type" gorm:"size:32"`                   // 复用 dto.NotifyType*，空=未配置通知渠道
+	NotifyTarget     string `json:"notify_target" gorm:"size:512"`                // email 渠道为分号分隔邮箱列表，webhook 渠道为目标 URL
+	DailyUsageAlert  int64  `json:"daily_usage_alert" gorm:"type:bigint;default:0"` // 日用量告警阈值（micro），0=关闭
 	LastAlertAt      int64  `json:"last_alert_at" gorm:"bigint;default:0"`
 	LastDailyAlertAt int64  `json:"last_daily_alert_at" gorm:"bigint;default:0"`
 
@@ -184,8 +184,8 @@ type OrgMember struct {
 	OrgId      int    `json:"org_id" gorm:"type:int;uniqueIndex:idx_org_user,priority:1;index"`
 	UserId     int    `json:"user_id" gorm:"type:int;uniqueIndex:idx_org_user,priority:2;index"`
 	OrgRole    string `json:"org_role" gorm:"size:16"`
-	QuotaLimit int    `json:"quota_limit" gorm:"type:int;default:0"`
-	QuotaUsed  int    `json:"quota_used" gorm:"type:int;default:0"`
+	QuotaLimit int64  `json:"quota_limit" gorm:"type:bigint;default:0"`
+	QuotaUsed  int64  `json:"quota_used" gorm:"type:bigint;default:0"`
 	Status     int    `json:"status" gorm:"type:int;default:1"`
 	// SubUser 标记成员账号由企业内新建（子账号），永远无个人钱包权限；
 	// 既有用户拉入企业的成员为 false。存量数据无法回溯，一律按 false（既有用户）处理。
@@ -208,7 +208,7 @@ func (m *OrgMember) IsEnabled() bool {
 }
 
 // RemainQuota 成员子额度剩余；QuotaLimit<=0 表示不限，返回 -1
-func (m *OrgMember) RemainQuota() int {
+func (m *OrgMember) RemainQuota() int64 {
 	if m == nil || m.QuotaLimit <= 0 {
 		return -1
 	}
@@ -222,7 +222,7 @@ func (m *OrgMember) RemainQuota() int {
 // PromisedQuota 成员子额度对企业池的承诺量：上限剩余（收敛到 0）。
 // 成员端展示的"剩余"必须由企业池兑付，因此全部成员的承诺总额不得超过池余额；
 // QuotaLimit<=0（不限）不承诺具体数额，返回 0，其消费另受池自由余量约束。
-func (m *OrgMember) PromisedQuota() int {
+func (m *OrgMember) PromisedQuota() int64 {
 	if m == nil {
 		return 0
 	}
@@ -230,7 +230,7 @@ func (m *OrgMember) PromisedQuota() int {
 }
 
 // orgMemberPromisedFor 计算给定上限/已用量下的承诺量，0 上限视为不限（无承诺）
-func orgMemberPromisedFor(quotaLimit int, quotaUsed int) int {
+func orgMemberPromisedFor(quotaLimit int64, quotaUsed int64) int64 {
 	if quotaLimit <= 0 {
 		return 0
 	}
@@ -248,8 +248,8 @@ type OrgMemberDetail struct {
 	DisplayName string `json:"display_name" gorm:"column:display_name"`
 	Email       string `json:"email" gorm:"column:email"`
 	UserStatus  int    `json:"user_status" gorm:"column:user_status"`
-	UserQuota   int    `json:"user_quota" gorm:"column:user_quota"`
-	UsedQuota   int    `json:"used_quota" gorm:"column:used_quota"`
+	UserQuota   int64  `json:"user_quota" gorm:"column:user_quota"`
+	UsedQuota   int64  `json:"used_quota" gorm:"column:used_quota"`
 }
 
 // NormalizeOrgName 归一化企业标识：去空白并转小写，作为全局唯一键
@@ -368,7 +368,7 @@ func CreateOrganization(org *Organization) error {
 // 额度未到账"的半成品：调用方（管理员建企业）先前是先落库再校验管理员用户名，
 // 用户名不存在时企业已经提交，重试即报标识被占用且列表多出无主企业。
 // ownerUserId <= 0 表示暂不任命管理员；initialQuota < 0 视为非法参数。
-func CreateOrganizationWithSetup(org *Organization, initialQuota int, ownerUserId int) error {
+func CreateOrganizationWithSetup(org *Organization, initialQuota int64, ownerUserId int) error {
 	if org == nil {
 		return errors.New("organization is nil")
 	}
@@ -883,7 +883,7 @@ func DeleteOrganization(orgId int) error {
 // IncreaseOrgQuota 调整企业额度池余额（管理员充值/调额），delta 可为负。
 // 负向调额不得使余额为负，也不得低于成员子额度已承诺总额：
 // 池余额低于承诺总额会让成员端展示的"剩余"变成池兑付不了的空头数字。
-func IncreaseOrgQuota(orgId int, delta int) error {
+func IncreaseOrgQuota(orgId int, delta int64) error {
 	if orgId <= 0 {
 		return ErrOrgNotFound
 	}
@@ -918,7 +918,7 @@ func IncreaseOrgQuota(orgId int, delta int) error {
 
 // GetOrgQuotaHeadroom 企业池当前还可承诺给成员子额度的余量（池余额-Σ承诺，收敛到 0），
 // 供管理端展示"可分配上限"；成员子额度的新增/上调不得超过该余量。
-func GetOrgQuotaHeadroom(orgId int) (int, error) {
+func GetOrgQuotaHeadroom(orgId int) (int64, error) {
 	org, err := GetOrganizationById(orgId)
 	if err != nil {
 		return 0, err
@@ -1194,7 +1194,7 @@ func UpdateOrgMemberFields(id int, fields map[string]interface{}) error {
 			return err
 		}
 		if raw, ok := fields["quota_limit"]; ok {
-			newLimit, ok := raw.(int)
+			newLimit, ok := raw.(int64)
 			if !ok {
 				return errors.New("invalid quota_limit field type")
 			}
@@ -1450,7 +1450,7 @@ func GetUserOrgWalletPolicy(userId int) (*OrgWalletPolicy, error) {
 
 // getOrgPromisedQuotaTx 汇总企业内全部成员子额度的承诺量（excludeMemberId>0 时排除该成员）。
 // 调用方应已持有企业行锁，保证与并发的调额/扣费串行。
-func getOrgPromisedQuotaTx(tx *gorm.DB, orgId int, excludeMemberId int) (int, error) {
+func getOrgPromisedQuotaTx(tx *gorm.DB, orgId int, excludeMemberId int) (int64, error) {
 	var members []OrgMember
 	query := tx.Model(&OrgMember{}).Where("org_id = ?", orgId)
 	if excludeMemberId > 0 {
@@ -1459,7 +1459,7 @@ func getOrgPromisedQuotaTx(tx *gorm.DB, orgId int, excludeMemberId int) (int, er
 	if err := query.Find(&members).Error; err != nil {
 		return 0, err
 	}
-	total := 0
+	var total int64
 	for i := range members {
 		total += members[i].PromisedQuota()
 	}
@@ -1470,7 +1470,7 @@ func getOrgPromisedQuotaTx(tx *gorm.DB, orgId int, excludeMemberId int) (int, er
 // oldPromised/newPromised 为本次变更成员变更前/后的承诺量（新建成员 oldPromised=0）。
 // 企业已处于超承诺状态（存量脏数据）时只允许不增加该成员承诺量的修改（ratchet），
 // 保证脏数据始终能向下修正回合规，而不是把管理入口整体锁死。
-func checkOrgQuotaCommitmentTx(tx *gorm.DB, org *Organization, excludeMemberId int, oldPromised int, newPromised int) error {
+func checkOrgQuotaCommitmentTx(tx *gorm.DB, org *Organization, excludeMemberId int, oldPromised int64, newPromised int64) error {
 	others, err := getOrgPromisedQuotaTx(tx, org.Id, excludeMemberId)
 	if err != nil {
 		return err
@@ -1487,7 +1487,7 @@ func checkOrgQuotaCommitmentTx(tx *gorm.DB, org *Organization, excludeMemberId i
 // ConsumeOrgQuota 从企业额度池扣减额度，并在同一事务内校验成员子额度。
 // 双条件：企业池余额充足 且 成员 QuotaUsed+quota <= QuotaLimit（QuotaLimit<=0 视为不限）。
 // 任一条件不满足则整体回滚，分别返回 ErrOrgQuotaInsufficient / ErrOrgMemberQuotaExceeded。
-func ConsumeOrgQuota(orgId int, userId int, quota int) error {
+func ConsumeOrgQuota(orgId int, userId int, quota int64) error {
 	if orgId <= 0 {
 		return ErrOrgNotFound
 	}
@@ -1552,7 +1552,7 @@ func ConsumeOrgQuota(orgId int, userId int, quota int) error {
 }
 
 // RefundOrgQuota 把额度退回企业额度池并同步回滚成员子额度用量。
-func RefundOrgQuota(orgId int, userId int, quota int) error {
+func RefundOrgQuota(orgId int, userId int, quota int64) error {
 	if orgId <= 0 {
 		return ErrOrgNotFound
 	}

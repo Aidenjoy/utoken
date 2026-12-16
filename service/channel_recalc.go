@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -166,10 +167,10 @@ type channelRecalcStatKey struct {
 
 // channelRecalcTaskUpdate 任务快照列同步值（以预扣消费行为准）。
 type channelRecalcTaskUpdate struct {
-	paid       int
+	paid       int64
 	ratio      float64
-	receivable int
-	deducted   int
+	receivable int64
+	deducted   int64
 }
 
 func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID string) {
@@ -253,7 +254,7 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 		return
 	}
 
-	deltas := make(map[channelRecalcStatKey]int)
+	deltas := make(map[channelRecalcStatKey]int64)
 	taskUpdates := make(map[string]channelRecalcTaskUpdate)
 
 	for {
@@ -303,6 +304,9 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 			if err := common.UnmarshalJsonStr(log.Other, &other); err != nil {
 				continue
 			}
+			// 历史行 other 无 money_unit marker，金额键是整数 quota；归一化为 micro 视图
+			// 后再读快照，写回时整段 other 已是 micro（marker 随 NormalizeLogMoney 落盘）。
+			model.NormalizeLogMoney(other)
 			adminInfo, _ := other["admin_info"].(map[string]interface{})
 			if adminInfo == nil {
 				adminInfo = map[string]interface{}{}
@@ -361,8 +365,8 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 			} else {
 				// 当前折扣缺失键：不重定价，按既有快照参与累计（保持计数器与行一致）。
 				if hasOldPaid {
-					state.ReceivableCum += int64(oldReceivable)
-					state.DeductedCum += int64(oldDeducted)
+					state.ReceivableCum += oldReceivable
+					state.DeductedCum += oldDeducted
 				} else if inRange && log.Quota != 0 {
 					state.SkippedTotal++
 					if len(state.Skipped) < channelRecalcSkippedLimit {
@@ -385,18 +389,18 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 			}
 
 			// 按序重放余额抵扣（余额 B 不过期；退款行按原消费行快照精确回补）。
-			var deducted int
+			var deducted int64
 			if newReceivable > 0 {
 				balance := credit.TotalQuota - state.ReceivableCum
 				if balance < 0 {
 					balance = 0
 				}
 				deducted = newReceivable
-				if int64(deducted) > balance {
-					deducted = int(balance)
+				if deducted > balance {
+					deducted = balance
 				}
 			} else if newReceivable < 0 {
-				restore := 0
+				var restore int64
 				if taskID != "" {
 					if original, err := model.GetTaskConsumeLogUpstreamPaid(taskID); err == nil && original.Present {
 						restore = original.Deducted
@@ -405,15 +409,15 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 				if restore > 0 {
 					deducted = -restore
 				}
-				if int64(-deducted) > state.DeductedCum {
-					deducted = -int(state.DeductedCum)
+				if -deducted > state.DeductedCum {
+					deducted = -state.DeductedCum
 				}
 				if deducted < newReceivable {
 					deducted = newReceivable
 				}
 			}
-			state.ReceivableCum += int64(newReceivable)
-			state.DeductedCum += int64(deducted)
+			state.ReceivableCum += newReceivable
+			state.DeductedCum += deducted
 			newPaid := newReceivable - deducted
 
 			if !inRange {
@@ -494,7 +498,7 @@ func runChannelRecalcTask(ctx context.Context, task *model.SystemTask, runnerID 
 // applyChannelRecalcSideEffects 把本次运行已写回行的差额同步到 quota_data
 // 聚合与任务快照列（每次运行只写回一次，天然幂等）。失败记入 LastError
 // 但不阻断收尾：日志快照是权威口径，聚合可再次重算修复。
-func applyChannelRecalcSideEffects(state *ChannelRecalcState, channelId int, deltas map[channelRecalcStatKey]int, taskUpdates map[string]channelRecalcTaskUpdate) {
+func applyChannelRecalcSideEffects(state *ChannelRecalcState, channelId int, deltas map[channelRecalcStatKey]int64, taskUpdates map[string]channelRecalcTaskUpdate) {
 	for key, delta := range deltas {
 		updated, err := model.ApplyUpstreamPaidDelta(key.userID, key.username, key.model, key.hour, key.group, key.tokenID, channelId, delta)
 		if err != nil {
@@ -551,7 +555,7 @@ func finishChannelRecalc(ctx context.Context, task *model.SystemTask, runnerID s
 // 历史价格变动）。缓存倍率取日志 other 记录值（计费时口径）。漏算缓存折扣会把
 // 缓存密集型流量官方价放大数量级（历史缺陷：应收虚高十倍），故必须含缓存项。
 // 缺 tokens 或缺价格配置时 ok=false，调用方留空 + 清单，绝不凭空补记。
-func channelRecalcBackfillOfficial(log *model.Log) (int, bool) {
+func channelRecalcBackfillOfficial(log *model.Log) (int64, bool) {
 	if price, ok := ratio_setting.GetModelPrice(log.ModelName, false); ok && price > 0 {
 		return common.QuotaFromFloat(price * common.QuotaPerUnit), true
 	}
@@ -645,20 +649,20 @@ func channelRecalcOtherInt(other map[string]interface{}, key string) int {
 	return 0
 }
 
-// channelRecalcQuotaValue 读取 admin_info 里的 quota 快照值（带符号）。
-// live 路径为 int；JSON 反序列化回来可能是 float64/json.Number，统一走
-// quota 数学 helper；键不存在返回 ok=false，绝不把缺失当 0。
-func channelRecalcQuotaValue(adminInfo map[string]interface{}, key string) (int, bool) {
+// channelRecalcQuotaValue 读取 admin_info 里的金额快照值（带符号，micro 口径）。
+// adminInfo 须已是 micro 视图（调用方先经 model.NormalizeLogMoney 归一化）；
+// 键不存在返回 ok=false，绝不把缺失当 0。
+func channelRecalcQuotaValue(adminInfo map[string]interface{}, key string) (int64, bool) {
 	switch v := adminInfo[key].(type) {
 	case int:
-		return v, true
+		return int64(v), true
 	case int64:
-		return int(v), true
+		return v, true
 	case float64:
-		return common.QuotaRound(v), true
+		return int64(math.Round(v)), true
 	case json.Number:
 		if f, err := v.Float64(); err == nil {
-			return common.QuotaRound(f), true
+			return int64(math.Round(f)), true
 		}
 	}
 	return 0, false

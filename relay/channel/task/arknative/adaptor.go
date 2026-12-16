@@ -227,7 +227,7 @@ func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInf
 }
 
 // AdjustBillingOnComplete 任务完成时按上游响应的实际分辨率重算 seedance 计费（与 doubao 渠道共用逻辑）。
-func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int {
+func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int64 {
 	return doubao.AdjustSeedanceBillingOnComplete(task, taskResult)
 }
 

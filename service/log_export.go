@@ -19,7 +19,7 @@ import (
 // 日志异步导出：使用日志/任务日志按当前筛选条件生成 CSV（UTF-8 BOM，
 // Excel 可直接打开），文件落盘 upload/exports/<taskID>.csv，下载链接 24h
 // 有效，过期文件与陈旧任务行由定时清理任务回收。
-// 金额列为纯数字（6 位小数）、币种单位放表头：带符号单元格会被 Excel
+// 金额列为纯数字（8 位小数）、币种单位放表头：带符号单元格会被 Excel
 // 自动识别为货币格式（仅 2 位小数），0.009146 显示成 ¥0.00。
 // tokens 按原始/计费 × 输入/输出/缓存拆六列，中间缀费率列（同日志页「费率」），
 // 否则看不出原始与计费 tokens 的缩放关系。
@@ -304,11 +304,11 @@ func writeLogExportBatch(writer *csv.Writer, rows [][]string) error {
 // logExportAmount 金额列纯数字（8 位小数，TOKENS 展示为整数额度）。
 // 带货币符号的单元格会被 Excel 自动转成货币格式（仅 2 位小数），
 // 小额费用全显示成 0.00；符号改放表头，单元格保留全精度且可直接求和。
-func logExportAmount(quota int) string {
+func logExportAmount(quota int64) string {
 	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		return strconv.Itoa(quota)
+		return strconv.FormatInt(quota/common.MicroPerQuota, 10)
 	}
-	usd := float64(quota) / common.QuotaPerUnit
+	usd := float64(quota) / common.MicroPerUnit()
 	return strconv.FormatFloat(usd*operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate), 'f', 8, 64)
 }
 
@@ -334,10 +334,10 @@ func logExportUsageRow(log *model.Log) []string {
 	other := map[string]interface{}{}
 	_ = common.UnmarshalJsonStr(log.Other, &other)
 	adminInfo, _ := other["admin_info"].(map[string]interface{})
-	cacheRead, _ := channelRecalcQuotaValue(other, "cache_tokens")
-	cacheCreation, _ := channelRecalcQuotaValue(other, "cache_creation_tokens")
-	cacheWrite5m, _ := channelRecalcQuotaValue(other, "cache_creation_tokens_5m")
-	cacheWrite1h, _ := channelRecalcQuotaValue(other, "cache_creation_tokens_1h")
+	cacheRead := channelRecalcOtherInt(other, "cache_tokens")
+	cacheCreation := channelRecalcOtherInt(other, "cache_creation_tokens")
+	cacheWrite5m := channelRecalcOtherInt(other, "cache_creation_tokens_5m")
+	cacheWrite1h := channelRecalcOtherInt(other, "cache_creation_tokens_1h")
 	cacheWrite := max(cacheCreation, cacheWrite5m+cacheWrite1h)
 	scale, _ := adminInfo["token_rate_scale"].(map[string]interface{})
 	originalPrompt, originalCompletion := log.PromptTokens, log.CompletionTokens
@@ -348,7 +348,7 @@ func logExportUsageRow(log *model.Log) []string {
 		originalCompletion = log.UpstreamCompletionTokens
 	} else if scale != nil {
 		if v, present := channelRecalcQuotaValue(scale, "original_completion_tokens"); present {
-			originalCompletion = v
+			originalCompletion = int(v)
 		}
 	}
 	rate := 1.0
@@ -441,7 +441,7 @@ func logExportTaskRow(task *model.Task) []string {
 }
 
 // logExportDiscountStatus 优惠状态列：窗口内原价 / 余额抵扣 / 余额回补。
-func logExportDiscountStatus(fullPrice bool, deducted int) string {
+func logExportDiscountStatus(fullPrice bool, deducted int64) string {
 	parts := make([]string, 0, 2)
 	if fullPrice {
 		parts = append(parts, "未优惠窗口内")

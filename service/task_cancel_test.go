@@ -13,7 +13,7 @@ import (
 // 取消链路的计费不变量：取消必须全额退还预扣且只退一次；取消是终态，
 // 之后的上游成功结果（轮询/实时查询/补录）不得再结算出第二笔扣费。
 
-func seedCancelFixture(t *testing.T, userID, tokenID, channelID, initQuota, preConsumed, tokenRemain int) *model.Task {
+func seedCancelFixture(t *testing.T, userID, tokenID, channelID int, initQuota, preConsumed, tokenRemain int64) *model.Task {
 	t.Helper()
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-cancel", tokenRemain)
@@ -39,7 +39,7 @@ func TestCancelVideoTask_InFlightRefundsPreConsume(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 40, 40, 40
-	const initQuota, preConsumed, tokenRemain = 10000, 3000, 5000
+	const initQuota, preConsumed, tokenRemain int64 = 10000, 3000, 5000
 
 	task := seedCancelFixture(t, userID, tokenID, channelID, initQuota, preConsumed, tokenRemain)
 
@@ -50,11 +50,11 @@ func TestCancelVideoTask_InFlightRefundsPreConsume(t *testing.T) {
 	reloaded := reloadTask(t, task.ID)
 	assert.EqualValues(t, model.TaskStatusCancelled, reloaded.Status)
 	assert.Equal(t, "100%", reloaded.Progress)
-	assert.Equal(t, 0, reloaded.Quota)
+	assert.Equal(t, int64(0), reloaded.Quota)
 
 	// 预扣全额退回钱包与令牌，used_quota 归零
 	assert.Equal(t, initQuota+preConsumed, getUserQuota(t, userID))
-	assert.Equal(t, 0, getUserUsedQuota(t, userID))
+	assert.Equal(t, int64(0), getUserUsedQuota(t, userID))
 	assert.Equal(t, tokenRemain+preConsumed, getTokenRemainQuota(t, tokenID))
 
 	log := getLastLog(t)
@@ -72,7 +72,7 @@ func TestCancelVideoTask_TwiceRefundsOnce(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 41, 41, 41
-	const initQuota, preConsumed, tokenRemain = 10000, 2500, 4000
+	const initQuota, preConsumed, tokenRemain int64 = 10000, 2500, 4000
 
 	task := seedCancelFixture(t, userID, tokenID, channelID, initQuota, preConsumed, tokenRemain)
 
@@ -96,8 +96,8 @@ func TestCancelVideoTask_AfterSuccessIsNoOp(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 42, 42, 42
-	const initQuota, preConsumed, tokenRemain = 10000, 5000, 8000
-	const actualQuota = 3000
+	const initQuota, preConsumed, tokenRemain int64 = 10000, 5000, 8000
+	const actualQuota int64 = 3000
 
 	task := seedCancelFixture(t, userID, tokenID, channelID, initQuota, preConsumed, tokenRemain)
 
@@ -122,7 +122,7 @@ func TestCancelVideoTask_LosesRaceToPoller(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 43, 43, 43
-	const initQuota, preConsumed, tokenRemain = 10000, 4000, 6000
+	const initQuota, preConsumed, tokenRemain int64 = 10000, 4000, 6000
 
 	task := seedCancelFixture(t, userID, tokenID, channelID, initQuota, preConsumed, tokenRemain)
 
@@ -146,7 +146,7 @@ func TestApplyUpstreamTaskResult_IgnoresResultAfterCancel(t *testing.T) {
 	ctx := context.Background()
 
 	const userID, tokenID, channelID = 44, 44, 44
-	const initQuota, preConsumed, tokenRemain = 10000, 3500, 5000
+	const initQuota, preConsumed, tokenRemain int64 = 10000, 3500, 5000
 
 	task := seedCancelFixture(t, userID, tokenID, channelID, initQuota, preConsumed, tokenRemain)
 
@@ -167,7 +167,7 @@ func TestApplyUpstreamTaskResult_IgnoresResultAfterCancel(t *testing.T) {
 
 	reloaded := reloadTask(t, task.ID)
 	assert.EqualValues(t, model.TaskStatusCancelled, reloaded.Status)
-	assert.Equal(t, 0, reloaded.Quota)
+	assert.Equal(t, int64(0), reloaded.Quota)
 	assert.Equal(t, quotaAfterCancel, getUserQuota(t, userID))
 	assert.Equal(t, tokenRemain+preConsumed, getTokenRemainQuota(t, tokenID))
 	assert.Equal(t, logsAfterCancel, countLogs(t))

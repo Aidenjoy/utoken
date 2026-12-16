@@ -74,7 +74,7 @@ func (a *taskPollingFetchAdaptor) ParseTaskResult([]byte) (*relaycommon.TaskInfo
 	return &relaycommon.TaskInfo{Status: model.TaskStatusInProgress}, nil
 }
 
-func (a *taskPollingFetchAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) int {
+func (a *taskPollingFetchAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) int64 {
 	return 0
 }
 
@@ -335,7 +335,7 @@ func TestUpdateVideoTasksMixedChannelSleepSettings(t *testing.T) {
 // fixedSettleAdaptor 只用于验证 ApplyUpstreamTaskResult 的结算行为：
 // AdjustBillingOnComplete 返回预设实际额度；Apply 不应触发任何上游请求，
 // FetchTask/ParseTaskResult 被调用即 panic 暴露误用。
-type fixedSettleAdaptor struct{ quota int }
+type fixedSettleAdaptor struct{ quota int64 }
 
 func (a *fixedSettleAdaptor) Init(_ *relaycommon.RelayInfo) {}
 
@@ -347,7 +347,7 @@ func (a *fixedSettleAdaptor) ParseTaskResult([]byte) (*relaycommon.TaskInfo, err
 	panic("ApplyUpstreamTaskResult must not call ParseTaskResult")
 }
 
-func (a *fixedSettleAdaptor) AdjustBillingOnComplete(*model.Task, *relaycommon.TaskInfo) int {
+func (a *fixedSettleAdaptor) AdjustBillingOnComplete(*model.Task, *relaycommon.TaskInfo) int64 {
 	return a.quota
 }
 
@@ -362,9 +362,9 @@ func TestApplyUpstreamTaskResultSettlesMissedTerminalTask(t *testing.T) {
 		userID      = 9101
 		tokenID     = 9102
 		channelID   = 9103
-		initQuota   = 10000
-		preConsumed = 3000
-		actualQuota = 1000
+		initQuota int64   = 10000
+		preConsumed int64 = 3000
+		actualQuota int64 = 1000
 		totalTokens = 40594
 	)
 	seedUser(t, userID, initQuota)
@@ -423,9 +423,9 @@ func TestApplyUpstreamTaskResultRefundsFailedTaskOnce(t *testing.T) {
 		userID      = 9201
 		tokenID     = 9202
 		channelID   = 9203
-		initQuota   = 20000
-		preConsumed = 8750
-		tokenRemain = 9000
+		initQuota int64   = 20000
+		preConsumed int64 = 8750
+		tokenRemain int64 = 9000
 	)
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-ark-refund", tokenRemain)
@@ -458,7 +458,7 @@ func TestApplyUpstreamTaskResultRefundsFailedTaskOnce(t *testing.T) {
 	require.NoError(t, model.DB.First(&reloaded, task.ID).Error)
 	assert.EqualValues(t, model.TaskStatusFailure, reloaded.Status)
 	assert.Equal(t, "upstream rejected", reloaded.FailReason)
-	assert.Equal(t, 0, reloaded.Quota, "预扣额度已被退款认领置零")
+	assert.Equal(t, int64(0), reloaded.Quota, "预扣额度已被退款认领置零")
 }
 
 // TestApplyUpstreamTaskResultIgnoresFailureAfterSettledSuccess 锁定补录幂等：
@@ -471,8 +471,8 @@ func TestApplyUpstreamTaskResultIgnoresFailureAfterSettledSuccess(t *testing.T) 
 		userID    = 9301
 		tokenID   = 9302
 		channelID = 9303
-		initQuota = 20000
-		quota     = 5000 // 预扣==实际，结算 delta=0，不产生结算日志
+		initQuota int64 = 20000
+		quota int64     = 5000 // 预扣==实际，结算 delta=0，不产生结算日志
 	)
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-ark-idem", initQuota)
@@ -521,8 +521,8 @@ func TestSettleBackfillsPreConsumeLogUsageOnZeroDelta(t *testing.T) {
 		userID    = 9401
 		tokenID   = 9402
 		channelID = 9403
-		initQuota = 20000
-		quota     = 5000 // 预扣==实际 → delta=0，不写差额日志
+		initQuota int64 = 20000
+		quota int64     = 5000 // 预扣==实际 → delta=0，不写差额日志
 	)
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-ark-backfill", initQuota)
@@ -618,7 +618,7 @@ func TestSplitTaskUsageTokens(t *testing.T) {
 // FetchTask 返回指定 HTTP 状态码与 New API 格式的任务状态；AdjustBillingOnComplete 返回预设实际额度。
 type scriptedResolveAdaptor struct {
 	status   model.TaskStatus
-	quota    int
+	quota    int64
 	httpCode int
 }
 
@@ -641,7 +641,7 @@ func (a *scriptedResolveAdaptor) ParseTaskResult([]byte) (*relaycommon.TaskInfo,
 	return &relaycommon.TaskInfo{Status: string(a.status)}, nil
 }
 
-func (a *scriptedResolveAdaptor) AdjustBillingOnComplete(*model.Task, *relaycommon.TaskInfo) int {
+func (a *scriptedResolveAdaptor) AdjustBillingOnComplete(*model.Task, *relaycommon.TaskInfo) int64 {
 	return a.quota
 }
 
@@ -681,9 +681,9 @@ func TestSweepTimedOutTasksResolvesUpstreamSuccessInsteadOfRefund(t *testing.T) 
 		userID      = 9401
 		tokenID     = 9402
 		channelID   = 9403
-		initQuota   = 20000
-		preConsumed = 3000
-		actualQuota = 1000
+		initQuota int64   = 20000
+		preConsumed int64 = 3000
+		actualQuota int64 = 1000
 	)
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-sweep-ok", initQuota)
@@ -714,7 +714,7 @@ func TestSweepTimedOutTasks404KeepsUnresolvedNoRefund(t *testing.T) {
 	truncate(t)
 	setSweepTestConfig(t, 1, 30, 168)
 
-	const (userID = 9411; tokenID = 9412; channelID = 9413; initQuota = 20000; preConsumed = 3000)
+	const (userID = 9411; tokenID = 9412; channelID = 9413; initQuota int64 = 20000; preConsumed int64 = 3000)
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-sweep-404", initQuota)
 	seedChannel(t, channelID)
@@ -746,7 +746,7 @@ func TestSweepTimedOutTasksCapsToUnresolvedNoRefund(t *testing.T) {
 	truncate(t)
 	setSweepTestConfig(t, 1, 30, 1) // 硬上限 1 小时
 
-	const (userID = 9421; tokenID = 9422; channelID = 9423; initQuota = 20000; preConsumed = 3000)
+	const (userID = 9421; tokenID = 9422; channelID = 9423; initQuota int64 = 20000; preConsumed int64 = 3000)
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-sweep-cap", initQuota)
 	seedChannel(t, channelID)
@@ -780,7 +780,7 @@ func TestSweepTimedOutTasksFlagsWhenChannelDeleted(t *testing.T) {
 	truncate(t)
 	setSweepTestConfig(t, 1, 30, 168)
 
-	const (userID = 9431; tokenID = 9432; channelID = 9433; initQuota = 20000; preConsumed = 3000)
+	const (userID = 9431; tokenID = 9432; channelID = 9433; initQuota int64 = 20000; preConsumed int64 = 3000)
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-sweep-nochannel", initQuota)
 	// 故意不 seedChannel：模拟渠道已被删除

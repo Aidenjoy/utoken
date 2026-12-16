@@ -151,7 +151,7 @@ func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInf
 }
 
 // AdjustBillingOnComplete 任务完成时按上游响应的实际分辨率重算 seedance 计费。
-func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int {
+func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int64 {
 	return AdjustSeedanceBillingOnComplete(task, taskResult)
 }
 
@@ -160,7 +160,7 @@ func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, taskResult *rela
 // 上游自选默认档），此处以响应 resolution + 提交时记录的 hasVideo 重算 video_input 倍率，
 // 更新 BillingContext 后复用 service.ComputeTaskQuotaByTokens（含分组倍率与饱和）计算最终额度。
 // 返回 > 0 时触发差额结算；返回 0 表示保持既有估算（响应缺分辨率 / 不支持 / 未配置倍率）。
-func AdjustSeedanceBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int {
+func AdjustSeedanceBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int64 {
 	if task == nil || taskResult == nil || taskResult.TotalTokens <= 0 {
 		return 0
 	}

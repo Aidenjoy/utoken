@@ -48,7 +48,7 @@ For commercial licensing, please contact support@quantumnous.com
  * - quotaDisplayType: 'CNY'
  * - usdExchangeRate: 7 (1 USD = 7 CNY)
  * - priceRatio: 5 (5 CNY per 1 USD credit)
- * - quotaPerUnit: 500000 (tokens per USD)
+ * - quotaPerUnit: 500000000000 (micro quota per USD; 500000 quota × 1e6)
  *
  * User Flow:
  * 1. Recharge option: 10 USD
@@ -81,6 +81,7 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   useSystemConfigStore,
   DEFAULT_CURRENCY_CONFIG,
+  MICRO_PER_QUOTA,
   type CurrencyConfig,
   type CurrencyDisplayType,
 } from '@/stores/system-config-store'
@@ -131,7 +132,7 @@ type DisplayMeta =
     }
   | {
       kind: 'tokens'
-      /** Number of tokens per USD */
+      /** Micro divisor that turns a stored amount into USD */
       quotaPerUnit: number
     }
 
@@ -381,7 +382,7 @@ export function getCurrencyDisplay() {
  * formatCurrencyFromUSD(10) → "¥70"
  *
  * @example
- * // With quotaDisplayType: 'TOKENS', quotaPerUnit: 500000
+ * // With quotaDisplayType: 'TOKENS', quotaPerUnit: 500000000000
  * formatCurrencyFromUSD(10) → "5,000,000"
  *
  * @example
@@ -409,7 +410,9 @@ export function formatCurrencyFromUSD(
   const merged = mergeOptions(options)
 
   if (meta.kind === 'tokens') {
-    const tokens = amountUSD * config.quotaPerUnit
+    // amountUSD * quotaPerUnit is the stored micro amount; tokens-only display
+    // keeps the historical "quota count" unit, so divide micro back to quota.
+    const tokens = (amountUSD * config.quotaPerUnit) / MICRO_PER_QUOTA
     if (merged.compact) {
       return new Intl.NumberFormat(merged.locale, {
         notation: 'compact',
@@ -481,28 +484,28 @@ export function formatBillingCurrencyFromUSD(
 }
 
 /**
- * Format raw quota values (token units) to display currency.
+ * Format stored amounts (micro quota) to display currency.
  *
- * Converts raw quota/token amounts to USD first, then formats according
- * to display settings. Use when you have quota in token units (e.g., 5000000)
- * and need to display it as currency (e.g., "$10").
+ * Converts a raw stored amount to USD first, then formats according to display
+ * settings. Use when you have a micro quota amount (e.g., 5000000000000) and
+ * need to display it as currency (e.g., "$10").
  *
- * @param quota - Raw quota amount in token units (e.g., 5000000)
+ * @param quota - Stored amount in micro quota (e.g., 5000000000000)
  * @param options - Optional formatting configuration
  * @returns Formatted string with currency symbol or token count
  *
  * @example
- * // With quotaPerUnit: 500000, quotaDisplayType: 'USD'
- * formatQuotaWithCurrency(5000000) → "$10"
+ * // With quotaPerUnit: 500000000000, quotaDisplayType: 'USD'
+ * formatQuotaWithCurrency(5000000000000) → "$10"
  *
  * @example
- * // With quotaPerUnit: 500000, quotaDisplayType: 'CNY', usdExchangeRate: 7
- * formatQuotaWithCurrency(5000000) → "¥70"
+ * // With quotaPerUnit: 500000000000, quotaDisplayType: 'CNY', usdExchangeRate: 7
+ * formatQuotaWithCurrency(5000000000000) → "¥70"
  *
  * @remarks
  * Use this function for:
- * - Raw quota values from database (stored as tokens)
- * - When you need to convert tokens → USD → display currency
+ * - Raw amounts from the database (stored as micro quota)
+ * - When you need to convert micro quota → USD → display currency
  *
  * DO NOT use for:
  * - Values already in USD → use formatCurrencyFromUSD()

@@ -137,9 +137,9 @@ type RelayInfo struct {
 	UserModelDiscount float64
 	// QuotaBeforeUserDiscount 是任务提交时打折前的额度（保留时长/分辨率等乘数），
 	// 仅用于消费日志的「原价」展示，不参与任何资金计算；0 表示无折扣。
-	QuotaBeforeUserDiscount int
+	QuotaBeforeUserDiscount int64
 	UserEmail               string
-	UserQuota               int
+	UserQuota               int64
 	// OrgId / OrgName 是本次请求归属的企业（组织），OrgId=0 表示非企业成员。
 	// 仅用于消费日志 other 与 quota_data 的企业维度统计；实际扣费由
 	// BillingSession 的 OrganizationFunding 决定，两者互不依赖。
@@ -148,7 +148,7 @@ type RelayInfo struct {
 	RelayFormat           types.RelayFormat
 	SendResponseCount     int
 	ReceivedResponseCount int
-	FinalPreConsumedQuota int // 最终预消耗的配额
+	FinalPreConsumedQuota int64 // 最终预消耗的配额
 	// ResponseCacheKey 非空表示本次请求参与响应缓存：命中则直接回放缓存、不打上游，
 	// 未命中则在结算时把响应回写 Redis。由 service.PrepareResponseCache 在预扣费前填充。
 	ResponseCacheKey string
@@ -169,7 +169,7 @@ type RelayInfo struct {
 	// SubscriptionId is the user_subscriptions.id used when BillingSource == "subscription"
 	// SubscriptionGrossProfitPercent 是已选订阅的购买快照，仅用于订阅加价。
 	SubscriptionPointsRatio        float64
-	SubscriptionQuotaBeforeMarkup  int
+	SubscriptionQuotaBeforeMarkup  int64
 	SubscriptionGrossProfitPercent float64
 	SubscriptionId                 int
 	// SubscriptionPreConsumed is the amount pre-consumed on subscription item (quota units or 1)
@@ -513,7 +513,7 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 		UserId:     common.GetContextKeyInt(c, constant.ContextKeyUserId),
 		UsingGroup: common.GetContextKeyString(c, constant.ContextKeyUsingGroup),
 		UserGroup:  common.GetContextKeyString(c, constant.ContextKeyUserGroup),
-		UserQuota:  common.GetContextKeyInt(c, constant.ContextKeyUserQuota),
+		UserQuota:  common.GetContextKeyInt64(c, constant.ContextKeyUserQuota),
 		UserEmail:  common.GetContextKeyString(c, constant.ContextKeyUserEmail),
 		OrgId:      common.GetContextKeyInt(c, constant.ContextKeyUserOrgId),
 

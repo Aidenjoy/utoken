@@ -107,7 +107,7 @@ func TestSumUsedQuotaByUserIds(t *testing.T) {
 	truncateTables(t)
 
 	now := time.Now().Unix()
-	mk := func(uid int, quota int, typ int) *Log {
+	mk := func(uid int, quota int64, typ int) *Log {
 		return &Log{UserId: uid, Type: typ, Quota: quota, CreatedAt: now}
 	}
 	require.NoError(t, DB.Create(mk(1, 100, LogTypeConsume)).Error)
@@ -118,12 +118,12 @@ func TestSumUsedQuotaByUserIds(t *testing.T) {
 
 	stat, err := SumUsedQuotaByUserIds([]int{1, 2}, LogTypeConsume, 0, 0, "", "", "")
 	require.NoError(t, err)
-	assert.Equal(t, 150, stat.Quota)
+	assert.Equal(t, int64(150), stat.Quota)
 
 	// 空 ids → 零值
 	stat, err = SumUsedQuotaByUserIds(nil, LogTypeConsume, 0, 0, "", "", "")
 	require.NoError(t, err)
-	assert.Equal(t, 0, stat.Quota)
+	assert.Equal(t, int64(0), stat.Quota)
 }
 
 // TestMidjourneyGetAllTasksUserIDs 锁定绘图日志的 UserIDs 过滤：非空时只返回范围内

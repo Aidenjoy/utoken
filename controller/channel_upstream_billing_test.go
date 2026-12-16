@@ -126,7 +126,7 @@ func TestUpstreamRechargeRequiresCommercial(t *testing.T) {
 	status := getUpstreamBillingStatus(t, router)
 	assert.Equal(t, model.UpstreamPhaseCommercial, status.Phase)
 	// 推算余额 = 测试额度 10 + 充值 20 − 测试消耗 10 − 正式消耗 2 = 18 USD。
-	assert.Equal(t, common.QuotaFromFloatInt64(18*common.QuotaPerUnit), status.ExpectedBalanceQuota)
+	assert.Equal(t, common.QuotaFromFloat(18*common.QuotaPerUnit), status.ExpectedBalanceQuota)
 
 	var list struct {
 		Success bool `json:"success"`
@@ -137,7 +137,7 @@ func TestUpstreamRechargeRequiresCommercial(t *testing.T) {
 	require.NoError(t, common.Unmarshal(doUpstreamBillingRequest(t, router, http.MethodGet, "/billing/channel/upstream_billing/recharges?channel_id=1", "").Body.Bytes(), &list))
 	require.True(t, list.Success)
 	require.Len(t, list.Data.Items, 1)
-	assert.Equal(t, common.QuotaFromFloatInt64(20*common.QuotaPerUnit), list.Data.Items[0].AmountQuota)
+	assert.Equal(t, common.QuotaFromFloat(20*common.QuotaPerUnit), list.Data.Items[0].AmountQuota)
 	assert.Equal(t, "首充", list.Data.Items[0].Note)
 }
 
@@ -166,8 +166,8 @@ func TestUpstreamReconcileTolerance(t *testing.T) {
 	require.True(t, preview.Success)
 	assert.True(t, preview.Data.NoteRequired)
 	assert.False(t, preview.Data.Saved)
-	assert.Equal(t, common.QuotaFromFloatInt64(2*common.QuotaPerUnit), preview.Data.ToleranceQuota)
-	assert.Equal(t, common.QuotaFromFloatInt64(6*common.QuotaPerUnit), preview.Data.DiffQuota)
+	assert.Equal(t, common.QuotaFromFloat(2*common.QuotaPerUnit), preview.Data.ToleranceQuota)
+	assert.Equal(t, common.QuotaFromFloat(6*common.QuotaPerUnit), preview.Data.DiffQuota)
 
 	// 超容差且无备注：拒绝且不落流水。
 	var rejected reconcileResp
@@ -197,7 +197,7 @@ func TestUpstreamReconcileTolerance(t *testing.T) {
 	require.True(t, list.Success)
 	require.Len(t, list.Data.Items, 2)
 	assert.Equal(t, "上游溢出赠送", list.Data.Items[0].Note)
-	assert.Equal(t, common.QuotaFromFloatInt64(2*common.QuotaPerUnit), list.Data.Items[0].ToleranceQuota)
+	assert.Equal(t, common.QuotaFromFloat(2*common.QuotaPerUnit), list.Data.Items[0].ToleranceQuota)
 	assert.Equal(t, model.UpstreamPhaseTrial, list.Data.Items[0].Phase)
 }
 
@@ -227,7 +227,7 @@ func TestUpstreamCostCountersNotWritable(t *testing.T) {
 
 	var channel model.Channel
 	require.NoError(t, db.First(&channel, 1).Error)
-	assert.Equal(t, common.QuotaFromFloatInt64(6*common.QuotaPerUnit), channel.UpstreamTrialCost)
+	assert.Equal(t, common.QuotaFromFloat(6*common.QuotaPerUnit), channel.UpstreamTrialCost)
 	assert.Zero(t, channel.UpstreamPaidCost)
 	assert.Zero(t, channel.UpstreamCommercialAt)
 }

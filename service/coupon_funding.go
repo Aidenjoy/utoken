@@ -23,11 +23,11 @@ type CouponFunding struct {
 
 func (c *CouponFunding) Source() string { return BillingSourceCoupon }
 
-func (c *CouponFunding) PreConsume(amount int) error {
+func (c *CouponFunding) PreConsume(amount int64) error {
 	if amount <= 0 {
 		return nil
 	}
-	res, err := model.PreConsumeCoupon(c.requestId, c.userId, c.modelName, int64(amount))
+	res, err := model.PreConsumeCoupon(c.requestId, c.userId, c.modelName, amount)
 	if err != nil {
 		return err
 	}
@@ -36,11 +36,11 @@ func (c *CouponFunding) PreConsume(amount int) error {
 	return nil
 }
 
-func (c *CouponFunding) Settle(delta int) error {
+func (c *CouponFunding) Settle(delta int64) error {
 	if delta == 0 {
 		return nil
 	}
-	clamp, err := model.SettleCouponDelta(c.couponId, c.requestId, int64(delta))
+	clamp, err := model.SettleCouponDelta(c.couponId, c.requestId, delta)
 	noteQuotaClamp(c.relayInfo, clamp)
 	return err
 }

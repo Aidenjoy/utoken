@@ -33,6 +33,8 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { formatQuota } from '@/lib/format'
+import { MICRO_PER_QUOTA } from '@/stores/system-config-store'
 
 import {
   SettingsForm,
@@ -157,12 +159,15 @@ export function CheckinSettingsSection({
                       <Input
                         type='number'
                         min={0}
-                        placeholder={t('1000')}
+                        placeholder={String(1000 * MICRO_PER_QUOTA)}
                         {...field}
                       />
                     </FormControl>
                     <FormDescription>
-                      {t('Minimum quota amount awarded for check-in')}
+                      {t(
+                        'Minimum quota amount awarded for check-in ({{formattedQuota}})',
+                        { formattedQuota: formatQuota(field.value) }
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -179,12 +184,15 @@ export function CheckinSettingsSection({
                       <Input
                         type='number'
                         min={0}
-                        placeholder={t('10000')}
+                        placeholder={String(10000 * MICRO_PER_QUOTA)}
                         {...field}
                       />
                     </FormControl>
                     <FormDescription>
-                      {t('Maximum quota amount awarded for check-in')}
+                      {t(
+                        'Maximum quota amount awarded for check-in ({{formattedQuota}})',
+                        { formattedQuota: formatQuota(field.value) }
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

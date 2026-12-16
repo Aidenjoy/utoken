@@ -15,7 +15,7 @@ func TestSumUsedQuotaCouponSplit(t *testing.T) {
 	truncateTables(t)
 
 	now := time.Now().Unix()
-	mk := func(typ int, quota int, subscriptionQuota int, other string) *Log {
+	mk := func(typ int, quota int64, subscriptionQuota int64, other string) *Log {
 		return &Log{UserId: 1, Type: typ, Quota: quota, SubscriptionQuota: subscriptionQuota, CreatedAt: now, Other: other}
 	}
 	require.NoError(t, DB.Create(mk(LogTypeConsume, 100, 0, `{}`)).Error)
@@ -26,9 +26,9 @@ func TestSumUsedQuotaCouponSplit(t *testing.T) {
 
 	stat, err := SumUsedQuota(LogTypeConsume, 0, 0, "", "", "", 0, "")
 	require.NoError(t, err)
-	assert.Equal(t, 130, stat.Quota, "总额口径保持含券")
-	assert.Equal(t, 30, stat.CouponQuota)
-	assert.Equal(t, 50, stat.SubscriptionQuota)
+	assert.Equal(t, int64(130), stat.Quota, "总额口径保持含券")
+	assert.Equal(t, int64(30), stat.CouponQuota)
+	assert.Equal(t, int64(50), stat.SubscriptionQuota)
 }
 
 func TestSumUsedQuotaByUserIdsCouponSplit(t *testing.T) {
@@ -42,8 +42,8 @@ func TestSumUsedQuotaByUserIdsCouponSplit(t *testing.T) {
 
 	stat, err := SumUsedQuotaByUserIds([]int{1}, LogTypeConsume, 0, 0, "", "", "")
 	require.NoError(t, err)
-	assert.Equal(t, 130, stat.Quota)
-	assert.Equal(t, 30, stat.CouponQuota, "范围外用户的券消耗不得计入")
+	assert.Equal(t, int64(130), stat.Quota)
+	assert.Equal(t, int64(30), stat.CouponQuota, "范围外用户的券消耗不得计入")
 
 	stat, err = SumUsedQuotaByUserIds(nil, LogTypeConsume, 0, 0, "", "", "")
 	require.NoError(t, err)
@@ -54,7 +54,7 @@ func TestSumCouponQuotaByUserIds(t *testing.T) {
 	truncateTables(t)
 
 	now := time.Now().Unix()
-	mk := func(uid int, typ int, quota int, other string) *Log {
+	mk := func(uid int, typ int, quota int64, other string) *Log {
 		return &Log{UserId: uid, Type: typ, Quota: quota, CreatedAt: now, Other: other}
 	}
 	require.NoError(t, DB.Create(mk(1, LogTypeConsume, 30, `{"billing_source": "coupon"}`)).Error)
@@ -66,7 +66,7 @@ func TestSumCouponQuotaByUserIds(t *testing.T) {
 
 	sums, err := SumCouponQuotaByUserIds([]int{1, 2})
 	require.NoError(t, err)
-	assert.Equal(t, map[int]int{1: 50, 2: 10}, sums, "只累计范围内用户的消费日志，退款与钱包消耗不计入")
+	assert.Equal(t, map[int]int64{1: 50, 2: 10}, sums, "只累计范围内用户的消费日志，退款与钱包消耗不计入")
 
 	sums, err = SumCouponQuotaByUserIds(nil)
 	require.NoError(t, err)
@@ -99,8 +99,8 @@ func TestLogQuotaDataCouponQuota(t *testing.T) {
 	var rows []QuotaData
 	require.NoError(t, DB.Find(&rows).Error)
 	require.Len(t, rows, 1)
-	assert.Equal(t, 130, rows[0].Quota)
-	assert.Equal(t, 30, rows[0].CouponQuota)
+	assert.Equal(t, int64(130), rows[0].Quota)
+	assert.Equal(t, int64(30), rows[0].CouponQuota)
 
 	adjust := base
 	adjust.Quota = -7
@@ -111,19 +111,19 @@ func TestLogQuotaDataCouponQuota(t *testing.T) {
 
 	require.NoError(t, DB.Find(&rows).Error)
 	require.Len(t, rows, 1, "修正行折回原小时桶")
-	assert.Equal(t, 123, rows[0].Quota)
-	assert.Equal(t, 23, rows[0].CouponQuota)
+	assert.Equal(t, int64(123), rows[0].Quota)
+	assert.Equal(t, int64(23), rows[0].CouponQuota)
 	assert.Equal(t, 2, rows[0].Count, "修正行不计请求次数")
 
 	byUser, err := GetQuotaDataByUserId(1, 3600, 3600)
 	require.NoError(t, err)
 	require.Len(t, byUser, 1)
-	assert.Equal(t, 23, byUser[0].CouponQuota)
+	assert.Equal(t, int64(23), byUser[0].CouponQuota)
 
 	byRank, err := GetQuotaDataGroupByUser(3600, 3600, 0)
 	require.NoError(t, err)
 	require.Len(t, byRank, 1)
-	assert.Equal(t, 23, byRank[0].CouponQuota)
+	assert.Equal(t, int64(23), byRank[0].CouponQuota)
 }
 
 // 账单中心金额台账：ConsumeQuota 含券不变，CouponQuota 单列消费日志中的券消耗；
@@ -133,7 +133,7 @@ func TestGetBillingConsumptionCouponStat(t *testing.T) {
 	require.NoError(t, DB.AutoMigrate(&Organization{}))
 
 	now := time.Now().Unix()
-	mk := func(typ int, quota int, subscriptionQuota int, other string) *Log {
+	mk := func(typ int, quota int64, subscriptionQuota int64, other string) *Log {
 		return &Log{UserId: 1, Type: typ, Quota: quota, SubscriptionQuota: subscriptionQuota, CreatedAt: now, Other: other}
 	}
 	require.NoError(t, DB.Create(mk(LogTypeConsume, 100, 0, `{}`)).Error)

@@ -20,9 +20,9 @@ func TestApplyUserModelDiscountSettlement(t *testing.T) {
 	tests := []struct {
 		name            string
 		relayInfo       *relaycommon.RelayInfo
-		quota           int
-		wantQuota       int
-		wantQuotaBefore int
+		quota           int64
+		wantQuota       int64
+		wantQuotaBefore int64
 	}{
 		{
 			name:            "命中 8 折",
@@ -90,13 +90,13 @@ func TestAppendModelDiscountInfo(t *testing.T) {
 	other := map[string]interface{}{"model_ratio": 2.0}
 	appendModelDiscountInfo(other, 0.8, 1000)
 	assert.InDelta(t, 0.8, other["discount"], 1e-9)
-	assert.Equal(t, 1000, other["original_quota"])
+	assert.Equal(t, int64(1000), other["original_quota"])
 
 	// 未打折：不写任何字段，避免日志膨胀。
 	for _, tt := range []struct {
 		name        string
 		discount    float64
-		quotaBefore int
+		quotaBefore int64
 	}{
 		{name: "无折前额度", discount: 0.8, quotaBefore: 0},
 		{name: "折扣为 1", discount: 1, quotaBefore: 1000},
@@ -134,7 +134,7 @@ func TestTaskUserDiscountFlowsThroughBillingSnapshot(t *testing.T) {
 		"group_ratio_setting.group_ratio": `{"default":1}`,
 	}))
 
-	const baseQuota = 27_720_000 // 1M tokens × modelRatio 27.72
+	const baseQuota int64 = 27_720_000_000_000 // 1M tokens × modelRatio 27.72（micro）
 
 	t.Run("快照中的用户折扣参与结算", func(t *testing.T) {
 		task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
@@ -223,7 +223,7 @@ func TestModelDiscountsPersistOnUserRow(t *testing.T) {
 }
 
 // seedDiscountUser 创建指定用户名（username、aff_code 均带唯一索引）的用户，用于多用户对比场景。
-func seedDiscountUser(t *testing.T, id int, username string, quota int) {
+func seedDiscountUser(t *testing.T, id int, username string, quota int64) {
 	t.Helper()
 	user := &model.User{
 		Id:       id,
@@ -278,7 +278,7 @@ func TestRefundLogCarriesDiscountOriginalQuota(t *testing.T) {
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	require.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, 625_000, log.Quota)
+	assert.Equal(t, int64(625_000), log.Quota)
 
 	other := map[string]interface{}{}
 	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
@@ -306,7 +306,7 @@ func TestSettleDeltaLogCarriesDiscountOriginalQuota(t *testing.T) {
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	require.Equal(t, model.LogTypeRefund, log.Type)
-	assert.Equal(t, 500_000, log.Quota)
+	assert.Equal(t, int64(500_000), log.Quota)
 
 	other := map[string]interface{}{}
 	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))

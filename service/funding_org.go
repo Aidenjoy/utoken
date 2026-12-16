@@ -17,7 +17,7 @@ type OrganizationFunding struct {
 	orgId    int
 	userId   int // 成员用户 id，用于同步 org_members.quota_used
 	orgName  string
-	consumed int // 已预扣（含 Reserve 追加）的企业额度，Refund 时按此退还
+	consumed int64 // 已预扣（含 Reserve 追加）的企业额度，Refund 时按此退还
 }
 
 func (o *OrganizationFunding) Source() string { return BillingSourceOrganization }
@@ -28,7 +28,7 @@ func (o *OrganizationFunding) OrgId() int { return o.orgId }
 // OrgName 返回企业标识（organizations.name），仅用于日志展示。
 func (o *OrganizationFunding) OrgName() string { return o.orgName }
 
-func (o *OrganizationFunding) PreConsume(amount int) error {
+func (o *OrganizationFunding) PreConsume(amount int64) error {
 	if amount <= 0 {
 		return nil
 	}
@@ -39,7 +39,7 @@ func (o *OrganizationFunding) PreConsume(amount int) error {
 	return nil
 }
 
-func (o *OrganizationFunding) Settle(delta int) error {
+func (o *OrganizationFunding) Settle(delta int64) error {
 	if delta == 0 {
 		return nil
 	}

@@ -25,12 +25,12 @@ const (
 	BatchUpdateTypeCount // if you add a new type, you need to add a new map and a new lock
 )
 
-var batchUpdateStores []map[int]int
+var batchUpdateStores []map[int]int64
 var batchUpdateLocks []sync.Mutex
 
 func init() {
 	for i := 0; i < BatchUpdateTypeCount; i++ {
-		batchUpdateStores = append(batchUpdateStores, make(map[int]int))
+		batchUpdateStores = append(batchUpdateStores, make(map[int]int64))
 		batchUpdateLocks = append(batchUpdateLocks, sync.Mutex{})
 	}
 }
@@ -44,7 +44,7 @@ func InitBatchUpdater() {
 	})
 }
 
-func addNewRecord(type_ int, id int, value int) {
+func addNewRecord(type_ int, id int, value int64) {
 	// Redis 可用时增量只写入 Redis 累加器：跨节点可见、进程崩溃不丢失，
 	// 且同一笔增量只存在于一个累加器，刷写合并本地与远端时不会重复计费。
 	if enqueueBatchDeltaToRedis(type_, id, value) {
@@ -58,8 +58,8 @@ func addNewRecord(type_ int, id int, value int) {
 // 余额判定为「DB 余额 + 已排队未刷写的 delta」，因此连续两次扣减不会
 // 因为刷写尚未发生而被重复放行（DB 余额在刷写前不会变化）。
 // DB 读放在锁外执行，避免 I/O 阻塞同类型的其他扣减。
-func tryQueueUserQuotaDecrease(userId int, quota int) bool {
-	remain := 0
+func tryQueueUserQuotaDecrease(userId int, quota int64) bool {
+	var remain int64
 	readFailed := false
 	if err := DB.Model(&User{}).Where("id = ?", userId).Select("quota").Find(&remain).Error; err != nil {
 		// 查询失败：放行排队，由刷写阶段的带保护扣减兜底
@@ -70,8 +70,8 @@ func tryQueueUserQuotaDecrease(userId int, quota int) bool {
 
 // tryQueueTokenQuotaDecrease 批量模式下原子地检查令牌余额并排队扣减。
 // 余额判定与 tryQueueUserQuotaDecrease 同理，计入已排队的 delta。
-func tryQueueTokenQuotaDecrease(tokenId int, quota int) bool {
-	remain := 0
+func tryQueueTokenQuotaDecrease(tokenId int, quota int64) bool {
+	var remain int64
 	readFailed := false
 	if err := DB.Model(&Token{}).Where("id = ?", tokenId).Select("remain_quota").Find(&remain).Error; err != nil {
 		readFailed = true
@@ -83,7 +83,7 @@ func tryQueueTokenQuotaDecrease(tokenId int, quota int) bool {
 //
 // Redis 可用时判定与入队由 Lua 脚本原子完成，Redis 累加器汇聚所有节点的
 // 在途 delta，跨节点预检查互相可见；Redis 故障时降级为进程内累加器判定。
-func tryQueueBatchDecrease(type_ int, id int, remain int, quota int, readFailed bool) bool {
+func tryQueueBatchDecrease(type_ int, id int, remain int64, quota int64, readFailed bool) bool {
 	if readFailed {
 		// 无法预检查余额：直接排队，由刷写阶段的带保护扣减兜底
 		if !enqueueBatchDeltaToRedis(type_, id, -quota) {
@@ -146,15 +146,15 @@ func batchUpdate() {
 	// 本地累加器仅含 Redis 故障期间降级的残留 delta，同一笔增量只存在
 	// 于一处，合并不会重复计费。Redis 是跨节点共享的，任一节点都可以
 	// 安全地取走并刷写（取值即清零，其他节点不会再取到同一批 delta）。
-	localStores := make([]map[int]int, BatchUpdateTypeCount)
+	localStores := make([]map[int]int64, BatchUpdateTypeCount)
 	for i := 0; i < BatchUpdateTypeCount; i++ {
 		batchUpdateLocks[i].Lock()
 		localStores[i] = batchUpdateStores[i]
-		batchUpdateStores[i] = make(map[int]int)
+		batchUpdateStores[i] = make(map[int]int64)
 		batchUpdateLocks[i].Unlock()
 	}
 
-	stores := make([]map[int]int, BatchUpdateTypeCount)
+	stores := make([]map[int]int64, BatchUpdateTypeCount)
 	for i := 0; i < BatchUpdateTypeCount; i++ {
 		stores[i] = mergeBatchDeltas(localStores[i], drainRedisPendingDeltas(i))
 	}
@@ -214,8 +214,8 @@ func batchUpdate() {
 
 // batchFlushUserUpdates 安全地刷写用户额度/已用/请求数批量更新。
 // 当 userQuotaDelta 为负数（扣费）时，使用 WHERE quota >= ? 保护，防止并发超扣。
-func batchFlushUserUpdates(userId int, userQuotaDelta int, usedQuotaDelta int, requestCountDelta int, subscriptionCounts ...int) {
-	subscriptionCount := 0
+func batchFlushUserUpdates(userId int, userQuotaDelta int64, usedQuotaDelta int64, requestCountDelta int64, subscriptionCounts ...int64) {
+	var subscriptionCount int64
 	if len(subscriptionCounts) > 0 {
 		subscriptionCount = subscriptionCounts[0]
 	}
@@ -282,12 +282,12 @@ func batchDeltaRedisKey(type_ int) string {
 //
 // 直接用 RDB.HIncrBy 而非 common.RedisHIncrBy：后者只在 key 已存在 TTL 时
 // 才真正写入，而累加器 key 是无 TTL 的常驻键，用它会静默不写入。
-func enqueueBatchDeltaToRedis(type_ int, id int, value int) bool {
+func enqueueBatchDeltaToRedis(type_ int, id int, value int64) bool {
 	if !common.RedisEnabled {
 		return false
 	}
 	ctx := context.Background()
-	if err := common.RDB.HIncrBy(ctx, batchDeltaRedisKey(type_), strconv.Itoa(id), int64(value)).Err(); err != nil {
+	if err := common.RDB.HIncrBy(ctx, batchDeltaRedisKey(type_), strconv.Itoa(id), value).Err(); err != nil {
 		common.SysLog(fmt.Sprintf("failed to enqueue batch delta to redis (type=%d, id=%d): %v", type_, id, err))
 		return false
 	}
@@ -295,7 +295,7 @@ func enqueueBatchDeltaToRedis(type_ int, id int, value int) bool {
 }
 
 // addLocalBatchDelta 把一笔增量写入进程内累加器（Redis 不可用时的降级路径）。
-func addLocalBatchDelta(type_ int, id int, value int) {
+func addLocalBatchDelta(type_ int, id int, value int64) {
 	batchUpdateLocks[type_].Lock()
 	batchUpdateStores[type_][id] += value
 	batchUpdateLocks[type_].Unlock()
@@ -314,7 +314,7 @@ redis.call('HINCRBY', KEYS[1], ARGV[1], -tonumber(ARGV[3]))
 return 1
 `)
 
-func tryQueueBatchDecreaseRedis(type_ int, id int, balance int, quota int) (bool, error) {
+func tryQueueBatchDecreaseRedis(type_ int, id int, balance int64, quota int64) (bool, error) {
 	ctx := context.Background()
 	queued, err := tryQueueBatchDecreaseScript.
 		Run(ctx, common.RDB, []string{batchDeltaRedisKey(type_)}, id, balance, quota).
@@ -339,8 +339,8 @@ return fields
 // drainRedisPendingDeltas 原子取出并清空某类型的全部待刷写增量。
 // 执行失败时返回空：delta 仍留在 Redis 中，下一轮刷写重试；若脚本实际
 // 已执行但响应丢失，该批 delta 会丢失，属极端网络故障取舍。
-func drainRedisPendingDeltas(type_ int) map[int]int {
-	result := map[int]int{}
+func drainRedisPendingDeltas(type_ int) map[int]int64 {
+	result := map[int]int64{}
 	if !common.RedisEnabled {
 		return result
 	}
@@ -357,7 +357,7 @@ func drainRedisPendingDeltas(type_ int) map[int]int {
 		field, _ := values[i].(string)
 		raw, _ := values[i+1].(string)
 		id, idErr := strconv.Atoi(field)
-		value, valueErr := strconv.Atoi(raw)
+		value, valueErr := strconv.ParseInt(raw, 10, 64)
 		if idErr != nil || valueErr != nil {
 			common.SysLog(fmt.Sprintf("skipped malformed batch delta (key=%s, field=%s, value=%s)", key, field, raw))
 			continue
@@ -382,12 +382,12 @@ func hasRedisPendingDeltas() bool {
 }
 
 // mergeBatchDeltas 合并本地与 Redis 两路增量（同 ID 相加）。
-func mergeBatchDeltas(local map[int]int, remote map[int]int) map[int]int {
+func mergeBatchDeltas(local map[int]int64, remote map[int]int64) map[int]int64 {
 	if len(remote) == 0 {
 		return local
 	}
 	if local == nil {
-		local = make(map[int]int, len(remote))
+		local = make(map[int]int64, len(remote))
 	}
 	for id, value := range remote {
 		local[id] += value

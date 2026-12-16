@@ -44,7 +44,7 @@ type textQuotaSummary struct {
 	CacheCreationRatio       float64
 	CacheCreationRatio5m     float64
 	CacheCreationRatio1h     float64
-	Quota                    int
+	Quota                    int64
 	// OfficialQuota 纯模型官方价（不含分组倍率/附加费/用户折扣），供上游支付快照。
 	OfficialQuota            decimal.Decimal
 	IsClaudeUsageSemantic    bool
@@ -153,7 +153,7 @@ func noteQuotaClamp(relayInfo *relaycommon.RelayInfo, clamp *common.QuotaClamp) 
 	}
 }
 
-func composeTieredTextQuota(relayInfo *relaycommon.RelayInfo, summary textQuotaSummary, tieredQuota int, tieredResult *billingexpr.TieredResult) int {
+func composeTieredTextQuota(relayInfo *relaycommon.RelayInfo, summary textQuotaSummary, tieredQuota int64, tieredResult *billingexpr.TieredResult) int64 {
 	if summary.ToolCallSurchargeQuota.IsZero() {
 		return tieredQuota
 	}
@@ -169,10 +169,11 @@ func composeTieredTextQuota(relayInfo *relaycommon.RelayInfo, summary textQuotaS
 	}
 
 	// Saturate the final sum, not just the surcharge: tieredQuota can be near
-	// MaxQuota and adding the surcharge could push the total past the int32
-	// quota policy bound (persisted quota columns are 32-bit).
-	total, clamp := common.QuotaFromDecimalChecked(
-		decimal.NewFromInt(int64(tieredQuota)).Add(summary.ToolCallSurchargeQuota),
+	// MaxQuota and adding the surcharge could push the total past the quota
+	// policy bound (persisted quota columns are 32-bit quota worth of micro).
+	total, clamp := common.MicroFromDecimal(
+		decimal.NewFromInt(tieredQuota).
+			Add(summary.ToolCallSurchargeQuota.Mul(decimal.NewFromInt(common.MicroPerQuota))),
 	)
 	noteQuotaClamp(relayInfo, clamp)
 	return total
@@ -256,7 +257,8 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 			noteQuotaClamp(relayInfo, clamp)
 			summary.Quota = quota
 			if official, _, okOfficial := billing_setting.ComputeSeedreamQuota(summary.ModelName, usage.InputImages, usage.GeneratedImages, 1); okOfficial {
-				summary.OfficialQuota = decimal.NewFromInt(int64(official))
+				// OfficialQuota 保持 quota 单位（供上游快照换算），micro 精确折回。
+				summary.OfficialQuota = decimal.NewFromInt(official).Div(decimal.NewFromInt(common.MicroPerQuota))
 			}
 			return summary
 		}
@@ -336,7 +338,7 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	if summary.TotalTokens == 0 {
 		summary.Quota = 0
 	} else if !ratio.IsZero() && summary.Quota == 0 {
-		summary.Quota = 1
+		summary.Quota = common.MicroPerQuota
 	}
 
 	return summary
@@ -363,7 +365,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 
 	adminRejectReason := common.GetContextKeyString(ctx, constant.ContextKeyAdminRejectReason)
 	summary := calculateTextQuotaSummary(ctx, relayInfo, usage)
-	quotaBeforeDiscount := 0
+	var quotaBeforeDiscount int64
 
 	var tieredResult *billingexpr.TieredResult
 	tieredBillingApplied := false
@@ -387,26 +389,51 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	summary.Quota, quotaBeforeDiscount = applyUserModelDiscount(relayInfo, summary.Quota)
 	summary.Quota = ApplySubscriptionMarkup(relayInfo, summary.Quota)
 
+	// 工具附加费按 quota 口径算出（与 calculateTextToolCallSurcharge 同式），
+	// 展示前统一换算成 micro 再格式化为 8 位金额，避免与日志金额列差 1e6 倍。
 	if summary.WebSearchCallCount > 0 {
-		extraContent = append(extraContent, fmt.Sprintf("Web Search 调用 %d 次，调用花费 %s", summary.WebSearchCallCount, decimal.NewFromFloat(summary.WebSearchPrice).Mul(decimal.NewFromInt(int64(summary.WebSearchCallCount))).Div(decimal.NewFromInt(1000)).Mul(decimal.NewFromFloat(summary.GroupRatio)).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).String()))
+		webSearchQuota := decimal.NewFromFloat(summary.WebSearchPrice).
+			Mul(decimal.NewFromInt(int64(summary.WebSearchCallCount))).
+			Div(decimal.NewFromInt(1000)).
+			Mul(decimal.NewFromFloat(summary.GroupRatio)).
+			Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+		extraContent = append(extraContent, fmt.Sprintf("Web Search 调用 %d 次，调用花费 %s", summary.WebSearchCallCount, logger.FormatQuota(common.QuotaFromDecimal(webSearchQuota))))
 	}
 	if summary.ClaudeWebSearchCallCount > 0 {
-		extraContent = append(extraContent, fmt.Sprintf("Claude Web Search 调用 %d 次，调用花费 %s", summary.ClaudeWebSearchCallCount, decimal.NewFromFloat(summary.ClaudeWebSearchPrice).Div(decimal.NewFromInt(1000)).Mul(decimal.NewFromFloat(summary.GroupRatio)).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).Mul(decimal.NewFromInt(int64(summary.ClaudeWebSearchCallCount))).String()))
+		claudeWebSearchQuota := decimal.NewFromFloat(summary.ClaudeWebSearchPrice).
+			Div(decimal.NewFromInt(1000)).
+			Mul(decimal.NewFromFloat(summary.GroupRatio)).
+			Mul(decimal.NewFromFloat(common.QuotaPerUnit)).
+			Mul(decimal.NewFromInt(int64(summary.ClaudeWebSearchCallCount)))
+		extraContent = append(extraContent, fmt.Sprintf("Claude Web Search 调用 %d 次，调用花费 %s", summary.ClaudeWebSearchCallCount, logger.FormatQuota(common.QuotaFromDecimal(claudeWebSearchQuota))))
 	}
 	if summary.FileSearchCallCount > 0 {
-		extraContent = append(extraContent, fmt.Sprintf("File Search 调用 %d 次，调用花费 %s", summary.FileSearchCallCount, decimal.NewFromFloat(summary.FileSearchPrice).Mul(decimal.NewFromInt(int64(summary.FileSearchCallCount))).Div(decimal.NewFromInt(1000)).Mul(decimal.NewFromFloat(summary.GroupRatio)).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).String()))
+		fileSearchQuota := decimal.NewFromFloat(summary.FileSearchPrice).
+			Mul(decimal.NewFromInt(int64(summary.FileSearchCallCount))).
+			Div(decimal.NewFromInt(1000)).
+			Mul(decimal.NewFromFloat(summary.GroupRatio)).
+			Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+		extraContent = append(extraContent, fmt.Sprintf("File Search 调用 %d 次，调用花费 %s", summary.FileSearchCallCount, logger.FormatQuota(common.QuotaFromDecimal(fileSearchQuota))))
 	}
 	if summary.AudioInputPrice > 0 && summary.AudioTokens > 0 {
-		extraContent = append(extraContent, fmt.Sprintf("Audio Input 花费 %s", decimal.NewFromFloat(summary.AudioInputPrice).Div(decimal.NewFromInt(1000000)).Mul(decimal.NewFromInt(int64(summary.AudioTokens))).Mul(decimal.NewFromFloat(summary.GroupRatio)).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).String()))
+		audioInputQuota := decimal.NewFromFloat(summary.AudioInputPrice).
+			Div(decimal.NewFromInt(1000000)).
+			Mul(decimal.NewFromInt(int64(summary.AudioTokens))).
+			Mul(decimal.NewFromFloat(summary.GroupRatio)).
+			Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+		extraContent = append(extraContent, fmt.Sprintf("Audio Input 花费 %s", logger.FormatQuota(common.QuotaFromDecimal(audioInputQuota))))
 	}
 	if summary.ImageGenerationCallPrice > 0 {
-		extraContent = append(extraContent, fmt.Sprintf("Image Generation Call 花费 %s", decimal.NewFromFloat(summary.ImageGenerationCallPrice).Mul(decimal.NewFromFloat(summary.GroupRatio)).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).String()))
+		imageCallQuota := decimal.NewFromFloat(summary.ImageGenerationCallPrice).
+			Mul(decimal.NewFromFloat(summary.GroupRatio)).
+			Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+		extraContent = append(extraContent, fmt.Sprintf("Image Generation Call 花费 %s", logger.FormatQuota(common.QuotaFromDecimal(imageCallQuota))))
 	}
 
 	// 缓存命中：本次没有请求上游，因此不扣费。把「本应扣多少」留到 other.cache_saved_quota，
 	// 企业报表据此统计命中率与节省额度；quota 归零后 SettleBilling 不会产生任何资金变动
 	// （命中路径在预扣费之前就已返回，relayInfo.Billing 为 nil）。
-	savedQuota := 0
+	var savedQuota int64
 	if relayInfo.CacheHit {
 		savedQuota = summary.Quota
 		summary.Quota = 0

@@ -111,9 +111,9 @@ func taskIsOrganization(task *model.Task) bool {
 
 // taskAdjustFunding 调整任务的资金来源（钱包、订阅、企业池或代金券），delta > 0 表示扣费，delta < 0 表示退还。
 // 返回的 QuotaClamp 非 nil 表示券结算发生饱和钳制，调用方须写入日志 admin_info 供审计。
-func taskAdjustFunding(task *model.Task, delta int) (*common.QuotaClamp, error) {
+func taskAdjustFunding(task *model.Task, delta int64) (*common.QuotaClamp, error) {
 	if taskIsSubscription(task) {
-		return nil, model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
+		return nil, model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, delta)
 	}
 	if task.PrivateData.BillingSource == BillingSourceOrganization {
 		// 企业计费的差额/退款必须回到企业池并同步成员子额度用量，
@@ -141,7 +141,7 @@ func taskAdjustFunding(task *model.Task, delta int) (*common.QuotaClamp, error) 
 			return nil, fmt.Errorf("task %s billed by coupon but coupon id missing", task.TaskID)
 		}
 		// requestId 留空：record.post_delta 只跟踪请求级结算，任务差额单独走券余额。
-		return model.SettleCouponDelta(task.PrivateData.CouponId, "", int64(delta))
+		return model.SettleCouponDelta(task.PrivateData.CouponId, "", delta)
 	}
 	if delta > 0 {
 		return nil, model.DecreaseUserQuota(task.UserId, delta, false)
@@ -152,7 +152,7 @@ func taskAdjustFunding(task *model.Task, delta int) (*common.QuotaClamp, error) 
 // taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
 // 无限额度令牌没有余额上限，跳过令牌级调整（与预扣费旁路对称），
 // 否则结算会把 remain_quota 越扣越负、退费又把它抬回，账目无意义且会触发余额不足告警。
-func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) {
+func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int64) {
 	if taskIsSubscription(task) || task.PrivateData.TokenId <= 0 || delta == 0 {
 		return
 	}
@@ -176,7 +176,7 @@ func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) {
 // 差额结算的资金调整（补扣/退款）失败会导致账目不平：补扣失败平台少收钱，
 // 退款失败用户被多扣。这类失败通常是瞬时故障（DB 连接抖动、行锁超时），
 // 重试可解决；重试耗尽则记录 recovery 日志，供管理员按 task_id 人工对账。
-func settleTaskFundingWithRetry(ctx context.Context, task *model.Task, delta int) (*common.QuotaClamp, error) {
+func settleTaskFundingWithRetry(ctx context.Context, task *model.Task, delta int64) (*common.QuotaClamp, error) {
 	const maxAttempts = 3
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
@@ -276,13 +276,15 @@ func taskModelName(task *model.Task) string {
 // 这些日志的 quota 已是折后差额，而 taskBillingOther 只暴露 discount 不写
 // original_quota，前端「原价」列会回退为「原价 = 费用」，使退款行原价显示成
 // 折后额、与「折扣」列不自洽（预扣行却带折前原价，上下两行对不上）。
-// 折前差额 = 折后差额 / discount；复用 appendModelDiscountInfo 的 NaN/边界守卫。
-func attachTaskLogDiscountOriginal(other map[string]interface{}, logQuota int) {
+// 折前差额 = 折后差额 / discount；两端都是 micro，除法不引入单位换算。
+// 复用 appendModelDiscountInfo 的 NaN/边界守卫。
+func attachTaskLogDiscountOriginal(other map[string]interface{}, logQuota int64) {
 	discount, ok := other["discount"].(float64)
 	if !ok || logQuota <= 0 {
 		return
 	}
-	appendModelDiscountInfo(other, discount, int(math.Round(float64(logQuota)/discount)))
+	original, _ := common.MicroFromDecimal(decimal.NewFromInt(logQuota).Div(decimal.NewFromFloat(discount)))
+	appendModelDiscountInfo(other, discount, original)
 }
 
 // RefundTaskQuota 统一的任务失败退款逻辑。
@@ -416,7 +418,7 @@ func CancelVideoTask(ctx context.Context, task *model.Task) (model.TaskStatus, e
 // promptTokens/completionTokens 为上游返回的实际 token 用量（未知时传 0），
 // 随差额结算日志落库，使日志页 Tokens 列能展示任务真实消耗。
 // clamps 可选：若计算 actualQuota 时发生额度饱和，将其记入日志 admin_info（仅管理员可见）。
-func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int, reason string, promptTokens, completionTokens int, clamps ...*common.QuotaClamp) {
+func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int64, reason string, promptTokens, completionTokens int, clamps ...*common.QuotaClamp) {
 	if actualQuota <= 0 {
 		return
 	}
@@ -463,7 +465,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	}
 
 	var logType int
-	var logQuota int
+	var logQuota int64
 	if quotaDelta > 0 {
 		logType = model.LogTypeConsume
 		logQuota = quotaDelta
@@ -534,7 +536,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 // 供 adaptor.AdjustBillingOnComplete 复用同一套分组倍率解析与饱和转换，避免重复实现计费公式。
 // 调用前若需按响应分辨率重算 seedance 倍率，应先更新 task 的 BillingContext.OtherRatios。
 // 返回 (quota, ok)：ok=false 表示模型未配置倍率或分组信息缺失，调用方应放弃重算。
-func ComputeTaskQuotaByTokens(task *model.Task, totalTokens int) (int, bool) {
+func ComputeTaskQuotaByTokens(task *model.Task, totalTokens int) (int64, bool) {
 	quota, _, _, ok := computeTaskQuotaByTokens(task, totalTokens)
 	return quota, ok
 }
@@ -545,7 +547,7 @@ func ComputeTaskQuotaByTokens(task *model.Task, totalTokens int) (int, bool) {
 // 快照 OtherRatios 中的 "seconds" 键被跳过（秒数已显式传入，避免重复计秒），
 // user_discount 等其它附加倍率保留。seconds 钳制到 MaxTaskDurationSeconds，
 // 防止上游返回荒谬时长溢出成负数。返回 (quota, ok)：ok=false 表示输入无效或分组信息缺失。
-func ComputeTaskQuotaBySeconds(task *model.Task, seconds float64, pricePerSecond float64) (int, bool) {
+func ComputeTaskQuotaBySeconds(task *model.Task, seconds float64, pricePerSecond float64) (int64, bool) {
 	if seconds <= 0 || pricePerSecond <= 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) ||
 		math.IsNaN(pricePerSecond) || math.IsInf(pricePerSecond, 0) {
 		return 0, false
@@ -590,7 +592,7 @@ func ComputeTaskQuotaBySeconds(task *model.Task, seconds float64, pricePerSecond
 // computeTaskQuotaByTokens 计算任务按 token 的最终额度（纯计算，不结算）。
 // 公式：totalTokens × modelRatio × finalGroupRatio × otherMultiplier（饱和转换，防止溢出成负数）。
 // 返回 (quota, clamp, reason, ok)：ok=false 表示无法重算（token<=0 / 模型未配倍率 / 分组缺失）。
-func computeTaskQuotaByTokens(task *model.Task, totalTokens int) (int, *common.QuotaClamp, string, bool) {
+func computeTaskQuotaByTokens(task *model.Task, totalTokens int) (int64, *common.QuotaClamp, string, bool) {
 	if totalTokens <= 0 {
 		return 0, nil, "", false
 	}

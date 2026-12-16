@@ -189,6 +189,6 @@ func TestRecordApiCallLogFields(t *testing.T) {
 	assert.Equal(t, 7, log.TokenId)
 	assert.Equal(t, 3, log.ChannelId)
 	assert.Equal(t, 2, log.UseTime)
-	assert.Equal(t, 0, log.Quota)
+	assert.Equal(t, int64(0), log.Quota)
 	assert.Contains(t, log.Other, `"action":"GetAsset"`)
 }

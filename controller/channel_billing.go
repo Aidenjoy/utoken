@@ -132,8 +132,8 @@ func ExportChannelBilling(c *gin.Context) {
 		strconv.FormatInt(stat.PromptTokens, 10),
 		strconv.FormatInt(stat.CompletionTokens, 10),
 		strconv.FormatInt(stat.TotalTokens, 10),
-		logger.FormatQuota(int(stat.EstimatedCost)),
-		logger.FormatQuota(int(stat.TrialCost)),
+		logger.FormatQuota(stat.EstimatedCost),
+		logger.FormatQuota(stat.TrialCost),
 		"",
 	})
 	writeBillingCSV(c, "channel-billing-"+time.Now().Format("20060102-150405")+".csv", header, rows)
@@ -341,7 +341,7 @@ func CreateChannelUpstreamRecharge(c *gin.Context) {
 	recharge := &model.ChannelUpstreamRecharge{
 		ChannelId:   req.ChannelId,
 		UserId:      c.GetInt("id"),
-		AmountQuota: common.QuotaFromFloatInt64(req.AmountUSD * common.QuotaPerUnit),
+		AmountQuota: common.QuotaFromFloat(req.AmountUSD * common.QuotaPerUnit),
 		Note:        strings.TrimSpace(req.Note),
 	}
 	if err := model.CreateChannelUpstreamRecharge(recharge); err != nil {
@@ -411,11 +411,11 @@ func ReconcileChannelUpstreamBilling(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	tolerance := common.QuotaFromFloatInt64(upstreamReconcileToleranceFloorUSD * common.QuotaPerUnit)
+	tolerance := common.QuotaFromFloat(upstreamReconcileToleranceFloorUSD * common.QuotaPerUnit)
 	if lagCost := recentCost / 60 * upstreamReconcileLagMinutes; lagCost > tolerance {
 		tolerance = lagCost
 	}
-	actual := common.QuotaFromFloatInt64(req.ActualBalanceUSD * common.QuotaPerUnit)
+	actual := common.QuotaFromFloat(req.ActualBalanceUSD * common.QuotaPerUnit)
 	diff := actual - status.ExpectedBalanceQuota
 	noteRequired := diff > tolerance || diff < -tolerance
 	data := gin.H{

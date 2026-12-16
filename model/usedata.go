@@ -13,8 +13,8 @@ import (
 
 // QuotaData 柱状图数据
 type QuotaData struct {
-	SubscriptionQuota int    `json:"subscription_quota" gorm:"not null;default:0"`
-	CouponQuota       int    `json:"coupon_quota" gorm:"not null;default:0"`
+	SubscriptionQuota int64  `json:"subscription_quota" gorm:"not null;default:0"`
+	CouponQuota       int64  `json:"coupon_quota" gorm:"not null;default:0"`
 	Id                int    `json:"id"`
 	UserID            int    `json:"user_id" gorm:"index"`
 	OrgId             int    `json:"org_id" gorm:"index;default:0"`
@@ -27,30 +27,30 @@ type QuotaData struct {
 	NodeName          string `json:"node_name" gorm:"index;size:64;default:''"`
 	TokenUsed         int    `json:"token_used" gorm:"default:0"`
 	Count             int    `json:"count" gorm:"default:0"`
-	Quota             int    `json:"quota" gorm:"default:0"`
+	Quota             int64  `json:"quota" gorm:"default:0"`
 	// CacheHits 是本聚合行里命中响应缓存的请求次数，CacheSavedQuota 是这些请求
 	// “如果打上游本应消耗的额度”。缓存命中行 Quota=0，不计入 Quota/TokenUsed 之外的口径，
 	// 因此命中率与节省额度必须单独成列，不能从 logs.other 的 JSON 里反查（三库方言不一致）。
-	CacheHits       int `json:"cache_hits" gorm:"default:0"`
-	CacheSavedQuota int `json:"cache_saved_quota" gorm:"default:0"`
+	CacheHits       int   `json:"cache_hits" gorm:"default:0"`
+	CacheSavedQuota int64 `json:"cache_saved_quota" gorm:"default:0"`
 	// UpstreamPaidQuota 是本聚合行对应请求的上游实付快照合计（带符号，退款冲销为负）。
 	// 与 CacheHits 同理单独成列：logs.other 的 JSON 无法跨三库统一 SUM，运营工作台靠它聚合上游成本。
-	UpstreamPaidQuota int `json:"upstream_paid_quota" gorm:"not null;default:0"`
+	UpstreamPaidQuota int64 `json:"upstream_paid_quota" gorm:"not null;default:0"`
 	// OrgPaidQuota 是本聚合行里由企业额度池实付的额度合计（带符号，退款冲销为负），
 	// 由日志 other.billing_source=="organization" 判定。OrgId 只表示成员归属：
 	// 企业池不足回落个人钱包的行 OrgId>0 但 OrgPaidQuota=0，个人口径靠
 	// quota-coupon_quota-org_paid_quota 精确剔除池实付，绝不双计。
-	OrgPaidQuota int `json:"org_paid_quota" gorm:"not null;default:0"`
+	OrgPaidQuota int64 `json:"org_paid_quota" gorm:"not null;default:0"`
 }
 
 type QuotaDataLogParams struct {
-	SubscriptionQuota int
-	CouponQuota       int
+	SubscriptionQuota int64
+	CouponQuota       int64
 	UserID            int
 	OrgId             int
 	Username          string
 	ModelName         string
-	Quota             int
+	Quota             int64
 	CreatedAt         int64
 	TokenUsed         int
 	UseGroup          string
@@ -59,15 +59,15 @@ type QuotaDataLogParams struct {
 	NodeName          string
 	// CacheHit 为 true 时本次请求命中响应缓存，计入 CacheHits 与 CacheSavedQuota
 	CacheHit        bool
-	CacheSavedQuota int
+	CacheSavedQuota int64
 	// Adjustment 为 true 表示异步任务差额结算/退款的修正行：只修正提交时刻
 	// 小时桶上的额度与 token，不计请求次数（Count 为 0），Quota 可为负。
 	Adjustment bool
 	// UpstreamPaidQuota 已带符号（退款冲销为负）；缓存命中行恒 0。
-	UpstreamPaidQuota int
+	UpstreamPaidQuota int64
 	// OrgPaidQuota 已带符号（退款冲销为负）：仅企业池实付（billing_source=organization）
 	// 非 0；缓存命中行照记（池照样扣费）。
-	OrgPaidQuota int
+	OrgPaidQuota int64
 }
 
 func UpdateQuotaData() {
@@ -256,7 +256,7 @@ func SumQuotaDataUpstreamPaid(channelId int, start int64, end int64) (int64, err
 // 同键多行（多节点拆分）时落在首行，保证桶总额一致。DB 无行时回退修正内存
 // 缓存里尚未落库的同键聚合行（当前小时桶），两者都无则跳过（日志已清理且
 // 聚合不存在）。返回修正的行数（0 或 1）。
-func ApplyUpstreamPaidDelta(userID int, username, modelName string, createdAt int64, useGroup string, tokenID, channelID int, delta int) (int, error) {
+func ApplyUpstreamPaidDelta(userID int, username, modelName string, createdAt int64, useGroup string, tokenID, channelID int, delta int64) (int, error) {
 	if delta == 0 {
 		return 0, nil
 	}

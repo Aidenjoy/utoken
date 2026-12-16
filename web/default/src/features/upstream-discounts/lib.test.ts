@@ -73,32 +73,35 @@ describe('upstream discount hover popover helpers', () => {
 })
 
 describe('display amount ↔ quota conversion (trial quota / rebate input)', () => {
-  const usd = { config: { quotaPerUnit: 500_000 }, meta: { kind: 'USD' } }
+  const usd = {
+    config: { quotaPerUnit: 500_000_000_000 },
+    meta: { kind: 'USD' },
+  }
   const cny = {
-    config: { quotaPerUnit: 500_000 },
+    config: { quotaPerUnit: 500_000_000_000 },
     meta: { kind: 'CNY', exchangeRate: 7 },
   }
   const tokens = {
-    config: { quotaPerUnit: 500_000 },
+    config: { quotaPerUnit: 500_000_000_000 },
     meta: { kind: 'tokens' },
   }
 
-  test('USD display: $2 becomes 1,000,000 quota and back', () => {
+  test('USD display: $2 becomes 1,000,000,000,000 micro quota and back', () => {
     const quota = displayAmountToQuota(2, usd)
-    assert.equal(quota, 1_000_000)
+    assert.equal(quota, 1_000_000_000_000)
     assert.equal(quotaToDisplayAmount(quota, usd), 2)
   })
 
   test('CNY display divides by the exchange rate before converting', () => {
-    // ¥7 = $1 = 500,000 quota; ¥500 test quota example → 35,714,286.
-    assert.equal(displayAmountToQuota(7, cny), 500_000)
-    assert.equal(quotaToDisplayAmount(500_000, cny), 7)
-    assert.equal(displayAmountToQuota(500, cny), 35_714_286)
+    // ¥7 = $1 = 500,000,000,000 micro quota; ¥500 test quota example → 35,714,285,714,286.
+    assert.equal(displayAmountToQuota(7, cny), 500_000_000_000)
+    assert.equal(quotaToDisplayAmount(500_000_000_000, cny), 7)
+    assert.equal(displayAmountToQuota(500, cny), 35_714_285_714_286)
   })
 
   test('TOKENS display keeps billing amounts in USD (rate 1)', () => {
-    assert.equal(displayAmountToQuota(2, tokens), 1_000_000)
-    assert.equal(quotaToDisplayAmount(1_000_000, tokens), 2)
+    assert.equal(displayAmountToQuota(2, tokens), 1_000_000_000_000)
+    assert.equal(quotaToDisplayAmount(1_000_000_000_000, tokens), 2)
   })
 
   test('non-finite inputs fall back to 0 on both directions', () => {

@@ -32,9 +32,9 @@ func upstreamCostState(t *testing.T, id int) (trial int64, paid int64, converted
 	return channel.UpstreamTrialCost, channel.UpstreamPaidCost, channel.UpstreamCommercialAt
 }
 
-// usdQuota 把美元金额换算成 quota（测试输入均为小额精确值）。
+// usdQuota 把美元金额换算成 micro（测试输入均为小额精确值）。
 func usdQuota(usd float64) int64 {
-	return common.QuotaFromFloatInt64(usd * common.QuotaPerUnit)
+	return common.QuotaFromFloat(usd * common.QuotaPerUnit)
 }
 
 // TestAccumulateChannelUpstreamCostQuotaSplit 锁定额度模式核心契约：

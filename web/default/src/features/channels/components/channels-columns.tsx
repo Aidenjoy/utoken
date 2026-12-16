@@ -368,6 +368,15 @@ function BalanceCell({ channel }: { channel: Channel }) {
       showSymbol: layout !== "card",
     }),
   );
+  const usedPrecise = withSuffix(
+    formatQuotaWithCurrency(usedQuota, {
+      digitsLarge: 8,
+      digitsSmall: 8,
+      abbreviate: false,
+      fixedDecimals: true,
+      showSymbol: layout !== "card",
+    }),
+  );
   const remainingFull = withSuffix(
     formatCurrencyFromUSD(balance, balanceFormatOptions),
   );
@@ -391,7 +400,7 @@ function BalanceCell({ channel }: { channel: Channel }) {
           }),
         )
       : remainingFull;
-  const usedLabel = `${t("Used:")} ${usedFull}`;
+  const usedLabel = `${t("Used:")} ${usedPrecise}`;
   const remainingLabel = `${t("Remaining:")} ${remainingFull}`;
   const maskedUsedLabel = `${t("Used:")} ${SENSITIVE_MASK}`;
   const maskedRemainingLabel = `${t("Remaining:")} ${SENSITIVE_MASK}`;

@@ -119,16 +119,16 @@ func logHelper(ctx context.Context, level string, msg string) {
 	}
 }
 
-func LogQuota(quota int) string {
+func LogQuota(quota int64) string {
 	// 新逻辑：根据额度展示类型输出
-	q := float64(quota)
+	q := float64(quota) / common.MicroPerUnit()
 	switch operation_setting.GetQuotaDisplayType() {
 	case operation_setting.QuotaDisplayTypeCNY:
-		usd := q / common.QuotaPerUnit
+		usd := q
 		cny := usd * operation_setting.USDExchangeRate
 		return fmt.Sprintf("¥%.8f 额度", cny)
 	case operation_setting.QuotaDisplayTypeCustom:
-		usd := q / common.QuotaPerUnit
+		usd := q
 		rate := operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate
 		symbol := operation_setting.GetGeneralSetting().CustomCurrencySymbol
 		if symbol == "" {
@@ -140,21 +140,21 @@ func LogQuota(quota int) string {
 		v := usd * rate
 		return fmt.Sprintf("%s%.8f 额度", symbol, v)
 	case operation_setting.QuotaDisplayTypeTokens:
-		return fmt.Sprintf("%d 点额度", quota)
+		return fmt.Sprintf("%d 点额度", quota/common.MicroPerQuota)
 	default: // USD
-		return fmt.Sprintf("＄%.8f 额度", q/common.QuotaPerUnit)
+		return fmt.Sprintf("＄%.8f 额度", q)
 	}
 }
 
-func FormatQuota(quota int) string {
-	q := float64(quota)
+func FormatQuota(quota int64) string {
+	q := float64(quota) / common.MicroPerUnit()
 	switch operation_setting.GetQuotaDisplayType() {
 	case operation_setting.QuotaDisplayTypeCNY:
-		usd := q / common.QuotaPerUnit
+		usd := q
 		cny := usd * operation_setting.USDExchangeRate
 		return fmt.Sprintf("¥%.8f", cny)
 	case operation_setting.QuotaDisplayTypeCustom:
-		usd := q / common.QuotaPerUnit
+		usd := q
 		rate := operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate
 		symbol := operation_setting.GetGeneralSetting().CustomCurrencySymbol
 		if symbol == "" {
@@ -166,9 +166,9 @@ func FormatQuota(quota int) string {
 		v := usd * rate
 		return fmt.Sprintf("%s%.8f", symbol, v)
 	case operation_setting.QuotaDisplayTypeTokens:
-		return fmt.Sprintf("%d", quota)
+		return fmt.Sprintf("%d", quota/common.MicroPerQuota)
 	default:
-		return fmt.Sprintf("＄%.8f", q/common.QuotaPerUnit)
+		return fmt.Sprintf("＄%.8f", q)
 	}
 }
 

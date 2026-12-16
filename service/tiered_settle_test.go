@@ -77,8 +77,8 @@ func TestTryTieredSettleUsesFrozenRequestInput(t *testing.T) {
 		t.Fatal("expected tiered settle to apply")
 	}
 	// fast: p*2 = 200; quota = 200 / 1M * 500K = 100
-	if quota != 100 {
-		t.Fatalf("quota = %d, want 100", quota)
+	if quota != billingexpr.QuotaRound(100) {
+		t.Fatalf("quota = %d, want 100 quota", quota)
 	}
 	if result == nil || result.MatchedTier != "fast" {
 		t.Fatalf("matched tier = %v, want fast", result)
@@ -122,8 +122,8 @@ func TestTryTieredSettle_PreConsumeMatchesPostConsume(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// p*2 + c*10 = 7000; quota = 7000 / 1M * 500K = 3500
-	if quota != 3500 {
-		t.Fatalf("quota = %d, want 3500", quota)
+	if quota != billingexpr.QuotaRound(3500) {
+		t.Fatalf("quota = %d, want 3500 quota", quota)
 	}
 	if quota != info.FinalPreConsumedQuota {
 		t.Fatalf("pre-consume %d != post-consume %d", info.FinalPreConsumedQuota, quota)
@@ -141,8 +141,8 @@ func TestTryTieredSettle_PostConsumeOverPreConsume(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// p*2 + c*10 = 14000; quota = 14000 / 1M * 500K = 7000
-	if quota != 7000 {
-		t.Fatalf("quota = %d, want 7000", quota)
+	if quota != billingexpr.QuotaRound(7000) {
+		t.Fatalf("quota = %d, want 7000 quota", quota)
 	}
 	if quota <= preConsumed {
 		t.Fatalf("expected supplement: actual %d should > pre-consumed %d", quota, preConsumed)
@@ -160,8 +160,8 @@ func TestTryTieredSettle_PostConsumeUnderPreConsume(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// p*2 + c*10 = 700; quota = 700 / 1M * 500K = 350
-	if quota != 350 {
-		t.Fatalf("quota = %d, want 350", quota)
+	if quota != billingexpr.QuotaRound(350) {
+		t.Fatalf("quota = %d, want 350 quota", quota)
 	}
 	if quota >= preConsumed {
 		t.Fatalf("expected refund: actual %d should < pre-consumed %d", quota, preConsumed)
@@ -181,8 +181,8 @@ func TestTryTieredSettle_ExactBoundary(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// standard: p*1.5 + c*7.5 = 307500; quota = 307500 / 1M * 500K = 153750
-	if quota != 153750 {
-		t.Fatalf("quota = %d, want 153750", quota)
+	if quota != billingexpr.QuotaRound(153750) {
+		t.Fatalf("quota = %d, want 153750 quota", quota)
 	}
 	if result.MatchedTier != "standard" {
 		t.Fatalf("tier = %s, want standard", result.MatchedTier)
@@ -197,9 +197,9 @@ func TestTryTieredSettle_BoundaryPlusOne(t *testing.T) {
 	if !ok {
 		t.Fatal("expected tiered settle")
 	}
-	// long_context: p*3 + c*11.25 = 611253; quota = round(611253 / 1M * 500K) = 305627
-	if quota != 305627 {
-		t.Fatalf("quota = %d, want 305627", quota)
+	// long_context: p*3 + c*11.25 = 611253; quota = 611253 / 1M * 500K = 305626.5
+	if quota != billingexpr.QuotaRound(305626.5) {
+		t.Fatalf("quota = %d, want 305626.5 quota", quota)
 	}
 	if result.MatchedTier != "long_context" {
 		t.Fatalf("tier = %s, want long_context", result.MatchedTier)
@@ -232,8 +232,8 @@ func TestTryTieredSettle_HugeTokens(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// p*2 + c*10 = 70000000; quota = 70000000 / 1M * 500K = 35000000
-	if quota != 35000000 {
-		t.Fatalf("quota = %d, want 35000000", quota)
+	if quota != billingexpr.QuotaRound(35000000) {
+		t.Fatalf("quota = %d, want 35000000 quota", quota)
 	}
 }
 
@@ -257,11 +257,11 @@ func TestTryTieredSettle_CacheTokensAffectSettlement(t *testing.T) {
 	if quota2 <= quota1 {
 		t.Fatalf("cache tokens should increase quota: without=%d, with=%d", quota1, quota2)
 	}
-	if quota1 != 3500 {
-		t.Fatalf("no-cache quota = %d, want 3500", quota1)
+	if quota1 != billingexpr.QuotaRound(3500) {
+		t.Fatalf("no-cache quota = %d, want 3500 quota", quota1)
 	}
-	if quota2 != 14750 {
-		t.Fatalf("cache quota = %d, want 14750", quota2)
+	if quota2 != billingexpr.QuotaRound(14750) {
+		t.Fatalf("cache quota = %d, want 14750 quota", quota2)
 	}
 }
 
@@ -280,8 +280,8 @@ func TestTryTieredSettle_RequestProbeInfluencesBilling(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// fast: p*4 + c*20 = 14000; quota = 14000 / 1M * 500K = 7000
-	if quota != 7000 {
-		t.Fatalf("quota = %d, want 7000", quota)
+	if quota != billingexpr.QuotaRound(7000) {
+		t.Fatalf("quota = %d, want 7000 quota", quota)
 	}
 	if result.MatchedTier != "fast" {
 		t.Fatalf("tier = %s, want fast", result.MatchedTier)
@@ -297,8 +297,8 @@ func TestTryTieredSettle_NoRequestInput_FallsBackToDefault(t *testing.T) {
 		t.Fatal("expected tiered settle")
 	}
 	// normal: p*2 + c*10 = 7000; quota = 7000 / 1M * 500K = 3500
-	if quota != 3500 {
-		t.Fatalf("quota = %d, want 3500", quota)
+	if quota != billingexpr.QuotaRound(3500) {
+		t.Fatalf("quota = %d, want 3500 quota", quota)
 	}
 	if result.MatchedTier != "normal" {
 		t.Fatalf("tier = %s, want normal", result.MatchedTier)
@@ -316,9 +316,9 @@ func TestTryTieredSettle_GroupRatioScaling(t *testing.T) {
 	if !ok {
 		t.Fatal("expected tiered settle")
 	}
-	// exprCost = 7000, quotaBeforeGroup = 3500, afterGroup = round(3500 * 1.5) = 5250
-	if quota != 5250 {
-		t.Fatalf("quota = %d, want 5250", quota)
+	// exprCost = 7000, quotaBeforeGroup = 3500, afterGroup = 3500 * 1.5 = 5250
+	if quota != billingexpr.QuotaRound(5250) {
+		t.Fatalf("quota = %d, want 5250 quota", quota)
 	}
 }
 

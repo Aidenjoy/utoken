@@ -144,7 +144,7 @@ func TestArkVideoTaskDeleteLifecycleAndForwarding(t *testing.T) {
 		assert.Zero(t, stored.Quota)
 		var user model.User
 		require.NoError(t, fixture.db.First(&user, "id = ?", 10).Error)
-		assert.Equal(t, 1123, user.Quota)
+		assert.Equal(t, int64(1123), user.Quota)
 	})
 
 	t.Run("terminal task is tombstoned without deleting billing row", func(t *testing.T) {
@@ -196,10 +196,10 @@ func TestArkVideoTaskDeleteLifecycleAndForwarding(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, exist)
 		assert.Equal(t, string(model.TaskStatusQueued), string(stored.Status))
-		assert.Equal(t, 123, stored.Quota)
+		assert.Equal(t, int64(123), stored.Quota)
 		var user model.User
 		require.NoError(t, fixture.db.First(&user, "id = ?", 10).Error)
-		assert.Equal(t, 1000, user.Quota)
+		assert.Equal(t, int64(1000), user.Quota)
 	})
 }
 

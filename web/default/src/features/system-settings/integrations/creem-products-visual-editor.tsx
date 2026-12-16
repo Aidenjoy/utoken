@@ -28,6 +28,7 @@ import {
   formatCreemPrice,
   formatQuotaShort,
 } from '@/features/wallet/lib/format'
+import { MICRO_PER_QUOTA } from '@/stores/system-config-store'
 
 import { safeJsonParseWithValidation } from '../utils/json-parser'
 import { isArray } from '../utils/json-validators'
@@ -213,7 +214,7 @@ export function CreemProductsVisualEditor({
                 header: t('Quota'),
                 cell: (product) => (
                   <span className='font-mono text-sm'>
-                    {formatQuotaShort(product.quota)}
+                    {formatQuotaShort(product.quota / MICRO_PER_QUOTA)}
                   </span>
                 ),
               },
@@ -287,7 +288,7 @@ export function CreemProductsVisualEditor({
                       {t('Quota')}:
                     </span>
                     <span className='font-mono'>
-                      {formatQuotaShort(product.quota)}
+                      {formatQuotaShort(product.quota / MICRO_PER_QUOTA)}
                     </span>
                   </div>
                 </div>

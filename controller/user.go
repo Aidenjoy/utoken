@@ -374,8 +374,8 @@ func Register(c *gin.Context) {
 			Key:                key,
 			CreatedTime:        common.GetTimestamp(),
 			AccessedTime:       common.GetTimestamp(),
-			ExpiredTime:        -1,     // 永不过期
-			RemainQuota:        500000, // 示例额度
+			ExpiredTime:        -1,                            // 永不过期
+			RemainQuota:        500000 * common.MicroPerQuota, // 示例额度
 			UnlimitedQuota:     true,
 			ModelLimitsEnabled: false,
 		}
@@ -525,7 +525,7 @@ func GenerateAccessToken(c *gin.Context) {
 }
 
 type TransferAffQuotaRequest struct {
-	Quota int `json:"quota" binding:"required"`
+	Quota int64 `json:"quota" binding:"required"`
 }
 
 func TransferAffQuota(c *gin.Context) {
@@ -602,8 +602,8 @@ func GetSelf(c *gin.Context) {
 	orgRole := ""
 	// 成员子额度随 self 下发：前端创作功能门禁据此判断企业代付来源，
 	// 个人余额为 0 但子额度不限（limit<=0）或仍有剩余时不应拦截。
-	orgQuotaLimit := 0
-	orgQuotaUsed := 0
+	var orgQuotaLimit int64
+	var orgQuotaUsed int64
 	if org, member, orgErr := model.GetActiveOrganizationForUser(id); orgErr != nil {
 		common.SysLog(fmt.Sprintf("failed to load organization context for user %d: %s", id, orgErr.Error()))
 	} else if org != nil && member != nil {
@@ -1543,7 +1543,7 @@ func updateAdminPermissionsForUserInTx(c *gin.Context, tx *gorm.DB, userID int, 
 type ManageRequest struct {
 	Id     int    `json:"id"`
 	Action string `json:"action"`
-	Value  int    `json:"value"`
+	Value  int64  `json:"value"`
 	Mode   string `json:"mode"`
 	// Mark 是调额时当场选择的资金性质：offline_recharge / offline_refund，
 	// 空串 = 测试额度。随审计日志落库，账单中心可事后更正。

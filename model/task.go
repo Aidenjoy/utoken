@@ -108,7 +108,7 @@ type Task struct {
 	UserId     int                   `json:"user_id" gorm:"index"`
 	Group      string                `json:"group" gorm:"type:varchar(50)"` // 修正计费用
 	ChannelId  int                   `json:"channel_id" gorm:"index"`
-	Quota      int                   `json:"quota"`
+	Quota      int64                 `json:"quota"`
 	Action     string                `json:"action" gorm:"type:varchar(40);index"` // 任务类型, song, lyrics, description-mode
 	Status     TaskStatus            `json:"status" gorm:"type:varchar(20);index"` // 任务状态
 	FailReason string                `json:"fail_reason"`
@@ -143,12 +143,12 @@ type Task struct {
 	// 仅管理端任务日志经 TaskDto 显式输出，json:"-" 防止任何直接序列化泄露。
 	// 用独立列而非 PrivateData JSON：结算/退款定向更新单列，不与在途轮询的
 	// JSON 列写入互相覆盖（同 ResolveAttempts 的考量）。0 表示未记录。
-	UpstreamPaidQuota int     `json:"-" gorm:"column:upstream_paid_quota"`
+	UpstreamPaidQuota int64   `json:"-" gorm:"column:upstream_paid_quota"`
 	UpstreamDiscount  float64 `json:"-" gorm:"column:upstream_discount"`
 	// UpstreamReceivableQuota/UpstreamCreditDeducted 渠道应收（官方价×窗口/折扣
 	// 因子）与余额抵扣快照：实收 = 应收 − 抵扣。与实收列同步定向更新。
-	UpstreamReceivableQuota int `json:"-" gorm:"column:upstream_receivable_quota"`
-	UpstreamCreditDeducted  int `json:"-" gorm:"column:upstream_credit_deducted"`
+	UpstreamReceivableQuota int64 `json:"-" gorm:"column:upstream_receivable_quota"`
+	UpstreamCreditDeducted  int64 `json:"-" gorm:"column:upstream_credit_deducted"`
 	// UpstreamSnapshotted 标记快照已写入：测试渠道快照 paid=0 且 ratio=0，
 	// 与「未记录」的零值无法区分，必须靠独立标记（历史行无此列时按
 	// paid/ratio 非零兜底判定）。退款清零时复位。
@@ -273,7 +273,7 @@ func (t *Task) MarkDeleted() error {
 // 字段，避免覆盖轮询并发写入。测试渠道 paid=0/ratio=0 也是有效快照，
 // 由 upstream_snapshotted 标记区分「未记录」。清除快照走 ClearUpstreamPaid。
 // receivable/deducted 为渠道应收与余额抵扣快照（实收 = 应收 − 抵扣）。
-func (t *Task) UpdateUpstreamPaid(paid int, ratio float64, receivable int, deducted int) error {
+func (t *Task) UpdateUpstreamPaid(paid int64, ratio float64, receivable int64, deducted int64) error {
 	t.UpstreamPaidQuota = paid
 	t.UpstreamDiscount = ratio
 	t.UpstreamReceivableQuota = receivable
@@ -307,7 +307,7 @@ func (t *Task) ClearUpstreamPaid() error {
 // UpdateTaskUpstreamPaidByTaskID 「重新计算」按对外 task_id 定向修正任务上游
 // 快照：只修正仍持有快照的任务（退款已清除快照的不回写），不触碰其他字段。
 // 返回修正行数（任务不存在或已清快照时为 0）。
-func UpdateTaskUpstreamPaidByTaskID(taskID string, paid int, ratio float64, receivable int, deducted int) (int64, error) {
+func UpdateTaskUpstreamPaidByTaskID(taskID string, paid int64, ratio float64, receivable int64, deducted int64) (int64, error) {
 	if taskID == "" {
 		return 0, nil
 	}
@@ -683,7 +683,7 @@ func (t *Task) UpdateQuota() error {
 // ClaimRefundQuota 原子认领任务的预扣额度用于失败退款（CAS 把 quota 置零）。
 // 返回认领到的额度；返回 0 表示无可退额度或已被其他调用方认领，调用方必须跳过退款。
 // 退款的资金调整不是幂等操作，"恰好退一次"完全依赖这里的认领。
-func (t *Task) ClaimRefundQuota() (int, error) {
+func (t *Task) ClaimRefundQuota() (int64, error) {
 	if t.Quota <= 0 {
 		return 0, nil
 	}
@@ -701,7 +701,7 @@ func (t *Task) ClaimRefundQuota() (int, error) {
 
 // RestoreRefundQuota 归还认领后退款失败的额度（CAS：仅当 quota 仍为 0），
 // 使下一次重试还能认领；否则一次瞬时 DB 故障会变成用户永久少退。
-func (t *Task) RestoreRefundQuota(amount int) error {
+func (t *Task) RestoreRefundQuota(amount int64) error {
 	if amount <= 0 {
 		return nil
 	}

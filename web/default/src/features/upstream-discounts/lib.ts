@@ -16,7 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { CurrencyFormatOptions } from '@/lib/currency'
+
 import type { ChannelRecalcTask } from './types'
+
+/**
+ * 渠道金额展示：固定 8 位、不缩写，与日志金额列口径一致——金额以 micro 存储，
+ * 默认的 2/4 位 + k 缩写会把与上游对账的尾数截掉。
+ */
+export const CREDIT_AMOUNT_FORMAT_OPTIONS: CurrencyFormatOptions = {
+  digitsLarge: 8,
+  digitsSmall: 8,
+  abbreviate: false,
+  fixedDecimals: true,
+}
 
 /** 进货折扣 map → 按模型名排序的 [model, ratio] 列表（悬停浮层展示用）。 */
 export function sortUpstreamDiscountEntries(

@@ -48,19 +48,19 @@ func TestGetOrgLogsBillingView(t *testing.T) {
 	// 按时间倒序：任务 2 提交行、任务 1 提交行、同步行
 	task2 := got[0]
 	assert.Equal(t, "task-model-2", task2.ModelName)
-	assert.Equal(t, 1200, task2.Quota, "补扣差额折叠进提交行")
+	assert.Equal(t, int64(1200), task2.Quota, "补扣差额折叠进提交行")
 	assert.Equal(t, 60, task2.UseTime, "耗时取提交到结算的墙钟时间")
 
 	task1 := got[1]
 	assert.Equal(t, "task-model", task1.ModelName)
-	assert.Equal(t, 6937500-5860800, task1.Quota, "退款折叠后为净额")
+	assert.Equal(t, int64(6937500-5860800), task1.Quota, "退款折叠后为净额")
 	assert.Equal(t, 0, task1.PromptTokens)
 	assert.Equal(t, 38800, task1.CompletionTokens, "token 取结算值")
 	assert.Equal(t, 184, task1.UseTime)
 
 	sync := got[2]
 	assert.Equal(t, "sync-model", sync.ModelName)
-	assert.Equal(t, 500, sync.Quota)
+	assert.Equal(t, int64(500), sync.Quota)
 	assert.Equal(t, 2, sync.UseTime, "同步行耗时不被改写")
 }
 
@@ -83,7 +83,7 @@ func TestGetOrgLogsBillingViewFullRefund(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), total)
 	require.Len(t, got, 1)
-	assert.Equal(t, 0, got[0].Quota, "全额退款后净额为 0")
+	assert.Equal(t, int64(0), got[0].Quota, "全额退款后净额为 0")
 	assert.Equal(t, 30, got[0].UseTime)
 }
 

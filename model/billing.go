@@ -45,7 +45,7 @@ type BillingRechargeRecord struct {
 	Username      string  `json:"username"`
 	OrgId         int     `json:"org_id"`
 	OrgName       string  `json:"org_name"`
-	Quota         int     `json:"quota"`
+	Quota         int64   `json:"quota"`
 	Money         float64 `json:"money"`
 	PaymentMethod string  `json:"payment_method"`
 	TradeNo       string  `json:"trade_no"`
@@ -71,16 +71,16 @@ type BillingRechargeRecord struct {
 // TotalQuota 是全部带符号记录之和：两个维度都在筛选范围内时转移天然净零，
 // 只筛一侧时只剩该侧那条记录，因此 TotalQuota 恒等于所选对象的余额变化。
 type BillingRechargeStat struct {
-	Count              int `json:"count"`
-	TotalQuota         int `json:"total_quota"`
-	InflowQuota        int `json:"inflow_quota"`
-	OutflowQuota       int `json:"outflow_quota"`
-	OnlineInflowQuota  int `json:"online_inflow_quota"`
-	OfflineInflowQuota int `json:"offline_inflow_quota"`
-	TransferInQuota    int `json:"transfer_in_quota"`
-	TransferOutQuota   int `json:"transfer_out_quota"`
-	TestQuotaTotal     int `json:"test_quota_total"`
-	BalanceQuota       int `json:"balance_quota"`
+	Count              int   `json:"count"`
+	TotalQuota         int64 `json:"total_quota"`
+	InflowQuota        int64 `json:"inflow_quota"`
+	OutflowQuota       int64 `json:"outflow_quota"`
+	OnlineInflowQuota  int64 `json:"online_inflow_quota"`
+	OfflineInflowQuota int64 `json:"offline_inflow_quota"`
+	TransferInQuota    int64 `json:"transfer_in_quota"`
+	TransferOutQuota   int64 `json:"transfer_out_quota"`
+	TestQuotaTotal     int64 `json:"test_quota_total"`
+	BalanceQuota       int64 `json:"balance_quota"`
 }
 
 type BillingConsumptionStat struct {
@@ -89,7 +89,7 @@ type BillingConsumptionStat struct {
 	RefundQuota  int64 `json:"refund_quota"`
 	CouponQuota  int64 `json:"coupon_quota"`
 	TotalTokens  int64 `json:"total_tokens"`
-	BalanceQuota int   `json:"balance_quota"`
+	BalanceQuota int64 `json:"balance_quota"`
 }
 
 func containsInt(ids []int, target int) bool {
@@ -101,44 +101,32 @@ func containsInt(ids []int, target int) bool {
 	return false
 }
 
-// topUpGrantedQuota 按支付渠道还原订单实际到账额度，规则与补单逻辑保持一致。
-func topUpGrantedQuota(topUp *TopUp) int {
-	switch topUp.PaymentProvider {
-	case PaymentProviderStripe:
-		return int(math.Round(topUp.Money * common.QuotaPerUnit))
-	case PaymentProviderCreem:
-		return int(topUp.Amount)
-	default:
-		return int(math.Round(float64(topUp.Amount) * common.QuotaPerUnit))
-	}
-}
-
 var quotaDisplayNumberRe = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)?`)
 
 // quotaFromDisplayValue 把审计日志中展示态金额（如 "＄12.000000 额度"）的数字部分
-// 还原为 quota 整数。仅用于历史数据兜底：新写入的审计参数已带数值字段。
-func quotaFromDisplayValue(value float64) int {
+// 还原为 micro 额度。仅用于历史数据兜底：新写入的审计参数已带数值字段。
+func quotaFromDisplayValue(value float64) int64 {
 	switch operation_setting.GetQuotaDisplayType() {
 	case operation_setting.QuotaDisplayTypeCNY:
 		rate := operation_setting.USDExchangeRate
 		if rate <= 0 {
 			rate = 1
 		}
-		return int(math.Round(value / rate * common.QuotaPerUnit))
+		return common.QuotaRound(value / rate * common.QuotaPerUnit)
 	case operation_setting.QuotaDisplayTypeCustom:
 		rate := operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate
 		if rate <= 0 {
 			rate = 1
 		}
-		return int(math.Round(value / rate * common.QuotaPerUnit))
+		return common.QuotaRound(value / rate * common.QuotaPerUnit)
 	case operation_setting.QuotaDisplayTypeTokens:
-		return int(math.Round(value))
+		return common.QuotaRound(value)
 	default:
-		return int(math.Round(value * common.QuotaPerUnit))
+		return common.QuotaRound(value * common.QuotaPerUnit)
 	}
 }
 
-func parseQuotaDisplay(text string) (int, bool) {
+func parseQuotaDisplay(text string) (int64, bool) {
 	match := quotaDisplayNumberRe.FindString(text)
 	if match == "" {
 		return 0, false
@@ -166,6 +154,22 @@ func paramInt(params map[string]interface{}, key string) (int, bool) {
 	return 0, false
 }
 
+func paramInt64(params map[string]interface{}, key string) (int64, bool) {
+	raw, ok := params[key]
+	if !ok {
+		return 0, false
+	}
+	switch v := raw.(type) {
+	case float64:
+		return int64(v), true
+	case int:
+		return int64(v), true
+	case int64:
+		return v, true
+	}
+	return 0, false
+}
+
 func paramString(params map[string]interface{}, key string) string {
 	if raw, ok := params[key].(string); ok {
 		return raw
@@ -173,25 +177,25 @@ func paramString(params map[string]interface{}, key string) string {
 	return ""
 }
 
-// adjustQuotaFromParams 从调额审计参数还原带符号的额度变化：
+// adjustQuotaFromParams 从调额审计参数还原带符号的额度变化（micro）：
 // 优先数值字段（新数据），回退解析展示态字符串（历史数据）。
-func adjustQuotaFromParams(action string, params map[string]interface{}) (int, bool) {
+func adjustQuotaFromParams(action string, params map[string]interface{}) (int64, bool) {
 	switch action {
 	case "user.quota_add":
-		if v, ok := paramInt(params, "quota_value"); ok {
+		if v, ok := paramInt64(params, "quota_value"); ok {
 			return v, true
 		}
 		v, ok := parseQuotaDisplay(paramString(params, "quota"))
 		return v, ok
 	case "user.quota_subtract":
-		if v, ok := paramInt(params, "quota_value"); ok {
+		if v, ok := paramInt64(params, "quota_value"); ok {
 			return -v, true
 		}
 		v, ok := parseQuotaDisplay(paramString(params, "quota"))
 		return -v, ok
 	case "user.quota_override":
-		from, fromOk := paramInt(params, "from_value")
-		to, toOk := paramInt(params, "to_value")
+		from, fromOk := paramInt64(params, "from_value")
+		to, toOk := paramInt64(params, "to_value")
 		if !fromOk || !toOk {
 			fromParsed, fromParseOk := parseQuotaDisplay(paramString(params, "from"))
 			toParsed, toParseOk := parseQuotaDisplay(paramString(params, "to"))
@@ -202,7 +206,7 @@ func adjustQuotaFromParams(action string, params map[string]interface{}) (int, b
 		}
 		return to - from, true
 	case "org.quota_adjust":
-		return paramInt(params, "delta")
+		return paramInt64(params, "delta")
 	}
 	return 0, false
 }
@@ -267,7 +271,7 @@ func collectOnlineTopupRecords(userScope BillingScope, startTimestamp, endTimest
 			CreatedAt:     createdAt,
 			UserId:        topUp.UserId,
 			OrgId:         topUp.OrgId,
-			Quota:         topUpGrantedQuota(topUp),
+			Quota: topUp.CreditQuota(),
 			Money:         topUp.Money,
 			PaymentMethod: topUp.PaymentMethod,
 			TradeNo:       topUp.TradeNo,
@@ -303,6 +307,7 @@ func quotaAdjustActionCondition() (string, []interface{}) {
 // parseManageAuditRow 把一行调额审计日志解析为充值流水记录；非调额行返回 nil。
 func parseManageAuditRow(row *manageAuditRow) *BillingRechargeRecord {
 	otherMap, _ := common.StrToMap(row.Other)
+	NormalizeLogMoney(otherMap)
 	op, _ := otherMap["op"].(map[string]interface{})
 	if op == nil {
 		return nil
@@ -343,7 +348,7 @@ func parseManageAuditRow(row *manageAuditRow) *BillingRechargeRecord {
 // adjustMarkFromParams 读取调额时当场选择的资金性质。性质随审计日志落库，
 // 因此在 logs.id 恒为 0 的 ClickHouse 上同样可用；quota_adjust_marks 仍可事后覆盖。
 // 方向必须与额度符号一致，非法值一律退回未标记（测试额度），避免脏数据错记真实收入。
-func adjustMarkFromParams(quota int, params map[string]interface{}) string {
+func adjustMarkFromParams(quota int64, params map[string]interface{}) string {
 	switch paramString(params, "mark") {
 	case QuotaAdjustMarkOfflineRecharge:
 		if quota > 0 {
@@ -359,7 +364,7 @@ func adjustMarkFromParams(quota int, params map[string]interface{}) string {
 
 // LookupQuotaAdjustRecord 按审计日志行 ID 取单条调额记录及其带符号额度，
 // 供线下标记接口校验目标确实是调额行。非调额行返回 (nil, 0, nil)。
-func LookupQuotaAdjustRecord(logId int) (*BillingRechargeRecord, int, error) {
+func LookupQuotaAdjustRecord(logId int) (*BillingRechargeRecord, int64, error) {
 	var row manageAuditRow
 	err := LOG_DB.Model(&Log{}).
 		Select("id, created_at, username, other").
@@ -642,7 +647,7 @@ func GetBillingRechargeRecords(userScope, orgScope BillingScope, startTimestamp,
 
 // computeBillingBalance 汇总选定对象当前剩余额度：用户个人钱包 + 企业额度池。
 // 维度为 BillingScopeNone 时该侧计 0；余额是实时值，不受时间范围影响。
-func computeBillingBalance(userScope, orgScope BillingScope) (int, error) {
+func computeBillingBalance(userScope, orgScope BillingScope) (int64, error) {
 	var userSum int64
 	if userScope.Mode != BillingScopeNone {
 		tx := DB.Model(&User{})
@@ -663,7 +668,7 @@ func computeBillingBalance(userScope, orgScope BillingScope) (int, error) {
 			return 0, err
 		}
 	}
-	return int(userSum + orgSum), nil
+	return userSum + orgSum, nil
 }
 
 // GetBillingConsumption 按用户/企业维度分页查询消耗与退款明细。
@@ -737,6 +742,7 @@ func GetBillingConsumption(userScope, orgScope BillingScope, startTimestamp, end
 	if err = tx.Order(order).Limit(pageInfo.GetEndIdx()).Find(&logs).Error; err != nil {
 		return nil, 0, stat, nil, nil, err
 	}
+	NormalizeLogsMoney(logs)
 
 	// Merge immutable successful orders at read time: no extra debit or payment callback side effect.
 	purchases, purchaseCount, purchaseQuota, purchaseErr := billingSubscriptionPurchases(constrained, mergedIds, startTimestamp, endTimestamp, pageInfo.GetEndIdx())
@@ -899,22 +905,18 @@ func billingSubscriptionPurchases(constrained bool, userIds []int, start, end in
 			Type: LogTypeSubscriptionPurchase, ModelName: title, RequestId: o.TradeNo,
 			Quota: subscriptionPurchaseDisplayQuota(paid), BillingPurchaseAmount: &paid, BillingPaymentMethod: o.PaymentMethod})
 	}
-	// Reporting totals are int64 and may exceed a single request's int32 quota limit.
-	// Validate before Int64 conversion instead of truncating a multi-order total at that limit.
+	// Reporting totals are micro-quota; conversion saturates via the shared helper.
 	rate := operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate)
 	if math.IsNaN(money) || math.IsInf(money, 0) || math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 || common.QuotaPerUnit <= 0 {
 		return nil, 0, 0, errors.New("invalid subscription billing currency configuration")
 	}
-	quotaTotal := decimal.NewFromFloat(money).Div(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).Round(0).BigInt()
-	if !quotaTotal.IsInt64() {
-		return nil, 0, 0, errors.New("subscription billing total exceeds reporting range")
-	}
-	return rows, count, quotaTotal.Int64(), nil
+	quotaTotal := common.QuotaFromDecimal(decimal.NewFromFloat(money).Div(decimal.NewFromFloat(rate)).Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
+	return rows, count, quotaTotal, nil
 }
 
 // subscriptionPurchaseDisplayQuota converts a native-currency order amount solely for monetary reporting.
 // It does not grant points, debit a wallet, or update used_quota.
-func subscriptionPurchaseDisplayQuota(money float64) int {
+func subscriptionPurchaseDisplayQuota(money float64) int64 {
 	rate := 1.0
 	switch operation_setting.GetQuotaDisplayType() {
 	case operation_setting.QuotaDisplayTypeCNY:

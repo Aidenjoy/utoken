@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -62,7 +63,7 @@ func TestValidateChannelDiscountCreate(t *testing.T) {
 		{"金额负无穷拒绝", channelDiscountCreateRequest{RecordType: "amount", Amount: amount(math.Inf(-1))}, true},
 		{"金额超上限拒绝", channelDiscountCreateRequest{RecordType: "amount", Amount: amount(1e9 + 1)}, true},
 		{"负金额超下限拒绝", channelDiscountCreateRequest{RecordType: "amount", Amount: amount(-1e9 - 1)}, true},
-		{"极小金额换算为 0 拒绝", channelDiscountCreateRequest{RecordType: "amount", Amount: amount(1e-9)}, true},
+		{"极小金额换算为 0 拒绝", channelDiscountCreateRequest{RecordType: "amount", Amount: amount(1e-12)}, true},
 		{"record_type 缺失拒绝", channelDiscountCreateRequest{StartAt: 1000, EndAt: 2000}, true},
 		{"record_type 非法拒绝", channelDiscountCreateRequest{RecordType: "both", StartAt: 1000, EndAt: 2000, Amount: amount(100)}, true},
 	}
@@ -88,8 +89,10 @@ func TestChannelDiscountAmountToQuota(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, -positive, negative, "正负金额换算对称")
 	assert.Greater(t, positive, int64(0))
-	// ¥200 @ 7.3 → 200/7.3×QuotaPerUnit（四舍五入）。
-	expected := int64(math.Round(200 / 7.3 * float64(common.QuotaPerUnit)))
+	// ¥200 @ 7.3 → 200/7.3×QuotaPerUnit quota，十进制换算后落到 micro 口径。
+	expected := common.QuotaFromDecimal(decimal.NewFromFloat(200).
+		Div(decimal.NewFromFloat(7.3)).
+		Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
 	assert.Equal(t, expected, positive)
 	for _, invalid := range []float64{0, math.NaN(), math.Inf(1), math.Inf(-1), 1e10, -1e10} {
 		_, err := channelDiscountAmountToQuota(invalid)
@@ -235,7 +238,12 @@ func TestChannelDiscountFlatListAndEdit(t *testing.T) {
 
 	// 余额 = 带符号求和（¥200 - ¥50 @ 7.3）。
 	credit := data["credit"].(map[string]any)
-	expectedTotal := int64(math.Round(200/7.3*float64(common.QuotaPerUnit))) - int64(math.Round(50/7.3*float64(common.QuotaPerUnit)))
+	expectedTotal := common.QuotaFromDecimal(decimal.NewFromFloat(200).
+		Div(decimal.NewFromFloat(7.3)).
+		Mul(decimal.NewFromFloat(common.QuotaPerUnit))) -
+		common.QuotaFromDecimal(decimal.NewFromFloat(50).
+			Div(decimal.NewFromFloat(7.3)).
+			Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
 	assert.Equal(t, float64(expectedTotal), credit["total_quota"])
 
 	// 编辑时间行：改起止时间。
@@ -272,7 +280,9 @@ func TestChannelDiscountFlatListAndEdit(t *testing.T) {
 			assert.Equal(t, float64(9000), record["effective_end_at"])
 		}
 		if record["id"].(float64) == amountId {
-			expected := -int64(math.Round(80 / 7.3 * float64(common.QuotaPerUnit)))
+			expected := common.QuotaFromDecimal(decimal.NewFromFloat(-80).
+				Div(decimal.NewFromFloat(7.3)).
+				Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
 			assert.Equal(t, float64(expected), record["effective_amount_quota"])
 		}
 	}

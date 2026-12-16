@@ -133,7 +133,7 @@ func TestStripAdminOnlyLogFieldsRemovesBillingRates(t *testing.T) {
 		assert.NotContains(t, parsed, key, "rate key %q must be stripped for non-admin views", key)
 	}
 	assert.EqualValues(t, 0.8, parsed["discount"], "用户自身零售折扣必须保留，供「折扣」列展示")
-	assert.EqualValues(t, 12500, parsed["original_quota"], "折前原价必须保留，供「原价」列展示")
+	assert.EqualValues(t, 12500*common.MicroPerQuota, parsed["original_quota"], "折前原价必须保留，供「原价」列展示")
 	assert.Equal(t, "public-task", parsed["task_id"])
 	assert.Equal(t, "/v1/video/generations", parsed["request_path"])
 	assert.Contains(t, parsed, "cache_tokens")
