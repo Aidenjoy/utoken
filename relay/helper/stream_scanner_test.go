@@ -212,11 +212,19 @@ func TestStreamScannerHandler_DataWithExtraSpaces(t *testing.T) {
 }
 
 // TestStreamScannerHandler_ClientCancelAbortsUpstreamAndReturns pins the
-// disconnect contract: when the client goes away, the handler must return
-// promptly (all goroutines joined, so the gin.Context can never leak into a
-// pooled reuse), the upstream body must be closed to stop token generation,
-// and no data received after the disconnect may be processed or written.
-func TestStreamScannerHandler_ClientCancelAbortsUpstreamAndReturns(t *testing.T) {
+// disconnect contract (drain disabled): when the client goes away, the handler
+// must return promptly (all goroutines joined, so the gin.Context can never
+// leak into a pooled reuse), the upstream body must be closed to stop token
+// generation, and no data received after the disconnect may be processed or
+// written.
+func TestStreamScannerHandler_ClientCancelDrainDisabledAbortsUpstream(t *testing.T) {
+	setting := operation_setting.GetGeneralSetting()
+	oldDrainEnabled := setting.StreamDrainOnClientGoneEnabled
+	setting.StreamDrainOnClientGoneEnabled = false
+	t.Cleanup(func() {
+		setting.StreamDrainOnClientGoneEnabled = oldDrainEnabled
+	})
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -281,6 +289,246 @@ func TestStreamScannerHandler_ClientCancelAbortsUpstreamAndReturns(t *testing.T)
 	body := recorder.Body.String()
 	assert.Contains(t, body, "first")
 	assert.NotContains(t, body, "second")
+}
+
+// drain contract: with drain enabled, a client disconnect must NOT close the
+// upstream body immediately. The scanner keeps reading so usage accumulation
+// finishes; writes to the gone client stay no-ops. The handler returns once
+// upstream signals [DONE], and only then is the body closed.
+func TestStreamScannerHandler_ClientCancelDrainReadsToDone(t *testing.T) {
+	setting := operation_setting.GetGeneralSetting()
+	oldDrainEnabled := setting.StreamDrainOnClientGoneEnabled
+	oldDrainMax := setting.StreamDrainOnClientGoneMaxSeconds
+	setting.StreamDrainOnClientGoneEnabled = true
+	setting.StreamDrainOnClientGoneMaxSeconds = 30
+	t.Cleanup(func() {
+		setting.StreamDrainOnClientGoneEnabled = oldDrainEnabled
+		setting.StreamDrainOnClientGoneMaxSeconds = oldDrainMax
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pr, pw := io.Pipe()
+	t.Cleanup(func() {
+		_ = pr.Close()
+		_ = pw.Close()
+	})
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
+
+	resp := &http.Response{Body: pr}
+	info := &relaycommon.RelayInfo{
+		DisablePing: true,
+		ChannelMeta: &relaycommon.ChannelMeta{},
+	}
+
+	var count atomic.Int64
+	firstHandled := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		StreamScannerHandler(c, resp, info, func(data string, sr *StreamResult) {
+			count.Add(1)
+			_ = StringData(c, data)
+			if data == "first" {
+				close(firstHandled)
+			}
+		})
+		close(done)
+	}()
+
+	_, err := fmt.Fprint(pw, "data: first\n")
+	require.NoError(t, err)
+
+	select {
+	case <-firstHandled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first chunk")
+	}
+
+	cancel()
+
+	// Give the main select time to enter the drain branch before upstream
+	// finishes, so [DONE] cannot race the client-gone signal.
+	time.Sleep(50 * time.Millisecond)
+
+	// Upstream must still be readable after the disconnect: drain keeps the
+	// body open so the remaining chunks (and the final usage) are processed.
+	_, err = fmt.Fprint(pw, "data: second\n")
+	require.NoError(t, err, "upstream body must stay open during drain")
+	require.Eventually(t, func() bool { return count.Load() == 2 }, 2*time.Second, 10*time.Millisecond,
+		"chunk after disconnect must be processed during drain")
+	_, err = fmt.Fprint(pw, "data: [DONE]\n")
+	require.NoError(t, err)
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler did not return after upstream [DONE] during drain")
+	}
+
+	assert.Equal(t, int64(2), count.Load(), "chunks after disconnect must still be processed during drain")
+	assert.Equal(t, 2, info.ReceivedResponseCount)
+	require.NotNil(t, info.StreamStatus)
+	assert.Equal(t, relaycommon.StreamEndReasonClientGone, info.StreamStatus.EndReason)
+
+	// Body is closed only after drain completes.
+	_, err = fmt.Fprint(pw, "data: late\n")
+	require.ErrorIs(t, err, io.ErrClosedPipe, "upstream body should be closed after drain completes")
+
+	// Writes to the gone client stay no-ops: only pre-disconnect data is written.
+	body := recorder.Body.String()
+	assert.Contains(t, body, "first")
+	assert.NotContains(t, body, "second")
+}
+
+// drain absolute cap: a stalled upstream must not hold the handler past
+// StreamDrainOnClientGoneMaxSeconds; after the cap the body is closed and the
+// caller falls back to whatever usage it already accumulated.
+func TestStreamScannerHandler_ClientCancelDrainAbsoluteCap(t *testing.T) {
+	setting := operation_setting.GetGeneralSetting()
+	oldDrainEnabled := setting.StreamDrainOnClientGoneEnabled
+	oldDrainMax := setting.StreamDrainOnClientGoneMaxSeconds
+	setting.StreamDrainOnClientGoneEnabled = true
+	setting.StreamDrainOnClientGoneMaxSeconds = 1
+	t.Cleanup(func() {
+		setting.StreamDrainOnClientGoneEnabled = oldDrainEnabled
+		setting.StreamDrainOnClientGoneMaxSeconds = oldDrainMax
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pr, pw := io.Pipe()
+	t.Cleanup(func() {
+		_ = pr.Close()
+		_ = pw.Close()
+	})
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
+
+	resp := &http.Response{Body: pr}
+	info := &relaycommon.RelayInfo{
+		DisablePing: true,
+		ChannelMeta: &relaycommon.ChannelMeta{},
+	}
+
+	var count atomic.Int64
+	firstHandled := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		StreamScannerHandler(c, resp, info, func(data string, sr *StreamResult) {
+			count.Add(1)
+			if data == "first" {
+				close(firstHandled)
+			}
+		})
+		close(done)
+	}()
+
+	_, err := fmt.Fprint(pw, "data: first\n")
+	require.NoError(t, err)
+
+	select {
+	case <-firstHandled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first chunk")
+	}
+
+	cancel()
+
+	// Upstream stays silent and open; the absolute cap must end the drain.
+	select {
+	case <-done:
+	case <-time.After(4 * time.Second):
+		t.Fatal("handler did not return after drain absolute cap")
+	}
+
+	assert.Equal(t, int64(1), count.Load())
+	require.NotNil(t, info.StreamStatus)
+	assert.Equal(t, relaycommon.StreamEndReasonClientGone, info.StreamStatus.EndReason)
+
+	_, err = fmt.Fprint(pw, "data: late\n")
+	require.ErrorIs(t, err, io.ErrClosedPipe, "upstream body should be closed after drain cap")
+}
+
+// drain idle exit: the existing per-chunk streaming idle timeout keeps apply
+// during drain, so a stalled upstream ends the drain before the absolute cap.
+func TestStreamScannerHandler_ClientCancelDrainIdleTimeout(t *testing.T) {
+	setting := operation_setting.GetGeneralSetting()
+	oldDrainEnabled := setting.StreamDrainOnClientGoneEnabled
+	oldDrainMax := setting.StreamDrainOnClientGoneMaxSeconds
+	setting.StreamDrainOnClientGoneEnabled = true
+	setting.StreamDrainOnClientGoneMaxSeconds = 30
+	oldStreamingTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 1
+	t.Cleanup(func() {
+		setting.StreamDrainOnClientGoneEnabled = oldDrainEnabled
+		setting.StreamDrainOnClientGoneMaxSeconds = oldDrainMax
+		constant.StreamingTimeout = oldStreamingTimeout
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pr, pw := io.Pipe()
+	t.Cleanup(func() {
+		_ = pr.Close()
+		_ = pw.Close()
+	})
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(ctx)
+
+	resp := &http.Response{Body: pr}
+	info := &relaycommon.RelayInfo{
+		DisablePing: true,
+		ChannelMeta: &relaycommon.ChannelMeta{},
+	}
+
+	var count atomic.Int64
+	firstHandled := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		StreamScannerHandler(c, resp, info, func(data string, sr *StreamResult) {
+			count.Add(1)
+			if data == "first" {
+				close(firstHandled)
+			}
+		})
+		close(done)
+	}()
+
+	_, err := fmt.Fprint(pw, "data: first\n")
+	require.NoError(t, err)
+
+	select {
+	case <-firstHandled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first chunk")
+	}
+
+	cancel()
+
+	// No further chunks: the 1s idle timeout must end the drain well before
+	// the 30s absolute cap.
+	select {
+	case <-done:
+	case <-time.After(4 * time.Second):
+		t.Fatal("handler did not return after drain idle timeout")
+	}
+
+	assert.Equal(t, int64(1), count.Load())
+	require.NotNil(t, info.StreamStatus)
+	assert.Equal(t, relaycommon.StreamEndReasonClientGone, info.StreamStatus.EndReason)
+
+	_, err = fmt.Fprint(pw, "data: late\n")
+	require.ErrorIs(t, err, io.ErrClosedPipe, "upstream body should be closed after drain idle timeout")
 }
 
 // ---------- Ping tests ----------

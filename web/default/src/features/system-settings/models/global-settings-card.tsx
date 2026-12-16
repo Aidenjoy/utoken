@@ -96,6 +96,8 @@ const schema = z.object({
   general_setting: z.object({
     ping_interval_enabled: z.boolean(),
     ping_interval_seconds: z.coerce.number().min(1),
+    stream_drain_on_client_gone_enabled: z.boolean(),
+    stream_drain_on_client_gone_max_seconds: z.coerce.number().min(1),
   }),
 })
 
@@ -108,6 +110,8 @@ type FlatGlobalModelSettings = {
   'global.chat_completions_to_responses_policy': string
   'general_setting.ping_interval_enabled': boolean
   'general_setting.ping_interval_seconds': number
+  'general_setting.stream_drain_on_client_gone_enabled': boolean
+  'general_setting.stream_drain_on_client_gone_max_seconds': number
 }
 
 const flattenGlobalValues = (
@@ -127,6 +131,10 @@ const flattenGlobalValues = (
     values.general_setting.ping_interval_enabled,
   'general_setting.ping_interval_seconds':
     values.general_setting.ping_interval_seconds,
+  'general_setting.stream_drain_on_client_gone_enabled':
+    values.general_setting.stream_drain_on_client_gone_enabled,
+  'general_setting.stream_drain_on_client_gone_max_seconds':
+    values.general_setting.stream_drain_on_client_gone_max_seconds,
 })
 
 function normalizeJsonText(value: string, fallback: string) {
@@ -156,6 +164,9 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
   }, [defaultValues, form])
 
   const pingEnabled = form.watch('general_setting.ping_interval_enabled')
+  const drainEnabled = form.watch(
+    'general_setting.stream_drain_on_client_gone_enabled'
+  )
 
   const formatJsonField = (
     field:
@@ -401,6 +412,66 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
                 <FormDescription>
                   {t(
                     'Recommended to keep this high to avoid upstream throttling.'
+                  )}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <Separator />
+
+          <FormField
+            control={form.control}
+            name='general_setting.stream_drain_on_client_gone_enabled'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>
+                    {t('Drain Upstream After Client Disconnect')}
+                  </FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Keep reading the upstream stream after the client disconnects so billing uses the final usage instead of estimates.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </SettingsSwitchItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name='general_setting.stream_drain_on_client_gone_max_seconds'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Drain Timeout (seconds)')}</FormLabel>
+                <FormControl>
+                  <Input
+                    type='number'
+                    min={1}
+                    disabled={!drainEnabled}
+                    className='w-24'
+                    value={
+                      field.value === undefined || field.value === null
+                        ? ''
+                        : String(field.value)
+                    }
+                    onChange={(event) => field.onChange(event.target.value)}
+                    onBlur={field.onBlur}
+                    name={field.name}
+                    ref={field.ref}
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'Maximum time to keep reading upstream after a client disconnect before falling back to estimated usage.'
                   )}
                 </FormDescription>
                 <FormMessage />

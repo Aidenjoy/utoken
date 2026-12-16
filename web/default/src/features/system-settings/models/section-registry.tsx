@@ -60,6 +60,10 @@ const MODELS_SECTIONS = [
               settings['general_setting.ping_interval_enabled'],
             ping_interval_seconds:
               settings['general_setting.ping_interval_seconds'],
+            stream_drain_on_client_gone_enabled:
+              settings['general_setting.stream_drain_on_client_gone_enabled'],
+            stream_drain_on_client_gone_max_seconds:
+              settings['general_setting.stream_drain_on_client_gone_max_seconds'],
           },
         }}
       />

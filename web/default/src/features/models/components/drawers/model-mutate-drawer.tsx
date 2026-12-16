@@ -170,6 +170,8 @@ export function ModelMutateDrawer({
       'global.chat_completions_to_responses_policy': '{}',
       'general_setting.ping_interval_enabled': false,
       'general_setting.ping_interval_seconds': 60,
+      'general_setting.stream_drain_on_client_gone_enabled': true,
+      'general_setting.stream_drain_on_client_gone_max_seconds': 60,
       'gemini.safety_settings': '',
       'gemini.version_settings': '',
       'gemini.supported_imagine_models': '',

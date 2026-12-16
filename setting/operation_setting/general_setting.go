@@ -14,6 +14,11 @@ type GeneralSetting struct {
 	DocsLink            string `json:"docs_link"`
 	PingIntervalEnabled bool   `json:"ping_interval_enabled"`
 	PingIntervalSeconds int    `json:"ping_interval_seconds"`
+	// 客户端断流后是否继续读取上游直到流结束（停写不停等），
+	// 用真实 usage 结算，对齐上游按全量生成计费的账单口径。
+	StreamDrainOnClientGoneEnabled bool `json:"stream_drain_on_client_gone_enabled"`
+	// 断流排水的绝对时长上限（秒），超时退回现有估算兜底。
+	StreamDrainOnClientGoneMaxSeconds int `json:"stream_drain_on_client_gone_max_seconds"`
 	// 当前站点额度展示类型：USD / CNY / TOKENS
 	QuotaDisplayType string `json:"quota_display_type"`
 	// 自定义货币符号，用于 CUSTOM 展示类型
@@ -24,12 +29,14 @@ type GeneralSetting struct {
 
 // 默认配置
 var generalSetting = GeneralSetting{
-	DocsLink:                   "https://docs.newapi.pro",
-	PingIntervalEnabled:        false,
-	PingIntervalSeconds:        60,
-	QuotaDisplayType:           QuotaDisplayTypeUSD,
-	CustomCurrencySymbol:       "¤",
-	CustomCurrencyExchangeRate: 1.0,
+	DocsLink:                          "https://docs.newapi.pro",
+	PingIntervalEnabled:               false,
+	PingIntervalSeconds:               60,
+	StreamDrainOnClientGoneEnabled:    true,
+	StreamDrainOnClientGoneMaxSeconds: 60,
+	QuotaDisplayType:                  QuotaDisplayTypeUSD,
+	CustomCurrencySymbol:              "¤",
+	CustomCurrencyExchangeRate:        1.0,
 }
 
 func init() {

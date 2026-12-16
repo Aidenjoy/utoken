@@ -210,17 +210,19 @@ var optionKeySections = map[string][]authz.Permission{
 	"WaffoPancakeStoreID":         {authz.SettingsBilling},
 	"WaffoPancakeProductID":       {authz.SettingsBilling},
 
-	// general_setting 命名空间逐键拆分：计费展示归 billing，心跳归 models，其余键超管专属。
-	"general_setting.docs_link":                     {authz.SettingsBilling},
-	"general_setting.quota_display_type":            {authz.SettingsBilling},
-	"general_setting.custom_currency_symbol":        {authz.SettingsBilling},
-	"general_setting.custom_currency_exchange_rate": {authz.SettingsBilling},
-	"general_setting.ping_interval_enabled":         {authz.SettingsModels},
-	"general_setting.ping_interval_seconds":         {authz.SettingsModels},
+	// general_setting 命名空间逐键拆分：计费展示归 billing，心跳与断流排水归 models，其余键超管专属。
+	"general_setting.docs_link":                               {authz.SettingsBilling},
+	"general_setting.quota_display_type":                      {authz.SettingsBilling},
+	"general_setting.custom_currency_symbol":                  {authz.SettingsBilling},
+	"general_setting.custom_currency_exchange_rate":           {authz.SettingsBilling},
+	"general_setting.ping_interval_enabled":                   {authz.SettingsModels},
+	"general_setting.ping_interval_seconds":                   {authz.SettingsModels},
+	"general_setting.stream_drain_on_client_gone_enabled":     {authz.SettingsModels},
+	"general_setting.stream_drain_on_client_gone_max_seconds": {authz.SettingsModels},
 
 	// 网站折扣页（运营工作台）只读写这两个公开折扣键：独立菜单权限精确放行，
 	// 不随菜单授权放开整个 billing_setting. 前缀（支付网关等仍归 SettingsBilling）。
-	"billing_setting.public_discount":       {authz.SettingsBilling, authz.MenuSiteDiscount},
+	"billing_setting.public_discount":        {authz.SettingsBilling, authz.MenuSiteDiscount},
 	"billing_setting.public_model_discounts": {authz.SettingsBilling, authz.MenuSiteDiscount},
 }
 

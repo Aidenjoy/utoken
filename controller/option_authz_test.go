@@ -27,6 +27,8 @@ func TestOptionSectionsForKey(t *testing.T) {
 		{name: "site prefix", key: "theme.default", expected: []authz.Permission{authz.SettingsSite}},
 		{name: "models prefix", key: "channel_affinity_setting.enabled", expected: []authz.Permission{authz.SettingsModels}},
 		{name: "exact key beats namespace fallback", key: "general_setting.docs_link", expected: []authz.Permission{authz.SettingsBilling}},
+		{name: "drain toggle belongs to models", key: "general_setting.stream_drain_on_client_gone_enabled", expected: []authz.Permission{authz.SettingsModels}},
+		{name: "drain cap belongs to models", key: "general_setting.stream_drain_on_client_gone_max_seconds", expected: []authz.Permission{authz.SettingsModels}},
 		{name: "site discount keys shared with dedicated menu", key: "billing_setting.public_discount", expected: []authz.Permission{authz.SettingsBilling, authz.MenuSiteDiscount}},
 		{name: "public model discounts shared with dedicated menu", key: "billing_setting.public_model_discounts", expected: []authz.Permission{authz.SettingsBilling, authz.MenuSiteDiscount}},
 		{name: "other billing namespace keys stay settings-only", key: "billing_setting.future_key", expected: []authz.Permission{authz.SettingsBilling}},

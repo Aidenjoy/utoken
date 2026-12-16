@@ -201,6 +201,8 @@ export type ModelSettings = {
   'global.chat_completions_to_responses_policy': string
   'general_setting.ping_interval_enabled': boolean
   'general_setting.ping_interval_seconds': number
+  'general_setting.stream_drain_on_client_gone_enabled': boolean
+  'general_setting.stream_drain_on_client_gone_max_seconds': number
   'gemini.safety_settings': string
   'gemini.version_settings': string
   'gemini.supported_imagine_models': string

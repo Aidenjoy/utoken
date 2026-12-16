@@ -282,21 +282,44 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	})
 
 	// 主循环等待完成或超时
+	drainResult := ""
 	select {
 	case <-ticker.C:
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, nil)
 	case <-stopChan:
 		// EndReason already set by the goroutine that triggered stopChan
 	case <-c.Request.Context().Done():
-		// 客户端断开：立即 cleanup 关闭上游 resp.Body，解除 scanner 阻塞并让上游停止生成，
-		// 避免为已放弃的请求继续消费上游 token。
+		// 客户端断开：默认立即 cleanup 关闭上游 resp.Body，解除 scanner 阻塞。
+		// 排水开启时改为“停写不停等”：多数上游不因断连停止生成且仍按全量计费，
+		// 继续读完上游拿真实 usage 结算，避免输出少记与 usage 缺失估算偏差；
+		// 写客户端已由 requestContextDone 门控自动 no-op，usage 解析不受影响。
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
+		if generalSettings.StreamDrainOnClientGoneEnabled {
+			drainMax := time.Duration(generalSettings.StreamDrainOnClientGoneMaxSeconds) * time.Second
+			if drainMax <= 0 {
+				drainMax = 60 * time.Second
+			}
+			drainTimer := time.NewTimer(drainMax)
+			select {
+			case <-stopChan:
+				drainResult = "done"
+			case <-ticker.C:
+				drainResult = "idle_timeout"
+			case <-drainTimer.C:
+				drainResult = "timeout"
+			}
+			drainTimer.Stop()
+		}
 	}
 
 	cleanup()
 	if info.StreamStatus.IsNormalEnd() && !info.StreamStatus.HasErrors() {
 		logger.LogInfo(c, fmt.Sprintf("stream ended: %s", info.StreamStatus.Summary()))
 	} else {
-		logger.LogError(c, fmt.Sprintf("stream ended: %s, received=%d", info.StreamStatus.Summary(), info.ReceivedResponseCount))
+		endMsg := fmt.Sprintf("stream ended: %s, received=%d", info.StreamStatus.Summary(), info.ReceivedResponseCount)
+		if drainResult != "" {
+			endMsg += ", drain=" + drainResult
+		}
+		logger.LogError(c, endMsg)
 	}
 }
