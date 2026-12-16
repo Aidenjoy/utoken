@@ -571,12 +571,12 @@ func channelRecalcBackfillOfficial(log *model.Log) (int, bool) {
 	if semantic, _ := other["usage_semantic"].(string); semantic == "anthropic" {
 		isClaude = true
 	}
-	cacheRead := reconOtherInt(other, "cache_tokens")
-	cacheWrite := reconOtherInt(other, "cache_write_tokens")
+	cacheRead := channelRecalcOtherInt(other, "cache_tokens")
+	cacheWrite := channelRecalcOtherInt(other, "cache_write_tokens")
 	if cacheWrite == 0 {
 		// 与 text_quota.go cacheWriteTokensTotal 同规则：总量与 5m/1h 拆分取较大者。
-		creation := reconOtherInt(other, "cache_creation_tokens")
-		split := reconOtherInt(other, "cache_creation_tokens_5m") + reconOtherInt(other, "cache_creation_tokens_1h")
+		creation := channelRecalcOtherInt(other, "cache_creation_tokens")
+		split := channelRecalcOtherInt(other, "cache_creation_tokens_5m") + channelRecalcOtherInt(other, "cache_creation_tokens_1h")
 		cacheWrite = max(creation, split)
 	}
 	cacheRatio := 1.0
@@ -594,8 +594,8 @@ func channelRecalcBackfillOfficial(log *model.Log) (int, bool) {
 	if isClaude {
 		// Claude 语义：prompt 本就不含缓存；写入按 剩余×基础倍率 + 5m/1h 拆分×各自倍率
 		// （与 text_quota.go Claude 分支同口径，拆分倍率缺失时退回基础写入倍率）。
-		write5m := reconOtherInt(other, "cache_creation_tokens_5m")
-		write1h := reconOtherInt(other, "cache_creation_tokens_1h")
+		write5m := channelRecalcOtherInt(other, "cache_creation_tokens_5m")
+		write1h := channelRecalcOtherInt(other, "cache_creation_tokens_1h")
 		remaining := max(0, cacheWrite-write5m-write1h)
 		ratio5m, ratio1h := creationRatio, creationRatio
 		if v, present := other["cache_creation_ratio_5m"]; present {
@@ -624,6 +624,25 @@ func channelRecalcBackfillOfficial(log *model.Log) (int, bool) {
 		return 0, false
 	}
 	return common.QuotaFromDecimal(official), true
+}
+
+// channelRecalcOtherInt 读取 other JSON 里的整数字段（兼容 float64/json.Number/int）。
+func channelRecalcOtherInt(other map[string]interface{}, key string) int {
+	switch v := other[key].(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	case json.Number:
+		f, err := v.Float64()
+		if err != nil {
+			return 0
+		}
+		return int(f)
+	}
+	return 0
 }
 
 // channelRecalcQuotaValue 读取 admin_info 里的 quota 快照值（带符号）。

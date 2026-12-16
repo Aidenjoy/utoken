@@ -48,7 +48,6 @@ import {
   Percent,
   Radio,
   ReceiptText,
-  Scale,
   Scissors,
   ServerCog,
   Settings,
@@ -132,8 +131,6 @@ const ADMIN_MENU_PERMISSION_BY_URL: Record<string, string> = {
   '/admin-logs/drawing': ADMIN_MENU_ACTIONS.TASK_LOGS,
   '/cost-calculator': ADMIN_MENU_ACTIONS.COST_CALCULATOR,
   '/operations-workbench': ADMIN_MENU_ACTIONS.OPERATIONS_WORKBENCH,
-  '/operations-workbench/upstream-recon':
-    ADMIN_MENU_ACTIONS.OPERATIONS_WORKBENCH,
   '/redemption-codes': ADMIN_MENU_ACTIONS.REDEMPTION,
   '/subscriptions': ADMIN_MENU_ACTIONS.SUBSCRIPTIONS,
   '/subscription-billing': ADMIN_MENU_ACTIONS.SUBSCRIPTION_BILLING,
@@ -570,12 +567,6 @@ export function useSidebarData(): SidebarData {
           requiredRole: ROLE.ADMIN,
         },
         {
-          title: t('Upstream Reconciliation'),
-          url: '/operations-workbench/upstream-recon',
-          icon: Scale,
-          requiredRole: ROLE.ADMIN,
-        },
-        {
           title: t('Subscription Bill'),
           url: '/subscription-billing',
           icon: ReceiptText,
@@ -600,7 +591,7 @@ export function useSidebarData(): SidebarData {
           requiredRole: ROLE.ADMIN,
         },
         {
-          // 与渠道折扣共用菜单权限（同上游对账共用运营概览权限的先例）。
+          // 与渠道折扣共用菜单权限。
           title: t('Holiday Maintenance'),
           url: '/upstream-discounts/holidays',
           icon: CalendarDays,
