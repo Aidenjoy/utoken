@@ -27,6 +27,16 @@ For commercial licensing, please contact support@quantumnous.com
  */
 import * as LobeIcons from '@lobehub/icons'
 
+import { BytePlus } from './brand-icons'
+
+// @lobehub/icons 缺失的官方品牌图形，键与供应商/模型 icon 字段一致。
+const CUSTOM_BRAND_ICONS: Record<
+  string,
+  React.ComponentType<{ size?: number }>
+> = {
+  BytePlus,
+}
+
 /**
  * Parse a property value from string to appropriate type
  * @param raw - Raw string value
@@ -102,6 +112,10 @@ export function getLobeIcon(
   // Parse component path and chained properties
   const segments = trimmedName.split('.')
   const baseKey = segments[0]
+  const CustomBrandIcon = CUSTOM_BRAND_ICONS[baseKey]
+  if (CustomBrandIcon) {
+    return <CustomBrandIcon size={size} />
+  }
   const BaseIcon = (LobeIcons as Record<string, unknown>)[baseKey] as
     | Record<string, unknown>
     | undefined

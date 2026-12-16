@@ -146,3 +146,36 @@ func TestInitDefaultVendorMappingCreatesMiniMaxVendorWithIcon(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "Minimax.Color", cached.Icon)
 }
+
+// 回归：dreamina-seedance 系列（BytePlus 海外版）必须映射到 BytePlus 供应商并带官方图标，
+// 否则价格页供应商列显示 "-"、模型行无 logo；存量未关联供应商的元数据须被补齐。
+func TestInitDefaultVendorMappingCreatesBytePlusVendorWithIcon(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&Vendor{}))
+	require.NoError(t, DB.Unscoped().Where("name = ?", "BytePlus").Delete(&Vendor{}).Error)
+
+	vendorMap := make(map[int]*Vendor)
+	metaMap := map[string]*Model{
+		"dreamina-seedance-2.5-flash": {ModelName: "dreamina-seedance-2.5-flash", VendorID: 0, Status: 1},
+	}
+	abilities := []AbilityWithChannel{
+		{Ability: Ability{Model: "dreamina-seedance-2.5"}},
+		{Ability: Ability{Model: "dreamina-seedance-2.5-flash"}},
+	}
+
+	initDefaultVendorMapping(metaMap, vendorMap, abilities)
+
+	meta, ok := metaMap["dreamina-seedance-2.5"]
+	require.True(t, ok)
+	require.NotZero(t, meta.VendorID, "vendor auto-creation must succeed")
+	t.Cleanup(func() { DB.Unscoped().Delete(&Vendor{}, meta.VendorID) })
+	assert.Equal(t, meta.VendorID, metaMap["dreamina-seedance-2.5-flash"].VendorID)
+
+	var vendor Vendor
+	require.NoError(t, DB.First(&vendor, meta.VendorID).Error)
+	assert.Equal(t, "BytePlus", vendor.Name)
+	assert.Equal(t, "BytePlus", vendor.Icon)
+	assert.Equal(t, 1, vendor.Status)
+	cached, ok := vendorMap[meta.VendorID]
+	require.True(t, ok)
+	assert.Equal(t, "BytePlus", cached.Icon)
+}

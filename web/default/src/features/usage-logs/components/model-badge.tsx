@@ -73,6 +73,9 @@ function resolveModelProvider(modelName: string): ModelProvider | null {
   if (hasAny(['qwen', 'qwq-'])) {
     return { icon: 'Qwen.Color', label: 'Qwen' }
   }
+  if (hasAny(['dreamina-'])) {
+    return { icon: 'BytePlus', label: 'BytePlus' }
+  }
   if (hasAny(['doubao-', 'volcengine'])) {
     return { icon: 'Doubao.Color', label: 'Doubao' }
   }
