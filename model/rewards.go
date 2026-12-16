@@ -163,6 +163,7 @@ func benefitsAt(db *gorm.DB, uid int, activityID int64, now time.Time) ([]Benefi
 		calendar[p.ActivityID] = append(calendar[p.ActivityID], p.Day)
 	}
 	var totals rewardTotals
+	checkInWinners := map[string]bool{}
 	// 步骤2：只把当前周期的完成状态绑定到任务卡，旧资格始终保留在历史列表。
 	for _, a := range list {
 		r := a.Rule.Data
@@ -231,6 +232,22 @@ func benefitsAt(db *gorm.DB, uid int, activityID int64, now time.Time) ([]Benefi
 		}
 		if limitedToday && b.Reason == "" {
 			b.Reason = "limit"
+		}
+		// 福利列表按引擎顺序提示同类互斥。只推进进度、不生成奖励资格的任务不占互斥位。
+		// 单项专题和隐藏活动仍由提交事务复核，预览不能代替最终判定。
+		if activityID == 0 && b.Runtime == "running" && (r.Kind == "checkin" || r.Kind == "streak") {
+			stack, won := checkInWinners[r.Category]
+			if won && (!stack || !r.Stack) {
+				if b.Reason == "" {
+					b.Reason = "exclusive"
+				}
+			} else {
+				awarded := b.Reason == "checked" && p.Status != "progress" && p.Status != "limited"
+				completes := b.Reason == "" && (r.Target == 1 || b.Progress == r.Target-1)
+				if awarded || completes {
+					checkInWinners[r.Category] = r.Stack
+				}
+			}
 		}
 		out = append(out, b)
 	}

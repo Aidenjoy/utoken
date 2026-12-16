@@ -132,7 +132,9 @@ export function Operations({ role }: { role: number }) {
     ) {
       return role === 100
     }
-    if (['events', 'risk', 'sweeps', 'accounts'].includes(k)) return role >= 10
+    if (['events', 'risk', 'sweeps', 'accounts', 'finance'].includes(k)) {
+      return role >= 10
+    }
     return true
   })
   return (
@@ -173,7 +175,7 @@ export function Operations({ role }: { role: number }) {
         </nav>
         {config.isLoading && t('Loading...')}
         {config.error && <p role='alert'>{config.error.message}</p>}
-        {config.data && (
+        {config.data && allowed.includes(tab) && (
           <div key={tab}>
             {communityTabs.includes(tab) && (
               <CommunityAdmin uid={uid} role={role} tab={tab} />

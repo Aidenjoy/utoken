@@ -18,11 +18,13 @@ import (
 )
 
 var (
-	ErrOperation  = errors.New("操作无效、权限不足或规则条件不满足")
-	ErrRevision   = errors.New("版本已变更，请刷新后核对")
-	ErrBudget     = errors.New("预算不足或低于已有占用")
-	Categories    = []string{"new", "login", "creation", "invite", "client", "benefit", "holiday", "model", "membership", "payment", "creator", "redeem", "canvas"}
-	ActivityKinds = []string{"welcome", "login", "checkin", "streak", "benefit", "targeted", "return", "first_image", "first_video", "image", "video", "creation", "model", "invitation", "voucher", "bulk", "creative_streak", "order", "first_order", "recharge", "first_recharge", "member_start", "member_renew", "member_return",
+	ErrCheckInLimit       = errors.New("本次未签到，活动预算不足或已达参与上限")
+	ErrCheckInUnavailable = errors.New("本次未签到，请检查今日签到状态、参与资格及同类活动的优先级和叠加规则")
+	ErrOperation          = errors.New("操作无效、权限不足或规则条件不满足")
+	ErrRevision           = errors.New("版本已变更，请刷新后核对")
+	ErrBudget             = errors.New("预算不足或低于已有占用")
+	Categories            = []string{"new", "login", "creation", "invite", "client", "benefit", "holiday", "model", "membership", "payment", "creator", "redeem", "canvas"}
+	ActivityKinds         = []string{"welcome", "login", "checkin", "streak", "benefit", "targeted", "return", "first_image", "first_video", "image", "video", "creation", "model", "invitation", "voucher", "bulk", "creative_streak", "order", "first_order", "recharge", "first_recharge", "member_start", "member_renew", "member_return",
 		"canvas_first", "workflow_first", "canvas_daily", "canvas_streak", "canvas_total", "canvas_model", "client_first", "client_streak", "client_invite",
 		"work_first", "work_quality", "work_feature", "creator_total", "template_first", "template_quality", "template_use", "contest_join", "contest_win", "creator_growth"}
 	codePattern = regexp.MustCompile("^[a-zA-Z0-9_-]{1,60}$")

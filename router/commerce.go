@@ -15,9 +15,11 @@ func registerCommerceRoutes(api *gin.RouterGroup) {
 		personal.GET("/"+resource, controller.ShopRead(resource, false))
 		admin.GET("/"+resource, controller.ShopRead(resource, true))
 	}
-	for _, resource := range []string{"versions", "finance", "notices"} {
+	for _, resource := range []string{"versions", "notices"} {
 		admin.GET("/"+resource, controller.ShopRead(resource, true))
 	}
+	// 财务汇总只允许管理员和超级管理员读取，不能沿用运营人员的普通查询权限。
+	admin.GET("/finance", middleware.OperationAuth(true), controller.ShopRead("finance", true))
 	personal.Use(middleware.OperationWrite, middleware.AnonymousRequestBodyLimit())
 	for _, action := range []string{"buy", "pay", "query", "refund"} {
 		personal.POST("/"+action, controller.ShopWrite(action, false))

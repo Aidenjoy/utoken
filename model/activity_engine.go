@@ -195,42 +195,7 @@ func ProcessActivityEvent(ctx context.Context, id int64) error {
 				return err
 			}
 		}
-		blocked := map[string]bool{}
-		for _, snapshot := range e.Snapshots.Data {
-			var v ActivityVersion
-			if err := tx.First(&v, snapshot).Error; err != nil {
-				return err
-			}
-			r := v.Rule.Data
-			if stack, ok := blocked[r.Category]; ok && (!stack || !r.Stack) {
-				continue
-			}
-			var a Activity
-			if err := tx.First(&a, v.ActivityID).Error; err != nil {
-				return err
-			}
-			s := c.Settings.Data
-			if e.OccurredAt < c.Opened.Data[r.Category] || a.Runtime(s, time.Now().Unix()) != "running" || !slices.Contains(s.Categories, r.Category) || slices.Contains(s.Blacklist, e.UserID) {
-				continue
-			}
-			eligible, err := segmentMatches(tx, r.SegmentID, e.UserID, time.Now().Unix())
-			if err != nil {
-				return err
-			}
-			if !eligible {
-				continue
-			}
-			won, err := advanceTask(tx, s, a, v, e)
-			if err != nil {
-				return err
-			}
-			if won {
-				blocked[r.Category] = r.Stack
-			}
-		}
-		e.Status = "done"
-		e.Failure = ""
-		return tx.Save(&e).Error
+		return applyActivitySnapshots(tx, c, e)
 	})
 	if err != nil {
 		retryErr := operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {
@@ -249,6 +214,85 @@ func ProcessActivityEvent(ctx context.Context, id int64) error {
 		return errors.Join(err, retryErr)
 	}
 	return nil
+}
+
+// CheckInActivity 要求本次签到确实推进所点活动。保留全部命中版本的优先级和叠加规则，
+// 不按客户端 ID 缩小候选集。互斥、已签到或资格变化时，不能只为另一张卡留下奖励。
+func CheckInActivity(ctx context.Context, uid int, target int64) ([]Participation, error) {
+	if uid <= 0 || target <= 0 {
+		return nil, ErrOperation
+	}
+	var rows []Participation
+	err := operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {
+		now := time.Now()
+		f := ActivityFact{UserID: uid, Source: "user", Kind: "USER_CHECK_IN", Object: fmt.Sprint(now.UnixNano()), At: now}
+		var event ActivityEvent
+		if err := captureActivity(tx, c, f, &event); err != nil {
+			return err
+		}
+		if event.Status != "pending" {
+			return ErrCheckInUnavailable
+		}
+		if err := applyActivitySnapshots(tx, c, event); err != nil {
+			return err
+		}
+		if err := tx.Where("event_id=? AND user_id=?", event.ID, uid).Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if row.ActivityID == target {
+				if row.Status == "limited" {
+					return ErrCheckInLimit
+				}
+				return nil
+			}
+		}
+		return ErrCheckInUnavailable
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// applyActivitySnapshots 在调用方的运营事务中依次推进已锁定的版本。
+func applyActivitySnapshots(tx *gorm.DB, c *OperationConfig, e ActivityEvent) error {
+	blocked := map[string]bool{}
+	for _, snapshot := range e.Snapshots.Data {
+		var v ActivityVersion
+		if err := tx.First(&v, snapshot).Error; err != nil {
+			return err
+		}
+		r := v.Rule.Data
+		if stack, ok := blocked[r.Category]; ok && (!stack || !r.Stack) {
+			continue
+		}
+		var a Activity
+		if err := tx.First(&a, v.ActivityID).Error; err != nil {
+			return err
+		}
+		s := c.Settings.Data
+		if e.OccurredAt < c.Opened.Data[r.Category] || a.Runtime(s, time.Now().Unix()) != "running" || !slices.Contains(s.Categories, r.Category) || slices.Contains(s.Blacklist, e.UserID) {
+			continue
+		}
+		eligible, err := segmentMatches(tx, r.SegmentID, e.UserID, time.Now().Unix())
+		if err != nil {
+			return err
+		}
+		if !eligible {
+			continue
+		}
+		won, err := advanceTask(tx, s, a, v, e)
+		if err != nil {
+			return err
+		}
+		if won {
+			blocked[r.Category] = r.Stack
+		}
+	}
+	e.Status = "done"
+	e.Failure = ""
+	return tx.Save(&e).Error
 }
 
 // advanceTask 依据业务日推进连续或周期任务，达标时用相同事务预留资格。

@@ -412,6 +412,13 @@ export function Editor({
           {t('Client identity is unverified. Publishing is disabled.')}
         </p>
       )}
+      {(rule.Kind === 'checkin' || rule.Kind === 'streak') && (
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Higher priority check-ins run first. Ties favor the lower activity ID. Both activities must allow stacking to combine rewards.'
+          )}
+        </p>
+      )}
       {rule.Kind === 'canvas_streak' && (
         <p>
           {t(

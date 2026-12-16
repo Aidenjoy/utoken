@@ -34,7 +34,7 @@
 ### /api/operation/user
 - GET activities 或 tasks 返回本人范围内的展示活动及任务规则，?activity=活动ID 查询单项。查看 Runtime 判断实际可用性，未开始和已结束的活动可能仍展示。
 - GET progress 和 rewards 返回本人历次任务进度与资格，支持 activity、status、page。GET checkin 返回每项展示签到的 Today 和 Streak（当前周期进度）。
-- POST checkin 使用 {}，仅推动当天未记过的签到。POST join 使用 {"ID":"活动ID","request_key":"业务请求号"}，仅参与指定福利和限时福利。POST claim 使用 {"ID":"资格ID"}。返回资格或进度，limited 表示未获得奖励。自动奖励异步入账，必须检查奖励状态和 /api/points。
+- POST checkin 推荐使用 `{"ID":"活动ID"}`。服务端按优先级从高到低、同级按活动 ID 从小到大推进。同类奖励只有双方都允许叠加时才能叠加。所点活动必须新增有效进度或奖励资格，否则本次签到整体回滚并返回失败。旧客户端空请求或 `{}` 保留统一签到行为。POST join 使用 {"ID":"活动ID","request_key":"业务请求号"}，仅参与指定福利和限时福利。POST claim 使用 {"ID":"资格ID"}。返回资格或进度，limited 表示未获得奖励。自动奖励异步入账，必须检查奖励状态和 /api/points。
 - 不提供前端任意事件上报接口，不接受客户端用户身份。
 
 ### /api/operation/admin
@@ -59,11 +59,11 @@
 | 路径 | 返回和约束 |
 |---|---|
 | wallet | Balance、Today、Granted、Consumed、Expired、Refunded、Soon、Next、Claims、Open。今日按系统业务时区，Soon 为未来七日剩余积分，Next 为最近到期 Unix 秒，0 无到期批次 |
-| benefits | 按优先级返回本人可见规则和 Runtime、Reason、Today、Calendar、Streak、Progress、Last。总开关或分类关闭时移除对应卡片，单活动关闭保留状态。budget 为预算不足，limit 为次数或个人上限，checked 为今日已签到，ineligible 为不符合资格，expired 为奖励过期。Last 是当前周期最后一次参与对应资格，其他资格见历史 |
+| benefits | 按优先级返回本人可见规则和 Runtime、Reason、Today、Calendar、Streak、Progress、Last。总开关或分类关闭时移除对应卡片，单活动关闭保留状态。budget 为预算不足，limit 为次数或个人上限，checked 为今日已签到，exclusive 为当前可见的同类签到互斥，ineligible 为不符合资格，expired 为奖励过期。Last 是当前周期最后一次参与对应资格，其他资格见历史 |
 | ledger | Rows、Total。action 可选 grant、debit、refund、expire。batches=1 仅发放，包含该批剩余。Name 按原活动快照取，人工调整无活动名 |
 | participations | Rows、Total。本人参与及奖励历史，含原名、进度、资格 ID、状态、金额及两个截止时间。历史可领取项沿用既有 claim 接口 |
 
-后两项 page 从 1 开始，每页 20 条，from 和 until 为 Unix 秒，左闭右开，0 不限制。日期范围以客户端本地午夜换算。未新增写接口，签到仍按所有符合条件的活动同时处理。领取检查原资格归属、状态、名单、截止时间及积分过期时间。运营开关不追溯取消已有资格。
+后两项 page 从 1 开始，每页 20 条，from 和 until 为 Unix 秒，左闭右开，0 不限制。日期范围以客户端本地午夜换算。未新增写接口，指定签到目标也会校验全部命中活动的互斥规则，专题与福利列表使用同一提交接口。领取检查原资格归属、状态、名单、截止时间及积分过期时间。运营开关不追溯取消已有资格。
 
 ## 四期模型积分接口
 
@@ -101,7 +101,8 @@ bind 传 Code。check 传 Code 与 RequestID，redeem 原样附预检的 Revisio
 | /api/shop/ | GET | settings、products、orders、members、grants、refunds | 登录用户，个人范围 |
 | /api/shop/ | POST | buy、pay、query、refund | 本人购买、发起、查单、申请全额退款 |
 | /api/shop/ | POST | notify | 渠道签名。无渠道时 403，校验失败 400 |
-| /api/operation/shop/ | GET | settings、products、versions、orders、members、grants、refunds、notices、finance | 运营及以上 |
+| /api/operation/shop/ | GET | settings、products、versions、orders、members、grants、refunds、notices | 运营及以上 |
+| /api/operation/shop/finance | GET | 财务汇总 | 管理员及超级管理员 |
 | /api/operation/shop/ | POST | save | 运营仅草稿，管理员可编辑正式商品 |
 | /api/operation/shop/ | POST | on、off、query、retry、approve、reject、grant、revoke | 管理员及以上 |
 | /api/operation/shop/ | POST | policy | 超级管理员 |

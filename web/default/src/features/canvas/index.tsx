@@ -303,7 +303,7 @@ function Workspace({ uid }: { uid?: number }) {
                           {offers.map((o) => (
                             <option value={o.Code} key={o.Code}>
                               {t(`Billing ${o.CanvasMode || o.Capability}`)} ·{' '}
-                              {o.Model} · {o.Spec} · {o.Service}
+                              {o.Model} · {o.Spec} · {o.Service} · {o.Code}
                             </option>
                           ))}
                         </select>
@@ -402,6 +402,7 @@ function Workspace({ uid }: { uid?: number }) {
                               />
                             </label>
                             <div className='text-muted-foreground text-xs'>
+                              {t('Billing canvas')} · {offer.Code} ·{' '}
                               {offer.Price} / {t(`Billing ${offer.Unit}`)} · v
                               {offer.Revision}
                               {offer.Unit === 'token' && (
@@ -477,7 +478,7 @@ function NodeQuote({ offer: o }: { offer: Offer }) {
   const { t } = useTranslation()
   return (
     <p className='bg-muted rounded-lg p-3 font-medium'>
-      {t('Estimated points')} {o.Points} · v{o.Revision}
+      {t('Estimated points')} {o.Points} · {o.Code} · v{o.Revision}
       {o.Free && <> · {t('Free trial')}</>}
       {o.Promotion && <> · {t('Promotional price')}</>}
       {o.Rate > 0 && (

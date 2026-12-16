@@ -308,7 +308,15 @@ function Configuration({ tab, role, uid, refresh }: Props) {
         show(`${t('Preview points and cost')} ${data.Points} / ${data.Cost}`)
         return
       }
-      if (!window.confirm(t('Confirm this operation?'))) return
+      const confirmation: string[] = [t('Confirm this operation?')]
+      if (tab === 'price') {
+        confirmation.push(
+          `${t('Billing Business')} · ${t(`Billing ${row.Business}`)}`,
+          `${row.Code} · ${row.Model} · ${row.Spec}`,
+          `${t('Billing Price')} · ${row.Price} / ${t(`Billing ${row.Unit}`)}`
+        )
+      }
+      if (!window.confirm(confirmation.join('\n'))) return
       const key = String(fd.get('Key') ?? '')
       if (services) {
         ;(form.elements.namedItem('Key') as HTMLInputElement).value = ''
@@ -578,7 +586,7 @@ function Configuration({ tab, role, uid, refresh }: Props) {
           <span>
             {services
               ? `${String(r.Name)} ${String(r.Hint)}`
-              : `${String(r.Business)} · ${String(r.CanvasMode || r.Capability)} · ${String(r.Model)} · ${String(r.Spec)} · ${String(
+              : `${t(`Billing ${r.Business}`)} · ${String(r.CanvasMode || r.Capability)} · ${String(r.Model)} · ${String(r.Spec)} · ${String(
                   r.Price
                 )} / ${t(`Billing ${r.Unit}`)}`}
           </span>

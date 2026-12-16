@@ -2131,6 +2131,8 @@
     "Activities": "Activities",
     "Limit reached": "Limit reached",
     "Check-in recorded": "Check-in recorded",
+    "Another check-in takes priority and cannot be combined with this one.": "Another check-in takes priority and cannot be combined with this one.",
+    "Higher priority check-ins run first. Ties favor the lower activity ID. Both activities must allow stacking to combine rewards.": "Higher priority check-ins run first. Ties favor the lower activity ID. Both activities must allow stacking to combine rewards.",
     "Request recorded": "Request recorded",
     "Check the latest status before retrying.": "Check the latest status before retrying.",
     "Claim by": "Claim by",

@@ -18,7 +18,8 @@ func operationResponse(c *gin.Context, data any, err error) {
 		common.ApiSuccess(c, data)
 		return
 	}
-	if errors.Is(err, model.ErrOperation) || errors.Is(err, model.ErrRevision) || errors.Is(err, model.ErrBudget) || errors.Is(err, model.ErrPointConflict) {
+	if errors.Is(err, model.ErrCheckInUnavailable) || errors.Is(err, model.ErrCheckInLimit) ||
+		errors.Is(err, model.ErrOperation) || errors.Is(err, model.ErrRevision) || errors.Is(err, model.ErrBudget) || errors.Is(err, model.ErrPointConflict) {
 		common.ApiError(c, err)
 		return
 	}
@@ -76,15 +77,25 @@ func JoinActivity(action string) gin.HandlerFunc {
 			return
 		}
 		var req struct {
-			ID         int64  `json:",string"`
+			ID         *int64 `json:",string"`
 			RequestKey string `json:"request_key"`
 		}
-		if action != "checkin" && (common.DecodeJson(c.Request.Body, &req) != nil || req.ID <= 0) {
+		// 旧客户端允许空请求或 {}，活动卡片与专题发送目标 ID。
+		if (action != "checkin" || c.Request.ContentLength != 0) && common.DecodeJson(c.Request.Body, &req) != nil {
 			common.ApiError(c, model.ErrOperation)
 			return
 		}
+		if (req.ID != nil && *req.ID <= 0) || (req.ID == nil && action != "checkin") {
+			common.ApiError(c, model.ErrOperation)
+			return
+		}
+		if action == "checkin" && req.ID != nil {
+			rows, err := model.CheckInActivity(ctx, id, *req.ID)
+			operationResponse(c, rows, err)
+			return
+		}
 		if action == "claim" {
-			w, err := model.SettleReward(ctx, &model.User{Id: id}, model.RewardDecision{ID: req.ID, Action: "claim"})
+			w, err := model.SettleReward(ctx, &model.User{Id: id}, model.RewardDecision{ID: *req.ID, Action: "claim"})
 			operationResponse(c, w, err)
 			return
 		}
@@ -95,8 +106,8 @@ func JoinActivity(action string) gin.HandlerFunc {
 				common.ApiError(c, model.ErrOperation)
 				return
 			}
-			f.Object = fmt.Sprintf("%d:%s", req.ID, req.RequestKey)
-			f.ActivityID = req.ID
+			f.Object = fmt.Sprintf("%d:%s", *req.ID, req.RequestKey)
+			f.ActivityID = *req.ID
 			f.Kind = "ACTIVITY_MANUAL_CLAIM"
 		}
 		event, err := model.CaptureActivity(ctx, f)

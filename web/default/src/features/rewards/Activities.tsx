@@ -24,6 +24,7 @@ const reasons: Record<string, string> = {
   budget: 'Budget exhausted',
   limit: 'Limit reached',
   checked: 'Checked in today',
+  exclusive: 'Another check-in takes priority and cannot be combined with this one.',
   ineligible: 'Not eligible',
   expired: 'Reward expired',
 }

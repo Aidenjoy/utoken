@@ -2131,6 +2131,8 @@
     "Activities": "活动",
     "Limit reached": "已达参与上限",
     "Check-in recorded": "签到已记录",
+    "Another check-in takes priority and cannot be combined with this one.": "同类签到活动优先，当前活动不可叠加。",
+    "Higher priority check-ins run first. Ties favor the lower activity ID. Both activities must allow stacking to combine rewards.": "同类签到按优先级从高到低处理，同级时活动 ID 较小的优先。两项活动都允许叠加才能同时获得奖励。",
     "Request recorded": "请求已处理",
     "Check the latest status before retrying.": "请先核对最新状态，确认后再试。",
     "Claim by": "领取截止",

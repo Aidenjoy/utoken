@@ -38,7 +38,12 @@ func activityListAt(db *gorm.DB, userID int, activityID, now int64) ([]ActivityV
 		activities = activities.Where("id=?", activityID)
 		rewards = rewards.Where("activity_id=?", activityID)
 	}
-	if err := activities.Order("id DESC").Find(&rows).Error; err != nil {
+	// 同优先级时，用户端展示顺序与签到引擎一致。管理端继续优先列出新活动。
+	order := "id DESC"
+	if userID != 0 {
+		order = "id ASC"
+	}
+	if err := activities.Order(order).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	type totals struct{ ActivityID, People, Paid, Reserved, Released int64 }
