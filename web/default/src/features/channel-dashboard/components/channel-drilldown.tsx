@@ -31,6 +31,7 @@ import {
   ModelBreakdownTable,
   UserBreakdownTable,
 } from './channel-drilldown-tables'
+import { ChannelLogExportActions } from './channel-log-export-actions'
 
 interface ChannelDrilldownProps {
   channelId: number | null
@@ -76,10 +77,16 @@ export function ChannelDrilldown(props: ChannelDrilldownProps) {
       title={`${t('Channel Details')} · ${name}`}
       loading={detail.isLoading}
       headerActions={
-        <Button variant='ghost' size='xs' onClick={props.onClose}>
-          <X aria-hidden='true' />
-          {t('Close')}
-        </Button>
+        <div className='flex items-center gap-2'>
+          <ChannelLogExportActions
+            channelIds={[props.channelId]}
+            range={props.range}
+          />
+          <Button variant='ghost' size='xs' onClick={props.onClose}>
+            <X aria-hidden='true' />
+            {t('Close')}
+          </Button>
+        </div>
       }
     >
       <div className='grid grid-cols-1 gap-4'>

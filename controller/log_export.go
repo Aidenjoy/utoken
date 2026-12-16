@@ -37,6 +37,10 @@ type logExportCreateRequest struct {
 	Group             string `json:"group"`
 	RequestId         string `json:"request_id"`
 	UpstreamRequestId string `json:"upstream_request_id"`
+	// 多值筛选（渠道看板计费导出）：log_types 限定计费行类型（consume/refund），
+	// channel_ids 限定多渠道范围；空表示不限，与单值字段叠加生效。
+	LogTypes   []int `json:"log_types"`
+	ChannelIDs []int `json:"channel_ids"`
 	// 任务日志筛选（与 GET /api/task/ 查询参数同名同义）
 	Platform  string `json:"platform"`
 	Action    string `json:"action"`
@@ -64,6 +68,15 @@ func CreateLogExport(c *gin.Context) {
 			return
 		}
 	}
+	// 多值筛选限长，防超大 IN 子句（渠道数同渠道看板上限；日志类型共 10 种）。
+	if len(req.ChannelIDs) > channelDashboardMaxChannelIDs {
+		common.ApiErrorMsg(c, "渠道数超出上限")
+		return
+	}
+	if len(req.LogTypes) > 16 {
+		common.ApiErrorMsg(c, "日志类型数超出上限")
+		return
+	}
 	logFilter := model.LogListFilter{
 		LogType:           req.LogType,
 		StartTimestamp:    req.StartTimestamp,
@@ -77,6 +90,8 @@ func CreateLogExport(c *gin.Context) {
 		UpstreamRequestId: req.UpstreamRequestId,
 		TaskID:            req.TaskID,
 		Status:            req.Status,
+		LogTypes:          req.LogTypes,
+		ChannelIDs:        req.ChannelIDs,
 	}
 	taskFilter := model.SyncTaskQueryParams{
 		Platform:       constant.TaskPlatform(req.Platform),

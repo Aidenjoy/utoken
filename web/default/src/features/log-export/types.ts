@@ -37,6 +37,9 @@ export interface LogExportCreateInput {
   group?: string
   request_id?: string
   upstream_request_id?: string
+  // 多值筛选（渠道看板计费导出）：限定计费行类型与多渠道范围。
+  log_types?: number[]
+  channel_ids?: number[]
   platform?: string
   action?: string
   channel_id?: string

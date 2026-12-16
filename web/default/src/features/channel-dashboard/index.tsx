@@ -30,6 +30,7 @@ import dayjs from '@/lib/dayjs'
 import { getChannelDashboardChannels, getChannelDashboardOverview } from './api'
 import { ChannelDrilldown } from './components/channel-drilldown'
 import { ChannelFilterBar } from './components/channel-filter-bar'
+import { ChannelLogExportActions } from './components/channel-log-export-actions'
 import { ChannelStatCards } from './components/channel-stat-cards'
 import { ChannelTable } from './components/channel-table'
 import { ChannelTrendChart } from './components/channel-trend-chart'
@@ -181,7 +182,12 @@ export function ChannelDashboard() {
             loading={overview.isLoading}
           />
 
-          <PanelWrapper title={t('Channels')}>
+          <PanelWrapper
+            title={t('Channels')}
+            headerActions={
+              <ChannelLogExportActions channelIds={channelIds} range={range} />
+            }
+          >
             <ChannelTable
               rows={channels.data?.rows ?? []}
               total={channels.data?.total ?? 0}

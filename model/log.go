@@ -1136,11 +1136,18 @@ type LogListFilter struct {
 	UpstreamRequestId string
 	TaskID            string
 	Status            string
+	// LogTypes/ChannelIDs 多值筛选（IN），空表示不限；与单值 LogType/Channel
+	// 叠加生效。供渠道看板计费导出限定 consume+refund 行与多渠道范围。
+	LogTypes   []int
+	ChannelIDs []int
 }
 
 func applyLogListFilters(tx *gorm.DB, filter LogListFilter) (*gorm.DB, error) {
 	if filter.LogType != LogTypeUnknown {
 		tx = tx.Where("logs.type = ?", filter.LogType)
+	}
+	if len(filter.LogTypes) > 0 {
+		tx = tx.Where("logs.type IN ?", filter.LogTypes)
 	}
 	var err error
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", filter.ModelName); err != nil {
@@ -1166,6 +1173,9 @@ func applyLogListFilters(tx *gorm.DB, filter LogListFilter) (*gorm.DB, error) {
 	}
 	if filter.Channel != 0 {
 		tx = tx.Where("logs.channel_id = ?", filter.Channel)
+	}
+	if len(filter.ChannelIDs) > 0 {
+		tx = tx.Where("logs.channel_id IN ?", filter.ChannelIDs)
 	}
 	if filter.Group != "" {
 		tx = tx.Where("logs."+logGroupCol+" = ?", filter.Group)

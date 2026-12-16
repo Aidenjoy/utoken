@@ -167,6 +167,53 @@ func TestLogExportUsageCSV(t *testing.T) {
 	assert.Equal(t, []string{"400", "100", "250", "130", "0.3", "400", "30", "250", "130"}, rows[4][5:14], "原始输出回退缩放快照、费率 0.3，缓存读写两口径同值；写入取 max(总量100, 拆分130)")
 }
 
+// TestLogExportChannelDashboardScope 渠道看板计费导出口径：仅 consume/refund
+// 行（退款冲销为负）× 多渠道 IN × 时间闭区间；失败行、API 审计行（type=8
+// 但 http_status=200，仅靠 status=success 会误纳）、充值行、他渠道与区间外
+// 行均不导出，与看板 quota_data 聚合同源。
+func TestLogExportChannelDashboardScope(t *testing.T) {
+	truncate(t)
+	setupLogExportCurrency(t)
+	seedChannel(t, 3)
+	seedChannel(t, 4)
+
+	seed := []model.Log{
+		{CreatedAt: 1700000000, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1", Quota: 10000, ChannelId: 3, RequestId: "req-ok", Other: `{}`},
+		{CreatedAt: 1700000100, Type: model.LogTypeRefund, UserId: 1, ModelName: "m1", Quota: 10000, ChannelId: 3, RequestId: "req-refund", Other: `{}`},
+		{CreatedAt: 1700000200, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1", Quota: 500, ChannelId: 4, RequestId: "req-ch4", Other: `{}`},
+		{CreatedAt: 1700000300, Type: model.LogTypeError, UserId: 1, ModelName: "m1", ChannelId: 3, HttpStatus: 500, RequestId: "req-error", Other: `{}`},
+		{CreatedAt: 1700000400, Type: model.LogTypeApiCall, UserId: 1, ModelName: "asset", ChannelId: 3, HttpStatus: 200, RequestId: "req-audit", Other: `{}`},
+		{CreatedAt: 1700000500, Type: model.LogTypeTopup, UserId: 1, Quota: 90000, RequestId: "req-topup", Other: `{}`},
+		{CreatedAt: 1699999999, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1", Quota: 700, ChannelId: 3, RequestId: "req-before", Other: `{}`},
+		{CreatedAt: 1700001000, Type: model.LogTypeConsume, UserId: 1, ModelName: "m1", Quota: 700, ChannelId: 3, RequestId: "req-after", Other: `{}`},
+	}
+	for i := range seed {
+		require.NoError(t, model.LOG_DB.Create(&seed[i]).Error)
+	}
+
+	payload := LogExportPayload{
+		Kind: LogExportKindUsage,
+		LogFilter: model.LogListFilter{
+			LogTypes:       []int{model.LogTypeConsume, model.LogTypeRefund},
+			ChannelIDs:     []int{3, 4},
+			Status:         "success",
+			StartTimestamp: 1700000000,
+			EndTimestamp:   1700000999,
+		},
+	}
+	task, result := executeLogExport(t, payload)
+	assert.Equal(t, model.SystemTaskStatusSucceeded, task.Status)
+	assert.Equal(t, 3, result.Rows)
+
+	_, rows := readExportCSV(t, task.TaskID)
+	require.Len(t, rows, 4)
+	assert.Equal(t, "req-ok", rows[1][0])
+	assert.Equal(t, "0.02000000", rows[1][14])
+	assert.Equal(t, "req-refund", rows[2][0])
+	assert.Equal(t, "-0.02000000", rows[2][14], "退款冲销为负，与看板实收口径一致")
+	assert.Equal(t, "req-ch4", rows[3][0], "多渠道 IN 筛选")
+}
+
 // TestLogExportTaskCSV 任务日志导出：任务维度快照列、老任务应收回退实收。
 func TestLogExportTaskCSV(t *testing.T) {
 	truncate(t)
