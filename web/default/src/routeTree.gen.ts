@@ -18,6 +18,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as SetupIndexRouteImport } from './routes/setup/index'
 import { Route as AuthenticatedRewardsRouteImport } from './routes/_authenticated/rewards'
 import { Route as AuthenticatedOperationRouteImport } from './routes/_authenticated/operation'
+import { Route as AuthenticatedCanvasRouteImport } from './routes/_authenticated/canvas'
 import { Route as errors503RouteImport } from './routes/(errors)/503'
 import { Route as errors500RouteImport } from './routes/(errors)/500'
 import { Route as errors404RouteImport } from './routes/(errors)/404'
@@ -90,6 +91,11 @@ const AuthenticatedRewardsRoute = AuthenticatedRewardsRouteImport.update({
 const AuthenticatedOperationRoute = AuthenticatedOperationRouteImport.update({
   id: '/operation',
   path: '/operation',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedCanvasRoute = AuthenticatedCanvasRouteImport.update({
+  id: '/canvas',
+  path: '/canvas',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const errors503Route = errors503RouteImport.update({
@@ -275,6 +281,7 @@ export interface FileRoutesByFullPath {
   '/404': typeof errors404Route
   '/500': typeof errors500Route
   '/503': typeof errors503Route
+  '/canvas': typeof AuthenticatedCanvasRoute
   '/operation': typeof AuthenticatedOperationRoute
   '/rewards': typeof AuthenticatedRewardsRoute
   '/setup/': typeof SetupIndexRoute
@@ -314,6 +321,7 @@ export interface FileRoutesByTo {
   '/404': typeof errors404Route
   '/500': typeof errors500Route
   '/503': typeof errors503Route
+  '/canvas': typeof AuthenticatedCanvasRoute
   '/operation': typeof AuthenticatedOperationRoute
   '/rewards': typeof AuthenticatedRewardsRoute
   '/setup': typeof SetupIndexRoute
@@ -354,6 +362,7 @@ export interface FileRoutesById {
   '/(errors)/404': typeof errors404Route
   '/(errors)/500': typeof errors500Route
   '/(errors)/503': typeof errors503Route
+  '/_authenticated/canvas': typeof AuthenticatedCanvasRoute
   '/_authenticated/operation': typeof AuthenticatedOperationRoute
   '/_authenticated/rewards': typeof AuthenticatedRewardsRoute
   '/setup/': typeof SetupIndexRoute
@@ -395,6 +404,7 @@ export interface FileRouteTypes {
     | '/404'
     | '/500'
     | '/503'
+    | '/canvas'
     | '/operation'
     | '/rewards'
     | '/setup/'
@@ -434,6 +444,7 @@ export interface FileRouteTypes {
     | '/404'
     | '/500'
     | '/503'
+    | '/canvas'
     | '/operation'
     | '/rewards'
     | '/setup'
@@ -473,6 +484,7 @@ export interface FileRouteTypes {
     | '/(errors)/404'
     | '/(errors)/500'
     | '/(errors)/503'
+    | '/_authenticated/canvas'
     | '/_authenticated/operation'
     | '/_authenticated/rewards'
     | '/setup/'
@@ -578,6 +590,13 @@ declare module '@tanstack/react-router' {
       path: '/operation'
       fullPath: '/operation'
       preLoaderRoute: typeof AuthenticatedOperationRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/canvas': {
+      id: '/_authenticated/canvas'
+      path: '/canvas'
+      fullPath: '/canvas'
+      preLoaderRoute: typeof AuthenticatedCanvasRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/(errors)/503': {
@@ -846,6 +865,7 @@ const AuthenticatedDirectorCategoryRouteWithChildren =
   )
 
 interface AuthenticatedRouteRouteChildren {
+  AuthenticatedCanvasRoute: typeof AuthenticatedCanvasRoute
   AuthenticatedOperationRoute: typeof AuthenticatedOperationRoute
   AuthenticatedRewardsRoute: typeof AuthenticatedRewardsRoute
   AuthenticatedDirectorCategoryRoute: typeof AuthenticatedDirectorCategoryRouteWithChildren
@@ -869,6 +889,7 @@ interface AuthenticatedRouteRouteChildren {
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
+  AuthenticatedCanvasRoute: AuthenticatedCanvasRoute,
   AuthenticatedOperationRoute: AuthenticatedOperationRoute,
   AuthenticatedRewardsRoute: AuthenticatedRewardsRoute,
   AuthenticatedDirectorCategoryRoute:

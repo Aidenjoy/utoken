@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 
-import { api } from '@/lib/api'
+import { type Row, readBusiness, write as send } from '@/lib/operation-client'
+
+export type { Row }
 
 export type Fields = Record<
   string,
@@ -22,7 +24,6 @@ export type Campaign = {
   Remaining: number
 }
 export type Config = { Revision: number; Settings: { Data: Fields } }
-export type Row = Record<string, unknown>
 export type Page = { Rows: Row[]; Total: number }
 
 const base = '/api/operation/admin/'
@@ -31,26 +32,15 @@ const base = '/api/operation/admin/'
 export function useOperation<T>(resource: string, uid: number) {
   return useQuery({
     queryKey: ['operation', uid, resource],
-    queryFn: async () => {
-      const { data } = await api.get<{
-        success: boolean
-        data: T
-        message: string
-      }>(resource.startsWith('/') ? resource : base + resource)
-      if (!data.success) throw new Error(data.message)
-      return data.data
-    },
+    queryFn: ({ signal }) =>
+      readBusiness<T>(resource.startsWith('/') ? resource : base + resource, {
+        signal,
+      }),
     retry: false,
   })
 }
 
-// Every mutation carries a request identifier. The caller supplies the stable ledger key.
-export async function write(action: string, payload: Row) {
-  const { data } = await api.post(
-    action.startsWith('/') ? action : base + action,
-    { RequestID: crypto.randomUUID(), ...payload },
-    { headers: { 'X-Operation': '1' } }
-  )
-  if (!data.success) throw new Error(data.message)
-  return data.data
+// Preserve relative admin paths for the existing console.
+export function write(action: string, payload: Row) {
+  return send(action.startsWith('/') ? action : base + action, payload)
 }

@@ -19,7 +19,7 @@ type RewardDecision struct {
 	Action, Reason, RequestID string
 }
 
-// SettleReward 领取、审核和后台自动发放共用同一事务。旧资格不受后续上下架影响。
+// SettleReward 领取、审核和后台自动发放共用同一事务。暂停期间冻结主动领取，保留既有资格及原截止时间。
 func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, error) {
 	var w Reward
 	var failed bool
@@ -44,6 +44,14 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 		switch d.Action {
 		case "claim":
 			if actor == nil || w.UserID != actor.Id || prior != "claim" || slices.Contains(c.Settings.Data.Blacklist, actor.Id) {
+				return ErrOperation
+			}
+			// 与暂停、恢复共用 operationTx 锁，避免从其他入口绕开暂停。
+			var activity Activity
+			if err := tx.Select("id", "status").First(&activity, w.ActivityID).Error; err != nil {
+				return err
+			}
+			if activity.Status == "paused" {
 				return ErrOperation
 			}
 		case "approve", "cancel":
@@ -74,7 +82,7 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 			return nil
 		default:
 			// 步骤2：奖励保留专用命名空间，保存点失败仅提交可重试状态。
-			result, err := applyPointsOn(tx, w.UserID, w.UserID, PointCommand{Action: "grant", RequestKey: fmt.Sprintf("reward_%d", w.ID), Amount: w.Amount, ExpiresAt: w.ExpiresAt})
+			result, err := ledgerOn(tx).Apply(w.UserID, w.UserID, PointCommand{Action: "grant", Source: "activity", RequestKey: fmt.Sprintf("reward_%d", w.ID), Amount: w.Amount, ExpiresAt: w.ExpiresAt})
 			w.Attempts++
 			if err != nil {
 				common.SysError(fmt.Sprintf("reward settlement failed id=%d: %v", w.ID, err))
@@ -114,7 +122,7 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 // AdjustPoints 人工调账必须经管理员确认，审计失败则撤销本次记账。
 func AdjustPoints(ctx context.Context, actor *User, userID int, cmd PointCommand, reason string, confirm bool) (PointResult, error) {
 	var result PointResult
-	if !confirm || strings.TrimSpace(reason) == "" || len(reason) > 500 || strings.HasPrefix(cmd.RequestKey, "reward_") {
+	if !confirm || !slices.Contains([]string{"grant", "debit", "refund"}, cmd.Action) || cmd.Source != "" || strings.TrimSpace(reason) == "" || len(reason) > 500 || strings.HasPrefix(cmd.RequestKey, "reward_") || strings.HasPrefix(cmd.RequestKey, "bill_") {
 		return result, ErrOperation
 	}
 	err := operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {
@@ -122,7 +130,7 @@ func AdjustPoints(ctx context.Context, actor *User, userID int, cmd PointCommand
 			return err
 		}
 		var err error
-		result, err = applyPointsOn(tx, userID, actor.Id, cmd)
+		result, err = ledgerOn(tx).Apply(userID, actor.Id, cmd)
 		if err != nil {
 			return err
 		}
@@ -157,7 +165,7 @@ func SweepPoints(ctx context.Context) error {
 		}
 		log := OperationSweep{PointAudit: pointAudit("system"), Status: "done"}
 		for _, id := range users {
-			if _, err := applyPointsOn(tx, id, id, PointCommand{Action: "balance"}); err != nil {
+			if _, err := ledgerOn(tx).Apply(id, id, PointCommand{Action: "balance"}); err != nil {
 				log.Failed++
 				log.Status = "retry"
 				common.SysError(fmt.Sprintf("points sweep user=%d: %v", id, err))

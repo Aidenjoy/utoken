@@ -1,0 +1,234 @@
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+
+import { type Row, useOperation, write } from './lib/api'
+
+const base = '/api/operation/billing/'
+type Order = {
+  ID: string
+  Status: string
+  UserID: number
+  Model: string
+  Points: number
+  InputTokens: number
+  OutputTokens: number
+  Service: string
+  Upstream: string
+  Settled: number
+  Returned: number
+  Issue: string
+  CredentialVersion: number
+  Quantity: number
+  Terms: {
+    Data: {
+      Unit: string
+      Business: string
+      CanvasMode: string
+      InputLimit: number
+      InputPrice: number
+      Price: number
+      Revision: number
+      Spec: string
+      Code: string
+    }
+  }
+}
+type Orders = { Rows: Order[]; Total: number; Logs: Row[]; Audit: Row[] }
+
+// BillingOrders keeps irreversible decisions behind a second confirmation and a server-side state check.
+export function BillingOrders(p: {
+  role: number
+  uid: number
+  refresh: () => Promise<void>
+}) {
+  const { t } = useTranslation()
+  const [filters, search] = useState('')
+  const [page, go] = useState(1)
+  const q = useOperation<Orders>(`${base}orders?page=${page}&${filters}`, p.uid)
+  if (q.error) return <p role='alert'>{t('Records unavailable')}</p>
+  if (!q.data) return <p>{t('Loading...')}</p>
+  const data = q.data
+  async function decide(order: Order, action: string) {
+    const id = order.ID
+    let input: number | undefined
+    let output: number | undefined
+    if (action === 'settle' && order.Terms.Data.Unit === 'token') {
+      input = Number(window.prompt(t('Verified input tokens')))
+      output = Number(window.prompt(t('Verified output tokens')))
+      if (
+        !Number.isSafeInteger(input) ||
+        !Number.isSafeInteger(output) ||
+        input < 1 ||
+        output < 1 ||
+        input > order.Terms.Data.InputLimit ||
+        output > order.Quantity
+      ) {
+        toast.error(t('Check the verified token counts.'))
+        return
+      }
+    }
+    const evidence = window.prompt(t('Evidence reference'))
+    const reason = window.prompt(t('Reason'))
+    if (
+      !evidence ||
+      !reason ||
+      !window.confirm(
+        `${t(`Billing ${action}`)} #${id} ${reason} ${input ?? ''} ${output ?? ''}`
+      )
+    ) {
+      return
+    }
+    try {
+      await write(base + action, {
+        ID: id,
+        Reason: reason,
+        Confirm: true,
+        Evidence: evidence,
+        InputTokens: input,
+        OutputTokens: output,
+      })
+      await p.refresh()
+      toast.success(t('Saved'))
+    } catch {
+      toast.error(t('Check the latest status before retrying.'))
+    }
+  }
+  return (
+    <div className='space-y-3'>
+      <form
+        className='grid grid-cols-2 gap-2 md:grid-cols-4'
+        onSubmit={(e) => {
+          e.preventDefault()
+          const params = new URLSearchParams()
+          for (const [k, v] of new FormData(e.currentTarget).entries()) {
+            if (v) {
+              params.set(
+                k,
+                ['from', 'until'].includes(k)
+                  ? String(new Date(String(v)).getTime() / 1000)
+                  : String(v)
+              )
+            }
+          }
+          go(1)
+          search(params.toString())
+        }}
+      >
+        {[
+          'user',
+          'id',
+          'business',
+          'model',
+          'service',
+          'upstream',
+          'status',
+          'from',
+          'until',
+        ].map((k) => (
+          <label key={k} className='text-xs'>
+            {k === 'business' ? t('Billing Business') : t(`Billing ${k}`)}
+            {k === 'business' ? (
+              <select
+                name={k}
+                className='bg-background h-9 w-full rounded-md border px-3'
+              >
+                <option value=''>{t('All')}</option>
+                {['director', 'workbench', 'canvas'].map((v) => (
+                  <option key={v} value={v}>
+                    {t(`Billing ${v}`)}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                name={k}
+                type={['from', 'until'].includes(k) ? 'datetime-local' : 'text'}
+              />
+            )}
+          </label>
+        ))}
+        <Button type='submit' className='self-end'>
+          {t('Search')}
+        </Button>
+      </form>
+      {data.Rows.map((o) => (
+        <article
+          key={o.ID}
+          className='bg-card space-y-2 rounded-xl border p-4 text-sm'
+        >
+          <strong>
+            #{o.ID} · {o.Model} · {t(`Order ${o.Status}`)}
+          </strong>
+          <p>
+            {t('Billing user')} {o.UserID} · {o.Service} v{o.CredentialVersion}{' '}
+            · {o.Upstream} · {o.Issue}
+          </p>
+          <p>
+            {t(`Billing ${o.Terms.Data.Business}`)} {o.Terms.Data.CanvasMode} ·{' '}
+            {o.Terms.Data.Code} v{o.Terms.Data.Revision} · {o.Terms.Data.Spec} ·{' '}
+            {o.Quantity} · {o.Terms.Data.Price} /{' '}
+            {t(`Billing ${o.Terms.Data.Unit}`)}
+          </p>
+          <p>
+            {t('Billing Points')} {o.Points} · {t('Billing Settled')}{' '}
+            {o.Settled} · {t('Billing Returned')} {o.Returned}
+          </p>
+          {o.Terms.Data.Unit === 'token' && (
+            <p>
+              {t('Billing InputPrice')} {o.Terms.Data.InputPrice} ·{' '}
+              {t('Input and output tokens')}{' '}
+              {o.InputTokens > 0 ? o.InputTokens : t('Unknown')} /{' '}
+              {o.OutputTokens > 0 ? o.OutputTokens : t('Unknown')}
+            </p>
+          )}
+          <div className='flex flex-wrap gap-2'>
+            <Button
+              variant='outline'
+              onClick={() => {
+                go(1)
+                search(`id=${o.ID}`)
+              }}
+            >
+              {t('Details')}
+            </Button>
+            {p.role >= 10 &&
+              ['review', 'unknown'].includes(o.Status) &&
+              [
+                'refund',
+                'settle',
+                ...(o.Status === 'review' && o.Upstream ? ['query'] : []),
+              ].map((a) => (
+                <Button key={a} onClick={() => void decide(o, a)}>
+                  {t(`Billing ${a}`)}
+                </Button>
+              ))}
+          </div>
+        </article>
+      ))}
+      {data.Logs?.map((l) => (
+        <p key={String(l.ID)}>
+          {String(l.CreateTime)} · {t(`Order ${l.Status}`)} · {String(l.Issue)}
+        </p>
+      ))}
+      {data.Audit?.map((a) => (
+        <p key={String(a.ID)}>
+          {String(a.ActorID)} · {String(a.Action)} · {String(a.Reason)} ·{' '}
+          {String(a.Current)}
+        </p>
+      ))}
+      {!data.Rows.length && t('No records')}
+      <div className='flex gap-2'>
+        <Button disabled={page === 1} onClick={() => go(page - 1)}>
+          {t('Previous')}
+        </Button>
+        <Button disabled={page * 30 >= data.Total} onClick={() => go(page + 1)}>
+          {t('Next')}
+        </Button>
+      </div>
+    </div>
+  )
+}

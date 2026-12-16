@@ -14,12 +14,15 @@ import { useParticipation, type Participation } from './use-participation'
 const creative = new Set([
   'image',
   'video',
+  'first_creation',
   'first_image',
   'first_video',
   'model',
   'creation',
 ])
 const reasons: Record<string, string> = {
+  exclusive:
+    'Another check-in takes priority and cannot be combined with this one.',
   budget: 'Budget exhausted',
   limit: 'Limit reached',
   checked: 'Checked in today',
@@ -74,6 +77,18 @@ function ActivityCard({
   const r = b.Rule
   const check = ['checkin', 'streak'].includes(r.Kind)
   const studio = creative.has(r.Kind)
+  const destinations = {
+    canvas: { route: { to: '/canvas' }, label: t('Smart canvas') },
+    workbench: { route: { to: '/try-on/free' }, label: t('Free Try-On') },
+    director: {
+      route: { to: '/director/$category', params: { category: 'drama' } },
+      label: t('Open director'),
+    },
+  } as const
+  const destination =
+    r.Source === 'canvas' || r.Source === 'workbench'
+      ? destinations[r.Source]
+      : destinations.director
   const Icon = check ? CalendarCheck : Gift
   const can = b.Runtime === 'running' && !b.Reason
   return (
@@ -155,10 +170,9 @@ function ActivityCard({
         {can && studio && (
           <Link
             className='bg-primary text-primary-foreground rounded-lg px-4 py-2'
-            to='/director/$category'
-            params={{ category: 'drama' }}
+            {...destination.route}
           >
-            {t('Open director')} →
+            {destination.label} →
           </Link>
         )}
       </div>
@@ -200,7 +214,11 @@ export function Activities() {
         group = 'Daily rewards'
       }
       if (creative.has(r.Kind)) group = 'Creative tasks'
-      if (['welcome', 'first_image', 'first_video'].includes(r.Kind)) {
+      if (
+        ['welcome', 'first_creation', 'first_image', 'first_video'].includes(
+          r.Kind
+        )
+      ) {
         group = 'Newcomer rewards'
       }
     }

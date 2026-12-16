@@ -53,6 +53,7 @@ async function checkin(c, expected) {
   return r;
 }
 async function settings(enabled, category) {
+  await click("权限与审计");
   await click("系统设置");
   await field("开启").setChecked(enabled);
   await field("每日登录").setChecked(category);
@@ -60,6 +61,7 @@ async function settings(enabled, category) {
   await mutate("保存修改", "settings");
 }
 async function create(code, category, amount, budget) {
+  await click("积分活动");
   await click("活动管理");
   await click("创建活动");
   await field("活动名称").fill(code);
@@ -104,9 +106,10 @@ try {
   await page.locator("[name=password]").fill("fixture");
   await page.locator("form button[type=submit]").click();
   await page.waitForURL("**/operation");
-  await button("系统设置").waitFor();
+  await button("权限与审计").waitFor();
   console.log("OK login");
   if (process.env.YH_RESTART) {
+    await click("积分活动");
     await click("活动管理");
     await page.getByRole("heading", { name: "Daily-A", exact: true }).waitFor();
     assert.equal(await balance(await client("member")), "20");
@@ -129,7 +132,7 @@ try {
       assert.ok(failed);
       const unlucky=await rewards("seventh");
       await unlucky.getByText(/发放失败/).first().waitFor();
-      await click("奖励记录", page.locator("nav").filter({ hasText: "运营概览" }));
+      await click("奖励记录", page.locator("nav").filter({ hasText: "积分概览" }));
       await mutate("重试", "retry");
       assert.equal(await balance(seventh), "50");
       await button("刷新",unlucky).click();
@@ -245,6 +248,7 @@ try {
       /fixture-image/,
     );
     await settings(true, true);
+    await click("积分活动");
     await click("活动管理");
     await button("开启", card).waitFor();
     await checkin(fifth, 5);
@@ -282,10 +286,12 @@ try {
       ).status(),
       403,
     );
+    await click("积分账户");
     await click("积分管理");
     await field("本地用户ID").fill("3");
     await page.getByText("可用积分", { exact: true }).waitFor();
     await page.getByText("累计获得", { exact: true }).waitFor();
+    await click("权限与审计");
     await click("操作日志");
     await page.locator("tbody tr").first().waitFor();
     console.log("OK switches, budget, audit, access");

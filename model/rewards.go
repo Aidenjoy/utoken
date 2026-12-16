@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // Wallet 在本地用户余额上附加业务日统计、未来七日到期金额与活动入口状态。
@@ -54,6 +56,7 @@ func UserWallet(ctx context.Context, uid int) (Wallet, error) {
 type Benefit struct {
 	ID                     int64 `json:",string"`
 	Rule                   ActivityRule
+	Remaining              int64
 	Runtime, Reason, Today string
 	Progress, Streak       int
 	Calendar               []string
@@ -80,7 +83,11 @@ func receipt(w Reward, now int64) *Receipt {
 
 // Benefits 读取可展示的活动，按引擎相同口径预检预算；该读操作不预留资格。
 func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
-	db := DB.WithContext(ctx)
+	return benefitsAt(DB.WithContext(ctx), uid, 0, time.Now())
+}
+
+// benefitsAt 在当前事务内按福利中心口径预检；指定活动时仅查询该活动及本人的相关进度。
+func benefitsAt(db *gorm.DB, uid int, activityID int64, now time.Time) ([]Benefit, error) {
 	var c OperationConfig
 	if err := db.First(&c).Error; err != nil {
 		return nil, err
@@ -90,18 +97,25 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 	if !s.Enabled {
 		return out, nil
 	}
-	list, err := ActivityList(ctx, uid)
+	list, err := activityListAt(db, uid, activityID, now.Unix())
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
+	if len(list) == 0 {
+		return out, nil
+	}
 	gl, err := time.LoadLocation(s.Zone)
 	if err != nil {
 		return nil, err
 	}
 	// 步骤1：在个人记录内选择各任务最后一次推进和最近签到日，避免按历史总量加载。
+	progress, grants := db.Model(&Participation{}), db.Model(&Reward{})
+	if activityID != 0 {
+		progress = progress.Where("activity_id=?", activityID)
+		grants = grants.Where("activity_id=?", activityID)
+	}
 	var latest []Participation
-	if err = db.Where("id IN (?)", db.Model(&Participation{}).Select("MAX(id)").Where("user_id=?", uid).Group("activity_id")).Find(&latest).Error; err != nil {
+	if err = db.Where("id IN (?)", progress.Select("MAX(id)").Where("user_id=?", uid).Group("activity_id")).Find(&latest).Error; err != nil {
 		return nil, err
 	}
 	byActivity := map[int64]Participation{}
@@ -109,7 +123,7 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 		byActivity[p.ActivityID] = p
 	}
 	var rewards []Reward
-	if err = db.Where("id IN (?)", db.Model(&Reward{}).Select("MAX(id)").Where("user_id=?", uid).Group("activity_id")).Find(&rewards).Error; err != nil {
+	if err = db.Where("id IN (?)", grants.Select("MAX(id)").Where("user_id=?", uid).Group("activity_id")).Find(&rewards).Error; err != nil {
 		return nil, err
 	}
 	byParticipation := map[int64]Reward{}
@@ -118,7 +132,7 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 	}
 	var signIDs []int64
 	for _, a := range list {
-		if a.Rule.Data.Kind == "checkin" || a.Rule.Data.Kind == "streak" {
+		if slices.Contains([]string{"checkin", "streak"}, a.Rule.Data.Kind) {
 			signIDs = append(signIDs, a.ID)
 		}
 	}
@@ -133,6 +147,7 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 		calendar[p.ActivityID] = append(calendar[p.ActivityID], p.Day)
 	}
 	var totals rewardTotals
+	checkInWinners := map[string]bool{}
 	// 步骤2：只把当前周期的完成状态绑定到任务卡，旧资格始终保留在历史列表。
 	for _, a := range list {
 		r := a.Rule.Data
@@ -146,7 +161,7 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 		at := now.In(loc)
 		day, week, month, period := dayPeriod(at, r.Period)
 		p := byActivity[a.ID]
-		b := Benefit{ID: a.ID, Rule: r, Runtime: a.Runtime, Today: day}
+		b := Benefit{ID: a.ID, Rule: r, Remaining: a.Remaining, Runtime: a.Runtime, Today: day}
 		if p.Period == period && p.ID != 0 {
 			b.Progress = p.Progress
 			b.Last = receipt(byParticipation[p.ID], now.Unix())
@@ -155,7 +170,7 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 			if p.Day == day {
 				b.Reason = "checked"
 			}
-			if p.Day != day && p.Day != at.AddDate(0, 0, -1).Format("2006-01-02") && r.Kind == "streak" {
+			if p.Day != day && p.Day != at.AddDate(0, 0, -1).Format("2006-01-02") && r.Period == "continuous" {
 				b.Progress = 0
 				b.Last = nil
 			}
@@ -186,13 +201,44 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 		// 当天尝试因预算被拦截时，不能只显示已签到而掩盖未发奖原因。
 		limitedToday := b.Reason == "checked" && p.Status == "limited"
 		if b.Runtime == "running" && (b.Reason == "" || limitedToday) {
-			b.Reason, err = rewardLimit(db, s, r, r, &totals, Reward{ActivityID: a.ID, UserID: uid, Day: day, Week: week, Month: month, GlobalDay: now.In(gl).Format("2006-01-02"), Amount: r.Amount})
+			amount := r.Amount
+			if r.Kind == "streak" && r.Tiers != "" {
+				// 预览使用下一档积分，避免中间档可领取时误报最终档预算不足。
+				_, amount, err = r.checkInMilestone(b.Progress % r.Target)
+				if err != nil {
+					return nil, err
+				}
+			}
+			b.Reason, err = rewardLimit(db, s, r, r, &totals, Reward{ActivityID: a.ID, UserID: uid, Day: day, Week: week, Month: month, GlobalDay: now.In(gl).Format("2006-01-02"), Amount: amount})
 			if err != nil {
 				return nil, err
 			}
 		}
 		if limitedToday && b.Reason == "" {
 			b.Reason = "limit"
+		}
+		// 福利列表按引擎顺序提示同类互斥。只推进进度、不生成奖励资格的任务不占互斥位。
+		// 隐藏活动仍由提交事务复核，预览不能代替最终判定。
+		if activityID == 0 && b.Runtime == "running" && (r.Kind == "checkin" || r.Kind == "streak") {
+			stack, won := checkInWinners[r.Category]
+			if won && (!stack || !r.Stack) {
+				if b.Reason == "" {
+					b.Reason = "exclusive"
+				}
+			} else {
+				awarded := b.Reason == "checked" && p.Status != "progress" && p.Status != "limited"
+				completes := b.Reason == "" && (r.Target == 1 || b.Progress == r.Target-1)
+				if b.Reason == "" && r.Kind == "streak" && r.Tiers != "" {
+					amount, _, err := r.checkInMilestone(b.Progress%r.Target + 1)
+					if err != nil {
+						return nil, err
+					}
+					completes = amount > 0
+				}
+				if awarded || completes {
+					checkInWinners[r.Category] = r.Stack
+				}
+			}
 		}
 		out = append(out, b)
 	}
@@ -201,17 +247,18 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 
 // StatementLine 用原始版本名称标识来源，不返回配置名单、请求键或审计字段。
 type StatementLine struct {
-	ID                        int64 `json:",string"`
-	CreateTime                time.Time
-	Rule                      ConfigJSON[ActivityRule] `json:"-"`
-	Name, Action              string
-	ExpiresAt                 int64
-	Delta, Balance, Remaining int64 `json:",string"`
-	Status                    string
-	Progress, Target          int
-	RewardID                  int64 `json:"-"`
-	Amount, Deadline          int64 `json:"-"`
-	Reward                    *Receipt
+	Source                              string
+	ID                                  int64 `json:",string"`
+	CreateTime                          time.Time
+	Rule                                ConfigJSON[ActivityRule] `json:"-"`
+	Name, Action                        string
+	ExpiresAt                           int64
+	Delta, Balance, Remaining, Quantity int64 `json:",string"`
+	Status                              string
+	Progress, Target                    int
+	RewardID                            int64 `json:"-"`
+	Amount, Deadline                    int64 `json:"-"`
+	Reward                              *Receipt
 }
 
 // Statement 以固定大小分页展示用户积分或参与历史。
@@ -223,7 +270,7 @@ type Statement struct {
 // UserStatement 在会话用户范围内筛选，from 含起点，until 不含终点。
 func UserStatement(ctx context.Context, uid, page int, history, batches bool, action string, from, until int64) (Statement, error) {
 	var result Statement
-	if uid <= 0 || page < 1 || from < 0 || until < 0 || until != 0 && until <= from || !slices.Contains([]string{"", "grant", "debit", "refund", "expire"}, action) {
+	if uid <= 0 || page < 1 || from < 0 || until < 0 || until != 0 && until <= from || !slices.Contains([]string{"", "grant", "debit", "refund", "expire", "freeze", "settle", "release"}, action) {
 		return result, ErrOperation
 	}
 	db := DB.WithContext(ctx)
@@ -244,7 +291,7 @@ func UserStatement(ctx context.Context, uid, page int, history, batches bool, ac
 			q = q.Where("p.action=?", action)
 		}
 		q = q.Joins("LEFT JOIN point_batch_info b ON b.point_record_id=p.id AND b.user_id=p.user_id").Joins("LEFT JOIN activity_reward_record w ON w.point_record_id=p.id AND w.user_id=p.user_id").Joins("LEFT JOIN activity_snapshot v ON v.activity_id=w.activity_id AND v.revision=w.revision")
-		columns = "p.id,p.create_time,p.action,p.delta,p.balance,p.expires_at,b.remaining,v.rule"
+		columns = "p.id,p.create_time,p.action,p.delta,p.balance,p.amount AS quantity,p.expires_at,b.remaining,b.source,v.rule"
 	}
 	if from > 0 {
 		q = q.Where("p.create_time>=?", time.Unix(from, 0).UTC())

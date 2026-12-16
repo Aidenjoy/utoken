@@ -18,12 +18,14 @@ import (
 )
 
 var (
-	ErrOperation  = errors.New("操作无效、权限不足或规则条件不满足")
-	ErrRevision   = errors.New("版本已变更，请刷新后核对")
-	ErrBudget     = errors.New("预算不足或低于已有占用")
-	Categories    = []string{"new", "login", "creation", "invite", "client", "benefit", "holiday", "model", "membership", "payment", "creator", "redeem"}
-	ActivityKinds = []string{"welcome", "login", "checkin", "streak", "benefit", "targeted", "return", "first_image", "first_video", "image", "video", "creation", "model"}
-	codePattern   = regexp.MustCompile("^[a-zA-Z0-9_-]{1,60}$")
+	ErrCheckInLimit       = errors.New("本次未签到，活动预算不足或已达参与上限")
+	ErrCheckInUnavailable = errors.New("本次未签到，请检查今日签到状态、参与资格及同类活动的优先级和叠加规则")
+	ErrOperation          = errors.New("操作无效、权限不足或规则条件不满足")
+	ErrRevision           = errors.New("版本已变更，请刷新后核对")
+	ErrBudget             = errors.New("预算不足或低于已有占用")
+	Categories            = []string{"new", "login", "creation", "invite", "benefit", "redeem"}
+	ActivityKinds         = []string{"welcome", "login", "checkin", "streak", "benefit", "targeted", "return", "first_creation", "first_image", "first_video", "image", "video", "creation", "model", "invitation", "voucher"}
+	codePattern           = regexp.MustCompile("^[a-zA-Z0-9_-]{1,60}$")
 )
 
 // OperationSettings 保存运行策略，空分类白名单等于全部关闭。
@@ -38,6 +40,9 @@ type OperationSettings struct {
 
 // ActivityRule 是唯一可执行的活动及任务配置，不接受脚本。
 type ActivityRule struct {
+	FriendPoints, InviteDaily, InviteTotal, CodeUses                                       int64
+	BindDays                                                                               int
+	Trigger, TaskCode, Tiers                                                               string
 	Name, Category, Kind, Description, Cover, Instructions, Position, Zone                 string
 	Priority                                                                               int
 	Enabled, Visible, Stack, Repeat                                                        bool
@@ -112,9 +117,10 @@ type ActivityEvent struct {
 	PointAudit
 	EventKey      string `gorm:"size:160;uniqueIndex:uk_activity_event_record_event_key"`
 	UserID        int    `gorm:"index:idx_activity_event_record_user_id"`
-	Kind, Source  string `gorm:"size:48"`
+	Kind          string `gorm:"size:48;index:idx_activity_event_record_kind_occurred_at"`
+	Source        string `gorm:"size:48"`
 	Object, Model string `gorm:"size:160"`
-	OccurredAt    int64
+	OccurredAt    int64  `gorm:"index:idx_activity_event_record_kind_occurred_at"`
 	PreviousLogin int64
 	LocalRole     int
 	Snapshots     ConfigJSON[[]int64] `gorm:"type:text" json:"-"`
@@ -193,7 +199,7 @@ func (OperationSweep) TableName() string { return "operation_sweep_log" }
 
 // InitOperations 只初始化一次历史边界与默认关闭策略，重启不覆盖运营配置。
 func InitOperations() error {
-	if err := DB.AutoMigrate(&OperationConfig{}, &Activity{}, &ActivityVersion{}, &ActivityEvent{}, &Participation{}, &Reward{}, &OperationRisk{}, &OperationAudit{}, &OperationSweep{}); err != nil {
+	if err := DB.AutoMigrate(&OperationConfig{}, &Activity{}, &ActivityVersion{}, &ActivityEvent{}, &Participation{}, &Reward{}, &OperationRisk{}, &OperationAudit{}, &OperationSweep{}, &Invitation{}, &Voucher{}, &Redemption{}); err != nil {
 		return err
 	}
 	cfg := OperationConfig{PointAudit: pointAudit("system"), Scope: "global", Revision: 1}
@@ -253,6 +259,9 @@ func (r ActivityRule) Validate() error {
 	if strings.TrimSpace(r.Name) == "" || len(r.Name) > 180 || !slices.Contains(Categories, r.Category) || !slices.Contains(ActivityKinds, r.Kind) || r.Zone == "" {
 		return ErrOperation
 	}
+	if err := r.validateGrowth(); err != nil {
+		return err
+	}
 	if _, err := time.LoadLocation(r.Zone); err != nil {
 		return ErrOperation
 	}
@@ -282,7 +291,10 @@ func (r ActivityRule) Validate() error {
 	case "checkin", "streak", "benefit", "targeted":
 		source = "user"
 	}
-	if r.Source != "" && r.Source != source || r.Model != "" && source != "director" || r.Priority < 0 || r.Priority > 1000000 || len(r.Model) > 128 || len(r.Description)+len(r.Instructions)+len(r.Cover)+len(r.Task)+len(r.TaskDescription)+len(r.Position) > 8000 || len(r.Users) > 1000 {
+	if source == "director" && (r.Source == "workbench" || r.Source == "canvas") {
+		source = r.Source
+	}
+	if r.Source != "" && r.Source != source || r.Model != "" && !slices.Contains(creationSources, source) || r.Priority < 0 || r.Priority > 1000000 || len(r.Model) > 128 || len(r.Description)+len(r.Instructions)+len(r.Cover)+len(r.Task)+len(r.TaskDescription)+len(r.Position) > 8000 || len(r.Users) > 1000 {
 		return ErrOperation
 	}
 	if (r.Kind == "login" || r.Kind == "checkin") && r.Period == "daily" && r.Target != 1 {
@@ -294,7 +306,7 @@ func (r ActivityRule) Validate() error {
 	if (r.Kind == "streak") != (r.Period == "continuous") || r.Kind == "streak" && r.Target < 2 {
 		return ErrOperation
 	}
-	if slices.Contains([]string{"welcome", "first_image", "first_video"}, r.Kind) && (r.Target != 1 || r.Period != "once") {
+	if slices.Contains([]string{"welcome", "first_image", "first_video", "first_creation"}, r.Kind) && (r.Target != 1 || r.Period != "once") {
 		return ErrOperation
 	}
 	if !slices.Contains([]string{"auto", "manual", "review"}, r.Mode) || r.ClaimDays < 0 || r.ClaimDays > 36500 {
@@ -343,8 +355,21 @@ func ChangeActivity(ctx context.Context, actor *User, in ActivityChange) (Activi
 			}
 		}
 		old := a
-		if actor.Role == 5 && (a.ID != 0 && a.Status != "draft" && in.Action != "copy" && in.Action != "propose" || !slices.Contains([]string{"create", "copy", "edit", "submit", "propose"}, in.Action)) {
-			return ErrOperation
+		if actor.Role == common.RoleOperator {
+			// 首次发布与范围、上限调整仍需管理员批准。已审批活动只开放奖励及状态维护。
+			switch in.Action {
+			case "create", "copy", "propose":
+			case "edit", "submit":
+				if a.Status != "draft" {
+					return ErrOperation
+				}
+			case "adjust", "pause", "resume", "enable", "disable":
+				if a.Status != "published" && a.Status != "paused" {
+					return ErrOperation
+				}
+			default:
+				return ErrOperation
+			}
 		}
 		switch in.Action {
 		case "create", "copy":
@@ -377,6 +402,16 @@ func ChangeActivity(ctx context.Context, actor *User, in ActivityChange) (Activi
 				a.Rule.Data.Enabled = enabled
 			}
 			a.Proposal.Data = nil
+		case "adjust":
+			if a.Proposal.Data != nil || (a.Status != "published" && a.Status != "paused") {
+				return ErrOperation
+			}
+			// 只从提交内容取奖励金额和积分有效期，不允许覆盖预算、名单、活动窗口或发奖方式。
+			r := &a.Rule.Data
+			r.Amount, r.Expiry, r.Days, r.ExpireAt = in.Rule.Amount, in.Rule.Expiry, in.Rule.Days, in.Rule.ExpireAt
+			if r.Kind == "invitation" {
+				r.FriendPoints = in.Rule.FriendPoints
+			}
 		case "edit":
 			if a.Proposal.Data != nil {
 				return ErrOperation
@@ -398,6 +433,12 @@ func ChangeActivity(ctx context.Context, actor *User, in ActivityChange) (Activi
 			}
 			a.Status = state
 		}
+		if a.Rule.Data.Kind == "invitation" && a.Rule.Data.Trigger == "task" && (in.Action == "publish" || in.Action == "edit" || in.Action == "enable" || in.Action == "accept") {
+			var target Activity
+			if tx.Where("code=? AND status=?", a.Rule.Data.TaskCode, "published").First(&target).Error != nil || !slices.Contains([]string{"checkin", "streak", "first_creation", "creation", "model", "image", "video", "first_image", "first_video"}, target.Rule.Data.Kind) {
+				return ErrOperation
+			}
+		}
 		if in.Action == "end" {
 			a.Proposal.Data = nil
 		}
@@ -407,7 +448,7 @@ func ChangeActivity(ctx context.Context, actor *User, in ActivityChange) (Activi
 		if err := a.Rule.Data.Validate(); err != nil {
 			return err
 		}
-		if (in.Action == "publish" || in.Action == "enable" || in.Action == "resume" || in.Action == "accept" || in.Action == "edit") && a.Rule.Data.Expiry == "date" && a.Rule.Data.ExpireAt <= time.Now().Unix() {
+		if (in.Action == "publish" || in.Action == "enable" || in.Action == "resume" || in.Action == "accept" || in.Action == "edit" || in.Action == "adjust") && a.Rule.Data.Expiry == "date" && a.Rule.Data.ExpireAt <= time.Now().Unix() {
 			return ErrOperation
 		}
 		if in.Action == "edit" || in.Action == "accept" {

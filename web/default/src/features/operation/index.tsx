@@ -8,7 +8,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { Billing } from './Billing'
 import { Editor, Field, selectClass } from './Editor'
+import { Growth } from './Growth'
 import {
   type Campaign,
   type Config,
@@ -19,22 +21,21 @@ import {
 import { categories } from './lib/schema'
 import { type Actions, Points, Records } from './Records'
 
-const tabs = [
-  'overview',
-  'activities',
-  'tasks',
-  'points',
-  'users',
-  'rewards',
-  'progress',
-  'statistics',
-  'settings',
-  'permissions',
-  'audit',
-  'risk',
-  'events',
-  'sweeps',
-]
+const billingTabs = ['orders', 'price', 'service', 'policy']
+const growthTabs = ['invites', 'vouchers', 'redeemed', 'growth']
+const groups = [
+  ['Points overview', ['overview', 'statistics']],
+  ['Point accounts', ['users', 'points', 'sweeps']],
+  [
+    'Reward campaigns',
+    ['activities', 'tasks', 'rewards', 'progress', ...growthTabs],
+  ],
+  ['Model billing', billingTabs],
+  [
+    'Controls and audit',
+    ['settings', 'permissions', 'audit', 'risk', 'events'],
+  ],
+] as const
 
 // Operations renders a role-scoped console using the existing authenticated workspace.
 export function Operations({ role }: { role: number }) {
@@ -71,11 +72,19 @@ export function Operations({ role }: { role: number }) {
     mutation.mutate({ action, body: { ...body, Reason: reason } })
   }
   const p = { role, uid, busy: mutation.isPending, save }
-  const allowed = tabs.filter((k) => {
-    if (['settings', 'permissions', 'audit'].includes(k)) return role === 100
-    if (['events', 'risk', 'sweeps'].includes(k)) return role >= 10
-    return true
-  })
+  const visible = groups
+    .map(([label, tabs]) => ({
+      label,
+      items: tabs.filter((k) => {
+        if (['settings', 'permissions', 'audit', 'policy'].includes(k)) {
+          return role === 100
+        }
+        if (['events', 'risk', 'sweeps'].includes(k)) return role >= 10
+        return true
+      }),
+    }))
+    .filter((g) => g.items.length > 0)
+  const active = visible.find((g) => g.items.some((k) => k === tab))
   return (
     <main className='bg-muted/20 h-full min-w-0 overflow-auto'>
       <div className='mx-auto max-w-[1500px] space-y-5 p-4 md:p-7'>
@@ -101,7 +110,19 @@ export function Operations({ role }: { role: number }) {
           </Button>
         </header>
         <nav className='bg-card flex flex-wrap gap-1 rounded-xl border p-2'>
-          {allowed.map((k) => (
+          <div className='flex w-full flex-wrap gap-1 border-b pb-2'>
+            {visible.map((group) => (
+              <Button
+                key={group.label}
+                variant={active === group ? 'secondary' : 'ghost'}
+                aria-pressed={active === group}
+                onClick={() => open(group.items[0])}
+              >
+                {t(group.label)}
+              </Button>
+            ))}
+          </div>
+          {active?.items.map((k) => (
             <Button
               size='sm'
               variant={tab === k ? 'default' : 'ghost'}
@@ -114,8 +135,20 @@ export function Operations({ role }: { role: number }) {
         </nav>
         {config.isLoading && t('Loading...')}
         {config.error && <p role='alert'>{config.error.message}</p>}
-        {config.data && (
+        {config.data && active && (
           <div key={tab}>
+            {billingTabs.includes(tab) && (
+              <Billing uid={uid} role={role} tab={tab} refresh={refresh} />
+            )}
+            {growthTabs.includes(tab) && (
+              <Growth
+                uid={uid}
+                role={role}
+                tab={tab}
+                refresh={refresh}
+                edit={() => open('activities')}
+              />
+            )}
             {['overview', 'statistics'].includes(tab) && (
               <Summary uid={uid} stats={tab === 'statistics'} />
             )}
@@ -310,13 +343,16 @@ function Campaigns(
         const proposal = a.Proposal?.Data
         if (proposal && p.role >= 10) buttons.push('accept', 'decline')
         if (a.Status === 'draft') buttons.push('submit')
+        if (a.Status === 'published') buttons.push('pause')
+        if (a.Status === 'paused') buttons.push('resume')
+        if (['paused', 'published'].includes(a.Status)) {
+          buttons.push(r.Enabled ? 'disable' : 'enable')
+        }
         if (p.role >= 10) {
           if (['draft', 'submitted'].includes(a.Status)) buttons.push('publish')
           if (a.Status === 'submitted') buttons.push('reject')
-          if (a.Status === 'published') buttons.push('pause')
-          if (a.Status === 'paused') buttons.push('resume')
           if (['paused', 'published'].includes(a.Status)) {
-            buttons.push(r.Enabled ? 'disable' : 'enable', 'end')
+            buttons.push('end')
           }
           if (['draft', 'ended'].includes(a.Status)) buttons.push('archive')
         }
@@ -383,7 +419,7 @@ function Campaigns(
                     onClick={() => set({ a, stamp: p.saved })}
                   >
                     {p.role === 5 && a.Status !== 'draft'
-                      ? t('Ops propose')
+                      ? t('Edit')
                       : t('Edit')}
                   </Button>
                 )}

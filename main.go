@@ -211,6 +211,7 @@ func InitResources() error {
 		common.SysError("points unavailable: " + err.Error())
 	} else {
 		service.StartOperations()
+		service.StartBilling()
 	}
 
 	// Initialize options, should after model.InitDB()

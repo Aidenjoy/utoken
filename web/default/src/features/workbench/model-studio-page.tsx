@@ -24,7 +24,7 @@ import { toast } from 'sonner'
 
 import { SECTION_PAGE_TITLE_CLASS } from '@/components/layout'
 import { Button } from '@/components/ui/button'
-import { useAvailableModels } from '@/features/model-services/use-available-models'
+import { useWorkbenchModels } from '@/features/workbench/use-workbench-models'
 import { buildImageSize } from '@/lib/image-size'
 
 import { generateImageBatch } from './api'
@@ -66,12 +66,12 @@ export function ModelStudioPage() {
   const isLoading = phase === 'loading'
   const uploadsRef = useRef<HTMLDivElement>(null)
 
-  const { options: imageModelOptions } = useAvailableModels('image')
+  const { options: imageModelOptions, legacyDefault } = useWorkbenchModels()
 
   useEffect(() => {
-    if (config.imageModel || imageModelOptions.length === 0) return
-    setConfig((prev) => ({ ...prev, imageModel: imageModelOptions[0].value }))
-  }, [config.imageModel, imageModelOptions])
+    if (config.imageModel || !legacyDefault) return
+    setConfig((prev) => ({ ...prev, imageModel: legacyDefault }))
+  }, [config.imageModel, legacyDefault])
 
   const update = <K extends keyof ModelStudioConfig>(
     key: K,

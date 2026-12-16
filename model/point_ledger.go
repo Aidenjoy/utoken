@@ -23,6 +23,9 @@ var (
 
 // PointCommand 为受信调用方提供用户级幂等指令。读请求使用 balance 或 history。
 type PointCommand struct {
+	// 预览标记只供服务端试算事务关闭成功日志。
+	preview       bool
+	Source        string
 	Action        string
 	RequestKey    string
 	Amount        int64
@@ -33,6 +36,7 @@ type PointCommand struct {
 
 // PointEntry 是按操作汇总的流水，雪花 ID 按字符串输出以避免浏览器精度损失。
 type PointEntry struct {
+	Amount     int64     `json:"amount,string"`
 	ID         int64     `json:"id,string"`
 	Action     string    `json:"action"`
 	Delta      int64     `json:"delta,string"`
@@ -43,6 +47,7 @@ type PointEntry struct {
 
 // PointResult 返回当前余额及本次操作凭证或历史流水。
 type PointResult struct {
+	Frozen  int64        `json:"frozen,string"`
 	Balance int64        `json:"balance,string"`
 	Entry   *PointEntry  `json:"entry,omitempty"`
 	History []PointEntry `json:"history,omitempty"`
@@ -50,11 +55,33 @@ type PointResult struct {
 
 // ApplyPoints 按本地用户串行结算。actorID 来自鉴权上下文，调用方负责管理权限校验。
 func ApplyPoints(ctx context.Context, userID, actorID int, cmd PointCommand) (PointResult, error) {
-	return applyPointsOn(DB.WithContext(ctx), userID, actorID, cmd)
+	return ledgerOn(DB.WithContext(ctx)).Apply(userID, actorID, cmd)
 }
 
-// applyPointsOn 允许同库调用方在外层业务事务中结算，失败回滚至保存点。
-func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointResult, error) {
+// PointLedger 将积分操作绑定到调用者的工作单元。业务方不可自行更新账户或流水。
+type PointLedger interface {
+	Initialize(userID int, actor string) error
+	Apply(userID, actorID int, cmd PointCommand) (PointResult, error)
+}
+
+// localLedger 仅持有本次请求的连接或事务，不缓存用户余额。
+type localLedger struct{ db *gorm.DB }
+
+// ledgerOn 保留外层事务，跨域履约失败时积分一起回滚。
+func ledgerOn(db *gorm.DB) PointLedger { return localLedger{db} }
+
+// Initialize 仅为已有本地身份创建账户，由调用点决定是否允许已存在。
+func (l localLedger) Initialize(uid int, actor string) error {
+	if uid <= 0 {
+		return ErrPointInput
+	}
+	initial := PointAccount{PointAudit: pointAudit(actor), UserID: uid}
+	return l.db.Create(&initial).Error
+}
+
+// Apply 在当前工作单元内执行积分指令，错误回滚到保存点。
+func (l localLedger) Apply(userID, actorID int, cmd PointCommand) (PointResult, error) {
+	db := l.db
 	var result PointResult
 	if !pointsReady {
 		return result, errors.New("points unavailable")
@@ -64,12 +91,12 @@ func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointRes
 		return result, ErrPointInput
 	}
 	switch cmd.Action {
-	case "grant", "debit":
-		if cmd.Amount <= 0 || cmd.DebitRecordID != 0 || cmd.ExpiresAt < 0 || (cmd.Action == "debit" && cmd.ExpiresAt != 0) {
+	case "grant", "debit", "freeze":
+		if cmd.Amount <= 0 || cmd.DebitRecordID != 0 || cmd.ExpiresAt < 0 || (cmd.Action != "grant" && cmd.ExpiresAt != 0) {
 			return result, ErrPointInput
 		}
-	case "refund":
-		if cmd.DebitRecordID <= 0 || cmd.Amount != 0 || cmd.ExpiresAt != 0 {
+	case "refund", "release", "settle":
+		if cmd.DebitRecordID <= 0 || cmd.ExpiresAt != 0 || (cmd.Action == "settle" && cmd.Amount <= 0) || (cmd.Action != "settle" && cmd.Amount != 0) {
 			return result, ErrPointInput
 		}
 	case "balance", "history":
@@ -88,8 +115,8 @@ func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointRes
 	replayed := false
 	err := db.Transaction(func(tx *gorm.DB) error {
 		// 步骤1：首次访问建账。SQLite 首条语句即写入，避免读事务升级时丢失并发更新。
-		initial := PointAccount{PointAudit: pointAudit(actor), UserID: userID}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&initial).Error; err != nil {
+		// 只有已确认存在的用户允许复用账户，随后按用户键锁定并复核。
+		if err := ledgerOn(tx.Clauses(clause.OnConflict{DoNothing: true})).Initialize(userID, actor); err != nil {
 			return err
 		}
 		var account PointAccount
@@ -108,9 +135,10 @@ func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointRes
 				return err
 			}
 		}
-		result.Balance = account.Balance
+		result.Balance, result.Frozen = account.Balance, account.Frozen
 		if read {
 			if cmd.Action == "balance" {
+
 				return nil
 			}
 			q := tx.Model(&PointRecord{}).Where("user_id = ?", userID)
@@ -128,44 +156,62 @@ func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointRes
 		replayed = lookup.RowsAffected != 0
 		if !replayed {
 			rec = PointRecord{PointAudit: pointAudit(actor), UserID: userID, RequestKey: cmd.RequestKey, Action: cmd.Action, Amount: cmd.Amount, ExpiresAt: cmd.ExpiresAt}
-			flows, err := account.allocate(tx, &rec, cmd.DebitRecordID, now)
+			flows, err := account.allocate(tx, &rec, cmd, now)
 			if err != nil {
 				return err
 			}
 			if err := account.post(tx, &rec, flows); err != nil {
 				return err
 			}
-		} else if rec.Action != cmd.Action || rec.Amount != cmd.Amount || rec.ExpiresAt != cmd.ExpiresAt || (cmd.Action == "refund" && (rec.DebitRecordID == nil || *rec.DebitRecordID != cmd.DebitRecordID)) {
+		} else if rec.Action != cmd.Action || rec.Amount != cmd.Amount || rec.ExpiresAt != cmd.ExpiresAt || (cmd.DebitRecordID != 0 && (rec.DebitRecordID == nil || *rec.DebitRecordID != cmd.DebitRecordID)) {
 			return ErrPointConflict
 		}
-		result.Entry = &PointEntry{ID: rec.ID, Action: rec.Action, Delta: rec.Delta, Balance: rec.Balance, ExpiresAt: rec.ExpiresAt, CreateTime: rec.CreateTime}
-		result.Balance = account.Balance
+		if replayed && cmd.Action == "grant" {
+			var b PointBatch
+			if err := lockForUpdate(tx).Where("user_id=? AND point_record_id=?", userID, rec.ID).First(&b).Error; err != nil {
+				return err
+			}
+			if cmd.Source == "manual" {
+				cmd.Source = ""
+			}
+			if b.Source == "manual" {
+				b.Source = ""
+			}
+			if b.Source != cmd.Source {
+				return ErrPointConflict
+			}
+		}
+		result.Entry = &PointEntry{ID: rec.ID, Amount: rec.Amount, Action: rec.Action, Delta: rec.Delta, Balance: rec.Balance, ExpiresAt: rec.ExpiresAt, CreateTime: rec.CreateTime}
+		result.Balance, result.Frozen = account.Balance, account.Frozen
 		return nil
 	})
 	if err != nil {
 		return PointResult{}, err
 	}
-	if !read {
+	if !read && !cmd.preview {
 		common.SysLog(fmt.Sprintf("points %s user=%d actor=%d record=%d delta=%d replayed=%t", cmd.Action, userID, actorID, result.Entry.ID, result.Entry.Delta, replayed))
 	}
 	return result, nil
 }
 
 // allocate 根据原始发放、临期优先扣减或原路退回生成批次分配；退回不延长有效期。
-func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, debitID, now int64) ([]PointFlow, error) {
+func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, now int64) ([]PointFlow, error) {
 	var flows []PointFlow
 	switch r.Action {
 	case "grant":
 		if r.ExpiresAt != 0 && r.ExpiresAt <= now {
 			return nil, ErrPointInput
 		}
-		batch := PointBatch{PointAudit: pointAudit(r.CreateBy), UserID: a.UserID, PointRecordID: r.ID, ExpiresAt: r.ExpiresAt}
+		if cmd.Source == "" {
+			cmd.Source = "manual"
+		}
+		batch := PointBatch{Source: cmd.Source, PointAudit: pointAudit(r.CreateBy), UserID: a.UserID, PointRecordID: r.ID, ExpiresAt: r.ExpiresAt}
 		if err := tx.Create(&batch).Error; err != nil {
 			return nil, err
 		}
 		r.Delta = r.Amount
 		flows = append(flows, PointFlow{PointBatchID: batch.ID, Delta: r.Amount})
-	case "debit":
+	case "debit", "freeze":
 		if r.Amount > a.Balance {
 			return nil, ErrPointBalance
 		}
@@ -183,12 +229,23 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, debitID, now int64)
 			}
 		}
 		if left != 0 {
-			return nil, ErrDatabase
+			return nil, ErrPointBalance
 		}
 		r.Delta = -r.Amount
-	case "refund":
+		if r.Action == "freeze" {
+			if a.Frozen > math.MaxInt64-r.Amount {
+				return nil, ErrPointBalance
+			}
+			a.Frozen += r.Amount
+		}
+	case "refund", "release", "settle":
+		debitID := cmd.DebitRecordID
 		var debit PointRecord
-		if err := tx.Where("id = ? AND user_id = ? AND action = ?", debitID, a.UserID, "debit").First(&debit).Error; err != nil {
+		source := "debit"
+		if r.Action != "refund" {
+			source = "freeze"
+		}
+		if err := tx.Where("id = ? AND user_id = ? AND action = ?", debitID, a.UserID, source).First(&debit).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil, ErrPointInput
 			}
@@ -202,19 +259,39 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, debitID, now int64)
 			return nil, ErrPointConflict
 		}
 		r.DebitRecordID = &debitID
+		// 结算和解冻共用原冻结流水的唯一约束。结算差额随同一条凭证原路退回。
+		if source == "freeze" {
+			if debit.Amount <= 0 || debit.Amount > a.Frozen || cmd.Amount > debit.Amount {
+				return nil, ErrPointInput
+			}
+			a.Frozen -= debit.Amount
+			if cmd.Amount == debit.Amount {
+				return nil, nil
+			}
+		}
+		// Token 按冻结时的原始顺序保留实扣部分，剩余部分逐批退还且不复活过期积分。
+		var held []struct{ PointBatchID, Delta, ExpiresAt int64 }
 		if err := tx.Model(&PointFlow{}).
-			Select("point_flow.point_batch_id, point_flow.delta").
+			Select("point_flow.point_batch_id, point_flow.delta, b.expires_at").
 			Joins("JOIN point_batch_info b ON b.id = point_flow.point_batch_id").
-			Where("point_flow.point_record_id = ? AND b.user_id = ? AND (b.expires_at = 0 OR b.expires_at > ?)", debitID, a.UserID, now).Find(&flows).Error; err != nil {
+			Where("point_flow.point_record_id = ? AND b.user_id = ?", debitID, a.UserID).Order("point_flow.id").Scan(&held).Error; err != nil {
 			return nil, err
 		}
-		for i := range flows {
-			f := &flows[i]
-			if f.Delta >= 0 || f.Delta < r.Delta-debit.Amount {
+		left, retain := debit.Amount, cmd.Amount
+		for _, f := range held {
+			if f.Delta >= 0 || f.Delta < -left {
 				return nil, ErrDatabase
 			}
-			f.Delta = -f.Delta
-			r.Delta += f.Delta
+			left += f.Delta
+			used := min(retain, -f.Delta)
+			retain -= used
+			if delta := -f.Delta - used; delta > 0 && (f.ExpiresAt == 0 || f.ExpiresAt > now) {
+				flows = append(flows, PointFlow{PointBatchID: f.PointBatchID, Delta: delta})
+				r.Delta += delta
+			}
+		}
+		if left != 0 {
+			return nil, ErrDatabase
 		}
 	}
 	return flows, nil
@@ -226,6 +303,9 @@ func (a *PointAccount) post(tx *gorm.DB, r *PointRecord, flows []PointFlow) erro
 		return ErrPointBalance
 	}
 	a.Balance += r.Delta
+	if a.Frozen < 0 || a.Frozen > math.MaxInt64-a.Balance {
+		return ErrPointBalance
+	}
 	r.Balance = a.Balance
 	if err := tx.Create(r).Error; err != nil {
 		return err
@@ -248,5 +328,5 @@ func (a *PointAccount) post(tx *gorm.DB, r *PointRecord, flows []PointFlow) erro
 			return err
 		}
 	}
-	return tx.Model(a).Updates(map[string]any{"balance": a.Balance, "update_by": r.CreateBy}).Error
+	return tx.Model(a).Updates(map[string]any{"balance": a.Balance, "frozen": a.Frozen, "update_by": r.CreateBy}).Error
 }

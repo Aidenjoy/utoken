@@ -18,10 +18,11 @@ type PointAudit struct {
 	Deleted    int8      `gorm:"not null"`
 }
 
-// PointAccount 为本地用户保存唯一的可用余额，作为全部变动的锁定对象。
+// PointAccount 为本地用户保存唯一的可用和冻结余额，作为全部变动的锁定对象。
 type PointAccount struct {
 	PointAudit
 	UserID  int   `gorm:"uniqueIndex:uk_point_account_info_user_id;not null"`
+	Frozen  int64 `json:",string" gorm:"not null;default:0"`
 	Balance int64 `json:",string" gorm:"not null"`
 }
 
@@ -30,6 +31,7 @@ func (PointAccount) TableName() string { return "point_account_info" }
 
 // PointBatch 保存单次发放形成的批次，零到期时间代表永久有效。
 type PointBatch struct {
+	Source string `gorm:"size:24"`
 	PointAudit
 	UserID        int   `gorm:"index:idx_point_batch_info_user_id_expires_at;not null"`
 	ExpiresAt     int64 `gorm:"index:idx_point_batch_info_user_id_expires_at;not null"`

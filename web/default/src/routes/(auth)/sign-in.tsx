@@ -25,12 +25,19 @@ import { useAuthStore } from '@/stores/auth-store'
 
 const searchSchema = z.object({
   redirect: z.string().optional(),
+  invite: z.string().optional(),
 })
 
 export const Route = createFileRoute('/(auth)/sign-in')({
   component: SignIn,
   validateSearch: searchSchema,
   beforeLoad: async ({ search }) => {
+    if (
+      search.invite &&
+      /^[a-z0-9]+-[a-z0-9]+-[0-9a-f]{32}$/.test(search.invite)
+    ) {
+      sessionStorage.setItem('yh-invite', search.invite)
+    }
     const { auth } = useAuthStore.getState()
 
     // 如果已经有用户信息，说明已登录

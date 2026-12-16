@@ -59,7 +59,11 @@ const originalGet = api.get.bind(api)
 
 api.get = ((url: string, config: ApiRequestConfig = {}) => {
   const disableDuplicate = config.disableDuplicate
-  if (disableDuplicate) return originalGet(url, config)
+  // Independent abort signals must never share a transport promise.
+  // React Query already coalesces observers of the same query key.
+  if (disableDuplicate || config.signal || config.cancelToken) {
+    return originalGet(url, config)
+  }
 
   const params = config.params ? JSON.stringify(config.params) : '{}'
   const key = `${getUserId() ?? ''}:${url}?${params}`
@@ -99,6 +103,7 @@ api.interceptors.response.use(
     return response
   },
   (error) => {
+    if (axios.isCancel(error)) return Promise.reject(error)
     const skip = error?.config?.skipErrorHandler
     const status = error?.response?.status
 

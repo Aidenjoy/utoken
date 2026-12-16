@@ -64,6 +64,8 @@ func TestPointLedger(t *testing.T) {
 	run(read, 0)
 	grant := PointCommand{Action: "grant", Amount: 100, RequestKey: "g"}
 	first := run(grant, 100)
+	// 新注册不能接管同一 ID 已有的积分，原用户的重放仍可命中原流水。
+	require.Error(t, ledgerOn(DB).Initialize(user.Id, "system"))
 	assert.Equal(t, first.Entry.ID, run(grant, 100).Entry.ID)
 	grant.Amount = 90
 	_, err := ApplyPoints(context.Background(), user.Id, user.Id, grant)

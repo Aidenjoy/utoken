@@ -96,7 +96,7 @@ func expandMentionsEx(prompt string, includeImages bool, userID int) (string, []
 		if kind == "video" {
 			// 视频体积大不做 base64，仅支持可公网访问的地址
 			if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-				common.SysLog(fmt.Sprintf("参考视频非 http 地址，跳过: %s", url))
+				common.SysLog("参考视频地址类型无效，跳过")
 				return ""
 			}
 			if n, ok := videoIndex[url]; ok {
@@ -109,9 +109,9 @@ func expandMentionsEx(prompt string, includeImages bool, userID int) (string, []
 		if !includeImages {
 			return ""
 		}
-		dataURL, err := toDataURL(url)
+		dataURL, err := toDataURL(url, userID)
 		if err != nil {
-			common.SysLog(fmt.Sprintf("引用资产转换失败，跳过: kind=%s, url=%s, err=%v", kind, url, err))
+			common.SysLog(fmt.Sprintf("引用资产转换失败，跳过: kind=%s", kind))
 			return ""
 		}
 		if n, ok := imgIndex[url]; ok {

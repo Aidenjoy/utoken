@@ -265,7 +265,7 @@ func (s *VideoGenerationService) CancelGeneration(userID, genID int) (upstreamCa
 			note = "无法取得该任务的模型服务凭证，仅停止本地轮询；外部任务可能仍在执行"
 		default:
 			if cancelErr := s.CancelVideoTask(cfg, gen.TaskID); cancelErr != nil {
-				common.SysLog(fmt.Sprintf("云导演视频上游取消失败，仅本地取消: genId=%d, taskId=%s, err=%v", genID, gen.TaskID, cancelErr))
+				common.SysLog(fmt.Sprintf("云导演视频上游取消失败，仅本地取消: genId=%d, error=%T", genID, cancelErr))
 				note = "模型服务未接受取消请求，仅停止本地轮询；外部任务可能仍在执行"
 			} else {
 				upstreamCancelled = true
@@ -315,7 +315,7 @@ func (s *VideoGenerationService) ResumeDirectorPolling() {
 			markVideoGenFailed(t.ID, err)
 			continue
 		}
-		common.SysLog(fmt.Sprintf("云导演恢复视频任务轮询: genId=%d, taskId=%s", t.ID, t.TaskID))
+		common.SysLog(fmt.Sprintf("云导演恢复视频任务轮询: genId=%d", t.ID))
 		projectID := 0
 		if t.ProjectID != nil {
 			projectID = *t.ProjectID
@@ -338,13 +338,19 @@ func resumeVideoConfig(userID, serviceID, version int, modelName string) (direct
 
 // ============ 生成入口 ============
 
+// MaxStoryboardVideos 与视频工厂一次可选择的最大生成数一致，限制排队任务数量。
+const MaxStoryboardVideos = 8
+
 // SubmitStoryboardVideo 提交分镜图生视频任务（后台轮询回写）。
 // customPrompt/aspectRatio/resolution/duration 非空时覆盖默认值；count>1 时提交多个任务。
 // frameMode：first_last 首尾帧（默认，尾帧取下一镜头图片）/ reference 参考生成（当前镜头图与 @ 引用均作参考图，兼容旧值 first）；
 // 末镜头或下一镜头无图时首尾帧自动降级为仅首帧锚定
 func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int, customPrompt, aspectRatio, resolution string, duration, count int, frameMode string) (int, error) {
+	if count < 0 || count > MaxStoryboardVideos {
+		return 0, errors.New("视频生成数量超出范围")
+	}
 	storyboard, err := model.GetDirectorStoryboardByID(storyboardID)
-	if err != nil {
+	if err != nil || storyboard.UserID != userID {
 		return 0, errors.New("分镜不存在")
 	}
 	if storyboard.FirstFrameImage == "" {
@@ -373,6 +379,12 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 	}
 	// 镜头图引用：存储已全面 TOS 化，图片地址可直接被外部模型服务访问
 	frameURL := storyboard.FirstFrameImage
+	if strings.HasPrefix(frameURL, localUploadURLPrefix) {
+		frameURL, err = toDataURL(frameURL, userID)
+		if err != nil {
+			return 0, err
+		}
+	}
 	// 帧模式：first_last 首尾帧（默认）/ reference 参考生成（兼容旧值 first）
 	useReference := frameMode == "reference" || frameMode == "first"
 	// 首尾帧模式：尾帧取同分集内列表序（镜号+ID）下一个已有镜头图片的分镜记录；
@@ -381,11 +393,17 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 	lastFrameStored := ""
 	if !useReference {
 		var next model.DirectorStoryboard
-		if model.DB.Where("episode_id = ? AND first_frame_image != '' AND (storyboard_number > ? OR (storyboard_number = ? AND id > ?))",
+		if model.DB.Where("user_id=?", userID).Where("episode_id = ? AND first_frame_image != '' AND (storyboard_number > ? OR (storyboard_number = ? AND id > ?))",
 			storyboard.EpisodeID, storyboard.StoryboardNumber, storyboard.StoryboardNumber, storyboard.ID).
 			Order("storyboard_number ASC, id ASC").First(&next).Error == nil {
 			lastFrameURL = next.FirstFrameImage
 			lastFrameStored = next.FirstFrameImage
+			if strings.HasPrefix(lastFrameURL, localUploadURLPrefix) {
+				lastFrameURL, err = toDataURL(lastFrameURL, userID)
+				if err != nil {
+					return 0, err
+				}
+			}
 		}
 		// 首帧/首尾帧生视频：上游约束输出画幅跟随首帧图片（ratio 只能为 adaptive），
 		// 未指定画幅时直接按 adaptive 记录，与适配器实际发送值一致
@@ -410,7 +428,7 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 	}
 
 	episode, err := model.GetDirectorEpisodeByID(storyboard.EpisodeID)
-	if err != nil {
+	if err != nil || episode.UserID != userID {
 		return 0, errors.New("分集不存在")
 	}
 	projectID := episode.ProjectID
@@ -454,6 +472,16 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 		go func(genID int) {
 			acquireVideoSlot()
 			defer releaseVideoSlot()
+			// 排队期间任务可能已取消，发送前复核本地状态，禁止自动重提。
+			var pending model.DirectorVideoGeneration
+			probe := model.DB.Select("id").Where("id=? AND user_id=? AND status=? AND submission_status=?", genID, userID, model.DirectorGenStatusProcessing, model.SubmissionDispatching).Limit(1).Find(&pending)
+			if probe.Error != nil {
+				markVideoGenFailed(genID, errors.New("无法确认排队状态，未提交"))
+				return
+			}
+			if pending.ID == 0 {
+				return
+			}
 			submitCfg := cfg
 			submitCfg.VideoSubmission = fmt.Sprintf("director:%d:0", genID)
 			taskID, subErr := s.SubmitVideoTask(submitCfg, VideoGenRequest{
@@ -473,7 +501,7 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 			checkpoint := model.DB.Model(&model.DirectorVideoGeneration{}).Where("id = ? AND status = ?", genID, model.DirectorGenStatusProcessing).
 				Updates(map[string]any{"task_id": taskID, "submission_status": model.SubmissionAccepted, "updated_at": time.Now().Unix()})
 			if checkpoint.Error != nil || checkpoint.RowsAffected != 1 {
-				common.SysError(fmt.Sprintf("director task checkpoint gen=%d task=%s: %v", genID, taskID, checkpoint.Error))
+				common.SysError(fmt.Sprintf("director task checkpoint gen=%d error=%T", genID, checkpoint.Error))
 				return
 			}
 			s.pollVideoTask(genID, cfg, taskID, storyboardID, userID, projectID)
@@ -487,66 +515,34 @@ func (s *VideoGenerationService) pollVideoTask(genID int, cfg directorCallConfig
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	timeout := time.After(15 * time.Minute)
-	failCount := 0
+
 	for {
 		select {
 		case <-timeout:
 			markVideoGenFailed(genID, errors.New("任务超时（15分钟）"))
 			return
 		case <-ticker.C:
-			status, videoURL, err := s.QueryVideoTask(cfg, taskID)
-			if err != nil && status != "processing" {
-				failCount++
-				if failCount >= 3 {
-					markVideoGenFailed(genID, err)
-					return
-				}
+			// 已取消或由其他实例完成的任务不再查询外部服务。
+			var active model.DirectorVideoGeneration
+			q := model.DB.Select("id").Where("id=? AND user_id=? AND task_id=? AND status IN ?", genID, userID, taskID, []string{model.DirectorGenStatusProcessing, model.DirectorGenStatusPending}).Limit(1).Find(&active)
+			if q.Error != nil {
 				continue
 			}
+			if active.ID == 0 {
+				return
+			}
+			// 明确失败是终态。网络错误由 QueryVideoTask 标为 processing，保留查询直至超时。
+			status, videoURL, err := s.QueryVideoTask(cfg, taskID)
 			switch status {
 			case "success":
 				finalURL, storeErr := storeRemoteFileToTOS(videoURL, fmt.Sprintf("video_%d.mp4", time.Now().UnixNano()), userID, projectID)
 				if storeErr != nil {
-					common.SysLog(fmt.Sprintf("云导演视频转存失败，使用原始链接: genId=%d, err=%v", genID, storeErr))
+					common.SysLog(fmt.Sprintf("云导演视频转存失败，使用原始链接: genId=%d, err=%T", genID, storeErr))
 					finalURL = videoURL
 				}
-				now := time.Now().Unix()
-				update := model.DB.Model(&model.DirectorVideoGeneration{}).
-					Where("id = ? AND status IN ?", genID, []string{model.DirectorGenStatusPending, model.DirectorGenStatusProcessing}).
-					Updates(map[string]any{
-						"status":       model.DirectorGenStatusSuccess,
-						"video_url":    finalURL,
-						"completed_at": now,
-						"updated_at":   now,
-					})
-				if update.Error != nil {
-					common.SysError(fmt.Sprintf("director video completion failed genId=%d: %v", genID, update.Error))
-					return
-				}
-				if update.RowsAffected == 0 {
-					return
-				}
-				model.DB.Model(&model.DirectorStoryboard{}).Where("id = ?", storyboardID).Updates(map[string]any{
-					"video_url":  finalURL,
-					"status":     "video_done",
-					"updated_at": now,
-				})
-				// 登记素材
-				if sb, sbErr := model.GetDirectorStoryboardByID(storyboardID); sbErr == nil {
-					episodeID := sb.EpisodeID
-					model.DB.Create(&model.DirectorAsset{
-						CreatedAt:    now,
-						UpdatedAt:    now,
-						UserID:       userID,
-						ProjectID:    &projectID,
-						EpisodeID:    &episodeID,
-						StoryboardID: &storyboardID,
-						Name:         fmt.Sprintf("分镜%d 生成视频", sb.StoryboardNumber),
-						Type:         "video",
-						Category:     "storyboard",
-						URL:          finalURL,
-						Duration:     sb.Duration,
-					})
+				if saveErr := model.CompleteDirectorVideo(genID, userID, storyboardID, projectID, taskID, finalURL); saveErr != nil {
+					common.SysError(fmt.Sprintf("director video persistence failed gen=%d error=%T", genID, saveErr))
+					markVideoGenFailed(genID, errors.New("视频已生成但保存失败，请先核对上游任务"))
 				}
 				return
 			case "failed":
@@ -562,7 +558,7 @@ func markVideoGenFailed(genID int, err error) {
 	if err != nil {
 		msg = friendlyAIError(err.Error())
 	}
-	common.SysError(fmt.Sprintf("云导演视频生成失败: genId=%d, msg=%s, err=%v", genID, msg, err))
+	common.SysError(fmt.Sprintf("云导演视频生成失败: genId=%d, error=%T", genID, err))
 	now := time.Now().Unix()
 	model.DB.Model(&model.DirectorVideoGeneration{}).Where("id = ? AND status IN ?", genID, []string{model.DirectorGenStatusPending, model.DirectorGenStatusProcessing}).Updates(map[string]any{
 		"status":       model.DirectorGenStatusFailed,
@@ -585,7 +581,7 @@ func markVideoSubmissionFailed(genID int, err error) {
 }
 
 func markVideoSubmissionUnresolved(genID int, message string) {
-	common.SysError(fmt.Sprintf("云导演视频提交待核查: genId=%d, msg=%s", genID, message))
+	common.SysError(fmt.Sprintf("云导演视频提交待核查: genId=%d", genID))
 	now := time.Now().Unix()
 	model.DB.Model(&model.DirectorVideoGeneration{}).Where("id = ? AND status IN ?", genID, []string{model.DirectorGenStatusPending, model.DirectorGenStatusProcessing}).Updates(map[string]any{
 		"status":            model.DirectorGenStatusFailed,

@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
 import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -25,7 +26,11 @@ export function useParticipation() {
       const { data } = await api.post(
         base + action,
         { ID: id, request_key: keys.current.get(id) },
-        { headers: { 'X-Operation': '1' }, timeout: 8000 }
+        {
+          headers: { 'X-Operation': '1' },
+          timeout: 8000,
+          skipBusinessError: true,
+        }
       )
       if (!data.success) throw new Error(data.message)
       keys.current.delete(id)
@@ -41,8 +46,10 @@ export function useParticipation() {
     onSuccess: (message) => {
       toast.success(message)
     },
-    onError: () => {
-      toast.error(t('Check the latest status before retrying.'))
+    onError: (error) => {
+      // HTTP errors are already handled by the shared interceptor.
+      if (isAxiosError(error)) return
+      toast.error(error.message || t('Check the latest status before retrying.'))
     },
     onSettled: () => client.invalidateQueries({ queryKey: ['rewards'] }),
   })

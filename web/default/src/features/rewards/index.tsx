@@ -7,10 +7,12 @@ import { Button } from '@/components/ui/button'
 
 import { Activities } from './Activities'
 import { useRewards, type Wallet } from './api'
+import { Consumption } from './Consumption'
+import { Growth } from './Growth'
 import { Statement } from './Statement'
 
 // Render account totals independently from the selected activity or history view.
-export function Rewards({ tab }: { tab?: 'ledger' | 'history' }) {
+export function Rewards({ tab }: { tab?: 'ledger' | 'history' | 'orders' }) {
   const { t } = useTranslation()
   const client = useQueryClient()
   const { data: w, isError } = useRewards<Wallet>('wallet')
@@ -49,7 +51,7 @@ export function Rewards({ tab }: { tab?: 'ledger' | 'history' }) {
               </Link>
             </div>
             <p className='text-xs text-indigo-100'>
-              {t('Points cannot offset model fees.')}
+              {t('Frozen points')} · {w.Frozen}
             </p>
             <dl className='mt-6 grid grid-cols-2 gap-4 border-t border-white/20 pt-4 sm:grid-cols-5'>
               {[
@@ -75,26 +77,40 @@ export function Rewards({ tab }: { tab?: 'ledger' | 'history' }) {
           !isError && <p>{t('Loading...')}</p>
         )}
         <nav className='flex flex-wrap gap-4 border-b text-sm font-medium'>
-          {([undefined, 'ledger', 'history'] as const).map((item, i) => (
-            <Link
-              key={item ?? 'activities'}
-              to='/rewards'
-              search={{ tab: item }}
-              aria-current={tab === item ? 'page' : undefined}
-              className={
-                tab === item
-                  ? 'border-primary border-b-2 pb-3'
-                  : 'text-muted-foreground pb-3'
-              }
-            >
-              {[t('Activities'), t('Points details'), t('Reward updates')][i]}
-            </Link>
-          ))}
+          {([undefined, 'ledger', 'history', 'orders'] as const).map(
+            (item, i) => (
+              <Link
+                key={item ?? 'activities'}
+                to='/rewards'
+                search={{ tab: item }}
+                aria-current={tab === item ? 'page' : undefined}
+                className={
+                  tab === item
+                    ? 'border-primary border-b-2 pb-3'
+                    : 'text-muted-foreground pb-3'
+                }
+              >
+                {
+                  [
+                    t('Activities'),
+                    t('Points details'),
+                    t('Reward updates'),
+                    t('Consumption and refunds'),
+                  ][i]
+                }
+              </Link>
+            )
+          )}
         </nav>
-        {tab ? (
+        {!tab && (
+          <>
+            <Growth />
+            <Activities />
+          </>
+        )}
+        {tab === 'orders' && <Consumption />}
+        {(tab === 'ledger' || tab === 'history') && (
           <Statement key={tab} history={tab === 'history'} />
-        ) : (
-          <Activities />
         )}
       </div>
     </main>

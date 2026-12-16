@@ -121,6 +121,7 @@ func TestOperationHTTP(t *testing.T) {
 			}
 		}))
 		service.StartOperations()
+		service.StartBilling()
 		srv := http.Server{Addr: "127.0.0.1:38762", Handler: app, ReadHeaderTimeout: 5 * time.Second}
 		go func() {
 			for range time.NewTicker(time.Second).C {

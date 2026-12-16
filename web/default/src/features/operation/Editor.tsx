@@ -43,11 +43,28 @@ export function Field({
       update.Repeat = true
       update.Source = ''
       update.Model = ''
+      update.Tiers = ''
+      update.Category = 'creation'
+      if (next === 'welcome') update.Category = 'new'
+      if (['login', 'checkin', 'streak'].includes(String(next))) {
+        update.Category = 'login'
+      }
+      if (next === 'targeted' || next === 'benefit') update.Category = 'benefit'
+      if (next === 'invitation' || next === 'voucher') {
+        update.Category = next === 'invitation' ? 'invite' : 'redeem'
+        update.Trigger = 'login'
+        update.Period = 'cumulative'
+        update.Mode = 'auto'
+      }
       if (next === 'streak') {
         update.Period = 'continuous'
         update.Target = 2
       }
-      if (['welcome', 'first_image', 'first_video'].includes(String(next))) {
+      if (
+        ['welcome', 'first_creation', 'first_image', 'first_video'].includes(
+          String(next)
+        )
+      ) {
         update.Period = 'once'
         update.Repeat = false
       }
@@ -55,7 +72,10 @@ export function Field({
     }
     onChange(update)
   }
-  const label = t(`Ops ${name}`)
+  const label =
+    name === 'Tiers' && values.Kind === 'streak'
+      ? t('Streak rewards by day')
+      : t(`Ops ${name}`)
   if (typeof v === 'boolean') {
     return (
       <label className='flex items-center gap-2 text-sm'>
@@ -181,25 +201,44 @@ export function Editor({
   const changed = Object.keys(rule).filter(
     (k) => item && JSON.stringify(rule[k]) !== JSON.stringify(item.Rule.Data[k])
   )
-  const saveAction = item ? 'edit' : 'create'
+  const rewardOnly =
+    propose &&
+    changed.length > 0 &&
+    changed.every((k) =>
+      ['Amount', 'FriendPoints', 'Days', 'ExpireAt', 'Expiry'].includes(k)
+    ) &&
+    watch('Name') === item?.Rule.Data.Name
+  let saveAction = item ? 'edit' : 'create'
+  if (propose) saveAction = rewardOnly ? 'adjust' : 'propose'
+
   const label = item ? t('Save changes') : t('Save draft')
   const hidden = new Set([
     propose && 'Enabled',
-    ![
-      'first_image',
-      'first_video',
-      'image',
-      'video',
-      'creation',
-      'model',
-    ].includes(String(rule.Kind)) && 'Model',
+    ...(['invitation', 'voucher'].includes(String(rule.Kind))
+      ? ['Period', 'Repeat', 'Target']
+      : []),
+    rule.Kind === 'voucher' && 'Mode',
+    rule.Category !== 'creation' && 'Model',
     rule.Audience !== 'users' && rule.Kind !== 'targeted' && 'Users',
     rule.Audience !== 'roles' && 'Roles',
-    rule.Kind !== 'return' && 'InactiveDays',
+    ...(rule.Kind === 'invitation'
+      ? []
+      : ['Trigger', 'BindDays', 'InviteDaily', 'InviteTotal', 'FriendPoints']),
+    (rule.Kind !== 'invitation' || rule.Trigger !== 'task') && 'TaskCode',
+    rule.Kind !== 'invitation' && rule.Kind !== 'streak' && 'Tiers',
+    rule.Kind !== 'voucher' && 'CodeUses',
+    rule.Category !== 'creation' && 'Source',
     rule.Expiry !== 'days' && 'Days',
     rule.Expiry !== 'date' && 'ExpireAt',
   ])
   const invalid =
+    (rule.Kind === 'invitation' &&
+      (!rule.BindDays ||
+        !rule.InviteDaily ||
+        !rule.InviteTotal ||
+        !rule.UserTotal)) ||
+    (rule.Kind === 'voucher' &&
+      (!rule.End || !rule.CodeUses || !rule.Total || !rule.UserTotal)) ||
     Number(rule.Amount) <= 0 ||
     Number(rule.Amount) > Number(rule.Budget) ||
     Number(rule.Target) < 1 ||
@@ -210,7 +249,7 @@ export function Editor({
     <form
       className='space-y-4'
       onSubmit={handleSubmit(({ Name, Code, Reason }) =>
-        save(propose ? 'propose' : saveAction, {
+        save(saveAction, {
           ID: item?.ID,
           Revision: item?.Revision,
           Code,
@@ -219,6 +258,34 @@ export function Editor({
         })
       )}
     >
+      {(rule.Kind === 'checkin' || rule.Kind === 'streak') && (
+        <p>
+          {t(
+            'Higher priority check-ins run first. Ties favor the lower activity ID. Both activities must allow stacking to combine rewards.'
+          )}
+        </p>
+      )}
+      {rule.Kind === 'streak' && (
+        <p>
+          {t(
+            'Enter intermediate rewards as day:points, separated by commas. Set the final reward under Amount.'
+          )}
+        </p>
+      )}
+      {rule.Kind === 'invitation' && (
+        <p>
+          {t(
+            'Set a binding window, daily and total invitation limits, and a points cap per user.'
+          )}
+        </p>
+      )}
+      {rule.Kind === 'voucher' && (
+        <p>
+          {t(
+            'Set an end time, uses per code, total redemptions, and a points cap per user.'
+          )}
+        </p>
+      )}
       <div className='flex items-center justify-between'>
         <h2 className='text-xl font-semibold'>
           {item ? t('Edit campaign') : t('New campaign')}
@@ -227,11 +294,13 @@ export function Editor({
           {t('Back')}
         </Button>
       </div>
-      <p className='text-muted-foreground text-sm'>
-        {t(
-          'Only verified director results are eligible. Other studios, invitations, payments and memberships are unavailable.'
-        )}
-      </p>
+      {rule.Category === 'creation' && (
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Creation rewards require a successful video factory task or a settled canvas or image studio result.'
+          )}
+        </p>
+      )}
       <div className='grid gap-4 xl:grid-cols-[1fr_280px]'>
         <div className='space-y-4'>
           {sections.map(([title, ...keys], i) => (
@@ -319,7 +388,7 @@ export function Editor({
             </p>
           )}
           <Button className='w-full' disabled={busy || invalid} type='submit'>
-            {propose ? t('Ops propose') : label}
+            {propose ? t(`Ops ${saveAction}`) : label}
           </Button>
         </aside>
       </div>

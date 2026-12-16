@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/internal/operation"
 	"gorm.io/gorm"
 	"slices"
 	"time"
@@ -21,11 +22,11 @@ type ActivityFact struct {
 }
 
 // matchEvent 使用事件发生时用户与规则属性。首次原站注册不参与判断。
-func (r ActivityRule) matchEvent(f ActivityFact, u User, newUser bool) bool {
+func (r ActivityRule) matchEvent(f ActivityFact, u operation.Subject, newUser bool) bool {
 	if r.Source != "" && r.Source != f.Source || r.Model != "" && r.Model != f.Model {
 		return false
 	}
-	if r.Audience == "new" && !newUser || r.Audience == "old" && newUser || r.Audience == "roles" && !slices.Contains(r.Roles, u.Role) || (r.Kind == "targeted" || r.Audience == "users") && !slices.Contains(r.Users, u.Id) {
+	if r.Audience == "new" && !newUser || r.Audience == "old" && newUser || r.Audience == "roles" && !slices.Contains(r.Roles, u.Role) || (r.Kind == "targeted" || r.Audience == "users") && !slices.Contains(r.Users, u.ID) {
 		return false
 	}
 	switch r.Kind {
@@ -43,8 +44,8 @@ func (r ActivityRule) matchEvent(f ActivityFact, u User, newUser bool) bool {
 		return f.Kind == "IMAGE_GENERATION_SUCCESS"
 	case "first_video", "video":
 		return f.Kind == "VIDEO_GENERATION_SUCCESS"
-	case "creation", "model":
-		return f.Kind == "IMAGE_GENERATION_SUCCESS" || f.Kind == "VIDEO_GENERATION_SUCCESS"
+	case "creation", "model", "first_creation":
+		return slices.Contains(creationEvents, f.Kind)
 	}
 	return false
 }
@@ -52,34 +53,42 @@ func (r ActivityRule) matchEvent(f ActivityFact, u User, newUser bool) bool {
 // CaptureActivity 固化当时命中的版本。可信事件键复用业务对象，不能由外部指定奖励。
 func CaptureActivity(ctx context.Context, f ActivityFact) (ActivityEvent, error) {
 	var event ActivityEvent
-	if f.UserID <= 0 || f.Object == "" || f.At.IsZero() {
+	if f.Source == "canvas" || f.Source == "workbench" || f.UserID <= 0 || f.Object == "" || f.At.IsZero() {
 		return event, ErrOperation
 	}
 	err := operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {
-		s := c.Settings.Data
-		key := fmt.Sprintf("%s:%d:%s", f.Kind, f.UserID, f.Object)
-		found := tx.Where("event_key=?", key).Limit(1).Find(&event)
-		if found.Error != nil || found.RowsAffected != 0 {
-			return found.Error
-		}
-		var user User
-		if err := tx.Where("status=1").First(&user, f.UserID).Error; err != nil {
-			return err
-		}
-		event = ActivityEvent{PointAudit: pointAudit("system"), EventKey: key, BusinessID: f.BusinessID, UserID: user.Id, Kind: f.Kind, Source: f.Source, Object: f.Object, Model: f.Model, OccurredAt: f.At.UnixMilli(), Status: "done"}
-		// 步骤1：开关关闭的事实也记为终态，重新开启不能追发。
-		if !s.Enabled || slices.Contains(s.Blacklist, user.Id) {
-			return tx.Create(&event).Error
-		}
-		if err := matchVersions(tx, c, f, user, &event); err != nil {
-			return err
-		}
-		if len(event.Snapshots.Data) > 0 {
-			event.Status = "pending"
-		}
-		return tx.Create(&event).Error
+		return captureActivity(tx, c, f, &event)
 	})
 	return event, err
+}
+
+// captureActivity 在运营锁内按业务唯一键保存事件和生效版本，允许画布节点和工作流同事务入库。
+func captureActivity(tx *gorm.DB, c *OperationConfig, f ActivityFact, event *ActivityEvent) error {
+	s := c.Settings.Data
+	key := operation.EventV1{UserID: f.UserID, Kind: f.Kind, Source: f.Source, Object: f.Object, At: f.At}.Key()
+	found := tx.Where("event_key=?", key).Limit(1).Find(event)
+	if found.Error != nil || found.RowsAffected != 0 {
+		return found.Error
+	}
+	user, err := operationSubject(tx, f.UserID)
+	if err != nil {
+		return err
+	}
+	if user.Status != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	*event = ActivityEvent{PointAudit: pointAudit("system"), EventKey: key, BusinessID: f.BusinessID, UserID: user.ID, Kind: f.Kind, Source: f.Source, Object: f.Object, Model: f.Model, OccurredAt: f.At.UnixMilli(), Status: "done"}
+	// 步骤1：开关关闭的事实也记为终态，重新开启不能追发。
+	if !s.Enabled || slices.Contains(s.Blacklist, user.ID) {
+		return tx.Create(event).Error
+	}
+	if err := matchVersions(tx, c, f, user, event); err != nil {
+		return err
+	}
+	if len(event.Snapshots.Data) > 0 {
+		event.Status = "pending"
+	}
+	return tx.Create(event).Error
 }
 
 // CheckRisk 将每次用户主动操作按分钟计入本地用户和来源两个维度，拒绝也留痕。
@@ -134,39 +143,11 @@ func ProcessActivityEvent(ctx context.Context, id int64) error {
 		}
 		if e.Kind == "USER_LOGIN" && len(e.Snapshots.Data) == 0 && c.Settings.Data.Enabled {
 			f := ActivityFact{UserID: e.UserID, Kind: e.Kind, Source: e.Source, LastLogin: e.PreviousLogin, At: time.UnixMilli(e.OccurredAt)}
-			if err := matchVersions(tx, c, f, User{Id: e.UserID, Role: e.LocalRole}, &e); err != nil {
+			if err := matchVersions(tx, c, f, operation.Subject{ID: e.UserID, Role: e.LocalRole}, &e); err != nil {
 				return err
 			}
 		}
-		blocked := map[string]bool{}
-		for _, snapshot := range e.Snapshots.Data {
-			var v ActivityVersion
-			if err := tx.First(&v, snapshot).Error; err != nil {
-				return err
-			}
-			r := v.Rule.Data
-			if stack, ok := blocked[r.Category]; ok && (!stack || !r.Stack) {
-				continue
-			}
-			var a Activity
-			if err := tx.First(&a, v.ActivityID).Error; err != nil {
-				return err
-			}
-			s := c.Settings.Data
-			if e.OccurredAt < c.Opened.Data[r.Category] || a.Runtime(s, time.Now().Unix()) != "running" || !slices.Contains(s.Categories, r.Category) || slices.Contains(s.Blacklist, e.UserID) {
-				continue
-			}
-			won, err := advanceTask(tx, s, a, v, e)
-			if err != nil {
-				return err
-			}
-			if won {
-				blocked[r.Category] = r.Stack
-			}
-		}
-		e.Status = "done"
-		e.Failure = ""
-		return tx.Save(&e).Error
+		return applyActivitySnapshots(tx, c, e)
 	})
 	if err != nil {
 		retryErr := operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {
@@ -187,6 +168,78 @@ func ProcessActivityEvent(ctx context.Context, id int64) error {
 	return nil
 }
 
+// CheckInActivity 要求本次签到确实推进所点活动。保留全部命中版本的优先级和叠加规则，
+// 不按客户端 ID 缩小候选集。互斥、已签到或资格变化时，不能只为另一张卡留下奖励。
+func CheckInActivity(ctx context.Context, uid int, target int64) ([]Participation, error) {
+	if uid <= 0 || target <= 0 {
+		return nil, ErrOperation
+	}
+	var rows []Participation
+	err := operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {
+		now := time.Now()
+		f := ActivityFact{UserID: uid, Source: "user", Kind: "USER_CHECK_IN", Object: fmt.Sprint(now.UnixNano()), At: now}
+		var event ActivityEvent
+		if err := captureActivity(tx, c, f, &event); err != nil {
+			return err
+		}
+		if event.Status != "pending" {
+			return ErrCheckInUnavailable
+		}
+		if err := applyActivitySnapshots(tx, c, event); err != nil {
+			return err
+		}
+		if err := tx.Where("event_id=? AND user_id=?", event.ID, uid).Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if row.ActivityID == target {
+				if row.Status == "limited" {
+					return ErrCheckInLimit
+				}
+				return nil
+			}
+		}
+		return ErrCheckInUnavailable
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// applyActivitySnapshots 在调用方的运营事务中依次推进已锁定的版本。
+func applyActivitySnapshots(tx *gorm.DB, c *OperationConfig, e ActivityEvent) error {
+	blocked := map[string]bool{}
+	for _, snapshot := range e.Snapshots.Data {
+		var v ActivityVersion
+		if err := tx.First(&v, snapshot).Error; err != nil {
+			return err
+		}
+		r := v.Rule.Data
+		if stack, ok := blocked[r.Category]; ok && (!stack || !r.Stack) {
+			continue
+		}
+		var a Activity
+		if err := tx.First(&a, v.ActivityID).Error; err != nil {
+			return err
+		}
+		s := c.Settings.Data
+		if e.OccurredAt < c.Opened.Data[r.Category] || a.Runtime(s, time.Now().Unix()) != "running" || !slices.Contains(s.Categories, r.Category) || slices.Contains(s.Blacklist, e.UserID) {
+			continue
+		}
+		won, err := advanceTask(tx, s, a, v, e)
+		if err != nil {
+			return err
+		}
+		if won {
+			blocked[r.Category] = r.Stack
+		}
+	}
+	e.Status = "done"
+	e.Failure = ""
+	return tx.Save(&e).Error
+}
+
 // advanceTask 依据业务日推进连续或周期任务，达标时用相同事务预留资格。
 func advanceTask(tx *gorm.DB, s OperationSettings, a Activity, v ActivityVersion, e ActivityEvent) (bool, error) {
 	r := v.Rule.Data
@@ -204,10 +257,14 @@ func advanceTask(tx *gorm.DB, s OperationSettings, a Activity, v ActivityVersion
 	if prev.ID != 0 && prev.Day > day {
 		return false, nil
 	}
+	// 当日创作任务已完成后保留领取凭据，新创作可继续触发其他活动。
+	if prev.Period == period && prev.Progress >= r.Target && r.Period == "daily" && slices.Contains(creationEvents, e.Kind) {
+		return false, nil
+	}
 	if prev.Day == day && slices.Contains([]string{"checkin", "streak", "login"}, r.Kind) {
 		return prev.Status != "progress" && prev.Status != "limited", nil
 	}
-	if r.Kind == "first_image" || r.Kind == "first_video" || r.Kind == "welcome" {
+	if slices.Contains([]string{"first_image", "first_video", "welcome", "first_creation"}, r.Kind) {
 		if prev.ID != 0 {
 			return false, nil
 		}
@@ -219,14 +276,21 @@ func advanceTask(tx *gorm.DB, s OperationSettings, a Activity, v ActivityVersion
 		}
 	}
 	p := Participation{PointAudit: pointAudit("system"), ActivityID: a.ID, EventID: e.ID, UserID: e.UserID, Revision: v.Revision, Period: period, Day: day, Progress: progress, Target: r.Target, Status: "progress"}
-	if progress < r.Target {
+	amount := r.Amount
+	if r.Kind == "streak" {
+		amount, _, err = r.checkInMilestone(progress)
+		if err != nil {
+			return false, err
+		}
+	}
+	if progress < r.Target && (r.Kind != "streak" || amount == 0) {
 		return false, tx.Create(&p).Error
 	}
 	gl, err := time.LoadLocation(s.Zone)
 	if err != nil {
 		return false, err
 	}
-	reward := Reward{PointAudit: pointAudit("system"), UserID: e.UserID, ActivityID: a.ID, Revision: v.Revision, ParticipationID: p.ID, Amount: r.Amount, Day: day, Week: week, Month: month, GlobalDay: at.In(gl).Format("2006-01-02"), Status: map[string]string{"auto": "ready", "manual": "claim", "review": "review"}[r.Mode]}
+	reward := Reward{PointAudit: pointAudit("system"), UserID: e.UserID, ActivityID: a.ID, Revision: v.Revision, ParticipationID: p.ID, Amount: amount, Day: day, Week: week, Month: month, GlobalDay: at.In(gl).Format("2006-01-02"), Status: map[string]string{"auto": "ready", "manual": "claim", "review": "review"}[r.Mode]}
 	if r.ClaimDays > 0 {
 		reward.Deadline = at.AddDate(0, 0, r.ClaimDays).Unix()
 	}
@@ -308,107 +372,57 @@ func rewardLimit(tx *gorm.DB, s OperationSettings, current, r ActivityRule, g *r
 	return "", nil
 }
 
-// CaptureDirectorResults 从持久化的完成记录补采，不修改原有生成请求与结果提交事务。
-func CaptureDirectorResults(ctx context.Context) error {
-	db := DB.WithContext(ctx)
-	var c OperationConfig
-	if err := db.First(&c).Error; err != nil {
-		return err
-	}
-	if !c.Settings.Data.Enabled {
-		return nil
-	}
-	for _, kind := range []string{"IMAGE_GENERATION_SUCCESS", "VIDEO_GENERATION_SUCCESS"} {
-		table, url := "director_image_generations", "image_url"
-		if kind == "VIDEO_GENERATION_SUCCESS" {
-			table, url = "director_video_generations", "video_url"
-		}
-		var rows []struct {
-			ID, UserID  int
-			Model       string
-			CompletedAt int64
-		}
-		// 表名与列名均为服务端固定枚举；按完成时间恢复丢失的唤醒。
-		err := db.Table(table+" AS g").Joins("JOIN users u ON u.id=g.user_id AND u.deleted_at IS NULL AND u.status=1").Select("g.id,g.user_id,g.model,g.completed_at").
-			Where("g.status=? AND g.completed_at>=? AND TRIM(g."+url+")<>''", DirectorGenStatusSuccess, c.CreateTime.Unix()).
-			Where("NOT EXISTS (SELECT 1 FROM activity_event_record e WHERE e.kind=? AND e.business_id=g.id)", kind).
-			Order("g.completed_at,g.id").Limit(c.Settings.Data.BatchSize).Find(&rows).Error
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			_, err := CaptureActivity(ctx, ActivityFact{UserID: row.UserID, Source: "director", Kind: kind, Model: row.Model, Object: fmt.Sprint(row.ID), BusinessID: row.ID, At: time.Unix(row.CompletedAt, 0)})
-			if err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 // matchVersions 对延迟采集的事件也按发生时刻查找生效版本，禁止关闭期间事实在重启后补发。
-func matchVersions(tx *gorm.DB, c *OperationConfig, f ActivityFact, user User, event *ActivityEvent) error {
+func matchVersions(tx *gorm.DB, c *OperationConfig, f ActivityFact, user operation.Subject, event *ActivityEvent) error {
 	s := c.Settings.Data
-	var acts []Activity
-	q := tx.Where("status=?", "published")
+	// 先按事发时间取各活动的最大修订，再判断该修订的状态。提前过滤会越过暂停版本。
+	latest := tx.Model(&ActivityVersion{}).Select("activity_id,MAX(revision) AS revision").Where("effective_at<=?", event.OccurredAt)
 	if f.ActivityID != 0 {
-		q = q.Where("id=?", f.ActivityID)
+		latest = latest.Where("activity_id=?", f.ActivityID)
 	}
-	if err := q.Order("id").Find(&acts).Error; err != nil {
+	latest = latest.Group("activity_id")
+	var versions []struct {
+		ActivityVersion
+		Code string
+	}
+	if err := tx.Model(&ActivityVersion{}).Select("activity_snapshot.*,current_activity.code").
+		Joins("JOIN (?) AS latest ON latest.activity_id=activity_snapshot.activity_id AND latest.revision=activity_snapshot.revision", latest).
+		Joins("JOIN activity_info AS current_activity ON current_activity.id=activity_snapshot.activity_id").
+		Where("current_activity.status=? AND activity_snapshot.status=?", "published", "published").
+		Order("activity_snapshot.activity_id").Find(&versions).Error; err != nil {
 		return err
 	}
-	slices.SortStableFunc(acts, func(a, b Activity) int { return b.Rule.Data.Priority - a.Rule.Data.Priority })
-	// 步骤2：查询当前版本生效时间，拒绝发生在版本生效之前的事实。
-	for _, a := range acts {
-		var v ActivityVersion
-		if err := tx.Where("activity_id=? AND effective_at<=?", a.ID, event.OccurredAt).Order("revision DESC").Limit(1).Find(&v).Error; err != nil {
-			return err
-		}
-		if v.ID == 0 || v.Status != "published" {
-			continue
-		}
-		a.Rule = v.Rule
+	priority := make(map[int64]int, len(versions))
+	prior := make(map[string]bool)
+	for _, v := range versions {
+		a := Activity{Code: v.Code, Status: v.Status, Rule: v.Rule}
 		r := v.Rule.Data
 		if event.OccurredAt < c.Opened.Data[r.Category] {
 			continue
 		}
-		if a.Runtime(s, f.At.Unix()) != "running" || !r.matchEvent(f, user, user.Id > c.HistoricalID) {
+		if a.Runtime(s, f.At.Unix()) != "running" || !r.matchEvent(f, user, user.ID > c.HistoricalID) {
 			continue
 		}
-		if r.Kind == "first_image" || r.Kind == "first_video" {
-			var previous int64
-			var entity any = &DirectorImageGeneration{}
-			resultColumn := "image_url"
-			if r.Kind == "first_video" {
-				entity = &DirectorVideoGeneration{}
-				resultColumn = "video_url"
+		if r.Kind == "first_creation" || r.Kind == "first_image" || r.Kind == "first_video" {
+			previous, cached := prior[r.Kind]
+			if !cached {
+				var err error
+				previous, err = earlierCreation(tx, f, r.Kind)
+				if err != nil {
+					return err
+				}
+				prior[r.Kind] = previous
 			}
-			if err := tx.Model(entity).Where("TRIM("+resultColumn+")<>'' AND user_id=? AND status=? AND (completed_at<? OR (completed_at=? AND id<?))", user.Id, DirectorGenStatusSuccess, f.At.Unix(), f.At.Unix(), f.BusinessID).Count(&previous).Error; err != nil {
-				return err
-			}
-			if previous > 0 {
+			if previous {
 				continue
 			}
 		}
 		if v.EffectiveAt <= event.OccurredAt {
+			priority[v.ID] = r.Priority
 			event.Snapshots.Data = append(event.Snapshots.Data, v.ID)
 		}
 	}
+	// 步骤3：互斥活动按事件发生时的版本优先级结算，同级保留活动 ID 顺序。
+	slices.SortStableFunc(event.Snapshots.Data, func(a, b int64) int { return priority[b] - priority[a] })
 	return nil
-}
-
-// EnqueueLogin 登录路径只追加一次事实，避免等待预算锁。匹配和发放由持久任务执行。
-func EnqueueLogin(ctx context.Context, u *User, at time.Time) error {
-	event := ActivityEvent{PointAudit: pointAudit("system"), Kind: "USER_LOGIN", Source: "session", UserID: u.Id, LocalRole: u.Role, PreviousLogin: u.LastLoginAt, OccurredAt: at.UnixMilli(), Object: fmt.Sprint(at.UnixNano()), Status: "pending"}
-	event.EventKey = fmt.Sprintf("%s:%d:%s", event.Kind, u.Id, event.Object)
-	db := DB.WithContext(ctx)
-	err := db.Create(&event).Error
-	if err != nil && ctx.Err() == nil {
-		// 超时可能发生在提交之后，按原事件键核实，不能覆盖已完成状态。
-		var n int64
-		if db.Model(&ActivityEvent{}).Where("event_key=?", event.EventKey).Count(&n).Error == nil && n == 1 {
-			return nil
-		}
-	}
-	return err
 }

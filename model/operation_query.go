@@ -17,7 +17,11 @@ type ActivityView struct {
 
 // ActivityList 一次聚合各活动预算。普通用户只看可展示且本人符合范围的配置。
 func ActivityList(ctx context.Context, userID int) ([]ActivityView, error) {
-	db := DB.WithContext(ctx)
+	return activityListAt(DB.WithContext(ctx), userID, 0, time.Now().Unix())
+}
+
+// activityListAt 复用调用方事务与同一时刻的受众和预算，activityID 为零时返回全部。
+func activityListAt(db *gorm.DB, userID int, activityID, now int64) ([]ActivityView, error) {
 	var c OperationConfig
 	if err := db.First(&c).Error; err != nil {
 		return nil, err
@@ -29,12 +33,22 @@ func ActivityList(ctx context.Context, userID int) ([]ActivityView, error) {
 		}
 	}
 	var rows []Activity
-	if err := db.Order("id DESC").Find(&rows).Error; err != nil {
+	activities, rewards := db.Model(&Activity{}), db.Model(&Reward{})
+	if activityID != 0 {
+		activities = activities.Where("id=?", activityID)
+		rewards = rewards.Where("activity_id=?", activityID)
+	}
+	// 同优先级时，用户端展示顺序与签到引擎一致。管理端继续优先列出新活动。
+	order := "id DESC"
+	if userID != 0 {
+		order = "id ASC"
+	}
+	if err := activities.Order(order).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	type totals struct{ ActivityID, People, Paid, Reserved, Released int64 }
 	var sums []totals
-	if err := db.Model(&Reward{}).Select(`activity_id,COUNT(DISTINCT user_id) AS people,
+	if err := rewards.Select(`activity_id,COUNT(DISTINCT user_id) AS people,
  SUM(CASE WHEN status='paid' THEN amount ELSE 0 END) AS paid,
  SUM(CASE WHEN status IN ('expired','cancelled') THEN amount ELSE 0 END) AS released,
  SUM(CASE WHEN status NOT IN ('expired','cancelled','paid') THEN amount ELSE 0 END) AS reserved`).Group("activity_id").Scan(&sums).Error; err != nil {
@@ -58,7 +72,7 @@ func ActivityList(ctx context.Context, userID int) ([]ActivityView, error) {
 			a.UpdateBy = ""
 		}
 		t := byID[a.ID]
-		out = append(out, ActivityView{Activity: a, Runtime: a.Runtime(c.Settings.Data, time.Now().Unix()), Paid: t.Paid, Reserved: t.Reserved, Released: t.Released, People: t.People, Remaining: r.Budget - t.Paid - t.Reserved})
+		out = append(out, ActivityView{Activity: a, Runtime: a.Runtime(c.Settings.Data, now), Paid: t.Paid, Reserved: t.Reserved, Released: t.Released, People: t.People, Remaining: r.Budget - t.Paid - t.Reserved})
 	}
 	slices.SortStableFunc(out, func(a, b ActivityView) int { return b.Rule.Data.Priority - a.Rule.Data.Priority })
 	return out, nil
@@ -118,6 +132,12 @@ func Overview(ctx context.Context) (OperationStats, error) {
 		daily  bool
 	}{{"grant", &s.Today, true}, {"grant", &s.Granted, false}, {"debit", &s.Consumed, false}, {"expire", &s.Expired, false}} {
 		q := db.Model(&PointRecord{}).Where("action=?", m.action)
+		if m.action == "debit" {
+			if err := db.Model(&PointRecord{}).Where("action IN ?", []string{"settle", "debit"}).Select("COALESCE(SUM(amount),0)").Scan(m.value).Error; err != nil {
+				return s, err
+			}
+			continue
+		}
 		if m.daily {
 			q = q.Where("create_time>=?", start)
 		}
@@ -147,32 +167,27 @@ func RetryEvent(ctx context.Context, actor *User, in RewardDecision) error {
 
 // PointSummary 输出可用余额与实际发生额，十进制字符串避免前端丢失整数精度。
 type PointSummary struct {
-	Balance                              int64 `json:",string"`
+	Balance, Frozen                      int64 `json:",string"`
 	Granted, Consumed, Expired, Refunded string
 }
 
 // AccountSummary 先清算到期，再按流水动作汇总指定本地用户的积分。
 func AccountSummary(ctx context.Context, uid, actor int) (PointSummary, error) {
 	result, err := ApplyPoints(ctx, uid, actor, PointCommand{Action: "balance"})
-	summary := PointSummary{Balance: result.Balance, Granted: "0", Consumed: "0", Expired: "0", Refunded: "0"}
+	summary := PointSummary{Balance: result.Balance, Frozen: result.Frozen, Granted: "0", Consumed: "0", Expired: "0", Refunded: "0"}
 	if err != nil {
 		return summary, err
 	}
-	var rows []struct{ Action, Amount string }
-	if err = DB.WithContext(ctx).Model(&PointRecord{}).Select("action,SUM(ABS(delta)) AS amount").Where("user_id=?", uid).Group("action").Scan(&rows).Error; err != nil {
+	// 冻结并非消费。结算时按实际消耗计入消费，退回的差额和失败释放只计可用余额的实际增加。
+	var totals struct{ Granted, Consumed, Expired, Refunded string }
+	err = DB.WithContext(ctx).Model(&PointRecord{}).Where("user_id=?", uid).
+		Select(`COALESCE(SUM(CASE WHEN action='grant' THEN amount ELSE 0 END),0) AS granted,
+ COALESCE(SUM(CASE WHEN action IN ('debit','settle') THEN amount ELSE 0 END),0) AS consumed,
+ COALESCE(SUM(CASE WHEN action='expire' THEN ABS(delta) ELSE 0 END),0) AS expired,
+ COALESCE(SUM(CASE WHEN action IN ('refund','release','settle') THEN delta ELSE 0 END),0) AS refunded`).Scan(&totals).Error
+	if err != nil {
 		return summary, err
 	}
-	for _, r := range rows {
-		switch r.Action {
-		case "grant":
-			summary.Granted = r.Amount
-		case "debit":
-			summary.Consumed = r.Amount
-		case "expire":
-			summary.Expired = r.Amount
-		case "refund":
-			summary.Refunded = r.Amount
-		}
-	}
+	summary.Granted, summary.Consumed, summary.Expired, summary.Refunded = totals.Granted, totals.Consumed, totals.Expired, totals.Refunded
 	return summary, nil
 }

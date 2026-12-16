@@ -127,6 +127,7 @@ func migrateDB() error {
 	)
 }
 
+// createRootAccountIfNeed 仅在空库保留初始化占位用户，已有用户及其凭证不改写。
 func createRootAccountIfNeed() error {
 	var count int64
 	if err := DB.Model(&User{}).Count(&count).Error; err != nil {
@@ -135,14 +136,13 @@ func createRootAccountIfNeed() error {
 	if count > 0 {
 		return nil
 	}
-	password := os.Getenv("CREATIVE_ROOT_PASSWORD")
-	if password == "" {
-		password = "123456"
-		common.SysLog("no user exists, create a root user for you: username is root, password is 123456 (set CREATIVE_ROOT_PASSWORD to override)")
-	}
-	hashed, err := common.Password2Hash(password)
-	if err != nil {
-		return err
+	hashed := UnusablePasswordHash()
+	if password := os.Getenv("CREATIVE_ROOT_PASSWORD"); password != "" {
+		var err error
+		hashed, err = common.Password2Hash(password)
+		if err != nil {
+			return err
+		}
 	}
 	return DB.Create(&User{
 		Username:    "root",

@@ -34,6 +34,11 @@ export function Rules({ rule: r }: { rule: Benefit['Rule'] }) {
         <p>
           +{r.Amount} · {t(`Ops ${r.Mode}`)} · {expiry}
         </p>
+        {r.Kind === 'streak' && r.Tiers && (
+          <p>
+            {t('Streak rewards by day')} · {r.Tiers}
+          </p>
+        )}
         {r.ClaimDays > 0 && (
           <p>
             {t('Ops ClaimDays')} {r.ClaimDays}

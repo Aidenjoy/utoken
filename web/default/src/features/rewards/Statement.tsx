@@ -14,6 +14,7 @@ type Line = {
   CreateTime: string
   Action: string
   Delta: string
+  Quantity: string
   Balance: string
   ExpiresAt: number
   Remaining: string
@@ -66,7 +67,15 @@ export function Statement({ history }: { history: boolean }) {
           >
             <option value=''>{t('All transactions')}</option>
             <option value='batches'>{t('Point batches')}</option>
-            {['grant', 'debit', 'refund', 'expire'].map((x) => (
+            {[
+              'grant',
+              'debit',
+              'refund',
+              'expire',
+              'freeze',
+              'settle',
+              'release',
+            ].map((x) => (
               <option key={x} value={x}>
                 {t(`Ops ${x}`)}
               </option>
@@ -147,7 +156,7 @@ export function Statement({ history }: { history: boolean }) {
               <div className='text-right'>
                 <strong className='text-lg tabular-nums'>
                   {row.Action === 'grant' && '+'}
-                  {row.Delta}
+                  {row.Action === 'settle' ? row.Quantity : row.Delta}
                 </strong>
                 <p className='text-muted-foreground'>
                   {t('Ops Balance')} {row.Balance}

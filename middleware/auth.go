@@ -73,7 +73,9 @@ func TryUserAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		session := sessions.Default(c)
 		if id, ok := session.Get("id").(int); ok && id > 0 {
-			c.Set("id", id)
+			if user, err := model.GetUserById(id, false); err == nil && user.Status == common.UserStatusEnabled {
+				c.Set("id", id)
+			}
 		}
 		c.Next()
 	}

@@ -19,6 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
+import { useAuthStore } from '@/stores/auth-store'
+
 import {
   encodeModelRef,
   listAvailableModels,
@@ -61,15 +63,17 @@ function readErrorMessage(cause: unknown): string {
  * 只有一个服务时不显示服务名，保持原有下拉观感。
  */
 export function useAvailableModels(capability: ModelCapability) {
+  const uid = useAuthStore((s) => s.auth.user?.id)
   const catalogQuery = useQuery({
-    queryKey: [AVAILABLE_MODELS_QUERY_KEY, capability],
+    queryKey: [AVAILABLE_MODELS_QUERY_KEY, capability, uid],
     queryFn: () => listAvailableModels(capability),
     retry: false,
     staleTime: 60_000,
   })
 
-  const models = catalogQuery.data?.data?.models ?? []
-  const services = catalogQuery.data?.data?.services ?? []
+  const data = catalogQuery.data?.data
+  const models = useMemo(() => data?.models ?? [], [data])
+  const services = useMemo(() => data?.services ?? [], [data])
 
   const options = useMemo<ModelOption[]>(() => {
     const multipleServices =
@@ -91,9 +95,11 @@ export function useAvailableModels(capability: ModelCapability) {
     [services]
   )
 
+  const names = useMemo(() => options.map((option) => option.model), [options])
+
   return {
     /** 兼容旧调用方：仅模型名列表 */
-    models: options.map((option) => option.model),
+    models: names,
     options,
     services,
     unreachableServices,

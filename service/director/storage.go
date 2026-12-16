@@ -1,8 +1,10 @@
 package director
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 )
 
 // ===== 云导演：存储（优先 TOS 对象存储，未配置时回退本地磁盘） =====
@@ -41,10 +44,19 @@ func storeBytesToTOS(data []byte, filename string, userID, projectID int) (strin
 // storeRemoteFileToTOS 下载远程文件并转存到 TOS（防止临时链接过期）；
 // 未配置 TOS 时同样回退本地磁盘存储
 func storeRemoteFileToTOS(remoteURL, filename string, userID, projectID int) (string, error) {
-	client := &http.Client{Timeout: 300 * time.Second}
-	resp, err := client.Get(remoteURL)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
+	defer cancel()
+	client := service.GetSSRFProtectedHTTPClient()
+	if client == nil {
+		return "", fmt.Errorf("素材下载服务未初始化")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, remoteURL, nil)
 	if err != nil {
-		return "", fmt.Errorf("下载远程文件失败: %w", err)
+		return "", fmt.Errorf("素材地址无效")
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("下载远程文件失败")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -102,7 +114,7 @@ const maxLocalReferenceBytes = 20 << 20
 
 // toDataURL 把图片地址转换为外部 AI 服务可直接消费的地址。
 // TOS 地址与 data URL 原样返回；未配置 TOS 时的本地回退文件读取后内联为 data URL。
-func toDataURL(imageURL string) (string, error) {
+func toDataURL(imageURL string, userID int) (string, error) {
 	if strings.HasPrefix(imageURL, "http://") || strings.HasPrefix(imageURL, "https://") || strings.HasPrefix(imageURL, "data:") {
 		return imageURL, nil
 	}
@@ -110,20 +122,21 @@ func toDataURL(imageURL string) (string, error) {
 		return "", fmt.Errorf("图片地址无法直接访问：请确保图片为可公开访问的 URL")
 	}
 	name := strings.TrimPrefix(imageURL, localUploadURLPrefix)
-	path, _, ok := common.LocalUploadPath(name)
-	if !ok {
+	path, owner, ok := common.LocalUploadPath(name)
+	if !ok || userID <= 0 || owner != userID {
 		return "", fmt.Errorf("本地文件地址无效")
 	}
-	info, err := os.Stat(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("读取本地文件失败: %w", err)
 	}
-	if info.Size() > maxLocalReferenceBytes {
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxLocalReferenceBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("读取本地文件失败: %w", err)
+	}
+	if len(data) > maxLocalReferenceBytes {
 		return "", fmt.Errorf("本地文件超过 %d MB，无法作为参考图内联", maxLocalReferenceBytes>>20)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("读取本地文件失败: %w", err)
 	}
 	mimeType := localUploadMIME[strings.ToLower(filepath.Ext(path))]
 	if mimeType == "" {

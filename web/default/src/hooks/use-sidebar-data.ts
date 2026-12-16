@@ -33,6 +33,7 @@ import {
   UserRound,
   Users,
   Utensils,
+  Workflow,
   ZoomIn,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -160,6 +161,11 @@ export function useSidebarData(): SidebarData {
       id: 'account',
       title: t('Account'),
       items: [
+        {
+          title: t('Smart canvas'),
+          url: '/canvas',
+          icon: Workflow,
+        },
         {
           title: t('Asset Library'),
           url: '/director/assets',

@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 
-import { api } from '@/lib/api'
+import { readBusiness } from '@/lib/operation-client'
 import { useAuthStore } from '@/stores/auth-store'
 
 export type Wallet = {
   Balance: string
+  Frozen: string
   Today: string
   Granted: string
   Consumed: string
@@ -24,15 +25,8 @@ export function useRewards<T>(path: string, interval = 30000) {
     retry: false,
     staleTime: 5000,
     refetchInterval: interval,
-    queryFn: async ({ signal }) => {
-      const { data } = await api.get<{
-        success: boolean
-        data: T
-        message: string
-      }>(base + path, { signal, timeout: 8000 })
-      if (!data.success) throw new Error(data.message)
-      return data.data
-    },
+    queryFn: ({ signal }) =>
+      readBusiness<T>(base + path, { signal, timeout: 8000 }),
   })
 }
 
@@ -57,6 +51,9 @@ export type Benefit = {
     Description: string
     Instructions: string
     Kind: string
+    Category: string
+    Source: string
+    Tiers: string
     Cover: string
     Task: string
     TaskDescription: string
