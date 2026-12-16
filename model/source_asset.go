@@ -1,9 +1,11 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -224,4 +226,48 @@ func GetUserSourceAssetCopies(userID int, sourceID int64) ([]*Asset, error) {
 	assets := make([]*Asset, 0)
 	err := DB.Where("user_id = ? AND source_asset_id = ?", userID, sourceID).Find(&assets).Error
 	return assets, err
+}
+
+// OriginalSourceAsset 是原始素材库的只读投影，状态仅表示原件状态。
+type OriginalSourceAsset struct {
+	ID        int64  `json:"id"`
+	RefID     string `json:"ref_id"`
+	Name      string `json:"name"`
+	AssetType string `json:"asset_type"`
+	SourceURL string `json:"source_url"`
+	FileSize  int64  `json:"file_size"`
+	Status    string `json:"status"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+// OriginalSourceAssetPage 包含一页原件及当前筛选条件下的原件总数。
+type OriginalSourceAssetPage struct {
+	Assets []OriginalSourceAsset `json:"assets"`
+	Total  int64                 `json:"total"`
+}
+
+// ListOriginalSourceAssets 在当前用户的原件中按类型、名称或引用筛选，按 ID 倒序从 startIdx 取 24 条。
+func ListOriginalSourceAssets(ctx context.Context, userID, startIdx int, assetType, keyword string) (*OriginalSourceAssetPage, error) {
+	// 步骤1：先限定归属，再按字面量匹配名称和引用，防止文件名中的通配符扩大结果范围。
+	query := DB.WithContext(ctx).Model(&SourceAsset{}).Where("user_id = ?", userID)
+	if assetType != "" {
+		query = query.Where("asset_type = ?", assetType)
+	}
+	if keyword != "" {
+		escaped := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(keyword)
+		pattern := "%" + escaped + "%"
+		query = query.Where("(LOWER(name) LIKE LOWER(?) ESCAPE '!' OR LOWER(ref_id) LIKE LOWER(?) ESCAPE '!')", pattern, pattern)
+	}
+
+	// 步骤2：计数和分页复用同一组条件，不查询渠道副本。
+	page := &OriginalSourceAssetPage{Assets: []OriginalSourceAsset{}}
+	if err := query.Count(&page.Total).Error; err != nil {
+		return nil, err
+	}
+	if int64(startIdx) >= page.Total {
+		return page, nil
+	}
+	err := query.Select("id, ref_id, name, asset_type, source_url, file_size, status, created_at").
+		Order("id DESC").Offset(startIdx).Limit(24).Find(&page.Assets).Error
+	return page, err
 }

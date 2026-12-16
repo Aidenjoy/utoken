@@ -98,13 +98,29 @@ func normalizeAssetType(assetType string, filename string) string {
 	}
 }
 
-// ListSourceAssets 列出当前用户的源素材，并附带每个素材的渠道同步状态。
-// 前端据此展示「哪些渠道已就绪 / 审核中 / 失败」。
+// ListSourceAssets 按 start_idx 列出当前用户的源素材。仅 view=originals 查询原件，
+// 其他请求保留原有的每页 100 条及渠道同步状态。
 func ListSourceAssets(c *gin.Context) {
 	userId := c.GetInt("id")
 	startIdx, _ := strconv.Atoi(c.Query("start_idx"))
 	if startIdx < 0 {
 		startIdx = 0
+	}
+	if c.Query("view") == "originals" {
+		assetType := strings.TrimSpace(c.Query("asset_type"))
+		if assetType != "" && !model.IsValidAssetType(assetType) {
+			sourceAssetJSONError(c, http.StatusBadRequest, "invalid_request", "asset_type 必须为 Image/Video/Audio")
+			return
+		}
+		keyword := strings.TrimSpace(c.Query("keyword"))
+		page, err := model.ListOriginalSourceAssets(c.Request.Context(), userId, startIdx, assetType, keyword)
+		if err != nil {
+			common.SysError(fmt.Sprintf("[SourceAsset] originals query failed user_id=%d start_idx=%d error_type=%T", userId, startIdx, err))
+			sourceAssetJSONError(c, http.StatusInternalServerError, "query_data_error", "查询原始素材失败")
+			return
+		}
+		c.JSON(http.StatusOK, page)
+		return
 	}
 	assets, err := model.GetUserSourceAssets(userId, startIdx, 100)
 	if err != nil {

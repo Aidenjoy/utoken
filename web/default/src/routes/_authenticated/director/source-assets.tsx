@@ -18,17 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute } from '@tanstack/react-router'
 
-import { Main } from '@/components/layout'
 import { SourceAssetsPage } from '@/features/director/source-assets-page'
 
 export const Route = createFileRoute('/_authenticated/director/source-assets')({
-  component: SourceAssetsRoutePage,
+  component: SourceAssetsPage,
 })
-
-function SourceAssetsRoutePage() {
-  return (
-    <Main>
-      <SourceAssetsPage />
-    </Main>
-  )
-}

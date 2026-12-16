@@ -1,192 +1,324 @@
-import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  ChevronLeft,
+  ChevronRight,
+  FolderOpen,
+  RefreshCw,
+  Search,
+  Upload,
+} from 'lucide-react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { PageFooterPortal, SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Empty, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@/components/ui/input-group'
+import { Skeleton } from '@/components/ui/skeleton'
+import { useDebounce } from '@/hooks/use-debounce'
 import { api } from '@/lib/api'
-import { copyToClipboard } from '@/lib/copy-to-clipboard'
+import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
-interface ChannelCopy {
-  id: number
-  channel_id: number
-  asset_id: string
-  status: string
-}
+import {
+  SourceAssetCard,
+  type SourceAsset,
+} from './components/source-asset-card'
+import { SourceAssetManager } from './components/source-asset-manager'
 
-interface AssetProvider {
-  id: number
-  name: string
-}
+const PAGE_SIZE = 24
+const GRID =
+  'grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-4'
 
-interface SourceAsset {
-  id: number
-  ref_id: string
-  name: string
-  source_url: string
-  asset_type: 'Image' | 'Video' | 'Audio'
-  channels: ChannelCopy[]
-}
-
+// 切换账号时清空选中的素材和文件，同时隔离列表缓存。
 export function SourceAssetsPage() {
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  if (!userId) return null
+  return <SourceLibrary key={userId} userId={userId} />
+}
+
+// 列表只查询原件，渠道副本和同步操作由单条素材的管理弹窗按需加载。
+function SourceLibrary(props: { userId: number }) {
   const { t } = useTranslation()
   const client = useQueryClient()
-  const [offset, setOffset] = useState(0)
+  const fileInput = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File>()
-  const [confirmDelete, setConfirmDelete] = useState<number>()
-  const [channel, setChannel] = useState('')
-  const pageSize = 100
-  const providers = useQuery({
-    queryKey: ['source-asset-providers'],
-    queryFn: async () => {
-      const { data } = await api.get<{ providers: AssetProvider[] }>('/pg/assets/providers')
-      return data.providers
-    },
-  })
-  const sync = useMutation({
-    mutationFn: async (id: number) => {
-      const { data } = await api.post<{ sync_tasks: { status: string; error?: string }[] }>(
-        '/pg/source-assets/sync', { source_asset_id: id, channel_ids: [Number(channel)] }
-      )
-      const failure = data.sync_tasks.find((task) => task.status === 'failed')
-      if (failure) throw new Error(failure.error || t('Operation failed'))
-    },
-    onSuccess: () => client.invalidateQueries({ queryKey: ['source-assets'] }),
-    onError: (error) => toast.error(error.message),
-  })
-  const removeCopy = useMutation({
-    mutationFn: (id: number) => api.delete('/pg/assets/' + id),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['source-assets'] }),
-  })
+  const [selected, setSelected] = useState<SourceAsset>()
+  const [page, setPage] = useState(1)
+  const [type, setType] = useState('')
+  const [search, setSearch] = useState('')
+  const term = search.trim().replace(/^asset:\/\//i, '')
+  const keyword = useDebounce(term, 300)
+  const pendingSearch = keyword !== term
+  const listKey = ['source-assets', props.userId, 'originals']
   const query = useQuery({
-    queryKey: ['source-assets', offset],
-    refetchInterval: (result) => result.state.data?.some((asset) =>
-      asset.channels?.some((copy) => copy.status === 'pending')) ? 15000 : false,
-    queryFn: async () => {
-      const { data } = await api.get<{ assets: SourceAsset[] }>('/pg/source-assets', {
-        params: { start_idx: offset },
-      })
-      return data.assets
+    queryKey: [...listKey, type, keyword, page],
+    enabled: !pendingSearch,
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<{ assets: SourceAsset[]; total: number }>(
+        '/pg/source-assets',
+        {
+          params: {
+            view: 'originals',
+            start_idx: (page - 1) * PAGE_SIZE,
+            asset_type: type,
+            keyword,
+          },
+          signal,
+          skipErrorHandler: true,
+          disableDuplicate: true,
+        }
+      )
+      if (!Array.isArray(data?.assets) || typeof data.total !== 'number') {
+        throw new Error(t('Failed to load assets'))
+      }
+      return data
     },
   })
   const upload = useMutation({
-    mutationFn: async (selected: File) => {
+    mutationFn: async (file: File) => {
       const body = new FormData()
-      body.append('file', selected)
-      const type = selected.type.split('/')[0]
-      if (type === 'image') body.append('asset_type', 'Image')
-      if (type === 'video') body.append('asset_type', 'Video')
-      if (type === 'audio') body.append('asset_type', 'Audio')
-      await api.post('/pg/source-assets/upload', body)
+      body.append('file', file)
+      const media = file.type.split('/')[0]
+      if (media === 'image') body.append('asset_type', 'Image')
+      if (media === 'video') body.append('asset_type', 'Video')
+      if (media === 'audio') body.append('asset_type', 'Audio')
+      const { data } = await api.post<SourceAsset>(
+        '/pg/source-assets/upload',
+        body
+      )
+      if (!data?.id) throw new Error(t('Upload failed'))
     },
-    onSuccess: async () => {
+    onSuccess: () => {
       setFile(undefined)
-      setOffset(0)
-      await client.invalidateQueries({ queryKey: ['source-assets'] })
-    },
-  })
-  const remove = useMutation({
-    mutationFn: (id: number) => api.delete('/pg/source-assets/' + id),
-    onSuccess: async () => {
-      setConfirmDelete(undefined)
-      await client.invalidateQueries({ queryKey: ['source-assets'] })
+      setSearch('')
+      setType('')
+      setPage(1)
+      toast.success(t('Uploaded'))
+      void client.invalidateQueries({ queryKey: listKey })
     },
   })
 
+  const assets = query.data?.assets ?? []
+  const total = query.data?.total ?? 0
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const filters = [
+    { value: '', label: t('All') },
+    { value: 'Image', label: t('Image') },
+    { value: 'Video', label: t('Video') },
+    { value: 'Audio', label: t('Audio') },
+  ]
+
   return (
-    <section className='space-y-4'>
-      <h1 className='text-xl font-semibold'>{t('Asset library')}</h1>
-      <form className='flex flex-wrap items-center gap-2' onSubmit={(event) => {
-        event.preventDefault()
-        if (file) upload.mutate(file)
-      }}>
-        <Input key={upload.submittedAt && upload.isSuccess ? upload.submittedAt : 0} type='file' accept='image/*,video/*,audio/*'
-          className='max-w-sm' aria-label={t('Upload')}
-          onChange={(event) => setFile(event.target.files?.[0])} />
-        <Button type='submit' disabled={!file || upload.isPending}>{t('Upload')}</Button>
-      </form>
-      {providers.data?.length ? (
-        <label className='flex flex-wrap items-center gap-2 text-sm'>
-          {t('Asset provider')}
-          <select className='rounded-md border bg-background p-2' value={channel}
-            onChange={(event) => setChannel(event.target.value)}>
-            <option value=''>—</option>
-            {providers.data.map((provider) => (
-              <option key={provider.id} value={provider.id}>{provider.name}</option>
+    <SectionPageLayout>
+      <SectionPageLayout.Title>
+        {t('Source Asset Library')}
+        {query.data && !pendingSearch && (
+          <span className='text-muted-foreground ms-2 text-sm font-normal tabular-nums'>
+            {total}
+          </span>
+        )}
+      </SectionPageLayout.Title>
+      <SectionPageLayout.Actions>
+        <Button
+          variant='outline'
+          size='icon'
+          aria-label={t('Refresh')}
+          title={t('Refresh')}
+          disabled={query.isFetching || pendingSearch}
+          onClick={() => void query.refetch()}
+        >
+          <RefreshCw
+            aria-hidden
+            className={cn(query.isFetching && 'motion-safe:animate-spin')}
+          />
+        </Button>
+        <Button
+          disabled={upload.isPending}
+          onClick={() => fileInput.current?.click()}
+        >
+          <Upload aria-hidden data-icon='inline-start' />
+          {upload.isPending ? t('Uploading...') : t('Upload Asset')}
+        </Button>
+      </SectionPageLayout.Actions>
+      <SectionPageLayout.Content>
+        <input
+          ref={fileInput}
+          hidden
+          type='file'
+          accept='image/*,video/*,audio/*'
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0]
+            event.currentTarget.value = ''
+            setFile(file)
+          }}
+        />
+        {file && (
+          <Dialog
+            open
+            onOpenChange={(open) => {
+              if (!open && !upload.isPending) setFile(undefined)
+            }}
+          >
+            <DialogContent showCloseButton={!upload.isPending}>
+              <DialogHeader>
+                <DialogTitle>{t('Upload Asset')}</DialogTitle>
+                <DialogDescription className='wrap-anywhere'>
+                  {file.name}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button
+                  variant='outline'
+                  disabled={upload.isPending}
+                  onClick={() => setFile(undefined)}
+                >
+                  {t('Cancel')}
+                </Button>
+                <Button
+                  disabled={upload.isPending}
+                  onClick={() => upload.mutate(file)}
+                >
+                  {upload.isPending ? t('Uploading...') : t('Upload')}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        )}
+        <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
+          <div className='bg-muted flex max-w-full gap-1 overflow-x-auto rounded-lg p-1'>
+            {filters.map((filter) => (
+              <Button
+                key={filter.value}
+                size='sm'
+                aria-pressed={type === filter.value}
+                variant={type === filter.value ? 'outline' : 'ghost'}
+                onClick={() => {
+                  setType(filter.value)
+                  setPage(1)
+                }}
+              >
+                {filter.label}
+              </Button>
             ))}
-          </select>
-        </label>
-      ) : null}
-      {query.isPending && <p role='status'>{t('Loading...')}</p>}
-      {query.isError && <p role='alert'>{t('Failed to load assets')}</p>}
-      {query.data?.length === 0 && <p>{t('No assets yet')}</p>}
-      <ul className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>
-        {query.data?.map((asset) => (
-          <li key={asset.id} className='space-y-2 rounded-lg border p-3'>
-            <a className='block truncate font-medium underline' href={asset.source_url}
-              target='_blank' rel='noreferrer'>{asset.name}</a>
-            {asset.asset_type === 'Image' && (
-              <img className='aspect-video w-full rounded object-contain' src={asset.source_url} alt={asset.name} loading='lazy' />
+          </div>
+          <InputGroup className='w-full sm:w-72'>
+            <InputGroupInput
+              type='search'
+              value={search}
+              placeholder={t('Search by name or reference ID')}
+              aria-label={t('Search by name or reference ID')}
+              onChange={(event) => {
+                setSearch(event.target.value)
+                setPage(1)
+              }}
+            />
+            <InputGroupAddon>
+              <Search aria-hidden />
+            </InputGroupAddon>
+          </InputGroup>
+        </div>
+        {(query.isPending || pendingSearch) && (
+          <div role='status' aria-label={t('Loading...')} className={GRID}>
+            {Array.from({ length: 8 }, (_, i) => (
+              <Skeleton key={i} className='aspect-square rounded-xl' />
+            ))}
+          </div>
+        )}
+        {!pendingSearch && query.isError && (
+          <Empty role='alert'>
+            <EmptyTitle>{t('Failed to load assets')}</EmptyTitle>
+            <Button variant='outline' onClick={() => void query.refetch()}>
+              {t('Retry')}
+            </Button>
+          </Empty>
+        )}
+        {!pendingSearch && query.isSuccess && assets.length === 0 && (
+          <Empty>
+            <EmptyMedia variant='icon'>
+              <FolderOpen aria-hidden />
+            </EmptyMedia>
+            <EmptyTitle>
+              {type || keyword ? t('No results found') : t('No assets yet')}
+            </EmptyTitle>
+            {(type || keyword || page > 1) && (
+              <Button
+                variant='outline'
+                onClick={() => {
+                  setType('')
+                  setSearch('')
+                  setPage(1)
+                }}
+              >
+                {t('Clear filters')}
+              </Button>
             )}
-            {asset.asset_type === 'Video' && (
-              <video className='aspect-video w-full rounded' src={asset.source_url} controls preload='none' aria-label={asset.name} />
-            )}
-            {asset.asset_type === 'Audio' && (
-              <audio className='w-full' src={asset.source_url} controls preload='none' aria-label={asset.name} />
-            )}
-            <div className='flex flex-wrap gap-2'>
-              <Button variant='outline' onClick={() => {
-                const reference = 'asset://' + (asset.ref_id || 'yun-' + asset.id)
-                void copyToClipboard(reference).then((copied) => {
-                  if (copied) toast.success(t('Copied'))
-                  else toast.error(t('Operation failed'))
-                })
-              }}>{t('Copy')}</Button>
-              {channel && <Button variant='outline' disabled={sync.isPending}
-                onClick={() => sync.mutate(asset.id)}>{t('Sync asset')}</Button>}
-              {confirmDelete === asset.id ? (
-                <>
-                  <Button variant='destructive' disabled={remove.isPending} onClick={() => remove.mutate(asset.id)}>{t('Delete')}</Button>
-                  <Button variant='outline' onClick={() => setConfirmDelete(undefined)}>{t('Cancel')}</Button>
-                </>
-              ) : (
-                <Button variant='outline' onClick={() => setConfirmDelete(asset.id)}>{t('Delete')}</Button>
-              )}
+          </Empty>
+        )}
+        {!pendingSearch && assets.length > 0 && (
+          <ul className={GRID}>
+            {assets.map((asset) => (
+              <SourceAssetCard
+                key={asset.id}
+                asset={asset}
+                onManage={setSelected}
+              />
+            ))}
+          </ul>
+        )}
+        {!pendingSearch && query.data && (pages > 1 || page > 1) && (
+          <PageFooterPortal>
+            <div className='flex items-center justify-center gap-3'>
+              <Button
+                size='icon'
+                variant='outline'
+                disabled={page <= 1}
+                aria-label={t('Previous page')}
+                onClick={() => setPage(page - 1)}
+              >
+                <ChevronLeft aria-hidden />
+              </Button>
+              <span className='text-sm tabular-nums' aria-live='polite'>
+                {page} / {pages}
+              </span>
+              <Button
+                size='icon'
+                variant='outline'
+                disabled={page >= pages}
+                aria-label={t('Next page')}
+                onClick={() => setPage(page + 1)}
+              >
+                <ChevronRight aria-hidden />
+              </Button>
             </div>
-            {asset.channels?.length ? (
-              <ul className='space-y-2 text-sm'>
-                {asset.channels.map((copy) => (
-                  <li key={copy.id} className='flex flex-wrap items-center gap-2 border-t pt-2'>
-                    <span>{providers.data?.find((provider) => provider.id === copy.channel_id)?.name ?? copy.channel_id}</span>
-                    <span>{copy.status === 'active' ? t('Active') : copy.status === 'failed' ? t('Failed') : t('Pending')}</span>
-                    {copy.status === 'active' && <Button size='sm' variant='outline'
-                      onClick={() => {
-                        void copyToClipboard('asset://' + copy.asset_id).then((copied) => {
-                          if (copied) toast.success(t('Copied'))
-                          else toast.error(t('Operation failed'))
-                        })
-                      }}>{t('Copy')}</Button>}
-                    {confirmDelete === -copy.id ? (
-                      <>
-                        <Button size='sm' variant='destructive' disabled={removeCopy.isPending}
-                          onClick={() => removeCopy.mutate(copy.id, { onSuccess: () => setConfirmDelete(undefined) })}>{t('Delete')}</Button>
-                        <Button size='sm' variant='outline' onClick={() => setConfirmDelete(undefined)}>{t('Cancel')}</Button>
-                      </>
-                    ) : <Button size='sm' variant='outline' onClick={() => setConfirmDelete(-copy.id)}>{t('Delete')}</Button>}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-      <div className='flex gap-2'>
-        <Button variant='outline' disabled={offset === 0 || query.isFetching}
-          onClick={() => setOffset((value) => value - pageSize)}>{t('Previous')}</Button>
-        <Button variant='outline' disabled={query.data?.length !== pageSize || query.isFetching}
-          onClick={() => setOffset((value) => value + pageSize)}>{t('Next')}</Button>
-      </div>
-    </section>
+          </PageFooterPortal>
+        )}
+        {selected && (
+          <SourceAssetManager
+            asset={selected}
+            userId={props.userId}
+            onClose={() => setSelected(undefined)}
+            onDeleted={() => {
+              setSelected(undefined)
+              if (assets.length === 1 && page > 1) setPage(page - 1)
+              void client.invalidateQueries({ queryKey: listKey })
+            }}
+          />
+        )}
+      </SectionPageLayout.Content>
+    </SectionPageLayout>
   )
 }

@@ -28,6 +28,7 @@ import {
   Megaphone,
   Layers,
   Images,
+  FolderOpen,
   Image as ImageIcon,
   Gift,
   Clapperboard,
@@ -45,7 +46,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { type SidebarData } from '@/components/layout/types'
+import type { SidebarData } from '@/components/layout/types'
 import { ROLE } from '@/lib/roles'
 
 /**
@@ -191,6 +192,11 @@ export function useSidebarData(): SidebarData {
         title: t('Personal'),
         items: [
           { title: t('Asset Library'), url: '/director/assets', icon: Images },
+          {
+            title: t('Source Asset Library'),
+            url: '/director/source-assets',
+            icon: FolderOpen,
+          },
           {
             title: t('Wallet'),
             url: '/wallet',
