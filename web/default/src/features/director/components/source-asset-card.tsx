@@ -8,17 +8,10 @@ import { ZoomableImage } from '@/components/zoomable-image'
 import { isHttpUrl } from '@/lib/content-format'
 import dayjs from '@/lib/dayjs'
 
-// 登录用户的原始文件。status 是原件状态，与各个渠道的审核结果独立。
-export interface SourceAsset {
-  id: number
-  ref_id: string
-  name: string
-  source_url: string
-  asset_type: 'Image' | 'Video' | 'Audio'
-  file_size: number
-  status: string
-  created_at: number
-}
+import type { SourceAsset, VirtualAsset } from '../source-asset-api'
+
+export const ASSET_GRID =
+  'grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-4'
 
 // 按文件大小选择单位；通过 URL 登记的素材可能没有字节数。
 function formatSize(bytes: number) {
@@ -28,16 +21,22 @@ function formatSize(bytes: number) {
   return `${(bytes / 1024 ** 2).toFixed(1)} MB`
 }
 
-// 在卡片内直接预览原件；复制链接与复制素材引用分别用于普通 URL 和素材协议。
+// 原件复制本地引用，虚拟素材仅在审核通过后允许复制虚拟素材引用。
 export function SourceAssetCard(props: {
-  asset: SourceAsset
-  onManage: (asset: SourceAsset) => void
+  asset: SourceAsset | VirtualAsset
+  onAction: () => void
 }) {
   const { t } = useTranslation()
   const asset = props.asset
   const labels = { Image: t('Image'), Video: t('Video'), Audio: t('Audio') }
+  const virtual = 'asset_id' in asset
   const url = isHttpUrl(asset.source_url) ? asset.source_url : ''
-  const ref = asset.ref_id || `yun-${asset.id}`
+  const ref = virtual ? asset.asset_id : asset.ref_id || `yun-${asset.id}`
+  const statuses: Record<string, string> = {
+    active: t('Approved'),
+    pending: t('Under review'),
+    failed: t('Failed'),
+  }
 
   return (
     <li className='bg-card text-card-foreground flex min-w-0 flex-col overflow-hidden rounded-xl border transition-shadow hover:shadow-md'>
@@ -81,6 +80,14 @@ export function SourceAssetCard(props: {
         <Badge className='pointer-events-none absolute start-2 top-2'>
           {labels[asset.asset_type] ?? t('File')}
         </Badge>
+        {virtual && (
+          <Badge
+            className='pointer-events-none absolute end-2 top-2'
+            variant={asset.status === 'failed' ? 'destructive' : 'secondary'}
+          >
+            {statuses[asset.status] ?? t('Not available')}
+          </Badge>
+        )}
       </div>
       <div className='flex flex-1 flex-col gap-1.5 px-3 pt-3 pb-2'>
         <div className='truncate text-sm font-medium' title={asset.name}>
@@ -88,18 +95,20 @@ export function SourceAssetCard(props: {
         </div>
         <div className='text-muted-foreground flex justify-between gap-2 text-xs tabular-nums'>
           <span>{dayjs.unix(asset.created_at).format('YYYY-MM-DD HH:mm')}</span>
-          <span>{formatSize(asset.file_size)}</span>
+          {!virtual && <span>{formatSize(asset.file_size)}</span>}
         </div>
         <div className='flex items-center gap-1'>
           <code className='text-muted-foreground truncate text-xs' title={ref}>
             {ref}
           </code>
-          <CopyButton
-            value={`asset://${ref}`}
-            tooltip={t('Copy asset reference')}
-            className='size-6'
-            iconClassName='size-3.5'
-          />
+          {ref && (!virtual || asset.status === 'active') && (
+            <CopyButton
+              value={`asset://${ref}`}
+              tooltip={t('Copy asset reference')}
+              className='size-6'
+              iconClassName='size-3.5'
+            />
+          )}
         </div>
       </div>
       <div className='flex items-center gap-1 border-t px-2 py-1.5'>
@@ -120,12 +129,12 @@ export function SourceAssetCard(props: {
           </>
         )}
         <Button
-          className='ms-auto'
+          className={virtual ? 'text-destructive ms-auto' : 'ms-auto'}
           variant='ghost'
           size='sm'
-          onClick={() => props.onManage(asset)}
+          onClick={props.onAction}
         >
-          {t('Manage')}
+          {virtual ? t('Delete') : t('Manage & review')}
         </Button>
       </div>
     </li>

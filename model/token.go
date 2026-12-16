@@ -526,3 +526,15 @@ func InvalidateUserTokensCache(userId int) error {
 	}
 	return firstErr
 }
+
+// GetVideoAssetBindings 只读取当前用户可用视频密钥的绑定及访问条件，不取密钥明文，也不签发新密钥。
+func GetVideoAssetBindings(userID int) ([]Token, error) {
+	var bindings []Token
+	err := DB.Select("channel_id", "group", "allow_ips").
+		Where("user_id = ? AND key_type = ? AND status = ? AND channel_id > 0", userID, TokenKeyTypeVideo, common.TokenStatusEnabled).
+		Not(map[string]any{"key": ""}).
+		Where("(expired_time = -1 OR expired_time >= ?)", common.GetTimestamp()).
+		Where("(unlimited_quota = ? OR remain_quota > 0)", true).
+		Find(&bindings).Error
+	return bindings, err
+}
