@@ -56,7 +56,7 @@ export async function reachSuite({page,client,button,click,settings,headers,rewa
   await reachUISuite(context)
   const segmentID=await segmentSuite(context)
   await settings(true,true)
-  const rule={Name:'Targeted gift',Kind:'targeted',Category:'login',Period:'once',Mode:'manual',Audience:'users',Users:[3],Zone:'Asia/Shanghai',Amount:12,Budget:100,Target:1,Visible:true,Enabled:true,Expiry:'permanent'}
+  const rule={SegmentID:segmentID,Name:'Targeted gift',Kind:'targeted',Category:'login',Period:'once',Mode:'manual',Audience:'users',Users:[3],Zone:'Asia/Shanghai',Amount:12,Budget:100,Target:1,Visible:true,Enabled:true,Expiry:'permanent'}
   let a=await activity('create',{Code:'Targeted',Rule:rule})
   a=await activity('publish',key(a))
   const base={Title:'Promotion',Page:'rewards',Position:'top',ActivityID:a.ID,SegmentID:segmentID,Enabled:true,Blocks:[]}

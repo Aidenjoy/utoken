@@ -116,10 +116,15 @@ func freezeContest(tx *gorm.DB, c contestInfo, cfg *OperationConfig, actor int) 
 		return err
 	}
 	r := c.Rule.Data
+	// 只使用赛前公布的最低有效评审数。旧赛制仍须全员评分。
+	quorum := r.MinReviews
+	if quorum == 0 {
+		quorum = max(1, len(r.Judges))
+	}
 	winners := make(map[int]bool)
 	awardIndex, remaining := 0, 0
 	for _, row := range rows {
-		if r.VoteWeight < 100 && row.Reviews < int64(max(1, len(r.Judges))) {
+		if r.VoteWeight < 100 && row.Reviews < int64(quorum) {
 			return ErrOperation
 		}
 		result := contestResult{PointAudit: pointAudit(strconv.Itoa(actor)), ContestID: c.ID, ContestEntryID: row.ID, Place: row.Place, Votes: row.Votes, Reviews: row.Reviews, Total: row.Total}
@@ -397,6 +402,9 @@ func ReadContests(ctx context.Context, uid int, id int64, admin bool) (ContestPa
 		}
 		if !admin {
 			v.Rule.SegmentID = 0
+			if v.Rule.MinReviews == 0 && v.Rule.VoteWeight < 100 {
+				v.Rule.MinReviews = max(1, len(v.Rule.Judges))
+			}
 			v.Rule.Judges = nil
 			v.Pending, v.Reserved = 0, 0
 			for i := range v.Rule.Awards {

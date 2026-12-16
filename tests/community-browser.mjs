@@ -183,6 +183,27 @@ export async function communitySuite(env){
  assert.equal(stats.Participants,2)
  assert.equal(stats.Uses,1)
  await waitFor(()=>read(p,'/api/messages/list?category=creation'),data=>data.Rows.some(r=>r.Title==='Community response'&&r.Body==='Action work_approve'))
+ const reports=engine+'insights?section='
+ assert.equal((await p.request.get(reports+'audience')).status(),403)
+ const ops=await rewards('ops')
+ assert.equal((await ops.request.get(reports+'audit')).status(),403)
+ assert.equal((await ops.request.get(reports+'creation&user=3')).status(),403)
+ await read(ops,reports+'community')
+ await ops.close()
+ await read(page,reports+'audience&from=2000-01-01&to=2000-04-01',false)
+ for(const section of ['audience','creation','activity','points','sales','costs','audit','community','health']){
+  const tables=await read(page,reports+section)
+  assert.ok(tables.length>0)
+  if(section==='audit')assert.ok(tables[0].Rows.length>0&&tables[0].Rows.every(row=>row.at(-1)==='false'))
+  if(section==='community'){
+   assert.equal(tables.find(t=>t.Title==='Verified template uses').Rows[0][0],'1')
+   assert.equal(tables.find(t=>t.Title==='Creator rewards').Rows[0][1],stats.Points)
+  }
+ }
+ await page.goto('/operation')
+ await page.getByRole('button',{name:'数据中心',exact:true}).click()
+ await page.getByText('登录活跃',{exact:true}).waitFor()
+ console.log('OK insights scopes, time bounds, ledger consistency and template conversions')
  await toggle(false)
  for(const path of [user+'works',user+'work?id='+workID,'/api/market','/api/contests'])await read(other,path,false)
  assert.equal((await other.request.get(user+'media/'+workID)).status(),404)

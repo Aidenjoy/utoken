@@ -61,11 +61,33 @@ func validPointScope(scope string) bool {
 
 // ApplyPoints 按本地用户串行结算。actorID 来自鉴权上下文，调用方负责管理权限校验。
 func ApplyPoints(ctx context.Context, userID, actorID int, cmd PointCommand) (PointResult, error) {
-	return applyPointsOn(DB.WithContext(ctx), userID, actorID, cmd)
+	return ledgerOn(DB.WithContext(ctx)).Apply(userID, actorID, cmd)
 }
 
-// applyPointsOn 允许同库调用方在外层业务事务中结算，失败回滚至保存点。
-func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointResult, error) {
+// PointLedger 将积分操作绑定到调用者的工作单元。业务方不可自行更新账户或流水。
+type PointLedger interface {
+	Initialize(userID int, actor string) error
+	Apply(userID, actorID int, cmd PointCommand) (PointResult, error)
+}
+
+// localLedger 仅持有本次请求的连接或事务，不缓存用户余额。
+type localLedger struct{ db *gorm.DB }
+
+// ledgerOn 保留外层事务，跨域履约失败时积分一起回滚。
+func ledgerOn(db *gorm.DB) PointLedger { return localLedger{db} }
+
+// Initialize 用于注册事务。新身份若碰到遗留账户或主键冲突，必须回滚注册。
+func (l localLedger) Initialize(uid int, actor string) error {
+	if uid <= 0 {
+		return ErrPointInput
+	}
+	initial := PointAccount{PointAudit: pointAudit(actor), UserID: uid}
+	return l.db.Create(&initial).Error
+}
+
+// Apply 在当前工作单元内执行积分指令，错误回滚到保存点。
+func (l localLedger) Apply(userID, actorID int, cmd PointCommand) (PointResult, error) {
+	db := l.db
 	var result PointResult
 	if !pointsReady {
 		return result, errors.New("points unavailable")
@@ -103,8 +125,8 @@ func applyPointsOn(db *gorm.DB, userID, actorID int, cmd PointCommand) (PointRes
 	replayed := false
 	err := db.Transaction(func(tx *gorm.DB) error {
 		// 步骤1：首次访问建账。SQLite 首条语句即写入，避免读事务升级时丢失并发更新。
-		initial := PointAccount{PointAudit: pointAudit(actor), UserID: userID}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&initial).Error; err != nil {
+		// 只有已确认存在的用户允许复用账户，随后按用户键锁定并复核。
+		if err := ledgerOn(tx.Clauses(clause.OnConflict{DoNothing: true})).Initialize(userID, actor); err != nil {
 			return err
 		}
 		var account PointAccount

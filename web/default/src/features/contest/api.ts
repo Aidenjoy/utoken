@@ -2,8 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { type Row, write } from '@/features/operation/lib/api'
-import { api } from '@/lib/api'
+import { readBusiness, type Row, write } from '@/lib/operation-client'
 import { useAuthStore } from '@/stores/auth-store'
 
 export const kinds = [
@@ -49,6 +48,7 @@ export type Rule = Record<Period, number> & {
   DailyVotes: number
   VoteWeight: number
   Judges: number[] | null
+  MinReviews: number
   WithdrawOnJudgeBlock: boolean
   Criteria: { Name: string; Weight: number }[] | null
   Awards: Award[] | null
@@ -99,19 +99,11 @@ export function useContest(id?: string) {
     enabled: !!uid,
     refetchInterval: id ? 15000 : 60000,
     retry: false,
-    queryFn: async ({ signal }) => {
-      const { data } = await api.get<{
-        success: boolean
-        data: Page
-        message: string
-      }>(id ? `${contests}/${id}` : contests, {
+    queryFn: ({ signal }) =>
+      readBusiness<Page>(id ? `${contests}/${id}` : contests, {
         signal,
-        disableDuplicate: true,
         skipBusinessError: true,
-      })
-      if (!data.success) throw new Error(data.message)
-      return data.data
-    },
+      }),
   })
 }
 

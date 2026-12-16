@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { write } from '@/features/operation/lib/api'
+import { write } from '@/lib/operation-client'
 
 import { base, useRewards } from './api'
 

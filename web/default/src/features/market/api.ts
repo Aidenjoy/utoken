@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRef } from 'react'
 
-import { write } from '@/features/operation/lib/api'
+import { write } from '@/lib/operation-client'
 
 export type TemplateNode = {
   Key: string

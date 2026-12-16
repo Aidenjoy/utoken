@@ -32,6 +32,7 @@ type ContestAward struct {
 
 // ContestRule 发布后只允许暂停、恢复或取消，原规则不再编辑。
 type ContestRule struct {
+	MinReviews                                                         int
 	Name, Description, Rules, Kind, Media, Model, Category             string
 	CoverID                                                            int64 `json:",string"`
 	SegmentID                                                          int64 `json:",string"`
@@ -203,6 +204,9 @@ func (r *ContestRule) validate(tx *gorm.DB, release bool) error {
 		return ErrOperation
 	}
 	if r.VoteWeight < 100 && (r.ReviewStart < r.End || r.ReviewEnd <= r.ReviewStart || r.AnnounceAt < r.ReviewEnd) {
+		return ErrOperation
+	}
+	if r.MinReviews < 0 || r.MinReviews > len(r.Judges) {
 		return ErrOperation
 	}
 	if r.WithdrawOnJudgeBlock && len(r.Judges) == 0 {

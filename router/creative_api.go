@@ -75,7 +75,7 @@ func registerOperationRoutes(api *gin.RouterGroup) {
 		user.POST("/"+action, middleware.OperationWrite, middleware.AnonymousRequestBodyLimit(), controller.JoinActivity(action))
 	}
 	admin := api.Group("/operation/admin", middleware.UserAuth(), middleware.OperationAuth(false))
-	for _, resource := range []string{"overview", "settings", "activities", "tasks", "users", "versions", "progress", "rewards", "batches", "records", "account"} {
+	for _, resource := range []string{"overview", "insights", "settings", "activities", "tasks", "users", "versions", "progress", "rewards", "batches", "records", "account"} {
 		admin.GET("/"+resource, controller.OperationRead(resource, false))
 	}
 	for _, resource := range []string{"events", "risk", "sweeps"} {

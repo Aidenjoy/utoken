@@ -175,6 +175,9 @@ func newHTTPClient() *http.Client {
 	}
 }
 
+// 仅查询复用连接。写请求继续使用独立连接，避免连接复用改变自动重试语义。
+var queryClient = newHTTPClient()
+
 // Do executes an authenticated request. Redirects are returned as errors and never receive the key.
 func Do(ctx context.Context, cfg Config, method, path string, body []byte, contentType, idempotencyKey string) (*http.Response, error) {
 	target, err := endpoint(cfg.BaseURL, path)
@@ -193,7 +196,11 @@ func Do(ctx context.Context, cfg Config, method, path string, body []byte, conte
 	if idempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", idempotencyKey)
 	}
-	client := newHTTPClient()
+	client := queryClient
+	if method != http.MethodGet && method != http.MethodHead {
+		client = newHTTPClient()
+		client.Transport.(*http.Transport).DisableKeepAlives = true
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("请求外部模型服务失败: %w", err)
@@ -216,6 +223,18 @@ func Do(ctx context.Context, cfg Config, method, path string, body []byte, conte
 	return resp, nil
 }
 
+// readModelResponse 超出上限时拒绝整个响应，避免截断内容进入结算或媒体存储。
+func readModelResponse(body io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("模型响应超出大小限制")
+	}
+	return data, nil
+}
+
 // PostJSON sends a JSON request and decodes a JSON response when out is non-nil.
 func PostJSON(ctx context.Context, cfg Config, path string, body, out any, idempotencyKey string) error {
 	payload, err := common.Marshal(body)
@@ -227,7 +246,7 @@ func PostJSON(ctx context.Context, cfg Config, path string, body, out any, idemp
 		return err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONResponseSize))
+	data, err := readModelResponse(resp.Body, maxJSONResponseSize)
 	if err != nil {
 		return err
 	}
@@ -248,7 +267,7 @@ func PostBytes(ctx context.Context, cfg Config, path string, body any, idempoten
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return io.ReadAll(io.LimitReader(resp.Body, maxJSONResponseSize))
+	return readModelResponse(resp.Body, maxJSONResponseSize)
 }
 
 // GetJSON obtains a JSON resource from the configured service.
@@ -258,7 +277,7 @@ func GetJSON(ctx context.Context, cfg Config, path string, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONResponseSize))
+	data, err := readModelResponse(resp.Body, maxJSONResponseSize)
 	if err != nil {
 		return err
 	}

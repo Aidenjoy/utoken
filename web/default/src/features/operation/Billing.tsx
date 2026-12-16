@@ -108,7 +108,18 @@ function pricingFields(business?: string, capability?: string, unit?: string) {
     ...(unit === 'token' ? tokenFields : []),
   ]
 }
+const budgetFields = [
+  'MonthlyCost',
+  'DirectorCost',
+  'WorkbenchCost',
+  'CanvasCost',
+  'NonMemberPoints',
+  'CallsPerMinute',
+  'FailurePercent',
+]
 const policyFields = [
+  ...budgetFields,
+  'WarnOnly',
   'Enabled',
   'Legacy',
   'Image',
@@ -130,6 +141,7 @@ const policyFields = [
   'UserJobs',
 ]
 const switches = new Set([
+  'WarnOnly',
   'LimitCharge',
   'LimitDaily',
   'AllowFree',
@@ -149,6 +161,7 @@ const switches = new Set([
   'ASR',
 ])
 const numbers = new Set([
+  ...budgetFields,
   'MaxCharge',
   'UserDaily',
   'FreeDaily',

@@ -14,7 +14,7 @@ import {
 import { useCommunity } from '@/features/community/lib/api'
 import type { Page } from '@/features/community/lib/types'
 import { Pager } from '@/features/notifications/Pager'
-import { write } from '@/features/operation/lib/api'
+import { write } from '@/lib/operation-client'
 
 import { base, useMarketChange, type Workspace } from './api'
 import { NodeEditor } from './Shared'

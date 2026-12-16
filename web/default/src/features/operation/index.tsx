@@ -18,6 +18,7 @@ import { Billing } from './Billing'
 import { Commerce } from './Commerce'
 import { Editor, Field, selectClass } from './Editor'
 import { Growth } from './Growth'
+import { Insights } from './Insights'
 import {
   type Campaign,
   type Config,
@@ -63,6 +64,7 @@ const tabs = [
   ...commerceTabs,
   ...growthTabs,
   'overview',
+  'insights',
   'service',
   'price',
   'orders',
@@ -190,6 +192,7 @@ export function Operations({ role }: { role: number }) {
             )}
             {tab === 'segments' && <Segments uid={uid} role={role} />}
             {tab === 'analytics' && <ReachAnalytics uid={uid} />}
+            {tab === 'insights' && <Insights role={role} uid={uid} />}
 
             {tab === 'accounts' && <Accounts uid={uid} role={role} />}
             {commerceTabs.includes(tab) && (
@@ -340,6 +343,7 @@ function Campaigns(
   if (editing && editing.stamp === p.saved) {
     return (
       <Editor
+        uid={p.uid}
         scope={p.scope}
         config={p.config}
         item={editing.a}

@@ -92,6 +92,18 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 			if err := tx.Where("activity_id=? AND revision=?", w.ActivityID, w.Revision).First(&version).Error; err != nil {
 				return err
 			}
+			eligible, err := segmentMatches(tx, version.Rule.Data.SegmentID, w.UserID, now)
+			if err != nil {
+				return err
+			}
+			if !eligible {
+				if actor != nil {
+					return ErrOperation
+				}
+				w.Status = "review"
+				w.Failure = "segment eligibility requires review"
+				break
+			}
 			if version.Rule.Data.Category == "client" {
 				return ErrOperation
 			}
@@ -112,7 +124,7 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 					break
 				}
 			}
-			result, err := applyPointsOn(tx, w.UserID, w.UserID, PointCommand{Action: "grant", Source: "activity", Scope: version.Rule.Data.PointScope, RequestKey: fmt.Sprintf("reward_%d", w.ID), Amount: w.Amount, ExpiresAt: w.ExpiresAt})
+			result, err := ledgerOn(tx).Apply(w.UserID, w.UserID, PointCommand{Action: "grant", Source: "activity", Scope: version.Rule.Data.PointScope, RequestKey: fmt.Sprintf("reward_%d", w.ID), Amount: w.Amount, ExpiresAt: w.ExpiresAt})
 			w.Attempts++
 			if err != nil {
 				common.SysError(fmt.Sprintf("reward settlement failed id=%d: %v", w.ID, err))
@@ -160,7 +172,7 @@ func AdjustPoints(ctx context.Context, actor *User, userID int, cmd PointCommand
 			return err
 		}
 		var err error
-		result, err = applyPointsOn(tx, userID, actor.Id, cmd)
+		result, err = ledgerOn(tx).Apply(userID, actor.Id, cmd)
 		if err != nil {
 			return err
 		}
@@ -195,7 +207,7 @@ func SweepPoints(ctx context.Context) error {
 		}
 		log := OperationSweep{PointAudit: pointAudit("system"), Status: "done"}
 		for _, id := range users {
-			if _, err := applyPointsOn(tx, id, id, PointCommand{Action: "balance"}); err != nil {
+			if _, err := ledgerOn(tx).Apply(id, id, PointCommand{Action: "balance"}); err != nil {
 				log.Failed++
 				log.Status = "retry"
 				common.SysError(fmt.Sprintf("points sweep user=%d: %v", id, err))

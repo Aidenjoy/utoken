@@ -3,6 +3,8 @@ package controller
 import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/director"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 )
@@ -720,6 +722,10 @@ func DirectorGenerateStoryboardVideo(c *gin.Context) {
 	var req directorGenSubmitRequest
 	if err := c.ShouldBindJSON(&req); err != nil || req.ID <= 0 {
 		common.ApiErrorMsg(c, "分镜ID不能为空")
+		return
+	}
+	if req.Count < 0 || req.Count > director.MaxStoryboardVideos {
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"success": false, "message": "视频生成数量超出范围"})
 		return
 	}
 	sb, err := model.GetDirectorStoryboardByID(req.ID)

@@ -40,6 +40,7 @@ type OperationSettings struct {
 
 // ActivityRule 是唯一可执行的活动及任务配置，不接受脚本。
 type ActivityRule struct {
+	SegmentID                                                                              int64 `json:",string,omitempty"`
 	PointScope                                                                             string
 	MemberOnly                                                                             bool
 	Threshold                                                                              int64
@@ -122,9 +123,10 @@ type ActivityEvent struct {
 	PointAudit
 	EventKey      string `gorm:"size:160;uniqueIndex:uk_activity_event_record_event_key"`
 	UserID        int    `gorm:"index:idx_activity_event_record_user_id"`
-	Kind, Source  string `gorm:"size:48"`
+	Kind          string `gorm:"size:48;index:idx_activity_event_record_kind_occurred_at"`
+	Source        string `gorm:"size:48"`
 	Object, Model string `gorm:"size:160"`
-	OccurredAt    int64
+	OccurredAt    int64  `gorm:"index:idx_activity_event_record_kind_occurred_at"`
 	PreviousLogin int64
 	LocalRole     int
 	Snapshots     ConfigJSON[[]int64] `gorm:"type:text" json:"-"`
@@ -260,6 +262,9 @@ func validLimits(values ...int64) bool {
 
 // Validate 只允许有实际执行路径的规则，草稿同样不得保存无效配置。
 func (r ActivityRule) Validate() error {
+	if r.SegmentID < 0 || r.SegmentID != 0 && (r.Category == "client" || slices.Contains([]string{"invitation", "voucher", "bulk", "contest_win"}, r.Kind)) {
+		return ErrOperation
+	}
 	if !validPointScope(r.PointScope) || strings.TrimSpace(r.Name) == "" || len(r.Name) > 180 || !slices.Contains(Categories, r.Category) || !slices.Contains(ActivityKinds, r.Kind) || r.Zone == "" {
 		return ErrOperation
 	}
@@ -457,6 +462,19 @@ func ChangeActivity(ctx context.Context, actor *User, in ActivityChange) (Activi
 		}
 		if a.ID == 0 || a.Status == "archived" && in.Action != "archive" || a.Status == "ended" && in.Action != "end" {
 			return ErrOperation
+		}
+		if slices.Contains([]string{"create", "copy", "edit", "submit", "publish", "enable", "resume", "accept", "propose"}, in.Action) {
+			id := a.Rule.Data.SegmentID
+			if in.Action == "propose" {
+				id = in.Rule.SegmentID
+			}
+			if id != 0 {
+				var segment UserSegment
+				// 禁止分群反查活动资格造成循环，参与条件不能因本次参与立即反转。
+				if tx.Where("id=? AND status='published' AND deleted=0", id).First(&segment).Error != nil || !segment.activitySafe() {
+					return ErrOperation
+				}
+			}
 		}
 		if err := a.Rule.Data.Validate(); err != nil {
 			return err

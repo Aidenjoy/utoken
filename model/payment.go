@@ -336,7 +336,7 @@ func issueProduct(tx *gorm.DB, o PaymentOrder, admin bool) error {
 		if source == "bonus" && r.BonusScope != "" {
 			scope = r.BonusScope
 		}
-		_, err := applyPointsOn(tx, o.UserID, o.UserID, PointCommand{Action: "grant", Scope: scope, OrderID: o.ID, Source: source, RequestKey: fmt.Sprintf("shop_%s_%d", source, o.ID), Amount: amount, ExpiresAt: expiry})
+		_, err := ledgerOn(tx).Apply(o.UserID, o.UserID, PointCommand{Action: "grant", Scope: scope, OrderID: o.ID, Source: source, RequestKey: fmt.Sprintf("shop_%s_%d", source, o.ID), Amount: amount, ExpiresAt: expiry})
 		return err
 	}
 	if r.Kind == "member" {
@@ -399,7 +399,7 @@ func holdProduct(tx *gorm.DB, o PaymentOrder, actor int) error {
 		if amount < 0 || amount > int64(1<<63-1)-r.Bonus {
 			return ErrReview
 		}
-		_, err := applyPointsOn(work, o.UserID, actor, PointCommand{Action: "refund_hold", RequestKey: fmt.Sprintf("shop_hold_%d", o.ID), OrderID: o.ID, Amount: amount + r.Bonus})
+		_, err := ledgerOn(work).Apply(o.UserID, actor, PointCommand{Action: "refund_hold", RequestKey: fmt.Sprintf("shop_hold_%d", o.ID), OrderID: o.ID, Amount: amount + r.Bonus})
 		return err
 	})
 }

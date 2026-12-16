@@ -176,6 +176,12 @@ interface StepNavItemProps {
 function StepNavItem(props: StepNavItemProps) {
   const { t } = useTranslation()
 
+  let badge: React.ReactNode = props.index + 1
+  if (props.step.done) {
+    badge = <Check aria-hidden='true' className='size-3' />
+  } else if (props.step.running) {
+    badge = <Loader2 aria-hidden='true' className='size-3 animate-spin' />
+  }
   let badgeClass = 'border-muted-foreground/40'
   if (props.step.done) {
     badgeClass = 'border-emerald-500 bg-emerald-500 text-white'
@@ -202,13 +208,7 @@ function StepNavItem(props: StepNavItemProps) {
             badgeClass
           )}
         >
-          {props.step.done ? (
-            <Check aria-hidden='true' className='size-3' />
-          ) : props.step.running ? (
-            <Loader2 aria-hidden='true' className='size-3 animate-spin' />
-          ) : (
-            props.index + 1
-          )}
+          {badge}
         </span>
         <span className='min-w-0 flex-1 truncate font-medium'>
           {t(PIPELINE_STEP_LABEL[props.step.key] ?? props.step.name)}

@@ -6,7 +6,13 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
-import type { Campaign, Config, Fields, Row } from './lib/api'
+import {
+  type Campaign,
+  type Config,
+  type Fields,
+  type Row,
+  useOperation,
+} from './lib/api'
 import {
   canvasKinds,
   creatorKinds,
@@ -160,7 +166,11 @@ export function Field({
   if (options[name]) {
     let choices = options[name]
     if (name === 'Kind' && scope) {
-      choices = {canvas: canvasKinds, creator: creatorKinds, client: clientKinds}[scope]
+      choices = {
+        canvas: canvasKinds,
+        creator: creatorKinds,
+        client: clientKinds,
+      }[scope]
     }
     control = (
       <select
@@ -246,6 +256,7 @@ export function Field({
 
 // Editor keeps changes local until the operator reviews and confirms a versioned save.
 export function Editor({
+  uid,
   item,
   config,
   save,
@@ -254,6 +265,7 @@ export function Editor({
   propose,
   scope,
 }: {
+  uid: number
   propose: boolean
   scope?: 'creator' | 'canvas' | 'client'
   item?: Campaign
@@ -290,6 +302,14 @@ export function Editor({
       Reason: '',
     },
   })
+  const segments = useOperation<{
+    Rows: { ID: string; Name: string; ActivitySafe: boolean }[]
+  }>('/api/operation/segments?published=1', uid)
+  const allowSegment =
+    scope !== 'client' &&
+    !['invitation', 'voucher', 'bulk', 'contest_win'].includes(
+      String(rule.Kind)
+    )
   const changed = Object.keys(rule).filter(
     (k) => item && JSON.stringify(rule[k]) !== JSON.stringify(item.Rule.Data[k])
   )
@@ -359,7 +379,11 @@ export function Editor({
           Revision: item?.Revision,
           Code,
           Reason,
-          Rule: { ...rule, Name },
+          Rule: {
+            ...rule,
+            SegmentID: allowSegment ? rule.SegmentID : '0',
+            Name,
+          },
         })
       )}
     >
@@ -397,6 +421,36 @@ export function Editor({
       )}
       <div className='grid gap-4 xl:grid-cols-[1fr_280px]'>
         <div className='space-y-4'>
+          {allowSegment && (
+            <label className='block text-sm'>
+              {t('Additional activity audience')}
+              <select
+                className={selectClass}
+                value={String(rule.SegmentID ?? '0')}
+                onChange={(e) => set({ ...rule, SegmentID: e.target.value })}
+              >
+                <option value='0'>{t('No additional restriction')}</option>
+                {!!rule.SegmentID &&
+                  rule.SegmentID !== '0' &&
+                  !segments.data?.Rows.some((s) => s.ID === rule.SegmentID) && (
+                    <option disabled value={String(rule.SegmentID)}>
+                      {t('Unavailable segment')}
+                    </option>
+                  )}
+                {segments.data?.Rows.filter((s) => s.ActivitySafe).map((s) => (
+                  <option key={s.ID} value={s.ID}>
+                    {s.Name}
+                  </option>
+                ))}
+              </select>
+              {t(
+                'Eligibility is checked again before payment. Dynamic activity-based audiences are excluded.'
+              )}
+              {segments.error && (
+                <span role='alert'>{segments.error.message}</span>
+              )}
+            </label>
+          )}
           {sections.map(([title, ...keys], i) => (
             <fieldset key={title} className='bg-card rounded-xl border p-5'>
               <h3 className='mb-4 font-semibold'>

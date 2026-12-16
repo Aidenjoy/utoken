@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 
 import { api } from '@/lib/api'
+import { type BusinessResponse, readBusiness } from '@/lib/operation-client'
 import { useAuthStore } from '@/stores/auth-store'
 
 export type Offer = {
@@ -71,7 +72,6 @@ export type Run = {
 }
 export type Estimate = { Total: number; Offers: Offer[] }
 const base = '/api/canvas/'
-type Response<T> = { success: boolean; message: string; data: T }
 
 // Keep workflow queries scoped to the signed-in account, including after re-login.
 export function useCanvas<T>(resource: string, interval: number) {
@@ -81,16 +81,12 @@ export function useCanvas<T>(resource: string, interval: number) {
     enabled: !!uid,
     retry: false,
     refetchInterval: interval,
-    queryFn: async ({ signal }) => {
-      const { data } = await api.get<Response<T>>(base + resource, { signal })
-      if (!data.success) throw new Error(data.message)
-      return data.data
-    },
+    queryFn: ({ signal }) => readBusiness<T>(base + resource, { signal }),
   })
 }
 
 export async function canvasWrite<T>(action: string, body: unknown) {
-  const { data } = await api.post<Response<T>>(base + action, body, {
+  const { data } = await api.post<BusinessResponse<T>>(base + action, body, {
     headers: { 'X-Operation': '1' },
     skipBusinessError: true,
   })

@@ -190,6 +190,18 @@ func OperationRead(resource string, self bool) gin.HandlerFunc {
 			data, err = model.UserWallet(ctx, uid)
 		case "account":
 			data, err = model.AccountSummary(ctx, uid, c.GetInt("id"))
+		case "insights":
+			c.Header("Cache-Control", "private, no-store")
+			var f model.InsightFilter
+			if self || c.ShouldBindQuery(&f) != nil {
+				common.ApiError(c, model.ErrOperation)
+				return
+			}
+			if !f.Allowed(c.GetInt("role")) {
+				c.AbortWithStatus(http.StatusForbidden)
+				return
+			}
+			data, err = model.ReadInsights(ctx, f)
 		case "overview":
 			data, err = model.Overview(ctx)
 		case "settings":

@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { selectClass } from '@/features/operation/Editor'
-import { write } from '@/features/operation/lib/api'
+import { write } from '@/lib/operation-client'
 
 import { contentBase, safeImage, safeTarget, type Block } from './types'
 

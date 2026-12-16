@@ -487,15 +487,10 @@ func SetAccountPassword(ctx context.Context, action string, uid int, in AccountI
 					return err
 				}
 				uid = user.Id
-				if err := tx.Create(&PointAccount{PointAudit: pointAudit("system"), UserID: uid}).Error; err != nil {
+				if err := ledgerOn(tx).Initialize(uid, "system"); err != nil {
 					return err
 				}
-				event := ActivityEvent{PointAudit: pointAudit("system"), Kind: "USER_LOGIN", Source: "session", UserID: uid, LocalRole: 1, OccurredAt: at.UnixMilli(), Object: fmt.Sprint(at.UnixNano()), Status: "pending"}
-				if p.Welcome != "" {
-					event.Source = "signup/" + p.Welcome
-				}
-				event.EventKey = fmt.Sprintf("USER_LOGIN:%d:%s", uid, event.Object)
-				if err := tx.Create(&event).Error; err != nil {
+				if err := registerActivity(tx, uid, user.Role, at, p.Welcome); err != nil {
 					return err
 				}
 				if in.Invite != "" {

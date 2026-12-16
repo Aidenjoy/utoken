@@ -28,12 +28,16 @@ var modelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$`)
 
 // BillingPolicy 同一时区与币种的消费总限额，零值不开放积分。
 type BillingPolicy struct {
-	Canvas, Text, Audio, ASR                                bool
-	Enabled, Legacy, Image, Video, Director, Workbench      bool
-	Default                                                 string
-	Users                                                   []int
-	DailyCost, DailyPoints, UserPoints, MaxPoints, UserJobs int64
-	BlockedModels, BlockedLegacy                            []string
+	// 新阈值默认关闭，WarnOnly 不降低原有硬限制。
+	MonthlyCost, DirectorCost, WorkbenchCost, CanvasCost, NonMemberPoints int64
+	CallsPerMinute, FailurePercent                                        int64
+	WarnOnly                                                              bool
+	Canvas, Text, Audio, ASR                                              bool
+	Enabled, Legacy, Image, Video, Director, Workbench                    bool
+	Default                                                               string
+	Users                                                                 []int
+	DailyCost, DailyPoints, UserPoints, MaxPoints, UserJobs               int64
+	BlockedModels, BlockedLegacy                                          []string
 }
 
 // BillingConfig 独立于活动预算的跨实例写锁。
@@ -171,7 +175,7 @@ func SaveBilling(ctx context.Context, actor *User, kind string, in BillingChange
 			if c.Revision != in.Revision {
 				return ErrRevision
 			}
-			if !validLimits(p.DailyCost, p.DailyPoints, p.UserPoints, p.MaxPoints, p.UserJobs) || p.Enabled && min(p.DailyCost, p.DailyPoints, p.UserPoints, p.MaxPoints, p.UserJobs) <= 0 || !slices.Contains([]string{"legacy", "points"}, p.Default) {
+			if !validLimits(p.DailyCost, p.DailyPoints, p.UserPoints, p.MaxPoints, p.UserJobs, p.MonthlyCost, p.DirectorCost, p.WorkbenchCost, p.CanvasCost, p.NonMemberPoints, p.CallsPerMinute, p.FailurePercent) || p.FailurePercent > 100 || p.Enabled && min(p.DailyCost, p.DailyPoints, p.UserPoints, p.MaxPoints, p.UserJobs) <= 0 || !slices.Contains([]string{"legacy", "points"}, p.Default) {
 				return ErrBilling
 			}
 			for _, id := range p.Users {

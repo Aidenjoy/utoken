@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import { write, type Row } from '@/features/operation/lib/api'
+import { write, type Row } from '@/lib/operation-client'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 

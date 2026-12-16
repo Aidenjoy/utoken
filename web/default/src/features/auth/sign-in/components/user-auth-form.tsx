@@ -102,7 +102,7 @@ export function UserAuthForm({
         await handleLoginSuccess(res.data ?? null, redirectTo)
         toast.success(t('Welcome back!'))
       }
-    } catch (_error) {
+    } catch {
       // Errors are handled by global interceptor
     } finally {
       setIsLoading(false)

@@ -314,3 +314,85 @@ model/activity_creator.go、activity*.go、controller/operation.go 和 features/
 - 接口与页面　审核预览分离至 `/api/operation/community/{avatar,cover,media}/:id`。新增创作者状态原值校验、明确移除模板关联，以及指定评委赛的可选 `WithdrawOnJudgeBlock` 退赛条款。公示、投稿与屏蔽确认同步更新。
 - 验证与限制　Go 全仓和 race、前端类型、76 份 TS/TSX 增量 Lint 和构建、第三至第九阶段隔离浏览器首轮及重启通过。Apifox 一项 200、八项 401。SQLite 升级前后 21 张表原列数据一致。见 [测试报告](TEST_REPORT.md)。未做真实模型、邮件、支付、外部画布及 MySQL/PostgreSQL 验证。
 - 续做　已停回环服务并清理本轮临时文件。`yunb-creative-operation` 上保留 47 个未暂存文件，未新增提交、推送、合并或部署。后续先核对当前 HEAD 与本地差异，保留此次未提交修改。等待第十阶段指令。
+
+## 第十阶段 · 10A 基线核对
+
+核实四段提交和 47 项差异，见 FEATURE_MATRIX.md。审查 router、model、controller、service、web/default 与历史资料。
+
+- 数据与兼容性　沿用现有表与配置 JSON。
+- 接口与页面　复用 /operation 和活动、计费、投放路由。
+- 验证与限制　静态核对，跨库验证待完成。
+- 续做　10B 补只读聚合，保留分群、缺评及兼容性复核。
+
+## 第十阶段 · 10B 数据中心
+
+新增 model/insights.go、operation/Insights.tsx、路由、控制器、菜单和中英文词条。详见 OPERATION_DASHBOARD.md。
+
+- 数据与兼容性　只读业务表，无迁移。
+- 接口与页面　GET /api/operation/admin/insights，用户、创作、活动及社区四组报表。
+- 验证与限制　静态核对字段与角色；三种外部隔离库原版 HTTP 空库通过，新增报表待联测。
+- 续做　10C 扩展经营、账本、采购预算。
+
+## 第十阶段 · 10C 经营与成本
+
+model/insights_finance.go、billing.go、consume.go 及 Billing、Insights 页面补充交易、资产、冻结核对和预算。
+
+- 数据与兼容性　原 Policy JSON 新增零值关闭的月度、业务、非会员及预警字段。
+- 接口与页面　insights 支持 sales/points/audit/costs/health，复用原超管计费策略写入。
+- 验证与限制　Go 编译与 MySQL 8 model 通过（15.139 秒）。报表口径见 COST_MANAGEMENT.md，未联调真实账单。
+- 续做　10D 查询计划、跨库并发与历史缺口。
+
+## 第十阶段 · 10D 并发与可靠性
+
+新增三处经查询计划验证的索引和报表并行限制。活动接入分群，比赛最低评分数采用赛前规则。详见 PERFORMANCE_REPORT.md。
+
+- 数据与兼容性　users(created_at)、activity_event_record(kind,occurred_at)、consume_order_info(freeze_id)，无历史数据重写。
+- 接口与页面　ActivityRule.SegmentID、分群 ActivitySafe、ContestRule.MinReviews，沿用原审批接口。
+- 验证与限制　双进程 8 节点结算、36 条站内消息、4 库社区得分和重启通过。登录首次持久化前整库不可用仍有丢失窗口。
+- 续做　10E 安全复核及残余风险分类。
+
+## 第十阶段 · 10E 权限与安全
+
+按账户、账务、模型、社区、营销和支付边界复核，见 SECURITY_REPORT.md。校正促销叠加的会员减免口径，补充创作者已发积分与到期续费。
+
+- 数据与兼容性　复用冻结时价目与付款期记录，不写旧单。
+- 接口与页面　数据中心私有响应，分区权限及时间边界验证。
+- 验证与限制　四库复查通过。17 处扫描信号均为示例、夹具或文案。真实渠道和历史存储权限仍是门禁。
+- 续做　10F 备份恢复、部署及功能开关。
+
+## 第十阶段 · 10F 迁移、部署及回滚
+
+更新 DEPLOYMENT.md，新增 ROLLBACK.md，DATABASE.md 附四库基线至当前及二启实测。
+
+- 数据与兼容性　3 索引，无新业务表。禁止旧二进制忽略新增 JSON 策略继续发奖和消费。
+- 接口与页面　手动构建、单实例迁移、健康检查、分批放行。
+- 验证与限制　四库升级复跑、SQLite 中断恢复及两份完整备份还原、MySQL 8 逻辑备份还原通过。未接生产或真实媒体。
+- 续做　10G 汇总测试、开关、角色验收和剩余风险。
+
+## 第十阶段末版验证记录 · 2026-12-16
+
+基线 6e85006e4，darwin/arm64，Go 1.27.4，Bun 1.4.4。所有服务均为本机测试入口或本轮临时容器，使用回环原站、模拟模型、邮件和支付替身；数据库 DSN 显式隔离。未启动加载工作区 .env 的生产主程序。
+
+|项目|实测结论|
+|---|---|
+|`go test -count=1 -timeout 120s ./...`，`go test -race -count=1 -timeout 180s ./...`|均退出 0，各 11 个含测试包成功，其余无测试文件。竞态检测限现有用例。|
+|MySQL 8.0.46 `go test -count=1 ./model -timeout 200s`|传入本次 YH_TEST_MYSQL_PASSWORD，末次 19.617 秒通过。含 TestPointCompetition、TestActivityReservation、TestBillingCompetition、TestGrowthRedemption、TestCommerceRace 子进程分支。|
+|增量前端|web/default 内 bun --no-env-file run typecheck 与 build 退出 0，oxlint 检查 7 个改动 TS/TSX 文件 0 错误警告。初次数组索引 key 报错和拼接告警已修复复跑。|
+|SQLite + Chrome|tests/operation-browser.mjs 驱动 TestOperationHTTP。3–9 共七组，首启和重启均成功。含登录及权限、签到、预算、账本、原有七页、工作台 2K、模拟图片失败/未知、异步视频、增长、账户、模拟收款/退款、周期会员、PKCE、音频/ASR、文本、编辑、画布重复和部分失败、投放、营销退订、社区、模板、比赛。|
+|跨库浏览器|MySQL 8.0.46、MySQL 5.7.44、PostgreSQL 17.12 分别用独立库跑第八、九阶段初始与重启。三种外部库及 SQLite 共 13 组、26 次服务运行。另四库在最终报表修改后重启复查，活动积分与原社区统计均为 55，模板使用 1，账户核对无差异，9 个报表分区可读，普通角色、运营查资产和明细被拒，超跨度被拒。|
+|新规则|新分群绑定第八期活动，余额分群在 1456 → 1455 后移出测试账户。双评委仅一人有效评分，预设每件 1 份可锁榜，重复投票、复评、重启重复发奖被保护。软硬限制及同一请求重复授予见 PERFORMANCE_REPORT.md。|
+|跨版本|Go -overlay 使用 git show HEAD 的基线源码，隔离驱动与端口，不切分支。四库均验证初始化、含历史数据升级与二启。SQLite 模拟中断恢复、SQLite 和 MySQL 完整备份还原，见 DATABASE.md 与 ROLLBACK.md。|
+|安全与差异|git diff --check、暂存区及新增文件格式检查，阶段增量与此前全量敏感规则检查，结果见 SECURITY_REPORT.md。|
+
+首次 MySQL 8 HTTP 用例复用了竞争测试后的合成用户，固定编号断言失败。改为按用例独立空库后通过。并行启动曾冲突于模拟模型端口，拆分监听后受影响的组均已重跑。回环负载首次被系统代理返回 502，显式限制直连本机后完成。模拟迁移冲突为预期失败，排除合成冲突后升级与重启成功。
+
+未执行真实采购、支付、原站、邮件、对象存储权限、跨机器或实体客户端校验。未遍历每个页面按钮、每个旧模板或所有语言，未做生产容量承诺，未证明任意历史数据均可无停机迁移。
+
+## 第十阶段 · 10G 统一交付
+
+见 FINAL_DELIVERY.md、FEATURE_MATRIX.md、ACCEPTANCE_GUIDE.md 及六册角色用例。开发停止，本地改动待验收。
+
+- 数据与兼容性　四库升级及二启、两引擎备份恢复有证据。无生产写入。
+- 接口与页面　数据中心与既有活动、分群、比赛、计费页完成本仓接入。
+- 验证与限制　Go 全仓及竞态、MySQL 实库多进程、四库浏览器、前端检查通过。限制详见 KNOWN_ISSUES.md。
+- 续做　等待统一人工验收与 Git 指令，不自动发布。

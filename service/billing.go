@@ -28,8 +28,14 @@ func StartBilling() {
 			if len(slots) == cap(slots) {
 				continue
 			}
-			var n int64
-			if err := model.DB.Model(&model.ConsumeOrder{}).Where("status IN ? AND next_check<=?", []string{"queued", "submitting", "accepted", "generating", "unknown"}, time.Now().Unix()).Limit(1).Count(&n).Error; err != nil || n == 0 {
+			probe, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			due, err := model.ConsumptionDue(probe)
+			cancel()
+			if err != nil {
+				common.SysError("billing queue probe failed")
+				continue
+			}
+			if !due {
 				continue
 			}
 			job, err := model.ClaimConsumption(context.Background())

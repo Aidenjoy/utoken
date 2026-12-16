@@ -155,7 +155,7 @@ func growthReward(tx *gorm.DB, c *OperationConfig, a Activity, r ActivityRule, r
 	if r.Kind == "voucher" {
 		source = "voucher"
 	}
-	result, err := applyPointsOn(tx, uid, uid, PointCommand{Action: "grant", Source: source, Scope: r.PointScope, Amount: w.Amount, ExpiresAt: w.ExpiresAt, RequestKey: fmt.Sprintf("reward_%d", w.ID)})
+	result, err := ledgerOn(tx).Apply(uid, uid, PointCommand{Action: "grant", Source: source, Scope: r.PointScope, Amount: w.Amount, ExpiresAt: w.ExpiresAt, RequestKey: fmt.Sprintf("reward_%d", w.ID)})
 	if err != nil {
 		return w, err
 	}

@@ -108,10 +108,10 @@ func reserveContestPrize(tx *gorm.DB, c *OperationConfig, uid int, entryID, acti
 	var w Reward
 	var a Activity
 	var v ActivityVersion
-	var u User
+	u, identityErr := operationSubject(tx, uid)
 	s := c.Settings.Data
 	now := time.Now()
-	if tx.First(&a, activityID).Error != nil || tx.Where("activity_id=? AND revision=?", activityID, revision).First(&v).Error != nil || tx.First(&u, uid).Error != nil {
+	if tx.First(&a, activityID).Error != nil || tx.Where("activity_id=? AND revision=?", activityID, revision).First(&v).Error != nil || identityErr != nil {
 		return w, ErrOperation
 	}
 	r := v.Rule.Data
@@ -120,7 +120,7 @@ func reserveContestPrize(tx *gorm.DB, c *OperationConfig, uid int, entryID, acti
 	if original.Runtime(s, now.Unix()) != "running" || a.Runtime(s, now.Unix()) != "running" || a.Rule.Data.Kind != "contest_win" {
 		return w, ErrOperation
 	}
-	if r.Kind != "contest_win" || r.Category != "creator" || r.Mode != "auto" || slices.Contains(s.Blacklist, uid) || !r.matchEvent(ActivityFact{Source: "creator", Kind: "contest_win", ActivityID: activityID}, u, u.Id > c.HistoricalID) {
+	if r.Kind != "contest_win" || r.Category != "creator" || r.Mode != "auto" || slices.Contains(s.Blacklist, uid) || !r.matchEvent(ActivityFact{Source: "creator", Kind: "contest_win", ActivityID: activityID}, u, u.ID > c.HistoricalID) {
 		return w, ErrOperation
 	}
 	// 步骤2：同一投稿只生成一次获奖凭据，预算不足由外层保存点回滚。

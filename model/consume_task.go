@@ -13,12 +13,24 @@ import (
 	"gorm.io/gorm"
 )
 
+// dueConsumption 统一调度探测与事务内领取的候选范围。探测不能赋予执行权。
+func dueConsumption(tx *gorm.DB, now int64) *gorm.DB {
+	return tx.Model(&ConsumeOrder{}).Where("status IN ? AND next_check<=?", []string{"queued", "submitting", "accepted", "generating", "unknown"}, now)
+}
+
+// ConsumptionDue 只读取首条符合条件的主键，空队列不锁计费配置。
+func ConsumptionDue(ctx context.Context) (bool, error) {
+	var row ConsumeOrder
+	q := dueConsumption(DB.WithContext(ctx), time.Now().Unix()).Select("id").Limit(1).Find(&row)
+	return q.RowsAffected > 0, q.Error
+}
+
 // ClaimConsumption 单次领取提交权或查询租约。过期的提交租约只能进入未知，禁止重发。
 func ClaimConsumption(ctx context.Context) (ConsumeOrder, error) {
 	var o ConsumeOrder
 	err := billingTx(ctx, func(tx *gorm.DB, _ *BillingConfig) error {
 		now := time.Now().Unix()
-		q := tx.Where("status IN ? AND next_check<=?", []string{"queued", "submitting", "accepted", "generating", "unknown"}, now).Order("next_check,id").Limit(1).Find(&o)
+		q := dueConsumption(tx, now).Order("next_check,id").Limit(1).Find(&o)
 		if q.Error != nil || o.ID == 0 {
 			return q.Error
 		}

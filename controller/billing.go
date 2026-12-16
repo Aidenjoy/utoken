@@ -172,14 +172,7 @@ func BillingRead(resource string, self bool) gin.HandlerFunc {
 			err = db.Order("id DESC").Find(&rows).Error
 			data = rows
 		case "costs":
-			type totals struct {
-				Day, Service, Model                                             string
-				Orders, Calls, Settled, Estimated, Reserved, Completed, Missing int64
-				Actual                                                          *int64
-			}
-			var rows []totals
-			err = db.Model(&model.ConsumeOrder{}).Select("day,service,model,COUNT(*) AS orders,COUNT(CASE WHEN EXISTS (SELECT 1 FROM consume_order_log l WHERE l.consume_order_id=consume_order_info.id AND l.status='submitting') THEN 1 END) AS calls,SUM(settled) AS settled,SUM(estimated) AS estimated,SUM(CASE WHEN status NOT IN ('settled','refunded') THEN estimated ELSE 0 END) AS reserved,SUM(CASE WHEN status='settled' THEN estimated ELSE 0 END) AS completed,SUM(actual) AS actual,COUNT(*)-COUNT(actual) AS missing").Group("day,service,model").Order("day DESC,service,model").Limit(500).Scan(&rows).Error
-			data = rows
+			data, err = model.BillingCosts(ctx)
 		case "orders":
 			page, x := strconv.Atoi(c.DefaultQuery("page", "1"))
 			if x != nil || page < 1 || page > 1000000 {

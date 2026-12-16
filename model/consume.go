@@ -47,7 +47,7 @@ type ConsumeOrder struct {
 	Prompt                                         string                 `gorm:"type:text" json:"-"`
 	Quantity, Points, Settled, Returned, Estimated int64
 	Actual                                         *int64
-	FreezeID                                       int64                `json:",string"`
+	FreezeID                                       int64                `json:",string" gorm:"index:idx_consume_order_info_freeze_id"`
 	RecordID                                       int64                `json:",string"`
 	Upstream                                       string               `gorm:"size:180"`
 	TaskRef                                        *string              `gorm:"size:64;uniqueIndex:uk_consume_order_info_task_ref" json:"-"`
@@ -338,7 +338,7 @@ func reserveConsumptionOn(tx *gorm.DB, c *BillingConfig, uid int, in ConsumeRequ
 		return offer, o, err
 	}
 	if !submit && !canvas {
-		result, err := applyPointsOn(tx, uid, uid, PointCommand{Action: "balance", Scope: price.Capability})
+		result, err := ledgerOn(tx).Apply(uid, uid, PointCommand{Action: "balance", Scope: price.Capability})
 		if err != nil {
 			return offer, o, err
 		}
@@ -361,7 +361,7 @@ func reserveConsumptionOn(tx *gorm.DB, c *BillingConfig, uid int, in ConsumeRequ
 		if price.RestrictSources {
 			cmd.sources = price.Sources.Data
 		}
-		result, err := applyPointsOn(tx, uid, uid, cmd)
+		result, err := ledgerOn(tx).Apply(uid, uid, cmd)
 		if err != nil {
 			return offer, o, err
 		}
@@ -435,16 +435,33 @@ func (o ConsumeOrder) checkLimits(tx *gorm.DB, p BillingPolicy, svc PlatformServ
 		{"service=?", []any{o.Service}, svc.DailyCost, 0, svc.Jobs},
 		{"model=?", []any{o.Model}, caps.Budget, 0, caps.Jobs},
 	}
+	if !p.WarnOnly {
+		if cap := p.businessCap(o.Business); cap > 0 {
+			scopes = append(scopes, quotaScope{"business=?", []any{o.Business}, cap, 0, 0})
+		}
+		if p.NonMemberPoints > 0 && o.Member.Data.UserMembershipID == 0 {
+			scopes = append(scopes, quotaScope{"user_id=?", []any{o.UserID}, 0, p.NonMemberPoints, 0})
+		}
+		if p.MonthlyCost > 0 {
+			var used int64
+			if err := tx.Model(&ConsumeOrder{}).Where("day>=? AND day<=?", o.Day[:7]+"-01", o.Day).Select("COALESCE(SUM(" + reservedCost + "),0)").Scan(&used).Error; err != nil {
+				return err
+			}
+			if o.Estimated > p.MonthlyCost-used {
+				return ErrCapacity
+			}
+		}
+	}
 	if terms.LimitDaily {
 		scopes = append(scopes, quotaScope{"model=? AND user_id=?", []any{o.Model, o.UserID}, 0, terms.UserDaily, 0})
 	}
 	for _, scope := range scopes {
 		var u usage
-		q := tx.Model(&ConsumeOrder{}).Where("status<>? AND (day=? OR status<>?)", "refunded", o.Day, "settled")
+		q := tx.Model(&ConsumeOrder{}).Where("day=? OR status NOT IN ('settled','refunded')", o.Day)
 		if scope.filter != "" {
 			q = q.Where(scope.filter, scope.args...)
 		}
-		if err := q.Select("COALESCE(SUM(CASE WHEN day=? THEN estimated ELSE 0 END),0) AS cost,COALESCE(SUM(CASE WHEN day=? THEN CASE WHEN status='settled' THEN settled ELSE points END ELSE 0 END),0) AS points,COUNT(CASE WHEN status<>'settled' THEN 1 END) AS jobs", o.Day, o.Day).Scan(&u).Error; err != nil {
+		if err := q.Select("COALESCE(SUM(CASE WHEN day=? THEN "+reservedCost+" ELSE 0 END),0) AS cost,COALESCE(SUM(CASE WHEN day=? THEN "+reservedPoints+" ELSE 0 END),0) AS points,COUNT(CASE WHEN status NOT IN ('settled','refunded') THEN 1 END) AS jobs", o.Day, o.Day).Scan(&u).Error; err != nil {
 			return err
 		}
 		if o.Points > p.MaxPoints || scope.cost > 0 && o.Estimated > scope.cost-u.Cost || scope.points > 0 && o.Points > scope.points-u.Points || scope.jobs > 0 && u.Jobs >= scope.jobs {
@@ -477,7 +494,7 @@ func (o *ConsumeOrder) finish(tx *gorm.DB, success bool) error {
 			if amount < o.Points {
 				cmd.partial = true
 				cmd.Amount = o.Points - amount
-				release, err := applyPointsOn(tx, o.UserID, o.UserID, cmd)
+				release, err := ledgerOn(tx).Apply(o.UserID, o.UserID, cmd)
 				if err != nil {
 					return err
 				}
@@ -499,7 +516,7 @@ func (o *ConsumeOrder) finish(tx *gorm.DB, success bool) error {
 		}
 	}
 	if !o.Free || o.Points != 0 || o.FreezeID != 0 {
-		res, err := applyPointsOn(tx, o.UserID, o.UserID, cmd)
+		res, err := ledgerOn(tx).Apply(o.UserID, o.UserID, cmd)
 		if err != nil {
 			return err
 		}
@@ -520,4 +537,20 @@ func (o *ConsumeOrder) finish(tx *gorm.DB, success bool) error {
 		return finishCanvasNode(tx, o.ID, success)
 	}
 	return nil
+}
+
+// 已退积分不等于零采购成本。已核账使用确认值，其余未退款订单保留预估。
+const reservedCost = "CASE WHEN actual IS NOT NULL THEN actual WHEN status='refunded' THEN 0 ELSE estimated END"
+const reservedPoints = "CASE WHEN status='settled' THEN settled WHEN status='refunded' THEN 0 ELSE points END"
+
+func (p BillingPolicy) businessCap(business string) int64 {
+	switch business {
+	case "director":
+		return p.DirectorCost
+	case "canvas":
+		return p.CanvasCost
+	case "workbench":
+		return p.WorkbenchCost
+	}
+	return 0
 }

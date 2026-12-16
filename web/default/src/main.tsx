@@ -103,6 +103,13 @@ const queryClient = new QueryClient({
   }),
 })
 
+// Also invalidate account-bound results on ordinary logout or a direct account switch.
+useAuthStore.subscribe((next, previous) => {
+  if (previous.auth.user && previous.auth.user.id !== next.auth.user?.id) {
+    queryClient.clear()
+  }
+})
+
 // Create a new router instance
 const router = createRouter({
   routeTree,
@@ -119,7 +126,10 @@ declare module '@tanstack/react-router' {
 }
 
 // Render the app
-const rootElement = document.getElementById('root')!
+const rootElement = document.querySelector('#root')
+if (!rootElement) {
+  throw new Error('App root is missing')
+}
 // Set document.title and favicon from cached status, then refresh from network
 ;(function initSystemBranding() {
   try {

@@ -164,7 +164,7 @@ func (m *UserMembership) issueGrant(tx *gorm.DB, now int64) error {
 		g.ExpiresAt = due.AddDate(0, 0, r.PointDays).Unix()
 	}
 	if m.End > now && (g.ExpiresAt == 0 || g.ExpiresAt > now) {
-		result, err := applyPointsOn(tx, m.UserID, m.UserID, PointCommand{Action: "grant", RequestKey: fmt.Sprintf("shop_member_%d_%d", m.ID, g.Due), Amount: g.Amount, ExpiresAt: g.ExpiresAt, Source: "member", OrderID: m.PaymentOrderID, Scope: r.Scope})
+		result, err := ledgerOn(tx).Apply(m.UserID, m.UserID, PointCommand{Action: "grant", RequestKey: fmt.Sprintf("shop_member_%d_%d", m.ID, g.Due), Amount: g.Amount, ExpiresAt: g.ExpiresAt, Source: "member", OrderID: m.PaymentOrderID, Scope: r.Scope})
 		if err != nil {
 			return err
 		}

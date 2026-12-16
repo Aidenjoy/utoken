@@ -58,6 +58,14 @@ func activityListAt(db *gorm.DB, userID int, activityID, now int64) ([]ActivityV
 	for _, a := range rows {
 		r := a.Rule.Data
 		if userID != 0 {
+			eligible, err := segmentMatches(db, r.SegmentID, user.Id, now)
+			if err != nil {
+				return nil, err
+			}
+			if !eligible {
+				continue
+			}
+			a.Rule.Data.SegmentID = 0
 			if r.MemberOnly {
 				if member == nil {
 					current, err := memberAt(db, userID, now)

@@ -88,6 +88,7 @@ export function ContestEditor({
       VoteWeight: r?.VoteWeight ?? 100,
       Budget: r?.Budget ?? 0,
       Judges: r?.Judges?.join(', ') ?? '',
+      MinReviews: r?.MinReviews ?? 0,
       WithdrawOnJudgeBlock: r?.WithdrawOnJudgeBlock ?? false,
       Criteria: r?.Criteria ?? [],
       Awards: r?.Awards ?? [],
@@ -117,6 +118,7 @@ export function ContestEditor({
     }
     const rule = {
       ...v,
+      MinReviews: v.VoteWeight === 100 ? 0 : v.MinReviews,
       Judges: v.VoteWeight === 100 ? [] : panel.data,
       WithdrawOnJudgeBlock:
         v.VoteWeight < 100 && panel.data.length > 0 && v.WithdrawOnJudgeBlock,
@@ -274,6 +276,16 @@ export function ContestEditor({
                 'Comma-separated IDs. Leave blank for administrators.'
               )}
               {...register('Judges')}
+            />
+          </label>
+          <label>
+            {t('Minimum scores per entry (0 requires all assigned judges)')}
+            <Input
+              type='number'
+              min={0}
+              max={50}
+              required
+              {...register('MinReviews', { valueAsNumber: true })}
             />
           </label>
           <label className='flex items-start gap-2'>

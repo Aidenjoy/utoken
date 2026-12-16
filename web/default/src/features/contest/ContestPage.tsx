@@ -60,6 +60,12 @@ export function ContestInfo({
           ))}
       </dl>
       <p className='whitespace-pre-wrap'>{r.Rules}</p>
+      {r.VoteWeight < 100 && (
+        <p>
+          {t('Required scores per entry')} ·{' '}
+          {r.MinReviews || r.Judges?.length || 1}
+        </p>
+      )}
       {r.WithdrawOnJudgeBlock && (
         <p className='font-medium'>
           {t(

@@ -62,11 +62,7 @@ import {
   type DirectorEntityType,
 } from '../api'
 import { useEntityGenTracker } from '../hooks/use-entity-gen-tracker'
-import type {
-  DirectorCharacter,
-  DirectorProp,
-  DirectorScene,
-} from '../types'
+import type { DirectorCharacter, DirectorProp, DirectorScene } from '../types'
 
 type EntityItem = DirectorCharacter | DirectorScene | DirectorProp
 
@@ -414,9 +410,9 @@ function EntityCard(props: EntityCardProps) {
 
   let promptLabel: string
   if (promptMutation.isPending) promptLabel = t('Generating...')
-  else if ((item as DirectorCharacter).prompt)
+  else if ((item as DirectorCharacter).prompt) {
     promptLabel = t('Regenerate Prompt')
-  else promptLabel = t('Generate Prompt')
+  } else promptLabel = t('Generate Prompt')
 
   let imageLabel: string
   if (running) imageLabel = t('Generating')

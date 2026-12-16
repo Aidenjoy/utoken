@@ -65,6 +65,7 @@ type SegmentCommand struct {
 
 // SegmentView 对外仅公开运营配置，省略审计字段。名单提取结果由专门操作填充。
 type SegmentView struct {
+	ActivitySafe       bool
 	ID                 int64 `json:",string"`
 	Name, Mode, Status string
 	Revision, FrozenAt int64
@@ -73,9 +74,13 @@ type SegmentView struct {
 	SegmentAudience
 }
 
+func (s UserSegment) activitySafe() bool {
+	return s.Mode == "fixed" || s.Rule.Data.EligibleID == 0 && s.Rule.Data.Participated == nil
+}
+
 // view 投放下拉选项无需显式用户名单。
 func (s UserSegment) view(summary bool) SegmentView {
-	out := SegmentView{ID: s.ID, Name: s.Name, Mode: s.Mode, Status: s.Status, Revision: s.Revision, FrozenAt: s.FrozenAt, FrozenCount: s.FrozenCount}
+	out := SegmentView{ActivitySafe: s.activitySafe(), ID: s.ID, Name: s.Name, Mode: s.Mode, Status: s.Status, Revision: s.Revision, FrozenAt: s.FrozenAt, FrozenCount: s.FrozenCount}
 	if !summary {
 		out.Rule = &s.Rule.Data
 	}

@@ -519,3 +519,66 @@ model/activity_creator.go、activity*.go、controller/operation.go 和 features/
 ### 版本和安全复核
 
 本地分支 `yunb-creative-operation`，暂停提交 `d86af5b5a885a89efeb56b48b62045b5101b6d06`。本次恢复执行未作 Git 写操作。相对 `f59ee4606` 共 179 个变更路径，暂停提交涉及的路径均保留。当前相对暂停提交有 47 个修改文件，暂存区为空。全量差异空白检查、未跟踪和临时文件检查、敏感信息模式扫描已执行。命中项为 `CLIENT_AUTH.md` 的一次性令牌说明占位符。没有发现真实密钥、测试库或日志进入交付差异。
+
+## 第十阶段 · 10A 基线核对
+
+核实四段提交和 47 项差异，见 FEATURE_MATRIX.md。审查 router、model、controller、service、web/default 与历史资料。
+
+- 数据与兼容性　沿用现有表与配置 JSON。
+- 接口与页面　复用 /operation 和活动、计费、投放路由。
+- 验证与限制　静态核对，跨库验证待完成。
+- 续做　10B 补只读聚合，保留分群、缺评及兼容性复核。
+
+## 第十阶段 · 10B 数据中心
+
+新增 model/insights.go、operation/Insights.tsx、路由、控制器、菜单和中英文词条。详见 OPERATION_DASHBOARD.md。
+
+- 数据与兼容性　只读业务表，无迁移。
+- 接口与页面　GET /api/operation/admin/insights，用户、创作、活动及社区四组报表。
+- 验证与限制　静态核对字段与角色；三种外部隔离库原版 HTTP 空库通过，新增报表待联测。
+- 续做　10C 扩展经营、账本、采购预算。
+
+## 第十阶段 · 10C 经营与成本
+
+model/insights_finance.go、billing.go、consume.go 及 Billing、Insights 页面补充交易、资产、冻结核对和预算。
+
+- 数据与兼容性　原 Policy JSON 新增零值关闭的月度、业务、非会员及预警字段。
+- 接口与页面　insights 支持 sales/points/audit/costs/health，复用原超管计费策略写入。
+- 验证与限制　Go 编译与 MySQL 8 model 通过（15.139 秒）。报表口径见 COST_MANAGEMENT.md，未联调真实账单。
+- 续做　10D 查询计划、跨库并发与历史缺口。
+
+## 第十阶段 · 10D 并发与可靠性
+
+新增三处经查询计划验证的索引和报表并行限制。活动接入分群，比赛最低评分数采用赛前规则。详见 PERFORMANCE_REPORT.md。
+
+- 数据与兼容性　users(created_at)、activity_event_record(kind,occurred_at)、consume_order_info(freeze_id)，无历史数据重写。
+- 接口与页面　ActivityRule.SegmentID、分群 ActivitySafe、ContestRule.MinReviews，沿用原审批接口。
+- 验证与限制　双进程 8 节点结算、36 条站内消息、4 库社区得分和重启通过。登录首次持久化前整库不可用仍有丢失窗口。
+- 续做　10E 安全复核及残余风险分类。
+
+## 第十阶段 · 10E 权限与安全
+
+按账户、账务、模型、社区、营销和支付边界复核，见 SECURITY_REPORT.md。校正促销叠加的会员减免口径，补充创作者已发积分与到期续费。
+
+- 数据与兼容性　复用冻结时价目与付款期记录，不写旧单。
+- 接口与页面　数据中心私有响应，分区权限及时间边界验证。
+- 验证与限制　四库复查通过。17 处扫描信号均为示例、夹具或文案。真实渠道和历史存储权限仍是门禁。
+- 续做　10F 备份恢复、部署及功能开关。
+
+## 第十阶段 · 10F 迁移、部署及回滚
+
+更新 DEPLOYMENT.md，新增 ROLLBACK.md，DATABASE.md 附四库基线至当前及二启实测。
+
+- 数据与兼容性　3 索引，无新业务表。禁止旧二进制忽略新增 JSON 策略继续发奖和消费。
+- 接口与页面　手动构建、单实例迁移、健康检查、分批放行。
+- 验证与限制　四库升级复跑、SQLite 中断恢复及两份完整备份还原、MySQL 8 逻辑备份还原通过。未接生产或真实媒体。
+- 续做　10G 汇总测试、开关、角色验收和剩余风险。
+
+## 第十阶段 · 10G 统一交付
+
+见 FINAL_DELIVERY.md、FEATURE_MATRIX.md、ACCEPTANCE_GUIDE.md 及六册角色用例。开发停止，本地改动待验收。
+
+- 数据与兼容性　四库升级及二启、两引擎备份恢复有证据。无生产写入。
+- 接口与页面　数据中心与既有活动、分群、比赛、计费页完成本仓接入。
+- 验证与限制　Go 全仓及竞态、MySQL 实库多进程、四库浏览器、前端检查通过。限制详见 KNOWN_ISSUES.md。
+- 续做　等待统一人工验收与 Git 指令，不自动发布。

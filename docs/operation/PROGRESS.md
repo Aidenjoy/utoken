@@ -356,3 +356,93 @@ model/activity_creator.go、activity*.go、controller/operation.go 和 features/
 - 接口与页面　审核预览分离至 `/api/operation/community/{avatar,cover,media}/:id`。新增创作者状态原值校验、明确移除模板关联，以及指定评委赛的可选 `WithdrawOnJudgeBlock` 退赛条款。公示、投稿与屏蔽确认同步更新。
 - 验证与限制　Go 全仓和 race、前端类型、76 份 TS/TSX 增量 Lint 和构建、第三至第九阶段隔离浏览器首轮及重启通过。Apifox 一项 200、八项 401。SQLite 升级前后 21 张表原列数据一致。见 [测试报告](TEST_REPORT.md)。未做真实模型、邮件、支付、外部画布及 MySQL/PostgreSQL 验证。
 - 续做　已停回环服务并清理本轮临时文件。`yunb-creative-operation` 上保留 47 个未暂存文件，未新增提交、推送、合并或部署。后续先核对当前 HEAD 与本地差异，保留此次未提交修改。等待第十阶段指令。
+
+## 第十阶段 · 10A 基线核对
+
+核实四段提交和 47 项差异，见 FEATURE_MATRIX.md。审查 router、model、controller、service、web/default 与历史资料。
+
+- 数据与兼容性　沿用现有表与配置 JSON。
+- 接口与页面　复用 /operation 和活动、计费、投放路由。
+- 验证与限制　静态核对，跨库验证待完成。
+- 续做　10B 补只读聚合，保留分群、缺评及兼容性复核。
+
+## 第十阶段 · 10B 数据中心
+
+新增 model/insights.go、operation/Insights.tsx、路由、控制器、菜单和中英文词条。详见 OPERATION_DASHBOARD.md。
+
+- 数据与兼容性　只读业务表，无迁移。
+- 接口与页面　GET /api/operation/admin/insights，用户、创作、活动及社区四组报表。
+- 验证与限制　静态核对字段与角色；三种外部隔离库原版 HTTP 空库通过，新增报表待联测。
+- 续做　10C 扩展经营、账本、采购预算。
+
+## 第十阶段 · 10C 经营与成本
+
+model/insights_finance.go、billing.go、consume.go 及 Billing、Insights 页面补充交易、资产、冻结核对和预算。
+
+- 数据与兼容性　原 Policy JSON 新增零值关闭的月度、业务、非会员及预警字段。
+- 接口与页面　insights 支持 sales/points/audit/costs/health，复用原超管计费策略写入。
+- 验证与限制　Go 编译与 MySQL 8 model 通过（15.139 秒）。报表口径见 COST_MANAGEMENT.md，未联调真实账单。
+- 续做　10D 查询计划、跨库并发与历史缺口。
+
+## 第十阶段 · 10D 并发与可靠性
+
+新增三处经查询计划验证的索引和报表并行限制。活动接入分群，比赛最低评分数采用赛前规则。详见 PERFORMANCE_REPORT.md。
+
+- 数据与兼容性　users(created_at)、activity_event_record(kind,occurred_at)、consume_order_info(freeze_id)，无历史数据重写。
+- 接口与页面　ActivityRule.SegmentID、分群 ActivitySafe、ContestRule.MinReviews，沿用原审批接口。
+- 验证与限制　双进程 8 节点结算、36 条站内消息、4 库社区得分和重启通过。登录首次持久化前整库不可用仍有丢失窗口。
+- 续做　10E 安全复核及残余风险分类。
+
+## 第十阶段 · 10E 权限与安全
+
+按账户、账务、模型、社区、营销和支付边界复核，见 SECURITY_REPORT.md。校正促销叠加的会员减免口径，补充创作者已发积分与到期续费。
+
+- 数据与兼容性　复用冻结时价目与付款期记录，不写旧单。
+- 接口与页面　数据中心私有响应，分区权限及时间边界验证。
+- 验证与限制　四库复查通过。17 处扫描信号均为示例、夹具或文案。真实渠道和历史存储权限仍是门禁。
+- 续做　10F 备份恢复、部署及功能开关。
+
+## 第十阶段 · 10F 迁移、部署及回滚
+
+更新 DEPLOYMENT.md，新增 ROLLBACK.md，DATABASE.md 附四库基线至当前及二启实测。
+
+- 数据与兼容性　3 索引，无新业务表。禁止旧二进制忽略新增 JSON 策略继续发奖和消费。
+- 接口与页面　手动构建、单实例迁移、健康检查、分批放行。
+- 验证与限制　四库升级复跑、SQLite 中断恢复及两份完整备份还原、MySQL 8 逻辑备份还原通过。未接生产或真实媒体。
+- 续做　10G 汇总测试、开关、角色验收和剩余风险。
+
+## 第十阶段 · 10G 统一交付
+
+见 FINAL_DELIVERY.md、FEATURE_MATRIX.md、ACCEPTANCE_GUIDE.md 及六册角色用例。开发停止，本地改动待验收。
+
+- 数据与兼容性　四库升级及二启、两引擎备份恢复有证据。无生产写入。
+- 接口与页面　数据中心与既有活动、分群、比赛、计费页完成本仓接入。
+- 验证与限制　Go 全仓及竞态、MySQL 实库多进程、四库浏览器、前端检查通过。限制详见 KNOWN_ISSUES.md。
+- 续做　等待统一人工验收与 Git 指令，不自动发布。
+
+### R1 · 2026-12-16
+已记录基线、738 份源码及脚本扫描、调用链和风险，见 docs/refactor/{ARCHITECTURE_REVIEW,REFACTOR_PLAN,DEFECT_REGISTER}.md。尚未运行回归。下一步按风险隔离领域入口和修复文件访问。
+
+### R2 · 2026-12-16
+controller/billing.go 采购聚合移入 model/billing_query.go，model/consume_task.go 统一候选集，service/billing.go 改为单行探测。计费与画布筛选测试通过，controller 该筛选无用例。提前修复导演参考图归属，临时文件验证通过。R7 基线测到 8 次版本查询。下一步收口注册、积分和活动事件。
+
+### R3 · 2026-12-16
+已收口 PointLedger、Subject、EventV1、注册登录事件与导演证据，沿用历史事件键、积分批次和保存点。活动批量读取修复了首轮联测暴露的会员编码和定向注册 ID 遗漏。go test -count=1 -v ./model 通过，版本查询由 8 降到 1。详见 SERVICE_CONTRACTS。下一步核对表归属和多数据库结果。
+
+### R4 · 2026-12-16
+DATA_OWNERSHIP 列出 99 个表名和关联、责任、拆分依赖，未改库。下载路径复用受保护 HTTP 客户端。MySQL 8.0.46 独立临时库 model 包通过。PostgreSQL 第一次会员用例混入上一用例的 8 个活动，改为一例一 schema 后 7 项通过；无业务条件放宽。下一步统一生成回写。
+
+### R5 · 2026-12-16
+model/director_completion.go 与 service/director 图片、视频回写改为同事务，登记失败回滚。对齐页面单次 1–8 个视频，0 仍默认 1，排队及轮询检查状态，校验首尾本地帧归属。pkg/modelclient 限长读取，查询复用连接。导演、归属、模型客户端、视频恢复筛选通过；controller 筛选无测试。网络调用与存储非数据库事务，仍需关注孤立文件与受理未知。下一步前端隔离请求。
+
+### R6 · 2026-12-16
+web/default/src/lib/operation-client.ts 统一运营读写，用户侧支付、比赛和模板等移除对后台写客户端的依赖。修正取消信号串用、目录按账号缓存和登出清理，解除命令菜单依赖环。全量 Lint 首轮 44 个错误，在临时副本检查后逐项修正，未改规则。最终类型检查、全量 Lint（15 条警告）、生产构建通过。下一步复核性能与七套浏览器流程。
+
+### R7 · 2026-12-16
+性能对照记录在 PERFORMANCE_REPORT。活动版本 SQL 8→1，连续目录查询 TCP 连接 2→1，独立鉴权头验证通过。未测线上延迟。下一步跑完整 Go、竞态、依赖门禁和浏览器重启套件。
+
+### R8 · 2026-12-16
+tests/module_boundaries_test.go 增加依赖检查。model/point_ledger.go 恢复注册严格插入，防止与已有积分账户冲突时继续注册。model/migration_regression_test.go 保留重复迁移验证。全仓 Go 和 race 各 11 个测试包通过，MySQL 8 多进程及竞态、5.7 utf8mb4、SQLite、PG17 定向迁移和业务回归通过。七组浏览器首次和重启通过，建账调整后复跑 BASE、SHOP。原始 MySQL 5.7 字符集不能保存中文，见 REGRESSION_REPORT。下一步输出 R9 拆分条件和最终交付。
+
+### R9 · 2026-12-16
+EXTRACTION_PLAN.md 列明未来提取批次、身份映射、接口替换、事务边界、投递补偿、影子读取与回退门槛。实际代码仍为同库模块化单体，未实施远程服务、租户或物理分库。验收范围与限制见 REGRESSION_REPORT.md、REFACTOR_DELIVERY.md。下一步统一人工验收，本轮停止开发。

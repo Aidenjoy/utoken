@@ -14,7 +14,7 @@ import (
 // 余额、额度、折扣、组织、代理、令牌等资金与中转站字段已整体移除。
 type User struct {
 	Id          int            `json:"id" gorm:"primaryKey"`
-	CreatedAt   int64          `json:"createdAt" gorm:"autoCreateTime"`
+	CreatedAt   int64          `json:"createdAt" gorm:"autoCreateTime;index:idx_users_created_at"`
 	UpdatedAt   int64          `json:"updatedAt" gorm:"autoUpdateTime"`
 	LastLoginAt int64          `json:"lastLoginAt"`
 	Username    string         `json:"username" gorm:"uniqueIndex;size:64"`

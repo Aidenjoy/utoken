@@ -87,7 +87,7 @@ export async function contestSuite({
     Name: title, Rules: "Jury and votes", Kind: "holiday", Media: "any",
     Start: now - 30, End: now + 9, VoteStart: now + 9, VoteEnd: now + 19,
     ReviewStart: now + 9, ReviewEnd: now + 19, AnnounceAt: now + 19, CoverID: String(workID),
-    Entries: 1, DailyVotes: 1, VoteWeight: 40, Judges: [1],
+    Entries: 1, DailyVotes: 1, VoteWeight: 40, Judges: [1, 8], MinReviews: 1,
     Criteria: [{ Name: "Quality", Weight: 40 }, { Name: "Originality", Weight: 20 }],
     Awards: [{ Name: prize, Places: 1, ActivityID: activity.ID, Points: 9999 }], Budget: 37,
   };

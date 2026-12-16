@@ -3,8 +3,7 @@ import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { type Row, write } from '@/features/operation/lib/api'
-import { api } from '@/lib/api'
+import { readBusiness, type Row, write } from '@/lib/operation-client'
 import { useAuthStore } from '@/stores/auth-store'
 
 export type Rule = {
@@ -75,15 +74,8 @@ export function useShop<T>(path: string, admin?: number) {
     enabled: !!uid,
     retry: false,
     refetchInterval: !admin && path.startsWith('orders') ? 15000 : false,
-    queryFn: async ({ signal }) => {
-      const { data } = await api.get<{
-        success: boolean
-        message: string
-        data: T
-      }>(prefix(admin) + path, { signal, timeout: 10000 })
-      if (!data.success) throw new Error(data.message)
-      return data.data
-    },
+    queryFn: ({ signal }) =>
+      readBusiness<T>(prefix(admin) + path, { signal, timeout: 10000 }),
   })
 }
 

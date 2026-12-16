@@ -61,7 +61,14 @@ func (p *ImageGenerationService) generateImage(cfg directorCallConfig, req Image
 		return "", errors.New("接口未返回图片")
 	}
 	if result.Data[0].URL != "" {
-		return result.Data[0].URL, nil
+		// 只有外部 URL 需要下载，内联结果已由本地存储处理。
+		remote := result.Data[0].URL
+		stored, err := storeRemoteFileToTOS(remote, fmt.Sprintf("img_%d.png", time.Now().UnixNano()), req.UserID, req.ProjectID)
+		if err != nil {
+			common.SysLog(fmt.Sprintf("director image copy failed user=%d project=%d error=%T", req.UserID, req.ProjectID, err))
+			return remote, nil
+		}
+		return stored, nil
 	}
 	// b64 格式直接转存 TOS
 	data, err := base64.StdEncoding.DecodeString(result.Data[0].B64JSON)
@@ -76,7 +83,7 @@ func (p *ImageGenerationService) generateImage(cfg directorCallConfig, req Image
 // SubmitCharacterImage 提交角色形象图生成任务，customPrompt/size 非空时覆盖默认值
 func (s *ImageGenerationService) SubmitCharacterImage(userID, characterID int, customPrompt, size string) (int, error) {
 	character, err := model.GetDirectorCharacterByID(characterID)
-	if err != nil {
+	if err != nil || character.UserID != userID {
 		return 0, errors.New("角色不存在")
 	}
 	project, _ := model.GetDirectorProjectByID(character.ProjectID)
@@ -109,25 +116,13 @@ func (s *ImageGenerationService) SubmitCharacterImage(userID, characterID int, c
 		Status:      model.DirectorGenStatusProcessing,
 	}
 	projectID := character.ProjectID
-	return s.submit(userID, projectID, gen, prompt, size, nil, func(url string) {
-		model.DB.Model(&model.DirectorCharacter{}).Where("id = ?", characterID).Update("image_url", url)
-		model.DB.Create(&model.DirectorAsset{
-			CreatedAt: time.Now().Unix(),
-			UpdatedAt: time.Now().Unix(),
-			UserID:    userID,
-			ProjectID: &character.ProjectID,
-			Name:      fmt.Sprintf("角色 %s 形象图", character.Name),
-			Type:      "image",
-			Category:  "character",
-			URL:       url,
-		})
-	})
+	return s.submit(userID, projectID, gen, prompt, size, nil, model.DirectorAsset{Name: fmt.Sprintf("角色 %s 形象图", character.Name)})
 }
 
 // SubmitSceneImage 提交场景图生成任务，customPrompt/size 非空时覆盖默认值
 func (s *ImageGenerationService) SubmitSceneImage(userID, sceneID int, customPrompt, size string) (int, error) {
 	scene, err := model.GetDirectorSceneByID(sceneID)
-	if err != nil {
+	if err != nil || scene.UserID != userID {
 		return 0, errors.New("场景不存在")
 	}
 	prompt := strings.TrimSpace(customPrompt)
@@ -158,28 +153,13 @@ func (s *ImageGenerationService) SubmitSceneImage(userID, sceneID int, customPro
 		Status:    model.DirectorGenStatusProcessing,
 	}
 	projectID := scene.ProjectID
-	return s.submit(userID, projectID, gen, prompt, size, refImages, func(url string) {
-		model.DB.Model(&model.DirectorScene{}).Where("id = ?", sceneID).Updates(map[string]any{
-			"image_url": url,
-			"status":    "completed",
-		})
-		model.DB.Create(&model.DirectorAsset{
-			CreatedAt: time.Now().Unix(),
-			UpdatedAt: time.Now().Unix(),
-			UserID:    userID,
-			ProjectID: &scene.ProjectID,
-			Name:      fmt.Sprintf("场景 %s-%s 场景图", scene.Location, scene.Time),
-			Type:      "image",
-			Category:  "scene",
-			URL:       url,
-		})
-	})
+	return s.submit(userID, projectID, gen, prompt, size, refImages, model.DirectorAsset{Name: fmt.Sprintf("场景 %s-%s 场景图", scene.Location, scene.Time)})
 }
 
 // SubmitPropImage 提交道具图生成任务，customPrompt/size 非空时覆盖默认值
 func (s *ImageGenerationService) SubmitPropImage(userID, propID int, customPrompt, size string) (int, error) {
 	prop, err := model.GetDirectorPropByID(propID)
-	if err != nil {
+	if err != nil || prop.UserID != userID {
 		return 0, errors.New("道具不存在")
 	}
 	prompt := strings.TrimSpace(customPrompt)
@@ -210,32 +190,17 @@ func (s *ImageGenerationService) SubmitPropImage(userID, propID int, customPromp
 		Status:    model.DirectorGenStatusProcessing,
 	}
 	projectID := prop.ProjectID
-	return s.submit(userID, projectID, gen, prompt, size, refImages, func(url string) {
-		model.DB.Model(&model.DirectorProp{}).Where("id = ?", propID).Updates(map[string]any{
-			"image_url": url,
-			"status":    "imaged",
-		})
-		model.DB.Create(&model.DirectorAsset{
-			CreatedAt: time.Now().Unix(),
-			UpdatedAt: time.Now().Unix(),
-			UserID:    userID,
-			ProjectID: &prop.ProjectID,
-			Name:      fmt.Sprintf("道具 %s 道具图", prop.Name),
-			Type:      "image",
-			Category:  "prop",
-			URL:       url,
-		})
-	})
+	return s.submit(userID, projectID, gen, prompt, size, refImages, model.DirectorAsset{Name: fmt.Sprintf("道具 %s 道具图", prop.Name)})
 }
 
 // SubmitStoryboardImage 提交分镜首帧图生成任务，customPrompt/size 非空时覆盖默认值
 func (s *ImageGenerationService) SubmitStoryboardImage(userID, storyboardID int, customPrompt, size string) (int, error) {
 	storyboard, err := model.GetDirectorStoryboardDetail(storyboardID)
-	if err != nil {
+	if err != nil || storyboard.UserID != userID {
 		return 0, errors.New("分镜不存在")
 	}
 	episode, err := model.GetDirectorEpisodeByID(storyboard.EpisodeID)
-	if err != nil {
+	if err != nil || episode.UserID != userID {
 		return 0, errors.New("分集不存在")
 	}
 	prompt := strings.TrimSpace(customPrompt)
@@ -254,7 +219,7 @@ func (s *ImageGenerationService) SubmitStoryboardImage(userID, storyboardID int,
 	refImages := make([]string, 0, 4)
 	prompt, refImages, _ = expandMentions(prompt, userID)
 	if len(refImages) == 0 {
-		refImages = collectStoryboardRefs(storyboard, episode)
+		refImages = collectStoryboardRefs(storyboard, episode, userID)
 	}
 	if len(refImages) > 0 {
 		prompt += "，画面中的人物形象严格保持与参考图中角色一致（面容、发型、服装、体态不变），场景环境与场景参考图一致"
@@ -270,28 +235,11 @@ func (s *ImageGenerationService) SubmitStoryboardImage(userID, storyboardID int,
 	projectID := episode.ProjectID
 	episodeID := storyboard.EpisodeID
 	number := storyboard.StoryboardNumber
-	return s.submit(userID, projectID, gen, prompt, size, refImages, func(url string) {
-		model.DB.Model(&model.DirectorStoryboard{}).Where("id = ?", storyboardID).Updates(map[string]any{
-			"first_frame_image": url,
-			"status":            "imaged",
-		})
-		model.DB.Create(&model.DirectorAsset{
-			CreatedAt:    time.Now().Unix(),
-			UpdatedAt:    time.Now().Unix(),
-			UserID:       userID,
-			ProjectID:    &projectID,
-			EpisodeID:    &episodeID,
-			StoryboardID: &storyboardID,
-			Name:         fmt.Sprintf("分镜%d 首帧图", number),
-			Type:         "image",
-			Category:     "storyboard",
-			URL:          url,
-		})
-	})
+	return s.submit(userID, projectID, gen, prompt, size, refImages, model.DirectorAsset{Name: fmt.Sprintf("分镜%d 首帧图", number), EpisodeID: &episodeID})
 }
 
 // submit 创建任务记录并异步执行生成，完成后回写
-func (s *ImageGenerationService) submit(userID, projectID int, gen *model.DirectorImageGeneration, prompt string, size string, refImages []string, apply func(url string)) (int, error) {
+func (s *ImageGenerationService) submit(userID, projectID int, gen *model.DirectorImageGeneration, prompt string, size string, refImages []string, asset model.DirectorAsset) (int, error) {
 	cfg, err := getDirectorImageConfig(userID)
 	if err != nil {
 		return 0, err
@@ -313,32 +261,23 @@ func (s *ImageGenerationService) submit(userID, projectID int, gen *model.Direct
 			ProjectID:       projectID,
 		})
 		if genErr != nil {
-			common.SysError(fmt.Sprintf("云导演图片生成失败: genId=%d, err=%v", genID, genErr))
+			common.SysError(fmt.Sprintf("云导演图片生成失败: genId=%d, err=%T", genID, genErr))
 			updateImageGenFailed(genID, genErr)
 			return
 		}
-		// 转存到 TOS，防止临时链接过期
-		finalURL, storeErr := storeRemoteFileToTOS(remoteURL, fmt.Sprintf("img_%d.png", time.Now().UnixNano()), userID, projectID)
-		if storeErr != nil {
-			common.SysLog(fmt.Sprintf("云导演图片转存失败，使用原始链接: %v", storeErr))
-			finalURL = remoteURL
+		if err := model.CompleteDirectorImage(*gen, asset, remoteURL); err != nil {
+			common.SysError(fmt.Sprintf("director image persistence failed gen=%d error=%T", genID, err))
+			updateImageGenFailed(genID, errors.New("图片已生成但保存失败，请先核对任务"))
+			return
 		}
-		now := time.Now().Unix()
-		model.DB.Model(&model.DirectorImageGeneration{}).Where("id = ?", genID).Updates(map[string]any{
-			"status":       model.DirectorGenStatusSuccess,
-			"image_url":    finalURL,
-			"completed_at": now,
-			"updated_at":   now,
-		})
-		common.SysLog(fmt.Sprintf("云导演图片生成成功: genId=%d, url=%s", genID, finalURL))
-		apply(finalURL)
+		common.SysLog(fmt.Sprintf("云导演图片生成完成: genId=%d", genID))
 	}(gen.ID)
 	return gen.ID, nil
 }
 
 func updateImageGenFailed(genID int, err error) {
 	now := time.Now().Unix()
-	model.DB.Model(&model.DirectorImageGeneration{}).Where("id = ?", genID).Updates(map[string]any{
+	model.DB.Model(&model.DirectorImageGeneration{}).Where("id = ? AND status=?", genID, model.DirectorGenStatusProcessing).Updates(map[string]any{
 		"status":       model.DirectorGenStatusFailed,
 		"error_msg":    err.Error(),
 		"completed_at": now,
@@ -392,15 +331,15 @@ func withProjectStyle(prompt string, projectID int) string {
 
 // collectStoryboardRefs 收集分镜一致性参考图：出镜角色形象图 + 同场景场景图。
 // 拆解未标注出镜角色时回退用本集全部角色
-func collectStoryboardRefs(storyboard *model.DirectorStoryboard, episode *model.DirectorEpisode) []string {
+func collectStoryboardRefs(storyboard *model.DirectorStoryboard, episode *model.DirectorEpisode, userID int) []string {
 	refs := make([]string, 0, 4)
 	appendRef := func(imageURL string) {
 		if strings.TrimSpace(imageURL) == "" {
 			return
 		}
-		u, err := toDataURL(imageURL)
+		u, err := toDataURL(imageURL, userID)
 		if err != nil {
-			common.SysLog(fmt.Sprintf("参考图转换失败，跳过: url=%s, err=%v", imageURL, err))
+			common.SysLog("参考图转换失败，跳过")
 			return
 		}
 		refs = append(refs, u)
@@ -418,7 +357,7 @@ func collectStoryboardRefs(storyboard *model.DirectorStoryboard, episode *model.
 		if imaged >= 3 {
 			break
 		}
-		if strings.TrimSpace(c.ImageURL) != "" {
+		if c.UserID == userID && strings.TrimSpace(c.ImageURL) != "" {
 			appendRef(c.ImageURL)
 			imaged++
 		}
@@ -426,7 +365,7 @@ func collectStoryboardRefs(storyboard *model.DirectorStoryboard, episode *model.
 	var scenes []model.DirectorScene
 	model.DB.Model(episode).Association("Scenes").Find(&scenes)
 	for _, sc := range scenes {
-		if sc.Location == storyboard.Location && strings.TrimSpace(sc.ImageURL) != "" {
+		if sc.UserID == userID && sc.Location == storyboard.Location && strings.TrimSpace(sc.ImageURL) != "" {
 			appendRef(sc.ImageURL)
 			break
 		}
