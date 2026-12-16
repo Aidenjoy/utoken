@@ -42,6 +42,8 @@ interface ChannelFilterBarProps {
   range: ChannelRange
   month: Dayjs
   channelSel: string[]
+  /** 选中渠道的最早数据时刻（秒）；0=无数据，undefined=加载中。 */
+  firstDataAt?: number
   onPresetChange: (preset: ChannelRangePreset) => void
   onMonthChange: (month: Dayjs) => void
   onCustomRangeChange: (range: { start?: Date; end?: Date }) => void
@@ -102,6 +104,16 @@ export function ChannelFilterBar(props: ChannelFilterBarProps) {
           placeholder={t('All Channels')}
           maxVisibleChips={2}
         />
+        {props.firstDataAt != null && (
+          <span className='text-muted-foreground text-xs whitespace-nowrap'>
+            {t('Channel start date: {{date}}', {
+              date:
+                props.firstDataAt > 0
+                  ? dayjs.unix(props.firstDataAt).format('YYYY-MM-DD HH:mm:ss')
+                  : t('No data'),
+            })}
+          </span>
+        )}
         <div className='flex items-center gap-1'>
           {PRESETS.map((preset) => (
             <Button

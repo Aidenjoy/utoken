@@ -1233,6 +1233,7 @@
     "Channel Recalculation": "渠道重算",
     "Channel Receivable": "渠道应收",
     "Channel Received": "渠道实收",
+    "Channel start date: {{date}}": "渠道开始日期：{{date}}",
     "Channel test completed": "渠道测试完成",
     "Channel test mode": "渠道测试模式",
     "Channel type is required": "渠道类型是必填的",

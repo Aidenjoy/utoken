@@ -255,3 +255,75 @@ func TestChannelDashboardChannelIDs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, all, 3)
 }
+
+// TestChannelDashboardFirstDataLookup 两段式最早数据定位：quota_data 按渠道
+// 取最早小时桶，logs 从桶起点向后取首条命中行的精确秒级时间（可跨小时，
+// 覆盖任务提交桶早于完成日志的场景）；notBefore 之前的行不参与；
+// 全部渠道口径排除 channel_id=0；无数据返回 0。
+func TestChannelDashboardFirstDataLookup(t *testing.T) {
+	truncateTables(t)
+	hour := int64(1_700_000_000) - (int64(1_700_000_000) % 3600)
+	quotaSeed := []QuotaData{
+		{UserID: 1, CreatedAt: hour, ChannelID: 3, Quota: 100, Count: 1},
+		{UserID: 1, CreatedAt: hour + 7200, ChannelID: 3, Quota: 100, Count: 1},
+		{UserID: 1, CreatedAt: hour + 3600, ChannelID: 4, Quota: 100, Count: 1},
+		// 任务渠道：提交时刻入桶，完成日志落在后面的小时。
+		{UserID: 1, CreatedAt: hour + 10800, ChannelID: 5, Quota: 100, Count: 1},
+		// 非渠道行不参与全部渠道口径。
+		{UserID: 1, CreatedAt: hour - 3600, ChannelID: 0, Quota: 100, Count: 1},
+	}
+	for i := range quotaSeed {
+		require.NoError(t, DB.Create(&quotaSeed[i]).Error)
+	}
+	logSeed := []Log{
+		{UserId: 1, Type: LogTypeConsume, CreatedAt: hour + 754, ChannelId: 3, Quota: 100},
+		{UserId: 1, Type: LogTypeConsume, CreatedAt: hour + 100, ChannelId: 3, Quota: 100},
+		// 早于渠道 4 首桶的行不得被命中（notBefore 下界）。
+		{UserId: 1, Type: LogTypeConsume, CreatedAt: hour - 500, ChannelId: 4, Quota: 100},
+		{UserId: 1, Type: LogTypeConsume, CreatedAt: hour + 3630, ChannelId: 4, Quota: 100},
+		{UserId: 1, Type: LogTypeConsume, CreatedAt: hour + 12800, ChannelId: 5, Quota: 100},
+		{UserId: 1, Type: LogTypeTopup, CreatedAt: hour - 7200, ChannelId: 0, Quota: 100},
+	}
+	for i := range logSeed {
+		require.NoError(t, LOG_DB.Create(&logSeed[i]).Error)
+	}
+
+	bucket, err := GetChannelDashboardFirstBucket(3)
+	require.NoError(t, err)
+	assert.Equal(t, hour, bucket)
+	at, err := GetChannelFirstLogAt(3, bucket)
+	require.NoError(t, err)
+	assert.Equal(t, hour+100, at)
+
+	bucket, err = GetChannelDashboardFirstBucket(4)
+	require.NoError(t, err)
+	assert.Equal(t, hour+3600, bucket)
+	at, err = GetChannelFirstLogAt(4, bucket)
+	require.NoError(t, err)
+	assert.Equal(t, hour+3630, at)
+
+	// 首桶内无日志时沿 created_at 索引向后跨小时命中。
+	bucket, err = GetChannelDashboardFirstBucket(5)
+	require.NoError(t, err)
+	assert.Equal(t, hour+10800, bucket)
+	at, err = GetChannelFirstLogAt(5, bucket)
+	require.NoError(t, err)
+	assert.Equal(t, hour+12800, at)
+
+	// 全部渠道：排除 channel_id=0 的更早行。
+	bucket, err = GetChannelDashboardFirstBucket(0)
+	require.NoError(t, err)
+	assert.Equal(t, hour, bucket)
+	at, err = GetChannelFirstLogAt(0, bucket)
+	require.NoError(t, err)
+	assert.Equal(t, hour+100, at)
+
+	// 无数据渠道返回 0；有桶无日志时首条日志查询返回 0（由服务层回退桶时间）。
+	bucket, err = GetChannelDashboardFirstBucket(99)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), bucket)
+	require.NoError(t, DB.Create(&QuotaData{UserID: 1, CreatedAt: hour, ChannelID: 6, Quota: 100, Count: 1}).Error)
+	at, err = GetChannelFirstLogAt(6, hour)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), at)
+}

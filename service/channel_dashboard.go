@@ -330,3 +330,41 @@ func buildChannelDashboardChannelDetail(channelID int, start, end int64) (*dto.C
 		DataExportEnabled: common.DataExportEnabled, Start: start, End: end,
 	}, nil
 }
+
+// GetChannelDashboardFirstData 渠道最早数据时间（秒级时间戳，0=无数据）。
+// channelIDs 为空表示全部渠道；多选时取各渠道最早时间的最小值。
+// 性能：不在 logs 大表上按渠道全量排序——先用 quota_data（小时级预聚合、
+// channel_id 有索引）定位最早小时桶，再沿 logs 的 created_at 索引从桶起点
+// 向后取第一条命中行得到精确秒级时间；结果走工作台 TTL 缓存 + singleflight，
+// 同一渠道的高频切换/刷新不会重复落库。
+func GetChannelDashboardFirstData(channelIDs []int) (int64, error) {
+	ids := channelIDs
+	if len(ids) == 0 {
+		ids = []int{0} // 0 = 全部渠道
+	}
+	var first int64
+	for _, id := range ids {
+		v, err := workbenchCached(fmt.Sprintf("channel-dashboard:first:%d", id), func() (any, error) {
+			bucket, err := model.GetChannelDashboardFirstBucket(id)
+			if err != nil || bucket == 0 {
+				return int64(0), err
+			}
+			at, err := model.GetChannelFirstLogAt(id, bucket)
+			if err != nil {
+				return int64(0), err
+			}
+			if at == 0 {
+				at = bucket // 日志已清理时回退小时桶起点
+			}
+			return at, nil
+		})
+		if err != nil {
+			return 0, err
+		}
+		at := v.(int64)
+		if at > 0 && (first == 0 || at < first) {
+			first = at
+		}
+	}
+	return first, nil
+}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
@@ -118,4 +119,19 @@ func GetChannelDashboardChannelDetail(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, data)
+}
+
+// GetChannelDashboardFirstData 渠道最早数据时间：channel_ids 为空表示全部渠道，
+// 多选取各渠道最早时间的最小值；first_data_at=0 表示无数据。不受时间筛选影响。
+func GetChannelDashboardFirstData(c *gin.Context) {
+	channelIDs, ok := parseChannelDashboardChannelIDs(c)
+	if !ok {
+		return
+	}
+	at, err := service.GetChannelDashboardFirstData(channelIDs)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, dto.ChannelDashboardFirstData{FirstDataAt: at})
 }

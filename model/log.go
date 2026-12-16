@@ -1254,6 +1254,27 @@ func SumChannelUpstreamSnapshotTail(channelId int, afterId int) (int64, int64, e
 	}
 }
 
+// GetChannelFirstLogAt 渠道首条日志的精确时间（秒）。notBefore 为 quota_data
+// 定位的最早小时桶起点：沿 created_at 索引从该时刻向后取第一条命中行，
+// 避免在 logs 大表上按渠道全量排序。channelID==0 表示全部真实渠道。
+// 无命中返回 0（日志已清理等场景由调用方回退小时桶时间）。
+func GetChannelFirstLogAt(channelID int, notBefore int64) (int64, error) {
+	tx := LOG_DB.Model(&Log{}).Where("created_at >= ?", notBefore)
+	if channelID > 0 {
+		tx = tx.Where("channel_id = ?", channelID)
+	} else {
+		tx = tx.Where("channel_id > 0")
+	}
+	var times []int64
+	if err := tx.Order("created_at ASC").Limit(1).Pluck("created_at", &times).Error; err != nil {
+		return 0, err
+	}
+	if len(times) == 0 {
+		return 0, nil
+	}
+	return times[0], nil
+}
+
 func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, upstreamRequestId string, taskID string, status string) (logs []*Log, total int64, err error) {
 	tx, err := applyLogListFilters(LOG_DB, LogListFilter{
 		LogType:           logType,

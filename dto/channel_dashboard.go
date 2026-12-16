@@ -37,6 +37,12 @@ type ChannelDashboardOverview struct {
 	End               int64                        `json:"end"`
 }
 
+// ChannelDashboardFirstData 渠道最早数据时间（秒级时间戳）；0 表示无数据。
+// 不受看板时间筛选影响，始终为该渠道（多选时取最小）的首条数据时刻。
+type ChannelDashboardFirstData struct {
+	FirstDataAt int64 `json:"first_data_at"`
+}
+
 // ChannelDashboardChannelRow 渠道明细行（含渠道名与类型，类型值与 channels.type 一致）。
 type ChannelDashboardChannelRow struct {
 	ChannelID   int    `json:"channel_id"`

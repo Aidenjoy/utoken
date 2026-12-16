@@ -569,6 +569,7 @@ func SetApiRouter(router *gin.Engine) {
 			operationsRoute.GET("/channel-dashboard/overview", controller.GetChannelDashboardOverview)
 			operationsRoute.GET("/channel-dashboard/channels", controller.GetChannelDashboardChannels)
 			operationsRoute.GET("/channel-dashboard/channel-detail", controller.GetChannelDashboardChannelDetail)
+			operationsRoute.GET("/channel-dashboard/first-data", controller.GetChannelDashboardFirstData)
 		}
 
 		apiRouter.GET("/v2/releases/latest", publicReadCORS, controller.LatestReleaseFiles)

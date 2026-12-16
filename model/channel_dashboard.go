@@ -1,5 +1,7 @@
 package model
 
+import "database/sql"
+
 // 渠道看板聚合：回答「这个渠道向用户收了多少 / 上游付了多少 / 利润多少」。
 //
 // 数据源为主库 quota_data（消费日志的小时级预聚合，created_at/channel_id 有索引），
@@ -112,6 +114,22 @@ func GetChannelDashboardChannelUsers(f WorkbenchFilter) ([]ChannelDashboardUserR
 	query = applyWorkbenchFilter(query, f)
 	err := query.Find(&rows).Error
 	return rows, err
+}
+
+// GetChannelDashboardFirstBucket 渠道最早数据所在的小时桶起点（quota_data.created_at）。
+// channelID>0 走 channel_id 索引取 MIN；channelID==0 表示全部渠道，沿 created_at
+// 索引取第一条真实渠道行。无数据返回 0。供两段式首条日志定位使用，
+// 避免在 logs 大表上按渠道全量排序。
+func GetChannelDashboardFirstBucket(channelID int) (int64, error) {
+	var bucket sql.NullInt64
+	query := DB.Table("quota_data")
+	if channelID > 0 {
+		query = query.Select("MIN(created_at)").Where("channel_id = ?", channelID)
+	} else {
+		query = query.Select("created_at").Where("channel_id > 0").Order("created_at ASC").Limit(1)
+	}
+	err := query.Scan(&bucket).Error
+	return bucket.Int64, err
 }
 
 // ChannelDashboardChannelBrief 渠道展示信息（名称 + 类型）。

@@ -27,7 +27,11 @@ import { SectionPageLayout } from '@/components/layout'
 import { PanelWrapper } from '@/features/dashboard/components/ui/panel-wrapper'
 import dayjs from '@/lib/dayjs'
 
-import { getChannelDashboardChannels, getChannelDashboardOverview } from './api'
+import {
+  getChannelDashboardChannels,
+  getChannelDashboardFirstData,
+  getChannelDashboardOverview,
+} from './api'
 import { ChannelDrilldown } from './components/channel-drilldown'
 import { ChannelFilterBar } from './components/channel-filter-bar'
 import { ChannelLogExportActions } from './components/channel-log-export-actions'
@@ -97,6 +101,22 @@ export function ChannelDashboard() {
     placeholderData: (previous) => previous,
   })
 
+  // 渠道开始日期：选中渠道（未选为全部）的最早数据时刻，与时间筛选无关；
+  // 后端 5 分钟 TTL 缓存，前端 staleTime 同口径，切换渠道不重复打库。
+  const firstData = useQuery({
+    queryKey: ['channel-dashboard-first-data', channelIds],
+    queryFn: async () => {
+      const result = await getChannelDashboardFirstData(channelIds)
+      if (!result.success) {
+        toast.error(result.message || t('Failed to load records'))
+        return undefined
+      }
+      return result.data
+    },
+    placeholderData: (previous) => previous,
+    staleTime: 5 * 60 * 1000,
+  })
+
   const exportDisabled =
     overview.data?.data_export_enabled === false ||
     channels.data?.data_export_enabled === false
@@ -152,6 +172,7 @@ export function ChannelDashboard() {
             range={range}
             month={month}
             channelSel={channelSel}
+            firstDataAt={firstData.data?.first_data_at}
             onPresetChange={applyPreset}
             onMonthChange={applyMonth}
             onCustomRangeChange={applyCustomRange}

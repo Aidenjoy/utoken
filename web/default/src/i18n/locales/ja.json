@@ -1233,6 +1233,7 @@
     "Channel Recalculation": "チャネル再計算",
     "Channel Receivable": "チャネル請求額",
     "Channel Received": "チャネル実収",
+    "Channel start date: {{date}}": "チャネル開始日時：{{date}}",
     "Channel test completed": "チャネルテストが完了しました",
     "Channel test mode": "チャネルテストモード",
     "Channel type is required": "チャネルタイプが必要です",

@@ -86,6 +86,11 @@ export interface ChannelDashboardChannelDetail {
   end: number
 }
 
+/** 渠道最早数据时刻（秒级时间戳）；0 表示无数据。不受看板时间筛选影响。 */
+export interface ChannelDashboardFirstData {
+  first_data_at: number
+}
+
 /** 时间范围（秒级时间戳），半开区间 [start, end)；0 表示该侧无界。 */
 export interface ChannelRange {
   start: number
@@ -108,4 +113,10 @@ export interface ChannelDashboardChannelDetailResponse {
   success: boolean
   message: string
   data?: ChannelDashboardChannelDetail
+}
+
+export interface ChannelDashboardFirstDataResponse {
+  success: boolean
+  message: string
+  data?: ChannelDashboardFirstData
 }

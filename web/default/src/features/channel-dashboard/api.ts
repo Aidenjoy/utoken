@@ -21,6 +21,7 @@ import { api } from '@/lib/api'
 import type {
   ChannelDashboardChannelDetailResponse,
   ChannelDashboardChannelsResponse,
+  ChannelDashboardFirstDataResponse,
   ChannelDashboardOverviewResponse,
   ChannelRange,
 } from './types'
@@ -67,5 +68,14 @@ export async function getChannelDashboardChannelDetail(
       },
     }
   )
+  return res.data
+}
+
+export async function getChannelDashboardFirstData(
+  channelIds: number[]
+): Promise<ChannelDashboardFirstDataResponse> {
+  const res = await api.get('/api/operations/channel-dashboard/first-data', {
+    params: channelIds.length > 0 ? { channel_ids: channelIds.join(',') } : {},
+  })
   return res.data
 }

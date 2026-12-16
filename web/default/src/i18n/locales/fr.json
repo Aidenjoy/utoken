@@ -1233,6 +1233,7 @@
     "Channel Recalculation": "Recalcul du canal",
     "Channel Receivable": "Créance canal",
     "Channel Received": "Reçu canal",
+    "Channel start date: {{date}}": "Date de début du canal : {{date}}",
     "Channel test completed": "Test du canal terminé",
     "Channel test mode": "Mode de test des canaux",
     "Channel type is required": "Le type de canal est requis",

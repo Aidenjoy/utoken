@@ -1233,6 +1233,7 @@
     "Channel Recalculation": "Пересчёт канала",
     "Channel Receivable": "Начисления канала",
     "Channel Received": "Получено каналом",
+    "Channel start date: {{date}}": "Дата начала канала: {{date}}",
     "Channel test completed": "Тест канала завершён",
     "Channel test mode": "Режим проверки каналов",
     "Channel type is required": "Тип канала обязателен",
