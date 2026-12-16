@@ -94,7 +94,7 @@
 ```sh
 GOCACHE=/private/tmp/utoken-agent-go-cache GOPROXY=off go test ./model ./controller ./middleware ./router -run 'TestDesktop|TestTokenScope' -count=1
 
-cd web/default
+cd web
 bun run typecheck
 ../node_modules/.bin/oxlint -c .oxlintrc.json src/features/profile/components/profile-security-card.tsx
 ../node_modules/.bin/oxfmt --check src/features/profile/components/profile-security-card.tsx

@@ -8,9 +8,8 @@ upload
 build
 *.db-journal
 logs
-web/default/dist
-web/node_modules
 web/dist
+web/node_modules
 .env
 .env.server
 one-api
@@ -47,7 +46,7 @@ service/relayconvert/chat_responses_live_local_test.go
 service/openaicompat/chat_responses_live_local_test.go
 
 # Auto-generated i18n diagnostic reports
-web/default/src/i18n/locales/_reports/*.untranslated.json
+web/src/i18n/locales/_reports/*.untranslated.json
 
 # 内部私有文档，不入库
 yun/

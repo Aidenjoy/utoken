@@ -255,7 +255,7 @@ GOCACHE=/tmp/utoken-history-go-cache go test ./controller \
 ## 10. 消耗展示调整验证
 
 - 保留原日志字段、认证和分页；只增加展示 DTO、读取历史 billing_source 所需的内部 other 字段，后者 `json:"-"` 不输出。
-- 新展示对应 `web/default/src/features/usage-logs/lib/format.ts:getLogCharges`、`web/default/src/lib/format.ts:formatSubscriptionPoints` 及 `web/default/src/lib/currency.ts` 的换算口径；没有修改 Web UI 或计费代码。
+- 新展示对应 `web/src/features/usage-logs/lib/format.ts:getLogCharges`、`web/src/lib/format.ts:formatSubscriptionPoints` 及 `web/src/lib/currency.ts` 的换算口径；没有修改 Web UI 或计费代码。
 - 已有桌面日志、登录、会话及脱敏聚焦回归通过。额外使用 `/tmp` 临时程序和纯内存 SQLite，实际调用 HTTP handler 验证 USD、CNY、CUSTOM、TOKENS 下的钱包/订阅/历史订阅回退，并验证原始数据库值不变；没有新增仓库单元测试。
 
 ## 11. 对应请求的用户输入

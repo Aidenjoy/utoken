@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Fixture mirrors the production embed layout (web/default/dist) so SetWebRouter
+// Fixture mirrors the production embed layout (web/dist) so SetWebRouter
 // resolves it with the same prefix used for the real frontend build.
 //
-//go:embed web/default/dist/index.html web/default/dist/static/js/index.aaaaaaaa.js
+//go:embed web/dist/index.html web/dist/static/js/index.aaaaaaaa.js
 var testWebDist embed.FS
 
 // TestWebRouterMissingAssetReturns404NotIndexHTML 回归：滚动升级混版窗口内，

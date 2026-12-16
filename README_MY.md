@@ -2,7 +2,7 @@
 
 安装 Go 依赖
 ```
-运行前需要在 web/default 下面创建 dist/index.html，写入<!DOCTYPE html><html><body></body></html>
+运行前需要在 web 下面创建 dist/index.html，写入<!DOCTYPE html><html><body></body></html>
 
 go mod download
 ```
@@ -35,7 +35,7 @@ go build -o new-api
 
 新版前端 (default)
 ```
-cd web/default
+cd web
 bun install   # 使用 bun 安装新版前端依赖
 
 # 修改 rsbuild.config.ts 在 host: '0.0.0.0' 下面添加 port: 8000 防止端口冲突
@@ -51,7 +51,7 @@ bun run build
 编译项目
 ```
 # 1. 构建前端静态资源
-cd web/default
+cd web
 bun install
 bun run build
 cd ../..

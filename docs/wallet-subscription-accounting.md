@@ -18,7 +18,7 @@
 - `model/subscription.go`：第三方支付订单完成及钱包购买在各自事务内累计购买金额。
 - `service/text_quota.go`、`service/quota.go`、`service/task_billing.go`、`service/violation_fee.go`、`relay/mjproxy_handler.go`：按照实际资金来源统计，订阅调用不累计钱包金额。
 - `controller/user.go`：self 接口返回套餐调用次数。
-- `web/default/src/features/wallet/` 及各语言包：展示独立套餐请求数。
+- `web/src/features/wallet/` 及各语言包：展示独立套餐请求数。
 
 ## 4. 关键代码及公式
 

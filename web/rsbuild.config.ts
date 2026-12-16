@@ -83,7 +83,7 @@ export default defineConfig(({ envMode }) => {
       // crash old SPA sessions that lazy-load a mixed old/new module graph.
       //
       // Production builds only: `dist/` is also the source of the backend's
-      // `//go:embed web/default/dist`. Dev serves from memory and never emits here,
+      // `//go:embed web/dist`. Dev serves from memory and never emits here,
       // but cleaning it anyway empties the directory and breaks `go run main.go`
       // ("cannot embed directory ... contains no embeddable files"), which leaves
       // the dev proxy without a backend and every /api call failing with 5xx.

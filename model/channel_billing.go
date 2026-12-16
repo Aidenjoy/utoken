@@ -44,7 +44,7 @@ type ChannelBillingFilter struct {
 	End        int64
 }
 
-// 模型类型分类口径与前端 web/default/src/lib/model-category.ts（价格页与本页
+// 模型类型分类口径与前端 web/src/lib/model-category.ts（价格页与本页
 // 共用同一套分类）保持一致：模式均为纯子串、视频优先于图片。修改时必须两处
 // 同步，否则同一模型在价格页与渠道账单会落进不同类型。
 var (

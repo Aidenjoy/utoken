@@ -23,7 +23,7 @@ step() {
 }
 
 step 1 "安装前端依赖 (bun install)"
-cd "$APP_DIR/web/default"
+cd "$APP_DIR/web"
 "${BUILD_LIMIT[@]}" bun install
 echo "[OK] 前端依赖安装完成"
 

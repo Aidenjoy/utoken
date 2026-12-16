@@ -1,4 +1,4 @@
-WEB_DIR = ./web/default
+WEB_DIR = ./web
 API_DIR = .
 DEV_WEB_DEFAULT_PORT ?= 5173
 DEV_COMPOSE_FILE = docker-compose.dev.yml
@@ -14,8 +14,8 @@ all: build-web start-api
 
 build-web:
 	@echo "Building default web..."
-	@cd ./web && bun install --frozen-lockfile
-	@cd $(WEB_DIR) && DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$(cat ../../VERSION) bun run build
+	@cd $(WEB_DIR) && bun install --frozen-lockfile
+	@cd $(WEB_DIR) && DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$$(cat ../VERSION) bun run build
 
 start-api:
 	@echo "Starting api dev server..."
@@ -32,7 +32,7 @@ dev-api-rebuild:
 dev-web:
 	@echo "Starting default web dev server..."
 	@echo "Default web: http://localhost:$(DEV_WEB_DEFAULT_PORT)"
-	@cd ./web && bun install --filter ./default
+	@cd $(WEB_DIR) && bun install
 	@cd $(WEB_DIR) && bun run dev -- --host 0.0.0.0 --port $(DEV_WEB_DEFAULT_PORT)
 
 dev: dev-api dev-web

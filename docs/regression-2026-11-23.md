@@ -81,10 +81,10 @@ Browser Use 插件因额度不足无法执行，本地浏览器桥接也超时�
 
 | 文件 | 改动 |
 |---|---|
-| `web/default/src/features/playground/hooks/use-playground-state.ts` | 恢复父版本的本地消息加载/保存逻辑；服务端模式可显式关闭本地历史读写 |
-| `web/default/src/features/playground/index.tsx` | 原本地模式作为默认；服务端模式组件独立，复用同一原模型请求和界面处理逻辑 |
-| `web/default/src/routes/_authenticated/playground/index.tsx` | 仅 `history=server` 参数启用同步 UI，原链接和 prompt 参数保留 |
-| `web/default/src/lib/frontend-cache.ts` | UI 缓存清理保留本地聊天记录及 `conversation-draft-v1:*` 草稿 |
+| `web/src/features/playground/hooks/use-playground-state.ts` | 恢复父版本的本地消息加载/保存逻辑；服务端模式可显式关闭本地历史读写 |
+| `web/src/features/playground/index.tsx` | 原本地模式作为默认；服务端模式组件独立，复用同一原模型请求和界面处理逻辑 |
+| `web/src/routes/_authenticated/playground/index.tsx` | 仅 `history=server` 参数启用同步 UI，原链接和 prompt 参数保留 |
+| `web/src/lib/frontend-cache.ts` | UI 缓存清理保留本地聊天记录及 `conversation-draft-v1:*` 草稿 |
 | `controller/ark_asset_test.go` | 修正一个过时预期：GroupId 可省略，缺渠道绑定时是 ChannelBindingRequired，不是 InvalidParameter；没有修改素材业务实现 |
 | `controller/desktop_auth_test.go` | 增强现有 90 天、换取 Cookie 后可用、撤销后拒绝的回归断言 |
 | `docs/conversation-history.md`、`docs/desktop-usage-logs.md` | 更新入口和验证状态 |
@@ -104,7 +104,7 @@ Browser Use 插件因额度不足无法执行，本地浏览器桥接也超时�
 先完成两套前端构建，再运行 Go 全仓库测试/主程序构建。主程序通过 go:embed 读取 dist，不能与清理 dist 的前端构建并行。本轮发现的并行构建 setup failure 已按此顺序串行重跑，最终无失败。
 
 ```bash
-# web/default
+# web
 bun test ./src
 bun run typecheck
 bun run build

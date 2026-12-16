@@ -1,6 +1,6 @@
 # 跨设备会话历史：实现与验收报告
 
-日期：2026-11-23。发布兼容更新：默认 `/playground` 保留原本地历史及聊天行为；服务端同步页面通过 `/playground?history=server` 显式启用。实现范围：`web/default` 的 Playground 文本聊天、共享服务端历史 API、Electron 可选共享服务器模式。**classic 主题和仓库之外的 Agent 客户端没有接入新历史 UI，不能把它们计为已支持同步。** 本报告不代表已完成 Mac/Windows 实机验收。
+日期：2026-11-23。发布兼容更新：默认 `/playground` 保留原本地历史及聊天行为；服务端同步页面通过 `/playground?history=server` 显式启用。实现范围：`web` 的 Playground 文本聊天、共享服务端历史 API、Electron 可选共享服务器模式。**classic 主题和仓库之外的 Agent 客户端没有接入新历史 UI，不能把它们计为已支持同步。** 本报告不代表已完成 Mac/Windows 实机验收。
 
 ## 1. 原有结构与检查结果
 
@@ -22,13 +22,13 @@
 | `router/api-router.go` | 三条独立历史路由 |
 | `controller/conversation_test.go` | 双凭证/双用户、Cookie、分页、续写、幂等、越权、冲突、DB 故障的隔离 HTTP 测试 |
 | `model/conversation_test.go` | 长结构化消息往返、幂等迁移、失败事务回滚 |
-| `web/default/src/features/playground/hooks/use-history.ts` | 服务端分页、增量保存、账号缓存、重试和冲突副本恢复 |
-| `web/default/src/features/playground/hooks/use-playground-state.ts` | 默认恢复原本地消息与配置状态；独立服务端模式关闭本地历史读写 |
-| `web/default/src/features/playground/index.tsx` | 接入历史，按账号重新挂载消息状态，加载时禁止发送 |
-| `web/default/src/features/playground/components/chat/history-bar.tsx` | 历史选择、列表分页、刷新、新会话、消息分页及失败恢复 |
-| `web/default/src/features/playground/components/chat/playground-chat.tsx` | 可展开原来只显示最近 24 条的历史，不再让更早消息无法查看 |
-| `web/default/src/features/playground/lib/storage/history-draft.ts`、对应 `.test.ts` | 缓存归属及格式校验、中断响应恢复为 error、未知扩展字段保留 |
-| `web/default/src/i18n/locales/{en,zh,zh-TW,fr,ja,ru,vi}.json` | 新历史 UI 翻译，经技能规定脚本写入、sync 校验 |
+| `web/src/features/playground/hooks/use-history.ts` | 服务端分页、增量保存、账号缓存、重试和冲突副本恢复 |
+| `web/src/features/playground/hooks/use-playground-state.ts` | 默认恢复原本地消息与配置状态；独立服务端模式关闭本地历史读写 |
+| `web/src/features/playground/index.tsx` | 接入历史，按账号重新挂载消息状态，加载时禁止发送 |
+| `web/src/features/playground/components/chat/history-bar.tsx` | 历史选择、列表分页、刷新、新会话、消息分页及失败恢复 |
+| `web/src/features/playground/components/chat/playground-chat.tsx` | 可展开原来只显示最近 24 条的历史，不再让更早消息无法查看 |
+| `web/src/features/playground/lib/storage/history-draft.ts`、对应 `.test.ts` | 缓存归属及格式校验、中断响应恢复为 error、未知扩展字段保留 |
+| `web/src/i18n/locales/{en,zh,zh-TW,fr,ja,ru,vi}.json` | 新历史 UI 翻译，经技能规定脚本写入、sync 校验 |
 | `electron/server-origin.js`、对应 `.test.js` | 共享服务器配置验证，远程只接受 HTTPS origin，保留本机 HTTP 开发支持 |
 | `electron/main.js`、`electron/package.json` | 配置共享模式时加载共享站点并复用原登录；将解析模块纳入包 |
 | `docs/conversation-history.md`、`docs/conversation-openapi.json` | 本报告及可导入 Apifox 的独立接口说明 |
