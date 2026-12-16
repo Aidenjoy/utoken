@@ -486,7 +486,7 @@ export function ApiKeysMutateDrawer({
                                   'The video model and 4K setting cannot be changed after creation'
                                 )
                               : t(
-                                  'When enabled, this Key only accepts requests explicitly set to 4K'
+                                  'This Key can still use lower resolutions when 4K is enabled.'
                                 )}
                           </FormDescription>
                         </div>

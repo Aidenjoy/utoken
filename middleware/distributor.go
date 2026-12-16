@@ -177,7 +177,7 @@ func Distribute() func(c *gin.Context) {
 				// 智能素材（yun- 引用）在此处解析、同步并改写为真实上游 ID。
 				if isVideoSubmitPath(c.Request.URL.Path) && c.Request.Method == http.MethodPost {
 					if c.GetInt("token_id") > 0 {
-						// B端视频 Key 使用创建时保存的渠道快照，并严格校验模型和 4K 档位。
+						// B 端视频 Key 使用创建时保存的渠道快照，校验绑定模型和 4K 权限。
 						if validationErr := validateVideoTokenRequest(c, modelRequest.Model, requiredResolution); validationErr != nil {
 							abortWithOpenAiMessage(c, http.StatusBadRequest, validationErr.Error())
 							return

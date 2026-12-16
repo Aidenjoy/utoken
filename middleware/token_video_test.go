@@ -68,21 +68,19 @@ func TestValidateVideoTokenRequest(t *testing.T) {
 			resolution: "1080p",
 		},
 		{
-			name:       "4k key rejects omitted resolution",
+			name:       "4k key accepts omitted resolution",
 			keyType:    model.TokenKeyTypeVideo,
 			videoModel: "doubao-seedance-2-0",
 			video4K:    true,
 			modelName:  "doubao-seedance-2-0",
-			wantError:  true,
 		},
 		{
-			name:       "4k key rejects ordinary resolution",
+			name:       "4k key accepts ordinary resolution",
 			keyType:    model.TokenKeyTypeVideo,
 			videoModel: "doubao-seedance-2-0",
 			video4K:    true,
 			modelName:  "doubao-seedance-2-0",
 			resolution: "1080p",
-			wantError:  true,
 		},
 		{
 			name:       "4k key accepts normalized explicit 4k",

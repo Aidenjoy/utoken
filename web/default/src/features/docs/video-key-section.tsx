@@ -33,7 +33,7 @@ export function buildVideoKeySection(t: DocsTranslate): DocSection {
         <P>
           <DocText
             text={t(
-              'When calling, `model` must match the model bound to the Key; Keys with 4K support enabled must pass `resolution: "4k"`, and Keys without it must not.'
+              'Set `model` to the model bound to the Key. You can omit `resolution` or request a lower resolution with any video Key. Only Keys with 4K enabled accept `resolution: "4k"`.'
             )}
           />
         </P>
@@ -42,7 +42,7 @@ export function buildVideoKeySection(t: DocsTranslate): DocSection {
         </P>
         <Note>
           {t(
-            'The model and 4K tier cannot be changed after creation; mismatched requests fail directly — the model is not swapped and the resolution is not downgraded automatically.'
+            'You cannot change the model or 4K setting after creation. The gateway rejects unsupported requests without switching models or lowering the resolution.'
           )}
         </Note>
         <Note>
