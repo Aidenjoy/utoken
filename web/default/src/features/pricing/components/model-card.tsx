@@ -75,6 +75,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     props.model.billing_mode === 'tiered_expr' &&
     Boolean(props.model.billing_expr)
   const hasCachedPrice = isTokenBased && props.model.cache_ratio != null
+  const hasCacheWritePrice =
+    isTokenBased && props.model.create_cache_ratio != null
   const seedreamPrices = getSeedreamPrices(props.model)
   const seedanceTiers = getSeedanceTiers(props.model)
   const wanTiers = getWanTiers(props.model)
@@ -101,11 +103,9 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       ),
       discount: unitDiscount,
     })
-  const seedModeLabel = seedreamPrices
-    ? t('Seedream')
-    : seedanceTiers
-      ? t('Seedance')
-      : null
+  let seedModeLabel: string | null = null
+  if (seedreamPrices) seedModeLabel = t('Seedream')
+  else if (seedanceTiers) seedModeLabel = t('Seedance')
   const dynamicSummary = isDynamicPricing
     ? getDynamicPricingSummary(props.model, {
         tokenUnit,
@@ -123,6 +123,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const bottomTags = [...endpoints.slice(0, 2), ...tags.slice(0, 2)]
   const hiddenCount =
     Math.max(endpoints.length - 2, 0) + Math.max(tags.length - 2, 0)
+
+  let billingModeLabel = t('Per Request')
+  if (wanTiers) billingModeLabel = t('Per-second pricing')
+  else if (seedreamPrices) billingModeLabel = t('Per-image pricing')
+  else if (isTokenBased) billingModeLabel = t('Token-based')
 
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -392,6 +397,35 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             </span>
           </span>
         )}
+        {hasCacheWritePrice && (
+          <span className='text-muted-foreground/60 whitespace-nowrap'>
+            {t('Cache Write')}{' '}
+            <span className='font-mono'>
+              <DiscountedPrice
+                ratio={discount}
+                original={formatPrice(
+                  props.model,
+                  'create_cache',
+                  tokenUnit,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup
+                )}
+                discounted={formatPrice(
+                  props.model,
+                  'create_cache',
+                  tokenUnit,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup,
+                  discount
+                )}
+              />
+            </span>
+          </span>
+        )}
       </>
     )
   } else {
@@ -476,13 +510,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       <div className='mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 sm:mt-4'>
         <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
           <span className='text-muted-foreground text-xs font-medium'>
-            {wanTiers
-              ? t('Per-second pricing')
-              : seedreamPrices
-                ? t('Per-image pricing')
-                : isTokenBased
-                  ? t('Token-based')
-                  : t('Per Request')}
+            {billingModeLabel}
           </span>
           {wanTiers && (
             <StatusBadge

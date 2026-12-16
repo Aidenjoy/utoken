@@ -41,10 +41,16 @@ import {
 } from './seed-price'
 
 /**
- * Which column / slot a billing row feeds: `input`, `output` and `cached` map
- * onto the language-model table columns, `item` stays a stacked billing row.
+ * Which column / slot a billing row feeds: `input`, `output`, `cached` and
+ * `cacheWrite` map onto the language-model table columns, `item` stays a
+ * stacked billing row.
  */
-export type OverviewPriceField = 'input' | 'output' | 'cached' | 'item'
+export type OverviewPriceField =
+  | 'input'
+  | 'output'
+  | 'cached'
+  | 'cacheWrite'
+  | 'item'
 
 export type OverviewPriceRow = {
   field: OverviewPriceField
@@ -86,6 +92,7 @@ function fieldForDynamicEntry(field: string): OverviewPriceField {
   if (field === 'inputPrice') return 'input'
   if (field === 'outputPrice') return 'output'
   if (field === 'cacheReadPrice') return 'cached'
+  if (field === 'cacheCreatePrice') return 'cacheWrite'
   return 'item'
 }
 
@@ -355,6 +362,39 @@ export function getModelOverviewPriceInfo(
               formatPrice(
                 model,
                 'cache',
+                tokenUnit,
+                false,
+                priceRate,
+                usdExchangeRate,
+                undefined,
+                discount
+              )
+            )
+          : null
+      )
+    }
+    if (model.create_cache_ratio != null) {
+      pushRow(
+        {
+          field: 'cacheWrite',
+          labelKey: 'Cache Write',
+          sub: tokenSub,
+          value: stripTrailingZeros(
+            formatPrice(
+              model,
+              'create_cache',
+              tokenUnit,
+              false,
+              priceRate,
+              usdExchangeRate
+            )
+          ),
+        },
+        hasDiscount
+          ? stripTrailingZeros(
+              formatPrice(
+                model,
+                'create_cache',
                 tokenUnit,
                 false,
                 priceRate,

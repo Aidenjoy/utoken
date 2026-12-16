@@ -49,7 +49,7 @@ import {
   isSeedreamBillingModel,
   isWanBillingModel,
 } from '../lib/seed-price'
-import type { PricingModel, TokenUnit } from '../types'
+import type { PricingModel, PriceType, TokenUnit } from '../types'
 import { DiscountBadge, DiscountedPrice } from './discounted-price'
 
 // ----------------------------------------------------------------------------
@@ -77,6 +77,100 @@ export function usePricingColumns(
   } = options
 
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
+
+  const cachePriceCell = (
+    model: PricingModel,
+    dynamicField: string,
+    priceType: PriceType,
+    ratio: number | null | undefined
+  ) => {
+    const discount = sanitizeDiscountRatio(model.site_discount)
+    const dynamicSummary = getDynamicPricingSummary(model, {
+      tokenUnit,
+      showRechargePrice,
+      priceRate,
+      usdExchangeRate,
+      groupRatioMultiplier: getDynamicDisplayGroupRatio(model, selectedGroup),
+      discount,
+    })
+
+    if (dynamicSummary) {
+      if (dynamicSummary.isSpecialExpression) {
+        return (
+          <span className='text-muted-foreground/50 text-xs'>
+            {t('Special billing expression')}
+          </span>
+        )
+      }
+
+      const entry = dynamicSummary.entries.find(
+        (item) => item.field === dynamicField
+      )
+      if (!entry) {
+        return <span className='text-muted-foreground/30 text-xs'>—</span>
+      }
+
+      return (
+        <div className='max-w-full min-w-0'>
+          <span className='font-mono text-sm tabular-nums'>
+            <DiscountedPrice
+              ratio={discount}
+              original={stripTrailingZeros(entry.originalFormatted)}
+              discounted={stripTrailingZeros(entry.formatted)}
+            />
+          </span>
+          <div className='text-muted-foreground/50 text-[10px]'>
+            / {tokenUnitLabel}
+          </div>
+        </div>
+      )
+    }
+
+    if (
+      !isTokenBasedModel(model) ||
+      ratio == null ||
+      isSeedreamBillingModel(model) ||
+      isWanBillingModel(model)
+    ) {
+      return <span className='text-muted-foreground/30 text-xs'>—</span>
+    }
+
+    return (
+      <div className='max-w-full min-w-0'>
+        <span className='font-mono text-sm tabular-nums'>
+          <DiscountedPrice
+            ratio={discount}
+            original={stripTrailingZeros(
+              formatPrice(
+                model,
+                priceType,
+                tokenUnit,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                selectedGroup
+              )
+            )}
+            discounted={stripTrailingZeros(
+              formatPrice(
+                model,
+                priceType,
+                tokenUnit,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                selectedGroup,
+                discount
+              )
+            )}
+          />
+        </span>
+        <div className='text-muted-foreground/50 text-[10px]'>
+          / {tokenUnitLabel}
+        </div>
+      </div>
+    )
+  }
 
   return [
     // Model column
@@ -118,11 +212,12 @@ export function usePricingColumns(
       cell: ({ row }) => {
         const isTokenBased = row.original.quota_type === QUOTA_TYPE_VALUES.TOKEN
         const isWan = isWanBillingModel(row.original)
-        const seedMode = isSeedreamBillingModel(row.original)
-          ? t('Seedream')
-          : isSeedanceBillingModel(row.original)
-            ? t('Seedance')
-            : null
+        let seedMode: string | null = null
+        if (isSeedreamBillingModel(row.original)) seedMode = t('Seedream')
+        else if (isSeedanceBillingModel(row.original)) seedMode = t('Seedance')
+        let variant: 'orange' | 'info' | 'neutral' = 'neutral'
+        if (isWan) variant = 'orange'
+        else if (isTokenBased || seedMode) variant = 'info'
         return (
           <StatusBadge
             label={
@@ -130,9 +225,7 @@ export function usePricingColumns(
                 ? t('Wan')
                 : seedMode || (isTokenBased ? t('Token') : t('Request'))
             }
-            variant={
-              isWan ? 'orange' : isTokenBased || seedMode ? 'info' : 'neutral'
-            }
+            variant={variant}
             copyable={false}
             className='-ml-1.5'
           />
@@ -396,102 +489,28 @@ export function usePricingColumns(
     {
       id: 'cached_price',
       header: t('Cached'),
-      cell: ({ row }) => {
-        const model = row.original
-        const discount = sanitizeDiscountRatio(model.site_discount)
-        const dynamicSummary = getDynamicPricingSummary(model, {
-          tokenUnit,
-          showRechargePrice,
-          priceRate,
-          usdExchangeRate,
-          groupRatioMultiplier: getDynamicDisplayGroupRatio(
-            model,
-            selectedGroup
-          ),
-          discount,
-        })
+      cell: ({ row }) =>
+        cachePriceCell(
+          row.original,
+          'cacheReadPrice',
+          'cache',
+          row.original.cache_ratio
+        ),
+      size: 110,
+      enableSorting: false,
+    },
 
-        if (dynamicSummary) {
-          if (dynamicSummary.isSpecialExpression) {
-            return (
-              <span className='text-muted-foreground/50 text-xs'>
-                {t('Special billing expression')}
-              </span>
-            )
-          }
-
-          const cacheEntry = dynamicSummary.entries.find(
-            (entry) => entry.field === 'cacheReadPrice'
-          )
-          if (!cacheEntry) {
-            return <span className='text-muted-foreground/30 text-xs'>—</span>
-          }
-
-          return (
-            <div className='max-w-full min-w-0'>
-              <span className='font-mono text-sm tabular-nums'>
-                <DiscountedPrice
-                  ratio={discount}
-                  original={stripTrailingZeros(cacheEntry.originalFormatted)}
-                  discounted={stripTrailingZeros(cacheEntry.formatted)}
-                />
-              </span>
-              <div className='text-muted-foreground/50 text-[10px]'>
-                / {tokenUnitLabel}
-              </div>
-            </div>
-          )
-        }
-
-        const isTokenBased = isTokenBasedModel(model)
-
-        if (
-          !isTokenBased ||
-          model.cache_ratio == null ||
-          isSeedreamBillingModel(model) ||
-          isWanBillingModel(model)
-        ) {
-          return <span className='text-muted-foreground/30 text-xs'>—</span>
-        }
-
-        const cachedPrice = stripTrailingZeros(
-          formatPrice(
-            model,
-            'cache',
-            tokenUnit,
-            showRechargePrice,
-            priceRate,
-            usdExchangeRate,
-            selectedGroup
-          )
-        )
-
-        return (
-          <div className='max-w-full min-w-0'>
-            <span className='font-mono text-sm tabular-nums'>
-              <DiscountedPrice
-                ratio={discount}
-                original={cachedPrice}
-                discounted={stripTrailingZeros(
-                  formatPrice(
-                    model,
-                    'cache',
-                    tokenUnit,
-                    showRechargePrice,
-                    priceRate,
-                    usdExchangeRate,
-                    selectedGroup,
-                    discount
-                  )
-                )}
-              />
-            </span>
-            <div className='text-muted-foreground/50 text-[10px]'>
-              / {tokenUnitLabel}
-            </div>
-          </div>
-        )
-      },
+    // Cache write price column
+    {
+      id: 'cache_write_price',
+      header: t('Cache Write'),
+      cell: ({ row }) =>
+        cachePriceCell(
+          row.original,
+          'cacheCreatePrice',
+          'create_cache',
+          row.original.create_cache_ratio
+        ),
       size: 110,
       enableSorting: false,
     },

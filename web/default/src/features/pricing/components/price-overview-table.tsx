@@ -74,6 +74,7 @@ const TEXT_COLUMNS: ColumnDef[] = [
   { field: 'input', labelKey: 'Input' },
   { field: 'output', labelKey: 'Output' },
   { field: 'cached', labelKey: 'Cached' },
+  { field: 'cacheWrite', labelKey: 'Cache Write' },
 ]
 
 const IMAGE_COLUMNS: ColumnDef[] = [
