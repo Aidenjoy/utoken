@@ -455,6 +455,7 @@ func (a *Adaptor) ConvertAudioRequest(c *gin.Context, info *relaycommon.RelayInf
 	}
 }
 
+// ConvertImageRequest 根据请求模式和模型选择 JSON 或 multipart，按需更新上游路径和请求头。
 func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInfo, request dto.ImageRequest) (any, error) {
 	switch info.RelayMode {
 	case relayconstant.RelayModeImagesEdits:
@@ -585,17 +586,28 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 		return &requestBody, nil
 
 	default:
-		// OpenAI 仅 images/edits 端点接受图片输入；若 generations 请求携带
-		// image/images，则自动改写为 edits 端点并构造 multipart 表单。
-		if images := imageEntriesToStrings(request.Image, request.Images); len(images) > 0 {
-			buffer, err := buildEditsMultipart(c, request, images)
-			if err != nil {
-				return nil, err
-			}
-			info.RequestURLPath = "/v1/images/edits"
-			return buffer, nil
+		images := imageEntriesToStrings(request.Image, request.Images)
+		if len(images) == 0 {
+			return request, nil
 		}
-		return request, nil
+
+		// Seedream 通过 generations 的 JSON 接收参考图。模型可能映射到接入点 ID，
+		// 也可能由别名映射到 Seedream，因此同时检查原始名称和映射后的名称。
+		const seedreamPrefix = "doubao-seedream-"
+		if info.RelayMode == relayconstant.RelayModeImagesGenerations &&
+			(strings.HasPrefix(strings.ToLower(info.OriginModelName), seedreamPrefix) ||
+				strings.HasPrefix(strings.ToLower(request.Model), seedreamPrefix)) {
+			logger.LogDebug(c, "seedream generations: format=json reference_images=%d", len(images))
+			return request, nil
+		}
+
+		// 其他 OpenAI 兼容模型沿用 edits 文件上传。
+		buffer, err := buildEditsMultipart(c, request, images)
+		if err != nil {
+			return nil, err
+		}
+		info.RequestURLPath = "/v1/images/edits"
+		return buffer, nil
 	}
 }
 
