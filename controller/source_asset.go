@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 // 源素材库管理 API（/pg/source-assets/*，UserAuth）。
@@ -53,7 +54,8 @@ func UploadSourceAsset(c *gin.Context) {
 	}
 
 	userId := c.GetInt("id")
-	publicURL, objectKey, err := common.UploadReaderToTOS(file, fileHeader.Filename, userId, "source_assets")
+	// 每次上传使用独立目录，避免同一用户当天上传的同名原件相互覆盖。
+	publicURL, objectKey, err := common.UploadReaderToTOS(file, fileHeader.Filename, userId, "source_assets_"+uuid.NewString())
 	if err != nil {
 		common.SysError(fmt.Sprintf("[SourceAsset] TOS upload failed (user=%d, file=%s): %v", userId, fileHeader.Filename, err))
 		sourceAssetJSONError(c, http.StatusInternalServerError, "internal_error", "上传到 TOS 失败: "+err.Error())
