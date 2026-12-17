@@ -45,7 +45,7 @@ import {
 import { getAssetProviders } from '@/features/playground/api'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
 
-import { updateApiKeyChannel } from '../api'
+import { getVideoKeyChannels, updateApiKeyChannel } from '../api'
 import { ERROR_MESSAGES } from '../constants'
 import type { ApiKey } from '../types'
 import { useApiKeys } from './api-keys-provider'
@@ -310,9 +310,20 @@ export function ChannelBindingCell({ apiKey }: { apiKey: ApiKey }) {
   const { t } = useTranslation()
   const { triggerRefresh, canManage } = useApiKeys()
   const [saving, setSaving] = useState(false)
+  const isVideo = apiKey.key_type === 'video'
+  // 视频 Key 与创建抽屉共用同一渠道候选口径（启用且有可用视频模型，不要求素材上传协议）；
+  // 其余 Key 仍按素材上传协议筛选可绑定渠道。
+  const { data: videoChannelsResponse } = useQuery({
+    queryKey: ['video-key-channels', apiKey.group, apiKey.user_id],
+    queryFn: () =>
+      getVideoKeyChannels({ group: apiKey.group, userId: apiKey.user_id }),
+    enabled: isVideo,
+    staleTime: 0,
+  })
   const { data: assetProviders } = useQuery({
     queryKey: ['asset-providers'],
     queryFn: getAssetProviders,
+    enabled: !isVideo,
     staleTime: 0,
   })
 
@@ -322,8 +333,17 @@ export function ChannelBindingCell({ apiKey }: { apiKey: ApiKey }) {
     boundId > 0 &&
     apiKey.channel_status !== undefined &&
     apiKey.channel_status !== 1
-  const providers = assetProviders ?? []
-  const boundInList = providers.some((p) => p.id === boundId)
+  const videoChannels = videoChannelsResponse?.success
+    ? (videoChannelsResponse.data ?? [])
+    : []
+  const candidates = isVideo
+    ? videoChannels
+        .filter(
+          (c) => !apiKey.video_model || c.models.includes(apiKey.video_model)
+        )
+        .map((c) => ({ id: c.id, name: c.name }))
+    : (assetProviders ?? []).map((p) => ({ id: p.id, name: p.name }))
+  const boundInList = candidates.some((p) => p.id === boundId)
 
   const handleChange = useCallback(
     async (channelId: number) => {
@@ -363,7 +383,7 @@ export function ChannelBindingCell({ apiKey }: { apiKey: ApiKey }) {
               {apiKey.channel_name || t('Channel')} (#{boundId})
             </SelectItem>
           )}
-          {providers.map((p) => (
+          {candidates.map((p) => (
             <SelectItem key={p.id} value={String(p.id)}>
               {p.name} (#{p.id})
             </SelectItem>
