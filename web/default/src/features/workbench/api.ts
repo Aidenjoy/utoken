@@ -18,14 +18,19 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { isAxiosError } from 'axios'
 import { t } from 'i18next'
+import { toast } from 'sonner'
 
+import type { WorkbenchScene } from '@/features/director/types'
 import { decodeModelRef } from '@/features/model-services/api'
 import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
+import { useUnifiedAssets } from '@/stores/system-config-store'
 
 import {
   TRY_ON_GENERATIONS_ENDPOINT,
   WORKBENCH_MAX_GENERATION_COUNT,
 } from './constants'
+import { saveWorkbenchImages } from './lib/save-to-library'
 
 export interface TryOnGenerationBody {
   model: string
@@ -43,6 +48,7 @@ export interface TryOnGenerationResultItem {
 }
 
 export interface TryOnGenerationResponse {
+  assetId?: number
   orderId?: string
   created?: number
   data?: TryOnGenerationResultItem[]
@@ -60,26 +66,96 @@ export interface TryOnGenerationResponse {
  */
 export async function generateTryOnImages(
   body: TryOnGenerationBody,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  scene?: WorkbenchScene
 ): Promise<TryOnGenerationResponse> {
-  if (body.model.startsWith('points:')) return pointImage(body, signal)
+  if (body.model.startsWith('points:')) return pointImage(body, signal, scene)
   const ref = decodeModelRef(body.model)
   const payload = ref
     ? { ...body, model: ref.model, serviceId: ref.serviceId }
     : body
-  const res = await api.post(TRY_ON_GENERATIONS_ENDPOINT, payload, {
+  const path = scene
+    ? `/pg/workbench/${scene}/generations`
+    : TRY_ON_GENERATIONS_ENDPOINT
+  const res = await api.post<TryOnGenerationResponse>(path, payload, {
     signal,
     skipErrorHandler: true,
   } as Record<string, unknown>)
-  return res.data as TryOnGenerationResponse
+  if (scene && res.headers['x-asset-archive'] === 'failed') {
+    toast.warning(
+      t(
+        'Generation completed, but archiving failed. Save your result and do not generate again.'
+      ),
+      { id: 'workbench-archive-failed', duration: 10000 }
+    )
+  }
+  // 仅接受本站归档响应头，模型返回的同名字段不能作为本人素材编号。
+  const id = Number(res.headers['x-asset-ids'])
+  const assetId = scene && Number.isSafeInteger(id) && id > 0 ? id : undefined
+  return { ...res.data, assetId, orderId: undefined }
+}
+
+type ImageReady = (
+  url: string,
+  request: TryOnGenerationBody,
+  orderId?: string,
+  assetId?: number
+) => void
+type SetMode = 'model' | 'product' | 'detail' | 'food' | 'packaging'
+
+/** 整批固定归档方式，避免状态刷新导致报价与提交使用不同路径，或同一成片两端重复登记。 */
+export async function generateWorkbenchBatch(
+  scene: WorkbenchScene,
+  title: string,
+  requests: TryOnGenerationBody[],
+  onImage: ImageReady,
+  signal?: AbortSignal,
+  setMode?: SetMode,
+  onArchived?: (ids: number[]) => void
+): Promise<void> {
+  const userId = useAuthStore.getState().auth.user?.id
+  const unified = useUnifiedAssets.getState()
+  const inputs = new Set<string>()
+  const results: string[] = []
+  try {
+    await generateImageBatch(
+      requests,
+      (url, request, orderId, assetId) => {
+        if (!unified) results.push(url)
+        // 仅保存新上传原图。历史素材和套图追加的生成参考无需再次登记。
+        if (request.image) {
+          for (const src of [request.image].flat()) {
+            if (src.startsWith('data:image/')) inputs.add(src)
+          }
+        }
+        onImage(url, request, orderId, assetId)
+      },
+      signal,
+      setMode,
+      unified ? scene : undefined
+    )
+  } finally {
+    if (userId && (inputs.size || results.length)) {
+      void saveWorkbenchImages({
+        userId,
+        scene,
+        title,
+        unified,
+        inputs,
+        results,
+        onArchived,
+      })
+    }
+  }
 }
 
 /** 逐张请求并立即交付结果；失败即停止，不重试，避免额外计费。 */
 export async function generateImageBatch(
   requests: TryOnGenerationBody[],
-  onImage: (url: string, request: TryOnGenerationBody) => void,
+  onImage: ImageReady,
   signal?: AbortSignal,
-  setMode?: 'model' | 'product' | 'detail' | 'food' | 'packaging'
+  setMode?: SetMode,
+  scene?: WorkbenchScene
 ): Promise<void> {
   // 发起任何计费请求前校验完整计划，保留工作台原有单项张数上限。
   if (
@@ -145,7 +221,7 @@ export async function generateImageBatch(
       }
       let response: TryOnGenerationResponse
       try {
-        response = await generateTryOnImages(body, signal)
+        response = await generateTryOnImages(body, signal, scene)
       } catch (error) {
         if (
           isAxiosError<TryOnGenerationResponse & { message?: string }>(error)
@@ -181,7 +257,13 @@ export async function generateImageBatch(
             ? `order://${response.orderId}`
             : urls[0]
       }
-      onImage(urls[0], request)
+      // 只有本地积分订单提供可复查的编号，个人服务返回的扩展字段不能用于查询。
+      onImage(
+        urls[0],
+        request,
+        request.model.startsWith('points:') ? response.orderId : undefined,
+        response.assetId
+      )
     }
   }
 }
@@ -189,7 +271,8 @@ export async function generateImageBatch(
 // A confirmed image is a durable order. Polling never issues a second model request.
 async function pointImage(
   body: TryOnGenerationBody,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  scene?: WorkbenchScene
 ): Promise<TryOnGenerationResponse> {
   const req = {
     Business: 'workbench',
@@ -201,8 +284,13 @@ async function pointImage(
     Prompt: body.prompt,
     RequestID: crypto.randomUUID(),
   }
-  const opts = { headers: { 'X-Operation': '1' }, signal, skipBusinessError: true }
-  const { data: q } = await api.post('/api/billing/quote', req, opts)
+  const opts = {
+    headers: { 'X-Operation': '1' },
+    signal,
+    skipBusinessError: true,
+  }
+  const base = scene ? `/api/billing/workbench/${scene}` : '/api/billing'
+  const { data: q } = await api.post(`${base}/quote`, req, opts)
   if (!q.success) throw new Error(q.message)
   if (
     !window.confirm(
@@ -218,7 +306,7 @@ async function pointImage(
     throw new Error(t('Cancelled'))
   }
   const { data: r } = await api.post(
-    '/api/billing/submit',
+    `${base}/submit`,
     { ...req, Quote: q.data.Quote },
     opts
   )

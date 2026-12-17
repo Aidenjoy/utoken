@@ -627,8 +627,14 @@ func (s *EditService) runEditRender(projectID int) {
 			return
 		}
 	}
+	// 步骤1、同一版本的缓存命中、文件直出和实际编码均以原有媒体内容签名判重。
+	digest := fmt.Sprintf("%x", fingerprint.Sum(nil))
 	finish := func(url, mode string, duration float64) {
-		if err := finishEditRender(project, episode, url, int(math.Round(duration))); err != nil {
+		parentURL := ""
+		if len(tl.Clips) == 1 {
+			parentURL = tl.Clips[0].SrcURL
+		}
+		if err := finishEditRender(project, episode, url, mode, digest, parentURL, outW, outH, int(math.Round(duration))); err != nil {
 			fail(err)
 			return
 		}
@@ -640,7 +646,7 @@ func (s *EditService) runEditRender(projectID int) {
 		expectedDuration -= group.transition
 	}
 	// 2. 验证已有成片仍可读取，必要时才解析媒体和启动编码器。
-	output, err := newEditOutput(userID, projectID, fmt.Sprintf("%x", fingerprint.Sum(nil)))
+	output, err := newEditOutput(userID, projectID, digest)
 	if err != nil {
 		fail(err)
 		return
@@ -951,9 +957,13 @@ func (tail *editErrorTail) Write(p []byte) (int, error) {
 }
 
 // finishEditRender 一次性提交成片、分集与素材登记。同一成片可多次关联到当前草稿。
-func finishEditRender(project *model.DirectorEditProject, episode *model.DirectorEpisode, finalURL string, duration int) error {
+func finishEditRender(project *model.DirectorEditProject, episode *model.DirectorEpisode, finalURL, mode, digest, parentURL string, width, height, duration int) error {
+	if project.UserID <= 0 || episode.UserID != project.UserID || project.ProjectID != episode.ProjectID || project.EpisodeID != episode.ID {
+		return gorm.ErrRecordNotFound
+	}
 	return model.DB.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(project).Where("status = ?", model.DirectorEditStatusRendering).Updates(map[string]any{
+		result := tx.Model(project).Where("user_id = ? AND episode_id = ? AND status = ? AND timeline = ?",
+			project.UserID, episode.ID, model.DirectorEditStatusRendering, project.Timeline).Updates(map[string]any{
 			"status": model.DirectorEditStatusDone, "output_url": finalURL, "error_msg": "", "progress": 100,
 		})
 		if result.Error != nil {
@@ -967,18 +977,40 @@ func finishEditRender(project *model.DirectorEditProject, episode *model.Directo
 		if err := tx.Model(episode).Update("status", "done").Error; err != nil {
 			return err
 		}
-		var count int64
-		if err := tx.Model(&model.DirectorAsset{}).Where("user_id = ? AND episode_id = ? AND category = ? AND url = ?",
-			project.UserID, episode.ID, "edited", finalURL).Count(&count).Error; err != nil || count != 0 {
-			return err
-		}
 		title := project.Name
 		if title == "" || title == "剪辑工程" {
 			title = fmt.Sprintf("%s 剪辑成片", episode.Title)
 		}
-		return tx.Create(&model.DirectorAsset{
+		// 步骤2、成片和分集状态同事务提交。复用原片时保留初次登记的来源。
+		asset := model.DirectorAsset{
 			UserID: project.UserID, ProjectID: &episode.ProjectID, EpisodeID: &episode.ID,
-			Name: title, Type: "video", Category: "edited", URL: finalURL, Duration: duration,
-		}).Error
+			Name: title, Type: "video", Category: "edited", Scene: model.AssetSceneVideoFactory,
+			URL: finalURL, Duration: duration, Width: width, Height: height,
+		}
+		origin := model.AssetOrigin{
+			Module: model.AssetSceneVideoFactory, Type: "rendered", Action: "video_export", Client: "system",
+			ObjectID: strconv.Itoa(project.ID), TaskID: digest, Key: digest,
+		}
+		if model.SharedCreativeDB() {
+			return model.RegisterDirectorReference(tx, &asset, origin)
+		}
+		if mode == "source" {
+			// 直接引用原片。若历史工程没有原件登记，也不能标记为新编码。
+			origin.Type = "unknown"
+			return model.RegisterDirectorReference(tx, &asset, origin)
+		}
+		if mode == "source-copy" {
+			origin.Type = "copied"
+		}
+		if parentURL != "" && parentURL != finalURL {
+			parent, _, err := model.ReferencedSource(tx, project.UserID, "video", parentURL)
+			if err != nil {
+				return err
+			}
+			if parent != nil {
+				origin.ParentAssetID = &parent.ID
+			}
+		}
+		return model.RegisterDirectorAsset(tx, &asset, origin)
 	})
 }

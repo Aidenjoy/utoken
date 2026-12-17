@@ -273,6 +273,7 @@ export const ASSET_TYPE_OPTIONS: { value: string; label: string }[] = [
   { value: 'image', label: 'Image' },
   { value: 'video', label: 'Video' },
   { value: 'audio', label: 'Audio' },
+  { value: 'subtitle', label: 'Subtitles' },
 ]
 
 // 素材业务场景选项（与后端 model.AssetScene* 对应），label 为 i18n 英文源文案

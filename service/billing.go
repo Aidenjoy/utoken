@@ -17,7 +17,7 @@ import (
 // StartBilling 仅恢复持久任务，新任务已冻结才可领取。限制单实例网络并发。
 func StartBilling() {
 	if err := model.InitBilling(); err != nil {
-		common.SysError("billing migration failed: " + err.Error())
+		common.SysError("billing unavailable: " + err.Error())
 		return
 	}
 	go func() {

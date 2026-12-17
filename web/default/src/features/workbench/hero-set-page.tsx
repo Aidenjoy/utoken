@@ -37,7 +37,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useWorkbenchModels } from '@/features/workbench/use-workbench-models'
 import { buildImageSize } from '@/lib/image-size'
 
-import { generateImageBatch } from './api'
+import { generateWorkbenchBatch } from './api'
 import { ChipGroup } from './components/chip-group'
 import { GenerateBar } from './components/generate-bar'
 import { HeroSetShowcase } from './components/hero-set-showcase'
@@ -62,7 +62,6 @@ import {
   buildProductSetRequests,
   heroSetTotalCount,
 } from './lib/prompt-hero-set'
-import { saveGenerationToLibrary } from './lib/save-to-library'
 import type { ChipOption, HeroSetConfig } from './types'
 
 type HeroSetCustomKey = 'pose' | 'expression' | 'outfit' | 'scene' | 'other'
@@ -176,9 +175,10 @@ export function HeroSetPage() {
     setError('')
     setResults([])
     const generated: string[] = []
-    const usedImages = new Set<string>()
     try {
-      await generateImageBatch(
+      await generateWorkbenchBatch(
+        'viral-hero',
+        t('Hero Image Set'),
         requests.map((request) => ({
           model: config.imageModel,
           prompt: request.prompt,
@@ -188,14 +188,8 @@ export function HeroSetPage() {
           image:
             request.images.length === 1 ? request.images[0] : request.images,
         })),
-        (url, request) => {
+        (url) => {
           generated.push(url)
-          const sources = Array.isArray(request.image)
-            ? request.image
-            : [request.image]
-          sources.forEach((image) => {
-            if (image) usedImages.add(image)
-          })
           setResults([...generated])
         },
         undefined,
@@ -210,16 +204,6 @@ export function HeroSetPage() {
       setError(message)
       setPhase(generated.length > 0 ? 'done' : 'error')
       toast.error(message)
-    } finally {
-      if (generated.length > 0) {
-        void saveGenerationToLibrary(
-          'viral-hero',
-          t('Hero Image Set'),
-          generated,
-          [...usedImages],
-          t
-        )
-      }
     }
   }
 

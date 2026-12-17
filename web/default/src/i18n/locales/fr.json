@@ -1830,6 +1830,26 @@
     "Zoom out": "Dézoomer",
     "Zoom percent": "Pourcentage de zoom",
     "Zoom precision": "Zoom précis",
-    "Zoom to {{percent}}%": "Zoomer à {{percent}} %"
+    "Zoom to {{percent}}%": "Zoomer à {{percent}} %",
+    "Use the desktop canvas for this activity": "Utilisez le canevas de bureau pour cette activité",
+    "Smart assets": "Ressources intelligentes",
+    "Virtual portrait": "Portrait virtuel",
+    "Desktop canvas": "Canevas de bureau",
+    "External import": "Importation externe",
+    "Render or export": "Rendu ou exportation",
+    "Derived asset": "Ressource dérivée",
+    "System generated": "Généré par le système",
+    "Web app": "Application web",
+    "Desktop app": "Application de bureau",
+    "API": "API",
+    "Video export": "Exportation vidéo",
+    "Legacy asset": "Ancienne ressource",
+    "All source modules": "Tous les modules d’origine",
+    "All creation methods": "Tous les modes de création",
+    "All clients": "Tous les clients",
+    "Source action": "Action d’origine",
+    "Uploads use the selected project, episode, category and scene. Source filters only affect the list.": "Les fichiers importés utilisent le projet, l’épisode, la catégorie et la scène sélectionnés. Les filtres de provenance concernent uniquement la liste.",
+    "Generation completed, but archiving failed. Save your result and do not generate again.": "Génération terminée, mais échec de l’archivage. Enregistrez le résultat sans relancer la génération.",
+    "Saved {{count}} input images to the asset library": "{{count}} images sources enregistrées dans la bibliothèque"
   }
 }

@@ -62,6 +62,8 @@ func (PlatformService) TableName() string { return "platform_service_snapshot" }
 
 // ModelPrice 价格版本按服务、模型、能力和规格唯一匹配。
 type ModelPrice struct {
+	// WorkbenchModule 只由服务端填入独立库订单的 Terms 快照，不修改价格表和订单表。
+	WorkbenchModule        string `gorm:"-" json:",omitempty"`
 	CanvasMode             string `gorm:"size:24"`
 	InputLimit, InputPrice int64
 	PointAudit
@@ -83,21 +85,28 @@ type BillingChange struct {
 	Price                  ModelPrice
 }
 
-// InitBilling 只初始化本地计费表，默认原有模式，禁止自动开启积分。
+// InitBilling 运行库只有依赖和现有计费配置均可用时才允许消费，不插入默认值。
 func InitBilling() error {
 	billingReady.Store(false)
-	if err := DB.AutoMigrate(&BillingConfig{}, &PlatformService{}, &ModelPrice{}, &ConsumeOrder{}, &ConsumeLog{}, &ImageInput{}); err != nil {
+	if err := preparePointTables(&BillingConfig{}, &PlatformService{}, &ModelPrice{}, &ConsumeOrder{}, &ConsumeLog{}, &ImageInput{}); err != nil {
 		return err
 	}
 	if err := InitCanvas(); err != nil {
 		return err
 	}
-	c := BillingConfig{PointAudit: pointAudit("system"), Scope: "platform", Revision: 1}
-	err := DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&c).Error
-	if err == nil {
-		billingReady.Store(true)
+	if runtimeDatabase() {
+		var c BillingConfig
+		if err := DB.Where("scope=? AND deleted=0", "platform").Take(&c).Error; err != nil {
+			return err
+		}
+	} else {
+		c := BillingConfig{PointAudit: pointAudit("system"), Scope: "platform", Revision: 1}
+		if err := DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&c).Error; err != nil {
+			return err
+		}
 	}
-	return err
+	billingReady.Store(true)
+	return nil
 }
 
 // billingTx 按配置、订单、账户顺序串行写入，网络请求不得进入回调。
@@ -233,6 +242,7 @@ func SaveBilling(ctx context.Context, actor *User, kind string, in BillingChange
 			after = s
 		case "price":
 			p := in.Price
+			p.WorkbenchModule = ""
 			p.PointAudit = audit
 			if p.Business == "" {
 				p.Business = "director"

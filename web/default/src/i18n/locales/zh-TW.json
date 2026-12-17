@@ -1868,6 +1868,26 @@
     "Failed to cancel": "取消失敗",
     "Stopped local polling only": "僅停止了本機輪詢",
     "Video generation cancelled": "影片生成已取消",
-    "{{count}} subtitles": "{{count}} 條字幕"
+    "{{count}} subtitles": "{{count}} 條字幕",
+    "Use the desktop canvas for this activity": "請在桌面端智慧畫布參與此活動",
+    "Smart assets": "智慧素材",
+    "Virtual portrait": "虛擬人像",
+    "Desktop canvas": "桌面端智慧畫布",
+    "External import": "外部匯入",
+    "Render or export": "渲染或匯出",
+    "Derived asset": "衍生處理",
+    "System generated": "系統產生",
+    "Web app": "網頁端",
+    "Desktop app": "桌面端",
+    "API": "API",
+    "Video export": "影片匯出",
+    "Legacy asset": "歷史素材",
+    "All source modules": "所有來源模組",
+    "All creation methods": "所有產生方式",
+    "All clients": "所有呼叫入口",
+    "Source action": "來源操作",
+    "Uploads use the selected project, episode, category and scene. Source filters only affect the list.": "上傳時沿用已選專案、分集、分類和場景。來源條件僅用於篩選清單。",
+    "Generation completed, but archiving failed. Save your result and do not generate again.": "生成已完成，素材歸檔失敗，請儲存結果，勿重複生成",
+    "Saved {{count}} input images to the asset library": "已將 {{count}} 張輸入原圖儲存至素材庫"
   }
 }

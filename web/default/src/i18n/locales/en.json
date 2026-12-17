@@ -2423,6 +2423,26 @@
     "Point accounts": "Point accounts",
     "Reward campaigns": "Reward campaigns",
     "Model billing": "Model billing",
-    "Controls and audit": "Controls and audit"
+    "Controls and audit": "Controls and audit",
+    "Use the desktop canvas for this activity": "Use the desktop canvas for this activity",
+    "Smart assets": "Smart assets",
+    "Virtual portrait": "Virtual portrait",
+    "Desktop canvas": "Desktop canvas",
+    "External import": "External import",
+    "Render or export": "Render or export",
+    "Derived asset": "Derived asset",
+    "System generated": "System generated",
+    "Web app": "Web app",
+    "Desktop app": "Desktop app",
+    "API": "API",
+    "Video export": "Video export",
+    "Legacy asset": "Legacy asset",
+    "All source modules": "All source modules",
+    "All creation methods": "All creation methods",
+    "All clients": "All clients",
+    "Source action": "Source action",
+    "Uploads use the selected project, episode, category and scene. Source filters only affect the list.": "Uploads use the selected project, episode, category and scene. Source filters only affect the list.",
+    "Generation completed, but archiving failed. Save your result and do not generate again.": "Generation completed, but archiving failed. Save your result and do not generate again.",
+    "Saved {{count}} input images to the asset library": "Saved {{count}} input images to the asset library"
   }
 }

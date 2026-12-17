@@ -44,6 +44,7 @@ func billingFixture(t *testing.T) (*User, *User, BillingChange) {
 	prev := common.CryptoSecret
 	common.CryptoSecret = "test-only"
 	t.Cleanup(func() { common.CryptoSecret = prev; billingReady.Store(false) })
+	require.NoError(t, DB.AutoMigrate(&SourceAsset{}))
 	require.NoError(t, InitBilling())
 	t.Setenv("CREATIVE_MODEL_ALLOWED_HOSTS", "127.0.0.1")
 	key := "platform-test-only"

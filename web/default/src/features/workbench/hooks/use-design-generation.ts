@@ -22,11 +22,10 @@ import { toast } from 'sonner'
 
 import { useWorkbenchModels } from '@/features/workbench/use-workbench-models'
 
-import { generateImageBatch } from '../api'
+import { generateWorkbenchBatch } from '../api'
 import type { ResultPhase } from '../components/result-panel'
 import type { DesignPlan } from '../design-types'
 import { designPlanToBodies } from '../lib/design-plan'
-import { saveGenerationToLibrary } from '../lib/save-to-library'
 
 /** 两个新页面共用执行器；计划由行业构造函数在首个请求前完整校验。 */
 export function useDesignGeneration(title: string) {
@@ -59,7 +58,9 @@ export function useDesignGeneration(title: string) {
     setPhase('loading')
     const generated: string[] = []
     try {
-      await generateImageBatch(
+      await generateWorkbenchBatch(
+        'viral-design',
+        title,
         requests,
         (url) => {
           generated.push(url)
@@ -79,15 +80,6 @@ export function useDesignGeneration(title: string) {
       if (!controller.current.signal.aborted) toast.error(message)
     } finally {
       running.current = false
-      if (generated.length) {
-        void saveGenerationToLibrary(
-          'viral-design',
-          title,
-          generated,
-          snapshot.sources,
-          t
-        )
-      }
     }
   }
 

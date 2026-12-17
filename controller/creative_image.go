@@ -2,7 +2,9 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,7 +14,9 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/modelclient"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/director"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 // CreativeImageGeneration 图片工作台（模特穿搭/爆款主图/爆款设计）生成入口。
@@ -24,6 +28,11 @@ import (
 // 提交的 serviceId 解析，绝不跨服务匹配，也不做跨服务失败重试。
 func CreativeImageGeneration(c *gin.Context) {
 	userID := c.GetInt("id")
+	module := c.Param("module")
+	if module != "" && !model.WorkbenchModule(module) {
+		creativeImageError(c, http.StatusBadRequest, "无效工作台")
+		return
+	}
 	var body map[string]any
 	if err := common.DecodeJson(c.Request.Body, &body); err != nil {
 		creativeImageError(c, http.StatusBadRequest, "请求体不是合法的 JSON")
@@ -73,6 +82,27 @@ func CreativeImageGeneration(c *gin.Context) {
 		}
 		creativeImageError(c, http.StatusBadGateway, err.Error())
 		return
+	}
+	// 旧入口沿用客户端原有归档路径（包括独立库状态未加载时的兼容请求），服务端不可再保存一份或转存内联图片。
+	if model.SharedCreativeDB() || module == "" {
+		c.Data(http.StatusOK, "application/json; charset=utf-8", data)
+		return
+	}
+	// 已付费的上游结果必须原样返回。归档失败显式告警，不能引导客户端重新调用模型。
+	task := uuid.NewString()
+	if key := c.GetHeader("Idempotency-Key"); key != "" {
+		task = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%s/%s", serviceID, key, resolvedBody))))
+	}
+	ids, archiveErr := director.ArchiveWorkbenchImages(userID, module, task, cfg.Model, data)
+	if archiveErr != nil {
+		c.Header("X-Asset-Archive", "failed")
+		common.SysError(fmt.Sprintf("workbench archive failed user=%d task=%s cause=%T", userID, task, archiveErr))
+	} else if len(ids) > 0 {
+		values := make([]string, len(ids))
+		for i, id := range ids {
+			values[i] = strconv.Itoa(id)
+		}
+		c.Header("X-Asset-Ids", strings.Join(values, ","))
 	}
 	c.Data(http.StatusOK, "application/json; charset=utf-8", data)
 }

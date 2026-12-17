@@ -197,10 +197,14 @@ func (OperationRisk) TableName() string { return "operation_risk_record" }
 // TableName 固定清算表。
 func (OperationSweep) TableName() string { return "operation_sweep_log" }
 
-// InitOperations 只初始化一次历史边界与默认关闭策略，重启不覆盖运营配置。
+// InitOperations 运行库只读取现有策略，未配置时禁止补写或重新计算历史边界。
 func InitOperations() error {
-	if err := DB.AutoMigrate(&OperationConfig{}, &Activity{}, &ActivityVersion{}, &ActivityEvent{}, &Participation{}, &Reward{}, &OperationRisk{}, &OperationAudit{}, &OperationSweep{}, &Invitation{}, &Voucher{}, &Redemption{}); err != nil {
+	if err := preparePointTables(&OperationConfig{}, &Activity{}, &ActivityVersion{}, &ActivityEvent{}, &Participation{}, &Reward{}, &OperationRisk{}, &OperationAudit{}, &OperationSweep{}, &Invitation{}, &Voucher{}, &Redemption{}); err != nil {
 		return err
+	}
+	if runtimeDatabase() {
+		var cfg OperationConfig
+		return DB.Where("scope=? AND deleted=0", "global").Take(&cfg).Error
 	}
 	cfg := OperationConfig{PointAudit: pointAudit("system"), Scope: "global", Revision: 1}
 	if err := DB.Unscoped().Model(&User{}).Select("COALESCE(MAX(id),0)").Scan(&cfg.HistoricalID).Error; err != nil {

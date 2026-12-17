@@ -5,6 +5,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"gorm.io/gorm"
 
 	"github.com/gin-gonic/gin"
 )
@@ -26,10 +27,16 @@ func DirectorCreateAsset(c *gin.Context) {
 	if a.ProjectID != nil && *a.ProjectID > 0 && !directorOwnedProjectID(c, *a.ProjectID) {
 		return
 	}
+	if !ownedAssetLinks(c, a.ProjectID, a.EpisodeID, a.StoryboardID) {
+		return
+	}
+	a.CreatedAt, a.UpdatedAt = 0, 0
 	a.ID = 0
 	a.UserID = userId
 	a.Scene = model.NormalizeAssetScene(a.Scene)
-	if err := a.Insert(); err != nil {
+	if err := model.DB.Transaction(func(tx *gorm.DB) error {
+		return model.RegisterDirectorAsset(tx, &a, model.AssetOrigin{Module: "asset-library", Type: "external_import", Action: "library_import", Client: "web", Key: c.GetHeader("Idempotency-Key")})
+	}); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -39,13 +46,13 @@ func DirectorCreateAsset(c *gin.Context) {
 // DirectorUpdateAsset 更新素材字段
 func DirectorUpdateAsset(c *gin.Context) {
 	var req struct {
-		ID         int    `json:"id"`
-		Name       string `json:"name"`
-		Type       string `json:"type"`
-		Category   string `json:"category"`
-		URL        string `json:"url"`
-		IsFavorite bool   `json:"isFavorite"`
-		ProjectID  *int   `json:"projectId"`
+		ID         int     `json:"id"`
+		Name       *string `json:"name"`
+		Type       string  `json:"type"`
+		Category   *string `json:"category"`
+		URL        string  `json:"url"`
+		IsFavorite *bool   `json:"isFavorite"`
+		ProjectID  *int    `json:"projectId"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.ApiError(c, err)
@@ -60,12 +67,15 @@ func DirectorUpdateAsset(c *gin.Context) {
 		common.ApiErrorMsg(c, "素材不存在")
 		return
 	}
-	fields := map[string]any{
-		"name":        req.Name,
-		"type":        req.Type,
-		"category":    req.Category,
-		"url":         req.URL,
-		"is_favorite": req.IsFavorite,
+	fields := map[string]any{"url": req.URL, "type": req.Type}
+	if req.Name != nil {
+		fields["name"] = *req.Name
+	}
+	if req.Category != nil {
+		fields["category"] = *req.Category
+	}
+	if req.IsFavorite != nil {
+		fields["is_favorite"] = *req.IsFavorite
 	}
 	// 调整项目归属：projectId > 0 归属项目，否则转为全局素材；
 	// 同时清空分集/分镜引用，避免跨项目脏关联
@@ -104,7 +114,7 @@ func DirectorDeleteAsset(c *gin.Context) {
 		common.ApiErrorMsg(c, "素材不存在")
 		return
 	}
-	if err := model.DeleteDirectorAsset(id); err != nil {
+	if err := model.DeleteDirectorAsset(id, a.UserID); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -121,7 +131,8 @@ func DirectorGetAssetList(c *gin.Context) {
 		scene = model.NormalizeAssetScene(scene)
 	}
 	f := model.DirectorAssetFilter{
-		UserID:       ownerID,
+		UserID:  ownerID,
+		Keyword: c.Query("keyword"), SourceModule: c.Query("sourceModule"), SourceType: c.Query("sourceType"), SourceAction: c.Query("sourceAction"), SourceClient: c.Query("sourceClient"),
 		ProjectID:    directorQueryIntPtr(c, "projectId"),
 		EpisodeID:    directorQueryIntPtr(c, "episodeId"),
 		StoryboardID: directorQueryIntPtr(c, "storyboardId"),
@@ -153,7 +164,21 @@ func DirectorUploadAsset(c *gin.Context) {
 	if projectID > 0 && !directorOwnedProjectID(c, projectID) {
 		return
 	}
-	asset, err := directorAssetSvc.UploadAsset(header, userId, projectID, episodeID, c.PostForm("name"), c.PostForm("category"), c.PostForm("scene"))
+	if !ownedAssetLinks(c, &projectID, &episodeID, nil) {
+		return
+	}
+	scene := c.PostForm("scene")
+	origin := model.AssetOrigin{Module: "asset-library", Type: "upload", Action: "library_upload", Client: "web"}
+	if module := c.Param("module"); module != "" {
+		if !model.WorkbenchModule(module) {
+			common.ApiErrorMsg(c, "无效工作台")
+			return
+		}
+		scene = module
+		origin = model.WorkbenchOrigin(scene, "upload")
+	}
+	origin.Key = c.GetHeader("Idempotency-Key")
+	asset, err := directorAssetSvc.UploadAsset(header, userId, projectID, episodeID, c.PostForm("name"), c.PostForm("category"), scene, origin)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -253,4 +278,24 @@ func DirectorDeleteAssetCategory(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, nil)
+}
+
+// ownedAssetLinks 确保分镜和分集归属当前用户，并与传入的项目链路一致。
+func ownedAssetLinks(c *gin.Context, project, episode, storyboard *int) bool {
+	if storyboard != nil && *storyboard > 0 {
+		sb, err := model.GetDirectorStoryboardByID(*storyboard)
+		if err != nil || !directorOwned(c, sb.UserID) || episode != nil && *episode > 0 && sb.EpisodeID != *episode {
+			common.ApiErrorMsg(c, "分镜不存在")
+			return false
+		}
+		episode = &sb.EpisodeID
+	}
+	if episode != nil && *episode > 0 {
+		ep, err := model.GetDirectorEpisodeByID(*episode)
+		if err != nil || !directorOwned(c, ep.UserID) || project != nil && *project > 0 && ep.ProjectID != *project {
+			common.ApiErrorMsg(c, "分集不存在")
+			return false
+		}
+	}
+	return true
 }

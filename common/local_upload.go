@@ -62,11 +62,11 @@ func SaveUploadLocalReader(content io.Reader, filename string, userID int) (stri
 // LocalUploadPath 校验文件名合法性，返回磁盘路径与归属用户 ID
 func LocalUploadPath(name string) (string, int, bool) {
 	m := localUploadNamePattern.FindStringSubmatch(name)
-	if m == nil {
+	if m == nil || !localUploadExts[filepath.Ext(name)] {
 		return "", 0, false
 	}
 	owner, err := strconv.Atoi(m[1])
-	if err != nil {
+	if err != nil || owner <= 0 {
 		return "", 0, false
 	}
 	return filepath.Join(LocalUploadDir, name), owner, true

@@ -77,6 +77,9 @@ func Login(c *gin.Context) {
 func setupLogin(user *model.User, c *gin.Context) {
 
 	session := sessions.Default(c)
+	// 显式网页登录后移除先前的桌面授权标记，避免混用两种身份。
+	session.Delete("compat_credential_id")
+	session.Delete("compat_user_id")
 	session.Set("id", user.Id)
 	session.Set("username", user.Username)
 	session.Set("role", user.Role)

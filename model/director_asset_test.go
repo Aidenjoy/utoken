@@ -11,11 +11,11 @@ import (
 // 视频工厂场景过滤必须把 NULL/空串行算进来，否则该场景 tab 会空列表。
 func TestListDirectorAssetsSceneFilterIncludesLegacyNullRows(t *testing.T) {
 	require.NoError(t, DB.Exec(
-		"INSERT INTO director_assets (id, created_at, updated_at, user_id, name, type, category, scene, url) VALUES (?, 0, 0, 1, 'legacy', 'image', 'upload', NULL, 'http://example.com/legacy.png')",
+		"INSERT INTO source_assets (director_asset_id,library,created_at,updated_at,user_id,name,asset_type,category,scene,source_url) VALUES (?, 'director',0,0,1,'legacy','Image', 'upload', NULL, 'http://example.com/legacy.png')",
 		1001,
 	).Error)
 	require.NoError(t, DB.Exec(
-		"INSERT INTO director_assets (id, created_at, updated_at, user_id, name, type, category, scene, url) VALUES (?, 0, 0, 1, 'tryon', 'image', 'upload', ?, 'http://example.com/tryon.png')",
+		"INSERT INTO source_assets (director_asset_id,library,created_at,updated_at,user_id,name,asset_type,category,scene,source_url) VALUES (?, 'director',0,0,1,'tryon','Image', 'upload', ?, 'http://example.com/tryon.png')",
 		1002, AssetSceneTryOn,
 	).Error)
 
@@ -28,7 +28,7 @@ func TestListDirectorAssetsSceneFilterIncludesLegacyNullRows(t *testing.T) {
 	}
 	require.NoError(t, fresh.Insert())
 	t.Cleanup(func() {
-		_ = DB.Where("id IN ?", []int{1001, 1002, fresh.ID}).Delete(&DirectorAsset{}).Error
+		_ = DB.Where("director_asset_id IN ?", []int{1001, 1002, fresh.ID}).Delete(&SourceAsset{}).Error
 	})
 
 	// 登记路径未指定场景时默认归入视频工厂

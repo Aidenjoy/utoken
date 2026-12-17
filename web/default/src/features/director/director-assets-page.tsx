@@ -56,8 +56,11 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useDebounce } from '@/hooks/use-debounce'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
+import { useUnifiedAssets } from '@/stores/system-config-store'
 
 import {
   deleteDirectorAsset,
@@ -69,13 +72,14 @@ import {
 } from './api'
 import { AssetCard } from './components/asset-card'
 import { AssetCategoryDialog } from './components/asset-category-dialog'
+import { AssetOriginFilters } from './components/asset-origin'
 import {
   ASSET_SCENE_OPTIONS,
   ASSET_TYPE_OPTIONS,
   BUILTIN_ASSET_CATEGORIES,
   WORKBENCH_ASSET_SCENES,
 } from './constants'
-import type { DirectorAsset } from './types'
+import type { AssetOrigin, DirectorAsset } from './types'
 
 const PAGE_SIZE = 24
 const ALL = '__all__'
@@ -100,10 +104,19 @@ export function DirectorAssetsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
 
+  const userId = useAuthStore((s) => s.auth.user?.id)
+  const [origin, setOrigin] = React.useState<AssetOrigin>({})
+  const unified = useUnifiedAssets()
+  const debouncedOrigin = useDebounce(origin, 250)
+  const filter = unified ? debouncedOrigin : undefined
+  const typeOptions = unified
+    ? ASSET_TYPE_OPTIONS
+    : ASSET_TYPE_OPTIONS.filter((option) => option.value !== 'subtitle')
   const [page, setPage] = React.useState(1)
   const [projectId, setProjectId] = React.useState<number | null>(null)
   const [episodeId, setEpisodeId] = React.useState<number | null>(null)
-  const [type, setType] = React.useState('')
+  const [selectedType, setType] = React.useState('')
+  const type = !unified && selectedType === 'subtitle' ? '' : selectedType
   const [category, setCategory] = React.useState('')
   // 业务场景 tab：空为全部，素材库由四大工作台共享
   const [scene, setScene] = React.useState('')
@@ -115,13 +128,13 @@ export function DirectorAssetsPage() {
 
   // 项目 / 分集 / 自定义分类选项
   const { data: projectsData } = useQuery({
-    queryKey: ['director', 'projects', 'asset-filter'],
+    queryKey: ['director', 'projects', 'asset-filter', userId],
     queryFn: () => getDirectorProjects({ p: 1, page_size: 999 }),
   })
   const projects = projectsData?.data?.list ?? []
 
   const { data: episodesData } = useQuery({
-    queryKey: ['director', 'episodes', 'asset-filter', projectId],
+    queryKey: ['director', 'episodes', 'asset-filter', userId, projectId],
     queryFn: () =>
       getDirectorEpisodes({ projectId: projectId as number, page_size: 999 }),
     enabled: projectId !== null,
@@ -129,7 +142,7 @@ export function DirectorAssetsPage() {
   const episodes = episodesData?.data?.list ?? []
 
   const { data: catsData } = useQuery({
-    queryKey: ['director', 'asset-categories'],
+    queryKey: ['director', 'asset-categories', userId],
     queryFn: getDirectorAssetCategories,
   })
   const customCats = catsData?.data ?? []
@@ -139,6 +152,8 @@ export function DirectorAssetsPage() {
     queryKey: [
       'director',
       'assets',
+      userId,
+      filter,
       projectId,
       episodeId,
       type,
@@ -148,6 +163,7 @@ export function DirectorAssetsPage() {
     ],
     queryFn: () =>
       getDirectorAssets({
+        ...filter,
         projectId: projectId ?? undefined,
         episodeId: episodeId ?? undefined,
         type: type || undefined,
@@ -254,6 +270,7 @@ export function DirectorAssetsPage() {
     setEpisodeId(null)
     setType('')
     setCategory('')
+    setOrigin({})
     setPage(1)
   }
 
@@ -286,6 +303,7 @@ export function DirectorAssetsPage() {
           <AssetCard
             key={asset.id}
             asset={asset}
+            showOrigin={unified}
             categoryLabel={categoryLabel}
             sceneLabel={sceneLabel}
             projectText={projectText}
@@ -411,7 +429,7 @@ export function DirectorAssetsPage() {
               }}
               items={[
                 { value: ALL, label: t('All Types') },
-                ...ASSET_TYPE_OPTIONS.map((o) => ({
+                ...typeOptions.map((o) => ({
                   value: o.value,
                   label: t(o.label),
                 })),
@@ -422,13 +440,22 @@ export function DirectorAssetsPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={ALL}>{t('All Types')}</SelectItem>
-                {ASSET_TYPE_OPTIONS.map((o) => (
+                {typeOptions.map((o) => (
                   <SelectItem key={o.value} value={o.value}>
                     {t(o.label)}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
+            {unified && (
+              <AssetOriginFilters
+                value={origin}
+                onChange={(next) => {
+                  setOrigin(next)
+                  setPage(1)
+                }}
+              />
+            )}
             <Button variant='outline' onClick={onReset}>
               <RotateCcw aria-hidden='true' />
               {t('Reset')}
@@ -466,9 +493,13 @@ export function DirectorAssetsPage() {
           </div>
 
           <div className='text-muted-foreground mb-4 text-xs'>
-            {t(
-              'Supports image / video / audio. Uploaded files are registered to the asset library under the current filters.'
-            )}
+            {unified
+              ? t(
+                  'Uploads use the selected project, episode, category and scene. Source filters only affect the list.'
+                )
+              : t(
+                  'Supports image / video / audio. Uploaded files are registered to the asset library under the current filters.'
+                )}
           </div>
 
           {renderGrid()}

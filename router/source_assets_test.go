@@ -21,7 +21,7 @@ func TestCreativeAssetEndpointsAreRegistered(t *testing.T) {
 	} {
 		assert.True(t, endpoints[route], route)
 	}
-	assert.False(t, endpoints["POST /api/desktop-auth/ark/action"])
+	assert.True(t, endpoints["POST /api/desktop-auth/ark/action"])
 	assert.False(t, endpoints["POST /"])
-	assert.False(t, endpoints["POST /v1/video/generations"])
+	assert.True(t, endpoints["POST /v1/video/generations"])
 }

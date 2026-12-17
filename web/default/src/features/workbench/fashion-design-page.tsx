@@ -29,7 +29,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useWorkbenchModels } from '@/features/workbench/use-workbench-models'
 import { buildImageSize } from '@/lib/image-size'
 
-import { generateImageBatch } from './api'
+import { generateWorkbenchBatch } from './api'
 import { ChipGroup } from './components/chip-group'
 import {
   FashionPresetPreview,
@@ -48,7 +48,6 @@ import {
   TRY_ON_SIZES,
 } from './constants'
 import { buildFashionRequest } from './lib/prompt-fashion'
-import { saveGenerationToLibrary } from './lib/save-to-library'
 import type {
   ChipOption,
   FashionDesignConfig,
@@ -139,7 +138,9 @@ export function FashionDesignPage() {
     setResults([])
     const generated: string[] = []
     try {
-      await generateImageBatch(
+      await generateWorkbenchBatch(
+        'viral-design',
+        t('Fashion Design'),
         [
           {
             model: config.imageModel,
@@ -165,16 +166,6 @@ export function FashionDesignPage() {
       setError(message)
       setPhase(generated.length > 0 ? 'done' : 'error')
       toast.error(message)
-    } finally {
-      if (generated.length > 0) {
-        void saveGenerationToLibrary(
-          'viral-design',
-          t('Fashion Design'),
-          generated,
-          request.images,
-          t
-        )
-      }
     }
   }
 

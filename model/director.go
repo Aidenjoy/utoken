@@ -51,6 +51,7 @@ type DirectorProject struct {
 
 func (DirectorProject) TableName() string { return "director_projects" }
 
+// Insert 一并保存项目及封面。
 func (p *DirectorProject) Insert() error {
 	now := time.Now().Unix()
 	p.CreatedAt = now
@@ -67,12 +68,13 @@ func (p *DirectorProject) Insert() error {
 	if p.TotalEpisodes <= 0 {
 		p.TotalEpisodes = 1
 	}
-	return DB.Create(p).Error
+	return saveDirectorEntity(DB, p, nil)
 }
 
+// Update 变更项目及封面，由服务端识别引用来源。
 func (p *DirectorProject) Update(fields map[string]any) error {
 	p.UpdatedAt = time.Now().Unix()
-	return DB.Model(p).Updates(fields).Error
+	return saveDirectorEntity(DB, p, fields)
 }
 
 func GetDirectorProjectByID(id int) (*DirectorProject, error) {
@@ -154,7 +156,15 @@ func (e *DirectorEpisode) Insert() error {
 	if e.Status == "" {
 		e.Status = DirectorStatusDraft
 	}
-	return DB.Create(e).Error
+	if len(e.Characters) == 0 && len(e.Scenes) == 0 {
+		return DB.Create(e).Error
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := prepareDirectorLinks(tx, e.UserID, e.ProjectID, e.Characters, e.Scenes); err != nil {
+			return err
+		}
+		return tx.Omit("Characters.*", "Scenes.*").Create(e).Error
+	})
 }
 
 // UpdateEpisodeFields 更新标量字段；characters/scenes 关联由专用接口维护
@@ -204,19 +214,26 @@ type DirectorCharacter struct {
 
 func (DirectorCharacter) TableName() string { return "director_characters" }
 
+// Insert 一并保存角色及图片。
 func (ch *DirectorCharacter) Insert() error {
+	return ch.insertOn(DB)
+}
+
+// insertOn 在已有事务中统一写入角色及图片的来源。
+func (ch *DirectorCharacter) insertOn(tx *gorm.DB) error {
 	now := time.Now().Unix()
 	ch.CreatedAt = now
 	ch.UpdatedAt = now
 	if ch.Source == "" {
 		ch.Source = "ai"
 	}
-	return DB.Create(ch).Error
+	return saveDirectorEntity(tx, ch, nil)
 }
 
+// Update 变更角色及图片，由服务端识别引用来源。
 func (ch *DirectorCharacter) Update(fields map[string]any) error {
 	ch.UpdatedAt = time.Now().Unix()
-	return DB.Model(ch).Updates(fields).Error
+	return saveDirectorEntity(DB, ch, fields)
 }
 
 // DeleteDirectorCharacter 删除角色（先清 many2many 关联，避免外键 1451）
@@ -268,7 +285,13 @@ type DirectorScene struct {
 
 func (DirectorScene) TableName() string { return "director_scenes" }
 
+// Insert 一并保存场景及图片。
 func (s *DirectorScene) Insert() error {
+	return s.insertOn(DB)
+}
+
+// insertOn 在已有事务中统一写入场景及图片的来源。
+func (s *DirectorScene) insertOn(tx *gorm.DB) error {
 	now := time.Now().Unix()
 	s.CreatedAt = now
 	s.UpdatedAt = now
@@ -278,12 +301,13 @@ func (s *DirectorScene) Insert() error {
 	if s.Status == "" {
 		s.Status = "pending"
 	}
-	return DB.Create(s).Error
+	return saveDirectorEntity(tx, s, nil)
 }
 
+// Update 变更场景及图片，由服务端识别引用来源。
 func (s *DirectorScene) Update(fields map[string]any) error {
 	s.UpdatedAt = time.Now().Unix()
-	return DB.Model(s).Updates(fields).Error
+	return saveDirectorEntity(DB, s, fields)
 }
 
 // DeleteDirectorScene 删除场景（先清 many2many 关联，避免外键 1451）
@@ -334,6 +358,7 @@ type DirectorProp struct {
 
 func (DirectorProp) TableName() string { return "director_props" }
 
+// Insert 一并保存道具及图片。
 func (p *DirectorProp) Insert() error {
 	now := time.Now().Unix()
 	p.CreatedAt = now
@@ -344,12 +369,13 @@ func (p *DirectorProp) Insert() error {
 	if p.Status == "" {
 		p.Status = "pending"
 	}
-	return DB.Create(p).Error
+	return saveDirectorEntity(DB, p, nil)
 }
 
+// Update 变更道具及图片，由服务端识别引用来源。
 func (p *DirectorProp) Update(fields map[string]any) error {
 	p.UpdatedAt = time.Now().Unix()
-	return DB.Model(p).Updates(fields).Error
+	return saveDirectorEntity(DB, p, fields)
 }
 
 func DeleteDirectorProp(id int) error {
@@ -402,6 +428,7 @@ type DirectorStoryboard struct {
 
 func (DirectorStoryboard) TableName() string { return "director_storyboards" }
 
+// Insert 一并保存分镜及首帧、视频。
 func (sb *DirectorStoryboard) Insert() error {
 	now := time.Now().Unix()
 	sb.CreatedAt = now
@@ -409,12 +436,13 @@ func (sb *DirectorStoryboard) Insert() error {
 	if sb.Status == "" {
 		sb.Status = "pending"
 	}
-	return DB.Create(sb).Error
+	return saveDirectorEntity(DB, sb, nil)
 }
 
+// Update 变更分镜及首帧、视频，由服务端识别引用来源。
 func (sb *DirectorStoryboard) Update(fields map[string]any) error {
 	sb.UpdatedAt = time.Now().Unix()
-	return DB.Model(sb).Updates(fields).Error
+	return saveDirectorEntity(DB, sb, fields)
 }
 
 // DeleteDirectorStoryboard 删除分镜（先清 many2many 关联，避免外键 1451）

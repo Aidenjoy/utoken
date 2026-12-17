@@ -70,6 +70,9 @@ export const useSystemConfigStore = create<SystemConfigState>()(
   )
 )
 
+// 素材库能力只信任当前站点返回的状态，不能从上次访问保存的配置恢复。
+export const useUnifiedAssets = create<boolean>(() => false)
+
 // Selector helpers for convenience
 export const getSystemName = () =>
   useSystemConfigStore.getState().config.systemName

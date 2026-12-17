@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"gorm.io/gorm"
 	"time"
 )
 
@@ -66,7 +67,12 @@ func (a *Asset) Insert() error {
 	if a.ProjectName == "" {
 		a.ProjectName = AssetProjectNameDefault
 	}
-	return DB.Create(a).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if a.SourceAssetId != nil {
+			return saveSmartCopy(tx, a)
+		}
+		return insertChannelOriginal(tx, a, "channel_register", "web")
+	})
 }
 
 func GetAssetById(id int64) (*Asset, error) {
@@ -98,7 +104,7 @@ func GetUserAssets(userId int, channelId int, startIdx int, num int) ([]*Asset, 
 	if num == 0 {
 		num = 50
 	}
-	query := DB.Where("user_id = ?", userId)
+	query := DB.Where("user_id = ? AND channel_id >= 0", userId)
 	if channelId > 0 {
 		query = query.Where("channel_id = ?", channelId)
 	}
@@ -116,7 +122,7 @@ func GetUserAssetsFiltered(userId int, list AssetListQuery) ([]*Asset, AssetList
 	query := DB.Model(&Asset{}).Where("user_id = ?", userId)
 	if list.GroupType != "" {
 		groups := DB.Model(&AssetGroup{}).Select("group_id").
-			Where("user_id = ? AND group_type = ?", userId, list.GroupType)
+			Where("user_id = ? AND group_type = ? AND asset_groups.channel_id = assets.channel_id", userId, list.GroupType)
 		query = query.Where("group_id IN (?)", groups)
 	}
 	if list.ProjectName == AssetProjectNameDefault {
@@ -202,14 +208,16 @@ func DeleteAssetById(id int64, userId int) (string, error) {
 	if id == 0 {
 		return "", errors.New("asset id is required")
 	}
-	result := DB.Where("id = ? AND user_id = ?", id, userId).Delete(&Asset{})
-	if result.Error != nil {
-		return "", result.Error
-	}
-	if result.RowsAffected == 0 {
-		return "", errors.New("asset not found or not owned by user")
-	}
-	return "", nil
+	return "", DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Where("id=? AND user_id=?", id, userId).Delete(&Asset{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return retireChannelOriginal(tx, userId, id)
+	})
 }
 
 // AdminDeleteAssetById 超管按记录 ID 删除素材本地登记（不限归属；上游删除由控制层 best-effort 联动）。

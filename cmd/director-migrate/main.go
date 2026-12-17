@@ -488,6 +488,10 @@ func uintPtr2IntPtr(p *uint) *int {
 func main() {
 	_ = godotenv.Load()
 
+	if os.Getenv("YH_ASSET_MODE") != "isolated" {
+		fmt.Println("共享库禁止执行导演导入和清理")
+		os.Exit(1)
+	}
 	srcDSN := os.Getenv("DIRECTOR_MIGRATE_DSN")
 	if srcDSN == "" {
 		fmt.Println("缺少 DIRECTOR_MIGRATE_DSN（源库 MySQL DSN）")
@@ -496,11 +500,14 @@ func main() {
 	fileBase = strings.TrimSpace(os.Getenv("DIRECTOR_FILE_BASE"))
 	fileDir = strings.TrimSpace(os.Getenv("DIRECTOR_FILE_DIR"))
 
-	// 目标库：复用主进程的数据库配置（SQL_DSN / SQLite），InitDB 内含 AutoMigrate，
-	// 会确保 director_* 新表存在。
+	// 旧离线导入命令不能清理共享库。打开源连接和文件处理之前先核验独立目标。
 	common.IsMasterNode = true
 	if err := model.InitDB(); err != nil {
 		fmt.Println("初始化目标数据库失败:", err)
+		os.Exit(1)
+	}
+	if model.SharedCreativeDB() {
+		fmt.Println("共享库禁止执行导演导入和清理")
 		os.Exit(1)
 	}
 	tosOK := false
@@ -518,6 +525,12 @@ func main() {
 	}
 
 	// 幂等：清空目标 director_* 表
+	// 旧工具会重建项目树，已有素材时绝不能覆盖原项目或共享素材。
+	var present int64
+	if err := model.DB.Model(&model.SourceAsset{}).Where("director_asset_id IS NOT NULL").Count(&present).Error; err != nil || present != 0 {
+		fmt.Println("导演素材已存在或结构未就绪，拒绝重建目标，请使用独立空库")
+		return
+	}
 	cleanTargetTables()
 
 	// ===== 读取源数据 =====
@@ -782,25 +795,31 @@ func main() {
 	batchInsert(newEditProjects)
 
 	// ===== 素材 =====
-	newAssets := make([]model.DirectorAsset, 0, len(assets))
+	newAssets := make([]model.SourceAsset, 0, len(assets))
 	for _, a := range assets {
-		newAssets = append(newAssets, model.DirectorAsset{
-			ID:           int(a.ID),
-			CreatedAt:    unixOf(a.CreatedAt),
-			UpdatedAt:    unixOf(a.UpdatedAt),
-			UserID:       adminUserID,
-			ProjectID:    uintPtr2IntPtr(a.DramaID),
-			EpisodeID:    uintPtr2IntPtr(a.EpisodeID),
-			StoryboardID: uintPtr2IntPtr(a.StoryboardID),
-			Name:         a.Name,
-			Type:         a.Type,
-			Category:     a.Category,
-			URL:          transferMaybe(a.URL, int(derefUint(a.DramaID)), tosOK),
-			FileSize:     a.FileSize,
-			Width:        a.Width,
-			Height:       a.Height,
-			Duration:     a.Duration,
-			IsFavorite:   a.IsFavorite,
+		id := int(a.ID)
+		if id <= 0 || int64(id) >= 1<<42 {
+			panic("素材编号超出历史范围")
+		}
+		newAssets = append(newAssets, model.SourceAsset{
+			Library: "director", RefID: fmt.Sprintf("import-director-%d", id), Status: model.AssetStatusActive,
+			SourceModule: "video-factory", SourceClient: "system", SourceType: "external_import", SourceAction: "director_import",
+			DirectorAssetID: &id,
+			CreatedAt:       unixOf(a.CreatedAt),
+			UpdatedAt:       unixOf(a.UpdatedAt),
+			UserID:          adminUserID,
+			ProjectID:       uintPtr2IntPtr(a.DramaID),
+			EpisodeID:       uintPtr2IntPtr(a.EpisodeID),
+			StoryboardID:    uintPtr2IntPtr(a.StoryboardID),
+			Name:            a.Name,
+			AssetType:       model.CanonicalAssetType(a.Type),
+			Category:        a.Category,
+			SourceURL:       a.URL,
+			FileSize:        a.FileSize,
+			Width:           a.Width,
+			Height:          a.Height,
+			Duration:        a.Duration,
+			IsFavorite:      a.IsFavorite,
 		})
 	}
 	batchInsert(newAssets)
@@ -944,7 +963,7 @@ func cleanTargetTables() {
 		"director_scenes",
 		"director_props",
 		"director_episodes",
-		"director_assets",
+
 		"director_asset_categories",
 		"director_projects",
 	}

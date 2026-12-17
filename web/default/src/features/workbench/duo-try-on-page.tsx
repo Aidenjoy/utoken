@@ -27,7 +27,7 @@ import { Button } from '@/components/ui/button'
 import { useWorkbenchModels } from '@/features/workbench/use-workbench-models'
 import { buildImageSize } from '@/lib/image-size'
 
-import { generateImageBatch } from './api'
+import { generateWorkbenchBatch } from './api'
 import { ChipGroup } from './components/chip-group'
 import { DuoShowcase } from './components/duo-showcase'
 import { GenerateBar } from './components/generate-bar'
@@ -43,7 +43,6 @@ import {
   TRY_ON_SIZES,
 } from './constants'
 import { buildDuoTryOnRequest } from './lib/prompt-duo'
-import { saveGenerationToLibrary } from './lib/save-to-library'
 import type { ChipOption, DuoTryOnConfig } from './types'
 
 /** Ten garment shots max, same ceiling as free try-on. */
@@ -94,7 +93,9 @@ export function DuoTryOnPage() {
     setResults([])
     const generated: string[] = []
     try {
-      await generateImageBatch(
+      await generateWorkbenchBatch(
+        'try-on',
+        t('Duo Try-On'),
         [
           {
             model: config.imageModel,
@@ -119,16 +120,6 @@ export function DuoTryOnPage() {
       setError(message)
       setPhase(generated.length > 0 ? 'done' : 'error')
       toast.error(message)
-    } finally {
-      if (generated.length > 0) {
-        void saveGenerationToLibrary(
-          'try-on',
-          t('Duo Try-On'),
-          generated,
-          images,
-          t
-        )
-      }
     }
   }
 

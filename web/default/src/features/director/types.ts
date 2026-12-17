@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-
 // ============================================================================
 // 视频工厂（Video Factory）类型定义，与后端 model/director*.go 的 JSON 字段对应
 // ============================================================================
@@ -224,7 +223,18 @@ export interface DirectorEditProject {
 // 素材库
 // ----------------------------------------------------------------------------
 
-export interface DirectorAsset {
+// 工作台归档业务分类，服务端根据专用路由决定素材来源。
+export type WorkbenchScene = 'try-on' | 'viral-hero' | 'viral-design'
+
+/** 服务端记录的来源，可作精确筛选，不属于上传表单。 */
+export interface AssetOrigin {
+  sourceModule?: string
+  sourceType?: string
+  sourceAction?: string
+  sourceClient?: string
+}
+
+export interface DirectorAsset extends AssetOrigin {
   id: number
   createdAt: number
   updatedAt: number
@@ -253,7 +263,7 @@ export interface DirectorAssetCategory {
   name: string
 }
 
-export interface AssetListParams {
+export interface AssetListParams extends AssetOrigin {
   projectId?: number
   episodeId?: number
   type?: string

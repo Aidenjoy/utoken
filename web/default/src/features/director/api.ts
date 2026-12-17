@@ -39,6 +39,7 @@ import type {
   EpisodeListParams,
   PageResult,
   ProjectListParams,
+  WorkbenchScene,
 } from './types'
 
 const BASE = '/api/director'
@@ -492,7 +493,9 @@ export async function createDirectorAsset(params: {
   return res.data
 }
 
+/** 素材库手动上传与各工作台新原图走对应业务入口，场景筛选值不能决定归档来源。 */
 export async function uploadDirectorAsset(params: {
+  workbench?: WorkbenchScene
   file: File
   projectId?: number
   episodeId?: number
@@ -504,8 +507,12 @@ export async function uploadDirectorAsset(params: {
   if (params.projectId) form.append('projectId', String(params.projectId))
   if (params.episodeId) form.append('episodeId', String(params.episodeId))
   if (params.category) form.append('category', params.category)
-  if (params.scene) form.append('scene', params.scene)
-  const res = await api.post(`${BASE}/asset/upload`, form)
+  const scene = params.workbench ?? params.scene
+  if (scene) form.append('scene', scene)
+  const path = params.workbench
+    ? `${BASE}/workbench/${params.workbench}/upload`
+    : `${BASE}/asset/upload`
+  const res = await api.post(path, form)
   return res.data
 }
 

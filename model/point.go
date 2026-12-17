@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"sync"
@@ -75,7 +76,22 @@ var pointIDs struct {
 }
 var pointsReady bool
 
-// InitPoints 独立迁移运营表。启动阶段失败时关闭积分能力，不影响创作平台启动。
+// preparePointTables 运行库只检查现有依赖，缺表时让对应能力降级，不建表或改表。
+// 未通过 InitDB 打开的隔离夹具保留原有建表方式。
+func preparePointTables(tables ...any) error {
+	if !runtimeDatabase() {
+		return DB.AutoMigrate(tables...)
+	}
+	migrator := DB.Migrator()
+	for _, table := range tables {
+		if !migrator.HasTable(table) {
+			return fmt.Errorf("积分依赖表缺失或不可访问: %T", table)
+		}
+	}
+	return nil
+}
+
+// InitPoints 核对积分账本依赖，失败时关闭积分能力，不影响创作平台启动。
 func InitPoints() error {
 	pointsReady = false
 	node, err := strconv.ParseInt(os.Getenv("POINT_NODE_ID"), 10, 64)
@@ -83,7 +99,7 @@ func InitPoints() error {
 		return errors.New("invalid POINT_NODE_ID")
 	}
 	pointIDs.node = node
-	if err := DB.AutoMigrate(&PointAccount{}, &PointBatch{}, &PointRecord{}, &PointFlow{}); err != nil {
+	if err := preparePointTables(&PointAccount{}, &PointBatch{}, &PointRecord{}, &PointFlow{}); err != nil {
 		return err
 	}
 	pointsReady = true

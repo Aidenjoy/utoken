@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -13,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/modelclient"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 )
 
@@ -42,7 +45,12 @@ func RegisterCreativeChannelAsset(ctx context.Context, userID int, cfg modelclie
 	if source.UserID != userID {
 		return nil, gorm.ErrRecordNotFound
 	}
-	if source.ID > 0 {
+	if source.ID == 0 {
+		return registerVideoAsset(ctx, cfg, source, "web")
+	}
+	// 同进程的同一用户/凭证/原件请求共享一次上游注册，写库仍通过原件锁仲裁。
+	key := fmt.Sprintf("smart/%d/%d/%d/%d", userID, cfg.ServiceID, cfg.CredentialVersion, source.ID)
+	value, err, _ := compatAssetUploads.Do(key, func() (any, error) {
 		existing, err := model.GetAssetBySourceAndChannel(source.ID, cfg.ServiceID)
 		if err == nil {
 			if existing.UserID != userID || existing.CredentialVersion != cfg.CredentialVersion {
@@ -56,7 +64,46 @@ func RegisterCreativeChannelAsset(ctx context.Context, userID int, cfg modelclie
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err
 		}
+		return uploadCreativeAsset(ctx, userID, cfg, source, "web")
+	})
+	if err != nil {
+		return nil, err
 	}
+	result := *value.(*model.Asset)
+	return &result, nil
+}
+
+// RegisterCompatAsset merges concurrent retries without keeping a SQL lock
+// across a network call. Repeated successful URL registrations reuse the copy.
+var compatAssetUploads singleflight.Group
+
+func RegisterCompatAsset(ctx context.Context, cfg modelclient.Config, source *model.SourceAsset) (*model.Asset, error) {
+	return registerVideoAsset(ctx, cfg, source, "api")
+}
+
+// registerVideoAsset 的客户端来自受理入口；复用已有副本时不重写原始来源。
+func registerVideoAsset(ctx context.Context, cfg modelclient.Config, source *model.SourceAsset, client string) (*model.Asset, error) {
+	key := fmt.Sprintf("%d/%d/%d/%s/%x/%x", source.UserID, cfg.ServiceID, cfg.CredentialVersion, source.AssetType, sha256.Sum256([]byte(source.SourceURL)), sha256.Sum256([]byte(source.Name)))
+	value, err, _ := compatAssetUploads.Do(key, func() (any, error) {
+		a, err := model.FindRegisteredVideoAsset(ctx, source.UserID, cfg.ServiceID, cfg.CredentialVersion, source)
+		if err == nil {
+			return a, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		cfg.BaseURL = strings.TrimSuffix(cfg.BaseURL, "/v1")
+		return uploadCreativeAsset(ctx, source.UserID, cfg, source, client)
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := *value.(*model.Asset)
+	return &result, nil
+}
+
+// uploadCreativeAsset 复用旧上游注册协议，按原件或直传副本分别检查重复。
+func uploadCreativeAsset(ctx context.Context, userID int, cfg modelclient.Config, source *model.SourceAsset, client string) (*model.Asset, error) {
 	var response creativeAssetEnvelope
 	err := modelclient.PostJSON(ctx, cfg, "/api/assets/upload", map[string]string{
 		"url": source.SourceURL, "asset_type": source.AssetType, "name": source.Name,
@@ -64,7 +111,7 @@ func RegisterCreativeChannelAsset(ctx context.Context, userID int, cfg modelclie
 	if err != nil {
 		return nil, err
 	}
-	if response.Code != 0 || !upstreamAssetID.MatchString(response.Data.ID) {
+	if response.Code != 0 || len(response.Data.ID) > 191 || !upstreamAssetID.MatchString(response.Data.ID) {
 		return nil, errors.New("模型服务未返回有效素材编号")
 	}
 	a := &model.Asset{UserID: userID, ChannelID: cfg.ServiceID, CredentialVersion: cfg.CredentialVersion,
@@ -72,6 +119,8 @@ func RegisterCreativeChannelAsset(ctx context.Context, userID int, cfg modelclie
 		Status: model.AssetStatusPending, SourceURL: source.SourceURL, GroupID: response.Data.GroupID, ProjectName: response.Data.ProjectName}
 	if source.ID > 0 {
 		a.SourceAssetId = &source.ID
+	} else {
+		return model.SaveRegisteredVideoAsset(ctx, a, client)
 	}
 	if err := a.Insert(); err != nil {
 		return nil, err
@@ -92,7 +141,7 @@ func RefreshCreativeChannelAsset(ctx context.Context, cfg modelclient.Config, a 
 	if err := modelclient.GetJSON(ctx, cfg, "/api/assets/"+url.PathEscape(a.AssetID), &response); err != nil {
 		return nil, err
 	}
-	if response.Code != 0 {
+	if response.Code != 0 || (response.Data.ID != "" && response.Data.ID != a.AssetID) {
 		return nil, errors.New("素材审核状态查询失败")
 	}
 	status := model.AssetStatusPending
@@ -102,10 +151,9 @@ func RefreshCreativeChannelAsset(ctx context.Context, cfg modelclient.Config, a 
 	case "failed", "error", "expired":
 		status = model.AssetStatusFailed
 	}
-	if err := model.UpdateAssetStatus(a.ID, status, response.Data.URL, "", ""); err != nil {
+	if err := model.CompleteAssetReview(a, status, response.Data.URL, "", ""); err != nil {
 		return nil, err
 	}
-	a.Status, a.PreviewURL = status, response.Data.URL
 	return a, nil
 }
 
@@ -127,20 +175,14 @@ func ResolveCreativeVideoAssets(ctx context.Context, userID int, cfg modelclient
 			return []byte("asset://" + value)
 		}
 		var asset *model.Asset
-		if strings.HasPrefix(ref, "yun-") || sourceAssetURI.Match(raw) {
+		if IsCreativeSourceRef(ref) {
 			var source *model.SourceAsset
-			source, resolveErr = loadCreativeSourceRef(ref, userID)
+			source, resolveErr = LoadCreativeSourceRef(ref, userID)
 			if resolveErr == nil {
 				asset, resolveErr = RegisterCreativeChannelAsset(ctx, userID, cfg, source)
 			}
 		} else {
-			asset, resolveErr = model.GetAssetByChannelAndAssetID(cfg.ServiceID, ref)
-			if resolveErr == nil && (asset.UserID != userID || asset.CredentialVersion != cfg.CredentialVersion) {
-				resolveErr = gorm.ErrRecordNotFound
-			}
-			if resolveErr == nil && asset.Status == model.AssetStatusPending {
-				asset, resolveErr = RefreshCreativeChannelAsset(ctx, cfg, asset)
-			}
+			asset, resolveErr = OwnedVideoAsset(ctx, userID, cfg, ref)
 		}
 		if resolveErr != nil {
 			return raw
@@ -159,7 +201,39 @@ func ResolveCreativeVideoAssets(ctx context.Context, userID int, cfg modelclient
 	return body, resolveErr
 }
 
-func loadCreativeSourceRef(ref string, userID int) (*model.SourceAsset, error) {
+// IsCreativeSourceRef 精确识别源素材，不将匹配前缀的普通渠道 ID 误判为源素材。
+func IsCreativeSourceRef(ref string) bool {
+	return sourceAssetURI.FindString("asset://"+ref) == "asset://"+ref
+}
+
+// OwnedVideoAsset only accepts the caller's service and current credential.
+// Independent Ark assets require an explicit video-service mapping.
+func OwnedVideoAsset(ctx context.Context, userID int, cfg modelclient.Config, ref string) (*model.Asset, error) {
+	if !upstreamAssetID.MatchString(ref) || len(ref) > 191 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	a, err := model.GetAssetByChannelAndAssetID(cfg.ServiceID, ref)
+	if errors.Is(err, gorm.ErrRecordNotFound) && ArkVideoServiceAllowed(cfg) {
+		a, err = model.GetAssetByChannelAndAssetID(ArkChannelID(), ref)
+		if err != nil || a.UserID != userID || a.AssetID != ref {
+			return nil, gorm.ErrRecordNotFound
+		}
+		if a.Status == model.AssetStatusPending {
+			err = RefreshArkAsset(ctx, a)
+		}
+		return a, err
+	}
+	if err != nil || a.UserID != userID || a.AssetID != ref || a.CredentialVersion != cfg.CredentialVersion {
+		return nil, gorm.ErrRecordNotFound
+	}
+	if a.Status == model.AssetStatusPending {
+		_, err = RefreshCreativeChannelAsset(ctx, cfg, a)
+	}
+	return a, err
+}
+
+// LoadCreativeSourceRef 解析旧数字和新稳定引用，隐藏他人素材是否存在。
+func LoadCreativeSourceRef(ref string, userID int) (*model.SourceAsset, error) {
 	var source *model.SourceAsset
 	var err error
 	if id, legacy := strings.CutPrefix(ref, "yun-"); legacy {
@@ -188,6 +262,12 @@ func PollCreativeAssetStatuses() {
 			continue
 		}
 		for _, asset := range assets {
+			if asset.ChannelID < 0 {
+				if asset.ChannelID == ArkChannelID() {
+					_ = RefreshArkAsset(context.Background(), asset)
+				}
+				continue
+			}
 			cfg, err := model.CreativeModelServiceConfig(asset.UserID, asset.ChannelID)
 			if err != nil || cfg.CredentialVersion != asset.CredentialVersion {
 				continue

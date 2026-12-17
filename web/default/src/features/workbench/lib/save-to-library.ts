@@ -16,95 +16,121 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { t } from 'i18next'
 import { toast } from 'sonner'
 
 import {
   createDirectorAsset,
   uploadDirectorAsset,
 } from '@/features/director/api'
+import type { WorkbenchScene } from '@/features/director/types'
+import { useAuthStore } from '@/stores/auth-store'
 
-/** Business scene a workbench page archives into (shared asset library tab). */
-export type WorkbenchScene = 'try-on' | 'viral-hero' | 'viral-design'
+// 同一用户复用同一原图时不重复上传。只缓存摘要，不留存文件、URL 或模型输出。
+const recent = new Set<string>()
 
-type Translate = (key: string, options?: Record<string, unknown>) => string
-
-// data URL -> File so it can travel through the multipart upload endpoint and
-// be rehosted on TOS, giving the library a durable same-origin address.
-async function dataUrlToFile(dataUrl: string, filename: string): Promise<File> {
-  const blob = await (await fetch(dataUrl)).blob()
-  return new File([blob], filename, { type: blob.type || 'image/png' })
-}
-
-/**
- * Archive a finished generation into the shared asset library so both the
- * uploaded sources and the generated results are reusable from /director/assets,
- * mirroring how the video factory persists its own output. Best-effort: every
- * image is saved independently and a failure never breaks the generation flow.
- */
-export async function saveGenerationToLibrary(
-  scene: WorkbenchScene,
-  name: string,
-  results: string[],
-  sources: string[],
-  t: Translate
-): Promise<void> {
+/** 共享库沿用旧的前端成片登记，独立库由生成服务登记。入库失败不触发模型重试。 */
+export async function saveWorkbenchImages({
+  userId,
+  scene,
+  title,
+  unified,
+  inputs,
+  results,
+  onArchived,
+}: {
+  userId: number
+  scene: WorkbenchScene
+  title: string
+  unified: boolean
+  inputs: Set<string>
+  results: string[]
+  onArchived?: (ids: number[]) => void
+}): Promise<void> {
   let saved = 0
   let failed = 0
 
-  for (const [index, src] of results.entries()) {
-    if (!src) continue
-    try {
-      // Remote URLs are registered as-is (same as the video factory); inline
-      // base64 results are uploaded to TOS so the library link stays stable.
-      const res = src.startsWith('data:')
-        ? await uploadDirectorAsset({
-            file: await dataUrlToFile(src, `${name}-${index + 1}.png`),
+  if (!unified) {
+    const ids: number[] = []
+    for (const [index, url] of results.entries()) {
+      if (userId !== useAuthStore.getState().auth.user?.id) return
+      try {
+        let id: number | undefined
+        if (url.startsWith('data:')) {
+          const blob = await (await fetch(url)).blob()
+          if (userId !== useAuthStore.getState().auth.user?.id) return
+          const res = await uploadDirectorAsset({
+            file: new File([blob], `${title}-${index + 1}.png`, {
+              type: blob.type || 'image/png',
+            }),
             scene,
             category: 'generated',
           })
-        : await createDirectorAsset({
-            url: src,
+          if (!res.success) throw new Error()
+          id = res.data?.asset?.id
+        } else {
+          const res = await createDirectorAsset({
+            url,
             scene,
             type: 'image',
             category: 'generated',
-            name,
+            name: title,
           })
-      if (res.success) saved++
-      else failed++
-    } catch {
-      failed++
+          if (!res.success) throw new Error()
+          id = res.data?.id
+        }
+        if (id) ids.push(id)
+        saved++
+      } catch {
+        failed++
+      }
     }
+    if (userId !== useAuthStore.getState().auth.user?.id) return
+    if (ids.length) onArchived?.(ids)
   }
 
-  for (const [index, src] of sources.entries()) {
-    if (!src) continue
+  let index = 0
+  for (const src of inputs) {
+    if (userId !== useAuthStore.getState().auth.user?.id) return
+    let key = ''
     try {
-      const res = src.startsWith('data:')
-        ? await uploadDirectorAsset({
-            file: await dataUrlToFile(src, `${name}-${index + 1}.png`),
-            scene,
-            category: 'upload',
-          })
-        : await createDirectorAsset({
-            url: src,
-            scene,
-            type: 'image',
-            category: 'upload',
-            name,
-          })
-      if (res.success) saved++
-      else failed++
+      const blob = await (await fetch(src)).blob()
+      if (crypto.subtle) {
+        const hash = await crypto.subtle.digest(
+          'SHA-256',
+          await blob.arrayBuffer()
+        )
+        key = `${unified}/${userId}/${[...new Uint8Array(hash)].join('.')}`
+        if (recent.has(key)) continue
+        if (recent.size >= 256) {
+          recent.delete(recent.values().next().value ?? '')
+        }
+      }
+      if (userId !== useAuthStore.getState().auth.user?.id) return
+      if (key) recent.add(key)
+      const extension = blob.type.match(/^image\/([a-z0-9]+)$/i)?.[1] ?? 'png'
+      const res = await uploadDirectorAsset({
+        file: new File([blob], `${title}-${++index}.${extension}`, {
+          type: blob.type,
+        }),
+        scene,
+        workbench: unified ? scene : undefined,
+        category: 'upload',
+      })
+      if (!res.success) throw new Error()
+      saved++
     } catch {
+      if (key) recent.delete(key)
       failed++
     }
   }
-
-  if (saved > 0) {
+  if (userId !== useAuthStore.getState().auth.user?.id) return
+  if (saved) {
     toast.success(
-      t('Saved {{count}} images to the asset library', { count: saved })
+      unified
+        ? t('Saved {{count}} input images to the asset library', { count: saved })
+        : t('Saved {{count}} images to the asset library', { count: saved })
     )
   }
-  if (failed > 0) {
-    toast.error(t('Operation failed'))
-  }
+  if (failed) toast.error(t('Operation failed'))
 }

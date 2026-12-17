@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getDirectorAssets } from '@/features/director/api'
+import { displayAssetUrl } from '@/lib/asset-url'
 import { useAuthStore } from '@/stores/auth-store'
 
 import type { TryOnImage } from '../types'
@@ -136,7 +137,7 @@ export function HistoryImagePicker(props: HistoryImagePickerProps) {
                 }
               >
                 <img
-                  src={asset.url}
+                  src={displayAssetUrl(asset.url)}
                   alt=''
                   loading='lazy'
                   className='bg-muted aspect-square w-full object-contain'

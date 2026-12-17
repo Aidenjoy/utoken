@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/modelclient"
 	"gorm.io/gorm"
 )
 
 // ConsumeRequest 仅接受价格代码、数量、提示词和服务器返回的版本摘要。
 type ConsumeRequest struct {
+	WorkbenchModule                      string `json:",omitempty"`
 	InputHash                            string `json:",omitempty"`
 	CanvasMode                           string `json:",omitempty"`
 	Code, Prompt, RequestID, Quote, Mode string
@@ -75,6 +77,7 @@ func (o *ConsumeOrder) transition(tx *gorm.DB, status string) error {
 
 // BillingOffer 对外报价隐藏内部凭证。
 type BillingOffer struct {
+	compatEndpoint                                                bool
 	CanvasMode                                                    string
 	Revision, InputLimit, InputPrice                              int64
 	Business, Code, Service, Model, Capability, Unit, Spec, Quote string
@@ -253,7 +256,7 @@ func reserveConsumptionOn(tx *gorm.DB, c *BillingConfig, uid int, in ConsumeRequ
 			return offer, o, ErrBilling
 		}
 	} else if price.Business == "workbench" {
-		if in.Business != "workbench" || in.Size != price.Spec {
+		if in.Business != "workbench" || in.Size != price.Spec || in.WorkbenchModule != "" && !WorkbenchModule(in.WorkbenchModule) {
 			return offer, o, ErrBilling
 		}
 	} else if in.Business != "" && in.Business != "director" {
@@ -266,12 +269,16 @@ func reserveConsumptionOn(tx *gorm.DB, c *BillingConfig, uid int, in ConsumeRequ
 	if err != nil {
 		return offer, o, err
 	}
+	offer.compatEndpoint = modelclient.CompatEndpoint(svc.BaseURL)
 	amount := offer.Points
 	policy := c.Policy.Data
 	// 步骤2：报价固定身份、参数、凭证和配置版本。提交前在同一锁内重新核价。
 	mac := hmac.New(sha256.New, []byte(common.CryptoSecret))
 	fmt.Fprintf(mac, "yh-points|%d|%d|%d|%d|%d|%s|%s", uid, c.Revision, svc.ID, price.ID, in.Quantity, in.RequestID, in.Prompt)
 	if in.Business == "workbench" {
+		if in.WorkbenchModule != "" {
+			fmt.Fprintf(mac, "|workbench:%s", in.WorkbenchModule)
+		}
 		refs, _ := common.Marshal(in.Images)
 		fmt.Fprintf(mac, "|%x", sha256.Sum256(refs))
 	}
@@ -284,6 +291,10 @@ func reserveConsumptionOn(tx *gorm.DB, c *BillingConfig, uid int, in ConsumeRequ
 	}
 	o = ConsumeOrder{Business: price.Business, UserID: uid, RequestKey: in.RequestID, Digest: digest, Service: svc.Code, Model: price.Model, Capability: price.Capability, CredentialID: svc.ID, CredentialVersion: svc.Revision, Prompt: in.Prompt, Quantity: in.Quantity, Points: amount, Day: now.In(billingZone).Format("2006-01-02"), Deadline: now.Add(30 * time.Minute).Unix()}
 	o.Terms.Data = price
+	// 专用工作台命令仅在独立库启用，随原订单 JSON 传给异步工作器，不新增订单列。
+	if !SharedCreativeDB() && price.Business == "workbench" {
+		o.Terms.Data.WorkbenchModule = in.WorkbenchModule
+	}
 	if err := o.checkLimits(tx, policy, svc); err != nil {
 		return offer, o, err
 	}
@@ -426,6 +437,11 @@ func (o *ConsumeOrder) finish(tx *gorm.DB, success bool) error {
 	o.Returned = res.Entry.Delta
 	if success {
 		o.Settled = cmd.Amount
+		if !SharedCreativeDB() {
+			if err := o.registerOrderMedia(tx); err != nil {
+				return err
+			}
+		}
 	}
 	if !success && o.Terms.Data.Business == "canvas" {
 		o.Results.Data = nil

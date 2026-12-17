@@ -46,57 +46,133 @@ type DirectorAsset struct {
 	Height       int    `json:"height"`                     // 高度
 	Duration     int    `json:"duration"`                   // 时长(秒)
 	IsFavorite   bool   `json:"isFavorite"`                 // 是否收藏
+	SourceModule string `json:"sourceModule,omitempty" gorm:"-"`
+	SourceType   string `json:"sourceType,omitempty" gorm:"-"`
+	SourceAction string `json:"sourceAction,omitempty" gorm:"-"`
+	SourceClient string `json:"sourceClient,omitempty" gorm:"-"`
 }
 
+// TableName 仅用于共享库的原导演业务。独立库通过 DirectorView 做内存投影。
 func (DirectorAsset) TableName() string { return "director_assets" }
 
-// BeforeCreate 未指定场景的登记路径（生成流水线等）默认归入视频工厂
-func (a *DirectorAsset) BeforeCreate(_ *gorm.DB) error {
-	if a.Scene == "" {
-		a.Scene = AssetSceneVideoFactory
-	}
-	return nil
-}
-
+// Insert 兼容历史服务调用，不读取调用方的来源字段。
 func (a *DirectorAsset) Insert() error {
-	now := time.Now().Unix()
-	a.CreatedAt = now
-	a.UpdatedAt = now
-	return DB.Create(a).Error
+	return DB.Transaction(func(tx *gorm.DB) error { return RegisterDirectorAsset(tx, a, AssetOrigin{}) })
 }
 
+// Update 只允许旧接口白名单字段，旧编号和用户共同限定更新范围。
 func (a *DirectorAsset) Update(fields map[string]any) error {
-	a.UpdatedAt = time.Now().Unix()
-	return DB.Model(a).Updates(fields).Error
+	shared := SharedCreativeDB()
+	out := map[string]any{"updated_at": time.Now().Unix()}
+	for k, v := range fields {
+		switch k {
+		case "url":
+			raw, _ := v.(string)
+			if raw != "" && raw != a.URL {
+				if err := ValidateAssetOwnerURL(a.UserID, raw); err != nil {
+					return err
+				}
+				if shared {
+					out["url"] = raw
+					continue
+				}
+				// 更换文件是导入动作，不允许把新文件冒充成原任务的模型产物。
+				out["source_url"] = raw
+				out["source_module"], out["source_type"] = "asset-library", "external_import"
+				out["source_action"], out["source_client"] = "library_replace", "web"
+				out["object_id"], out["task_id"], out["model"], out["parent_asset_id"] = "", "", "", nil
+				out["width"], out["height"], out["duration"], out["file_size"] = 0, 0, 0, 0
+			}
+		case "type":
+			if name, _ := v.(string); name != "" {
+				if shared {
+					out["type"] = name
+				} else {
+					out["asset_type"] = CanonicalAssetType(name)
+				}
+			}
+		case "name", "category", "is_favorite", "project_id", "episode_id", "storyboard_id":
+			out[k] = v
+		}
+	}
+	if shared {
+		return DirectorSources(DB).Where("id=? AND user_id=?", a.ID, a.UserID).Updates(out).Error
+	}
+	if _, replaced := out["source_url"]; !replaced {
+		return DirectorSources(DB).Where("director_asset_id=? AND user_id=?", a.ID, a.UserID).Updates(out).Error
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var original SourceAsset
+		if err := DirectorSources(lockForUpdate(tx)).Where("director_asset_id=? AND user_id=?", a.ID, a.UserID).Take(&original).Error; err != nil {
+			return err
+		}
+		if original.SourceURL != a.URL {
+			return ErrAssetReferenced
+		}
+		if err := checkAssetReferences(tx, original.ID); err != nil {
+			return err
+		}
+		return tx.Model(&original).Updates(out).Error
+	})
 }
 
-func DeleteDirectorAsset(id int) error {
-	return DB.Delete(&DirectorAsset{}, id).Error
+// DeleteDirectorAsset 仅响应本人对指定记录的删除请求，不回收 TOS 或本机文件。
+func DeleteDirectorAsset(id, userID int) error {
+	if SharedCreativeDB() {
+		// 旧两表主键独立。不得将导演 ID 作为智能原件 ID 查找渠道映射。
+		q := DB.Where("id=? AND user_id=?", id, userID).Delete(&DirectorAsset{})
+		if q.Error == nil && q.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return q.Error
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var s SourceAsset
+		if err := DirectorSources(lockForUpdate(tx)).Where("director_asset_id=? AND user_id=?", id, userID).Take(&s).Error; err != nil {
+			return err
+		}
+		if err := checkAssetReferences(tx, s.ID); err != nil {
+			return err
+		}
+		return tx.Model(&s).Updates(map[string]any{"deleted": 1, "updated_at": time.Now().Unix()}).Error
+	})
 }
 
+// GetDirectorAssetByID 只能通过独立导演编号访问导演范围。
 func GetDirectorAssetByID(id int) (*DirectorAsset, error) {
-	var a DirectorAsset
-	err := DB.First(&a, id).Error
-	return &a, err
+	if SharedCreativeDB() {
+		var a DirectorAsset
+		err := DB.First(&a, id).Error
+		return &a, err
+	}
+	var s SourceAsset
+	if err := DirectorSources(DB).Where("director_asset_id=?", id).Take(&s).Error; err != nil {
+		return nil, err
+	}
+	a := s.DirectorView()
+	return &a, nil
 }
 
 // DirectorAssetFilter 素材列表过滤
 type DirectorAssetFilter struct {
-	UserID       int
-	ProjectID    *int
-	EpisodeID    *int
-	StoryboardID *int
-	Type         string
-	Category     string
-	Scene        string
-	IsFavorite   *bool
-	Keyword      string
-	Page         int
-	PageSize     int
+	UserID                                               int
+	ProjectID                                            *int
+	EpisodeID                                            *int
+	StoryboardID                                         *int
+	Type                                                 string
+	Category                                             string
+	Scene                                                string
+	IsFavorite                                           *bool
+	Keyword                                              string
+	SourceModule, SourceType, SourceAction, SourceClient string
+	Page                                                 int
+	PageSize                                             int
 }
 
+// ListDirectorAssets 按当前库的原始编号、类型和业务范围分页，共享库不推测来源。
 func ListDirectorAssets(f DirectorAssetFilter) ([]*DirectorAsset, int64, error) {
-	query := DB.Model(&DirectorAsset{})
+	shared := SharedCreativeDB()
+	query := DirectorSources(DB)
 	if f.UserID > 0 {
 		query = query.Where("user_id = ?", f.UserID)
 	}
@@ -110,7 +186,11 @@ func ListDirectorAssets(f DirectorAssetFilter) ([]*DirectorAsset, int64, error) 
 		query = query.Where("storyboard_id = ?", *f.StoryboardID)
 	}
 	if f.Type != "" {
-		query = query.Where("type = ?", f.Type)
+		if shared {
+			query = query.Where("type = ?", f.Type)
+		} else {
+			query = query.Where("asset_type = ?", CanonicalAssetType(f.Type))
+		}
 	}
 	if f.Category != "" {
 		query = query.Where("category = ?", f.Category)
@@ -126,13 +206,46 @@ func ListDirectorAssets(f DirectorAssetFilter) ([]*DirectorAsset, int64, error) 
 	if f.IsFavorite != nil {
 		query = query.Where("is_favorite = ?", *f.IsFavorite)
 	}
+	if shared {
+		for _, value := range []string{f.SourceModule, f.SourceType, f.SourceAction, f.SourceClient} {
+			if value != "" && value != "unknown" {
+				return []*DirectorAsset{}, 0, nil
+			}
+		}
+	} else {
+		if f.SourceModule != "" {
+			query = query.Where("source_module=?", f.SourceModule)
+		}
+		if f.SourceType != "" {
+			query = query.Where("source_type=?", f.SourceType)
+		}
+		if f.SourceAction != "" {
+			query = query.Where("source_action=?", f.SourceAction)
+		}
+		if f.SourceClient != "" {
+			query = query.Where("source_client=?", f.SourceClient)
+		}
+	}
+	if f.Keyword != "" {
+		query = query.Where("name LIKE ?", "%"+f.Keyword+"%")
+	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	page, pageSize := normalizePage(f.Page, f.PageSize)
-	var list []*DirectorAsset
-	err := query.Order("id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&list).Error
+	if shared {
+		var list []*DirectorAsset
+		err := query.Order("id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&list).Error
+		return list, total, err
+	}
+	var rows []SourceAsset
+	err := query.Order("director_asset_id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&rows).Error
+	list := make([]*DirectorAsset, 0, len(rows))
+	for _, s := range rows {
+		a := s.DirectorView()
+		list = append(list, &a)
+	}
 	return list, total, err
 }
 

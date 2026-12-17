@@ -41,7 +41,7 @@ func TestMain(m *testing.M) {
 		&DirectorImageGeneration{},
 		&DirectorVideoGeneration{},
 		&DirectorEditProject{},
-		&DirectorAsset{},
+		&SourceAsset{},
 		&DirectorAssetCategory{},
 		&DirectorModelSettings{},
 		&CreativeModelService{},

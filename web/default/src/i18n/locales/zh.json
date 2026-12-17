@@ -2423,6 +2423,26 @@
     "Point accounts": "积分账户",
     "Reward campaigns": "积分活动",
     "Model billing": "模型消费",
-    "Controls and audit": "权限与审计"
+    "Controls and audit": "权限与审计",
+    "Use the desktop canvas for this activity": "请在桌面端智能画布参与此活动",
+    "Smart assets": "智能素材",
+    "Virtual portrait": "虚拟人像",
+    "Desktop canvas": "桌面端智能画布",
+    "External import": "外部导入",
+    "Render or export": "渲染或导出",
+    "Derived asset": "衍生处理",
+    "System generated": "系统生成",
+    "Web app": "网页端",
+    "Desktop app": "桌面端",
+    "API": "API",
+    "Video export": "视频导出",
+    "Legacy asset": "历史素材",
+    "All source modules": "所有来源模块",
+    "All creation methods": "所有产生方式",
+    "All clients": "所有调用入口",
+    "Source action": "来源操作",
+    "Uploads use the selected project, episode, category and scene. Source filters only affect the list.": "上传时沿用已选项目、分集、分类和场景。来源条件仅用于筛选列表。",
+    "Generation completed, but archiving failed. Save your result and do not generate again.": "生成已完成，素材归档失败，请保存结果，勿重复生成",
+    "Saved {{count}} input images to the asset library": "已将 {{count}} 张输入原图保存到素材库"
   }
 }

@@ -40,8 +40,8 @@ type CanvasNode struct {
 
 func (CanvasNode) TableName() string { return "canvas_node_record" }
 
-// InitCanvas 不回填用户、凭证和历史订单。
-func InitCanvas() error { return DB.AutoMigrate(&CanvasRun{}, &CanvasNode{}) }
+// InitCanvas 运行库只检查画布任务表，禁止自动建表和回填。
+func InitCanvas() error { return preparePointTables(&CanvasRun{}, &CanvasNode{}) }
 
 type CanvasMedia struct{ Image, Mask, Audio string }
 
@@ -94,6 +94,18 @@ func (n CanvasTask) validateMedia() error {
 
 // ReserveCanvas 在同一配置锁下逐单冻结。试算也实际占位以检查整组累计额度，最后回滚。
 func ReserveCanvas(ctx context.Context, uid int, in CanvasRequest, submit bool) (CanvasQuote, error) {
+	return reserveCanvas(ctx, uid, in, submit, nil, "")
+}
+
+// ReserveProtocolCanvas 在画布原事务内绑定用户、令牌和请求号，避免个人模式与积分模式并发受理同一请求。
+func ReserveProtocolCanvas(ctx context.Context, in CanvasRequest, r *CompatRequest, spec string, submit bool) (CanvasQuote, error) {
+	if r == nil || len(in.Nodes) != 1 || r.TokenID <= 0 || len(r.RequestHash) != 64 {
+		return CanvasQuote{}, ErrOperation
+	}
+	return reserveCanvas(ctx, r.UserID, in, submit, r, spec)
+}
+
+func reserveCanvas(ctx context.Context, uid int, in CanvasRequest, submit bool, protocol *CompatRequest, spec string) (CanvasQuote, error) {
 	var out CanvasQuote
 	if uid < 1 || in.Mode != "points" || !codePattern.MatchString(in.RequestID) || len(in.Nodes) < 1 || len(in.Nodes) > 12 {
 		return out, ErrOperation
@@ -130,6 +142,13 @@ func ReserveCanvas(ctx context.Context, uid int, in CanvasRequest, submit bool) 
 			if !submit || run.Digest != digest || run.RequestKey != in.RequestID {
 				return ErrPointConflict
 			}
+			if protocol != nil {
+				var prior CompatRequest
+				if err := tx.Where("request_hash=? AND user_id=? AND token_id=?", protocol.RequestHash, uid, protocol.TokenID).First(&prior).Error; err != nil || prior.State != "points" || prior.Digest != protocol.Digest {
+					return ErrPointConflict
+				}
+				*protocol = prior
+			}
 			out.ID = run.ID
 			return nil
 		}
@@ -150,6 +169,18 @@ func ReserveCanvas(ctx context.Context, uid int, in CanvasRequest, submit bool) 
 			offer, o, err := reserveCanvasOn(tx, c, uid, req, submit)
 			if err != nil {
 				return err
+			}
+			if protocol != nil {
+				if offer.Model != protocol.Model || offer.Capability != protocol.Kind || spec != "" && offer.Spec != spec || !offer.compatEndpoint {
+					return ErrBilling
+				}
+				if submit {
+					protocol.PointAudit = pointAudit(actor)
+					protocol.State = "points"
+					if err := tx.Create(protocol).Error; err != nil {
+						return ErrPointConflict
+					}
+				}
 			}
 			if (offer.Capability == "asr") != (n.Audio != "") || offer.Points < 0 || offer.Points > 9007199254740991-out.Total {
 				return ErrBilling

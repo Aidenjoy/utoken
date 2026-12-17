@@ -1830,6 +1830,26 @@
     "Zoom out": "縮小",
     "Zoom percent": "ズーム率",
     "Zoom precision": "精密ズーム",
-    "Zoom to {{percent}}%": "{{percent}}% にズーム"
+    "Zoom to {{percent}}%": "{{percent}}% にズーム",
+    "Use the desktop canvas for this activity": "このアクティビティにはデスクトップ版キャンバスをご利用ください",
+    "Smart assets": "スマート素材",
+    "Virtual portrait": "バーチャルポートレート",
+    "Desktop canvas": "デスクトップ版キャンバス",
+    "External import": "外部からのインポート",
+    "Render or export": "レンダリングまたは書き出し",
+    "Derived asset": "派生素材",
+    "System generated": "システム生成",
+    "Web app": "ウェブ版",
+    "Desktop app": "デスクトップ版",
+    "API": "API",
+    "Video export": "動画の書き出し",
+    "Legacy asset": "過去の素材",
+    "All source modules": "すべての作成元",
+    "All creation methods": "すべての作成方法",
+    "All clients": "すべてのクライアント",
+    "Source action": "作成時の操作",
+    "Uploads use the selected project, episode, category and scene. Source filters only affect the list.": "アップロードには選択中のプロジェクト、エピソード、カテゴリ、シーンが適用されます。作成元の絞り込みは一覧にのみ適用されます。",
+    "Generation completed, but archiving failed. Save your result and do not generate again.": "生成は完了しましたが、素材の保存に失敗しました。結果を保存し、再生成しないでください。",
+    "Saved {{count}} input images to the asset library": "入力画像を {{count}} 枚素材ライブラリに保存しました"
   }
 }

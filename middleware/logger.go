@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/gin-gonic/gin"
@@ -16,6 +17,7 @@ func RouteTag(tag string) gin.HandlerFunc {
 	}
 }
 
+// SetUpLogger 只记录请求路径，模型密钥、回调签名和临时授权等查询参数均不落日志。
 func SetUpLogger(server *gin.Engine) {
 	server.Use(gin.LoggerWithConfig(gin.LoggerConfig{
 		// 健康探测由 SLB 多个探测节点高频发起，无排查价值且会淹没真实请求日志，故跳过记录。
@@ -29,6 +31,7 @@ func SetUpLogger(server *gin.Engine) {
 			if tag == "" {
 				tag = "web"
 			}
+			path, _, _ := strings.Cut(param.Path, "?")
 			return fmt.Sprintf("[GIN] %s | %s | %s | %3d | %13v | %15s | %7s %s\n",
 				param.TimeStamp.Format("2006/01/02 - 15:04:05"),
 				tag,
@@ -37,7 +40,7 @@ func SetUpLogger(server *gin.Engine) {
 				param.Latency,
 				param.ClientIP,
 				param.Method,
-				param.Path,
+				path,
 			)
 		},
 	}))

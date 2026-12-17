@@ -46,7 +46,7 @@ var migratedTables = []string{
 	"director_image_generations",
 	"director_video_generations",
 	"director_edit_projects",
-	"director_assets",
+	"source_assets",
 	"director_asset_categories",
 }
 
@@ -87,12 +87,18 @@ func main() {
 		fatal("--source 不能为空")
 	}
 
+	if (*mode == "apply" || *mode == "reset") && os.Getenv("YH_ASSET_MODE") != "isolated" {
+		fatal("共享库禁止导入或重置")
+	}
 	targetDB, err := openDB(*target)
 	if err != nil {
 		fatal("打开目标库失败: %v", err)
 	}
-	if err = prepareTarget(targetDB); err != nil {
-		fatal("初始化目标库失败: %v", err)
+	// 预览和校验绝不建表；写入命令仅允许明确核验过的独立目标。
+	if *mode == "apply" || *mode == "reset" {
+		if ok, err := model.AssetDatabaseMode(targetDB); err != nil || !ok {
+			fatal("共享库或未核验的目标不允许导入、清空")
+		}
 	}
 
 	switch *mode {
@@ -149,16 +155,18 @@ func openDB(dsn string) (*gorm.DB, error) {
 	return gorm.Open(mysql.Open(dsn), cfg)
 }
 
-// prepareTarget 在目标库上执行创作平台自有迁移，并注入 model.DB 以复用模型层。
-func prepareTarget(targetDB *gorm.DB) error {
-	model.DB = targetDB
-	model.InitCol()
-	return model.MigrateCreativeTables()
-}
-
 // tableExists 判断表是否存在，兼容三种数据库。
 func tableExists(db *gorm.DB, name string) bool {
 	return db.Migrator().HasTable(name)
+}
+
+// creativeRows 保持旧工具的导演迁移范围，不能顺带搬运共享表中的智能原件、渠道或桌面数据。
+func creativeRows(db *gorm.DB, table string) *gorm.DB {
+	q := db.Table(table)
+	if table == "source_assets" {
+		q = q.Where("library=? AND director_asset_id IS NOT NULL", "director")
+	}
+	return q
 }
 
 // sourceRowCount 统计源表行数；表不存在时返回 0。
@@ -167,7 +175,7 @@ func sourceRowCount(db *gorm.DB, table string) int64 {
 		return 0
 	}
 	var count int64
-	if err := db.Table(table).Count(&count).Error; err != nil {
+	if err := creativeRows(db, table).Count(&count).Error; err != nil {
 		return 0
 	}
 	return count
@@ -203,9 +211,23 @@ func runPreview(src, target *gorm.DB) {
 			continue
 		}
 		var count int64
-		target.Table(table).
-			Where("id IN (SELECT id FROM ?)", src.Table(table).Select("id")).
-			Count(&count)
+		// 源库和目标库是两个连接，不可用目标连接执行源表子查询。
+		var after int64
+		for {
+			var ids []int64
+			if err := creativeRows(src, table).Where("id>?", after).Order("id").Limit(400).Pluck("id", &ids).Error; err != nil {
+				fatal("无法预检 %s: %v", table, err)
+			}
+			if len(ids) == 0 {
+				break
+			}
+			var hits int64
+			if err := target.Table(table).Where("id IN ?", ids).Count(&hits).Error; err != nil {
+				fatal("无法比对 %s: %v", table, err)
+			}
+			count += hits
+			after = ids[len(ids)-1]
+		}
 		if count > 0 {
 			fmt.Printf("%-32s 已存在 %d 条\n", table, count)
 			conflicts += int(count)
@@ -225,7 +247,7 @@ func runPreview(src, target *gorm.DB) {
 			continue
 		}
 		var count int64
-		src.Table(table).
+		creativeRows(src, table).
 			Where("user_id NOT IN (SELECT id FROM users)").
 			Count(&count)
 		if count > 0 {
@@ -247,22 +269,22 @@ func runPreview(src, target *gorm.DB) {
 	}
 
 	fmt.Println("\n-- 素材 URL 域名分布（前 10） --")
-	if tableExists(src, "director_assets") {
+	if tableExists(src, "source_assets") && src.Dialector.Name() == "mysql" {
 		type row struct {
 			Host  string
 			Count int64
 		}
 		var rows []row
-		src.Table("director_assets").
-			Select("SUBSTRING_INDEX(SUBSTRING_INDEX(url, '/', 3), '/', -1) AS host, COUNT(*) AS count").
-			Where("url IS NOT NULL AND url <> ''").
+		creativeRows(src, "source_assets").
+			Select("SUBSTRING_INDEX(SUBSTRING_INDEX(source_url, '/', 3), '/', -1) AS host, COUNT(*) AS count").
+			Where("source_url IS NOT NULL AND source_url <> ''").
 			Group("host").Order("count DESC").Limit(10).Scan(&rows)
 		for _, r := range rows {
 			fmt.Printf("%-48s %d\n", r.Host, r.Count)
 		}
 	}
 
-	fmt.Println("\n预览完成。确认无误后使用 --mode apply 执行迁移。")
+	fmt.Println("\n预览完成。共享库禁止导入或重置。")
 }
 
 // hasColumn 判断列是否存在，兼容三种数据库。
@@ -271,6 +293,10 @@ func hasColumn(db *gorm.DB, table, column string) bool {
 }
 
 func runApply(src, target *gorm.DB) {
+	if tableExists(src, "director_assets") || !hasColumn(src, "source_assets", "director_asset_id") {
+		fatal("旧布局或共享源库不支持此导入命令")
+	}
+
 	fmt.Println("== 执行迁移（按用户事务写入，源库只读） ==")
 
 	userIDs, err := distinctUserIDs(src)
@@ -304,7 +330,7 @@ func distinctUserIDs(src *gorm.DB) ([]int, error) {
 			continue
 		}
 		var ids []int
-		if err := src.Table(table).Distinct("user_id").Pluck("user_id", &ids).Error; err != nil {
+		if err := creativeRows(src, table).Distinct("user_id").Pluck("user_id", &ids).Error; err != nil {
 			return nil, err
 		}
 		for _, id := range ids {
@@ -380,9 +406,9 @@ func copyRows(src, tx *gorm.DB, table, where string, arg any) error {
 		return nil
 	}
 
-	// 已存在的同 ID 记录跳过，保证可重跑
+	// 主键冲突必须由目标库拒绝，不自动覆盖。
 	rows := []map[string]any{}
-	if err := src.Table(table).Select(selected).Where(where, arg).Find(&rows).Error; err != nil {
+	if err := creativeRows(src, table).Select(selected).Where(where, arg).Find(&rows).Error; err != nil {
 		return err
 	}
 	if len(rows) == 0 {
@@ -430,8 +456,8 @@ func runVerify(src, target *gorm.DB) error {
 			Count  int64
 		}
 		var sourceRows, targetRows []row
-		src.Table(table).Select("user_id, COUNT(*) AS count").Group("user_id").Scan(&sourceRows)
-		target.Table(table).Select("user_id, COUNT(*) AS count").Group("user_id").Scan(&targetRows)
+		creativeRows(src, table).Select("user_id, COUNT(*) AS count").Group("user_id").Scan(&sourceRows)
+		creativeRows(target, table).Select("user_id, COUNT(*) AS count").Group("user_id").Scan(&targetRows)
 
 		targetMap := map[int]int64{}
 		for _, r := range targetRows {
@@ -467,7 +493,7 @@ func runVerify(src, target *gorm.DB) error {
 	broken := 0
 	for _, check := range []struct{ table, column, ref string }{
 		{"director_episodes", "project_id", "director_projects"},
-		{"director_assets", "project_id", "director_projects"},
+		{"source_assets", "project_id", "director_projects"},
 	} {
 		if !tableExists(target, check.table) || !tableExists(target, check.ref) {
 			continue
@@ -506,9 +532,21 @@ func listTables(db *gorm.DB) []string {
 }
 
 func runReset(target *gorm.DB) error {
+	// 合并后同表还有智能原件，旧工具绝不能清空共享表或其所有者。
+	var n int64
+	if err := target.Model(&model.SourceAsset{}).Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("目标库含共享素材，请使用空的独立迁移库")
+	}
+
 	fmt.Println("== 清空目标库创作表（仅限迁移专用目标库） ==")
 	for i := len(migratedTables) - 1; i >= 0; i-- {
 		table := migratedTables[i]
+		if table == "source_assets" {
+			continue
+		}
 		if !tableExists(target, table) {
 			continue
 		}

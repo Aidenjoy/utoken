@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/google/uuid"
 )
 
 // ===== 云导演：存储（优先 TOS 对象存储，未配置时回退本地磁盘） =====
@@ -83,7 +84,9 @@ func storeHeaderToTOS(header *multipart.FileHeader, userID, projectID int) (stri
 	if _, ok := common.GetTOSUploadConfig(); !ok {
 		return common.SaveUploadLocalReader(f, header.Filename, userID)
 	}
-	url, _, err := common.UploadReaderToTOS(f, header.Filename, userID, directorBatchID(projectID))
+	// 统一登记后旧素材仍可能在其他分镜或工程中被引用。同日同名上传必须生成新对象，不能覆盖旧文件。
+	filename := uuid.NewString() + strings.ToLower(filepath.Ext(header.Filename))
+	url, _, err := common.UploadReaderToTOS(f, filename, userID, directorBatchID(projectID))
 	return url, err
 }
 

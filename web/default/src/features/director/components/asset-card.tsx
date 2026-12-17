@@ -17,20 +17,24 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Download, FileIcon, Music, Trash2, UserRound } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ZoomableImage } from '@/components/zoomable-image'
+import { displayAssetUrl } from '@/lib/asset-url'
 import dayjs from '@/lib/dayjs'
 
 import type { DirectorAsset } from '../types'
+import { AssetOriginSummary } from './asset-origin'
 
 interface AssetCardProps {
   asset: DirectorAsset
   categoryLabel: (key: string, scene?: string) => string
   sceneLabel: (key: string) => string
   projectText: (id?: number | null) => string
+  showOrigin?: boolean
   showOwner?: boolean // 管理员视图：显示归属用户 ID 与用户名
   onDelete: (asset: DirectorAsset) => void
 }
@@ -38,24 +42,38 @@ interface AssetCardProps {
 export function AssetCard(props: AssetCardProps) {
   const { t } = useTranslation()
   const asset = props.asset
+  const preview = displayAssetUrl(asset.url)
+  const [failed, setFailed] = useState<string | null>(null)
 
   const typeLabel = () => {
     if (asset.type === 'image') return t('Image')
     if (asset.type === 'video') return t('Video')
     if (asset.type === 'audio') return t('Audio')
+    if (asset.type === 'subtitle') return t('Subtitles')
     return t('File')
   }
 
   const cover = () => {
     if (asset.type === 'image') {
+      if (failed === preview) {
+        return (
+          <button
+            type='button'
+            className='text-muted-foreground size-full cursor-pointer text-sm underline'
+            onClick={() => setFailed(null)}
+          >
+            {t('Retry')}
+          </button>
+        )
+      }
       return (
-        <ZoomableImage src={asset.url} alt={asset.name} className='size-full' />
+        <ZoomableImage src={preview} alt={asset.name} className='size-full' />
       )
     }
     if (asset.type === 'video') {
       return (
         <video
-          src={asset.url}
+          src={preview}
           controls
           preload='metadata'
           className='size-full bg-black object-contain'
@@ -78,7 +96,12 @@ export function AssetCard(props: AssetCardProps) {
 
   return (
     <div className='border-border/60 bg-background flex flex-col overflow-hidden rounded-xl border transition-shadow hover:shadow-md'>
-      <div className='bg-muted relative aspect-[16/10] w-full overflow-hidden'>
+      <div
+        className='bg-muted relative aspect-[16/10] w-full overflow-hidden'
+        onErrorCapture={(event) => {
+          if (event.target instanceof HTMLImageElement) setFailed(preview)
+        }}
+      >
         {cover()}
         <div className='absolute top-1.5 left-1.5 rounded bg-black/55 px-2 py-0.5 text-xs text-white'>
           {typeLabel()}
@@ -91,6 +114,7 @@ export function AssetCard(props: AssetCardProps) {
         <div className='truncate text-[13px] font-semibold' title={asset.name}>
           {asset.name}
         </div>
+        {props.showOrigin && <AssetOriginSummary asset={asset} />}
         {props.showOwner && (
           <div className='text-muted-foreground flex items-center gap-1 text-xs'>
             <UserRound aria-hidden='true' className='size-3 shrink-0' />
@@ -115,7 +139,7 @@ export function AssetCard(props: AssetCardProps) {
         </div>
       </div>
       <div className='border-border/60 flex items-center justify-end gap-1 border-t p-1.5'>
-        <a href={asset.url} target='_blank' rel='noreferrer'>
+        <a href={preview} target='_blank' rel='noreferrer'>
           <Button
             variant='ghost'
             size='icon'

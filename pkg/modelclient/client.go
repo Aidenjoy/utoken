@@ -41,10 +41,12 @@ func (e *UpstreamError) Error() string {
 
 // Model describes an external model returned by GET /v1/models.
 type Model struct {
-	ID           string         `json:"id"`
-	Object       string         `json:"object,omitempty"`
-	OwnedBy      string         `json:"owned_by,omitempty"`
-	Capabilities map[string]any `json:"capabilities,omitempty"`
+	Created                int64          `json:"created,omitempty"`
+	SupportedEndpointTypes []string       `json:"supported_endpoint_types,omitempty"`
+	ID                     string         `json:"id"`
+	Object                 string         `json:"object,omitempty"`
+	OwnedBy                string         `json:"owned_by,omitempty"`
+	Capabilities           map[string]any `json:"capabilities,omitempty"`
 }
 
 // NormalizeBaseURL validates a user-controlled endpoint and canonicalizes its trailing slash.
@@ -180,6 +182,11 @@ var queryClient = newHTTPClient()
 
 // Do executes an authenticated request. Redirects are returned as errors and never receive the key.
 func Do(ctx context.Context, cfg Config, method, path string, body []byte, contentType, idempotencyKey string) (*http.Response, error) {
+	return DoProtocol(ctx, cfg, method, path, body, contentType, idempotencyKey, nil)
+}
+
+// DoProtocol 仅透传协议版本与内容协商字段，不转交入站 Cookie、密钥、Host 和路由头。
+func DoProtocol(ctx context.Context, cfg Config, method, path string, body []byte, contentType, idempotencyKey string, headers http.Header) (*http.Response, error) {
 	target, err := endpoint(cfg.BaseURL, path)
 	if err != nil {
 		return nil, err
@@ -192,6 +199,14 @@ func Do(ctx context.Context, cfg Config, method, path string, body []byte, conte
 		req.Header.Set("Content-Type", contentType)
 	}
 	req.Header.Set("Accept", "application/json")
+	for _, h := range []string{"Accept", "Anthropic-Version", "Anthropic-Beta", "OpenAI-Beta", "Range", "X-DashScope-Async"} {
+		if value := headers.Get(h); value != "" {
+			req.Header.Set(h, value)
+		}
+	}
+	if path == "/v1/messages" && headers.Get("Anthropic-Version") != "" {
+		req.Header.Set("X-Api-Key", cfg.APIKey)
+	}
 	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	if idempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", idempotencyKey)
@@ -199,7 +214,12 @@ func Do(ctx context.Context, cfg Config, method, path string, body []byte, conte
 	client := queryClient
 	if method != http.MethodGet && method != http.MethodHead {
 		client = newHTTPClient()
-		client.Transport.(*http.Transport).DisableKeepAlives = true
+		transport := client.Transport.(*http.Transport)
+		transport.DisableKeepAlives = true
+		// 生成图片可能在一分钟后才返回响应头，仍受调用上下文和模型总超时限制。
+		if strings.HasPrefix(path, "/v1/images/") || headers != nil {
+			transport.ResponseHeaderTimeout = Timeout()
+		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

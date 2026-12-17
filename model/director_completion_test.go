@@ -12,7 +12,7 @@ import (
 // TestDirectorCompletion 验证素材登记失败回滚、同一任务重放与错误上游编号隔离。
 func TestDirectorCompletion(t *testing.T) {
 	ledgerDB(t)
-	require.NoError(t, DB.AutoMigrate(&DirectorImageGeneration{}, &DirectorVideoGeneration{}, &DirectorStoryboard{}, &DirectorAsset{}))
+	require.NoError(t, DB.AutoMigrate(&DirectorImageGeneration{}, &DirectorVideoGeneration{}, &DirectorStoryboard{}, &SourceAsset{}))
 	sb := DirectorStoryboard{UserID: 71, EpisodeID: 1, StoryboardNumber: 3}
 	require.NoError(t, DB.Create(&sb).Error)
 	g := DirectorImageGeneration{UserID: 71, StoryboardID: &sb.ID, ImageType: "storyboard", Status: DirectorGenStatusProcessing}
@@ -20,7 +20,7 @@ func TestDirectorCompletion(t *testing.T) {
 	failure := errors.New("fixture: asset unavailable")
 	reject := true
 	require.NoError(t, DB.Callback().Create().Before("gorm:create").Register("test:asset", func(tx *gorm.DB) {
-		if tx.Statement.Table == "director_assets" && reject {
+		if tx.Statement.Table == "source_assets" && reject {
 			tx.AddError(failure)
 		}
 	}))
@@ -47,6 +47,6 @@ func TestDirectorCompletion(t *testing.T) {
 	assert.Equal(t, "initial", sb.FirstFrameImage)
 	assert.Equal(t, "movie", sb.VideoURL)
 	var urls []string
-	require.NoError(t, DB.Model(&DirectorAsset{}).Where("storyboard_id=? AND user_id=?", sb.ID, 71).Order("id").Pluck("url", &urls).Error)
+	require.NoError(t, DB.Model(&SourceAsset{}).Where("storyboard_id=? AND user_id=?", sb.ID, 71).Order("id").Pluck("source_url", &urls).Error)
 	assert.Equal(t, []string{"initial", "movie"}, urls)
 }

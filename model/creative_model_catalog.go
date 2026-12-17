@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/modelclient"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 )
 
@@ -32,15 +34,17 @@ func (CreativeModelCategoryOverride) TableName() string { return "creative_model
 // ServiceID 与 ModelName 共同构成唯一选择依据：多个服务可能提供同名模型，
 // 只凭模型名无法确定实际使用的 Base URL 与 API Key。
 type CreativeAvailableModel struct {
-	ServiceID       int      `json:"serviceId"`
-	ServiceName     string   `json:"serviceName"`
-	BaseURL         string   `json:"baseUrl"`
-	CredentialVer   int      `json:"credentialVersion"`
-	Model           string   `json:"model"`
-	Category        string   `json:"category"`
-	CategorySource  string   `json:"categorySource"`
-	InputModalities []string `json:"inputModalities,omitempty"`
-	OwnedBy         string   `json:"ownedBy,omitempty"`
+	Endpoints       []string              `json:"-"`
+	Metadata        modelclient.ModelInfo `json:"-"`
+	ServiceID       int                   `json:"serviceId"`
+	ServiceName     string                `json:"serviceName"`
+	BaseURL         string                `json:"baseUrl"`
+	CredentialVer   int                   `json:"credentialVersion"`
+	Model           string                `json:"model"`
+	Category        string                `json:"category"`
+	CategorySource  string                `json:"categorySource"`
+	InputModalities []string              `json:"inputModalities,omitempty"`
+	OwnedBy         string                `json:"ownedBy,omitempty"`
 }
 
 // CreativeServiceCatalogState 记录单个服务的模型获取结果，
@@ -145,9 +149,43 @@ func fetchServiceModels(ctx context.Context, service CreativeModelService) servi
 // 只使用该用户自己配置的 API Key，不使用管理员 Key、公共 Key 或其他用户的 Key。
 // category 非空时只返回该能力的模型。
 func BuildCreativeModelCatalog(userID int, category string) (*CreativeModelCatalog, error) {
+	return buildCreativeCatalog(context.Background(), userID, category, "", false)
+}
+
+var concurrentCatalogs singleflight.Group
+
+// CompatCatalog 在访问供应商前收窄服务，避免向被排除的主机发送凭证。
+func CompatCatalog(ctx context.Context, uid int, service string) (*CreativeModelCatalog, error) {
+	// 只合并同一用户、同一服务范围的同时请求，不缓存令牌授权或目录。
+	result := concurrentCatalogs.DoChan(itoa(uid)+"/"+service, func() (any, error) {
+		lookup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return buildCreativeCatalog(lookup, uid, "", service, true)
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-result:
+		if r.Err != nil {
+			return nil, r.Err
+		}
+		return r.Val.(*CreativeModelCatalog), nil
+	}
+}
+
+func buildCreativeCatalog(parent context.Context, userID int, category, service string, compat bool) (*CreativeModelCatalog, error) {
 	services, err := ListCreativeModelServices(userID)
 	if err != nil {
 		return nil, err
+	}
+	if compat {
+		scoped := services[:0]
+		for _, s := range services {
+			if modelclient.CompatEndpoint(s.BaseURL) && (service == "" || itoa(s.ID) == service) {
+				scoped = append(scoped, s)
+			}
+		}
+		services = scoped
 	}
 	overrides, err := ListCreativeModelOverrides(userID)
 	if err != nil {
@@ -171,7 +209,7 @@ func BuildCreativeModelCatalog(userID int, category string) (*CreativeModelCatal
 		return catalog, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), modelclient.Timeout())
+	ctx, cancel := context.WithTimeout(parent, modelclient.Timeout())
 	defer cancel()
 
 	results := make([]serviceModelsResult, len(services))
@@ -211,6 +249,14 @@ func BuildCreativeModelCatalog(userID int, category string) (*CreativeModelCatal
 				infoPtr = &infoCopy
 			}
 			resolved, source := modelclient.Categorize(name, infoPtr)
+			if compat && source == modelclient.CategorySourceName {
+				switch {
+				case slices.Contains(item.SupportedEndpointTypes, "openai-video"):
+					resolved = "video"
+				case slices.Contains(item.SupportedEndpointTypes, "image-generation"):
+					resolved = "image"
+				}
+			}
 			if manual, ok := overrideMap[overrideKey(result.service.ID, name)]; ok {
 				resolved, source = manual, modelclient.CategorySourceManual
 			}
@@ -223,8 +269,15 @@ func BuildCreativeModelCatalog(userID int, category string) (*CreativeModelCatal
 				Model: name, Category: resolved, CategorySource: source,
 			}
 			if infoPtr != nil {
+				entry.Metadata = *infoPtr
 				entry.InputModalities = infoPtr.InputModalities
 				entry.OwnedBy = infoPtr.OwnedBy
+			}
+			if compat {
+				entry.Endpoints = item.SupportedEndpointTypes
+				if entry.Metadata.Created == 0 {
+					entry.Metadata.Created = item.Created
+				}
 			}
 			if entry.OwnedBy == "" {
 				entry.OwnedBy = item.OwnedBy

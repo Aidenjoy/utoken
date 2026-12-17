@@ -4,6 +4,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
 
 	"github.com/gin-gonic/gin"
 )
@@ -130,6 +131,9 @@ func registerDirectorRoutes(apiRouter *gin.RouterGroup) {
 		directorRoute.DELETE("/asset", controller.DirectorDeleteAsset)
 		directorRoute.GET("/asset/list", controller.DirectorGetAssetList)
 		directorRoute.POST("/asset/upload", controller.DirectorUploadAsset)
+		if !model.SharedCreativeDB() {
+			directorRoute.POST("/workbench/:module/upload", controller.DirectorUploadAsset)
+		}
 		directorRoute.POST("/upload", controller.DirectorUploadFile)
 		directorRoute.GET("/asset/category/list", controller.DirectorGetAssetCategoryList)
 		directorRoute.POST("/asset/category", controller.DirectorCreateAssetCategory)

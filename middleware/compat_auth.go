@@ -1,0 +1,284 @@
+package middleware
+
+import (
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-contrib/sessions"
+	"github.com/gin-gonic/gin"
+)
+
+// compatAuthError 区分服务故障和凭证失败，沿用桌面与模型客户端各自的错误结构。
+func compatAuthError(c *gin.Context, kind string, err error) {
+	status, code := http.StatusUnauthorized, "invalid_token"
+	if errors.Is(err, model.ErrDatabase) {
+		status, code = http.StatusInternalServerError, "server_error"
+		common.SysError("compat credential lookup failed")
+	}
+	if kind == "api" {
+		c.AbortWithStatusJSON(status, gin.H{"error": gin.H{"type": code, "message": code, "code": code}})
+		return
+	}
+	if kind == "management" {
+		c.AbortWithStatusJSON(status, gin.H{"success": false, "message": code})
+		return
+	}
+	c.AbortWithStatusJSON(status, gin.H{"error": code})
+}
+
+// compatTokenValue 从指定协议的唯一认证头取值。鉴权头冲突、空值、URL 凭证均不能用作绕过手段。
+func compatTokenValue(c *gin.Context, kind string) string {
+	headers := c.Request.Header.Values("Authorization")
+	if kind == "api" {
+		switch c.FullPath() {
+		case "/v1/models", "/v1/modelsinfo/canvas", "/v1/messages":
+			headers = append(headers, c.Request.Header.Values("X-Api-Key")...)
+			if c.FullPath() == "/v1/models" {
+				headers = append(headers, c.Request.Header.Values("X-Goog-Api-Key")...)
+			}
+		}
+	}
+	if len(headers) != 1 || len(headers[0]) > 256 {
+		return ""
+	}
+	scheme, token, hasScheme := strings.Cut(headers[0], " ")
+	if !hasScheme && kind != "desktop" {
+		token = scheme
+	} else if !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	if strings.ContainsAny(token, " \r\n\t,") {
+		return ""
+	}
+	if kind == "desktop" {
+		decoded, err := base64.RawURLEncoding.Strict().DecodeString(token)
+		if err != nil || len(token) != 43 || len(decoded) != 32 {
+			return ""
+		}
+	} else if kind == "api" {
+		token = strings.TrimPrefix(token, "sk-")
+	}
+	return token
+}
+
+// compatAuthenticate 验证指定凭证或桌面派生会话，强制使用绑定后的本地 ID 和普通角色。
+func compatAuthenticate(c *gin.Context, kind string, credentialID int64, owner int) bool {
+	c.Header("Cache-Control", "no-store")
+	// 步骤1。Cookie 不存令牌摘要。只有签名 Cookie 才能从服务内传入授权记录 ID。
+	digest := ""
+	if credentialID == 0 {
+		token := compatTokenValue(c, kind)
+		if token == "" {
+			compatAuthError(c, kind, model.ErrInvalidCredentials)
+			return false
+		}
+		digest = model.CompatDigest(token)
+	}
+	identity, err := model.ResolveCompatIdentity(kind, digest, credentialID, owner)
+	if err != nil {
+		compatAuthError(c, kind, err)
+		return false
+	}
+	// 步骤2。旧管理接口必须核对原站用户头，桌面 Cookie 可带本地或原站 ID，均不用于选择用户。
+	header := c.GetHeader("New-Api-User")
+	if (kind == "management" || (kind == "desktop" && header != "")) &&
+		(len(c.Request.Header.Values("New-Api-User")) != 1 || (header != strconv.FormatInt(identity.UtokenUserID, 10) &&
+			(kind != "desktop" || header != strconv.Itoa(identity.UserID)))) {
+		compatAuthError(c, kind, model.ErrInvalidCredentials)
+		return false
+	}
+	if kind == "api" {
+		if identity.TokenID == nil || *identity.TokenID <= 0 || !identity.AllowsIP(c.RemoteIP()) {
+			compatAuthError(c, kind, model.ErrInvalidCredentials)
+			return false
+		}
+		c.Set("token_id", *identity.TokenID)
+		c.Set("token_key_type", identity.KeyType)
+		c.Set("compat_api", &identity.CompatCredential)
+	}
+	// 步骤3。上下文不注入密钥，不继承原站管理员或本地运营角色。
+	c.Set("id", identity.UserID)
+	c.Set("utoken_user_id", int(identity.UtokenUserID))
+	c.Set("username", identity.Username)
+	c.Set("display_name", identity.DisplayName)
+	c.Set("role", common.RoleCommonUser)
+	c.Set("compat_credential_id", identity.ID)
+	c.Set("use_access_token", kind == "management")
+	return true
+}
+
+// compatUserRoute 仅列出本次迁移的原 UserAuth 入口，不给新旧令牌放行其他用户或管理路由。
+func compatUserRoute(c *gin.Context) bool {
+	switch c.Request.Method + " " + c.FullPath() {
+	case "GET /api/director/project/list", "GET /api/director/character/list", "GET /api/director/scene/list",
+		"GET /api/director/prop/list", "GET /api/prompt/", "GET /pg/source-assets", "POST /pg/source-assets/upload",
+		"POST /pg/files/upload", "POST /api/token/:tokenID/access-key", "POST /api/token/:id/access-key":
+		return true
+	}
+	return false
+}
+
+// compatSessionRoute 仅桌面 Cookie 可以额外读取本人钱包、流水、订单、基本资料和指定的桌面页面数据。
+func compatSessionRoute(c *gin.Context) bool {
+	switch c.Request.Method + " " + c.FullPath() {
+	case "GET /api/user/self", "GET /api/points", "GET /api/points/history", "GET /api/operation/user/wallet",
+		"GET /api/operation/user/ledger", "GET /api/billing/orders", "GET /api/desktop-auth/balance",
+		"POST /api/desktop-auth/ark/action", "GET /v1/videos/:id/content":
+		return true
+	}
+	return compatUserRoute(c)
+}
+
+// compatRestrictedUser 仅在没有原生登录会话时检查受限的桌面 Cookie 或管理令牌。
+func compatRestrictedUser(c *gin.Context) bool {
+	session := sessions.Default(c)
+	if credID, ok := session.Get("compat_credential_id").(int64); ok && credID > 0 {
+		if !compatSessionRoute(c) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "桌面会话不具备此权限"})
+			return true
+		}
+		uid, _ := session.Get("compat_user_id").(int)
+		if compatAuthenticate(c, "desktop", credID, uid) {
+			c.Next()
+		}
+		return true
+	}
+	if compatUserRoute(c) && c.GetHeader("Authorization") != "" {
+		if compatAuthenticate(c, "management", 0, 0) {
+			c.Next()
+		}
+		return true
+	}
+	return false
+}
+
+// CompatDesktopAuth 只接受原站桌面 Bearer，不接受 Cookie、管理令牌或模型 API Key。
+func CompatDesktopAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if compatAuthenticate(c, "desktop", 0, 0) {
+			c.Next()
+		}
+	}
+}
+
+// CompatDesktopOrUserAuth 允许余额与 Ark 使用网页会话或桌面凭证，显式提供凭证失败时不切换身份。
+func CompatDesktopOrUserAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if len(c.Request.Header.Values("Authorization")) == 0 {
+			authHelper(c, common.RoleCommonUser)
+			return
+		}
+		if compatAuthenticate(c, "desktop", 0, 0) {
+			c.Next()
+		}
+	}
+}
+
+// CompatTokenOrUserAuth 用于视频内容下载。浏览器按 Cookie 核权，API 调用仍受专属模型密钥约束。
+func CompatTokenOrUserAuth() gin.HandlerFunc {
+	tokenAuth := CompatTokenAuth()
+	return func(c *gin.Context) {
+		if len(c.Request.Header.Values("Authorization")) == 0 {
+			authHelper(c, common.RoleCommonUser)
+			return
+		}
+		tokenAuth(c)
+	}
+}
+
+// CompatTokenAuth 校验离线导入的 API Key 并按原接口划分能力。通用任务由下游用真实任务类型复核。
+func CompatTokenAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !compatAuthenticate(c, "api", 0, 0) {
+			return
+		}
+		path := c.FullPath()
+		kind := ""
+		switch {
+		case strings.HasPrefix(path, "/v1/images/"):
+			kind = "image"
+		case strings.HasPrefix(path, "/v1/video"), strings.HasPrefix(path, "/api/v3/contents/generations/tasks"), strings.HasPrefix(path, "/api/v1/"):
+			kind = "video"
+		case strings.HasPrefix(path, "/v1/audio/"), path == "/v1/chat/completions", path == "/v1/messages", path == "/v1/responses":
+			kind = "text"
+		}
+		if kind != "" && !CompatKindAllowed(c, kind) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": gin.H{"type": "access_denied", "message": "当前密钥不能用于该接口"}})
+			return
+		}
+		c.Next()
+	}
+}
+
+// compatScope 返回已经认证的模型令牌作用域，其他登录方式无法构造该对象。
+func compatScope(c *gin.Context) *model.CompatCredential {
+	v, _ := c.Get("compat_api")
+	row, _ := v.(*model.CompatCredential)
+	return row
+}
+
+// CompatKindAllowed 校验目录、任务和模型的真实能力。旧站空类型兼容所有已支持模态。
+func CompatKindAllowed(c *gin.Context, kind string) bool {
+	row := compatScope(c)
+	if row == nil {
+		return false
+	}
+	switch kind {
+	case "audio", "asr", "text":
+		return row.KeyType == "" || row.KeyType == "language"
+	case "image", "video":
+		return row.KeyType == "" || row.KeyType == kind
+	}
+	return false
+}
+
+// CompatModelAllowed 按精确模型名匹配授权白名单和视频绑定，不允许相似名称或自动回退。
+func CompatModelAllowed(c *gin.Context, modelName string) bool {
+	row := compatScope(c)
+	if row == nil || modelName == "" || (row.VideoModel != "" && row.VideoModel != modelName) {
+		return false
+	}
+	if row.ModelLimits == "" {
+		return true
+	}
+	for _, name := range strings.Split(row.ModelLimits, ",") {
+		if strings.TrimSpace(name) == modelName {
+			return true
+		}
+	}
+	return false
+}
+
+// CompatVideoAllowed 对绑定单模型的请求附加原站 4K 规格限制，其他请求仍受渠道与模型服务本身的规则约束。
+func CompatVideoAllowed(c *gin.Context, modelName, resolution string) bool {
+	if !CompatKindAllowed(c, "video") || !CompatModelAllowed(c, modelName) {
+		return false
+	}
+	row := compatScope(c)
+	if row.VideoModel == "" {
+		return true
+	}
+	normalized := strings.ToLower(strings.TrimSpace(resolution))
+	is4K := normalized == "4k" || normalized == "2160p" || normalized == "3840x2160" || normalized == "2160x3840"
+	return (row.IsVideo4K == 1) == is4K
+}
+
+// CompatServiceID 返回原站渠道明确映射到的本地个人模型服务 ID，空值表示未绑定单一服务。
+func CompatServiceID(c *gin.Context) string {
+	if row := compatScope(c); row != nil {
+		return row.ServiceCode
+	}
+	return ""
+}
+
+// CompatPointsAllowed 仅显式授权且未限定个人服务的凭证可使用本地积分轨，不决定具体计费方式。
+func CompatPointsAllowed(c *gin.Context) bool {
+	row := compatScope(c)
+	return row != nil && row.AllowPoints && row.ServiceCode == ""
+}

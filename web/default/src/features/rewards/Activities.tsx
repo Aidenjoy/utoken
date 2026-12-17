@@ -78,7 +78,6 @@ function ActivityCard({
   const check = ['checkin', 'streak'].includes(r.Kind)
   const studio = creative.has(r.Kind)
   const destinations = {
-    canvas: { route: { to: '/canvas' }, label: t('Smart canvas') },
     workbench: { route: { to: '/try-on/free' }, label: t('Free Try-On') },
     director: {
       route: { to: '/director/$category', params: { category: 'drama' } },
@@ -86,9 +85,7 @@ function ActivityCard({
     },
   } as const
   const destination =
-    r.Source === 'canvas' || r.Source === 'workbench'
-      ? destinations[r.Source]
-      : destinations.director
+    r.Source === 'workbench' ? destinations.workbench : destinations.director
   const Icon = check ? CalendarCheck : Gift
   const can = b.Runtime === 'running' && !b.Reason
   return (
@@ -167,7 +164,12 @@ function ActivityCard({
             {t('Participate')}
           </Button>
         )}
-        {can && studio && (
+        {can && studio && r.Source === 'canvas' && (
+          <span className='text-muted-foreground'>
+            {t('Use the desktop canvas for this activity')}
+          </span>
+        )}
+        {can && studio && r.Source !== 'canvas' && (
           <Link
             className='bg-primary text-primary-foreground rounded-lg px-4 py-2'
             {...destination.route}

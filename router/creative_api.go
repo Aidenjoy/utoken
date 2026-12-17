@@ -3,13 +3,14 @@ package router
 import (
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"net/http"
 )
 
 // setCreativeRouter 注册纯创作平台的全部 HTTP 接口。
 // 平台自带身份认证，默认直连用户配置的外部服务，
-// 不注册中转站路由。创作积分使用本地用户身份。
+// 兼容协议仅注册指定路径。创作积分使用本地用户身份。
 func setCreativeRouter(r *gin.Engine) {
 	api := r.Group("/api", middleware.RouteTag("api"), middleware.BodyStorageCleanup(), middleware.GlobalAPIRateLimit())
 	api.GET("/status", controller.GetStatus)
@@ -21,7 +22,10 @@ func setCreativeRouter(r *gin.Engine) {
 	api.POST("/user/register", middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), middleware.TurnstileCheck(), controller.Register)
 	api.POST("/user/logout", controller.Logout)
 
-	// 创作平台只认自身会话 Cookie；媒体标签无法携带自定义头，故其 handler 使用会话兜底。
+	// 网页使用自身 Cookie，迁移的受限桌面身份只能读取明确授权的资料。
+	// 无 TOS 时素材地址由 SaveUploadLocalReader 生成，图片和视频使用本人会话读取。
+	api.GET("/local-file/:name", middleware.TryUserAuth(), controller.LocalUploadFile)
+	api.HEAD("/local-file/:name", middleware.TryUserAuth(), controller.LocalUploadFile)
 	api.GET("/user/self", middleware.UserAuth(), controller.CreativeGetSelf)
 	api.PUT("/user/self", middleware.UserAuth(), controller.CreativeUpdateSelf)
 	registerPointRoutes(api)
@@ -30,10 +34,14 @@ func setCreativeRouter(r *gin.Engine) {
 	registerCanvasRoutes(api)
 	registerSourceAssetRoutes(r)
 	registerDirectorRoutes(api)
+	registerCompatRoutes(r, api)
 
 	r.Use(middleware.BodyStorageCleanup())
 	// 图片工作台（模特穿搭/爆款主图/爆款设计）：原站模式直连用户配置的模型服务，积分模式使用单独的报价与提交入口
 	r.POST("/pg/images/generations", middleware.UserAuth(), controller.CreativeImageGeneration)
+	if !model.SharedCreativeDB() {
+		r.POST("/pg/workbench/:module/generations", middleware.UserAuth(), controller.CreativeImageGeneration)
+	}
 }
 
 // registerPointRoutes 本人查询与运营查写分组，统一使用实时本地用户权限。
@@ -100,6 +108,9 @@ func registerBillingRoutes(api *gin.RouterGroup) {
 	user.Use(middleware.OperationWrite, func(c *gin.Context) { c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 12<<20) })
 	for _, k := range []string{"quote", "submit", "cancel"} {
 		user.POST("/"+k, controller.BillingWrite(k))
+		if k != "cancel" && !model.SharedCreativeDB() {
+			user.POST("/workbench/:module/"+k, controller.BillingWrite(k))
+		}
 	}
 	admin := api.Group("/operation/billing", middleware.UserAuth(), middleware.OperationAuth(false))
 	for _, k := range []string{"services", "prices", "orders"} {

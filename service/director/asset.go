@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 
 	"gorm.io/gorm"
 )
@@ -52,23 +53,19 @@ var builtinAssetCategories = []string{"character", "scene", "prop", "storyboard"
 
 // UploadAsset 上传文件到 TOS 并登记为素材（分类默认 upload，可指定内置/自定义分类；场景默认视频工厂）
 // 文件按项目归档到 TOS 批次 director{projectID}
-func (s *AssetService) UploadAsset(header *multipart.FileHeader, userID, projectID, episodeID int, name, category, scene string) (model.DirectorAsset, error) {
-	url, err := storeHeaderToTOS(header, userID, projectID)
-	if err != nil {
-		return model.DirectorAsset{}, err
-	}
+func (s *AssetService) UploadAsset(header *multipart.FileHeader, userID, projectID, episodeID int, name, category, scene string, origin model.AssetOrigin) (model.DirectorAsset, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = strings.TrimSuffix(header.Filename, filepath.Ext(header.Filename))
 	}
-	asset := model.DirectorAsset{
-		UserID:   userID,
-		Name:     name,
-		Type:     detectUploadType(header),
-		Category: normalizeAssetCategory(userID, category),
-		Scene:    model.NormalizeAssetScene(scene),
-		URL:      url,
-		FileSize: header.Size,
+	asset := model.SourceAsset{
+		Library:   "director",
+		UserID:    userID,
+		Name:      name,
+		AssetType: detectUploadType(header),
+		Category:  normalizeAssetCategory(userID, category),
+		Scene:     model.NormalizeAssetScene(scene),
+		FileSize:  header.Size,
 	}
 	if projectID > 0 {
 		asset.ProjectID = &projectID
@@ -76,7 +73,16 @@ func (s *AssetService) UploadAsset(header *multipart.FileHeader, userID, project
 	if episodeID > 0 {
 		asset.EpisodeID = &episodeID
 	}
-	return asset, asset.Insert()
+	saved, err := service.StoreAssetUpload(asset, origin, func() (string, error) {
+		return storeHeaderToTOS(header, userID, projectID)
+	})
+	if err != nil {
+		if errors.Is(err, service.ErrAssetStorage) {
+			return model.DirectorAsset{}, service.ErrAssetStorage
+		}
+		return model.DirectorAsset{}, err
+	}
+	return saved.DirectorView(), nil
 }
 
 // UploadFile 仅上传文件到 TOS 并返回 URL，不登记素材库（项目封面等纯引用场景）
@@ -173,7 +179,7 @@ func (s *AssetService) UpdateAssetCategory(userID, id int, name string) error {
 		if err := tx.Model(&cat).Update("name", name).Error; err != nil {
 			return err
 		}
-		return tx.Model(&model.DirectorAsset{}).Where("user_id = ? AND category = ?", userID, old).Update("category", name).Error
+		return model.DirectorSources(tx).Where("user_id = ? AND category = ?", userID, old).Update("category", name).Error
 	})
 }
 
@@ -187,6 +193,6 @@ func (s *AssetService) DeleteAssetCategory(userID, id int) error {
 		if err := tx.Delete(&cat).Error; err != nil {
 			return err
 		}
-		return tx.Model(&model.DirectorAsset{}).Where("user_id = ? AND category = ?", userID, cat.Name).Update("category", "").Error
+		return model.DirectorSources(tx).Where("user_id = ? AND category = ?", userID, cat.Name).Update("category", "").Error
 	})
 }

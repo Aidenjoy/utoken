@@ -198,6 +198,13 @@ func DirectorCreateScene(c *gin.Context) {
 	if !directorOwnedProjectID(c, sc.ProjectID) {
 		return
 	}
+	if sc.EpisodeID != nil && *sc.EpisodeID != 0 {
+		episode, err := model.GetDirectorEpisodeByID(*sc.EpisodeID)
+		if err != nil || !directorOwned(c, episode.UserID) || episode.ProjectID != sc.ProjectID {
+			common.ApiErrorMsg(c, "所属分集不存在")
+			return
+		}
+	}
 	sc.ID = 0
 	sc.UserID = userId
 	if err := sc.Insert(); err != nil {
@@ -591,16 +598,10 @@ func DirectorUpdateStoryboard(c *gin.Context) {
 		"video_url":         req.VideoURL,
 		"status":            req.Status,
 	}
-	if err := sb.Update(fields); err != nil {
+	// 分镜图片、视频与出镜角色同事务提交，关联对象必须属于本人当前项目。
+	if err := sb.UpdateWithCharacters(fields, req.Characters); err != nil {
 		common.ApiError(c, err)
 		return
-	}
-	// 出镜角色关联：请求带 characters 字段时整体替换
-	if req.Characters != nil {
-		if err := model.DB.Model(sb).Association("Characters").Replace(req.Characters); err != nil {
-			common.ApiError(c, err)
-			return
-		}
 	}
 	if updated, err := model.GetDirectorStoryboardDetail(req.ID); err == nil {
 		common.ApiSuccess(c, updated)

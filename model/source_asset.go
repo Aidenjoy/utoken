@@ -6,37 +6,53 @@ import (
 	"math/rand"
 	"time"
 
-	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 )
 
-// SourceAsset 用户上传到自有 TOS 的源素材记录。
+// SourceAsset 在共享库仅代表智能原件，在独立库承载统一原件。保留原有 ID、ref_id、时间和智能素材协议。
 // 源素材不绑定渠道，由用户上传后按需同步到各渠道（见 assets 表的 SourceAssetId）。
 type SourceAsset struct {
 	ID        int64  `json:"id" gorm:"primaryKey"`
 	RefID     string `json:"ref_id" gorm:"type:varchar(64);uniqueIndex"` // 对外稳定引用 asset-<年月日时分秒>-sm<三位数字>，与官方渠道素材同构、以 sm+纯数字后缀区分
-	UserID    int    `json:"user_id" gorm:"index"`
+	UserID    int    `json:"user_id" gorm:"index;index:idx_source_assets_library_user_id,priority:2"`
 	Name      string `json:"name" gorm:"type:varchar(191)"`
-	AssetType string `json:"asset_type" gorm:"type:varchar(20)"` // Image/Video/Audio
+	AssetType string `json:"asset_type" gorm:"type:varchar(32)"` // Image/Video/Audio/Subtitle/File
 	SourceURL string `json:"source_url" gorm:"type:text"`        // 自有 TOS 的永久 URL
 	FileSize  int64  `json:"file_size"`
 	Status    string `json:"status" gorm:"type:varchar(20);index"` // pending/active/failed
 	CreatedAt int64  `json:"created_at" gorm:"index"`
 	UpdatedAt int64  `json:"updated_at"`
+	// DirectorAssetID 与旧 HTTP 地址兼容，不能将源素材主键当成导演素材 ID。
+	DirectorAssetID *int    `json:"-" gorm:"uniqueIndex:uk_source_assets_director_asset_id"`
+	Library         string  `json:"-" gorm:"size:16;index:idx_source_assets_library_user_id,priority:1"`
+	ProjectID       *int    `json:"-" gorm:"index:idx_source_assets_project_id"`
+	EpisodeID       *int    `json:"-" gorm:"index:idx_source_assets_episode_id"`
+	StoryboardID    *int    `json:"-" gorm:"index:idx_source_assets_storyboard_id"`
+	Category        string  `json:"-" gorm:"size:64"`
+	Scene           string  `json:"-" gorm:"size:32;index:idx_source_assets_library_user_id,priority:3"`
+	Width           int     `json:"-"`
+	Height          int     `json:"-"`
+	Duration        int     `json:"-"`
+	IsFavorite      bool    `json:"-"`
+	SourceModule    string  `json:"source_module,omitempty" gorm:"size:48"`
+	SourceType      string  `json:"source_type,omitempty" gorm:"size:32"`
+	SourceAction    string  `json:"source_action,omitempty" gorm:"size:96"`
+	SourceClient    string  `json:"source_client,omitempty" gorm:"size:16"`
+	ObjectID        string  `json:"-" gorm:"size:128"`
+	TaskID          string  `json:"-" gorm:"size:191"`
+	Model           string  `json:"-" gorm:"size:255"`
+	ParentAssetID   *int64  `json:"-" gorm:"index:idx_source_assets_parent_asset_id"`
+	RegistrationKey *string `json:"-" gorm:"size:64;uniqueIndex:uk_source_assets_registration_key"`
+	Deleted         int     `json:"-" gorm:"not null;default:0"`
 }
 
 func (SourceAsset) TableName() string {
 	return "source_assets"
 }
 
+// Insert 保留早期智能素材登记调用，来源无法证明时不推测。
 func (s *SourceAsset) Insert() error {
-	now := time.Now().Unix()
-	s.CreatedAt = now
-	s.UpdatedAt = now
-	if s.RefID == "" {
-		s.RefID = generateUniqueSourceAssetRefID()
-	}
-	return DB.Create(s).Error
+	return DB.Transaction(func(tx *gorm.DB) error { return RegisterSourceAsset(tx, s, AssetOrigin{Module: "smart-assets"}) })
 }
 
 // formatSourceAssetRef 生成智能素材对外引用：asset-<年月日时分秒>-sm<三位数字>。
@@ -45,73 +61,19 @@ func formatSourceAssetRef(t time.Time) string {
 	return fmt.Sprintf("asset-%s-sm%03d", t.Format("20060102150405"), rand.Intn(1000))
 }
 
-// generateUniqueSourceAssetRefID 生成一个当前库中尚未占用的引用。时间戳精确到秒、
-// 后缀仅三位数字，批量上传同秒可能撞号，故循环查库去重；唯一索引是最终防线，
-// 极端并发下撞索引由调用方重试上传即可。
-func generateUniqueSourceAssetRefID() string {
-	for i := 0; i < 16; i++ {
-		candidate := formatSourceAssetRef(time.Now())
-		if _, err := GetSourceAssetByRefId(candidate); errors.Is(err, gorm.ErrRecordNotFound) {
-			return candidate
-		}
-	}
-	return formatSourceAssetRef(time.Now())
-}
-
 // GetSourceAssetByRefId 按对外引用（ref_id）查询源素材；未命中返回 gorm.ErrRecordNotFound。
 func GetSourceAssetByRefId(refId string) (*SourceAsset, error) {
+	if refId == "" || SharedCreativeDB() && !DB.Migrator().HasColumn(&SourceAsset{}, "ref_id") {
+		return nil, gorm.ErrRecordNotFound
+	}
 	var asset SourceAsset
-	err := DB.Where("ref_id = ?", refId).First(&asset).Error
+	err := smartSources(DB).Where("ref_id = ?", refId).First(&asset).Error
 	return &asset, err
-}
-
-// backfillSourceAssetRefIDs 为历史源素材补发 ref_id（迁移用，幂等）。时间戳取各行
-// CreatedAt，内存 used 集合保证同秒多行不撞号；只回填仍为空的行，多节点共享库并发
-// 启动时由唯一索引兜底，撞号则跳过、待下次启动自愈。
-func backfillSourceAssetRefIDs() error {
-	var assets []*SourceAsset
-	if err := DB.Where("ref_id IS NULL OR ref_id = ''").Find(&assets).Error; err != nil {
-		return err
-	}
-	if len(assets) == 0 {
-		return nil
-	}
-	used := make(map[string]bool)
-	var existing []string
-	if err := DB.Model(&SourceAsset{}).
-		Where("ref_id IS NOT NULL AND ref_id <> ''").
-		Pluck("ref_id", &existing).Error; err == nil {
-		for _, r := range existing {
-			used[r] = true
-		}
-	}
-	for _, a := range assets {
-		ts := time.Unix(a.CreatedAt, 0)
-		ref := ""
-		for attempt := 0; attempt < 64; attempt++ {
-			candidate := formatSourceAssetRef(ts)
-			if used[candidate] {
-				continue
-			}
-			used[candidate] = true
-			ref = candidate
-			break
-		}
-		if ref == "" {
-			continue
-		}
-		if err := DB.Model(&SourceAsset{}).
-			Where("id = ? AND (ref_id IS NULL OR ref_id = '')", a.ID).
-			Update("ref_id", ref).Error; err != nil {
-			common.SysError(fmt.Sprintf("[SourceAsset] backfill ref_id failed (id=%d): %v", a.ID, err))
-		}
-	}
-	return nil
 }
 
 func GetSourceAssetById(id int64) (*SourceAsset, error) {
 	var asset SourceAsset
-	err := DB.Where("id = ?", id).First(&asset).Error
+	err := smartSources(DB).Where("id = ?", id).First(&asset).Error
 	return &asset, err
 }
 
@@ -120,7 +82,7 @@ func GetUserSourceAssets(userId int, startIdx int, num int) ([]*SourceAsset, err
 		num = 50
 	}
 	var assets []*SourceAsset
-	query := DB.Where("user_id = ?", userId)
+	query := smartSources(DB).Where("user_id = ?", userId)
 	if startIdx == 0 {
 		err := query.Order("id desc").Limit(num).Find(&assets).Error
 		return assets, err
@@ -129,19 +91,49 @@ func GetUserSourceAssets(userId int, startIdx int, num int) ([]*SourceAsset, err
 	return assets, err
 }
 
-func DeleteSourceAssetById(id int64, userId int) error {
-	result := DB.Where("id = ? AND user_id = ?", id, userId).Delete(&SourceAsset{})
-	if result.Error != nil {
-		return result.Error
+// ErrAssetReferenced 禁止移除有渠道副本或衍生关系的原件。
+var ErrAssetReferenced = errors.New("素材仍在使用，请先解除关联")
+
+// DeleteSourceAssetById 按用户请求移除无引用的智能原件，保留物理文件。
+func DeleteSourceAssetById(id int64, userID int) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var a SourceAsset
+		if err := smartSources(lockForUpdate(tx)).Where("id=? AND user_id=?", id, userID).Take(&a).Error; err != nil {
+			return err
+		}
+		if err := checkAssetReferences(tx, id); err != nil {
+			return err
+		}
+		if SharedCreativeDB() {
+			return tx.Where("id=? AND user_id=?", id, userID).Delete(&SourceAsset{}).Error
+		}
+		return tx.Model(&a).Updates(map[string]any{"deleted": 1, "updated_at": time.Now().Unix()}).Error
+	})
+}
+
+// checkAssetReferences 在原件事务内检查所有直接外键。业务表中的 URL 引用不参与物理文件回收。
+func checkAssetReferences(tx *gorm.DB, id int64) error {
+	var count int64
+	if err := tx.Model(&Asset{}).Where("source_asset_id=?", id).Count(&count).Error; err != nil {
+		return err
 	}
-	if result.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
+	if count > 0 {
+		return ErrAssetReferenced
+	}
+	if SharedCreativeDB() {
+		return nil
+	}
+	if err := tx.Model(&SourceAsset{}).Where("parent_asset_id=? AND deleted=0", id).Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return ErrAssetReferenced
 	}
 	return nil
 }
 
 func UpdateSourceAssetStatus(id int64, status string) error {
-	return DB.Model(&SourceAsset{}).Where("id = ?", id).Updates(map[string]any{
+	return smartSources(DB.Model(&SourceAsset{})).Where("id = ?", id).Updates(map[string]any{
 		"status":     status,
 		"updated_at": time.Now().Unix(),
 	}).Error
@@ -151,7 +143,7 @@ func UpdateSourceAssetStatus(id int64, status string) error {
 // 用于视频任务提交时检查素材是否已同步到目标渠道。
 func GetSourceAssetByAssetId(assetId int64) (*SourceAsset, error) {
 	var asset SourceAsset
-	err := DB.Where("id = ?", assetId).First(&asset).Error
+	err := smartSources(DB).Where("id = ?", assetId).First(&asset).Error
 	return &asset, err
 }
 
@@ -160,7 +152,7 @@ func GetSourceAssetByAssetId(assetId int64) (*SourceAsset, error) {
 // 未命中时返回 record-not-found 错误，调用方须按 error 判定。
 func GetSourceAssetByUserAndURL(userId int, sourceURL string) (*SourceAsset, error) {
 	var asset SourceAsset
-	err := DB.Where("user_id = ? AND source_url = ?", userId, sourceURL).First(&asset).Error
+	err := smartSources(DB).Where("user_id = ? AND source_url = ?", userId, sourceURL).First(&asset).Error
 	return &asset, err
 }
 
@@ -224,4 +216,27 @@ func GetUserSourceAssetCopies(userID int, sourceID int64) ([]*Asset, error) {
 	assets := make([]*Asset, 0)
 	err := DB.Where("user_id = ? AND source_asset_id = ?", userID, sourceID).Find(&assets).Error
 	return assets, err
+}
+
+// GetUserSourceCopiesByAsset scopes both legacy copies and current channel
+// registrations to the owner, preserving empty arrays for unsynced sources.
+func GetUserSourceCopiesByAsset(userID int, sources []*SourceAsset) (map[int64][]*Asset, error) {
+	result := make(map[int64][]*Asset, len(sources))
+	if len(sources) == 0 {
+		return result, nil
+	}
+	ids := make([]int64, 0, len(sources))
+	for _, s := range sources {
+		ids = append(ids, s.ID)
+		result[s.ID] = []*Asset{}
+	}
+	var assets []*Asset
+	if err := DB.Where("user_id = ? AND source_asset_id IN ?", userID, ids).Order("id").Find(&assets).Error; err != nil {
+		return nil, err
+	}
+	for _, a := range assets {
+		id := *a.SourceAssetId
+		result[id] = append(result[id], a)
+	}
+	return result, nil
 }

@@ -1,25 +1,48 @@
 package controller
 
 import (
+	"io"
+	"mime"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 
 	"github.com/gin-gonic/gin"
 )
 
-// LocalUploadFile 服务本地回退上传的文件（会话鉴权，仅归属用户可读；
-// <img> 请求无法携带自定义头，故不走 UserAuth）
+// LocalUploadFile 按文件名中的归属与有效会话交叉校验，支持图片、视频及范围请求。
 func LocalUploadFile(c *gin.Context) {
-	path, owner, ok := common.LocalUploadPath(c.Param("name"))
+	name := c.Param("name")
+	_, owner, ok := common.LocalUploadPath(name)
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cross-Origin-Resource-Policy", "same-origin")
 	if !ok || owner != c.GetInt("id") {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	c.File(path)
+	f, err := os.OpenInRoot(common.LocalUploadDir, name)
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	kind := mime.TypeByExtension(filepath.Ext(name))
+	if kind == "" {
+		kind = "application/octet-stream"
+	}
+	c.Header("Content-Type", kind)
+	http.ServeContent(c.Writer, c.Request, name, info.ModTime(), io.NewSectionReader(f, 0, info.Size()))
 }
 
 // GetHealth 供负载均衡健康探测使用：只返回进程信息，不查询数据库、Redis 或任何上游。
@@ -49,14 +72,15 @@ func GetStatus(c *gin.Context) {
 		"success": true,
 		"message": "",
 		"data": gin.H{
-			"version":                common.Version,
-			"app_mode":               "creative",
-			"start_time":             common.StartTime,
-			"system_name":            systemName,
-			"logo":                   logo,
-			"footer_html":            common.Footer,
-			"server_address":         common.CreativeOrigin,
-			"password_login":         common.PasswordLoginEnabled,
+			"version":        common.Version,
+			"app_mode":       "creative",
+			"unified_assets": !model.SharedCreativeDB(),
+			"start_time":     common.StartTime,
+			"system_name":    systemName,
+			"logo":           logo,
+			"footer_html":    common.Footer,
+			"server_address": common.CreativeOrigin,
+			"password_login": common.PasswordLoginEnabled,
 			// 账号只来自原站登录：本地注册永久关闭，前端据此隐藏注册入口。
 			"password_register":      false,
 			"register_enabled":       false,
@@ -74,7 +98,7 @@ func GetStatus(c *gin.Context) {
 			"oauth_register_enabled": false,
 			"user_agreement_enabled": strings.TrimSpace(os.Getenv("CREATIVE_USER_AGREEMENT")) != "",
 			"privacy_policy_enabled": strings.TrimSpace(os.Getenv("CREATIVE_PRIVACY_POLICY")) != "",
-			"setup":                  model.GetSetup() != nil,
+			"setup":                  constant.Setup,
 		},
 	})
 }
@@ -91,6 +115,8 @@ func GetPrivacyPolicy(c *gin.Context) {
 
 // RelayNotFound 保证 API 与工作台路径返回 JSON 404，而不是被前端路由接管。
 func RelayNotFound(c *gin.Context) {
+	// 未挂载的接口也会经过静态缓存中间件，避免浏览器长期保存旧的素材 404。
+	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusNotFound, gin.H{
 		"error": gin.H{
 			"message": "该接口不存在",

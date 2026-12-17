@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -37,11 +39,11 @@ func UploadSourceAsset(c *gin.Context) {
 		return
 	}
 
-	file, fileHeader, err := c.Request.FormFile("file")
-	if err != nil {
-		sourceAssetJSONError(c, http.StatusBadRequest, "invalid_request", "读取文件失败: "+err.Error())
+	file, fileHeader := readAssetUpload(c)
+	if file == nil {
 		return
 	}
+	defer c.Request.MultipartForm.RemoveAll()
 	defer file.Close()
 
 	assetType := strings.TrimSpace(c.PostForm("asset_type"))
@@ -51,38 +53,39 @@ func UploadSourceAsset(c *gin.Context) {
 		return
 	}
 
-	userId := c.GetInt("id")
-	publicURL, objectKey, err := common.UploadReaderToTOS(file, fileHeader.Filename, userId, "source_assets_"+uuid.NewString())
-	if err != nil {
-		common.SysError(fmt.Sprintf("[SourceAsset] TOS upload failed (user=%d, file=%s): %v", userId, fileHeader.Filename, err))
-		sourceAssetJSONError(c, http.StatusInternalServerError, "internal_error", "上传到 TOS 失败: "+err.Error())
-		return
-	}
-
 	name := strings.TrimSpace(c.PostForm("name"))
 	if name == "" {
 		name = fileHeader.Filename
 	}
-	asset := &model.SourceAsset{
-		UserID:    userId,
-		Name:      name,
-		AssetType: assetType,
-		SourceURL: publicURL,
-		FileSize:  fileHeader.Size,
-		Status:    model.AssetStatusActive,
-	}
-	if err := asset.Insert(); err != nil {
-		sourceAssetJSONError(c, http.StatusInternalServerError, "insert_error", "登记源素材失败: "+err.Error())
+	if len([]rune(name)) > 191 {
+		sourceAssetJSONError(c, http.StatusBadRequest, "invalid_request", "素材名称过长")
 		return
 	}
-	common.SysLog(fmt.Sprintf("[SourceAsset] user %d uploaded source asset %d (%s)", userId, asset.ID, objectKey))
+	userId := c.GetInt("id")
+	origin := model.AssetOrigin{Module: "smart-assets", Type: "upload", Action: "source_upload", Client: authenticatedAssetClient(c), Key: c.GetHeader("Idempotency-Key")}
+	asset, err := service.StoreAssetUpload(model.SourceAsset{
+		Library: "smart", UserID: userId, Name: name, AssetType: assetType, FileSize: fileHeader.Size,
+	}, origin, func() (string, error) {
+		publicURL, _, err := common.UploadReaderToTOS(file, fileHeader.Filename, userId, "source_assets_"+uuid.NewString())
+		return publicURL, err
+	})
+	if errors.Is(err, service.ErrAssetStorage) {
+		common.SysError(fmt.Sprintf("[SourceAsset] TOS upload failed (user=%d, error=%T)", userId, err))
+		sourceAssetJSONError(c, http.StatusInternalServerError, "internal_error", "上传到 TOS 失败")
+		return
+	}
+	if err != nil {
+		sourceAssetJSONError(c, http.StatusInternalServerError, "insert_error", "登记源素材失败")
+		return
+	}
+	common.SysLog(fmt.Sprintf("[SourceAsset] user %d uploaded source asset %d", userId, asset.ID))
 	c.JSON(http.StatusOK, asset)
 }
 
 // normalizeAssetType 未显式指定时按文件扩展名推断素材类型。
 func normalizeAssetType(assetType string, filename string) string {
 	if assetType != "" {
-		return assetType
+		return model.CanonicalAssetType(assetType)
 	}
 	lower := strings.ToLower(filename)
 	switch {
@@ -105,7 +108,7 @@ func ListSourceAssets(c *gin.Context) {
 	}
 	assets, err := model.GetUserSourceAssets(userId, startIdx, 100)
 	if err != nil {
-		sourceAssetJSONError(c, http.StatusInternalServerError, "query_data_error", err.Error())
+		sourceAssetJSONError(c, http.StatusInternalServerError, "query_data_error", "查询源素材失败")
 		return
 	}
 
@@ -113,13 +116,14 @@ func ListSourceAssets(c *gin.Context) {
 		*model.SourceAsset
 		Channels []*model.Asset `json:"channels"`
 	}
+	copies, err := model.GetUserSourceCopiesByAsset(userId, assets)
+	if err != nil {
+		sourceAssetJSONError(c, http.StatusInternalServerError, "query_data_error", "查询渠道副本失败")
+		return
+	}
 	result := make([]sourceAssetWithChannels, 0, len(assets))
 	for _, a := range assets {
-		channels, err := model.GetUserSourceAssetCopies(userId, a.ID)
-		if err != nil {
-			channels = nil
-		}
-		result = append(result, sourceAssetWithChannels{SourceAsset: a, Channels: channels})
+		result = append(result, sourceAssetWithChannels{SourceAsset: a, Channels: copies[a.ID]})
 	}
 	c.JSON(http.StatusOK, gin.H{"assets": result})
 }
@@ -150,8 +154,24 @@ func DeleteSourceAsset(c *gin.Context) {
 		return
 	}
 	if err := model.DeleteSourceAssetById(id, userId); err != nil {
-		sourceAssetJSONError(c, http.StatusNotFound, "not_found", err.Error())
+		if errors.Is(err, model.ErrAssetReferenced) {
+			sourceAssetJSONError(c, http.StatusConflict, "asset_in_use", err.Error())
+			return
+		}
+		sourceAssetJSONError(c, http.StatusNotFound, "not_found", "素材不存在")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// authenticatedAssetClient 仅供网页、受限管理和桌面凭证共用的上传接口使用。
+// 记录认证入口，不依据设备或用户传来的来源声明判断。
+func authenticatedAssetClient(c *gin.Context) string {
+	if c.GetBool("use_access_token") {
+		return "api"
+	}
+	if c.GetInt64("compat_credential_id") > 0 {
+		return "desktop"
+	}
+	return "web"
 }

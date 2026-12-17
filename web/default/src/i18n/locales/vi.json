@@ -1830,6 +1830,26 @@
     "Zoom out": "Thu nhỏ",
     "Zoom percent": "Phần trăm thu phóng",
     "Zoom precision": "Thu phóng chính xác",
-    "Zoom to {{percent}}%": "Thu phóng {{percent}}%"
+    "Zoom to {{percent}}%": "Thu phóng {{percent}}%",
+    "Use the desktop canvas for this activity": "Dùng bảng vẽ trên máy tính cho hoạt động này",
+    "Smart assets": "Tư liệu thông minh",
+    "Virtual portrait": "Chân dung ảo",
+    "Desktop canvas": "Bảng vẽ trên máy tính",
+    "External import": "Nhập từ bên ngoài",
+    "Render or export": "Kết xuất hoặc xuất",
+    "Derived asset": "Tư liệu phái sinh",
+    "System generated": "Hệ thống tạo",
+    "Web app": "Ứng dụng web",
+    "Desktop app": "Ứng dụng máy tính",
+    "API": "API",
+    "Video export": "Xuất video",
+    "Legacy asset": "Tư liệu cũ",
+    "All source modules": "Tất cả mô-đun nguồn",
+    "All creation methods": "Mọi cách tạo",
+    "All clients": "Tất cả ứng dụng",
+    "Source action": "Thao tác nguồn",
+    "Uploads use the selected project, episode, category and scene. Source filters only affect the list.": "Nội dung tải lên dùng dự án, tập, danh mục và cảnh đã chọn. Bộ lọc nguồn chỉ áp dụng cho danh sách.",
+    "Generation completed, but archiving failed. Save your result and do not generate again.": "Đã tạo xong nhưng không thể lưu vào thư viện. Hãy lưu kết quả và không tạo lại.",
+    "Saved {{count}} input images to the asset library": "Đã lưu {{count}} ảnh đầu vào vào thư viện tài nguyên"
   }
 }

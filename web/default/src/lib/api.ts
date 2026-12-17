@@ -21,6 +21,7 @@ import { t } from 'i18next'
 import { toast } from 'sonner'
 
 import { useAuthStore } from '@/stores/auth-store'
+import { useUnifiedAssets } from '@/stores/system-config-store'
 
 declare module 'axios' {
   export interface AxiosRequestConfig {
@@ -188,6 +189,12 @@ export async function getSelf() {
 
 // Get system status
 export async function getStatus() {
-  const res = await api.get('/api/status')
-  return res.data?.data as Record<string, unknown>
+  let unified = false
+  try {
+    const res = await api.get('/api/status')
+    unified = res.data?.success === true && res.data.data?.unified_assets === true
+    return res.data?.data as Record<string, unknown>
+  } finally {
+    useUnifiedAssets.setState(unified)
+  }
 }

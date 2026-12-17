@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Eraser, LayoutGrid } from 'lucide-react'
 /*
@@ -27,8 +28,9 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useWorkbenchModels } from '@/features/workbench/use-workbench-models'
 import { buildImageSize } from '@/lib/image-size'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { generateImageBatch } from './api'
+import { generateWorkbenchBatch } from './api'
 import { ChipGroup } from './components/chip-group'
 import { FreeShowcase } from './components/free-showcase'
 import { GenerateBar } from './components/generate-bar'
@@ -42,7 +44,12 @@ import {
   TRY_ON_SIZES,
 } from './constants'
 import { buildTryOnRequest } from './lib/prompt'
-import { saveGenerationToLibrary } from './lib/save-to-library'
+import {
+  loadTryOnResults,
+  readTryOnHistory,
+  saveTryOnHistory,
+  type TryOnHistory,
+} from './lib/try-on-history'
 import type { TryOnConfig } from './types'
 
 /**
@@ -51,19 +58,66 @@ import type { TryOnConfig } from './types'
  * the single-garment "free" variant.
  */
 export function TryOnPage() {
+  const userId = useAuthStore((state) => state.auth.user?.id) ?? 0
+  return <FreeTryOn key={userId} userId={userId} />
+}
+
+/** 换号时重建整个工作区，旧会话的异步回包不能覆盖当前结果。 */
+function FreeTryOn({ userId }: { userId: number }) {
   const { t } = useTranslation()
-  const [config, setConfig] = useState<TryOnConfig>(createDefaultTryOnConfig)
+  const [history] = useState(() => readTryOnHistory(userId))
+  const [showHistory, setShowHistory] = useState(history !== null)
+  const [config, setConfig] = useState<TryOnConfig>(() => {
+    const next = createDefaultTryOnConfig()
+    if (history) {
+      next.count = history.count
+      next.size = history.size
+      next.ratio = history.ratio
+    }
+    return next
+  })
   const [phase, setPhase] = useState<ResultPhase>('idle')
   const [results, setResults] = useState<string[]>([])
   const [error, setError] = useState('')
   const isLoading = phase === 'loading'
 
   const { options: imageModelOptions, legacyDefault } = useWorkbenchModels()
+  const restored = useQuery({
+    queryKey: ['workbench', 'free-try-on', userId, history?.batch],
+    enabled: showHistory,
+    queryFn: ({ signal }) =>
+      loadTryOnResults(
+        userId,
+        history,
+        [t('Free Try-On'), t('Free Try-On', { lng: 'zh' }), 'Free Try-On'],
+        signal
+      ),
+    retry: false,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+  })
+  const previous = showHistory && phase === 'idle' ? restored.data : undefined
+  const showPrevious = Boolean(previous?.length)
 
   useEffect(() => {
-    if (config.imageModel || !legacyDefault) return
+    // 恢复成片不等于选择了新任务的计费主体。仅全新表单沿用原先的个人模型默认值。
+    if (
+      config.imageModel ||
+      !legacyDefault ||
+      history ||
+      showPrevious ||
+      restored.isFetching
+    ) {
+      return
+    }
     setConfig((prev) => ({ ...prev, imageModel: legacyDefault }))
-  }, [config.imageModel, legacyDefault])
+  }, [
+    config.imageModel,
+    history,
+    legacyDefault,
+    restored.isFetching,
+    showPrevious,
+  ])
 
   const update = <K extends keyof TryOnConfig>(
     key: K,
@@ -87,12 +141,23 @@ export function TryOnPage() {
       return
     }
     const { prompt, images } = buildTryOnRequest(config)
+    setShowHistory(false)
     setPhase('loading')
     setError('')
     setResults([])
     const generated: string[] = []
+    const snapshot: TryOnHistory = {
+      batch: Date.now().toString(36),
+      size: config.size,
+      ratio: config.ratio,
+      count: config.count,
+      orders: [],
+      assets: [],
+    }
     try {
-      await generateImageBatch(
+      await generateWorkbenchBatch(
+        'try-on',
+        t('Free Try-On'),
         [
           {
             model: config.imageModel,
@@ -103,9 +168,20 @@ export function TryOnPage() {
             image: images.length === 1 ? images[0] : images,
           },
         ],
-        (url) => {
+        (url, _request, orderId, assetId) => {
+          if (orderId) snapshot.orders.push(orderId)
+          if (assetId) snapshot.assets.push(assetId)
+          saveTryOnHistory(userId, snapshot)
           generated.push(url)
           setResults([...generated])
+        },
+        undefined,
+        undefined,
+        (ids) => {
+          // 旧库的成片异步登记结束后，不能覆盖已清空或更新的本标签页快照。
+          if (readTryOnHistory(userId)?.batch !== snapshot.batch) return
+          snapshot.assets = ids
+          saveTryOnHistory(userId, snapshot)
         }
       )
       setPhase('done')
@@ -117,16 +193,6 @@ export function TryOnPage() {
       setError(message)
       setPhase(generated.length > 0 ? 'done' : 'error')
       toast.error(message)
-    } finally {
-      if (generated.length > 0) {
-        void saveGenerationToLibrary(
-          'try-on',
-          t('Free Try-On'),
-          generated,
-          images,
-          t
-        )
-      }
     }
   }
 
@@ -136,6 +202,8 @@ export function TryOnPage() {
       ...createDefaultTryOnConfig(),
       imageModel: prev.imageModel,
     }))
+    saveTryOnHistory(userId, null)
+    setShowHistory(false)
     setPhase('idle')
     setResults([])
     setError('')
@@ -296,13 +364,14 @@ export function TryOnPage() {
         </fieldset>
 
         <div className='flex min-w-0 flex-col xl:min-h-0 xl:overflow-y-auto'>
-          {phase === 'idle' ? (
+          {phase === 'idle' && !showPrevious ? (
             <FreeShowcase />
           ) : (
             <ResultPanel
               progressive
-              phase={phase}
-              results={results}
+              phase={showPrevious ? 'done' : phase}
+              results={showPrevious ? (previous ?? []) : results}
+              notice={showPrevious ? t('Generation history') : undefined}
               error={error}
               count={config.count}
             />

@@ -30,7 +30,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useWorkbenchModels } from '@/features/workbench/use-workbench-models'
 import { buildImageSize } from '@/lib/image-size'
 
-import { generateImageBatch } from './api'
+import { generateWorkbenchBatch } from './api'
 import { ChipGroup } from './components/chip-group'
 import { DetailShowcase } from './components/detail-showcase'
 import { GenerateBar } from './components/generate-bar'
@@ -47,7 +47,6 @@ import {
   buildDetailPageRequest,
   getSelectedDetailElements,
 } from './lib/prompt-detail'
-import { saveGenerationToLibrary } from './lib/save-to-library'
 import type {
   DetailPageConfig,
   DetailPageElement,
@@ -136,7 +135,9 @@ export function DetailPagePage() {
             request.images.length === 1 ? request.images[0] : request.images,
         }
       })
-      await generateImageBatch(
+      await generateWorkbenchBatch(
+        'viral-hero',
+        t('Detail Page Images'),
         requests,
         (url) => {
           generated.push(url)
@@ -154,16 +155,6 @@ export function DetailPagePage() {
       setError(message)
       setPhase(generated.length > 0 ? 'done' : 'error')
       toast.error(message)
-    } finally {
-      if (generated.length > 0) {
-        void saveGenerationToLibrary(
-          'viral-hero',
-          t('Detail Page Images'),
-          generated,
-          config.products.map((image) => image.src),
-          t
-        )
-      }
     }
   }
 

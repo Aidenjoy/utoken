@@ -23,7 +23,7 @@ func CreativeGetSelf(c *gin.Context) {
 		"username":     user.Username,
 		"display_name": user.DisplayName,
 		"email":        user.Email,
-		"role":         user.Role,
+		"role":         c.GetInt("role"), // 受限桌面会话只能展示当前授权的角色。
 		"status":       user.Status,
 		"setting":      user.GetSetting(),
 	})

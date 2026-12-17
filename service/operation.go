@@ -12,7 +12,7 @@ import (
 
 var operationsReady atomic.Bool
 
-// StartOperations 迁移失败时保持创作服务可用。定时器只负责唤醒，待办保存在数据库。
+// StartOperations 依赖检查失败时保持创作服务可用。定时器只负责唤醒，待办保存在数据库。
 func StartOperations() {
 	if err := model.InitOperations(); err != nil {
 		common.SysError("operations unavailable: " + err.Error())

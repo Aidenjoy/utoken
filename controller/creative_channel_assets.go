@@ -103,16 +103,23 @@ func DeleteAsset(c *gin.Context) {
 	if asset == nil {
 		return
 	}
+	if err := model.CheckChannelRemoval(asset.UserID, asset.ChannelID); err != nil {
+		sourceAssetJSONError(c, http.StatusConflict, "asset_in_use", "无法排除进行中的任务引用，暂不能删除")
+		return
+	}
 	if cfg, err := model.CreativeModelServiceConfig(asset.UserID, asset.ChannelID); err == nil && cfg.CredentialVersion == asset.CredentialVersion {
 		cfg.BaseURL = strings.TrimSuffix(cfg.BaseURL, "/v1")
 		ctx, cancel := context.WithTimeout(c.Request.Context(), modelclient.Timeout())
 		response, err := modelclient.Do(ctx, cfg, http.MethodDelete, "/api/assets/"+url.PathEscape(asset.AssetID), nil, "", "")
-		if err != nil {
-			common.SysLog("上游素材删除失败 id=" + strconv.FormatInt(asset.ID, 10))
-		} else {
+		if response != nil {
 			_ = response.Body.Close()
 		}
 		cancel()
+		if err != nil || response == nil || response.StatusCode >= 300 && response.StatusCode != http.StatusNotFound {
+			common.SysLog("上游素材删除状态未确认 id=" + strconv.FormatInt(asset.ID, 10))
+			sourceAssetJSONError(c, http.StatusBadGateway, "delete_error", "未确认上游删除，已保留本地登记")
+			return
+		}
 	}
 	if _, err := model.DeleteAssetById(asset.ID, asset.UserID); err != nil {
 		sourceAssetJSONError(c, http.StatusInternalServerError, "delete_error", err.Error())
@@ -128,7 +135,7 @@ func ownedChannelAsset(c *gin.Context) *model.Asset {
 		return nil
 	}
 	asset, err := model.GetAssetById(id)
-	if err != nil || asset.UserID != c.GetInt("id") {
+	if err != nil || asset.UserID != c.GetInt("id") || asset.ChannelID < 0 {
 		sourceAssetJSONError(c, http.StatusNotFound, "not_found", "素材不存在")
 		return nil
 	}

@@ -1830,6 +1830,26 @@
     "Zoom out": "Уменьшить",
     "Zoom percent": "Процент масштаба",
     "Zoom precision": "Точный масштаб",
-    "Zoom to {{percent}}%": "Масштаб {{percent}}%"
+    "Zoom to {{percent}}%": "Масштаб {{percent}}%",
+    "Use the desktop canvas for this activity": "Для участия откройте холст в настольном приложении",
+    "Smart assets": "Умные материалы",
+    "Virtual portrait": "Виртуальный портрет",
+    "Desktop canvas": "Холст на компьютере",
+    "External import": "Внешний импорт",
+    "Render or export": "Рендеринг или экспорт",
+    "Derived asset": "Производный материал",
+    "System generated": "Создано системой",
+    "Web app": "Веб-приложение",
+    "Desktop app": "Настольное приложение",
+    "API": "API",
+    "Video export": "Экспорт видео",
+    "Legacy asset": "Архивный материал",
+    "All source modules": "Все исходные модули",
+    "All creation methods": "Все способы создания",
+    "All clients": "Все клиенты",
+    "Source action": "Исходное действие",
+    "Uploads use the selected project, episode, category and scene. Source filters only affect the list.": "Для загрузки используются выбранные проект, эпизод, категория и сцена. Фильтры источников действуют только в списке.",
+    "Generation completed, but archiving failed. Save your result and do not generate again.": "Генерация завершена, но сохранить материал в библиотеку не удалось. Сохраните результат и не запускайте генерацию повторно.",
+    "Saved {{count}} input images to the asset library": "Исходные изображения сохранены в библиотеку ({{count}})"
   }
 }

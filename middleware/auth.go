@@ -12,12 +12,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// authHelper 只接受创作平台自身的会话Cookie。
-// 中转站 API Key（Token）与管理后台访问令牌鉴权已整体移除。
+// authHelper 优先校验网页 Cookie。受限凭证只允许在迁移清单的指定普通用户入口使用。
 func authHelper(c *gin.Context, minRole int) {
 	session := sessions.Default(c)
 	id, ok := session.Get("id").(int)
 	if !ok || id <= 0 {
+		if minRole == common.RoleCommonUser && compatRestrictedUser(c) {
+			return
+		}
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"success": false,
 			"message": common.TranslateMessage(c, i18n.MsgAuthNotLoggedIn),

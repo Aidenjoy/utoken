@@ -52,7 +52,11 @@ func CompleteDirectorImage(g DirectorImageGeneration, asset DirectorAsset, url s
 		asset.UserID, asset.ProjectID, asset.StoryboardID = g.UserID, g.ProjectID, g.StoryboardID
 		asset.CreatedAt, asset.UpdatedAt, asset.URL = now, now, url
 		asset.Type, asset.Category = "image", g.ImageType
-		return tx.Create(&asset).Error
+		action := g.ImageType + "_image_generate"
+		if g.ImageType == "storyboard" {
+			action = "storyboard_frame_generate"
+		}
+		return RegisterDirectorAsset(tx, &asset, AssetOrigin{Module: AssetSceneVideoFactory, Type: "ai_generated", Action: action, Client: "system", ObjectID: fmt.Sprint(*id), TaskID: fmt.Sprint(g.ID), Model: g.Model, Key: fmt.Sprint(g.ID)})
 	})
 }
 
@@ -76,6 +80,10 @@ func CompleteDirectorVideo(genID, uid, storyboardID, projectID int, taskID, url 
 		if err := tx.Model(&sb).Where("user_id=?", uid).Updates(map[string]any{"video_url": url, "status": "video_done", "updated_at": now}).Error; err != nil {
 			return err
 		}
-		return tx.Create(&DirectorAsset{CreatedAt: now, UpdatedAt: now, UserID: uid, ProjectID: &projectID, EpisodeID: &sb.EpisodeID, StoryboardID: &storyboardID, Name: fmt.Sprintf("分镜%d 生成视频", sb.StoryboardNumber), Type: "video", Category: "storyboard", URL: url, Duration: sb.Duration}).Error
+		var job DirectorVideoGeneration
+		if err := tx.Select("model").Where("id=? AND user_id=?", genID, uid).Take(&job).Error; err != nil {
+			return err
+		}
+		return RegisterDirectorAsset(tx, &DirectorAsset{CreatedAt: now, UpdatedAt: now, UserID: uid, ProjectID: &projectID, EpisodeID: &sb.EpisodeID, StoryboardID: &storyboardID, Name: fmt.Sprintf("分镜%d 生成视频", sb.StoryboardNumber), Type: "video", Category: "storyboard", URL: url, Duration: sb.Duration}, AssetOrigin{Module: AssetSceneVideoFactory, Type: "ai_generated", Action: "storyboard_video_generate", Client: "system", ObjectID: fmt.Sprint(storyboardID), TaskID: fmt.Sprint(genID), Model: job.Model, Key: fmt.Sprint(genID)})
 	})
 }

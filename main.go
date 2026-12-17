@@ -201,7 +201,7 @@ func InitResources() error {
 	logger.SetupLogger()
 	service.InitHttpClient()
 
-	// Initialize SQL Database（仅迁移创作平台自有表）
+	// 连接已有数据库，只读确认素材模式及已准备的业务依赖。
 	if err := model.InitDB(); err != nil {
 		common.FatalLog("failed to initialize database: " + err.Error())
 		return err

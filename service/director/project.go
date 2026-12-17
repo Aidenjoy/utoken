@@ -33,10 +33,15 @@ func fetchUsernames(userIDs []int) (map[int]string, error) {
 	return model.GetUsernamesByIDs(ids)
 }
 
-// DeleteProjectCascade 删除项目（级联删除分集/分镜/角色/场景/道具/剪辑工程/生成记录/素材）
+// DeleteProjectCascade 删除项目及从属数据，统一素材按归属解除关联，不清除文件
 func (s *ProjectService) DeleteProjectCascade(projectID int) error {
 	return model.DB.Transaction(func(tx *gorm.DB) error {
-		// 先物化各实体 ID 列表，避免 GORM 子查询复用问题
+		// 步骤1、按真实项目取得素材所有者，不能根据客户端提供的项目关联清理他人的素材。
+		var project model.DirectorProject
+		if err := tx.Select("id", "user_id").First(&project, projectID).Error; err != nil {
+			return err
+		}
+		// 步骤2、先物化各实体 ID 列表，避免 GORM 子查询复用问题
 		var episodeIDs []int
 		if err := tx.Model(&model.DirectorEpisode{}).Where("project_id = ?", projectID).Pluck("id", &episodeIDs).Error; err != nil {
 			return err
@@ -108,7 +113,7 @@ func (s *ProjectService) DeleteProjectCascade(projectID int) error {
 		if err := tx.Where("project_id = ?", projectID).Delete(&model.DirectorVideoGeneration{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("project_id = ?", projectID).Delete(&model.DirectorAsset{}).Error; err != nil {
+		if err := model.DetachProjectAssets(tx, project.UserID, projectID); err != nil {
 			return err
 		}
 		return tx.Delete(&model.DirectorProject{}, projectID).Error
@@ -150,15 +155,39 @@ func (s *ProjectService) ListProjectsWithStats(f model.DirectorProjectListFilter
 	if err != nil {
 		return nil, 0, err
 	}
-	list := make([]ProjectWithStats, 0, len(projects))
-	for _, p := range projects {
-		item := ProjectWithStats{DirectorProject: *p}
-		model.DB.Model(&model.DirectorEpisode{}).Where("project_id = ?", p.ID).Count(&item.EpisodeCount)
-		model.DB.Model(&model.DirectorCharacter{}).Where("project_id = ?", p.ID).Count(&item.CharacterCount)
-		model.DB.Model(&model.DirectorScene{}).Where("project_id = ?", p.ID).Count(&item.SceneCount)
-		list = append(list, item)
+	list := make([]ProjectWithStats, len(projects))
+	if len(projects) == 0 {
+		return list, total, nil
 	}
-	if withUsername && len(projects) > 0 {
+	ids := make([]int, 0, len(projects))
+	positions := make(map[int]int, len(projects))
+	for i, p := range projects {
+		list[i].DirectorProject = *p
+		ids = append(ids, p.ID)
+		positions[p.ID] = i
+	}
+	// 每个关联表只按本页项目聚合一次，避免单页 3N 个 COUNT。
+	for _, entity := range []any{&model.DirectorEpisode{}, &model.DirectorCharacter{}, &model.DirectorScene{}} {
+		var rows []struct {
+			ProjectID int
+			Total     int64
+		}
+		if err := model.DB.Model(entity).Select("project_id, COUNT(*) AS total").Where("project_id IN ?", ids).Group("project_id").Scan(&rows).Error; err != nil {
+			return nil, 0, err
+		}
+		for _, row := range rows {
+			item := &list[positions[row.ProjectID]]
+			switch entity.(type) {
+			case *model.DirectorEpisode:
+				item.EpisodeCount = row.Total
+			case *model.DirectorCharacter:
+				item.CharacterCount = row.Total
+			case *model.DirectorScene:
+				item.SceneCount = row.Total
+			}
+		}
+	}
+	if withUsername {
 		userIDs := make([]int, 0, len(projects))
 		for _, p := range projects {
 			userIDs = append(userIDs, p.UserID)

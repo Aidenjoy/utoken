@@ -45,3 +45,6 @@ func JsonRawMessageToString(data json.RawMessage) string {
 	}
 	return value
 }
+
+// ValidJSON 拒绝多段数据和尾随内容。
+func ValidJSON(raw []byte) bool { return json.Valid(raw) }

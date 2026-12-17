@@ -90,6 +90,12 @@ func BillingWrite(action string) gin.HandlerFunc {
 				common.ApiError(c, model.ErrOperation)
 				return
 			}
+			// 仅取已注册的命令路径，忽略正文声称的模块。
+			in.WorkbenchModule = c.Param("module")
+			if in.WorkbenchModule != "" && (!model.WorkbenchModule(in.WorkbenchModule) || in.Business != "workbench") {
+				common.ApiError(c, model.ErrOperation)
+				return
+			}
 			var offer model.BillingOffer
 			var order model.ConsumeOrder
 			offer, order, err = model.ReserveConsumption(ctx, actor.Id, in, action == "submit")

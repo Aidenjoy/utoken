@@ -153,64 +153,102 @@ func (s *EditService) GetEditProject(episodeID int) (project model.DirectorEditP
 	return *p, true, nil
 }
 
-// SaveEditProject 保存剪辑草稿（upsert）：时间轴变化时使既有渲染结果失效（状态回退 draft）
+// SaveEditProject 以分集串行保存时间轴和正式挂载的媒体。草稿未变更时不重复登记。
 func (s *EditService) SaveEditProject(userID, episodeID int, name, timeline string) (model.DirectorEditProject, error) {
-	project, err := model.GetDirectorEditProjectByEpisode(episodeID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		episode, epErr := model.GetDirectorEpisodeByID(episodeID)
-		if epErr != nil {
-			return model.DirectorEditProject{}, errors.New("分集不存在")
-		}
-		newProject := model.DirectorEditProject{
-			UserID:    userID,
-			EpisodeID: episodeID,
-			ProjectID: episode.ProjectID,
-			Name:      name,
-			Timeline:  timeline,
-			Status:    model.DirectorEditStatusDraft,
-		}
-		if newProject.Name == "" {
-			newProject.Name = "剪辑工程"
-		}
-		return newProject, newProject.Insert()
-	}
-	if err != nil {
-		return model.DirectorEditProject{}, err
-	}
-	if project.Status == model.DirectorEditStatusRendering {
-		return *project, errors.New("正在渲染中，请等待渲染完成后再保存")
-	}
-	updates := map[string]any{
-		"name":     name,
-		"timeline": timeline,
-	}
-	// 时间轴内容变化后旧成片不再对应当前草稿，重置状态并清理输出
-	if project.Timeline != timeline {
-		updates["status"] = model.DirectorEditStatusDraft
-		updates["output_url"] = ""
-		updates["error_msg"] = ""
-	}
-	result := model.DB.Model(project).Where("status <> ?", model.DirectorEditStatusRendering).Updates(updates)
-	if result.Error != nil {
-		return *project, result.Error
-	}
-	if result.RowsAffected == 0 {
-		current, err := model.GetDirectorEditProjectByID(project.ID)
+	var project model.DirectorEditProject
+	err := model.DB.Transaction(func(tx *gorm.DB) error {
+		// 步骤1、取得分集锁后再查草稿，防止两次首次保存生成不同的工程编号。
+		episode, err := model.LockDirectorEpisode(tx, userID, episodeID)
 		if err != nil {
-			return *project, err
+			return err
 		}
-		if current.Status == model.DirectorEditStatusRendering {
-			return *current, errors.New("正在渲染中，请等待渲染完成后再保存")
+		err = tx.Where("episode_id = ? AND user_id = ?", episodeID, userID).Order("id DESC").First(&project).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if name == "" {
+				name = "剪辑工程"
+			}
+			project = model.DirectorEditProject{UserID: userID, EpisodeID: episodeID, ProjectID: episode.ProjectID, Name: name, Timeline: timeline, Status: model.DirectorEditStatusDraft}
+			if err := tx.Create(&project).Error; err != nil {
+				return err
+			}
+			return bindEditInputs(tx, project, "")
+		}
+		if err != nil {
+			return err
+		}
+		if project.ProjectID != episode.ProjectID {
+			return gorm.ErrRecordNotFound
+		}
+		if project.Status == model.DirectorEditStatusRendering {
+			return errors.New("正在渲染中，请等待渲染完成后再保存")
+		}
+		// 步骤2、时间轴变化后旧成片不再对应当前草稿，仅重置工程结果，保留原素材记录。
+		previous := project.Timeline
+		updates := map[string]any{"name": name, "timeline": timeline}
+		if previous != timeline {
+			updates["status"] = model.DirectorEditStatusDraft
+			updates["output_url"] = ""
+			updates["error_msg"] = ""
+		}
+		result := tx.Model(&project).Where("status <> ?", model.DirectorEditStatusRendering).Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			if err := tx.First(&project, project.ID).Error; err != nil {
+				return err
+			}
+			if project.Status == model.DirectorEditStatusRendering {
+				return errors.New("正在渲染中，请等待渲染完成后再保存")
+			}
+		}
+		if previous == timeline {
+			return nil
+		}
+		return bindEditInputs(tx, project, previous)
+	})
+	return project, err
+}
+
+// bindEditInputs 只登记当前草稿实际新增的文件。重复片段共用原件，临时 ASS、字幕数组、
+// 特效参数和未挂载的上传文件均不生成业务素材。
+func bindEditInputs(tx *gorm.DB, project model.DirectorEditProject, previous string) error {
+	var timeline, old editTimeline
+	if err := common.UnmarshalJsonStr(project.Timeline, &timeline); err != nil {
+		// 兼容旧接口允许暂存尚不完整的草稿，由提交渲染时执行严格的时间轴校验。
+		return nil
+	}
+	seen := map[string]bool{}
+	if previous != "" && common.UnmarshalJsonStr(previous, &old) == nil {
+		for _, clip := range old.Clips {
+			seen["video:"+clip.SrcURL] = true
+		}
+		for _, sticker := range old.Stickers {
+			seen["image:"+sticker.URL] = true
+		}
+		seen["audio:"+old.Audio.BgmURL] = true
+	}
+	bind := func(raw, kind, action, title string) error {
+		if raw == "" || seen[kind+":"+raw] {
+			return nil
+		}
+		seen[kind+":"+raw] = true
+		return model.BindDirectorMedia(tx, model.DirectorAsset{
+			UserID: project.UserID, ProjectID: &project.ProjectID, EpisodeID: &project.EpisodeID,
+			Name: title, Type: kind, Category: "upload", URL: raw,
+		}, project.ID, action)
+	}
+	for i, clip := range timeline.Clips {
+		if err := bind(clip.SrcURL, "video", "edit_clip", fmt.Sprintf("剪辑片段 %d", i+1)); err != nil {
+			return err
 		}
 	}
-	project.Name = name
-	project.Timeline = timeline
-	if st, ok := updates["status"]; ok {
-		project.Status = st.(string)
-		project.OutputURL = ""
-		project.ErrorMsg = ""
+	for i, sticker := range timeline.Stickers {
+		if err := bind(sticker.URL, "image", "edit_sticker", fmt.Sprintf("剪辑贴纸 %d", i+1)); err != nil {
+			return err
+		}
 	}
-	return *project, nil
+	return bind(timeline.Audio.BgmURL, "audio", "edit_bgm", "剪辑背景音乐")
 }
 
 // ---------- 渲染 ----------

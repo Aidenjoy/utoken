@@ -28,7 +28,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { useWorkbenchModels } from '@/features/workbench/use-workbench-models'
 import { buildImageSize } from '@/lib/image-size'
 
-import { generateImageBatch } from './api'
+import { generateWorkbenchBatch } from './api'
 import { ChipGroup } from './components/chip-group'
 import { GenerateBar } from './components/generate-bar'
 import { ResultPanel, type ResultPhase } from './components/result-panel'
@@ -46,7 +46,6 @@ import {
   TRY_ON_SIZES,
 } from './constants'
 import { buildMultiTryOnRequest } from './lib/prompt-multi'
-import { saveGenerationToLibrary } from './lib/save-to-library'
 import type {
   ChipOption,
   MultiGarmentSlot,
@@ -110,7 +109,9 @@ export function MultiTryOnPage() {
     setResults([])
     const generated: string[] = []
     try {
-      await generateImageBatch(
+      await generateWorkbenchBatch(
+        'try-on',
+        t('Multi-Item Try-On'),
         [
           {
             model: config.imageModel,
@@ -135,16 +136,6 @@ export function MultiTryOnPage() {
       setError(message)
       setPhase(generated.length > 0 ? 'done' : 'error')
       toast.error(message)
-    } finally {
-      if (generated.length > 0) {
-        void saveGenerationToLibrary(
-          'try-on',
-          t('Multi-Item Try-On'),
-          generated,
-          images,
-          t
-        )
-      }
     }
   }
 

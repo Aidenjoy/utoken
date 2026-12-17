@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"time"
@@ -40,6 +41,11 @@ var DB *gorm.DB
 func chooseDB(envName string) (*gorm.DB, common.DatabaseType, error) {
 	dsn := os.Getenv(envName)
 	if dsn == "" || strings.HasPrefix(dsn, "local") {
+		// 运行库必须已存在。SQLite 默认会在路径错误时静默创建新数据库文件。
+		path, _, _ := strings.Cut(strings.TrimPrefix(common.SQLitePath, "file:"), "?")
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			return nil, common.DatabaseTypeSQLite, errors.New("SQLite 数据库文件不存在或不可访问，禁止自动新建")
+		}
 		common.SysLog("SQL_DSN not set, using SQLite as database")
 		db, err := gorm.Open(sqlite.Open(common.SQLitePath), &gorm.Config{PrepareStmt: true})
 		return db, common.DatabaseTypeSQLite, err
@@ -64,8 +70,21 @@ func chooseDB(envName string) (*gorm.DB, common.DatabaseType, error) {
 	return db, common.DatabaseTypeMySQL, err
 }
 
-// InitDB 打开独立数据库并只迁移创作平台自有表。
-// 不创建任何中转站计费、渠道、令牌、订阅、支付或资金表。
+// runningDB 仅由 InitDB 绑定，应用启动后模式不可变。测试通过显式注入独立连接构建夹具。
+var runningDB *gorm.DB
+var isolatedAssets bool
+
+// runtimeDatabase 标识实际服务连接，禁止初始化逻辑在运行库建表或补写数据。
+func runtimeDatabase() bool {
+	return runningDB != nil
+}
+
+// SharedCreativeDB 共享库始终使用既有两表。不能根据表中是否有数据自动决定切换。
+func SharedCreativeDB() bool {
+	return runtimeDatabase() && !isolatedAssets
+}
+
+// InitDB 连接现有业务库。无论哪种素材模式，均不建表、改表、补数据或创建默认账号。
 func InitDB() error {
 	db, dbType, err := chooseDB("SQL_DSN")
 	if err != nil {
@@ -78,8 +97,7 @@ func InitDB() error {
 	if common.DebugEnabled {
 		db = db.Debug()
 	}
-	DB = db
-	sqlDB, err := DB.DB()
+	sqlDB, err := db.DB()
 	if err != nil {
 		return err
 	}
@@ -87,24 +105,27 @@ func InitDB() error {
 	sqlDB.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", 1000))
 	sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
-	common.SysLog("database migration started")
-	if err = migrateDB(); err != nil {
+	isolated, err := AssetDatabaseMode(db)
+	if err != nil {
+		_ = sqlDB.Close()
 		return err
 	}
-	return createRootAccountIfNeed()
+	DB, runningDB, isolatedAssets = db, db, isolated
+	if isolated {
+		common.SysLog("asset storage: verified isolated schema, automatic migrations disabled")
+	} else {
+		common.SysLog("asset storage: shared, original tables, automatic migrations disabled")
+	}
+	return nil
 }
 
-// MigrateCreativeTables 只迁移创作平台自有表。
-// 导出供迁移工具在独立目标库上复用，业务进程仍通过 InitDB 调用。
+// MigrateCreativeTables 仅供显式注入临时 DB 的隔离夹具。应用与离线命令不得用它准备运行库。
 func MigrateCreativeTables() error {
-	return migrateDB()
-}
-
-func migrateDB() error {
-	if err := migrateSourceAssets(); err != nil {
-		return err
+	if runtimeDatabase() || DB == nil {
+		return errors.New("运行库禁止自动建表和迁移")
 	}
 	return DB.AutoMigrate(
+		&SourceAsset{}, &Asset{}, &AssetGroup{},
 		&User{},
 		&UtokenBinding{},
 		&Option{},
@@ -118,55 +139,22 @@ func migrateDB() error {
 		&DirectorImageGeneration{},
 		&DirectorVideoGeneration{},
 		&DirectorEditProject{},
-		&DirectorAsset{},
 		&DirectorAssetCategory{},
 		&DirectorModelSettings{},
 		&CreativeModelService{},
 		&CreativeModelCredential{},
 		&CreativeModelCategoryOverride{},
+		&CompatCredential{}, &CompatWalletOrder{}, &CompatWalletReceipt{},
+		&PromptTemplate{}, &CompatRequest{},
 	)
 }
 
-// createRootAccountIfNeed 仅在空库保留初始化占位用户，已有用户及其凭证不改写。
-func createRootAccountIfNeed() error {
-	var count int64
-	if err := DB.Model(&User{}).Count(&count).Error; err != nil {
-		return err
-	}
-	if count > 0 {
-		return nil
-	}
-	hashed := UnusablePasswordHash()
-	if password := os.Getenv("CREATIVE_ROOT_PASSWORD"); password != "" {
-		var err error
-		hashed, err = common.Password2Hash(password)
-		if err != nil {
-			return err
-		}
-	}
-	return DB.Create(&User{
-		Username:    "root",
-		Password:    hashed,
-		Role:        common.RoleRootUser,
-		Status:      common.UserStatusEnabled,
-		DisplayName: "Root User",
-	}).Error
-}
-
+// CheckSetup 只读检查已有安装状态，缺少 setup 行时沿用原有 root 判断，不补行。
 func CheckSetup() {
-	if GetSetup() != nil {
-		constant.Setup = true
-		return
+	constant.Setup = GetSetup() != nil || RootUserExists()
+	if !constant.Setup {
+		common.SysLog("system is not initialized and no root user exists")
 	}
-	if RootUserExists() {
-		if err := DB.Create(&Setup{Version: common.Version, InitializedAt: time.Now().Unix()}).Error; err != nil {
-			common.SysLog("failed to create setup record: " + err.Error())
-		}
-		constant.Setup = true
-		return
-	}
-	common.SysLog("system is not initialized and no root user exists")
-	constant.Setup = false
 }
 
 func CloseDB() error {
