@@ -174,7 +174,7 @@ function BillingRows(props: { rows: OverviewPriceRow[] }) {
         >
           <span className='text-foreground text-[13px] font-medium'>
             {row.labelPrefix ? `${row.labelPrefix} · ` : ''}
-            {t(row.labelKey)}
+            {row.label ?? t(row.labelKey)}
           </span>
           <PriceValue
             value={row.value}

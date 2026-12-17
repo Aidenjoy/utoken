@@ -128,7 +128,7 @@ export function ExtractStep(props: ExtractStepProps) {
         invalidateLists()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const promptsMutation = useMutation({
@@ -139,7 +139,7 @@ export function ExtractStep(props: ExtractStepProps) {
         invalidateLists()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const source = props.episode.scriptContent || props.episode.content
@@ -277,7 +277,7 @@ function EntitySection(props: EntitySectionProps) {
         props.onRefresh()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const deleteMutation = useMutation({
@@ -288,7 +288,7 @@ function EntitySection(props: EntitySectionProps) {
         props.onRefresh()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const renderRows = () => {

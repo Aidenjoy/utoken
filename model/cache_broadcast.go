@@ -89,7 +89,9 @@ func reloadAuthz() {
 func applyCacheScope(scope cacheScope) {
 	switch scope {
 	case cacheScopeOptions:
-		loadOptionsFromDatabase()
+		if err := LoadOptionsFromDatabase(); err != nil {
+			common.SysError(common.LogText("failed to reload options after broadcast: %s", err.Error()))
+		}
 		InvalidatePricingCache()
 	case cacheScopeChannels:
 		reloadChannelCacheFromDB()
@@ -98,7 +100,9 @@ func applyCacheScope(scope cacheScope) {
 	case cacheScopeColdStorage:
 		ReloadLogBodyArchiveExternalDB()
 	default: // cacheScopeAll 或未知：全部重建，宁可多做不可遗漏
-		loadOptionsFromDatabase()
+		if err := LoadOptionsFromDatabase(); err != nil {
+			common.SysError(common.LogText("failed to reload options after broadcast: %s", err.Error()))
+		}
 		InvalidatePricingCache()
 		reloadChannelCacheFromDB()
 		reloadAuthz()

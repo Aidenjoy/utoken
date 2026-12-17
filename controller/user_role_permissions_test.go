@@ -1,13 +1,16 @@
 package controller
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
 
 	"github.com/stretchr/testify/assert"
@@ -18,19 +21,32 @@ import (
 // 超管把普通用户提升为管理员并同次提交勾选矩阵时，矩阵必须按新角色落库
 // （未勾选的菜单产生 deny override）；降回普通角色时清空全部 override。
 func TestUpdateUserPermissionMatrixFollowsNewRole(t *testing.T) {
-	db, router, opRole := setupUserRemarkFixture(t)
+	db, router, opRole, identity := setupUserRemarkFixture(t)
+	signIntoUserRemarkFixture(t, db, identity)
 	require.NoError(t, db.Create(&model.User{
 		Id: 2, Username: "role-target", DisplayName: "role-target",
 		Password: "password123", Status: common.UserStatusEnabled,
 		Role: common.RoleCommonUser,
 	}).Error)
 
+	// Rewriting the permission matrix is a risk operation in the merged admin
+	// API: each submission needs its own single-use step-up proof for
+	// admin.user.update on the target account.
 	putUser := func(payload map[string]any) bool {
 		t.Helper()
 		body, err := common.Marshal(payload)
 		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPut, "/users", strings.NewReader(string(body)))
 		req.Header.Set("Content-Type", "application/json")
+		if _, ok := payload["admin_permissions"]; ok {
+			targetID, err := strconv.Atoi(fmt.Sprint(payload["id"]))
+			require.NoError(t, err)
+			context, err := common.Marshal(service.AdminUserContext{UserID: targetID})
+			require.NoError(t, err)
+			req.Header.Set("X-Security-Proof", issueSecurityEnrollmentProof(t, *identity,
+				service.VerificationOperation{Scope: service.VerificationScopeAdminUserUpdate, Context: context},
+				service.VerificationMethodPassword))
+		}
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -79,7 +95,7 @@ func TestUpdateUserPermissionMatrixFollowsNewRole(t *testing.T) {
 // TestUpdateUserPermissionsRootOnly 锁定权限矩阵的写权限：非超管即使通过
 // 通用更新接口提交权限矩阵也必须被拒绝。
 func TestUpdateUserPermissionsRootOnly(t *testing.T) {
-	db, router, opRole := setupUserRemarkFixture(t)
+	db, router, opRole, _ := setupUserRemarkFixture(t)
 	require.NoError(t, db.Create(&model.User{
 		Id: 3, Username: "admin-target", DisplayName: "admin-target",
 		Password: "password123", Status: common.UserStatusEnabled,

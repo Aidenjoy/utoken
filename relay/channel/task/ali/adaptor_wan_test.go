@@ -141,7 +141,7 @@ func TestParseTaskResultWanUsage(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			body := `{"output":{"task_id":"t-1","task_status":"SUCCEEDED","video_url":"https://example.com/v.mp4"},` + tt.usage + `}`
-			taskResult, err := adaptor.ParseTaskResult([]byte(body))
+			taskResult, err := adaptor.ParseTaskResult(nil, nil, []byte(body))
 			require.NoError(t, err)
 			require.Equal(t, model.TaskStatusSuccess, taskResult.Status)
 			assert.Equal(t, tt.wantResolution, taskResult.Resolution)
@@ -173,7 +173,7 @@ func TestParseTaskResultWanFinishTime(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			body := `{"output":{"task_id":"t-1","task_status":"` + tt.status + `",` + tt.endTime + `"video_url":"https://example.com/v.mp4"},"usage":{"duration":5,"SR":1080}}`
-			taskResult, err := adaptor.ParseTaskResult([]byte(body))
+			taskResult, err := adaptor.ParseTaskResult(nil, nil, []byte(body))
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantFinish, taskResult.FinishTime)
 		})

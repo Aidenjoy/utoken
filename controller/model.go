@@ -3,13 +3,14 @@ package controller
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relay/channel/ai360"
 	"github.com/QuantumNous/new-api/relay/channel/lingyiwanwu"
@@ -17,9 +18,11 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/moonshot"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
-	"github.com/QuantumNous/new-api/types"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
 )
@@ -32,7 +35,7 @@ var channelId2Models map[int][]string
 
 func init() {
 	// https://platform.openai.com/docs/models/model-endpoint-compatibility
-	for i := 0; i < constant.APITypeDummy; i++ {
+	for i := range constant.APITypeDummy {
 		if i == constant.APITypeAIProxyLibrary {
 			continue
 		}
@@ -96,6 +99,9 @@ func init() {
 	for i := 1; i <= constant.ChannelTypeDummy; i++ {
 		apiType, success := common.ChannelType2APIType(i)
 		if !success || apiType == constant.APITypeAIProxyLibrary {
+			if models := channelTypePluginModels(i); len(models) > 0 {
+				channelId2Models[i] = models
+			}
 			continue
 		}
 		meta := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
@@ -104,10 +110,29 @@ func init() {
 		adaptor := relay.GetAdaptor(apiType)
 		adaptor.Init(meta)
 		channelId2Models[i] = adaptor.GetModelList()
+		if len(channelId2Models[i]) == 0 {
+			if models := channelTypePluginModels(i); len(models) > 0 {
+				channelId2Models[i] = models
+			}
+		}
 	}
 	openAIModels = lo.UniqBy(openAIModels, func(m dto.OpenAIModels) string {
 		return m.Id
 	})
+}
+
+// channelTypePluginModels lists the models of every plugin declaring a
+// built-in channel type, each once, in plugin key order.
+func channelTypePluginModels(channelType int) []string {
+	var models []string
+	for _, plugin := range jsplugin.DefaultRegistry.PluginsByChannelType(channelType) {
+		for _, name := range plugin.Meta.Models {
+			if !slices.Contains(models, name) {
+				models = append(models, name)
+			}
+		}
+	}
+	return models
 }
 
 func channelOwnerName(channelType int) string {
@@ -131,7 +156,7 @@ func channelOwnerName(channelType int) string {
 func getPreferredModelOwners(modelNames []string, groups []string) map[string]string {
 	channelTypes, err := model.GetPreferredModelOwnerChannelTypes(modelNames, groups)
 	if err != nil {
-		common.SysLog(fmt.Sprintf("GetPreferredModelOwnerChannelTypes error: %v", err))
+		common.SysLog(common.LogText("GetPreferredModelOwnerChannelTypes error: %v", err))
 		return map[string]string{}
 	}
 
@@ -190,7 +215,7 @@ func getModelListGroups(c *gin.Context) (modelListGroups, error) {
 		return modelListGroups{
 			userGroup:   userGroup,
 			tokenGroup:  tokenGroup,
-			ownerGroups: service.GetUserAutoGroup(userGroup),
+			ownerGroups: service.GetRequestAutoGroups(c, userGroup),
 		}, nil
 	}
 
@@ -270,9 +295,15 @@ func ListModels(c *gin.Context, modelType int) {
 	}
 }
 
-// listUserModelNames 计算令牌可见模型清单，/v1/models 与 /v1/modelsinfo 共用，
-// 保证两个接口的可见范围（分组、令牌模型限制、计费配置门槛、代理白名单）一致。
-func listUserModelNames(c *gin.Context) ([]string, modelListGroups, error) {
+// modelListPolicy applies the same token and pricing visibility rules to
+// the host model lists and to plugin-native model discovery.
+type modelListPolicy struct {
+	acceptUnsetPrice bool
+	limited          bool
+	models           map[string]bool
+}
+
+func requestModelListPolicy(c *gin.Context) modelListPolicy {
 	acceptUnsetRatioModel := operation_setting.SelfUseModeEnabled
 	if !acceptUnsetRatioModel {
 		userId := c.GetInt("id")
@@ -284,51 +315,35 @@ func listUserModelNames(c *gin.Context) ([]string, modelListGroups, error) {
 		}
 	}
 
-	userModelNames := make([]string, 0)
+	limits, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
+	return modelListPolicy{
+		acceptUnsetPrice: acceptUnsetRatioModel,
+		limited:          common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled),
+		models:           limits,
+	}
+}
+
+func (p modelListPolicy) allows(name string) bool {
+	if p.limited && !p.models[name] && !p.models[ratio_setting.RoutingMatchModelName(name)] {
+		return false
+	}
+	return p.acceptUnsetPrice || helper.HasModelBillingConfig(name)
+}
+
+// listUserModelNames 计算令牌可见模型清单，/v1/models 与 /v1/modelsinfo 共用，
+// 保证两个接口的可见范围（分组、令牌模型限制、计费配置门槛、代理白名单）一致。
+func listUserModelNames(c *gin.Context) ([]string, modelListGroups, error) {
+	policy := requestModelListPolicy(c)
 	groups, err := getModelListGroups(c)
 	if err != nil {
 		return nil, modelListGroups{}, err
 	}
-	ownerGroups := groups.ownerGroups
-	modelLimitEnable := common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled)
-	if modelLimitEnable {
-		s, ok := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)
-		var tokenModelLimit map[string]bool
-		if ok {
-			tokenModelLimit = s.(map[string]bool)
-		} else {
-			tokenModelLimit = map[string]bool{}
+	userModelNames := make([]string, 0)
+	for _, modelName := range service.GetGroupsEnabledModels(groups.ownerGroups) {
+		if !policy.allows(modelName) {
+			continue
 		}
-		for allowModel, _ := range tokenModelLimit {
-			if !acceptUnsetRatioModel {
-				if !helper.HasModelBillingConfig(allowModel) {
-					continue
-				}
-			}
-			userModelNames = append(userModelNames, allowModel)
-		}
-	} else {
-		var models []string
-		if groups.tokenGroup == "auto" {
-			for _, autoGroup := range ownerGroups {
-				groupModels := model.GetGroupEnabledModels(autoGroup)
-				for _, g := range groupModels {
-					if !common.StringsContains(models, g) {
-						models = append(models, g)
-					}
-				}
-			}
-		} else {
-			models = model.GetGroupEnabledModels(ownerGroups[0])
-		}
-		for _, modelName := range models {
-			if !acceptUnsetRatioModel {
-				if !helper.HasModelBillingConfig(modelName) {
-					continue
-				}
-			}
-			userModelNames = append(userModelNames, modelName)
-		}
+		userModelNames = append(userModelNames, modelName)
 	}
 
 	// 代理商授权模型白名单：剔除未授权模型，使 /v1/models 的返回与分发层的
@@ -349,9 +364,18 @@ func ChannelListModels(c *gin.Context) {
 }
 
 func DashboardListModels(c *gin.Context) {
+	modelsByChannel := make(map[int][]string, len(channelId2Models))
+	for channelType, models := range channelId2Models {
+		modelsByChannel[channelType] = append([]string(nil), models...)
+	}
+	for channelType := 1; channelType <= constant.ChannelTypeDummy; channelType++ {
+		if models := channelTypePluginModels(channelType); len(models) > 0 {
+			modelsByChannel[channelType] = models
+		}
+	}
 	c.JSON(200, gin.H{
 		"success": true,
-		"data":    channelId2Models,
+		"data":    modelsByChannel,
 	})
 }
 

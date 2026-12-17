@@ -7,10 +7,10 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -894,8 +894,8 @@ func buildOrgTokenResponses(c *gin.Context, tokens []*model.Token) []*tokenListI
 	items := make([]*tokenListItemResponse, 0, len(tokens))
 	for _, token := range tokens {
 		items = append(items, &tokenListItemResponse{
-			Token:    buildMaskedTokenResponse(c, token),
-			Username: names[token.UserId],
+			tokenResponse: buildMaskedTokenResponse(c, token),
+			Username:      names[token.UserId],
 		})
 	}
 	return items

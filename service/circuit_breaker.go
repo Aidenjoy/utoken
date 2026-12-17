@@ -66,7 +66,8 @@ func autoDisableUser(userId int, count int64) {
 		common.SysLog(fmt.Sprintf("circuit breaker invalidate tokens cache %d failed: %s", userId, err.Error()))
 	}
 
-	content := fmt.Sprintf("系统自动禁用：视频模型上游错误 %d 分钟内累计 %d 次，已触发熔断保护", int(videoErrorWindow.Minutes()), count)
-	model.RecordLog(userId, model.LogTypeSystem, content)
+	model.RecordLog(userId, model.LogTypeSystem, common.NewMessage(
+		"Automatically disabled: video model upstream errors reached {{count}} within {{minutes}} minutes",
+		map[string]any{"count": count, "minutes": int(videoErrorWindow.Minutes())}))
 	common.SysLog(fmt.Sprintf("circuit breaker auto-disabled user %d (video errors=%d in %s)", userId, count, videoErrorWindow))
 }

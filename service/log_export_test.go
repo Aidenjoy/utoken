@@ -193,7 +193,7 @@ func TestLogExportChannelDashboardScope(t *testing.T) {
 
 	payload := LogExportPayload{
 		Kind: LogExportKindUsage,
-		LogFilter: model.LogListFilter{
+		LogFilter: model.LogFilter{
 			LogTypes:       []int{model.LogTypeConsume, model.LogTypeRefund},
 			ChannelIDs:     []int{3, 4},
 			Status:         "success",

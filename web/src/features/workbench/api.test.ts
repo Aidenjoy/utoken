@@ -17,10 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { afterEach, before, test } from 'node:test'
 
 import { AxiosError } from 'axios'
 import i18next from 'i18next'
+import { afterEach, beforeAll, test } from 'vitest'
 
 import { api } from '@/lib/api'
 import { buildImageSize } from '@/lib/image-size'
@@ -33,7 +33,7 @@ import {
 } from './lib/prompt-detail'
 
 const originalAdapter = api.defaults.adapter
-before(async () => {
+beforeAll(async () => {
   await i18next.init({ lng: 'en', fallbackLng: 'en', resources: {} })
 })
 afterEach(() => {

@@ -16,8 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, expect, test } from 'vitest'
 
 import { formatRequestIdDisplay } from './format'
 
@@ -48,7 +47,7 @@ describe('formatRequestIdDisplay', () => {
 
   for (const c of cases) {
     test(c.name, () => {
-      assert.equal(formatRequestIdDisplay(c.input), c.expected)
+      expect(formatRequestIdDisplay(c.input)).toBe(c.expected)
     })
   }
 })

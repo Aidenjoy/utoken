@@ -63,13 +63,23 @@ func TestInitSeedsBuiltInRolesAndPoliciesOnce(t *testing.T) {
 }
 
 func TestCatalogMatchesAdministratorMenuOrder(t *testing.T) {
+	// 目录还注册了 channel/audit/task_plugin 等细粒度 resource，供服务端鉴权与
+	// 访问令牌 scope 使用；控制台权限编辑器只展示菜单与系统设置两组。
 	catalog := Catalog()
-	require.Len(t, catalog, 2)
-	assert.Equal(t, ResourceMenu, catalog[0].Resource)
-	assert.Equal(t, ResourceSettings, catalog[1].Resource)
+	var menuResource, settingsResource *ResourceDefinition
+	for i := range catalog {
+		switch catalog[i].Resource {
+		case ResourceMenu:
+			menuResource = &catalog[i]
+		case ResourceSettings:
+			settingsResource = &catalog[i]
+		}
+	}
+	require.NotNil(t, menuResource)
+	require.NotNil(t, settingsResource)
 
-	menuActions := make([]string, 0, len(catalog[0].Actions))
-	for _, action := range catalog[0].Actions {
+	menuActions := make([]string, 0, len(menuResource.Actions))
+	for _, action := range menuResource.Actions {
 		menuActions = append(menuActions, action.Action)
 	}
 	assert.Equal(t, []string{
@@ -100,8 +110,8 @@ func TestCatalogMatchesAdministratorMenuOrder(t *testing.T) {
 		ActionMenuSystemInfo,
 	}, menuActions)
 
-	settingsActions := make([]string, 0, len(catalog[1].Actions))
-	for _, action := range catalog[1].Actions {
+	settingsActions := make([]string, 0, len(settingsResource.Actions))
+	for _, action := range settingsResource.Actions {
 		settingsActions = append(settingsActions, action.Action)
 	}
 	assert.Equal(t, []string{
@@ -137,6 +147,57 @@ func TestInitOnSlaveOnlyLoadsPolicies(t *testing.T) {
 	require.NoError(t, db.Model(&model.CasbinRule{}).Count(&policyCount).Error)
 	assert.Zero(t, policyCount)
 	assert.False(t, Can(2, common.RoleAdminUser, MenuChannels))
+}
+
+func TestLegacyScopedPoliciesDoNotExpandPermissions(t *testing.T) {
+	for _, master := range []bool{true, false} {
+		name := "master"
+		if !master {
+			name = "slave"
+		}
+		t.Run(name, func(t *testing.T) {
+			db := newAuthzTestDB(t)
+			common.IsMasterNode = master
+			// 用菜单权限承载旧式带 scope 的策略：本分支的 migrateLegacyPolicies 会
+			// 清空旧渠道细粒度策略，菜单策略则原样保留，正好验证「保留但不放权」。
+			rules := []model.CasbinRule{
+				{Ptype: "p", V0: "role:vendor", V1: ResourceMenu, V2: ActionMenuChannels, V3: "allow", V4: "own"},
+				{Ptype: "p", V0: UserSubject(42), V1: ResourceMenu, V2: ActionMenuChannels, V3: "allow", V4: "own"},
+				{Ptype: "p", V0: UserSubject(43), V1: ResourceMenu, V2: ActionMenuUsageLogs, V3: "allow", V4: "all"},
+				{Ptype: "p", V0: UserSubject(44), V1: ResourceMenu, V2: ActionMenuSystemInfo, V3: "deny", V4: "all"},
+				{Ptype: "p", V0: UserSubject(45), V1: ResourceMenu, V2: ActionMenuChannels},
+				{Ptype: "p", V0: UserSubject(46), V1: ResourceMenu, V2: ActionMenuChannels, V3: "allow", V4: "unknown-scope"},
+				{Ptype: "p", V0: UserSubject(47), V1: ResourceMenu, V2: ActionMenuChannels, V3: "allow", V5: "own"},
+				{Ptype: "p", V0: UserSubject(48), V1: ResourceMenu, V2: ActionMenuChannels, V3: "allow", V4: "own"},
+				{Ptype: "p", V0: UserSubject(48), V1: ResourceMenu, V2: ActionMenuChannels, V3: "allow", V4: "all"},
+				{Ptype: "p", V0: RoleSubject(BuiltInRoleAdmin), V1: ResourceMenu, V2: ActionMenuUsers, V3: "allow", V4: "own"},
+				{Ptype: "p", V0: UserSubject(50), V1: ResourceMenu, V2: ActionMenuUsageLogs, V3: "allow"},
+				{Ptype: "g", V0: UserSubject(99), V1: RoleSubject(BuiltInRoleAdmin)},
+			}
+			require.NoError(t, db.Create(&rules).Error)
+			ids := make([]uint, len(rules))
+			for i := range rules {
+				ids[i] = rules[i].Id
+			}
+			for range 2 {
+				require.NoError(t, Init(db))
+				require.NoError(t, ReloadPolicy())
+				assert.False(t, Can(42, common.RoleAdminUser, MenuChannels), "own must not fall back to the admin allow baseline")
+				assert.True(t, Can(43, common.RoleAdminUser, MenuUsageLogs))
+				assert.False(t, Can(44, common.RoleAdminUser, MenuSystemInfo))
+				assert.True(t, Can(45, common.RoleAdminUser, MenuChannels))
+				for _, userID := range []int{46, 47, 48} {
+					assert.False(t, Can(userID, common.RoleAdminUser, MenuChannels))
+				}
+				assert.False(t, Can(51, common.RoleAdminUser, MenuUsers), "reseed must not erase a scoped role restriction")
+				assert.True(t, Can(50, common.RoleAdminUser, MenuUsageLogs))
+				assert.False(t, Can(99, common.RoleCommonUser, MenuChannels))
+				var stored []model.CasbinRule
+				require.NoError(t, db.Where("id IN ?", ids).Order("id").Find(&stored).Error)
+				assert.Equal(t, rules, stored, "legacy rows must remain available for administrator review")
+			}
+		})
+	}
 }
 
 func TestSetUserPermissionsStoresOnlyOverrides(t *testing.T) {
@@ -268,6 +329,13 @@ func TestCapabilitiesUseCatalogShape(t *testing.T) {
 	assert.True(t, capabilities[ResourceMenu][ActionMenuSubscriptions])
 	assert.False(t, capabilities[ResourceMenu][ActionMenuSystemInfo])
 	assert.False(t, capabilities[ResourceSettings][ActionSettingsBilling])
+	assert.True(t, capabilities[ResourceChannel][ActionRead])
+	assert.True(t, capabilities[ResourceChannel][ActionOperate])
+	assert.True(t, capabilities[ResourceChannel][ActionWrite])
+	// 渠道菜单按「整页授权」默认授予管理员敏感写入，超管可按用户撤销。
+	assert.True(t, capabilities[ResourceChannel][ActionSensitiveWrite])
+	assert.False(t, capabilities[ResourceChannel][ActionSecretView])
+	assert.False(t, capabilities[ResourceTaskPlugin][ActionBind])
 }
 
 func TestInitMigratesLegacyPolicies(t *testing.T) {
@@ -281,9 +349,14 @@ func TestInitMigratesLegacyPolicies(t *testing.T) {
 
 	require.NoError(t, Init(db))
 
+	// 迁移删除用户级旧渠道覆盖、把 billing/model_pricing 改写为 settings/billing；
+	// 角色基线随后由 seedDefaultPolicies 重建（role:admin 的 channel
+	// read/operate/write/sensitive_write 是新模型的合法授权，见
+	// TestCapabilitiesUseCatalogShape），不算旧权限残留。这里只统计应被清除的旧规则：
+	// 用户级 channel 覆盖与任何 billing 规则。
 	var legacyCount int64
 	require.NoError(t, db.Model(&model.CasbinRule{}).
-		Where("ptype = ? AND (v1 = ? OR v1 = ?)", "p", "channel", "billing").
+		Where("ptype = ? AND ((v1 = ? AND v0 LIKE ?) OR v1 = ?)", "p", "channel", "user:%", "billing").
 		Count(&legacyCount).Error)
 	assert.Zero(t, legacyCount)
 	assert.True(t, Can(42, common.RoleAdminUser, MenuChannels))
@@ -321,4 +394,39 @@ func TestInitMigratesSubscriptionBillingOverridesOnce(t *testing.T) {
 	require.NoError(t, Init(db))
 	assert.False(t, Can(42, common.RoleAdminUser, MenuSubscriptions))
 	assert.True(t, Can(42, common.RoleAdminUser, MenuSubscriptionBilling))
+}
+
+func TestTaskPluginBindIsRootOnlyUntilGranted(t *testing.T) {
+	db := newAuthzTestDB(t)
+	require.NoError(t, Init(db))
+
+	var bindAction *ActionDefinition
+	for _, resource := range Catalog() {
+		if resource.Resource != ResourceTaskPlugin {
+			continue
+		}
+		assert.Equal(t, "Task Plugin", resource.LabelKey)
+		for i := range resource.Actions {
+			if resource.Actions[i].Action == ActionBind {
+				bindAction = &resource.Actions[i]
+			}
+		}
+	}
+	require.NotNil(t, bindAction)
+	assert.Equal(t, "Bind task plugins", bindAction.LabelKey)
+	assert.Equal(t, "List registered task plugins and bind them when creating or editing task plugin channels.", bindAction.DescriptionKey)
+	assert.Empty(t, bindAction.DefaultRoles)
+
+	assert.False(t, Can(2, common.RoleAdminUser, TaskPluginBind))
+	assert.True(t, Can(1, common.RoleRootUser, TaskPluginBind))
+
+	enforcer := currentEnforcer()
+	require.NotNil(t, enforcer)
+	_, err := enforcer.AddPolicy(RoleSubject(BuiltInRoleAdmin), ResourceTaskPlugin, ActionBind, EffectAllow)
+	require.NoError(t, err)
+	assert.True(t, Can(2, common.RoleAdminUser, TaskPluginBind))
+
+	_, err = enforcer.RemovePolicy(RoleSubject(BuiltInRoleAdmin), ResourceTaskPlugin, ActionBind, EffectAllow)
+	require.NoError(t, err)
+	assert.False(t, Can(2, common.RoleAdminUser, TaskPluginBind))
 }

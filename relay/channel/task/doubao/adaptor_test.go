@@ -176,7 +176,7 @@ func TestParseTaskResult(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ti, err := (&TaskAdaptor{}).ParseTaskResult([]byte(tt.body))
+			ti, err := (&TaskAdaptor{}).ParseTaskResult(nil, nil, []byte(tt.body))
 			require.NoError(t, err)
 			require.NotNil(t, ti)
 			assert.Equal(t, tt.wantStatus, ti.Status)

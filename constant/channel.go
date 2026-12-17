@@ -60,10 +60,19 @@ const (
 	ChannelTypeVolcEngineImage  = 60 // Volcengine Ark image generation
 	ChannelTypeBaiduDataBuilder = 61 // Baidu DataBuilder (seedance video via BCE AK/SK signature)
 	ChannelTypeWanNative        = 62 // Ali DashScope Wan official-protocol passthrough (video tasks)
-	ChannelTypeDummy                 // this one is only for count, do not add any channel after this
+	// 上游新增渠道类型顺延到 63 起：59-62 已被本 fork 的渠道占用且落库，
+	// 不能复用上游编号，否则历史渠道行会被解释成另一种渠道。
+	ChannelTypeSub2API    = 63
+	ChannelTypeNewAPI     = 64
+	ChannelTypeTaskPlugin = 65
+	ChannelTypeVLLM       = 66
+	ChannelTypeSGLang     = 67
+	ChannelTypeDummy      // this one is only for count, do not add any channel after this
 
 )
 
+// ChannelBaseURLs 保存各渠道类型的内置默认 Base URL。
+// 非空值会通过 /api/channel/default_base_urls 下发到前端，作为渠道表单的 API 地址占位提示。
 var ChannelBaseURLs = []string{
 	"",                                    // 0
 	"https://api.openai.com",              // 1
@@ -127,7 +136,19 @@ var ChannelBaseURLs = []string{
 	"https://ark.cn-beijing.volces.com/api/v3", //59
 	"https://ark.cn-beijing.volces.com",        //60
 	"http://databuilder.bd.baidubce.com",       //61
-	"https://dashscope.aliyuncs.com",            //62
+	"https://dashscope.aliyuncs.com",           //62
+	"",                                         //63
+	"",                                         //64
+	"",                                         //65
+	"",                                         //66
+	"",                                         //67
+}
+
+func GetChannelBaseURL(channelType int) string {
+	if channelType < 0 || channelType >= len(ChannelBaseURLs) {
+		return ""
+	}
+	return ChannelBaseURLs[channelType]
 }
 
 var ChannelTypeNames = map[int]string{
@@ -190,6 +211,11 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeVolcEngineImage:  "VolcEngine Image",
 	ChannelTypeBaiduDataBuilder: "Baidu DataBuilder",
 	ChannelTypeWanNative:        "Wan Video",
+	ChannelTypeSub2API:          "Sub2API",
+	ChannelTypeNewAPI:           "New API",
+	ChannelTypeTaskPlugin:       "Task Plugin",
+	ChannelTypeVLLM:             "vLLM",
+	ChannelTypeSGLang:           "SGLang",
 }
 
 func GetChannelTypeName(channelType int) string {
@@ -221,4 +247,14 @@ var ChannelSpecialBases = map[string]ChannelSpecialBase{
 		ClaudeBaseURL: "https://ark.cn-beijing.volces.com/api/coding",
 		OpenAIBaseURL: "https://ark.cn-beijing.volces.com/api/coding/v3",
 	},
+}
+
+// IsAdvancedCustomChannel includes named channels backed by route presets.
+func IsAdvancedCustomChannel(channelType int) bool {
+	switch channelType {
+	case ChannelTypeAdvancedCustom, ChannelTypeVLLM, ChannelTypeSGLang:
+		return true
+	default:
+		return false
+	}
 }

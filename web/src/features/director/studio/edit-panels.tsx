@@ -166,7 +166,7 @@ export function EditPanels(props: EditPanelsProps) {
       })
       toast.success(t('Source replaced'))
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   // ---------- 字幕：AI 纠错 ----------
@@ -191,7 +191,7 @@ export function EditPanels(props: EditPanelsProps) {
         toast.success(t('Subtitles corrected'))
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   // ---------- 音频 / 贴纸上传 ----------
@@ -228,7 +228,7 @@ export function EditPanels(props: EditPanelsProps) {
         toast.success(t('Sticker added'))
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const pickFile = (

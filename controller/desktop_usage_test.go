@@ -238,7 +238,11 @@ func TestDesktopUsageLogsHTTP(t *testing.T) {
 		rec := send(path, "", 801, login.Result().Cookies()...)
 		assert.Equal(t, 200, rec.Code)
 		assert.Equal(t, 401, send(path, "", 802, login.Result().Cookies()...).Code)
-		self := send("/api/log/self?type=2&p=1&page_size=100", "", 801, login.Result().Cookies()...)
+		// main 新增了普通用户日志的最长查询区间（controller/log.go limitLogTimeRange）：
+		// 不显式给起点时会被收敛到 [now-MaxRangeDays, now]，而本用例的 fixture 固定在
+		// 1970 年 epoch。这里显式声明窗口，验证 Cookie 凭证下既有端点返回的仍然是
+		// 该账号自己的 3 条消费记录（显示序号也保持从 1 开始）。
+		self := send("/api/log/self?type=2&p=1&page_size=100&start_timestamp=2000&end_timestamp=4000", "", 801, login.Result().Cookies()...)
 		require.Equal(t, 200, self.Code)
 		var body response
 		require.NoError(t, common.Unmarshal(self.Body.Bytes(), &body))

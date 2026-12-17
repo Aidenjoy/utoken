@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/samber/lo"
@@ -90,9 +91,9 @@ type AliVideoOutput struct {
 
 // AliUsage 使用统计
 type AliUsage struct {
-	Duration   dto.FloatValue `json:"duration,omitempty"` // wan3.0 返回浮点秒数（输入+输出视频总时长）
-	VideoCount dto.IntValue   `json:"video_count,omitempty"`
-	SR         dto.IntValue   `json:"SR,omitempty"`
+	Duration   kitdto.FloatValue `json:"duration,omitempty"` // wan3.0 返回浮点秒数（输入+输出视频总时长）
+	VideoCount kitdto.IntValue   `json:"video_count,omitempty"`
+	SR         kitdto.IntValue   `json:"SR,omitempty"`
 }
 
 type AliMetadata struct {
@@ -530,8 +531,8 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 	// 其余模型不支持智能时长，归入默认 5 秒。
 	// 模型映射可能把 wan3 映射为别名（或反向），协议判定同时看原始与上游模型名。
 	wan3 := IsWan3Model(aliReq.Model) || IsWan3Model(req.Model)
-	if aliReq.Parameters.Duration > relaycommon.MaxTaskDurationSeconds || aliReq.Parameters.Duration < -1 {
-		return nil, fmt.Errorf("duration must be -1 (smart duration) or between 0 and %d", relaycommon.MaxTaskDurationSeconds)
+	if aliReq.Parameters.Duration > common.MaxTaskDurationSeconds || aliReq.Parameters.Duration < -1 {
+		return nil, fmt.Errorf("duration must be -1 (smart duration) or between 0 and %d", common.MaxTaskDurationSeconds)
 	}
 	if aliReq.Parameters.Duration <= 0 {
 		if aliReq.Parameters.Duration == -1 && wan3 {
@@ -576,7 +577,7 @@ func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInf
 		seconds = 5
 	}
 	otherRatios := map[string]float64{
-		"seconds": float64(min(seconds, relaycommon.MaxTaskDurationSeconds)),
+		"seconds": float64(min(seconds, common.MaxTaskDurationSeconds)),
 	}
 	// wan 按秒档价模式：档价已在 ModelPriceHelperPerCall 中按每秒绝对单价计费，
 	// 只注入 seconds 倍率，不再叠加 legacy 分辨率相对倍率。
@@ -629,8 +630,9 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, req
 	return channel.DoTaskApiRequest(a, c, info, requestBody)
 }
 
-// DoResponse handles upstream response
-func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (taskID string, taskData []byte, taskErr *dto.TaskError) {
+// ParseResponse handles upstream response. 只解析不写客户端：控制器在任务落库
+// 与计费结算之后统一呈现 ClientResponse。
+func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (submitted *channel.TaskSubmitResponse, taskErr *dto.TaskError) {
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		taskErr = service.TaskErrorWrapper(err, "read_response_body_failed", http.StatusInternalServerError)
@@ -657,7 +659,7 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 	}
 
 	// 转换为 OpenAI 格式响应
-	openAIResp := dto.NewOpenAIVideo()
+	openAIResp := kitdto.NewOpenAIVideo()
 	openAIResp.ID = info.PublicTaskID
 	openAIResp.TaskID = info.PublicTaskID
 	openAIResp.Model = c.GetString("model")
@@ -667,16 +669,20 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 	openAIResp.Status = convertAliStatus(aliResp.Output.TaskStatus)
 	openAIResp.CreatedAt = common.GetTimestamp()
 
-	// 返回 OpenAI 格式
-	c.JSON(http.StatusOK, openAIResp)
-
-	return aliResp.Output.TaskID, responseBody, nil
+	return &channel.TaskSubmitResponse{
+		UpstreamTaskID: aliResp.Output.TaskID,
+		TaskData:       responseBody,
+		ClientResponse: openAIResp,
+	}, nil
 }
 
 // FetchTask 查询任务状态
-func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy string) (*http.Response, error) {
-	taskID, ok := body["task_id"].(string)
-	if !ok {
+func (a *TaskAdaptor) FetchTask(baseUrl, key string, task *model.Task, proxy string) (*http.Response, error) {
+	if task == nil {
+		return nil, fmt.Errorf("invalid task_id")
+	}
+	taskID := task.GetUpstreamTaskID()
+	if taskID == "" {
 		return nil, fmt.Errorf("invalid task_id")
 	}
 
@@ -705,7 +711,7 @@ func (a *TaskAdaptor) GetChannelName() string {
 }
 
 // ParseTaskResult 解析任务结果
-func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, error) {
+func (a *TaskAdaptor) ParseTaskResult(_ *model.Task, _ *http.Response, respBody []byte) (*relaycommon.TaskInfo, error) {
 	var aliResp AliVideoResponse
 	if err := common.Unmarshal(respBody, &aliResp); err != nil {
 		return nil, errors.Wrap(err, "unmarshal task result failed")
@@ -768,7 +774,7 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 		return nil, errors.Wrap(err, "unmarshal ali response failed")
 	}
 
-	openAIResp := dto.NewOpenAIVideo()
+	openAIResp := kitdto.NewOpenAIVideo()
 	openAIResp.ID = task.TaskID
 	openAIResp.Status = convertAliStatus(aliResp.Output.TaskStatus)
 	openAIResp.Model = task.Properties.OriginModelName
@@ -781,12 +787,12 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 
 	// 错误处理
 	if aliResp.Code != "" {
-		openAIResp.Error = &dto.OpenAIVideoError{
+		openAIResp.Error = &kitdto.OpenAIVideoError{
 			Code:    aliResp.Code,
 			Message: aliResp.Message,
 		}
 	} else if aliResp.Output.Code != "" {
-		openAIResp.Error = &dto.OpenAIVideoError{
+		openAIResp.Error = &kitdto.OpenAIVideoError{
 			Code:    aliResp.Output.Code,
 			Message: aliResp.Output.Message,
 		}
@@ -798,14 +804,14 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 func convertAliStatus(aliStatus string) string {
 	switch aliStatus {
 	case "PENDING":
-		return dto.VideoStatusQueued
+		return kitdto.VideoStatusQueued
 	case "RUNNING":
-		return dto.VideoStatusInProgress
+		return kitdto.VideoStatusInProgress
 	case "SUCCEEDED":
-		return dto.VideoStatusCompleted
+		return kitdto.VideoStatusCompleted
 	case "FAILED", "CANCELED", "UNKNOWN":
-		return dto.VideoStatusFailed
+		return kitdto.VideoStatusFailed
 	default:
-		return dto.VideoStatusUnknown
+		return kitdto.VideoStatusUnknown
 	}
 }

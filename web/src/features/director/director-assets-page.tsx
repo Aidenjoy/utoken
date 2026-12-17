@@ -225,7 +225,7 @@ export function DirectorAssetsPage() {
         toast.error(res.message || t('Operation failed'))
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   // 手动上传素材：关联当前筛选的项目/分集/分类

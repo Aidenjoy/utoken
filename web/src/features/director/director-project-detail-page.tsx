@@ -105,7 +105,7 @@ export function ProjectDetailPage(props: ProjectDetailPageProps) {
         })
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const deleteProjectMutation = useMutation({
@@ -119,7 +119,7 @@ export function ProjectDetailPage(props: ProjectDetailPageProps) {
         })
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const project = projectQuery.data?.data

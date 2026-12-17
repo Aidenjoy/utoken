@@ -367,7 +367,7 @@ func TestEstimateBillingSeconds(t *testing.T) {
 		{15, 15},
 		{-1, 5},
 		{0, 5},
-		{relaycommon.MaxTaskDurationSeconds + 1, float64(relaycommon.MaxTaskDurationSeconds)},
+		{common.MaxTaskDurationSeconds + 1, float64(common.MaxTaskDurationSeconds)},
 	}
 	for _, tt := range tests {
 		a := &TaskAdaptor{duration: tt.duration}
@@ -376,7 +376,8 @@ func TestEstimateBillingSeconds(t *testing.T) {
 }
 
 // 提交响应必须原样透传，公开任务 ID 采用上游 output.task_id（客户端用它查询）。
-func TestDoResponsePassthrough(t *testing.T) {
+// 解析阶段不得写客户端：响应由控制器在落库与结算后呈现。
+func TestParseResponsePassthrough(t *testing.T) {
 	rec := httptest.NewRecorder()
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(rec)
@@ -390,16 +391,20 @@ func TestDoResponsePassthrough(t *testing.T) {
 
 	a := &TaskAdaptor{}
 	info := newWanRelayInfo()
-	taskID, taskData, taskErr := a.DoResponse(c, resp, info)
+	submitted, taskErr := a.ParseResponse(c, resp, info)
 
 	require.Nil(t, taskErr)
-	assert.Equal(t, "a8532587-fa8c-4ef8-82be-0c46b17950d1", taskID)
+	require.NotNil(t, submitted)
+	assert.Equal(t, "a8532587-fa8c-4ef8-82be-0c46b17950d1", submitted.UpstreamTaskID)
 	assert.Equal(t, "a8532587-fa8c-4ef8-82be-0c46b17950d1", info.PublicTaskID)
-	assert.JSONEq(t, upstreamBody, rec.Body.String())
-	assert.JSONEq(t, upstreamBody, string(taskData))
+	assert.JSONEq(t, upstreamBody, string(submitted.TaskData))
+	clientBody, err := common.Marshal(submitted.ClientResponse)
+	require.NoError(t, err)
+	assert.JSONEq(t, upstreamBody, string(clientBody))
+	assert.Empty(t, rec.Body.String(), "解析阶段不得写客户端响应")
 }
 
-func TestDoResponseUpstreamError(t *testing.T) {
+func TestParseResponseUpstreamError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(rec)
@@ -411,13 +416,15 @@ func TestDoResponseUpstreamError(t *testing.T) {
 	}
 
 	a := &TaskAdaptor{}
-	_, _, taskErr := a.DoResponse(c, resp, newWanRelayInfo())
+	submitted, taskErr := a.ParseResponse(c, resp, newWanRelayInfo())
 
 	require.NotNil(t, taskErr)
+	assert.Nil(t, submitted)
 	assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
 	require.NotNil(t, taskErr.Error)
 	assert.Contains(t, taskErr.Error.Error(), "InvalidParameter")
 	assert.Contains(t, taskErr.Error.Error(), "duration out of range")
+	assert.Empty(t, rec.Body.String(), "解析阶段不得写客户端响应")
 }
 
 func TestBuildRequestURL(t *testing.T) {
@@ -454,7 +461,7 @@ func TestFetchTaskUsesOfficialMethodPathAndBearerKey(t *testing.T) {
 	defer server.Close()
 
 	a := &TaskAdaptor{}
-	resp, err := a.FetchTask(server.URL, "secret", map[string]any{"task_id": "wan-task/part"}, "")
+	resp, err := a.FetchTask(server.URL, "secret", &model.Task{TaskID: "wan-task/part"}, "")
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 	defer resp.Body.Close()
@@ -475,7 +482,7 @@ func TestDelegatedParseAndSettlement(t *testing.T) {
 		"output": {"task_id": "t-1", "task_status": "SUCCEEDED", "video_url": "https://example.com/v.mp4"},
 		"usage": {"duration": 5, "video_count": 1, "SR": 1080}
 	}`)
-	ti, err := a.ParseTaskResult(respBody)
+	ti, err := a.ParseTaskResult(nil, nil, respBody)
 	require.NoError(t, err)
 	require.NotNil(t, ti)
 	assert.Equal(t, model.TaskStatusSuccess, ti.Status)

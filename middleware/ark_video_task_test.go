@@ -77,7 +77,7 @@ func TestArkNativeListDoesNotNeedBoundChannelOrModel(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/v3/contents/generations/tasks", nil)
-	common.SetContextKey(c, constant.ContextKeyTokenSpecificChannelId, "999999")
+	c.Set("token_channel_id", 999999)
 	common.SetContextKey(c, constant.ContextKeyTokenModelLimitEnabled, true)
 	common.SetContextKey(c, constant.ContextKeyTokenModelLimit, map[string]bool{"model-a": true})
 	c.Set("id", 10)

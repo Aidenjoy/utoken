@@ -119,23 +119,107 @@ func NormalizeLogsMoney(logs []*Log) {
 
 // NormalizeLogMoneyStr 是 NormalizeLogMoney 的字符串入口，用于读改写路径与
 // API 序列化边界；other 为空或非法 JSON 时原样返回。
+//
+// 以 json.RawMessage 承载各键，只解码/换算金额键，其余值原样保留词法文本，
+// 避免把超过 JavaScript 安全整数范围的大整数（如 public_id）经 float64 往返丢精度。
 func NormalizeLogMoneyStr(otherStr string) string {
 	if strings.TrimSpace(otherStr) == "" {
 		return otherStr
 	}
-	other := map[string]interface{}{}
-	if err := common.UnmarshalJsonStr(otherStr, &other); err != nil {
+	var values map[string]json.RawMessage
+	if err := common.UnmarshalJsonStr(otherStr, &values); err != nil {
 		return otherStr
 	}
-	if unit, _ := other[LogMoneyUnitKey].(string); unit == LogMoneyUnitMicro {
+	var unit string
+	if raw, ok := values[LogMoneyUnitKey]; ok && common.Unmarshal(raw, &unit) == nil && unit == LogMoneyUnitMicro {
 		return otherStr
 	}
-	NormalizeLogMoney(other)
-	data, err := common.Marshal(other)
+	normalizeLogMoneyRaw(values)
+	values[LogMoneyUnitKey] = json.RawMessage(`"` + LogMoneyUnitMicro + `"`)
+	data, err := common.Marshal(values)
 	if err != nil {
 		return otherStr
 	}
 	return string(data)
+}
+
+// normalizeLogMoneyRaw 在 RawMessage 视图上换算 legacy 金额键（顶层、admin_info、
+// op.params 与 quota_saturation），非金额键保持原始词法文本不动。
+func normalizeLogMoneyRaw(values map[string]json.RawMessage) {
+	for _, key := range logMoneyTopLevelKeys {
+		scaleRawMoneyKey(values, key)
+	}
+	if rawAdmin, ok := values["admin_info"]; ok {
+		var admin map[string]json.RawMessage
+		if common.Unmarshal(rawAdmin, &admin) == nil && admin != nil {
+			for _, key := range logMoneyAdminInfoKeys {
+				scaleRawMoneyKey(admin, key)
+			}
+			if rawSat, ok := admin["quota_saturation"]; ok {
+				var sat map[string]json.RawMessage
+				if common.Unmarshal(rawSat, &sat) == nil && sat != nil {
+					scaleRawMoneyKey(sat, "clamped")
+					scaleRawMoneyKey(sat, "original")
+					if encoded, err := common.Marshal(sat); err == nil {
+						admin["quota_saturation"] = encoded
+					}
+				}
+			}
+			if encoded, err := common.Marshal(admin); err == nil {
+				values["admin_info"] = encoded
+			}
+		}
+	}
+	if rawOp, ok := values["op"]; ok {
+		var op map[string]json.RawMessage
+		if common.Unmarshal(rawOp, &op) == nil && op != nil {
+			var action string
+			_ = common.Unmarshal(op["action"], &action)
+			if rawParams, ok := op["params"]; ok {
+				var params map[string]json.RawMessage
+				if common.Unmarshal(rawParams, &params) == nil && params != nil {
+					for _, key := range logMoneyAuditParamKeys {
+						if key == "threshold" && action == logMoneyPercentThresholdAction {
+							continue
+						}
+						scaleRawMoneyKey(params, key)
+					}
+					if encoded, err := common.Marshal(params); err == nil {
+						op["params"] = encoded
+					}
+				}
+			}
+			if encoded, err := common.Marshal(op); err == nil {
+				values["op"] = encoded
+			}
+		}
+	}
+}
+
+// scaleRawMoneyKey 把一个 legacy 金额键（整数 quota）换算为 micro。只处理 JSON
+// 数值；字符串展示态与 null 原样保留，与 scaleLegacyMoneyValue 的口径一致。
+func scaleRawMoneyKey(holder map[string]json.RawMessage, key string) {
+	raw, ok := holder[key]
+	if !ok {
+		return
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return
+	}
+	var iv int64
+	if err := common.Unmarshal(raw, &iv); err == nil {
+		if encoded, err := common.Marshal(iv * common.MicroPerQuota); err == nil {
+			holder[key] = encoded
+		}
+		return
+	}
+	var fv float64
+	if err := common.Unmarshal(raw, &fv); err == nil {
+		if encoded, err := common.Marshal(fv * float64(common.MicroPerQuota)); err == nil {
+			holder[key] = encoded
+		}
+	}
 }
 
 func scaleLegacyMoneyValue(holder map[string]interface{}, key string) {

@@ -77,7 +77,7 @@ func CreateLogExport(c *gin.Context) {
 		common.ApiErrorMsg(c, "日志类型数超出上限")
 		return
 	}
-	logFilter := model.LogListFilter{
+	logFilter := model.LogFilter{
 		LogType:           req.LogType,
 		StartTimestamp:    req.StartTimestamp,
 		EndTimestamp:      req.EndTimestamp,

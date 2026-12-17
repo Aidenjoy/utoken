@@ -55,7 +55,7 @@ export function ContentStep(props: ContentStepProps) {
         props.onSaved()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   return (

@@ -105,7 +105,7 @@ export function StoryboardStep(props: StoryboardStepProps) {
         props.onSaved()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const deleteMutation = useMutation({
@@ -116,7 +116,7 @@ export function StoryboardStep(props: StoryboardStepProps) {
         invalidate()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const [dialogOpen, setDialogOpen] = React.useState(false)
@@ -332,7 +332,7 @@ function StoryboardDialog(props: StoryboardDialogProps) {
         props.onSaved()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   return (

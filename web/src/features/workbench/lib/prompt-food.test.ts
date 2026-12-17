@@ -17,9 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { before, test } from 'node:test'
 
 import i18next from 'i18next'
+import { beforeAll, test } from 'vitest'
 
 import { buildImageSize } from '@/lib/image-size'
 
@@ -28,7 +28,7 @@ import { createFoodConfig, FOOD_MODES, type FoodMode } from '../food-config'
 import { designPlanToBodies } from './design-plan'
 import { buildFoodPlan } from './prompt-food'
 
-before(async () => {
+beforeAll(async () => {
   await i18next.init({ lng: 'en', fallbackLng: 'en', resources: {} })
 })
 function dish(name: string) {

@@ -64,7 +64,7 @@ export function HeroImagePage() {
 
   const { data: modelsData } = useQuery({
     queryKey: ['try-on-models'],
-    queryFn: getUserModels,
+    queryFn: () => getUserModels(),
   })
 
   const imageModels = useMemo(() => {

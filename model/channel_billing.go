@@ -112,7 +112,7 @@ type ChannelBillingRecord struct {
 	// 转正时刻/时间模式配置时刻）的成本。展示按时间近似，边界请求的精确拆分
 	// 以渠道持久计数器为准（upstream_trial_cost/upstream_paid_cost）。
 	TrialCostQuota  int64 `json:"trial_cost_quota"`
-	PriceConfigured bool `json:"price_configured"`
+	PriceConfigured bool  `json:"price_configured"`
 }
 
 // ChannelBillingStat 筛选范围内的汇总。
@@ -213,10 +213,10 @@ func fetchChannelBillingBuckets(filter ChannelBillingFilter) ([]channelBillingBu
 	}
 	var buckets []channelBillingBucket
 	err = channelBillingBaseQuery(filter, true).Select(
-		dayExpr+" AS bucket_day, channel_id, model_name, "+trialExpr+" AS is_trial, "+
-			"COUNT(*) AS request_count, "+
-			"SUM("+channelBillingTokenExpr("prompt_tokens", "upstream_prompt_tokens")+") AS prompt_tokens, "+
-			"SUM("+channelBillingTokenExpr("completion_tokens", "upstream_completion_tokens")+") AS completion_tokens",
+		dayExpr + " AS bucket_day, channel_id, model_name, " + trialExpr + " AS is_trial, " +
+			"COUNT(*) AS request_count, " +
+			"SUM(" + channelBillingTokenExpr("prompt_tokens", "upstream_prompt_tokens") + ") AS prompt_tokens, " +
+			"SUM(" + channelBillingTokenExpr("completion_tokens", "upstream_completion_tokens") + ") AS completion_tokens",
 	).Group(groupExpr).
 		Limit(channelBillingRowCap + 1).Find(&buckets).Error
 	if err != nil {

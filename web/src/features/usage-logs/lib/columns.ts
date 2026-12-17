@@ -32,10 +32,11 @@ import type { LogCategory, LogsScope } from '../types'
  */
 export function useColumnsByCategory(
   logCategory: LogCategory,
-  scope: LogsScope
+  scope: LogsScope,
+  showBillingSource = false
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): ColumnDef<any>[] {
-  const commonColumns = useCommonLogsColumns(scope)
+  const commonColumns = useCommonLogsColumns(scope, showBillingSource)
   const drawingColumns = useDrawingLogsColumns(scope)
   const taskColumns = useTaskLogsColumns(scope)
 

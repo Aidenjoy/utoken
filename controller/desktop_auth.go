@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 )
 
@@ -28,6 +28,9 @@ const (
 	desktopSwitchPath = "/api/desktop-auth/switch-account"
 	desktopCodeTTL    = time.Minute
 	desktopTokenTTL   = 90 * 24 * time.Hour
+	// desktopSessionResponseKey 标记本次登录响应来自 /api/desktop-auth/session，
+	// 共享的 writeLoginResponse 据此追加桌面客户端需要的平铺账号字段。
+	desktopSessionResponseKey = "desktop_dashboard_session"
 )
 
 var (
@@ -210,9 +213,9 @@ func DesktopAuthorize(c *gin.Context) {
 
 	loginPath := "/sign-in"
 	var username string
-	if id, ok := sessions.Default(c).Get("id").(int); ok {
+	if id := middleware.DashboardBrowserUserID(c); id > 0 {
 		user, err := model.GetUserById(id, false)
-		cookie, cookieErr := c.Cookie("session")
+		cookie, cookieErr := c.Cookie(middleware.DashboardSessionCookieName)
 		if err == nil && user.Status == common.UserStatusEnabled && cookieErr == nil && cookie != "" {
 			username = user.Username
 			a.CSRF = a.csrf(cookie)
@@ -232,7 +235,7 @@ func DesktopAuthorize(c *gin.Context) {
 	var output strings.Builder
 	err := desktopAuthorizationPage.Execute(&output, struct {
 		Username, Initial, SystemName, AuthorizePath, SwitchPath, LoginPath, RefreshPath string
-		Authorization                                                                   desktopAuthorization
+		Authorization                                                                    desktopAuthorization
 	}{
 		Username: username, Initial: initial, SystemName: systemName,
 		AuthorizePath: desktopAuthPath, SwitchPath: desktopSwitchPath,
@@ -257,9 +260,9 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 		return
 	}
 
-	id, ok := sessions.Default(c).Get("id").(int)
-	cookie, cookieErr := c.Cookie("session")
-	if !ok || cookieErr != nil || cookie == "" || !hmac.Equal([]byte(a.CSRF), []byte(a.csrf(cookie))) {
+	id := middleware.DashboardBrowserUserID(c)
+	cookie, cookieErr := c.Cookie(middleware.DashboardSessionCookieName)
+	if id <= 0 || cookieErr != nil || cookie == "" || !hmac.Equal([]byte(a.CSRF), []byte(a.csrf(cookie))) {
 		desktopOAuthError(c, http.StatusForbidden, "access_denied")
 		return
 	}
@@ -308,14 +311,12 @@ func DesktopSwitchAccount(c *gin.Context) {
 		desktopOAuthError(c, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	cookie, cookieErr := c.Cookie("session")
-	if _, ok := sessions.Default(c).Get("id").(int); !ok || cookieErr != nil || cookie == "" || !hmac.Equal([]byte(a.CSRF), []byte(a.csrf(cookie))) {
+	cookie, cookieErr := c.Cookie(middleware.DashboardSessionCookieName)
+	if middleware.DashboardBrowserUserID(c) <= 0 || cookieErr != nil || cookie == "" || !hmac.Equal([]byte(a.CSRF), []byte(a.csrf(cookie))) {
 		desktopOAuthError(c, http.StatusForbidden, "access_denied")
 		return
 	}
-	session := sessions.Default(c)
-	session.Clear()
-	if err := session.Save(); err != nil {
+	if err := middleware.ClearDashboardSession(c); err != nil {
 		desktopOAuthError(c, http.StatusInternalServerError, "server_error")
 		return
 	}
@@ -406,7 +407,8 @@ func DesktopCreateDashboardSession(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Desktop-Theme", common.GetTheme())
-	setupLogin(user, c)
+	c.Set(desktopSessionResponseKey, true)
+	setupLogin(user, nil, c)
 }
 
 func DesktopRevoke(c *gin.Context) {

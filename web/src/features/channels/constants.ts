@@ -16,10 +16,37 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+
+export const CHANNEL_PRIORITY_GUIDE_KEYS = {
+  card: 'channels:priority-drag-guide:card:v1',
+  table: 'channels:priority-drag-guide:v1',
+} as const
 // ============================================================================
 // Channel Types (from constant/channel.go)
 // All label/name values are i18n keys; use t(value) when displaying.
 // ============================================================================
+
+export const CHANNEL_TYPE_OLLAMA = 4
+
+// 59-62 已被本 fork 的渠道占用且落库，上游新增类型顺延到 63 起，
+// 与 constant/channel.go 保持一致。
+export const CHANNEL_TYPE_ARK_NATIVE = 59
+
+export const CHANNEL_TYPE_VOLCENGINE_IMAGE = 60
+
+export const CHANNEL_TYPE_BAIDU_DATABUILDER = 61
+
+export const CHANNEL_TYPE_WAN_NATIVE = 62
+
+export const CHANNEL_TYPE_SUB2API = 63
+
+export const CHANNEL_TYPE_NEW_API = 64
+
+export const CHANNEL_TYPE_TASK_PLUGIN = 65
+
+export const CHANNEL_TYPE_VLLM = 66
+
+export const CHANNEL_TYPE_SGLANG = 67
 
 export const CHANNEL_TYPES = {
   0: 'Unknown',
@@ -48,7 +75,7 @@ export const CHANNEL_TYPES = {
   23: 'Tencent',
   24: 'Gemini',
   25: 'Moonshot',
-  26: 'Zhipu V4',
+  26: 'Zhipu GLM',
   27: 'Perplexity',
   31: 'LingYiWanWu',
   33: 'AWS',
@@ -72,7 +99,7 @@ export const CHANNEL_TYPES = {
   51: 'Jimeng',
   52: 'Vidu',
   53: 'Submodel',
-  54: 'DoubaoVideo',
+  54: 'Doubao',
   55: 'Sora',
   56: 'Replicate',
   57: 'ChatGPT Subscription (Codex)',
@@ -81,12 +108,170 @@ export const CHANNEL_TYPES = {
   60: 'VolcEngine Image',
   61: 'Baidu DataBuilder',
   62: 'Wan Video',
+  63: 'Sub2API',
+  64: 'New API',
+  65: 'Task Plugin',
+  66: 'vLLM',
+  67: 'SGLang',
 } as const
 
+export type ChannelProviderPresentation = {
+  descriptionKey: string
+  detailKey?: string
+  badge?: { labelKey: string; tone: 'warning' | 'primary' }
+}
+
+// Display copy only; channel routing, availability and ordering remain independent.
+export const CHANNEL_PROVIDER_PRESENTATION: Partial<
+  Record<number, ChannelProviderPresentation>
+> = {
+  1: { descriptionKey: 'Connect to the OpenAI API or compatible services' },
+  2: { descriptionKey: 'Generate Midjourney images through MjProxy' },
+  3: { descriptionKey: 'Connect to OpenAI models deployed on Azure' },
+  4: { descriptionKey: 'Connect to local or self-hosted Ollama models' },
+  5: { descriptionKey: 'Generate Midjourney images through MjProxyPlus' },
+  7: { descriptionKey: 'Access model services through the OhMyGPT gateway' },
+  8: {
+    descriptionKey:
+      'Legacy full-URL integration; use Advanced Custom for new channels',
+    badge: { labelKey: 'Deprecated', tone: 'warning' },
+  },
+  14: { descriptionKey: 'Connect to the Anthropic API or compatible services' },
+  15: { descriptionKey: 'Access Baidu Qianfan models through the legacy API' },
+  16: { descriptionKey: 'Access Zhipu models through the legacy API' },
+  17: { descriptionKey: 'Connect to Alibaba Cloud Bailian model services' },
+  18: { descriptionKey: 'Connect to iFlytek Spark model services' },
+  19: { descriptionKey: 'Connect to 360 model services' },
+  20: {
+    descriptionKey: 'Access models from multiple providers through OpenRouter',
+  },
+  22: { descriptionKey: 'Connect to FastGPT applications' },
+  23: { descriptionKey: 'Connect to Tencent Hunyuan model services' },
+  24: { descriptionKey: 'Connect to models through the Google Gemini API' },
+  25: { descriptionKey: 'Connect to Moonshot AI model services' },
+  26: { descriptionKey: 'Access Zhipu models through the V4 API' },
+  27: { descriptionKey: 'Connect to Perplexity model services' },
+  31: { descriptionKey: 'Connect to LingYiWanWu model services' },
+  33: { descriptionKey: 'Access models through Amazon Bedrock' },
+  34: { descriptionKey: 'Connect to Cohere model services' },
+  35: { descriptionKey: 'Connect to MiniMax model services' },
+  36: { descriptionKey: 'Generate music and lyrics through SunoAPI' },
+  37: { descriptionKey: 'Connect to Dify applications and workflows' },
+  38: { descriptionKey: 'Connect to Jina embedding and reranking services' },
+  39: { descriptionKey: 'Access models through Cloudflare Workers AI' },
+  40: { descriptionKey: 'Connect to SiliconFlow model inference services' },
+  41: { descriptionKey: 'Access models through Google Cloud Vertex AI' },
+  42: { descriptionKey: 'Connect to Mistral AI model services' },
+  43: { descriptionKey: 'Connect to DeepSeek model services' },
+  44: { descriptionKey: 'Access model services through MokaAI' },
+  45: { descriptionKey: 'Connect to Volcengine Ark model services' },
+  46: { descriptionKey: 'Access Baidu Qianfan models through the V2 API' },
+  47: { descriptionKey: 'Connect to self-hosted models served by Xinference' },
+  48: { descriptionKey: 'Connect to xAI Grok model services' },
+  49: { descriptionKey: 'Connect to Coze bots' },
+  50: { descriptionKey: 'Connect to Kling video generation services' },
+  51: {
+    descriptionKey: 'Connect to Jimeng image and video generation services',
+  },
+  52: { descriptionKey: 'Connect to Vidu video generation services' },
+  53: { descriptionKey: 'Connect to Submodel model services' },
+  54: {
+    descriptionKey:
+      'Connect to Doubao Seedance video and Seedream image generation through Volcengine Ark',
+  },
+  55: { descriptionKey: 'Connect to OpenAI Sora video generation services' },
+  56: { descriptionKey: 'Access hosted model predictions through Replicate' },
+  57: { descriptionKey: 'Access Codex using ChatGPT subscription credentials' },
+  58: {
+    descriptionKey:
+      'Configure endpoint routing, authentication and protocol conversion for different upstream services',
+    detailKey:
+      "New API's flexible channel lets you configure upstream addresses and authentication per endpoint, choose native forwarding or supported protocol conversions, and configure model listing and balance queries independently",
+    badge: { labelKey: 'Flexible integration', tone: 'primary' },
+  },
+  59: {
+    descriptionKey:
+      'Relay Volcengine Ark video generation through the official protocol',
+  },
+  60: { descriptionKey: 'Generate images through Volcengine Ark' },
+  61: {
+    descriptionKey:
+      'Relay Baidu DataBuilder video generation with BCE AK/SK signing',
+  },
+  62: {
+    descriptionKey:
+      'Relay Alibaba DashScope Wan video generation through the official protocol',
+  },
+  63: { descriptionKey: 'Connect to model services through a Sub2API gateway' },
+  64: {
+    descriptionKey:
+      'Connect to New API model services with support for multiple task plugins',
+  },
+  66: { descriptionKey: 'Connect to self-hosted models served by vLLM' },
+  67: { descriptionKey: 'Connect to self-hosted models served by SGLang' },
+} satisfies Record<
+  Exclude<keyof typeof CHANNEL_TYPES, 0 | typeof CHANNEL_TYPE_TASK_PLUGIN>,
+  ChannelProviderPresentation
+>
+
+// 顺序沿用上游的重排；本 fork 独有的 4 个渠道类型紧跟同为火山系的 45。
 const CHANNEL_TYPE_DISPLAY_ORDER: number[] = [
-  1, 14, 33, 24, 43, 3, 41, 48, 58, 42, 34, 20, 4, 40, 27, 25, 17, 26, 15, 46,
-  23, 18, 45, 60, 59, 61, 62, 31, 35, 49, 19, 47, 37, 38, 39, 11, 8, 57, 22, 21,
-  44, 2, 5, 36, 50, 51, 52, 53, 54, 55, 56,
+  1,
+  14,
+  24,
+  33,
+  43,
+  3,
+  41,
+  17,
+  45,
+  CHANNEL_TYPE_ARK_NATIVE,
+  CHANNEL_TYPE_VOLCENGINE_IMAGE,
+  CHANNEL_TYPE_BAIDU_DATABUILDER,
+  CHANNEL_TYPE_WAN_NATIVE,
+  25,
+  26,
+  23,
+  48,
+  CHANNEL_TYPE_NEW_API,
+  58,
+  CHANNEL_TYPE_SUB2API,
+  CHANNEL_TYPE_TASK_PLUGIN,
+  42,
+  34,
+  20,
+  4,
+  CHANNEL_TYPE_VLLM,
+  CHANNEL_TYPE_SGLANG,
+  40,
+  27,
+  15,
+  46,
+  18,
+  31,
+  35,
+  49,
+  19,
+  47,
+  37,
+  38,
+  39,
+  11,
+  8,
+  57,
+  22,
+  21,
+  44,
+  2,
+  5,
+  36,
+  50,
+  51,
+  52,
+  53,
+  54,
+  55,
+  56,
 ]
 
 export const CHANNEL_TYPE_OPTIONS: { value: number; label: string }[] = (() => {
@@ -107,6 +292,17 @@ export const CHANNEL_TYPE_OPTIONS: { value: number; label: string }[] = (() => {
   }
   return ordered
 })()
+
+export function channelTypeOptionsForTaskPluginBind(
+  canBindTaskPlugin: boolean
+): { value: number; label: string }[] {
+  if (canBindTaskPlugin) {
+    return CHANNEL_TYPE_OPTIONS
+  }
+  return CHANNEL_TYPE_OPTIONS.filter(
+    (option) => option.value !== CHANNEL_TYPE_TASK_PLUGIN
+  )
+}
 
 // ============================================================================
 // Channel Status (label values are i18n keys; use t(config.label) in components)
@@ -243,6 +439,13 @@ export const ERROR_MESSAGES = {
   REQUIRED_GROUP: 'Group is required',
   INVALID_JSON: 'Invalid JSON format',
   INVALID_MODEL_MAPPING: 'Invalid model mapping format',
+  INVALID_PROXY:
+    'Proxy address must use HTTP, HTTPS, SOCKS5, or SOCKS5H and include a valid host',
+  INVALID_HTTP_PROTOCOL: 'HTTP protocol must be Auto or HTTP/1.1',
+  INVALID_HTTP2_CONNECTION_SHARDS:
+    'HTTP/2 connection shards must be between 1 and 8',
+  INVALID_HTTP1_WITH_SHARDS:
+    'HTTP/2 connection shards must be 1 when HTTP/1.1 is selected',
   CREATE_FAILED: 'Failed to create channel',
   UPDATE_FAILED: 'Failed to update channel',
   DELETE_FAILED: 'Failed to delete channel',
@@ -362,7 +565,7 @@ export const FIELD_DESCRIPTIONS = {
     'List of models supported by this channel. Use comma to separate multiple models.',
   GROUP: 'User groups that can access this channel. ',
   MODEL_MAPPING:
-    'Map request model names to actual provider model names (JSON format)',
+    'For this channel, map the model name in client requests to the model name sent upstream.',
   PRIORITY: 'Higher priority channels are selected first',
   WEIGHT: 'Used for load balancing. Higher weight = more requests',
   TEST_MODEL: 'Model to use when testing channel connectivity',
@@ -385,19 +588,83 @@ export const FIELD_DESCRIPTIONS = {
 // ============================================================================
 
 export const MODEL_FETCHABLE_TYPES = new Set([
-  1, 4, 14, 17, 20, 23, 24, 25, 26, 27, 31, 34, 35, 40, 42, 43, 47, 48,
+  1,
+  4,
+  14,
+  17,
+  20,
+  23,
+  24,
+  25,
+  26,
+  27,
+  31,
+  34,
+  35,
+  40,
+  42,
+  43,
+  45,
+  47,
+  48,
+  57,
+  58,
+  CHANNEL_TYPE_SUB2API,
+  CHANNEL_TYPE_NEW_API,
+  CHANNEL_TYPE_VLLM,
+  CHANNEL_TYPE_SGLANG,
+])
+
+// A plugin channel relays the formats its plugin's routes serve, so it takes
+// every field control, as an Advanced Custom channel does.
+export const FIELD_PASSTHROUGH_TYPES = new Set([
+  1,
+  14,
+  57,
+  58,
+  CHANNEL_TYPE_SUB2API,
+  CHANNEL_TYPE_NEW_API,
+  CHANNEL_TYPE_TASK_PLUGIN,
+  CHANNEL_TYPE_VLLM,
+  CHANNEL_TYPE_SGLANG,
+])
+
+export const OPENAI_FIELD_PASSTHROUGH_TYPES = new Set([
+  1,
+  57,
+  58,
+  CHANNEL_TYPE_SUB2API,
+  CHANNEL_TYPE_NEW_API,
+  CHANNEL_TYPE_TASK_PLUGIN,
+  CHANNEL_TYPE_VLLM,
+  CHANNEL_TYPE_SGLANG,
+])
+
+export const CLAUDE_FIELD_PASSTHROUGH_TYPES = new Set([
+  14,
+  58,
+  CHANNEL_TYPE_SUB2API,
+  CHANNEL_TYPE_NEW_API,
+  CHANNEL_TYPE_TASK_PLUGIN,
+  CHANNEL_TYPE_VLLM,
+  CHANNEL_TYPE_SGLANG,
 ])
 
 export const TYPE_TO_KEY_PROMPT: Record<number, string> = {
   15: 'Format: APIKey|SecretKey',
   18: 'Format: APPID|APISecret|APIKey',
   22: 'Format: APIKey-AppId, e.g., fastgpt-0sp2gtvfdgyi4k30jwlgwf1i-64f335d84283f05518e9e041',
-  23: 'Format: AppId|SecretId|SecretKey',
+  23: 'Format: TokenHub API Key, or legacy AppId|SecretId|SecretKey',
   33: 'Format: Ak|Sk|Region',
   50: 'Format: AccessKey|SecretKey (or just ApiKey if upstream is New API)',
   51: 'Format: Access Key ID|Secret Access Key',
   57: 'Paste Codex OAuth JSON credential (access_token / refresh_token / account_id)',
   61: 'Format: AccessKey|SecretKey',
+  [CHANNEL_TYPE_SUB2API]: 'Enter API key for this channel',
+  [CHANNEL_TYPE_NEW_API]: 'Enter API key for this channel',
+  [CHANNEL_TYPE_VLLM]: 'vLLM API key, or EMPTY if authentication is disabled',
+  [CHANNEL_TYPE_SGLANG]:
+    'SGLang API key, or EMPTY if authentication is disabled',
 }
 
 export const CHANNEL_TYPE_WARNINGS: Record<number, string> = {

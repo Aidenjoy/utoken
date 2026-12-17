@@ -16,13 +16,24 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Code2, Eye, RotateCcw, Save } from 'lucide-react'
-import { memo, useCallback, useRef, useState } from 'react'
-import { type UseFormReturn } from 'react-hook-form'
+import { useQuery } from '@tanstack/react-query'
+import {
+  Code2,
+  Eye,
+  MoreHorizontal,
+  RotateCcw,
+  Save,
+  Undo2,
+} from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useWatch, type UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
+import { DataTableRowActionMenu } from '@/components/data-table'
 import { JsonCodeEditor } from '@/components/json-code-editor'
+import { LearnMore } from '@/components/learn-more'
 import { Button } from '@/components/ui/button'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import {
   Form,
   FormControl,
@@ -33,16 +44,28 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Switch } from '@/components/ui/switch'
+import { getEnabledModels } from '@/features/channels/api'
+import {
+  buildPriceChangeRows,
+  pricingOptions,
+} from '@/features/model-pricing/pricing'
+import { useMediaQuery } from '@/hooks'
+import { handleServerError } from '@/lib/handle-server-error'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
+import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import {
   SettingsForm,
   SettingsSwitchContent,
   SettingsSwitchItem,
 } from '../components/settings-form-layout'
+import { SettingsPageActionsPortal } from '../components/settings-page-context'
 import {
   ModelRatioVisualEditor,
   type ModelRatioVisualEditorHandle,
 } from './model-ratio-visual-editor'
+import { PriceChangesDialog } from './price-change-diff'
+import { formatJsonForTextarea } from './utils'
 
 type ModelFormValues = {
   ModelPrice: string
@@ -56,6 +79,7 @@ type ModelFormValues = {
   ExposeRatioEnabled: boolean
   BillingMode: string
   BillingExpr: string
+  PluginBillingExpr: string
   WanConfig: string
   SeedanceConfig: string
   SeedreamConfig: string
@@ -68,6 +92,7 @@ type ModelRatioFormProps = {
   onReset?: () => void
   isSaving: boolean
   isResetting: boolean
+  variant?: 'default' | 'unset'
 }
 
 type ModelJsonFieldName =
@@ -148,6 +173,9 @@ function ModelJsonTextareaField(props: {
             <JsonCodeEditor
               value={field.value}
               onChange={(value) => field.onChange(value)}
+              name={field.name}
+              onBlur={field.onBlur}
+              textareaRef={field.ref}
             />
           </FormControl>
           <FormDescription className='text-xs leading-5'>
@@ -167,10 +195,60 @@ export const ModelRatioForm = memo(function ModelRatioForm({
   onReset,
   isSaving,
   isResetting,
+  variant = 'default',
 }: ModelRatioFormProps) {
   const { t } = useTranslation()
+  const isUnsetVariant = variant === 'unset'
   const [editMode, setEditMode] = useState<'visual' | 'json'>('visual')
   const visualEditorRef = useRef<ModelRatioVisualEditorHandle>(null)
+  const isMobile = useMediaQuery('(max-width: 639px)')
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [editorDirty, setEditorDirty] = useState(false)
+  const draftOptions = useWatch({
+    control: form.control,
+    compute: (values: ModelFormValues) => pricingOptions(values),
+  })
+  const exposeRatioEnabled = useWatch({
+    control: form.control,
+    name: 'ExposeRatioEnabled',
+  })
+  const changeRows = useMemo(
+    () => buildPriceChangeRows(pricingOptions(savedValues), draftOptions),
+    [savedValues, draftOptions]
+  )
+  // The open editor commits its edits into the draft when saving.
+  const pendingEditor = editMode === 'visual' && editorDirty
+  const hasChanges =
+    changeRows.length > 0 ||
+    pendingEditor ||
+    exposeRatioEnabled !== savedValues.ExposeRatioEnabled
+
+  const enabledModelsQuery = useQuery({
+    queryKey: ['enabled-models'],
+    queryFn: async () => requireServerSuccess(await getEnabledModels()),
+    enabled: isUnsetVariant,
+  })
+
+  const enabledModelsError = isUnsetVariant
+    ? enabledModelsQuery.isError ||
+      (enabledModelsQuery.data !== undefined &&
+        !enabledModelsQuery.data.success)
+    : false
+  const enabledModelsErrorMessage = enabledModelsQuery.data?.message
+
+  useEffect(() => {
+    if (!enabledModelsError) return
+    handleServerError(
+      enabledModelsQuery.error ?? enabledModelsQuery.data,
+      t('Failed to load enabled models')
+    )
+  }, [
+    enabledModelsError,
+    enabledModelsErrorMessage,
+    enabledModelsQuery.error,
+    enabledModelsQuery.data,
+    t,
+  ])
 
   const handleFieldChange = useCallback(
     (field: keyof ModelFormValues, value: string) => {
@@ -186,59 +264,184 @@ export const ModelRatioForm = memo(function ModelRatioForm({
     setEditMode((prev) => (prev === 'visual' ? 'json' : 'visual'))
   }, [])
 
+  // Every price change is confirmed before it is saved.
   const handleSave = useCallback(async () => {
     if (editMode === 'visual') {
       const committed = await visualEditorRef.current?.commitOpenEditor()
       if (committed === false) return
     }
+    if (!(await form.trigger())) return
+    const changes = buildPriceChangeRows(
+      pricingOptions(savedValues),
+      pricingOptions(form.getValues())
+    )
+    if (changes.length === 0) {
+      await form.handleSubmit(onSave)()
+      return
+    }
+    setConfirmOpen(true)
+  }, [editMode, form, onSave, savedValues])
 
+  const handleConfirmSave = useCallback(async () => {
     await form.handleSubmit(onSave)()
-  }, [editMode, form, onSave])
+    setConfirmOpen(false)
+  }, [form, onSave])
+
+  const handleDiscard = useCallback(() => {
+    visualEditorRef.current?.closeEditor()
+    form.reset({
+      ...savedValues,
+      ModelPrice: formatJsonForTextarea(savedValues.ModelPrice),
+      ModelRatio: formatJsonForTextarea(savedValues.ModelRatio),
+      CacheRatio: formatJsonForTextarea(savedValues.CacheRatio),
+      CreateCacheRatio: formatJsonForTextarea(savedValues.CreateCacheRatio),
+      CompletionRatio: formatJsonForTextarea(savedValues.CompletionRatio),
+      ImageRatio: formatJsonForTextarea(savedValues.ImageRatio),
+      AudioRatio: formatJsonForTextarea(savedValues.AudioRatio),
+      AudioCompletionRatio: formatJsonForTextarea(
+        savedValues.AudioCompletionRatio
+      ),
+      BillingMode: formatJsonForTextarea(savedValues.BillingMode),
+      BillingExpr: formatJsonForTextarea(savedValues.BillingExpr),
+      PluginBillingExpr: formatJsonForTextarea(savedValues.PluginBillingExpr),
+    })
+  }, [form, savedValues])
+
+  const editModeLabel =
+    editMode === 'visual' ? t('Switch to JSON') : t('Switch to Visual')
+  const EditModeIcon = editMode === 'visual' ? Code2 : Eye
 
   return (
-    <div className='space-y-6'>
-      <div className='flex flex-wrap justify-end gap-2'>
-        {onReset && (
-          <Button
-            type='button'
-            variant='destructive'
-            size='sm'
-            onClick={onReset}
-            disabled={isResetting}
-          >
-            <RotateCcw data-icon='inline-start' />
-            {t('Reset prices')}
-          </Button>
+    <Form {...form}>
+      <div className='flex min-h-0 flex-1 flex-col gap-6'>
+        {!isUnsetVariant && (
+          <div className='flex shrink-0 flex-wrap items-center justify-end gap-2'>
+            <SettingsPageActionsPortal>
+              <FormField
+                control={form.control}
+                name='ExposeRatioEnabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem className='gap-2 py-0'>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Expose ratio API')}</FormLabel>
+                      <FormDescription className='sr-only'>
+                        {t(
+                          'Allow clients to query configured prices via `/api/ratio`.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                    <LearnMore contentProps={{ side: 'bottom', align: 'end' }}>
+                      {t(
+                        'Allow clients to query configured prices via `/api/ratio`.'
+                      )}
+                    </LearnMore>
+                  </SettingsSwitchItem>
+                )}
+              />
+            </SettingsPageActionsPortal>
+            <FormDirtyIndicator
+              isDirty={hasChanges}
+              message={
+                changeRows.length > 0
+                  ? t('{{count}} unsaved price changes', {
+                      count: changeRows.length,
+                    })
+                  : undefined
+              }
+            />
+            {isMobile ? (
+              // Phones keep Save on the same row and move the rest here.
+              <DataTableRowActionMenu
+                ariaLabel={t('More actions')}
+                trigger={
+                  <Button type='button' variant='outline' size='icon-sm'>
+                    <MoreHorizontal aria-hidden='true' />
+                  </Button>
+                }
+              >
+                {onReset && (
+                  <DropdownMenuItem
+                    variant='destructive'
+                    onClick={onReset}
+                    disabled={isResetting}
+                  >
+                    <RotateCcw />
+                    {t('Reset prices')}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onClick={toggleEditMode}>
+                  <EditModeIcon />
+                  {editModeLabel}
+                </DropdownMenuItem>
+                {hasChanges && (
+                  <DropdownMenuItem onClick={handleDiscard} disabled={isSaving}>
+                    <Undo2 />
+                    {t('Discard changes')}
+                  </DropdownMenuItem>
+                )}
+              </DataTableRowActionMenu>
+            ) : (
+              <>
+                {onReset && (
+                  <Button
+                    type='button'
+                    variant='destructive'
+                    size='sm'
+                    onClick={onReset}
+                    disabled={isResetting}
+                  >
+                    <RotateCcw data-icon='inline-start' />
+                    {t('Reset prices')}
+                  </Button>
+                )}
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={toggleEditMode}
+                >
+                  <EditModeIcon data-icon='inline-start' />
+                  {editModeLabel}
+                </Button>
+                {hasChanges && (
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    onClick={handleDiscard}
+                    disabled={isSaving}
+                  >
+                    <Undo2 data-icon='inline-start' />
+                    {t('Discard changes')}
+                  </Button>
+                )}
+              </>
+            )}
+            <Button
+              type='button'
+              size='sm'
+              onClick={handleSave}
+              disabled={isSaving || !hasChanges}
+            >
+              <Save data-icon='inline-start' />
+              {isSaving ? t('Saving...') : t('Save model prices')}
+              {changeRows.length > 0 && (
+                <span className='bg-primary-foreground/20 ml-0.5 rounded-full px-1.5 text-xs tabular-nums'>
+                  {changeRows.length}
+                </span>
+              )}
+            </Button>
+          </div>
         )}
-        {editMode === 'json' && (
-          <Button
-            type='button'
-            size='sm'
-            onClick={handleSave}
-            disabled={isSaving}
-          >
-            <Save data-icon='inline-start' />
-            {isSaving ? t('Saving...') : t('Save model prices')}
-          </Button>
-        )}
-        <Button variant='outline' size='sm' onClick={toggleEditMode}>
-          {editMode === 'visual' ? (
-            <>
-              <Code2 className='mr-2 h-4 w-4' />
-              {t('Switch to JSON')}
-            </>
-          ) : (
-            <>
-              <Eye className='mr-2 h-4 w-4' />
-              {t('Switch to Visual')}
-            </>
-          )}
-        </Button>
-      </div>
 
-      <Form {...form}>
         {editMode === 'visual' ? (
-          <div className='space-y-6'>
+          <div className='flex min-h-0 flex-1 flex-col gap-6'>
             <ModelRatioVisualEditor
               ref={visualEditorRef}
               savedModelPrice={savedValues.ModelPrice}
@@ -251,6 +454,7 @@ export const ModelRatioForm = memo(function ModelRatioForm({
               savedAudioCompletionRatio={savedValues.AudioCompletionRatio}
               savedBillingMode={savedValues.BillingMode}
               savedBillingExpr={savedValues.BillingExpr}
+              savedPluginBillingExpr={savedValues.PluginBillingExpr}
               savedWanConfig={savedValues.WanConfig}
               savedSeedanceConfig={savedValues.SeedanceConfig}
               savedSeedreamConfig={savedValues.SeedreamConfig}
@@ -264,15 +468,25 @@ export const ModelRatioForm = memo(function ModelRatioForm({
               audioCompletionRatio={form.watch('AudioCompletionRatio')}
               billingMode={form.watch('BillingMode')}
               billingExpr={form.watch('BillingExpr')}
+              pluginBillingExpr={form.watch('PluginBillingExpr')}
               wanConfig={form.watch('WanConfig')}
               seedanceConfig={form.watch('SeedanceConfig')}
               seedreamConfig={form.watch('SeedreamConfig')}
+              candidateModelNames={
+                isUnsetVariant ? enabledModelsQuery.data?.data : undefined
+              }
+              candidateModelsLoading={
+                isUnsetVariant && enabledModelsQuery.isLoading
+              }
+              filterMode={isUnsetVariant ? 'unset' : 'all'}
               onSave={handleSave}
               isSaving={isSaving}
+              onEditorDirtyChange={setEditorDirty}
               onChange={(field, value) => {
                 const fieldMap: Record<string, keyof ModelFormValues> = {
                   'billing_setting.billing_mode': 'BillingMode',
                   'billing_setting.billing_expr': 'BillingExpr',
+                  'billing_setting.plugin_billing_expr': 'PluginBillingExpr',
                   'billing_setting.wan_config': 'WanConfig',
                   'billing_setting.seedance_config': 'SeedanceConfig',
                   'billing_setting.seedream_config': 'SeedreamConfig',
@@ -281,29 +495,6 @@ export const ModelRatioForm = memo(function ModelRatioForm({
                   fieldMap[field] || (field as keyof ModelFormValues)
                 handleFieldChange(formField, value)
               }}
-            />
-
-            <FormField
-              control={form.control}
-              name='ExposeRatioEnabled'
-              render={({ field }) => (
-                <SettingsSwitchItem>
-                  <SettingsSwitchContent>
-                    <FormLabel>{t('Expose ratio API')}</FormLabel>
-                    <FormDescription>
-                      {t(
-                        'Allow clients to query configured ratios via `/api/ratio`.'
-                      )}
-                    </FormDescription>
-                  </SettingsSwitchContent>
-                  <FormControl>
-                    <Switch
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                </SettingsSwitchItem>
-              )}
             />
           </div>
         ) : (
@@ -319,32 +510,16 @@ export const ModelRatioForm = memo(function ModelRatioForm({
                 />
               ))}
             </div>
-
-            <FormField
-              control={form.control}
-              name='ExposeRatioEnabled'
-              render={({ field }) => (
-                <SettingsSwitchItem>
-                  <SettingsSwitchContent>
-                    <FormLabel>{t('Expose ratio API')}</FormLabel>
-                    <FormDescription>
-                      {t(
-                        'Allow clients to query configured ratios via `/api/ratio`.'
-                      )}
-                    </FormDescription>
-                  </SettingsSwitchContent>
-                  <FormControl>
-                    <Switch
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                </SettingsSwitchItem>
-              )}
-            />
           </SettingsForm>
         )}
-      </Form>
-    </div>
+      </div>
+      <PriceChangesDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        rows={changeRows}
+        onConfirm={handleConfirmSave}
+        isLoading={isSaving}
+      />
+    </Form>
   )
 })

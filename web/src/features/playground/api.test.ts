@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { afterEach, test } from 'node:test'
+
+import { afterEach, test } from 'vitest'
 
 import { generateImages } from './api'
 import type { ImageGenerationRequest } from './types'

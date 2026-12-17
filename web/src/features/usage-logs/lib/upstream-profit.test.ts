@@ -16,8 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, expect, test } from 'vitest'
 
 import type { UsageLog } from '../data/schema'
 import type { TaskLog } from '../types'
@@ -66,15 +65,12 @@ describe('getUpstreamProfit', () => {
       quota: 5000,
       other: withAdminInfo({ upstream_paid_quota: 4000 }),
     })
-    assert.equal(getUpstreamProfit(log), 1000)
+    expect(getUpstreamProfit(log)).toBe(1000)
   })
 
   test('missing snapshot yields null (rendered as —)', () => {
-    assert.equal(getUpstreamProfit(makeLog()), null)
-    assert.equal(
-      getUpstreamProfit(makeLog({ other: withAdminInfo({}) })),
-      null
-    )
+    expect(getUpstreamProfit(makeLog())).toBe(null)
+    expect(getUpstreamProfit(makeLog({ other: withAdminInfo({}) }))).toBe(null)
   })
 
   test('subscription rows are incomparable (points vs quota)', () => {
@@ -86,7 +82,7 @@ describe('getUpstreamProfit', () => {
         admin_info: { upstream_paid_quota: 4000 },
       }),
     })
-    assert.equal(getUpstreamProfit(log), null)
+    expect(getUpstreamProfit(log)).toBe(null)
   })
 
   test('task settle delta rows are excluded to avoid double counting', () => {
@@ -94,7 +90,7 @@ describe('getUpstreamProfit', () => {
       task_settle: true,
       other: withAdminInfo({ upstream_paid_quota: 4000 }),
     })
-    assert.equal(getUpstreamProfit(log), null)
+    expect(getUpstreamProfit(log)).toBe(null)
   })
 
   test('refund rows (type 6) carry a reversal but no profit', () => {
@@ -103,7 +99,7 @@ describe('getUpstreamProfit', () => {
       quota: -5000,
       other: withAdminInfo({ upstream_paid_quota: -4000 }),
     })
-    assert.equal(getUpstreamProfit(log), null)
+    expect(getUpstreamProfit(log)).toBe(null)
   })
 
   test('coupon-funded rows count the coupon charge as revenue', () => {
@@ -114,14 +110,14 @@ describe('getUpstreamProfit', () => {
         admin_info: { upstream_paid_quota: 4000 },
       }),
     })
-    assert.equal(getUpstreamProfit(log), -1000)
+    expect(getUpstreamProfit(log)).toBe(-1000)
   })
 
   test('non-finite snapshot yields null', () => {
     const log = makeLog({
       other: withAdminInfo({ upstream_paid_quota: Number.NaN }),
     })
-    assert.equal(getUpstreamProfit(log), null)
+    expect(getUpstreamProfit(log)).toBe(null)
   })
 })
 
@@ -139,34 +135,32 @@ describe('getTaskUpstreamProfit', () => {
   }
 
   test('task charge minus upstream paid', () => {
-    assert.equal(getTaskUpstreamProfit(baseTask), 5000)
+    expect(getTaskUpstreamProfit(baseTask)).toBe(5000)
   })
 
   test('missing snapshot yields null', () => {
-    assert.equal(
-      getTaskUpstreamProfit({ ...baseTask, upstream_paid_quota: undefined }),
-      null
-    )
+    expect(
+      getTaskUpstreamProfit({ ...baseTask, upstream_paid_quota: undefined })
+    ).toBe(null)
   })
 
   test('subscription tasks are incomparable', () => {
-    assert.equal(
-      getTaskUpstreamProfit({ ...baseTask, billing_source: 'subscription' }),
-      null
-    )
+    expect(
+      getTaskUpstreamProfit({ ...baseTask, billing_source: 'subscription' })
+    ).toBe(null)
   })
 
   test('negative profit when cost exceeds charge', () => {
-    assert.equal(
-      getTaskUpstreamProfit({ ...baseTask, quota: 1000, upstream_paid_quota: 2000 }),
-      -1000
-    )
+    expect(
+      getTaskUpstreamProfit({
+        ...baseTask,
+        quota: 1000,
+        upstream_paid_quota: 2000,
+      })
+    ).toBe(-1000)
   })
 
   test('missing charge treated as zero', () => {
-    assert.equal(
-      getTaskUpstreamProfit({ ...baseTask, quota: undefined }),
-      -5000
-    )
+    expect(getTaskUpstreamProfit({ ...baseTask, quota: undefined })).toBe(-5000)
   })
 })

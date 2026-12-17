@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
 
 	"github.com/gin-gonic/gin"
@@ -20,10 +21,11 @@ import (
 
 // setupUserRemarkFixture 提供独立 sqlite 库与用户管理路由，操作者角色通过
 // 返回的指针切换（模拟 AdminAuth/RootAuth 写入的 role 上下文）。
-func setupUserRemarkFixture(t *testing.T) (*gorm.DB, *gin.Engine, *int) {
+func setupUserRemarkFixture(t *testing.T) (*gorm.DB, *gin.Engine, *int, *service.AuthIdentity) {
 	t.Helper()
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldMainType, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
+	oldSecret := common.SessionSecret
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "user_remark.db")), &gorm.Config{})
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
@@ -33,21 +35,34 @@ func setupUserRemarkFixture(t *testing.T) (*gorm.DB, *gin.Engine, *int) {
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	common.RedisEnabled = false
 	common.BatchUpdateEnabled = false
+	common.SessionSecret = "user-remark-test-secret"
 	model.InitCol()
 	t.Cleanup(func() {
 		model.DB, model.LOG_DB = oldDB, oldLogDB
 		common.SetDatabaseTypes(oldMainType, oldLogType)
+		common.SessionSecret = oldSecret
 		_ = sqlDB.Close()
 	})
 	require.NoError(t, db.AutoMigrate(
 		&model.User{}, &model.Organization{}, &model.OrgMember{}, &model.Agent{},
 		&model.Coupon{}, &model.CouponPreConsumeRecord{}, &model.Log{}, &model.CasbinRule{}, &model.AuthzRole{},
+		// The merged dashboard session table is read whenever an authenticated
+		// management request records its audit row.
+		&model.UserSession{}, &model.AuditLog{},
+		// Step-up security proofs live in auth_flows, and issuing one reads the
+		// operator's second-factor inventory.
+		&model.AuthFlow{}, &model.TwoFA{}, &model.PasskeyCredential{},
 	))
 	wasMaster := common.IsMasterNode
 	common.IsMasterNode = true
 	t.Cleanup(func() { common.IsMasterNode = wasMaster })
 	require.NoError(t, authz.Init(db))
 
+	// Risky user-management writes demand a step-up proof, and a proof can only
+	// be issued by and consumed against a real dashboard session. The identity
+	// starts empty so the read-only cases keep their current plain operator
+	// context; signIntoUserRemarkFixture fills it for the cases that need it.
+	identity := &service.AuthIdentity{}
 	opRole := common.RoleRootUser
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -55,13 +70,33 @@ func setupUserRemarkFixture(t *testing.T) (*gorm.DB, *gin.Engine, *int) {
 		c.Set("id", 900)
 		c.Set("username", "remark-operator")
 		c.Set("role", opRole)
+		c.Set("session_id", identity.SessionID)
+		c.Set("auth_version", identity.UserAuthVersion)
+		c.Set("session_version", identity.SessionVersion)
 		c.Next()
 	})
 	router.GET("/users", GetAllUsers)
 	router.GET("/users/search", SearchUsers)
 	router.GET("/users/:id", GetUser)
 	router.PUT("/users", UpdateUser)
-	return db, router, &opRole
+	return db, router, &opRole, identity
+}
+
+// signIntoUserRemarkFixture creates the operator account and installs a
+// dashboard session, returning the identity a step-up proof can be issued for.
+func signIntoUserRemarkFixture(t *testing.T, db *gorm.DB, identity *service.AuthIdentity) {
+	t.Helper()
+	require.NoError(t, db.Create(&model.User{
+		Id: 900, Username: "remark-operator", DisplayName: "remark-operator",
+		Password: "operator-password-hash", Status: common.UserStatusEnabled,
+		Role: common.RoleRootUser, Group: "default", AuthVersion: 1, AffCode: "remark-operator-aff",
+	}).Error)
+	require.NoError(t, model.PublishUserAuthCache(900))
+	bundle, err := service.CreateLoginSession(900, "password", "127.0.0.1", "user-remark-test")
+	require.NoError(t, err)
+	parsed, err := service.ParseAccessToken(bundle.AccessToken)
+	require.NoError(t, err)
+	*identity = parsed
 }
 
 func seedRemarkTarget(t *testing.T, db *gorm.DB) {
@@ -82,7 +117,7 @@ func remarkTargetRemark(t *testing.T, db *gorm.DB) string {
 // TestUserRemarkVisibleToAdmins 锁定备注的管理端可见性：用户列表、搜索与
 // 详情三个接口向管理员和超级管理员下发 remark。
 func TestUserRemarkVisibleToAdmins(t *testing.T) {
-	db, router, opRole := setupUserRemarkFixture(t)
+	db, router, opRole, _ := setupUserRemarkFixture(t)
 	seedRemarkTarget(t, db)
 
 	type userListData struct {
@@ -128,7 +163,7 @@ func TestUserRemarkVisibleToAdmins(t *testing.T) {
 // TestUpdateUserRemarkByAdmins 锁定备注的写路径：管理员与超管都能通过
 // 通用更新接口设置、修改和清空备注。
 func TestUpdateUserRemarkByAdmins(t *testing.T) {
-	db, router, opRole := setupUserRemarkFixture(t)
+	db, router, opRole, _ := setupUserRemarkFixture(t)
 	seedRemarkTarget(t, db)
 
 	putUser := func(payload map[string]any) {
@@ -162,7 +197,7 @@ func TestUpdateUserRemarkByAdmins(t *testing.T) {
 // TestGetSelfHidesRemark 锁定备注对本人不可见：/api/user/self 的响应
 // 不得携带 remark 字段，即使库里已写了备注。
 func TestGetSelfHidesRemark(t *testing.T) {
-	db, _, _ := setupUserRemarkFixture(t)
+	db, _, _, _ := setupUserRemarkFixture(t)
 	seedRemarkTarget(t, db)
 
 	gin.SetMode(gin.TestMode)

@@ -21,6 +21,7 @@ import {
   Box,
   CreditCard,
   Layout,
+  Route,
   Settings,
   Shield,
   ShieldAlert,
@@ -32,17 +33,18 @@ import { getBillingSectionNavItems } from '@/features/system-settings/billing/se
 import { getContentSectionNavItems } from '@/features/system-settings/content/section-registry.tsx'
 import { getModelsSectionNavItems } from '@/features/system-settings/models/section-registry.tsx'
 import { getOperationsSectionNavItems } from '@/features/system-settings/operations/section-registry.tsx'
+import { getPolicySectionNavItems } from '@/features/system-settings/request-policies/section-registry'
 import { getSecuritySectionNavItems } from '@/features/system-settings/security/section-registry.tsx'
 import { getSiteSectionNavItems } from '@/features/system-settings/site/section-registry.tsx'
 import {
   ADMIN_PERMISSION_RESOURCES,
-  SYSTEM_SETTINGS_SECTIONS,
+  ADMIN_SETTINGS_ACTIONS,
   hasPermission,
 } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
-import type { NavGroup, SidebarView } from '../types'
+import type { NavGroup, NavItem, SidebarBadges, SidebarView } from '../types'
 
 /**
  * Sidebar nav groups for the System Settings nested view.
@@ -50,54 +52,79 @@ import type { NavGroup, SidebarView } from '../types'
  * Kept as a single group because the workspace title in the sidebar
  * header already provides top-level context — the inner group label
  * scopes the items as "administration" actions.
+ *
+ * Every section declares the settings permission that gates it instead of
+ * relying on its position in a parallel list, so adding a section cannot
+ * silently shift the gating of the ones below it. Request policies carry the
+ * routing settings that used to live under Models, so they follow the Models
+ * grant.
  */
-function getSystemSettingsNavGroups(t: TFunction): NavGroup[] {
+function getSystemSettingsNavGroups(
+  t: TFunction,
+  badges: SidebarBadges
+): NavGroup[] {
   const user = useAuthStore.getState().auth.user
-  const sections = [
+  const sections: (NavItem & { action: string })[] = [
     {
       title: t('Site & Branding'),
       icon: Settings,
+      action: ADMIN_SETTINGS_ACTIONS.SITE,
       items: getSiteSectionNavItems(t),
     },
     {
       title: t('Authentication'),
       icon: Shield,
+      action: ADMIN_SETTINGS_ACTIONS.AUTH,
       items: getAuthSectionNavItems(t),
     },
     {
       title: t('Billing & Payment'),
       icon: CreditCard,
-      items: getBillingSectionNavItems(t),
+      action: ADMIN_SETTINGS_ACTIONS.BILLING,
+      badge: badges.modelPricing,
+      items: getBillingSectionNavItems(t, {
+        'model-pricing': badges.modelPricing,
+      }),
     },
     {
-      title: t('Models & Routing'),
+      title: t('Models'),
       icon: Box,
+      action: ADMIN_SETTINGS_ACTIONS.MODELS,
       items: getModelsSectionNavItems(t),
+    },
+    {
+      title: t('Request policies'),
+      icon: Route,
+      action: ADMIN_SETTINGS_ACTIONS.MODELS,
+      items: getPolicySectionNavItems(t),
     },
     {
       title: t('Security & Limits'),
       icon: ShieldAlert,
+      action: ADMIN_SETTINGS_ACTIONS.SECURITY,
       items: getSecuritySectionNavItems(t),
     },
     {
       title: t('Console Content'),
       icon: Layout,
+      action: ADMIN_SETTINGS_ACTIONS.CONTENT,
       items: getContentSectionNavItems(t),
     },
     {
       title: t('Operations'),
       icon: Wrench,
+      action: ADMIN_SETTINGS_ACTIONS.OPERATIONS,
       items: getOperationsSectionNavItems(t),
     },
   ]
   const visibleSections =
     user?.role === ROLE.SUPER_ADMIN
       ? sections
-      : sections.filter((_, index) =>
+      : sections.filter((section) =>
           hasPermission(
             user,
             ADMIN_PERMISSION_RESOURCES.SETTINGS,
-            SYSTEM_SETTINGS_SECTIONS[index].action
+            section.action
           )
         )
 

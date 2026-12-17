@@ -48,7 +48,7 @@ func SetPayloadHash(c *gin.Context, req any) error {
 	payloadHash := sha256.Sum256(body)
 	hexPayloadHash := hex.EncodeToString(payloadHash[:])
 	// 文件日志只记元信息（体积 + 哈希），请求正文已落库，不再双写。
-	logger.LogDebug(c, fmt.Sprintf("SetPayloadHash: %d bytes, sha256=%s", len(body), hexPayloadHash))
+	logger.LogDebug(c, "SetPayloadHash: %d bytes, sha256=%s", len(body), hexPayloadHash)
 	c.Set(HexPayloadHashKey, hexPayloadHash)
 	return nil
 }

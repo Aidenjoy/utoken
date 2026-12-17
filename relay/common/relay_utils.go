@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
@@ -35,6 +37,68 @@ func GetFullRequestURL(baseURL string, requestURL string, channelType int) strin
 		}
 	}
 	return fullRequestURL
+}
+
+func SanitizeURLForLog(rawURL string) string {
+	if rawURL == "" {
+		return rawURL
+	}
+
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+
+	query := parsedURL.Query()
+	if len(query) == 0 {
+		return rawURL
+	}
+
+	changed := false
+	for key := range query {
+		if isSensitiveURLQueryKey(key) {
+			query.Set(key, "***masked***")
+			changed = true
+		}
+	}
+	if !changed {
+		return rawURL
+	}
+
+	parsedURL.RawQuery = query.Encode()
+	return parsedURL.String()
+}
+
+func isSensitiveURLQueryKey(key string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(key))
+	switch normalized {
+	case "key",
+		"api_key",
+		"api-key",
+		"apikey",
+		"x-api-key",
+		"access_token",
+		"refresh_token",
+		"id_token",
+		"token",
+		"turnstile",
+		"authorization",
+		"auth",
+		"client_secret",
+		"secret",
+		"password",
+		"passwd",
+		"signature",
+		"sig",
+		"awsaccesskeyid",
+		"x-amz-credential",
+		"x-amz-security-token",
+		"x-amz-signature":
+		return true
+	}
+	return strings.Contains(normalized, "token") ||
+		strings.Contains(normalized, "secret") ||
+		strings.Contains(normalized, "signature")
 }
 
 func GetAPIVersion(c *gin.Context) string {
@@ -353,11 +417,6 @@ func validatePrompt(prompt string) *dto.TaskError {
 	return nil
 }
 
-// MaxTaskDurationSeconds caps user-supplied video duration. Duration is used
-// as a billing multiplier (OtherRatio "seconds"); an unbounded value could
-// overflow quota calculation into a negative charge.
-const MaxTaskDurationSeconds = 3600
-
 // OtherRatioUserDiscount 是任务计费 OtherRatios 中「用户按模型折扣」的键名。
 // 提交时写入 PriceData，随 BillingContext 快照落库，结算侧经
 // OtherRatioMultiplier 自动生效（含 seedance 绝对单价模式），因此预扣与结算天然一致。
@@ -368,18 +427,18 @@ func validateTaskDurationBounds(req TaskSubmitReq) *dto.TaskError {
 	if seconds == 0 && req.Seconds != "" {
 		seconds, _ = strconv.Atoi(req.Seconds)
 	}
-	if seconds < 0 || seconds > MaxTaskDurationSeconds {
-		return createTaskError(fmt.Errorf("seconds must be between 1 and %d", MaxTaskDurationSeconds), "invalid_seconds", http.StatusBadRequest, true)
+	if seconds < 0 || seconds > common.MaxTaskDurationSeconds {
+		return createTaskError(fmt.Errorf("seconds must be between 1 and %d", common.MaxTaskDurationSeconds), "invalid_seconds", http.StatusBadRequest, true)
 	}
 	// metadata 是透传字段，可携带 duration 绕过顶层校验（如火山 metadata.duration），
 	// 同样强制上下界，独立于顶层值校验
 	if raw, ok := req.Metadata["duration"]; ok {
 		if b, err := common.Marshal(raw); err == nil {
-			var dv dto.IntValue
+			var dv kitdto.IntValue
 			if common.Unmarshal(b, &dv) == nil {
 				md := int(dv)
-				if md < 0 || md > MaxTaskDurationSeconds {
-					return createTaskError(fmt.Errorf("seconds must be between 1 and %d", MaxTaskDurationSeconds), "invalid_seconds", http.StatusBadRequest, true)
+				if md < 0 || md > common.MaxTaskDurationSeconds {
+					return createTaskError(fmt.Errorf("seconds must be between 1 and %d", common.MaxTaskDurationSeconds), "invalid_seconds", http.StatusBadRequest, true)
 				}
 			}
 		}
@@ -400,7 +459,7 @@ func validateMultipartTaskRequest(c *gin.Context, info *RelayInfo, action string
 		Mode:     formData.Get("mode"),
 		Image:    formData.Get("image"),
 		Size:     formData.Get("size"),
-		Metadata: make(map[string]interface{}),
+		Metadata: make(map[string]any),
 	}
 
 	if durationStr := formData.Get("seconds"); durationStr != "" {
@@ -469,9 +528,9 @@ func ValidateMultipartDirect(c *gin.Context, info *RelayInfo) *dto.TaskError {
 		return taskErr
 	}
 
-	action := constant.TaskActionTextGenerate
+	action := constant.TaskActionTextToVideo
 	if hasInputReference {
-		action = constant.TaskActionGenerate
+		action = constant.TaskActionImageToVideo
 	}
 	if strings.HasPrefix(model, "sora-2") {
 

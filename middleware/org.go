@@ -13,16 +13,17 @@ import (
 )
 
 // setOrgContext 把用户的企业（组织）上下文写入 gin.Context。
-// 数据优先取用户缓存（Redis 命中时零 DB 开销），miss 时由 GetUserCache 回源查库并异步回填；
+// 直接复用鉴权链路已经解析好的用户快照：OrgId / OrgRole 本来就随 model.UserBase
+// 一起下发（Redis 命中零开销，成员变更时由 invalidateUserCache 批量失效），
+// 再按 userId 回查一次 GetUserCache 只会在缓存不可用时多打一次 users 表，
+// 破坏鉴权链路“一个请求一次用户查询”的不变量。
 // 取不到时按"无企业"处理（org_id=0），不阻断请求。
-func setOrgContext(c *gin.Context, userId int) {
+func setOrgContext(c *gin.Context, user *model.UserBase) {
 	orgId := 0
 	orgRole := ""
-	if userId > 0 {
-		if userCache, err := model.GetUserCache(userId); err == nil && userCache != nil {
-			orgId = userCache.OrgId
-			orgRole = userCache.OrgRole
-		}
+	if user != nil {
+		orgId = user.OrgId
+		orgRole = user.OrgRole
 	}
 	common.SetContextKey(c, constant.ContextKeyUserOrgId, orgId)
 	common.SetContextKey(c, constant.ContextKeyUserOrgRole, orgRole)

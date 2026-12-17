@@ -23,6 +23,7 @@ import {
   formatCurrencyFromUSD,
   formatQuotaWithCurrency,
   getCurrencyDisplay,
+  getCurrencyFractionDigits,
 } from './currency'
 
 // ============================================================================
@@ -37,6 +38,22 @@ export function formatNumber(
   return Intl.NumberFormat(locales, { maximumFractionDigits: 2 }).format(
     value as number
   )
+}
+
+const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB']
+
+/** A byte count in decimal units, for example 1.2 MB. */
+export function formatBytes(
+  bytes: number,
+  locales?: Intl.LocalesArgument
+): string {
+  let value = bytes
+  let unit = 0
+  while (Math.abs(value) >= 1000 && unit < BYTE_UNITS.length - 1) {
+    value /= 1000
+    unit += 1
+  }
+  return `${Intl.NumberFormat(locales, { maximumFractionDigits: 1 }).format(value)} ${BYTE_UNITS[unit]}`
 }
 
 export function formatCompactNumber(
@@ -105,16 +122,67 @@ export function parseQuotaFromDollars(amount: number): number {
  */
 export function quotaUnitsToDollars(units: number): number {
   const { config, meta } = getCurrencyDisplay()
+  return quotaUnitsToDisplayAmount(units, config.quotaPerUnit, meta)
+}
 
+/**
+ * Convert a display amount to plain **quota units** (1 quota unit =
+ * `MICRO_PER_QUOTA` micro quota).
+ *
+ * Almost every payload carries stored micro quota and uses
+ * {@link parseQuotaFromDollars} / {@link quotaUnitsToDollars}. A few fields kept
+ * the pre-micro quota-unit scale and the backend converts them with
+ * `QuotaFromFloat` before comparing against micro balances — the per-user low
+ * balance reminder threshold (`quota_warning_threshold`) is one of them. Those
+ * fields must round-trip through this pair, otherwise the value is scaled by
+ * 1e6 twice.
+ */
+export function dollarsToLegacyQuotaUnits(amount: number): number {
+  if (!Number.isFinite(amount)) return 0
+  return Math.round(parseQuotaFromDollars(amount) / MICRO_PER_QUOTA)
+}
+
+/** Inverse of {@link dollarsToLegacyQuotaUnits}: quota units → display amount. */
+export function legacyQuotaUnitsToDollars(units: number): number {
+  if (!Number.isFinite(units)) return 0
+  return quotaUnitsToDollars(units * MICRO_PER_QUOTA)
+}
+
+function quotaUnitsToDisplayAmount(
+  units: number,
+  quotaPerUnit: number,
+  meta: ReturnType<typeof getCurrencyDisplay>['meta']
+): number {
   if (meta.kind === 'tokens') {
     return units / MICRO_PER_QUOTA
   }
 
-  const usdAmount = units / config.quotaPerUnit
-  const exchangeRate =
-    meta.kind === 'currency' || meta.kind === 'custom' ? meta.exchangeRate : 1
+  return (units / quotaPerUnit) * meta.exchangeRate
+}
 
-  return usdAmount * exchangeRate
+/**
+ * Convert quota units to a plain number suitable for an editable input.
+ * Uses the same precision as quota list formatting without symbols or suffixes.
+ */
+export function quotaUnitsToEditableAmount(units: number): number {
+  const { config, meta } = getCurrencyDisplay()
+  const amount = quotaUnitsToDisplayAmount(units, config.quotaPerUnit, meta)
+
+  if (meta.kind === 'tokens') {
+    return Math.round(amount)
+  }
+
+  return Number(amount.toFixed(getCurrencyFractionDigits(amount)))
+}
+
+/** Return the input step matching the configured editable quota precision. */
+export function getEditableQuotaStep(): number {
+  const { meta } = getCurrencyDisplay()
+  if (meta.kind === 'tokens') {
+    return 1
+  }
+
+  return 10 ** -getCurrencyFractionDigits(0)
 }
 
 // ============================================================================

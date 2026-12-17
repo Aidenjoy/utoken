@@ -18,11 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
-import type { Table as TanstackTable } from '@tanstack/react-table'
+import { flexRender, type Table as TanstackTable } from '@tanstack/react-table'
 import { Database } from 'lucide-react'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import {
   DISABLED_ROW_DESKTOP,
@@ -42,7 +41,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { type NavigateFn, useTableUrlState } from '@/hooks/use-table-url-state'
-import { formatQuota } from '@/lib/format'
+import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { getApiKeys, searchApiKeys } from '../api'
@@ -53,10 +52,14 @@ import {
   ERROR_MESSAGES,
 } from '../constants'
 import type { ApiKey } from '../types'
+import { ApiKeyQuotaCell } from './api-key-quota-cell'
+import { ApiKeyActivityCell } from './api-key-timestamp-cell'
 import {
   ApiKeyCell,
   ApiKeyTypeCell,
   ChannelBindingCell,
+  IpRestrictionsCell,
+  ModelLimitsCell,
   VideoKeyConfigCell,
 } from './api-keys-cells'
 import { useApiKeysColumns } from './api-keys-columns'
@@ -66,6 +69,10 @@ import { DataTableRowActions } from './data-table-row-actions'
 
 const route = getRouteApi('/_authenticated/keys/')
 const API_KEYS_COLUMN_VISIBILITY_STORAGE_KEY = 'api-keys:column-visibility'
+const API_KEYS_MOBILE_SKELETON_IDS = Array.from(
+  { length: 5 },
+  (_, index) => `api-key-mobile-skeleton-${index + 1}`
+)
 
 function isDisabledApiKeyRow(apiKey: ApiKey) {
   return apiKey.status !== API_KEY_STATUS.ENABLED
@@ -73,11 +80,11 @@ function isDisabledApiKeyRow(apiKey: ApiKey) {
 
 function ApiKeysMobileSkeleton() {
   return (
-    <div className='divide-border overflow-hidden rounded-lg border'>
-      {['first', 'second', 'third', 'fourth', 'fifth'].map((key) => (
+    <div className='min-w-0 space-y-3'>
+      {API_KEYS_MOBILE_SKELETON_IDS.map((id) => (
         <div
-          key={key}
-          className='space-y-2 border-b px-3 py-2.5 last:border-b-0'
+          key={id}
+          className='border-border/60 bg-card space-y-2 rounded-xl border p-3.5'
         >
           <div className='flex items-center justify-between'>
             <Skeleton className='h-4 w-32' />
@@ -97,12 +104,14 @@ function ApiKeysMobileSkeleton() {
 function ApiKeysMobileList({
   table,
   isLoading,
+  now,
   showOwner,
   canManage,
   isAdmin,
 }: {
   table: TanstackTable<ApiKey>
   isLoading: boolean
+  now: number
   showOwner: boolean
   canManage: boolean
   isAdmin: boolean
@@ -133,23 +142,28 @@ function ApiKeysMobileList({
   }
 
   return (
-    <div className='divide-border overflow-hidden rounded-lg border'>
+    <div className='min-w-0 space-y-3'>
       {rows.map((row) => {
         const apiKey = row.original
         const statusConfig = API_KEY_STATUSES[apiKey.status]
-        const total = apiKey.used_quota + apiKey.remain_quota
+        const groupCell = row
+          .getAllCells()
+          .find((cell) => cell.column.id === 'group')
+        const expiryCell = row
+          .getAllCells()
+          .find((cell) => cell.column.id === 'expired_time')
 
         return (
           <div
             key={row.id}
             className={cn(
-              'bg-card space-y-2.5 border-b px-3 py-2.5 last:border-b-0',
+              'border-border/60 bg-card min-w-0 space-y-2 rounded-xl border p-3.5 text-xs leading-4',
               isDisabledApiKeyRow(apiKey) && DISABLED_ROW_MOBILE
             )}
           >
             <div className='flex items-start justify-between gap-3'>
               <div className='min-w-0'>
-                <div className='truncate text-sm font-semibold'>
+                <div className='text-sm leading-5 font-semibold break-words'>
                   {apiKey.name}
                 </div>
                 {showOwner && (
@@ -168,6 +182,7 @@ function ApiKeysMobileList({
                   label={t(statusConfig.label)}
                   variant={statusConfig.variant}
                   copyable={false}
+                  className='shrink-0 px-0 text-xs font-normal'
                 />
               )}
             </div>
@@ -179,6 +194,8 @@ function ApiKeysMobileList({
               {canManage && <DataTableRowActions row={row} />}
             </div>
 
+            {/* fork 定制：密钥类型 / 视频配置 / 绑定渠道是 yunb 自己的字段，
+                上游 main 的卡片没有这几行，这里在卡片顶部补回。 */}
             <div className='flex items-center justify-between gap-2 text-xs'>
               <span className='text-muted-foreground'>{t('Key Type')}</span>
               <ApiKeyTypeCell apiKey={apiKey} />
@@ -202,19 +219,39 @@ function ApiKeysMobileList({
               </div>
             )}
 
-            <div className='flex items-center justify-between gap-2 text-xs'>
-              <span className='text-muted-foreground'>{t('Quota')}</span>
-              {apiKey.unlimited_quota ? (
-                <span className='font-medium'>{t('Unlimited')}</span>
-              ) : (
-                <span className='font-medium tabular-nums'>
-                  {formatQuota(apiKey.remain_quota)}
-                  <span className='text-muted-foreground font-normal'>
-                    {' / '}
-                    {formatQuota(total)}
-                  </span>
-                </span>
-              )}
+            {/* 上游 main 的卡片布局：分组倍率 + 可展开的额度明细（单位内联，不另起标题） */}
+            <div className='min-w-0 space-y-3 py-1'>
+              <div className='min-w-0'>
+                {groupCell &&
+                  flexRender(
+                    groupCell.column.columnDef.cell,
+                    groupCell.getContext()
+                  )}
+              </div>
+              <ApiKeyQuotaCell apiKey={apiKey} now={now} variant='card' />
+            </div>
+
+            <div className='flex flex-wrap items-center gap-x-5 gap-y-1'>
+              <ModelLimitsCell apiKey={apiKey} detailsTrigger='click' />
+              <IpRestrictionsCell apiKey={apiKey} detailsTrigger='click' />
+            </div>
+
+            <div className='grid grid-cols-3 items-start gap-3 border-t pt-2'>
+              <div className='col-span-2 min-w-0'>
+                <ApiKeyActivityCell
+                  apiKey={apiKey}
+                  now={now}
+                  layout='columns'
+                />
+              </div>
+              <div className='min-w-0 space-y-1 [&_[data-slot=status-badge]]:text-xs [&_[data-slot=status-badge]]:font-normal'>
+                <div className='text-muted-foreground'>{t('Expires')}</div>
+                {expiryCell &&
+                  flexRender(
+                    expiryCell.column.columnDef.cell,
+                    expiryCell.getContext()
+                  )}
+              </div>
             </div>
           </div>
         )
@@ -233,7 +270,18 @@ function ApiKeysTableView({
   const { t } = useTranslation()
   const { refreshTrigger, ownerUserId, canManage, showOwner, isAdmin } =
     useApiKeys()
-  const columns = useApiKeysColumns()
+  // 上游 main 用同一个时间基准渲染“刚刚 / 相对时间”列，并每 30 秒推进一次，
+  // 避免不同行的相对时间各自快照导致同一屏数据口径漂移。
+  const [now, setNow] = useState(() => Date.now())
+  const columns = useApiKeysColumns(now)
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      setNow(Date.now())
+    }, 30_000)
+
+    return () => window.clearInterval(intervalId)
+  }, [])
 
   const {
     globalFilter,
@@ -293,15 +341,14 @@ function ApiKeysTableView({
           })
 
       if (!result.success) {
-        toast.error(
-          result.message ||
-            t(
-              shouldSearch
-                ? ERROR_MESSAGES.SEARCH_FAILED
-                : ERROR_MESSAGES.LOAD_FAILED
-            )
+        throw createServerError(
+          result,
+          t(
+            shouldSearch
+              ? ERROR_MESSAGES.SEARCH_FAILED
+              : ERROR_MESSAGES.LOAD_FAILED
+          )
         )
-        return { items: [], total: 0 }
       }
 
       return {
@@ -331,6 +378,23 @@ function ApiKeysTableView({
     ensurePageInRange,
   })
 
+  const columnVisibility = table.getState().columnVisibility
+  useEffect(() => {
+    // Restore the dates hidden by the previous default when adopting the combined time column.
+    if (
+      columnVisibility.activity_time === undefined &&
+      columnVisibility.created_time === false &&
+      columnVisibility.accessed_time === false &&
+      columnVisibility.expired_time === false
+    ) {
+      table.setColumnVisibility((previous) => ({
+        ...previous,
+        activity_time: true,
+        expired_time: true,
+      }))
+    }
+  }, [columnVisibility, table])
+
   return (
     <DataTablePage
       table={table}
@@ -345,6 +409,7 @@ function ApiKeysTableView({
       applyHeaderSize
       toolbarProps={{
         searchPlaceholder: t('Filter by name...'),
+        searchDebounceMs: 500,
         additionalSearch: (
           <Input
             placeholder={t('Filter by API key...')}
@@ -367,6 +432,7 @@ function ApiKeysTableView({
         <ApiKeysMobileList
           table={table}
           isLoading={isLoading}
+          now={now}
           showOwner={showOwner}
           canManage={canManage}
           isAdmin={isAdmin}

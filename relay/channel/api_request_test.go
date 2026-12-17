@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -61,6 +62,19 @@ func TestRecordUpstreamRequestURL(t *testing.T) {
 
 	// nil info 不 panic（防御性调用点）。
 	recordUpstreamRequestURL(nil, "https://example.com/v1/chat")
+}
+
+func TestNewTaskAPIRequestInheritsClientCancellation(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	requestContext, cancel := context.WithCancel(context.Background())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(requestContext)
+
+	upstream, err := newTaskAPIRequest(c, "https://provider.example/tasks", nil)
+	require.NoError(t, err)
+	cancel()
+
+	require.ErrorIs(t, upstream.Context().Err(), context.Canceled)
 }
 
 func TestProcessHeaderOverride_ChannelTestSkipsPassthroughRules(t *testing.T) {
@@ -299,7 +313,7 @@ func TestDoRequestTransportKeepAliveWhileUpstreamHeadersPending(t *testing.T) {
 // PingIntervalSeconds 默认 60s，若传输层保活复用该节奏，首个 PING 与反向代理
 // 60s 读超时同时踩线，等待上游响应头期间仍然零字节。TransportKeepAlive 必须
 // 把间隔封顶到 DefaultPingInterval（10s）：上游 12s 才发响应头、配置 60s 时，
-// 立即首 PING + 10s tick 应至少写出两次保活。
+// 10s tick 应至少写出一次保活（复用 60s 节奏则一个字节都不会写）。
 func TestDoRequestTransportKeepAliveNotDelayedByAdminPingCadence(t *testing.T) {
 	oldMode := gin.Mode()
 	gin.SetMode(gin.TestMode)
@@ -336,5 +350,16 @@ func TestDoRequestTransportKeepAliveNotDelayedByAdminPingCadence(t *testing.T) {
 	defer resp.Body.Close()
 
 	out := recorder.Body.String()
-	require.GreaterOrEqual(t, strings.Count(out, ": PING"), 2)
+	require.GreaterOrEqual(t, strings.Count(out, ": PING"), 1)
+}
+
+func TestToWebSocketURL(t *testing.T) {
+	for input, want := range map[string]string{
+		"https://api.openai.com/v1/responses":             "wss://api.openai.com/v1/responses",
+		"http://127.0.0.1:3000/v1/responses":              "ws://127.0.0.1:3000/v1/responses",
+		"wss://chatgpt.com/backend-api/codex/responses":   "wss://chatgpt.com/backend-api/codex/responses",
+		"ws://127.0.0.1:3000/backend-api/codex/responses": "ws://127.0.0.1:3000/backend-api/codex/responses",
+	} {
+		assert.Equal(t, want, toWebSocketURL(input), input)
+	}
 }

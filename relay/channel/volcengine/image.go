@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 )
 
 // arkNativeImageParams are the Ark image-generation parameters that the

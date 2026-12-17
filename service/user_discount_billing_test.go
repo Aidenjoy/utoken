@@ -87,10 +87,12 @@ func TestApplyUserModelDiscountSettlement(t *testing.T) {
 // TestAppendModelDiscountInfo 校验日志字段只在真正打折时写入 other 顶层
 // （不放 admin_info：用户查看自己的日志也要看到原价/折扣）。
 func TestAppendModelDiscountInfo(t *testing.T) {
-	other := map[string]interface{}{"model_ratio": 2.0}
+	other := model.NewLogOther()
+	other.SetPublic("model_ratio", 2.0)
 	appendModelDiscountInfo(other, 0.8, 1000)
-	assert.InDelta(t, 0.8, other["discount"], 1e-9)
-	assert.Equal(t, int64(1000), other["original_quota"])
+	snapshot := other.Snapshot()
+	assert.InDelta(t, 0.8, snapshot["discount"], 1e-9)
+	assert.Equal(t, int64(1000), snapshot["original_quota"])
 
 	// 未打折：不写任何字段，避免日志膨胀。
 	for _, tt := range []struct {
@@ -105,14 +107,14 @@ func TestAppendModelDiscountInfo(t *testing.T) {
 		{name: "折扣为 NaN", discount: math.NaN(), quotaBefore: 1000},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			clean := map[string]interface{}{}
+			clean := model.NewLogOther()
 			appendModelDiscountInfo(clean, tt.discount, tt.quotaBefore)
-			assert.NotContains(t, clean, "discount")
-			assert.NotContains(t, clean, "original_quota")
+			assert.NotContains(t, clean.Snapshot(), "discount")
+			assert.NotContains(t, clean.Snapshot(), "original_quota")
 		})
 	}
 
-	// nil map 不应 panic。
+	// nil other 不应 panic。
 	appendModelDiscountInfo(nil, 0.8, 1000)
 }
 
@@ -151,7 +153,10 @@ func TestTaskUserDiscountFlowsThroughBillingSnapshot(t *testing.T) {
 		require.True(t, ok)
 		assert.Nil(t, clamp)
 		assert.Equal(t, baseQuota*2*8/10, quota)
-		assert.Contains(t, reason, "otherMultiplier=1.6000")
+		// main 架构：reason 是结构化 *common.Message，断言展示参数（0.8 用户折扣
+		// 与 seconds=2 合成 1.6000）而非旧的拼接字面串。
+		assert.Equal(t, "1.6000", reason.Params["other_multiplier"])
+		assert.Contains(t, reason.Error(), "other multiplier 1.6000")
 	})
 
 	t.Run("无折扣时结算不打折", func(t *testing.T) {
@@ -177,19 +182,19 @@ func TestTaskBillingOtherExposesUserDiscount(t *testing.T) {
 		relaycommon.OtherRatioUserDiscount: 0.85,
 	}
 
-	other := taskBillingOther(task)
+	other := taskBillingOther(task).Snapshot()
 	assert.Equal(t, 2.0, other["seconds"])
 	assert.Equal(t, 0.85, other[relaycommon.OtherRatioUserDiscount])
 	assert.InDelta(t, 0.85, other["discount"], 1e-9)
 
 	// 无折扣（或折扣为 1）时不写 discount，前端回退为 100%。
 	task.PrivateData.BillingContext.OtherRatios = map[string]float64{"seconds": 2}
-	assert.NotContains(t, taskBillingOther(task), "discount")
+	assert.NotContains(t, taskBillingOther(task).Snapshot(), "discount")
 
 	task.PrivateData.BillingContext.OtherRatios = map[string]float64{
 		relaycommon.OtherRatioUserDiscount: 1,
 	}
-	assert.NotContains(t, taskBillingOther(task), "discount")
+	assert.NotContains(t, taskBillingOther(task).Snapshot(), "discount")
 }
 
 // TestModelDiscountsPersistOnUserRow 校验折扣字段的读写与「通用更新路径不得覆盖折扣」：
@@ -301,7 +306,7 @@ func TestSettleDeltaLogCarriesDiscountOriginalQuota(t *testing.T) {
 	require.NoError(t, model.DB.Create(task).Error)
 
 	// 实际折后 125_000 → 退还差额 500_000
-	RecalculateTaskQuota(ctx, task, 125_000, "token重算", 0, 60_766)
+	RecalculateTaskQuotaWithUsage(ctx, task, 125_000, common.NewMessage("Recalculated from tokens"), 0, 60_766)
 
 	log := getLastLog(t)
 	require.NotNil(t, log)

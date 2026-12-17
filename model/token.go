@@ -3,7 +3,6 @@ package model
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -46,7 +45,36 @@ type Token struct {
 	VideoModel      string         `json:"video_model" gorm:"type:varchar(255);default:''"`
 	Video4K         bool           `json:"video_4k" gorm:"column:video_4k"`
 	CrossGroupRetry bool           `json:"cross_group_retry"` // 跨分组重试，仅auto分组有效
+	AutoGroups      string         `json:"-" gorm:"type:text"`
 	DeletedAt       gorm.DeletedAt `gorm:"index" json:"deleted_at"`
+	// 允许用此令牌查询所属用户的额度；新建令牌默认开启，已有令牌升级后保持关闭
+	AllowUserQuotaQuery bool   `json:"allow_user_quota_query"`
+	CacheExpiresAt      int64  `json:"-" gorm:"-"`
+	CacheMAC            string `json:"-" gorm:"-"`
+}
+
+func (token *Token) GetAutoGroups() ([]string, error) {
+	if token.AutoGroups == "" {
+		return nil, nil
+	}
+	var groups []string
+	if err := common.UnmarshalJsonStr(token.AutoGroups, &groups); err != nil {
+		return nil, err
+	}
+	return groups, nil
+}
+
+func (token *Token) SetAutoGroups(groups []string) error {
+	if len(groups) == 0 {
+		token.AutoGroups = ""
+		return nil
+	}
+	data, err := common.Marshal(groups)
+	if err != nil {
+		return err
+	}
+	token.AutoGroups = string(data)
+	return nil
 }
 
 func (token *Token) Clean() {
@@ -173,8 +201,8 @@ func (token *Token) GetIpLimits() []string {
 	if cleanIps == "" {
 		return ipLimits
 	}
-	ips := strings.Split(cleanIps, "\n")
-	for _, ip := range ips {
+	ips := strings.SplitSeq(cleanIps, "\n")
+	for ip := range ips {
 		ip = strings.TrimSpace(ip)
 		ip = strings.ReplaceAll(ip, ",", "")
 		if ip != "" {
@@ -234,20 +262,20 @@ func sanitizeLikePattern(input string) (string, error) {
 func validateLikePattern(input string) error {
 	// 1. 连续的 % 直接拒绝
 	if strings.Contains(input, "%%") {
-		return errors.New("搜索模式中不允许包含连续的 % 通配符")
+		return common.NewMessage("The search pattern cannot contain consecutive % wildcards")
 	}
 
 	// 2. 统计 % 数量，不得超过 2
 	count := strings.Count(input, "%")
 	if count > 2 {
-		return errors.New("搜索模式中最多允许包含 2 个 % 通配符")
+		return common.NewMessage("The search pattern can contain at most 2 % wildcards")
 	}
 
 	// 3. 含 % 时，去掉 % 后关键词长度必须 >= 2
 	if count > 0 {
 		stripped := strings.ReplaceAll(input, "%", "")
 		if len(stripped) < 2 {
-			return errors.New("使用模糊搜索时，关键词长度至少为 2 个字符")
+			return common.NewMessage("Fuzzy search keywords must be at least 2 characters long")
 		}
 	}
 
@@ -281,11 +309,11 @@ func SearchUserTokens(userId int, keyword string, token string, offset int, limi
 	if userId > 0 && hasFuzzy {
 		count, err := CountUserTokens(userId, false)
 		if err != nil {
-			common.SysLog("failed to count user tokens: " + err.Error())
-			return nil, 0, errors.New("获取令牌数量失败")
+			common.SysLog(common.LogText("failed to count user tokens: %s", err.Error()))
+			return nil, 0, common.NewMessage("Failed to get the token count")
 		}
 		if int(count) > maxTokens {
-			return nil, 0, errors.New("令牌数量超过上限，仅允许精确搜索，请勿使用 % 通配符")
+			return nil, 0, common.NewMessage("Token count exceeds the limit. Only exact search is allowed, do not use the % wildcard")
 		}
 	} else if userId <= 0 {
 		countCap = searchAllUsersHardCap
@@ -312,15 +340,15 @@ func SearchUserTokens(userId int, keyword string, token string, offset int, limi
 	// 先查匹配总数（用于分页，受上限保护，避免全表 COUNT）
 	err = baseQuery.Limit(countCap).Count(&total).Error
 	if err != nil {
-		common.SysError("failed to count search tokens: " + err.Error())
-		return nil, 0, errors.New("搜索令牌失败")
+		common.SysError(common.LogText("failed to count search tokens: %s", err.Error()))
+		return nil, 0, common.NewMessage("Failed to search tokens")
 	}
 
 	// 再分页查数据
 	err = baseQuery.Order("id desc").Offset(offset).Limit(limit).Find(&tokens).Error
 	if err != nil {
-		common.SysError("failed to search tokens: " + err.Error())
-		return nil, 0, errors.New("搜索令牌失败")
+		common.SysError(common.LogText("failed to search tokens: %s", err.Error()))
+		return nil, 0, common.NewMessage("Failed to search tokens")
 	}
 	return tokens, total, nil
 }
@@ -338,7 +366,7 @@ func checkTokenUsable(token *Token) error {
 		if !common.RedisEnabled {
 			token.Status = common.TokenStatusExpired
 			if err := token.SelectUpdate(); err != nil {
-				common.SysLog("failed to update token status" + err.Error())
+				common.SysLog(common.LogText("failed to update token status%s", err.Error()))
 			}
 		}
 		return ErrTokenInvalid
@@ -347,7 +375,7 @@ func checkTokenUsable(token *Token) error {
 		if !common.RedisEnabled {
 			token.Status = common.TokenStatusExhausted
 			if err := token.SelectUpdate(); err != nil {
-				common.SysLog("failed to update token status" + err.Error())
+				common.SysLog(common.LogText("failed to update token status%s", err.Error()))
 			}
 		}
 		return ErrTokenInvalid
@@ -366,7 +394,7 @@ func ValidateUserToken(key string) (token *Token, err error) {
 		}
 		return token, nil
 	}
-	common.SysLog("ValidateUserToken: failed to get token: " + err.Error())
+	common.SysLog(common.LogText("ValidateUserToken: failed to get token: %s", err.Error()))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrTokenInvalid
 	}
@@ -406,7 +434,7 @@ func ValidateTokenByAccessKey(ak string) (*Token, error) {
 
 func GetTokenByIds(id int, userId int) (*Token, error) {
 	if id == 0 || userId == 0 {
-		return nil, errors.New("id 或 userId 为空！")
+		return nil, common.NewMessage("Token ID or user ID is empty")
 	}
 	token := Token{Id: id, UserId: userId}
 	var err error = nil
@@ -416,18 +444,11 @@ func GetTokenByIds(id int, userId int) (*Token, error) {
 
 func GetTokenById(id int) (*Token, error) {
 	if id == 0 {
-		return nil, errors.New("id 为空！")
+		return nil, errors.New("token id is empty")
 	}
 	token := Token{Id: id}
 	var err error = nil
 	err = DB.First(&token, "id = ?", id).Error
-	if shouldUpdateRedis(true, err) {
-		gopool.Go(func() {
-			if err := cacheSetToken(token); err != nil {
-				common.SysLog("failed to update user status cache: " + err.Error())
-			}
-		})
-	}
 	return &token, err
 }
 
@@ -444,16 +465,6 @@ func GetTokenByIdIncludeDeleted(id int) (*Token, error) {
 }
 
 func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
-	defer func() {
-		// Update Redis cache asynchronously on successful DB read
-		if shouldUpdateRedis(fromDB, err) && token != nil {
-			gopool.Go(func() {
-				if err := cacheSetToken(*token); err != nil {
-					common.SysLog("failed to update user status cache: " + err.Error())
-				}
-			})
-		}
-	}()
 	if !fromDB && common.RedisEnabled {
 		// Try Redis first
 		token, err := cacheGetTokenByKey(key)
@@ -462,9 +473,18 @@ func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
 		}
 		// Don't return error - fall through to DB
 	}
-	fromDB = true
-	err = DB.Where(commonKeyCol+" = ?", key).First(&token).Error
-	return token, err
+	token = &Token{}
+	if err = DB.Where(commonKeyCol+" = ?", key).First(token).Error; err != nil {
+		return nil, err
+	}
+	if common.RedisEnabled {
+		// 用数据库快照初始化或修复元数据，Lua 保留正在使用的额度计数。
+		// 初始化失败不影响本次读取。
+		if _, cacheErr := cacheInitToken(*token); cacheErr != nil {
+			common.SysLog(common.LogText("failed to init token cache: %s", cacheErr.Error()))
+		}
+	}
+	return token, nil
 }
 
 func (token *Token) Insert() error {
@@ -475,49 +495,28 @@ func (token *Token) Insert() error {
 
 // Update Make sure your token's fields is completed, because this will update non-zero values
 func (token *Token) Update() (err error) {
-	defer func() {
-		if shouldUpdateRedis(true, err) {
-			gopool.Go(func() {
-				err := cacheSetToken(*token)
-				if err != nil {
-					common.SysLog("failed to update token cache: " + err.Error())
-				}
-			})
-		}
-	}()
-	err = DB.Model(token).Select("name", "status", "expired_time", "remain_quota", "unlimited_quota",
-		"model_limits_enabled", "model_limits", "allow_ips", "group", "channel_id", "cross_group_retry").Updates(token).Error
-	return err
+	// 写库前失效缓存并设置 fence，防止并发读者把过期快照重新写回缓存。
+	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
+		common.SysLog(common.LogText("failed to invalidate token cache before update: %s", cacheErr.Error()))
+	}
+	return DB.Model(token).Select("name", "status", "expired_time", "remain_quota", "unlimited_quota",
+		"model_limits_enabled", "model_limits", "allow_ips", "group", "channel_id", "cross_group_retry",
+		"auto_groups", "allow_user_quota_query").Updates(token).Error
 }
 
 func (token *Token) SelectUpdate() (err error) {
-	defer func() {
-		if shouldUpdateRedis(true, err) {
-			gopool.Go(func() {
-				err := cacheSetToken(*token)
-				if err != nil {
-					common.SysLog("failed to update token cache: " + err.Error())
-				}
-			})
-		}
-	}()
+	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
+		common.SysLog(common.LogText("failed to invalidate token cache before status update: %s", cacheErr.Error()))
+	}
 	// This can update zero values
 	return DB.Model(token).Select("accessed_time", "status").Updates(token).Error
 }
 
 func (token *Token) Delete() (err error) {
-	defer func() {
-		if shouldUpdateRedis(true, err) {
-			gopool.Go(func() {
-				err := cacheDeleteToken(token.Key)
-				if err != nil {
-					common.SysLog("failed to delete token cache: " + err.Error())
-				}
-			})
-		}
-	}()
-	err = DB.Delete(token).Error
-	return err
+	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
+		common.SysLog(common.LogText("failed to invalidate token cache before delete: %s", cacheErr.Error()))
+	}
+	return DB.Delete(token).Error
 }
 
 func (token *Token) IsModelLimitsEnabled() bool {
@@ -553,7 +552,7 @@ func DisableModelLimits(tokenId int) error {
 func DeleteTokenById(id int, userId int) (err error) {
 	// Why we need userId here? In case user want to delete other's token.
 	if id == 0 || userId == 0 {
-		return errors.New("id 或 userId 为空！")
+		return common.NewMessage("Token ID or user ID is empty")
 	}
 	token := Token{Id: id, UserId: userId}
 	err = DB.Where(token).First(&token).Error
@@ -565,13 +564,14 @@ func DeleteTokenById(id int, userId int) (err error) {
 
 func IncreaseTokenQuota(tokenId int, key string, quota int64) (err error) {
 	if quota < 0 {
-		return errors.New("quota 不能为负数！")
+		return errors.New("quota cannot be negative")
 	}
 	if common.RedisEnabled {
 		gopool.Go(func() {
-			err := cacheIncrTokenQuota(key, int64(quota))
-			if err != nil {
-				common.SysLog("failed to increase token quota: " + err.Error())
+			// 守卫式增量：哈希不存在时跳过，由下次读取从数据库水合，
+			// 绝不创建只有配额字段的残缺哈希。
+			if _, err := cacheApplyTokenQuotaDelta(tokenId, key, quota); err != nil {
+				common.SysLog(common.LogText("failed to increase token quota: %s", err.Error()))
 			}
 		})
 	}
@@ -584,7 +584,7 @@ func IncreaseTokenQuota(tokenId int, key string, quota int64) (err error) {
 
 func increaseTokenQuota(id int, quota int64) (err error) {
 	err = DB.Model(&Token{}).Where("id = ?", id).Updates(
-		map[string]interface{}{
+		map[string]any{
 			"remain_quota":  gorm.Expr("remain_quota + ?", quota),
 			"used_quota":    gorm.Expr("used_quota - ?", quota),
 			"accessed_time": common.GetTimestamp(),
@@ -595,7 +595,7 @@ func increaseTokenQuota(id int, quota int64) (err error) {
 
 func DecreaseTokenQuota(id int, key string, quota int64) (err error) {
 	if quota < 0 {
-		return errors.New("quota 不能为负数！")
+		return errors.New("quota cannot be negative")
 	}
 	if common.BatchUpdateEnabled {
 		// 批量模式：原子地检查余额并排队扣减（计入已排队的 delta）
@@ -606,8 +606,8 @@ func DecreaseTokenQuota(id int, key string, quota int64) (err error) {
 		// 后续读取令牌余额会拿到扣减前的旧值。
 		if common.RedisEnabled {
 			gopool.Go(func() {
-				if err := cacheDecrTokenQuota(key, int64(quota)); err != nil {
-					common.SysLog("failed to decrease token quota cache: " + err.Error())
+				if _, err := cacheApplyTokenQuotaDelta(id, key, -quota); err != nil {
+					common.SysLog(common.LogText("failed to decrease token quota: %s", err.Error()))
 				}
 			})
 		}
@@ -619,8 +619,8 @@ func DecreaseTokenQuota(id int, key string, quota int64) (err error) {
 	// DB 扣减成功后才更新 Redis 缓存
 	if common.RedisEnabled {
 		gopool.Go(func() {
-			if err := cacheDecrTokenQuota(key, int64(quota)); err != nil {
-				common.SysLog("failed to decrease token quota cache: " + err.Error())
+			if _, err := cacheApplyTokenQuotaDelta(id, key, -quota); err != nil {
+				common.SysLog(common.LogText("failed to decrease token quota: %s", err.Error()))
 			}
 		})
 	}
@@ -632,7 +632,7 @@ func DecreaseTokenQuota(id int, key string, quota int64) (err error) {
 func decreaseTokenQuota(id int, quota int64) error {
 	result := DB.Model(&Token{}).
 		Where("id = ? AND remain_quota >= ?", id, quota).
-		Updates(map[string]interface{}{
+		Updates(map[string]any{
 			"remain_quota":  gorm.Expr("remain_quota - ?", quota),
 			"used_quota":    gorm.Expr("used_quota + ?", quota),
 			"accessed_time": common.GetTimestamp(),
@@ -661,7 +661,7 @@ func CountUserTokens(userId int, includeDeleted bool) (int64, error) {
 // 仅供已完成管理员鉴权的代管入口使用，负值直接拒绝，避免误放大删除范围。
 func BatchDeleteTokens(ids []int, userId int) (int, error) {
 	if len(ids) == 0 {
-		return 0, errors.New("ids 不能为空！")
+		return 0, common.NewMessage("Token IDs cannot be empty")
 	}
 	if userId < 0 {
 		return 0, errors.New("userId 不能为负数！")
@@ -680,6 +680,9 @@ func BatchDeleteTokens(ids []int, userId int) (int, error) {
 		tx.Rollback()
 		return 0, err
 	}
+	if err := invalidateTokensCache(tokens); err != nil {
+		common.SysLog(common.LogText("failed to invalidate token cache before batch delete: %s", err.Error()))
+	}
 
 	if err := tx.Where(where, args...).Delete(&Token{}).Error; err != nil {
 		tx.Rollback()
@@ -688,14 +691,6 @@ func BatchDeleteTokens(ids []int, userId int) (int, error) {
 
 	if err := tx.Commit().Error; err != nil {
 		return 0, err
-	}
-
-	if common.RedisEnabled {
-		gopool.Go(func() {
-			for _, t := range tokens {
-				_ = cacheDeleteToken(t.Key)
-			}
-		})
 	}
 
 	return len(tokens), nil
@@ -724,9 +719,10 @@ func (token *Token) UpdateChannelBinding(channelId int) error {
 	token.ChannelId = channelId
 	if common.RedisEnabled {
 		gopool.Go(func() {
-			// RedisHSetField 仅在缓存键已存在时写入，不会凭空创建残缺缓存。
-			if err := cacheSetTokenField(token.Key, "ChannelId", strconv.Itoa(channelId)); err != nil {
-				common.SysLog("failed to update token channel cache: " + err.Error())
+			// ChannelId 参与缓存 MAC 签名，不能裸改单字段；失效后由下次
+			// 读取从数据库水合（fence 防止旧快照回填）。
+			if err := invalidateTokenCacheForMutation(token.Key); err != nil {
+				common.SysLog(common.LogText("failed to invalidate token cache before update: %s", err.Error()))
 			}
 		})
 	}
@@ -753,7 +749,7 @@ func InvalidateUserTokensCache(userId int) error {
 		return nil
 	}
 	if userId <= 0 {
-		return errors.New("userId 无效")
+		return errors.New("invalid user id")
 	}
 	var tokens []Token
 	if err := DB.Unscoped().
@@ -762,12 +758,19 @@ func InvalidateUserTokensCache(userId int) error {
 		Find(&tokens).Error; err != nil {
 		return err
 	}
+	return invalidateTokensCache(tokens)
+}
+
+func invalidateTokensCache(tokens []Token) error {
+	if !common.RedisEnabled {
+		return nil
+	}
 	var firstErr error
 	for _, t := range tokens {
 		if t.Key == "" {
 			continue
 		}
-		if err := cacheDeleteToken(t.Key); err != nil && firstErr == nil {
+		if err := invalidateTokenCacheForMutation(t.Key); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

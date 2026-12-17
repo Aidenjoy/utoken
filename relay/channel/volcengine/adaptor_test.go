@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
-	"github.com/QuantumNous/new-api/types"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -361,18 +361,14 @@ func TestConvertRequestInlinesKimiToolSchemaRefsChat(t *testing.T) {
 			Type: "function",
 			Function: dto.FunctionRequest{
 				Name: "capture",
-				Parameters: map[string]any{
+				Parameters: common.RawMessage(`{
 					"type": "object",
-					"properties": map[string]any{
-						"steps": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"$ref": "#/$defs/Step"}},
-					},
-					"required": []any{"steps"},
-					"$defs": map[string]any{
-						"Step": map[string]any{"oneOf": []any{
-							map[string]any{"type": "object", "properties": map[string]any{"kind": map[string]any{"type": "string", "enum": []any{"click"}}}, "required": []any{"kind"}},
-						}},
-					},
-				},
+					"properties": {"steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/Step"}}},
+					"required": ["steps"],
+					"$defs": {"Step": {"oneOf": [
+						{"type": "object", "properties": {"kind": {"type": "string", "enum": ["click"]}}, "required": ["kind"]}
+					]}}
+				}`),
 			},
 		}},
 	}

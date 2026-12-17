@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 )
 
 var ErrNoVideoKeyChannel = errors.New("当前模型和分辨率暂无可用渠道，请联系管理员")

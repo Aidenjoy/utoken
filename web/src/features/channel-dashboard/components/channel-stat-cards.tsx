@@ -51,6 +51,26 @@ interface ChannelStatCardsProps {
   loading: boolean
 }
 
+/**
+ * StatCard 的 tone 由上游 main 重命名：`'rose' | 'teal' | 'gray'` →
+ * `'accent-1' | 'accent-2' | 'accent-3'`（见
+ * `web/src/features/dashboard/components/ui/stat-card.tsx`，色值改由
+ * `--overview-accent-*` 主题令牌驱动，默认主题为蓝 250 / 青 200 / 紫 280）。
+ * channel-dashboard 是本地独有 feature，未跟随重命名，这里在消费侧做最小映射，
+ * 不改上游 StatCard 的 API。StatCardTone 未被导出，故内联同一联合类型。
+ * 按色相距离取最接近值：teal(青绿)→accent-2(cyan)、
+ * rose(红)→accent-3(violet，三档中距红最近)；accent 调色板已无中性色，
+ * gray 取剩下的 accent-1，保证同一张卡片上 rose/gray 切换仍可区分。
+ */
+const STAT_CARD_TONE: Record<
+  'rose' | 'teal' | 'gray',
+  'accent-1' | 'accent-2' | 'accent-3'
+> = {
+  teal: 'accent-2',
+  rose: 'accent-3',
+  gray: 'accent-1',
+}
+
 interface DeltaChipProps {
   delta: number | null
   /** 利润率环比以百分点展示，追加单位文案。 */
@@ -207,7 +227,7 @@ export function ChannelStatCards(props: ChannelStatCardsProps) {
               value={card.value}
               description={card.description}
               icon={card.icon}
-              tone={card.tone}
+              tone={STAT_CARD_TONE[card.tone]}
               details={card.details}
               loading={props.loading}
               action={

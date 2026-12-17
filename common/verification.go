@@ -2,6 +2,7 @@ package common
 
 import (
 	crand "crypto/rand"
+	"crypto/subtle"
 	"math/big"
 	"strconv"
 	"strings"
@@ -154,7 +155,7 @@ func matchCodes(entries []verificationValue, code string, now time.Time) bool {
 		if int(now.Sub(entry.Time).Seconds()) >= verificationValidSeconds() {
 			continue
 		}
-		if entry.Code == code {
+		if subtle.ConstantTimeCompare([]byte(entry.Code), []byte(code)) == 1 {
 			return true
 		}
 	}
@@ -183,6 +184,72 @@ func matchMemoryCodes(storeKey string, code string) bool {
 	verificationMutex.Lock()
 	defer verificationMutex.Unlock()
 	return matchCodes(verificationMap[storeKey], code, time.Now())
+}
+
+// ConsumeCodeWithKey 校验并原子作废单个验证码，避免并发请求重放同一码。
+// 多码并存时只作废命中的那一条，其余仍在有效期内的码不受影响。
+func ConsumeCodeWithKey(key string, code string, purpose string) bool {
+	storeKey := purpose + key
+	if RedisEnabled && consumeRedisCode(storeKey, code) {
+		consumeMemoryCode(storeKey, code)
+		return true
+	}
+	if consumeMemoryCode(storeKey, code) {
+		if RedisEnabled {
+			consumeRedisCode(storeKey, code)
+		}
+		return true
+	}
+	return false
+}
+
+func consumeMemoryCode(storeKey string, code string) bool {
+	verificationMutex.Lock()
+	defer verificationMutex.Unlock()
+	entries, consumed := consumeCode(verificationMap[storeKey], code, time.Now())
+	if !consumed {
+		return false
+	}
+	if len(entries) == 0 {
+		delete(verificationMap, storeKey)
+	} else {
+		verificationMap[storeKey] = entries
+	}
+	return true
+}
+
+func consumeRedisCode(storeKey string, code string) bool {
+	redisKey := verificationCodeKeyPrefix + storeKey
+	raw, err := RedisGet(redisKey)
+	if err != nil || raw == "" {
+		return false
+	}
+	var entries []verificationValue
+	if err := UnmarshalJsonStr(raw, &entries); err != nil {
+		return false
+	}
+	entries, consumed := consumeCode(entries, code, time.Now())
+	if !consumed {
+		return false
+	}
+	if len(entries) == 0 {
+		_ = RedisDel(redisKey)
+		return true
+	}
+	if raw, err := Marshal(entries); err == nil {
+		_ = RedisSet(redisKey, string(raw), time.Duration(verificationValidSeconds())*time.Second)
+	}
+	return true
+}
+
+func consumeCode(entries []verificationValue, code string, now time.Time) ([]verificationValue, bool) {
+	entries = pruneExpiredCodes(entries, now)
+	for i, entry := range entries {
+		if subtle.ConstantTimeCompare([]byte(entry.Code), []byte(code)) == 1 {
+			return append(entries[:i:i], entries[i+1:]...), true
+		}
+	}
+	return entries, false
 }
 
 // no lock inside, so the caller must lock the verificationMap before calling!

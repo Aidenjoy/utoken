@@ -65,7 +65,7 @@ export function DirectorSettingsPage() {
 
   const modelsQuery = useQuery({
     queryKey: ['director', 'user-models'],
-    queryFn: getUserModels,
+    queryFn: () => getUserModels(),
   })
 
   const tokensQuery = useQuery({
@@ -271,7 +271,7 @@ export function DirectorSettingsPage() {
         queryClient.invalidateQueries({ queryKey: ['director', 'settings'] })
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const isPending =

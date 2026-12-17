@@ -134,7 +134,7 @@ export function EpisodeDialog(props: EpisodeDialogProps) {
         props.onSaved()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const handleSubmit = () => {

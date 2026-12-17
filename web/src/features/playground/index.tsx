@@ -227,6 +227,7 @@ function PlaygroundContent(props: {
       {/* Input area: center content and constrain to the same container width */}
       <div className='mx-auto w-full max-w-4xl shrink-0'>
         <PlaygroundInput
+          config={config}
           disabled={isGenerating || isLoadingMessages || history?.moreMessages}
           groups={groups}
           groupValue={config.group}
@@ -235,9 +236,12 @@ function PlaygroundContent(props: {
           isModelLoading={isLoadingModels}
           modelValue={config.model}
           models={channelModels}
+          onConfigChange={updateConfig}
           onGroupChange={(value) => updateConfig('group', value)}
           onClearMessages={handleClearMessages}
           onModelChange={(value) => updateConfig('model', value)}
+          onParameterEnabledChange={updateParameterEnabled}
+          parameterEnabled={parameterEnabled}
           onStop={stopGeneration}
           onSubmit={handleSendMessage}
           hasMessages={messages.length > 0}

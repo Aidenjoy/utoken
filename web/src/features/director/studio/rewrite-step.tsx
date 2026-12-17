@@ -61,7 +61,7 @@ export function RewriteStep(props: RewriteStepProps) {
         props.onSaved()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const saveMutation = useMutation({
@@ -76,7 +76,7 @@ export function RewriteStep(props: RewriteStepProps) {
         props.onSaved()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const busy =

@@ -18,34 +18,28 @@
     />
 
     <meta name="theme-color" content="#ffffff" />
-    <!-- 首屏防闪烁：在样式/JS 加载前按 cookie（默认 light）写入 html.dark/light，
-         与 src/context/theme-provider.tsx 的 DEFAULT_THEME / cookie 名保持一致。 -->
+    <!-- 首屏防闪烁：在样式/JS 加载前按 localStorage 里的主题偏好写入 html.dark/light，
+         与 src/context/theme-provider.tsx 的 DEFAULT_THEME（偏好缺失时保持 light）、
+         src/lib/theme-storage.ts 的 THEME_STORAGE_KEYS.mode 保持一致。 -->
     <script>
       ;(function () {
+        var stored = ''
         try {
-          var stored = (document.cookie.match(
-            /(?:^|;\s*)vite-ui-theme-v3=([^;]*)/
-          ) || [])[1]
-          var theme =
-            stored === 'light' || stored === 'dark' || stored === 'system'
-              ? stored
-              : 'light'
-          var resolved = theme
-          if (theme === 'system') {
-            var prefersDark =
-              window.matchMedia &&
-              window.matchMedia('(prefers-color-scheme: dark)').matches
-            resolved = prefersDark ? 'dark' : 'light'
-          }
-          document.documentElement.classList.add(resolved)
-          var meta = document.querySelector('meta[name="theme-color"]')
-          if (meta) {
-            meta.setAttribute(
-              'content',
-              resolved === 'dark' ? '#222326' : '#ffffff'
-            )
-          }
+          stored = localStorage.getItem('newapi:theme:v1:mode') || ''
         } catch (e) {}
+        var theme = stored
+        if (theme === 'system') {
+          theme = window.matchMedia('(prefers-color-scheme: dark)').matches
+            ? 'dark'
+            : 'light'
+        } else if (theme !== 'dark' && theme !== 'light') {
+          theme = 'light'
+        }
+        document.documentElement.classList.add(theme)
+        var meta = document.querySelector('meta[name="theme-color"]')
+        if (meta) {
+          meta.setAttribute('content', theme === 'dark' ? '#222326' : '#ffffff')
+        }
       })()
     </script>
     <!-- 老内核浏览器（不认 @layer/oklch/svh，如部分国产 OEM 浏览器旧 WebView）

@@ -132,7 +132,7 @@ export function DirectorListPage(props: DirectorListPageProps) {
         })
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const renderProjects = () => {

@@ -142,7 +142,7 @@ export function ProjectDialog(props: ProjectDialogProps) {
         props.onSaved()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const handleSubmit = () => {
@@ -162,7 +162,7 @@ export function ProjectDialog(props: ProjectDialogProps) {
         toast.success(t('Uploaded'))
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const handleCoverChange = (e: React.ChangeEvent<HTMLInputElement>) => {

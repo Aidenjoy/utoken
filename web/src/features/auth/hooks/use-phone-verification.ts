@@ -25,15 +25,12 @@ import { useCountdown } from '@/hooks/use-countdown'
 import { sendPhoneVerification } from '../api'
 import { EMAIL_VERIFICATION_COUNTDOWN } from '../constants'
 
-interface UsePhoneVerificationOptions {
-  turnstileToken?: string
-  validateTurnstile?: () => boolean
-}
-
 /**
  * Hook for managing phone (SMS) verification code sending
  */
-export function usePhoneVerification(options?: UsePhoneVerificationOptions) {
+export function usePhoneVerification(
+  consumeTurnstileToken: () => string | null
+) {
   const [isSending, setIsSending] = useState(false)
   const {
     secondsLeft,
@@ -50,14 +47,13 @@ export function usePhoneVerification(options?: UsePhoneVerificationOptions) {
       return false
     }
 
-    // Validate turnstile if validation function is provided
-    if (options?.validateTurnstile && !options.validateTurnstile()) {
-      return false
-    }
+    // Siteverify consumes the token even when the SMS request afterwards fails.
+    const turnstileToken = consumeTurnstileToken()
+    if (turnstileToken === null) return false
 
     setIsSending(true)
     try {
-      const res = await sendPhoneVerification(phone, options?.turnstileToken)
+      const res = await sendPhoneVerification(phone, turnstileToken)
       if (res?.success) {
         startCountdown()
         toast.success(i18next.t('Verification SMS sent'))

@@ -16,36 +16,36 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { AxiosError } from 'axios'
-import i18next from 'i18next'
 import { toast } from 'sonner'
 
-export function handleServerError(error: unknown) {
-  // eslint-disable-next-line no-console
-  console.log(error)
+import {
+  getServerErrorMessage,
+  getServerErrorSources,
+  isServerErrorCancelled,
+} from './server-error-message'
 
-  let errMsg = i18next.t('Something went wrong!')
+const reportedErrors = new WeakSet<object>()
 
-  if (
-    error &&
-    typeof error === 'object' &&
-    'status' in error &&
-    Number(error.status) === 204
-  ) {
-    errMsg = i18next.t('Content not found.')
+/** Also used when a failure has already been presented inline. */
+export function markServerErrorHandled(error: unknown): void {
+  for (const source of getServerErrorSources(error)) reportedErrors.add(source)
+}
+
+export function handleServerError(
+  error: unknown,
+  fallbackMessage?: string,
+  presentation?: { title: string; description?: string }
+): void {
+  if (isServerErrorCancelled(error)) return
+  const sources = getServerErrorSources(error)
+  const reported = sources.some((source) => reportedErrors.has(source))
+  markServerErrorHandled(error)
+  if (reported) return
+  const message =
+    presentation?.title || getServerErrorMessage(error, fallbackMessage)
+  if (presentation?.description) {
+    toast.error(message, { description: presentation.description })
+  } else {
+    toast.error(message)
   }
-
-  if (error instanceof AxiosError && error.response) {
-    // HTTP 错误已由 lib/api.ts 全局响应拦截器统一 toast（含网关 504 等 HTML 响应）；
-    // 未跳过全局处理时这里直接返回，避免同一错误弹出两个重复/空内容的提示
-    if (!error.config?.skipErrorHandler) {
-      return
-    }
-    const data = error.response.data as
-      | { title?: string; message?: string }
-      | undefined
-    errMsg = data?.title || data?.message || error.message || errMsg
-  }
-
-  toast.error(errMsg)
 }

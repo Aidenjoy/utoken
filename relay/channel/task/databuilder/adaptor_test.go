@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
 
@@ -111,7 +112,7 @@ func TestBuildRequestHeaderRejectsPlainKey(t *testing.T) {
 
 func TestFetchTaskRejectsInvalidKey(t *testing.T) {
 	a := &TaskAdaptor{}
-	_, err := a.FetchTask("", "no-separator", map[string]any{"task_id": "t-1"}, "")
+	_, err := a.FetchTask("", "no-separator", &model.Task{TaskID: "t-1"}, "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "expected 'ak|sk'")
 }

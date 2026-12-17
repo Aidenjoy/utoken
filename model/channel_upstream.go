@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 
 	"gorm.io/gorm"
 )
@@ -137,8 +137,8 @@ type ChannelUpstreamBillingStatus struct {
 	Mode                 string  `json:"mode"`
 	TrialQuotaUSD        float64 `json:"trial_quota_usd"`
 	TrialQuotaQuota      int64   `json:"trial_quota_quota"`
-	CommercialAt         int64   `json:"commercial_at"`  // 时间模式配置的转商用时刻
-	ConvertedAt          int64   `json:"converted_at"`   // 额度模式实际转正时刻（0=未转正）
+	CommercialAt         int64   `json:"commercial_at"` // 时间模式配置的转商用时刻
+	ConvertedAt          int64   `json:"converted_at"`  // 额度模式实际转正时刻（0=未转正）
 	TrialCostQuota       int64   `json:"trial_cost_quota"`
 	PaidCostQuota        int64   `json:"paid_cost_quota"`
 	RechargeTotalQuota   int64   `json:"recharge_total_quota"`
@@ -229,7 +229,7 @@ func ListChannelUpstreamReconciliations(channelId int) ([]ChannelUpstreamReconci
 }
 
 // EstimateRecentChannelUpstreamCost 估算渠道最近 windowSeconds 内的上游成本
-//（quota 口径），供对账容差按消耗速率推算时间差损耗。复用 SQL 侧聚合桶，
+// （quota 口径），供对账容差按消耗速率推算时间差损耗。复用 SQL 侧聚合桶，
 // 单价在渠道×模型内恒定，桶级合计乘单价与逐行累加等价。
 func EstimateRecentChannelUpstreamCost(channelId int, windowSeconds int64) (int64, error) {
 	buckets, err := fetchChannelBillingBuckets(ChannelBillingFilter{
@@ -265,9 +265,9 @@ func channelBillingTrialCutoffs(channelIds []int) (map[int]int64, error) {
 		tx = tx.Where("id IN ?", channelIds)
 	}
 	var rows []struct {
-		Id                   int           `gorm:"column:id"`
+		Id                   int            `gorm:"column:id"`
 		Settings             sql.NullString `gorm:"column:settings"`
-		UpstreamCommercialAt int64         `gorm:"column:upstream_commercial_at"`
+		UpstreamCommercialAt int64          `gorm:"column:upstream_commercial_at"`
 	}
 	if err := tx.Find(&rows).Error; err != nil {
 		return nil, err

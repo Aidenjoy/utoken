@@ -96,6 +96,8 @@ func TestRecordTaskBillingLogRefundKeepsSnapshotSign(t *testing.T) {
 	})
 
 	submit := int64(1_700_000_000)
+	refundOther := NewLogOther()
+	refundOther.SetAdmin("upstream_paid_quota", int64(-30))
 	RecordTaskBillingLog(RecordTaskBillingLogParams{
 		UserId:             1,
 		LogType:            LogTypeRefund,
@@ -106,7 +108,7 @@ func TestRecordTaskBillingLogRefundKeepsSnapshotSign(t *testing.T) {
 		NodeName:           "node-a",
 		QuotaDataCreatedAt: submit + 10,
 		CreatedAt:          submit + 7200,
-		Other:              map[string]interface{}{"admin_info": map[string]interface{}{"upstream_paid_quota": -30}},
+		Other:              refundOther,
 	})
 	SaveQuotaDataCache()
 

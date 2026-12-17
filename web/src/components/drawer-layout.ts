@@ -16,8 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createElement, type ReactNode } from 'react'
+import { createElement, type ReactNode, type Ref } from 'react'
 
+import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { cn } from '@/lib/utils'
 
 export const sideDrawerContentClassName = (className?: string) =>
@@ -59,10 +60,14 @@ export const sideDrawerSwitchItemClassName = (className?: string) =>
 export function SideDrawerSection(props: {
   children: ReactNode
   className?: string
+  ref?: Ref<HTMLElement>
 }) {
   return createElement(
     'section',
-    { className: sideDrawerSectionClassName(props.className) },
+    {
+      className: sideDrawerSectionClassName(props.className),
+      ref: props.ref,
+    },
     props.children
   )
 }
@@ -71,6 +76,7 @@ export function SideDrawerSectionHeader(props: {
   title: ReactNode
   description?: ReactNode
   icon?: ReactNode
+  iconTone?: IconBadgeTone
   className?: string
 }) {
   return createElement(
@@ -78,11 +84,8 @@ export function SideDrawerSectionHeader(props: {
     { className: cn('flex items-start gap-3', props.className) },
     props.icon
       ? createElement(
-          'span',
-          {
-            className:
-              'bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md',
-          },
+          IconBadge,
+          { tone: props.iconTone, size: 'md' },
           props.icon
         )
       : null,

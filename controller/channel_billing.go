@@ -11,9 +11,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 
 	"github.com/gin-gonic/gin"
 )
@@ -374,7 +374,7 @@ type reconcileChannelUpstreamRequest struct {
 
 // ReconcileChannelUpstreamBilling 对账（盘点）：录入上游真实余额与本地推算余额
 // 对比。preview=true 只返回对比结果不落库；正式提交时差额超出容差必须填写备注
-//（少了是亏损，多了是溢出），容差随流水快照留档。
+// （少了是亏损，多了是溢出），容差随流水快照留档。
 func ReconcileChannelUpstreamBilling(c *gin.Context) {
 	var req reconcileChannelUpstreamRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {

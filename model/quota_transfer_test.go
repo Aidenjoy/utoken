@@ -229,9 +229,9 @@ func seedOnlineTopup(t *testing.T, userId int, quota int64, createdAt int64) {
 
 // seedAdjustAudit 模拟管理员后台调额留下的管理审计日志。线下调额没有独立台账表，
 // 账单中心只能从审计参数还原，所以参数结构必须与 recordManageAudit 写入的完全一致。
-func seedAdjustAudit(t *testing.T, operatorId int, action string, params map[string]interface{}) {
+func seedAdjustAudit(t *testing.T, operatorId int, action string, params map[string]any) {
 	t.Helper()
-	RecordOperationAuditLog(operatorId, action, "127.0.0.1", action, params, nil, nil)
+	RecordOperationAuditLog(operatorId, common.RoleAdminUser, action, "127.0.0.1", action, params, nil, nil)
 }
 
 // TestGetBillingRechargeRecordsSeparatesFundingOrigins 锁定账单中心的对账口径。

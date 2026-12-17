@@ -22,6 +22,7 @@ import {
   Edit,
   Power,
   PowerOff,
+  ExternalLink,
   ArrowRightLeft,
   Copy,
   Link,
@@ -44,20 +45,38 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import type { SystemStatus } from '@/features/auth/types'
+import { useStatus } from '@/hooks/use-status'
+import { getUserModels } from '@/lib/api'
 import { encodeChannelConnectionInfo } from '@/lib/channel-connection-info'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
+import { handleServerError } from '@/lib/handle-server-error'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { updateApiKeyStatus } from '../api'
 import { API_KEY_STATUS, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
+import { buildAstrLinkImportUrl, getAstrLinkModelGroups } from '../lib'
 import { apiKeySchema } from '../types'
 import { useApiKeys } from './api-keys-provider'
 
-function getServerAddress(): string {
+/**
+ * fork 契约：本仓库的密钥行菜单不加载 chat-presets（上游 main 复用
+ * useChatPresets().serverAddress），因此这里自己解析服务地址。解析优先级对齐上游：
+ * 先取 /api/status 响应里的 server_address，再回退到本地缓存快照，最后才是当前站点。
+ */
+function getServerAddress(status?: SystemStatus | null): string {
+  const fromStatus =
+    (status?.server_address as string | undefined) ??
+    (status?.serverAddress as string | undefined) ??
+    status?.data?.server_address ??
+    (status?.data as Record<string, unknown> | undefined)?.serverAddress
+  if (typeof fromStatus === 'string' && fromStatus) return fromStatus
+
   try {
     const raw = localStorage.getItem('status')
     if (raw) {
-      const status = JSON.parse(raw)
-      if (status.server_address) return status.server_address as string
+      const cached = JSON.parse(raw)
+      if (cached.server_address) return cached.server_address as string
     }
   } catch {
     /* empty */
@@ -80,37 +99,109 @@ export function DataTableRowActions<TData>({
     triggerRefresh,
     setResolvedKey,
     resolveRealKey,
-    resolvedKeys,
     loadingKeys,
     canManage,
   } = useApiKeys()
   const isEnabled = apiKey.status === API_KEY_STATUS.ENABLED
+  const { status } = useStatus()
+  const userGroup = useAuthStore((s) => s.auth.user?.group) ?? ''
+  const serverAddress = getServerAddress(status)
+  const systemName =
+    (typeof status?.system_name === 'string' && status.system_name) ||
+    (typeof status?.data?.system_name === 'string' &&
+      status.data.system_name) ||
+    ''
   const [isTogglingStatus, setIsTogglingStatus] = useState(false)
-  const resolvedRealKey = resolvedKeys[apiKey.id]
+  const [isOpeningAstrLink, setIsOpeningAstrLink] = useState(false)
   const isRealKeyLoading = Boolean(loadingKeys[apiKey.id])
 
   const toggleLabel = isEnabled ? t('Disable') : t('Enable')
 
-  const handleMenuOpenChange = useCallback(
-    (open: boolean) => {
-      if (open && !resolvedRealKey && !isRealKeyLoading) {
-        void resolveRealKey(apiKey.id)
-      }
-    },
-    [apiKey.id, isRealKeyLoading, resolvedRealKey, resolveRealKey]
-  )
+  const handleOpenAstrLink = useCallback(async () => {
+    if (isOpeningAstrLink) return
+    setIsOpeningAstrLink(true)
+    try {
+      const hasExplicitLimits =
+        apiKey.model_limits_enabled &&
+        Boolean(apiKey.model_limits?.split(',').some((item) => item.trim()))
 
-  const getCachedRealKey = useCallback(() => {
-    if (resolvedRealKey) return resolvedRealKey
-    void resolveRealKey(apiKey.id)
-    toast.info(t('API key is loading, please try again in a moment'))
-    return null
-  }, [apiKey.id, resolvedRealKey, resolveRealKey, t])
+      let modelsPromise: Promise<string[]>
+      if (hasExplicitLimits) {
+        modelsPromise = Promise.resolve([])
+      } else {
+        const groups = getAstrLinkModelGroups({
+          tokenGroup: apiKey.group,
+          autoGroups: apiKey.auto_groups,
+          userGroup,
+        })
+        const request =
+          groups === null
+            ? getUserModels().then((res) => [res])
+            : Promise.all(groups.map((group) => getUserModels(group)))
+        modelsPromise = request
+          .then((results) =>
+            results.flatMap((res) =>
+              res.success && Array.isArray(res.data) ? res.data : []
+            )
+          )
+          .catch(() => [])
+      }
+
+      const [realKey, fetchedModels] = await Promise.all([
+        resolveRealKey(apiKey.id),
+        modelsPromise,
+      ])
+      if (!realKey) return
+
+      const fallbackOrigin =
+        typeof window !== 'undefined' ? window.location.origin : undefined
+      const astrLinkUrl = buildAstrLinkImportUrl({
+        serverAddress,
+        apiKey: realKey,
+        systemName,
+        tokenName: apiKey.name,
+        models: fetchedModels,
+        modelLimitsEnabled: apiKey.model_limits_enabled,
+        modelLimits: apiKey.model_limits,
+        fallbackOrigin,
+      })
+
+      if (!astrLinkUrl) {
+        toast.error(
+          t('Invalid AstrLink import link. Please contact your administrator.')
+        )
+        return
+      }
+
+      if (typeof window === 'undefined') return
+
+      try {
+        window.open(astrLinkUrl, '_blank', 'noopener')
+      } catch {
+        window.location.href = astrLinkUrl
+      }
+    } finally {
+      setIsOpeningAstrLink(false)
+    }
+  }, [
+    isOpeningAstrLink,
+    resolveRealKey,
+    apiKey.id,
+    apiKey.name,
+    apiKey.group,
+    apiKey.auto_groups,
+    apiKey.model_limits_enabled,
+    apiKey.model_limits,
+    userGroup,
+    serverAddress,
+    systemName,
+    t,
+  ])
 
   const handleToggleStatus = async (
-    e?: React.MouseEvent<HTMLButtonElement>
+    event?: React.MouseEvent<HTMLButtonElement>
   ) => {
-    e?.stopPropagation()
+    event?.stopPropagation()
     const newStatus = isEnabled
       ? API_KEY_STATUS.DISABLED
       : API_KEY_STATUS.ENABLED
@@ -125,10 +216,10 @@ export function DataTableRowActions<TData>({
         toast.success(message)
         triggerRefresh()
       } else {
-        toast.error(result.message || t(ERROR_MESSAGES.STATUS_UPDATE_FAILED))
+        handleServerError(result, t(ERROR_MESSAGES.STATUS_UPDATE_FAILED))
       }
-    } catch {
-      toast.error(t(ERROR_MESSAGES.UNEXPECTED))
+    } catch (error) {
+      handleServerError(error, t(ERROR_MESSAGES.UNEXPECTED))
     } finally {
       setIsTogglingStatus(false)
     }
@@ -205,11 +296,11 @@ export function DataTableRowActions<TData>({
         ariaLabel={t('Open menu')}
         contentClassName='w-[200px]'
         modal={false}
-        onOpenChange={handleMenuOpenChange}
       >
         <DropdownMenuItem
+          disabled={isRealKeyLoading}
           onClick={async () => {
-            const realKey = getCachedRealKey()
+            const realKey = await resolveRealKey(apiKey.id)
             if (!realKey) return
             const ok = await copyToClipboard(realKey)
             if (ok) toast.success(t('Copied'))
@@ -221,12 +312,13 @@ export function DataTableRowActions<TData>({
           </DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuItem
+          disabled={isRealKeyLoading}
           onClick={async () => {
-            const realKey = getCachedRealKey()
+            const realKey = await resolveRealKey(apiKey.id)
             if (!realKey) return
             const connStr = encodeChannelConnectionInfo(
               realKey,
-              getServerAddress()
+              getServerAddress(status)
             )
             const ok = await copyToClipboard(connStr)
             if (ok) toast.success(t('Copied'))
@@ -239,6 +331,16 @@ export function DataTableRowActions<TData>({
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
+          disabled={isRealKeyLoading || isOpeningAstrLink}
+          onClick={handleOpenAstrLink}
+        >
+          {t('AstrLink')}
+          <DropdownMenuShortcut>
+            <ExternalLink size={16} aria-hidden='true' />
+          </DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={isRealKeyLoading}
           onClick={async () => {
             const realKey = await resolveRealKey(apiKey.id)
             if (!realKey) return

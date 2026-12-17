@@ -356,8 +356,8 @@ func ApplyChannelCredit(channelId int, receivable int64, restoreDeducted *int64)
 		}
 		return tx.Model(&Channel{}).Where("id = ?", channelId).
 			Updates(map[string]any{
-				"channel_receivable_total": newReceivable,
-				"channel_credit_used_total":  newUsed,
+				"channel_receivable_total":  newReceivable,
+				"channel_credit_used_total": newUsed,
 			}).Error
 	})
 	return deducted, err
@@ -382,8 +382,8 @@ func FinalizeChannelCreditReset(channelId int, receivableCum, deductedCum int64,
 		}
 		return tx.Model(&Channel{}).Where("id = ?", channelId).
 			Updates(map[string]any{
-				"channel_receivable_total": receivableCum + tailReceivable,
-				"channel_credit_used_total":  deductedCum + tailDeducted,
+				"channel_receivable_total":  receivableCum + tailReceivable,
+				"channel_credit_used_total": deductedCum + tailDeducted,
 			}).Error
 	})
 }

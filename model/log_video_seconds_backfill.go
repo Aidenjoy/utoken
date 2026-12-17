@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	relaycommon "github.com/QuantumNous/new-api/relay/common"
 )
 
 // backfillLogVideoSeconds 为历史任务消耗/退款行回填视频计费秒数（other.video_seconds）。
@@ -62,7 +61,7 @@ func backfillLogVideoSeconds() error {
 // taskSnapshotVideoSeconds 从任务上游响应快照（tasks.data）提取视频计费秒数：
 // volc seedance 顶层 duration 优先、中转站 resultSummary.duration 兜底，ali wan 取
 // usage.duration。容忍数字字符串（部分中转站把数字字段降级为字符串）；缺失/非法
-// 记 0；荒谬值钳制到 MaxTaskDurationSeconds（与计费同一上限，防上游伪造）。
+// 记 0；荒谬值钳制到 common.MaxTaskDurationSeconds（与计费同一上限，防上游伪造）。
 func taskSnapshotVideoSeconds(data []byte) float64 {
 	if len(data) == 0 {
 		return 0
@@ -91,7 +90,7 @@ func taskSnapshotVideoSeconds(data []byte) float64 {
 			seconds, _ = strconv.ParseFloat(strings.TrimSpace(s), 64)
 		}
 		if seconds > 0 {
-			return math.Min(seconds, float64(relaycommon.MaxTaskDurationSeconds))
+			return math.Min(seconds, float64(common.MaxTaskDurationSeconds))
 		}
 	}
 	return 0

@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 )
 
 // 方舟 content 数组协议（Playground 同源客户端）→ 统一任务协议转换。
@@ -45,13 +45,13 @@ type arkContentItem struct {
 }
 
 type arkTaskBody struct {
-	Model         string           `json:"model"`
-	Content       []arkContentItem `json:"content"`
-	Resolution    string           `json:"resolution"`
-	Ratio         string           `json:"ratio"`
-	Duration      *dto.IntValue    `json:"duration"`
-	GenerateAudio *dto.BoolValue   `json:"generate_audio"`
-	Watermark     *dto.BoolValue   `json:"watermark"`
+	Model         string            `json:"model"`
+	Content       []arkContentItem  `json:"content"`
+	Resolution    string            `json:"resolution"`
+	Ratio         string            `json:"ratio"`
+	Duration      *kitdto.IntValue  `json:"duration"`
+	GenerateAudio *kitdto.BoolValue `json:"generate_audio"`
+	Watermark     *kitdto.BoolValue `json:"watermark"`
 }
 
 // ConvertArkTaskBody 识别方舟 content 协议体并转换为统一协议体。
@@ -155,8 +155,8 @@ func ConvertArkTaskBody(raw []byte) (unified []byte, isArk bool, err error) {
 	parameters := map[string]any{}
 	if req.Duration != nil {
 		duration := int(*req.Duration)
-		if duration < -1 || duration > relaycommon.MaxTaskDurationSeconds {
-			return nil, true, fmt.Errorf("duration must be -1 (smart duration) or between 0 and %d", relaycommon.MaxTaskDurationSeconds)
+		if duration < -1 || duration > common.MaxTaskDurationSeconds {
+			return nil, true, fmt.Errorf("duration must be -1 (smart duration) or between 0 and %d", common.MaxTaskDurationSeconds)
 		}
 		if duration != 0 {
 			parameters["duration"] = duration

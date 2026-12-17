@@ -42,7 +42,7 @@ export function useDesignGeneration(title: string) {
   const controller = useRef<AbortController | null>(null)
   const { data } = useQuery({
     queryKey: ['try-on-models'],
-    queryFn: getUserModels,
+    queryFn: () => getUserModels(),
   })
   const models = useMemo(
     () =>

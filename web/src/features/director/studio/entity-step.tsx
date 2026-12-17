@@ -187,7 +187,7 @@ export function EntityStep(props: EntityStepProps) {
         invalidate()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const [dialogOpen, setDialogOpen] = React.useState(false)
@@ -358,7 +358,7 @@ function EntityCard(props: EntityCardProps) {
         props.onChanged()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const imageMutation = useMutation({
@@ -369,7 +369,7 @@ function EntityCard(props: EntityCardProps) {
         toast.success(t('Image generation started'))
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   // 本机图片上传：先传到素材库拿到 URL，再整体回写实体（PUT 为全字段覆盖）。
@@ -398,7 +398,7 @@ function EntityCard(props: EntityCardProps) {
         toast.error(res.message || t('Operation failed'))
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const running = imageMutation.isPending || props.generating
@@ -596,7 +596,7 @@ export function EntityDialog(props: EntityDialogProps) {
         props.onSaved()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const handleSubmit = () => {

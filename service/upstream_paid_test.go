@@ -26,9 +26,9 @@ func seedUpstreamDiscount(t *testing.T, channelId int, modelName string, ratio f
 	require.NoError(t, model.SaveChannelUpstreamDiscounts(channelId, model.ChannelUpstreamDiscounts{modelName: ratio}))
 }
 
-func adminInfoOf(t *testing.T, other map[string]interface{}) map[string]interface{} {
+func adminInfoOf(t *testing.T, other map[string]any) map[string]any {
 	t.Helper()
-	adminInfo, ok := other["admin_info"].(map[string]interface{})
+	adminInfo, ok := other["admin_info"].(map[string]any)
 	require.True(t, ok, "other 缺少 admin_info: %v", other)
 	return adminInfo
 }
@@ -42,46 +42,45 @@ func TestAttachUpstreamPaid(t *testing.T) {
 	seedChannel(t, 2) // 未配置折扣
 
 	t.Run("正常快照", func(t *testing.T) {
-		other := map[string]interface{}{}
+		other := model.NewLogOther()
 		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(5000))
-		adminInfo := adminInfoOf(t, other)
+		adminInfo := adminInfoOf(t, other.Snapshot())
 		assert.Equal(t, int64(4_000_000_000), adminInfo["upstream_paid_quota"])
 		assert.Equal(t, 0.8, adminInfo["upstream_discount"])
 		assert.Equal(t, int64(5_000_000_000), adminInfo["upstream_official_quota"])
 	})
 
 	t.Run("未配置折扣不记录", func(t *testing.T) {
-		other := map[string]interface{}{}
+		other := model.NewLogOther()
 		attachUpstreamPaid(other, 2, "test-model", decimal.NewFromInt(5000))
-		assert.NotContains(t, other, "admin_info")
+		assert.NotContains(t, other.Snapshot(), "admin_info")
 	})
 
 	t.Run("未配置模型不记录", func(t *testing.T) {
-		other := map[string]interface{}{}
+		other := model.NewLogOther()
 		attachUpstreamPaid(other, 1, "other-model", decimal.NewFromInt(5000))
-		assert.NotContains(t, other, "admin_info")
+		assert.NotContains(t, other.Snapshot(), "admin_info")
 	})
 
 	t.Run("零官方价不记录", func(t *testing.T) {
-		other := map[string]interface{}{}
+		other := model.NewLogOther()
 		attachUpstreamPaid(other, 1, "test-model", decimal.Zero)
-		assert.NotContains(t, other, "admin_info")
+		assert.NotContains(t, other.Snapshot(), "admin_info")
 	})
 
 	t.Run("退款冲销保留负号", func(t *testing.T) {
-		other := map[string]interface{}{}
+		other := model.NewLogOther()
 		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(-5000))
-		adminInfo := adminInfoOf(t, other)
+		adminInfo := adminInfoOf(t, other.Snapshot())
 		assert.Equal(t, int64(-4_000_000_000), adminInfo["upstream_paid_quota"])
 		assert.Equal(t, int64(-5_000_000_000), adminInfo["upstream_official_quota"])
 	})
 
 	t.Run("保留既有 admin_info 键", func(t *testing.T) {
-		other := map[string]interface{}{
-			"admin_info": map[string]interface{}{"request_url": "https://upstream"},
-		}
+		other := model.NewLogOther()
+		other.SetAdmin("request_url", "https://upstream")
 		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(5000))
-		adminInfo := adminInfoOf(t, other)
+		adminInfo := adminInfoOf(t, other.Snapshot())
 		assert.Equal(t, "https://upstream", adminInfo["request_url"])
 		assert.Equal(t, int64(4_000_000_000), adminInfo["upstream_paid_quota"])
 	})
@@ -93,9 +92,9 @@ func TestAttachUpstreamPaid(t *testing.T) {
 	})
 
 	t.Run("超大官方价饱和钳制并审计", func(t *testing.T) {
-		other := map[string]interface{}{}
+		other := model.NewLogOther()
 		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(1<<40))
-		adminInfo := adminInfoOf(t, other)
+		adminInfo := adminInfoOf(t, other.Snapshot())
 		// 官方价钳到 MaxQuota 后，应收由钳后整数×折扣复算（饱和审计保留）。
 		assert.Equal(t, common.MaxQuota, adminInfo["upstream_official_quota"])
 		assert.Equal(t, common.QuotaScale(common.MaxQuota, 0.8), adminInfo["upstream_paid_quota"])
@@ -104,11 +103,11 @@ func TestAttachUpstreamPaid(t *testing.T) {
 
 	t.Run("应收与下游折扣同基数同取整", func(t *testing.T) {
 		seedUpstreamDiscount(t, 1, "test-model", 0.31)
-		other := map[string]interface{}{}
+		other := model.NewLogOther()
 		// 官方价 5037.48 quota 落成 micro 整数 5037480000，应收必须由落库整数
 		// 乘折扣得出（与下游扣费同一个函数、同一基数），而非另行按 decimal 重算。
 		attachUpstreamPaid(other, 1, "test-model", decimal.RequireFromString("5037.48"))
-		adminInfo := adminInfoOf(t, other)
+		adminInfo := adminInfoOf(t, other.Snapshot())
 		official := adminInfo["upstream_official_quota"].(int64)
 		assert.Equal(t, int64(5_037_480_000), official)
 		assert.Equal(t, common.QuotaScale(official, 0.31), adminInfo["channel_receivable_quota"])
@@ -146,9 +145,9 @@ func TestTrialChannelZeroUpstreamCostAndUnchangedDownstream(t *testing.T) {
 	seedUpstreamDiscount(t, 1, "test-model", 0)
 
 	t.Run("上游成本按 0 快照", func(t *testing.T) {
-		other := map[string]interface{}{}
+		other := model.NewLogOther()
 		attachUpstreamPaid(other, 1, "test-model", decimal.NewFromInt(5000))
-		adminInfo := adminInfoOf(t, other)
+		adminInfo := adminInfoOf(t, other.Snapshot())
 		assert.Equal(t, int64(0), adminInfo["upstream_paid_quota"])
 		assert.Equal(t, 0.0, adminInfo["upstream_discount"])
 		assert.Equal(t, int64(5_000_000_000), adminInfo["upstream_official_quota"])
@@ -195,9 +194,9 @@ func TestAttachUpstreamPaidPerCall(t *testing.T) {
 	seedChannel(t, 1)
 	seedUpstreamDiscount(t, 1, "test-model", 0.5)
 
-	other := map[string]interface{}{}
+	other := model.NewLogOther()
 	AttachUpstreamPaidPerCall(other, 1, "test-model", 0.02)
-	adminInfo := adminInfoOf(t, other)
+	adminInfo := adminInfoOf(t, other.Snapshot())
 	assert.Equal(t, int64(5_000_000_000), adminInfo["upstream_paid_quota"])
 	assert.Equal(t, int64(10_000_000_000), adminInfo["upstream_official_quota"])
 

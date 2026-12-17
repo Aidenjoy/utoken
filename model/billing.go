@@ -271,7 +271,7 @@ func collectOnlineTopupRecords(userScope BillingScope, startTimestamp, endTimest
 			CreatedAt:     createdAt,
 			UserId:        topUp.UserId,
 			OrgId:         topUp.OrgId,
-			Quota: topUp.CreditQuota(),
+			Quota:         topUp.CreditQuota(),
 			Money:         topUp.Money,
 			PaymentMethod: topUp.PaymentMethod,
 			TradeNo:       topUp.TradeNo,

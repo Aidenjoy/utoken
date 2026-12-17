@@ -1,6 +1,7 @@
 package model
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -76,6 +77,16 @@ var defaultVendorIcons = map[string]string{
 
 // initDefaultVendorMapping 简化的默认供应商映射
 func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vendor, enableAbilities []AbilityWithChannel) {
+	patterns := make([]string, 0, len(defaultVendorRules))
+	for pattern := range defaultVendorRules {
+		patterns = append(patterns, pattern)
+	}
+	slices.SortFunc(patterns, func(a, b string) int {
+		if len(a) != len(b) {
+			return len(b) - len(a)
+		}
+		return strings.Compare(a, b)
+	})
 	for _, ability := range enableAbilities {
 		modelName := ability.Model
 		meta, exists := metaMap[modelName]
@@ -87,7 +98,8 @@ func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vend
 		// 匹配供应商
 		vendorID := 0
 		modelLower := strings.ToLower(modelName)
-		for pattern, vendorName := range defaultVendorRules {
+		for _, pattern := range patterns {
+			vendorName := defaultVendorRules[pattern]
 			if strings.Contains(modelLower, pattern) {
 				vendorID = getOrCreateVendor(vendorName, vendorMap)
 				break
@@ -116,23 +128,23 @@ func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vend
 	}
 }
 
-// 查找或创建供应商
+// getOrCreateVendor 查找或创建供应商。本分支按「模型广场/价格页必须展示官方 logo」
+// 建模：启用能力命中的默认供应商若不存在则落库创建（带默认图标），使其在供应商列表
+// 与模型行持久可见。上游曾改为仅返回负数展示态 ID、绝不落库，但这会让自动创建的
+// MiniMax/BytePlus 等供应商没有图标与正 ID，违背本分支的展示约定，故保留落库创建；该写入必须不触发定价缓存刷新，因为调用方 updatePricing 已持有 updatePricingLock。
 func getOrCreateVendor(vendorName string, vendorMap map[int]*Vendor) int {
-	// 查找现有供应商
 	for id, vendor := range vendorMap {
-		if vendor.Name == vendorName {
+		if strings.EqualFold(vendor.Name, vendorName) {
 			return id
 		}
 	}
 
-	// 创建新供应商
 	newVendor := &Vendor{
 		Name:   vendorName,
 		Status: 1,
 		Icon:   getDefaultVendorIcon(vendorName),
 	}
-
-	if err := newVendor.Insert(); err != nil {
+	if err := newVendor.insertWithoutPricingRefresh(); err != nil {
 		return 0
 	}
 

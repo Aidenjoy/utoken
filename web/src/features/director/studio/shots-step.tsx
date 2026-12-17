@@ -171,7 +171,7 @@ export function ShotsStep(props: ShotsStepProps) {
         refresh()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
     onSettled: () => setPromptGenId(0),
   })
 
@@ -186,7 +186,7 @@ export function ShotsStep(props: ShotsStepProps) {
         refresh()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
     onSettled: () => setSubmittingId(0),
   })
 
@@ -218,7 +218,7 @@ export function ShotsStep(props: ShotsStepProps) {
         toast.error(res.message || t('Operation failed'))
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   // ---------- 批量生成 ----------
@@ -302,7 +302,7 @@ export function ShotsStep(props: ShotsStepProps) {
         refresh()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   // ---------- 渲染 ----------

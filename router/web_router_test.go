@@ -28,7 +28,7 @@ func TestWebRouterMissingAssetReturns404NotIndexHTML(t *testing.T) {
 	SetWebRouter(engine, WebAssets{
 		BuildFS:   testWebDist,
 		IndexPage: []byte("<html>spa-index</html>"),
-	})
+	}, nil)
 
 	cases := []struct {
 		path       string

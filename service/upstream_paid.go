@@ -108,7 +108,7 @@ func computeUpstreamSnapshotMicro(channelId int, modelName string, official int6
 // upstream_official_quota（官方价基准）、channel_receivable_quota（渠道应收）、
 // channel_credit_deducted / channel_full_price（抵扣与窗口标记）。
 // 未配置折扣且不在窗口内时 no-op。
-func attachUpstreamPaid(other map[string]interface{}, channelId int, modelName string, officialQuota decimal.Decimal) {
+func attachUpstreamPaid(other *model.LogOther, channelId int, modelName string, officialQuota decimal.Decimal) {
 	if other == nil {
 		return
 	}
@@ -120,7 +120,7 @@ func attachUpstreamPaid(other map[string]interface{}, channelId int, modelName s
 }
 
 // attachUpstreamPaidMicro 与 attachUpstreamPaid 同口径，官方价已是 micro 整数。
-func attachUpstreamPaidMicro(other map[string]interface{}, channelId int, modelName string, official int64, officialClamp *common.QuotaClamp) {
+func attachUpstreamPaidMicro(other *model.LogOther, channelId int, modelName string, official int64, officialClamp *common.QuotaClamp) {
 	if other == nil {
 		return
 	}
@@ -131,19 +131,14 @@ func attachUpstreamPaidMicro(other map[string]interface{}, channelId int, modelN
 	writeUpstreamSnapshot(other, snapshot)
 }
 
-func writeUpstreamSnapshot(other map[string]interface{}, snapshot UpstreamSnapshot) {
-	adminInfo, ok := other["admin_info"].(map[string]interface{})
-	if !ok || adminInfo == nil {
-		adminInfo = map[string]interface{}{}
-		other["admin_info"] = adminInfo
-	}
-	model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, snapshot.Paid, snapshot.Ratio, snapshot.Official, snapshot.Receivable, snapshot.Deducted, snapshot.FullPrice, snapshot.Offpeak)
+func writeUpstreamSnapshot(other *model.LogOther, snapshot UpstreamSnapshot) {
+	model.MergeUpstreamSnapshotIntoLogOther(other, snapshot.Paid, snapshot.Ratio, snapshot.Official, snapshot.Receivable, snapshot.Deducted, snapshot.FullPrice, snapshot.Offpeak)
 	attachQuotaSaturationToOther(other, snapshot.Clamp)
 }
 
 // AttachUpstreamPaidPerCall 按次计费路径（MJ、按次任务）的渠道成本快照：
 // 官方价 = 模型固定价格 × QuotaPerUnit（不含分组倍率）。
-func AttachUpstreamPaidPerCall(other map[string]interface{}, channelId int, modelName string, modelPrice float64) {
+func AttachUpstreamPaidPerCall(other *model.LogOther, channelId int, modelName string, modelPrice float64) {
 	officialQuota := decimal.NewFromFloat(modelPrice).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
 	attachUpstreamPaid(other, channelId, modelName, officialQuota)
 }
@@ -158,18 +153,13 @@ func UpstreamPaidPerCallSnapshot(channelId int, modelName string, modelPrice flo
 // 写入退款日志 other.admin_info（调用时点口径，之后改折扣不影响历史账），
 // 并精确回补余额抵扣（计数器负向累加，行锁原子）。无快照（未配置折扣/
 // 历史行）时 no-op，绝不按当前配置重算。老快照无应收列时应收回退实收原值。
-func AttachUpstreamPaidReversal(other map[string]interface{}, channelId int, snapshot *model.TaskConsumeLogUpstreamSnapshot) {
+func AttachUpstreamPaidReversal(other *model.LogOther, channelId int, snapshot *model.TaskConsumeLogUpstreamSnapshot) {
 	if other == nil || snapshot == nil || !snapshot.Present {
 		return
 	}
 	receivable := snapshot.Receivable
 	deducted := snapshot.Deducted
-	adminInfo, ok := other["admin_info"].(map[string]interface{})
-	if !ok || adminInfo == nil {
-		adminInfo = map[string]interface{}{}
-		other["admin_info"] = adminInfo
-	}
-	model.MergeUpstreamSnapshotIntoAdminInfo(adminInfo, -snapshot.Paid, snapshot.Ratio, -snapshot.Official, -receivable, -deducted, snapshot.FullPrice, snapshot.Offpeak)
+	model.MergeUpstreamSnapshotIntoLogOther(other, -snapshot.Paid, snapshot.Ratio, -snapshot.Official, -receivable, -deducted, snapshot.FullPrice, snapshot.Offpeak)
 	restore := -deducted
 	if _, err := model.ApplyChannelCredit(channelId, -receivable, &restore); err != nil {
 		common.SysError(fmt.Sprintf("restore channel credit failed: channel_id=%d receivable=%d error=%v", channelId, receivable, err))

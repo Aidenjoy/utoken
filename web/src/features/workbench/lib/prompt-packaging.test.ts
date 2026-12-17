@@ -17,9 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { before, test } from 'node:test'
 
 import i18next from 'i18next'
+import { beforeAll, test } from 'vitest'
 
 import { createDesignItem, moveDesignItem } from '../design-types'
 import {
@@ -33,7 +33,7 @@ import {
 import { designPlanToBodies } from './design-plan'
 import { buildPackagingPlan } from './prompt-packaging'
 
-before(async () => {
+beforeAll(async () => {
   await i18next.init({ lng: 'en', fallbackLng: 'en', resources: {} })
 })
 function photo(name: string) {

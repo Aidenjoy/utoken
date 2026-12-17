@@ -20,22 +20,26 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
+import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getPricing } from '../api'
 import { sanitizeDiscountRatio } from '../lib/effective-discount'
 
-export function usePricingData(options?: { enabled?: boolean }) {
+/** `enabled` may be passed directly or as `{ enabled }` for readability. */
+export function usePricingData(options?: { enabled?: boolean } | boolean) {
   const { status } = useStatus()
   // 分组价格与可用分组随登录身份变化，queryKey 带上用户 id，
   // 避免登录/登出后命中另一身份的 5 分钟新鲜缓存。
   const userId = useAuthStore((s) => s.auth.user?.id)
+  const enabled =
+    typeof options === 'boolean' ? options : (options?.enabled ?? true)
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['pricing', userId ?? 'anonymous'],
-    queryFn: getPricing,
+    queryFn: async () => requireServerSuccess(await getPricing()),
     staleTime: 5 * 60 * 1000,
-    enabled: options?.enabled ?? true,
+    enabled,
   })
 
   // Ensure rates never reach zero to prevent division errors
@@ -78,6 +82,7 @@ export function usePricingData(options?: { enabled?: boolean }) {
     usableGroup: data?.usable_group ?? {},
     endpointMap: data?.supported_endpoint ?? {},
     autoGroups: data?.auto_groups ?? [],
+    modelOrder: data?.model_order,
     isLoading,
     error,
     refetch,

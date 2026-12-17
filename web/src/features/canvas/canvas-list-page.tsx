@@ -300,7 +300,7 @@ export function CanvasListPage() {
         invalidate()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const duplicateMutation = useMutation({
@@ -311,7 +311,7 @@ export function CanvasListPage() {
         invalidate()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const deleteMutation = useMutation({
@@ -323,7 +323,7 @@ export function CanvasListPage() {
         invalidate()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const renderGrid = () => {

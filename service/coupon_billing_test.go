@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -80,6 +81,7 @@ func TestNewBillingSessionCouponPriorityAndFallthrough(t *testing.T) {
 
 			w := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
 			relayInfo := &relaycommon.RelayInfo{
 				UserId:          1,
 				RequestId:       "req-coupon-session",
@@ -121,6 +123,7 @@ func TestNewBillingSessionOrganizationBeforeCoupon(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
 	relayInfo := &relaycommon.RelayInfo{
 		UserId:          701,
 		RequestId:       "req-org-coupon",
@@ -142,7 +145,7 @@ func TestShouldTrustDisabledForCoupon(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 
-	trust := common.GetTrustQuota()
+	trust := operation_setting.TrustQuotaMicro()
 	require.Positive(t, trust)
 	info := func() *relaycommon.RelayInfo {
 		return &relaycommon.RelayInfo{TokenUnlimited: true, UserQuota: trust + 1}
@@ -168,6 +171,7 @@ func TestCouponReserveRollbackOnTokenFailure(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/v1/chat/completions", nil)
 	relayInfo := &relaycommon.RelayInfo{
 		UserId:          1,
 		RequestId:       "req-coupon-reserve",
@@ -253,7 +257,7 @@ func TestRecalculate_CouponNegativeDelta(t *testing.T) {
 	task.PrivateData.CouponId = coupon.Id
 	require.NoError(t, model.DB.Create(task).Error)
 
-	RecalculateTaskQuota(ctx, task, actualQuota, "coupon over-charge", 0, 0)
+	RecalculateTaskQuotaWithUsage(ctx, task, actualQuota, common.NewMessage("coupon over-charge"), 0, 0)
 
 	assert.Equal(t, int64(actualQuota), getServiceCoupon(t, coupon.Id).AmountUsed)
 	assert.Equal(t, int64(0), getUserQuota(t, userID), "wallet must not receive the delta refund")
@@ -287,7 +291,7 @@ func TestRecalculate_CouponPositiveDeltaSaturates(t *testing.T) {
 	task.PrivateData.CouponId = coupon.Id
 	require.NoError(t, model.DB.Create(task).Error)
 
-	RecalculateTaskQuota(ctx, task, actualQuota, "coupon over-run", 0, 0)
+	RecalculateTaskQuotaWithUsage(ctx, task, actualQuota, common.NewMessage("coupon over-run"), 0, 0)
 
 	after := getServiceCoupon(t, coupon.Id)
 	assert.Equal(t, int64(5000), after.AmountUsed, "clamped to face value")

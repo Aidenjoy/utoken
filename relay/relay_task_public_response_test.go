@@ -4,12 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -74,15 +72,13 @@ func TestVideoFetchByIDResponseDoesNotExposeInternalTaskFields(t *testing.T) {
 		Status: model.TaskStatusSuccess, Properties: model.Properties{RequestURL: "https://internal-upstream.example.com/kling"},
 		RequestData: json.RawMessage(`{"prompt":"secret request"}`), Data: klingData,
 	}
-	sunoTask := &model.Task{
-		TaskID: "suno-task", Platform: constant.TaskPlatform("suno"), UserId: 119, ChannelId: 17, Quota: 100,
-		Status: model.TaskStatusSuccess,
-		Properties: model.Properties{
-			OriginModelName: "public-model", UpstreamModelName: "internal-model", RequestURL: "https://internal-upstream.example.com/suno",
-		},
-		PrivateData: model.TaskPrivateData{ResultURL: "https://music.example.com/suno.mp3"},
-		RequestData: json.RawMessage(`{"prompt":"secret request"}`),
-		Data:        json.RawMessage(`[{"id":"song-1","audio_url":"https://music.example.com/suno.mp3"}]`),
+	// kling-plugin-task mirrors what the plugin router writes today: the task
+	// platform is the plugin Meta.Key ("kling"), not the strconv.Itoa of the
+	// channel type. Both must take the official snapshot passthrough.
+	klingPluginTask := &model.Task{
+		TaskID: "kling-plugin-task", Platform: constant.TaskPlatform("kling"), UserId: 119, ChannelId: 16, Quota: 99,
+		Status: model.TaskStatusSuccess, Properties: model.Properties{RequestURL: "https://internal-upstream.example.com/kling"},
+		RequestData: json.RawMessage(`{"prompt":"secret request"}`), Data: klingData,
 	}
 	failedTask := &model.Task{
 		TaskID: "failed-task", Platform: constant.TaskPlatform("generic"), UserId: 119, ChannelId: 15, Quota: 100,
@@ -92,14 +88,13 @@ func TestVideoFetchByIDResponseDoesNotExposeInternalTaskFields(t *testing.T) {
 	require.NoError(t, db.Create(arkTask).Error)
 	require.NoError(t, db.Create(genericTask).Error)
 	require.NoError(t, db.Create(klingTask).Error)
-	require.NoError(t, db.Create(sunoTask).Error)
+	require.NoError(t, db.Create(klingPluginTask).Error)
 	require.NoError(t, db.Create(failedTask).Error)
 
 	tests := []struct {
 		name      string
 		path      string
 		taskID    string
-		suno      bool
 		rawData   json.RawMessage
 		resultURL string
 		status    string
@@ -108,12 +103,11 @@ func TestVideoFetchByIDResponseDoesNotExposeInternalTaskFields(t *testing.T) {
 		{name: "unified API keeps Ark official protocol", path: "/v1/video/generations/ark-task", taskID: "ark-task", rawData: arkData},
 		{name: "Kling text2video keeps official protocol", path: "/kling/v1/videos/text2video/kling-task", taskID: "kling-task", rawData: klingData},
 		{name: "Kling image2video keeps official protocol", path: "/kling/v1/videos/image2video/kling-task", taskID: "kling-task", rawData: klingData},
+		{name: "Kling plugin platform keeps official passthrough", path: "/kling/v1/videos/text2video/kling-plugin-task", taskID: "kling-plugin-task", rawData: klingData},
 		{name: "unified API generic response uses public whitelist", path: "/v1/video/generations/generic-task", taskID: "generic-task", resultURL: "https://videos.example.com/generic.mp4", status: "SUCCESS"},
 		{name: "playground generic response uses public whitelist", path: "/pg/video/generations/generic-task", taskID: "generic-task", resultURL: "https://videos.example.com/generic.mp4", status: "SUCCESS"},
-		{name: "Suno fetch by ID uses public whitelist", path: "/suno/fetch/suno-task", taskID: "suno-task", suno: true, resultURL: "https://music.example.com/suno.mp3", status: "SUCCESS"},
 		{name: "unified API failure hides upstream reason", path: "/v1/video/generations/failed-task", taskID: "failed-task", status: "FAILURE"},
 		{name: "Kling empty snapshot failure uses safe fallback", path: "/kling/v1/videos/text2video/failed-task", taskID: "failed-task", status: "FAILURE"},
-		{name: "Suno failure hides upstream reason", path: "/suno/fetch/failed-task", taskID: "failed-task", suno: true, status: "FAILURE"},
 	}
 
 	gin.SetMode(gin.TestMode)
@@ -121,17 +115,10 @@ func TestVideoFetchByIDResponseDoesNotExposeInternalTaskFields(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodGet, tt.path, nil)
-			paramName := "task_id"
-			if tt.suno {
-				paramName = "id"
-			}
-			c.Params = gin.Params{{Key: paramName, Value: tt.taskID}}
+			c.Params = gin.Params{{Key: "task_id", Value: tt.taskID}}
 			c.Set("id", 119)
 
 			body, taskErr := videoFetchByIDRespBodyBuilder(c)
-			if tt.suno {
-				body, taskErr = sunoFetchByIDRespBodyBuilder(c)
-			}
 			require.Nil(t, taskErr)
 			require.NotEmpty(t, body)
 
@@ -163,33 +150,10 @@ func TestVideoFetchByIDResponseDoesNotExposeInternalTaskFields(t *testing.T) {
 			} else {
 				assert.Equal(t, tt.resultURL, response.Data["result_url"])
 			}
-			if !tt.suno {
-				assert.NotContains(t, response.Data, "data")
-				assert.NotContains(t, string(body), "upstream-task")
-			}
+			assert.NotContains(t, response.Data, "data")
+			assert.NotContains(t, string(body), "upstream-task")
 		})
 	}
-
-	t.Run("Jimeng result query uses public whitelist after middleware rewrite", func(t *testing.T) {
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		c.Request = httptest.NewRequest(http.MethodPost, "/jimeng/?Action=CVSync2AsyncGetResult&Version=2022-08-31", strings.NewReader(`{"task_id":"generic-task"}`))
-		c.Request.Header.Set("Content-Type", "application/json")
-		middleware.JimengRequestConvert()(c)
-		require.Equal(t, "/v1/video/generations/generic-task", c.Request.URL.Path)
-		require.Equal(t, "/jimeng/?Action=CVSync2AsyncGetResult&Version=2022-08-31", c.Request.RequestURI)
-		c.Set("id", 119)
-
-		body, taskErr := videoFetchByIDRespBodyBuilder(c)
-		require.Nil(t, taskErr)
-		assert.NotContains(t, string(body), "internal-model")
-		assert.NotContains(t, string(body), "internal-upstream.example.com")
-		assert.NotContains(t, string(body), `"channel_id"`)
-		var response struct {
-			Data map[string]any `json:"data"`
-		}
-		require.NoError(t, common.Unmarshal(body, &response))
-		assert.NotContains(t, response.Data, "data")
-	})
 
 	t.Run("legacy result URL is limited to successful tasks", func(t *testing.T) {
 		legacySuccess := &model.Task{Status: model.TaskStatusSuccess, FailReason: "https://videos.example.com/legacy.mp4"}
@@ -211,30 +175,6 @@ func TestVideoFetchByIDResponseDoesNotExposeInternalTaskFields(t *testing.T) {
 		assert.Equal(t, "invalid channel id", taskErr.Message)
 		assert.NotContains(t, taskErr.Message, "15")
 		assert.NotContains(t, taskErr.Message, "generic")
-	})
-
-	t.Run("Suno batch fetch uses public whitelist", func(t *testing.T) {
-		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		c.Request = httptest.NewRequest(http.MethodPost, "/suno/fetch", strings.NewReader(`{"ids":["suno-task"]}`))
-		c.Set("id", 119)
-
-		body, taskErr := sunoFetchRespBodyBuilder(c)
-		require.Nil(t, taskErr)
-		for _, field := range []string{"user_id", "channel_id", "quota", "platform", "request_url", "request_data", "private_data"} {
-			assert.NotContains(t, string(body), `"`+field+`"`)
-		}
-		assert.NotContains(t, string(body), "internal-upstream.example.com")
-		assert.NotContains(t, string(body), "secret request")
-		assert.NotContains(t, string(body), "internal-model")
-
-		var response struct {
-			Code string           `json:"code"`
-			Data []map[string]any `json:"data"`
-		}
-		require.NoError(t, common.Unmarshal(body, &response))
-		require.Len(t, response.Data, 1)
-		assert.Equal(t, "suno-task", response.Data[0]["task_id"])
-		assert.Equal(t, "https://music.example.com/suno.mp3", response.Data[0]["result_url"])
 	})
 
 	t.Run("deleted Ark task cannot reappear from local snapshot", func(t *testing.T) {

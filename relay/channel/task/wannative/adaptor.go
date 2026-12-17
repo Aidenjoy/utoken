@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/task/ali"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 
@@ -67,23 +68,23 @@ type submitProbe struct {
 		} `json:"media"`
 	} `json:"input"`
 	Parameters *struct {
-		Resolution string        `json:"resolution"`
-		Duration   *dto.IntValue `json:"duration"`
+		Resolution string           `json:"resolution"`
+		Duration   *kitdto.IntValue `json:"duration"`
 	} `json:"parameters"`
 	// 方舟 content 协议字段（Playground 同源客户端）
 	Content []struct {
 		Type string `json:"type"`
 		Role string `json:"role"`
 	} `json:"content"`
-	Resolution string        `json:"resolution"`
-	Duration   *dto.IntValue `json:"duration"`
+	Resolution string           `json:"resolution"`
+	Duration   *kitdto.IntValue `json:"duration"`
 }
 
 // ValidateRequestAndSetAction 对原始请求体做最小校验：model 必填；duration 是
 // 用户可控的计费乘数，必须强制上下界（计费安全不变量）；分辨率档未配置单价时
 // 提前拦截，避免提交上游后才失败与错误预扣费。其余字段全部透传。
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError {
-	info.Action = constant.TaskActionGenerate
+	info.Action = constant.TaskActionImageToVideo
 
 	storage, err := common.GetBodyStorage(c)
 	if err != nil {
@@ -144,9 +145,9 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 // validateDuration 校验时长边界：-1 是 wan 智能时长的合法值（输出时长由上游决定），
 // 其余负值与超大值作为用户可控计费乘数必须拒绝（计费安全不变量）。
 func validateDuration(duration int) *dto.TaskError {
-	if duration < -1 || duration > relaycommon.MaxTaskDurationSeconds {
+	if duration < -1 || duration > common.MaxTaskDurationSeconds {
 		return service.TaskErrorWrapperLocal(
-			fmt.Errorf("duration must be -1 (smart duration) or between 0 and %d, got %d", relaycommon.MaxTaskDurationSeconds, duration),
+			fmt.Errorf("duration must be -1 (smart duration) or between 0 and %d, got %d", common.MaxTaskDurationSeconds, duration),
 			"invalid_request", http.StatusBadRequest)
 	}
 	return nil
@@ -205,7 +206,7 @@ func (a *TaskAdaptor) EstimateBilling(_ *gin.Context, _ *relaycommon.RelayInfo) 
 		seconds = 5
 	}
 	return map[string]float64{
-		"seconds": float64(min(seconds, relaycommon.MaxTaskDurationSeconds)),
+		"seconds": float64(min(seconds, common.MaxTaskDurationSeconds)),
 	}
 }
 
@@ -265,9 +266,11 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, req
 	return channel.DoTaskApiRequest(a, c, info, requestBody)
 }
 
-// DoResponse 原样透传上游提交响应，并以上游任务 ID 作为公开任务 ID
+// ParseResponse 解析上游提交响应，并以上游任务 ID 作为公开任务 ID
 // （官方提交响应 output.task_id 即上游 ID，客户端用它查询，tasks 表 TaskID 必须一致）。
-func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (taskID string, taskData []byte, taskErr *dto.TaskError) {
+// 只解析不写客户端：上游响应原样作为 ClientResponse 交由控制器在任务落库与
+// 计费结算之后呈现。
+func (a *TaskAdaptor) ParseResponse(_ *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (submitted *channel.TaskSubmitResponse, taskErr *dto.TaskError) {
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		taskErr = service.TaskErrorWrapper(err, "read_response_body_failed", http.StatusInternalServerError)
@@ -311,19 +314,20 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 
 	info.PublicTaskID = submitResp.Output.TaskID
 
-	c.Status(http.StatusOK)
-	c.Header("Content-Type", "application/json")
-	if _, err := c.Writer.Write(responseBody); err != nil {
-		taskErr = service.TaskErrorWrapper(err, "write_response_failed", http.StatusInternalServerError)
-		return
-	}
-	return submitResp.Output.TaskID, responseBody, nil
+	return &channel.TaskSubmitResponse{
+		UpstreamTaskID: submitResp.Output.TaskID,
+		TaskData:       responseBody,
+		ClientResponse: common.RawMessage(responseBody),
+	}, nil
 }
 
 // FetchTask fetch task status via the official DashScope query path.
-func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy string) (*http.Response, error) {
-	taskID, ok := body["task_id"].(string)
-	if !ok {
+func (a *TaskAdaptor) FetchTask(baseUrl, key string, task *model.Task, proxy string) (*http.Response, error) {
+	if task == nil {
+		return nil, fmt.Errorf("invalid task_id")
+	}
+	taskID := task.GetUpstreamTaskID()
+	if taskID == "" {
 		return nil, fmt.Errorf("invalid task_id")
 	}
 
@@ -355,6 +359,6 @@ func (a *TaskAdaptor) GetChannelName() string {
 // ParseTaskResult 解析 DashScope 官方查询响应，驱动轮询与计费（与 ali 渠道同格式，
 // 直接委托，无接收器状态依赖）。
 // 注意：本适配器不实现 OpenAIVideoConverter，对外查询走官方格式透传分支。
-func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, error) {
-	return (&ali.TaskAdaptor{}).ParseTaskResult(respBody)
+func (a *TaskAdaptor) ParseTaskResult(task *model.Task, resp *http.Response, respBody []byte) (*relaycommon.TaskInfo, error) {
+	return (&ali.TaskAdaptor{}).ParseTaskResult(task, resp, respBody)
 }

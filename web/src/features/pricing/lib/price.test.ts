@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { before, describe, test } from 'node:test'
+
+import { beforeAll, describe, test } from 'vitest'
 
 import {
   DEFAULT_CURRENCY_CONFIG,
@@ -56,7 +57,7 @@ function setCurrency(currency: Partial<typeof DEFAULT_CURRENCY_CONFIG>) {
 }
 
 describe('price formatting with a discount', () => {
-  before(() => {
+  beforeAll(() => {
     setCurrency({})
   })
 

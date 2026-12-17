@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 
 	"gorm.io/gorm"
 )
@@ -89,8 +89,8 @@ type Organization struct {
 	UsedQuota int64 `json:"used_quota" gorm:"type:bigint;default:0"` // 企业额度池累计消耗
 
 	WarningThreshold int64  `json:"warning_threshold" gorm:"type:bigint;default:0"` // 企业级额度预警阈值（micro），0=关闭
-	NotifyType       string `json:"notify_type" gorm:"size:32"`                   // 复用 dto.NotifyType*，空=未配置通知渠道
-	NotifyTarget     string `json:"notify_target" gorm:"size:512"`                // email 渠道为分号分隔邮箱列表，webhook 渠道为目标 URL
+	NotifyType       string `json:"notify_type" gorm:"size:32"`                     // 复用 dto.NotifyType*，空=未配置通知渠道
+	NotifyTarget     string `json:"notify_target" gorm:"size:512"`                  // email 渠道为分号分隔邮箱列表，webhook 渠道为目标 URL
 	DailyUsageAlert  int64  `json:"daily_usage_alert" gorm:"type:bigint;default:0"` // 日用量告警阈值（micro），0=关闭
 	LastAlertAt      int64  `json:"last_alert_at" gorm:"bigint;default:0"`
 	LastDailyAlertAt int64  `json:"last_daily_alert_at" gorm:"bigint;default:0"`

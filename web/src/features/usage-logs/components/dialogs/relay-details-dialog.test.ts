@@ -16,8 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, expect, test } from 'vitest'
 
 import { detectSnapshotTruncation, prettyJson } from './relay-details-dialog'
 
@@ -27,7 +26,7 @@ describe('detectSnapshotTruncation', () => {
   test('structured meta after pretty print yields original bytes', () => {
     const stored =
       '{"model":"m","messages":[],"_snapshot_truncated":{"original_bytes":2097152,"omitted_messages":294,"strategy":"head_tail_messages"}}'
-    assert.deepEqual(detectSnapshotTruncation(prettyJson(stored)), {
+    expect(detectSnapshotTruncation(prettyJson(stored))).toStrictEqual({
       originalBytes: 2097152,
     })
   })
@@ -35,7 +34,7 @@ describe('detectSnapshotTruncation', () => {
   test('compact structured meta is detected without pretty print', () => {
     const stored =
       '{"_snapshot_truncated":{"original_bytes":300000,"strategy":"preview"},"preview":"head"}'
-    assert.deepEqual(detectSnapshotTruncation(stored), {
+    expect(detectSnapshotTruncation(stored)).toStrictEqual({
       originalBytes: 300000,
     })
   })
@@ -43,11 +42,13 @@ describe('detectSnapshotTruncation', () => {
   test('byte-fallback text marker yields original bytes', () => {
     const stored =
       'HEAD-MARKER\n...[snapshot truncated: original_bytes=26, omitted_bytes=6]...\ndata: [DONE]'
-    assert.deepEqual(detectSnapshotTruncation(stored), { originalBytes: 26 })
+    expect(detectSnapshotTruncation(stored)).toStrictEqual({
+      originalBytes: 26,
+    })
   })
 
   test('untruncated snapshot and empty text yield null', () => {
-    assert.equal(detectSnapshotTruncation('{"model":"m"}'), null)
-    assert.equal(detectSnapshotTruncation(''), null)
+    expect(detectSnapshotTruncation('{"model":"m"}')).toBe(null)
+    expect(detectSnapshotTruncation('')).toBe(null)
   })
 })

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type ColumnDef, type RowSelectionState } from '@tanstack/react-table'
+import type { ColumnDef, RowSelectionState } from '@tanstack/react-table'
 import { Search } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -39,6 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useDebounce } from '@/hooks/use-debounce'
 
 import type { UpstreamChannel } from '../types'
 import {
@@ -48,6 +49,7 @@ import {
   MODELS_DEV_PRESET_ID,
   OFFICIAL_CHANNEL_ID,
 } from './constants'
+import { getUpstreamDisplayName } from './upstream-ratio-sync-helpers'
 
 type ChannelSelectorDialogProps = {
   open: boolean
@@ -80,6 +82,7 @@ export function ChannelSelectorDialog({
 }: ChannelSelectorDialogProps) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
+  const debouncedSearch = useDebounce(search, 200)
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
 
   useEffect(() => {
@@ -119,6 +122,8 @@ export function ChannelSelectorDialog({
     () => [
       {
         id: 'select',
+        size: 44,
+        minSize: 44,
         header: ({ table }) => (
           <Checkbox
             checked={table.getIsAllPageRowsSelected()}
@@ -126,14 +131,16 @@ export function ChannelSelectorDialog({
             onCheckedChange={(value) =>
               table.toggleAllPageRowsSelected(!!value)
             }
-            aria-label='Select all'
+            aria-label={t('Select all')}
           />
         ),
         cell: ({ row }) => (
           <Checkbox
             checked={row.getIsSelected()}
             onCheckedChange={(value) => row.toggleSelected(!!value)}
-            aria-label='Select row'
+            aria-label={t('Select {{name}}', {
+              name: getUpstreamDisplayName(row.original.name, t),
+            })}
           />
         ),
         enableSorting: false,
@@ -142,8 +149,10 @@ export function ChannelSelectorDialog({
       {
         accessorKey: 'name',
         header: t('Name'),
+        size: 300,
+        minSize: 220,
         cell: ({ row }) => {
-          const name = row.getValue('name') as string
+          const name = getUpstreamDisplayName(row.getValue('name') as string, t)
           const channel = row.original
           const isOfficial = isOfficialChannel(channel)
 
@@ -165,6 +174,8 @@ export function ChannelSelectorDialog({
       {
         accessorKey: 'base_url',
         header: t('Base URL'),
+        size: 340,
+        minSize: 260,
         cell: ({ row }) => {
           const url = row.getValue('base_url') as string
           return (
@@ -180,6 +191,8 @@ export function ChannelSelectorDialog({
       {
         accessorKey: 'status',
         header: t('Status'),
+        size: 140,
+        minSize: 120,
         cell: ({ row }) => {
           const status = row.getValue('status') as number
           const config =
@@ -198,7 +211,7 @@ export function ChannelSelectorDialog({
 
           return (
             <StatusBadge
-              label={config.label}
+              label={t(config.label)}
               variant={config.variant}
               size='sm'
               copyable={false}
@@ -209,6 +222,8 @@ export function ChannelSelectorDialog({
       {
         id: 'endpoint',
         header: t('Sync Endpoint'),
+        size: 460,
+        minSize: 360,
         cell: ({ row }) => {
           const channel = row.original
           const currentEndpoint =
@@ -224,14 +239,12 @@ export function ChannelSelectorDialog({
           }
 
           return (
-            <div className='flex items-center gap-2'>
+            <div className='flex min-w-0 items-center gap-2'>
               <Select
-                items={[
-                  ...ENDPOINT_OPTIONS.map((option) => ({
-                    value: option.value,
-                    label: option.label,
-                  })),
-                ]}
+                items={ENDPOINT_OPTIONS.map((option) => ({
+                  value: option.value,
+                  label: option.label,
+                }))}
                 value={endpointType}
                 onValueChange={(v) => v !== null && handleTypeChange(v)}
               >
@@ -253,7 +266,7 @@ export function ChannelSelectorDialog({
                   value={currentEndpoint}
                   onChange={(e) => updateEndpoint(channel.id, e.target.value)}
                   placeholder={t('/your/endpoint')}
-                  className='h-8 w-40 font-mono text-xs'
+                  className='h-8 min-w-0 flex-1 font-mono text-xs'
                 />
               )}
             </div>
@@ -265,15 +278,17 @@ export function ChannelSelectorDialog({
   )
 
   const filteredChannels = useMemo(() => {
-    if (!search.trim()) return channels
+    if (!debouncedSearch.trim()) return channels
 
-    const searchLower = search.toLowerCase()
+    const searchLower = debouncedSearch.toLowerCase()
     return channels.filter(
       (ch) =>
-        ch.name.toLowerCase().includes(searchLower) ||
+        getUpstreamDisplayName(ch.name, t)
+          .toLowerCase()
+          .includes(searchLower) ||
         ch.base_url.toLowerCase().includes(searchLower)
     )
-  }, [channels, search])
+  }, [channels, debouncedSearch, t])
 
   const sortedChannels = useMemo(() => {
     return [...filteredChannels].sort((a, b) => {
@@ -309,13 +324,10 @@ export function ChannelSelectorDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title={t('Select Sync Channels')}
-      description={t(
-        'Choose channels to sync upstream ratio configurations from'
-      )}
-      contentClassName='flex max-h-[90vh] max-w-[calc(100%-2rem)] flex-col sm:max-w-[90vw] xl:max-w-[1400px]'
+      title={t('Select price sources')}
+      contentClassName='flex max-h-[min(90dvh,var(--dialog-available-height))] max-w-[calc(100%-2rem)] flex-col sm:max-w-[90vw] xl:max-w-[1400px]'
       contentHeight='min(72vh, 720px)'
-      bodyClassName='space-y-4'
+      bodyClassName='flex h-full min-h-0 flex-col overflow-hidden'
       footer={
         <>
           <Button variant='outline' onClick={() => onOpenChange(false)}>
@@ -325,27 +337,41 @@ export function ChannelSelectorDialog({
         </>
       }
     >
-      <div className='flex flex-1 flex-col gap-4 overflow-hidden'>
-        <div className='flex items-center gap-2'>
+      <div className='flex h-full min-h-0 flex-col gap-4 overflow-hidden'>
+        <div className='flex shrink-0 items-center gap-2'>
           <div className='relative flex-1'>
-            <Search className='text-muted-foreground absolute top-1/2 left-2 h-4 w-4 -translate-y-1/2' />
+            <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2' />
             <Input
               placeholder={t('Search by name or URL...')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className='ps-8'
+              className='ps-9'
             />
           </div>
         </div>
 
         <DataTableView
           table={table}
-          containerClassName='flex-1 overflow-auto rounded-md'
+          containerClassName='min-h-0 flex-1 rounded-md'
+          tableContainerClassName='h-full min-h-0'
+          tableHeaderClassName='[background-color:var(--table-header)]'
+          splitHeaderScrollClassName='h-full'
+          bodyContainerClassName='[scrollbar-gutter:stable]'
+          splitHeader
+          getColumnClassName={(columnId, part) => {
+            if (columnId === 'select') return 'w-11 text-center align-middle'
+            if (columnId === 'status') {
+              return part === 'header' ? 'h-11 align-middle' : 'align-middle'
+            }
+            return part === 'header' ? 'h-11 align-middle' : 'align-middle'
+          }}
           emptyContent={t('No channels found')}
           emptyCellClassName='h-24 text-center'
         />
 
-        <DataTablePagination table={table} />
+        <div className='shrink-0'>
+          <DataTablePagination table={table} />
+        </div>
       </div>
     </Dialog>
   )

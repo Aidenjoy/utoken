@@ -241,7 +241,7 @@ export function VideosStep(props: VideosStepProps) {
         refresh()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
     onSettled: () => setPromptGenId(0),
   })
 
@@ -291,7 +291,7 @@ export function VideosStep(props: VideosStepProps) {
         refresh()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
     onSettled: () => setSubmittingId(0),
   })
 

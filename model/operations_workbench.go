@@ -479,7 +479,7 @@ type backfillBucketPaid struct {
 // 的历史数据。只复制日志已记录的事实，绝不为未配置折扣的模型造成本。
 // 幂等：按日志重算聚合后对匹配行 overwrite（非累加），重复运行收敛；option 标记 done 后跳过。
 // 企业归属：中继日志 other.org_id 直取；任务日志回查 tasks.private_data（结算时才有企业上下文）。
-// node_name 统一落 ''：历史日志不记节点，多节点部署会多出纯快照行，但各口径均为跨行 SUM，
+// node_name 统一落 ”：历史日志不记节点，多节点部署会多出纯快照行，但各口径均为跨行 SUM，
 // 总额不受影响（与一期上游回填一致）。
 func backfillQuotaDataPaidColumns() error {
 	var opt Option

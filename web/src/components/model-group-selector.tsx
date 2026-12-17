@@ -25,7 +25,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -60,6 +60,12 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import type { ModelCategory } from '@/lib/model-category'
 import { cn } from '@/lib/utils'
 
+import { formatGroupDetail } from './model-group-selector/group-detail'
+import {
+  modelGroupSelectorLayoutClasses,
+  scrollSelectedOptionIntoView,
+} from './model-group-selector/layout'
+
 interface ModelOption {
   label: string
   value: string
@@ -70,7 +76,7 @@ interface ModelOption {
 interface GroupOption {
   label: string
   value: string
-  ratio?: number
+  ratio?: number | string
   desc?: string
   description?: string
 }
@@ -433,13 +439,7 @@ export const GroupSelector: React.FC<GroupSelectorProps> = React.memo(
                     </span>
                     {(group.desc || group.description) && (
                       <div className='text-muted-foreground truncate text-[9px] leading-tight'>
-                        {group.desc || group.description}
-                        {group.ratio && (
-                          <>
-                            {' · '}
-                            {t('Ratio: {{value}}', { value: group.ratio })}
-                          </>
-                        )}
+                        {formatGroupDetail(group, t)}
                       </div>
                     )}
                   </div>
@@ -493,15 +493,7 @@ export const GroupSelector: React.FC<GroupSelectorProps> = React.memo(
                       </span>
                       {(group.desc || group.description) && (
                         <div className='text-muted-foreground mt-0.5 text-xs'>
-                          {group.desc || group.description}
-                          {group.ratio && (
-                            <>
-                              {' · '}
-                              {t('Ratio: {{value}}', {
-                                value: group.ratio,
-                              })}
-                            </>
-                          )}
+                          {formatGroupDetail(group, t)}
                         </div>
                       )}
                     </div>
@@ -587,6 +579,9 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
     categorizeModel(selectedModel)
   )
   const isMobile = useIsMobile()
+  const groupScrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const selectedGroupOptionRef = useRef<HTMLButtonElement | null>(null)
+  const selectedModelOptionRef = useRef<HTMLDivElement | null>(null)
 
   // Keep the sidebar category in sync with the active model, including
   // model changes coming from outside the popover (fallbacks, page switches).
@@ -678,6 +673,28 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
     },
     [onGroupChange]
   )
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+
+    let secondFrameId = 0
+    const firstFrameId = window.requestAnimationFrame(() => {
+      secondFrameId = window.requestAnimationFrame(() => {
+        scrollSelectedOptionIntoView(
+          selectedGroupOptionRef.current,
+          groupScrollContainerRef.current
+        )
+        scrollSelectedOptionIntoView(selectedModelOptionRef.current)
+      })
+    })
+
+    return () => {
+      window.cancelAnimationFrame(firstFrameId)
+      window.cancelAnimationFrame(secondFrameId)
+    }
+  }, [open, selectedGroup, selectedModel])
 
   const renderTrigger = () => (
     <Button
@@ -774,7 +791,10 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
 
   const renderModelList = () => (
     <Command
-      className='min-w-0 rounded-lg border-0 bg-transparent p-1'
+      className={cn(
+        'min-w-0 rounded-lg border-0 bg-transparent p-1',
+        !isMobile && modelGroupSelectorLayoutClasses.modelCommand
+      )}
       filter={() => 1}
       shouldFilter={false}
     >
@@ -784,7 +804,11 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
         placeholder={t('Search models...')}
         value={searchQuery}
       />
-      <CommandList className={isMobile ? 'max-h-[45vh]' : 'max-h-[20rem]'}>
+      <CommandList
+        className={
+          isMobile ? 'max-h-[45vh]' : modelGroupSelectorLayoutClasses.modelList
+        }
+      >
         {filteredModels.length === 0 ? (
           <div className='text-muted-foreground px-3 py-8 text-center text-[12px] leading-5'>
             {t('No model found.')}
@@ -793,12 +817,29 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
           <CommandGroup className='p-1'>
             {filteredModels.map((model) => (
               <CommandItem
-                className='mb-0.5 flex items-center justify-between rounded-md px-2 py-1.5 text-[12px] leading-4 transition-colors'
+                className={cn(
+                  modelGroupSelectorLayoutClasses.modelItem,
+                  selectedModel === model.value
+                    ? modelGroupSelectorLayoutClasses.selectedModelItem
+                    : modelGroupSelectorLayoutClasses.unselectedModelItem
+                )}
                 key={model.value}
                 onSelect={handleModelChange}
+                ref={
+                  selectedModel === model.value
+                    ? selectedModelOptionRef
+                    : undefined
+                }
                 value={model.value}
               >
-                <span className='min-w-0 truncate font-medium'>
+                <span
+                  className={cn(
+                    'min-w-0 truncate',
+                    selectedModel === model.value
+                      ? modelGroupSelectorLayoutClasses.selectedModelText
+                      : modelGroupSelectorLayoutClasses.unselectedModelText
+                  )}
+                >
                   {model.label}
                 </span>
                 <Check
@@ -844,7 +885,10 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
       <PopoverTrigger render={renderTrigger()} />
       <PopoverContent
         align='end'
-        className='bg-popover z-50 w-[34rem] max-w-[calc(100vw-2rem)] rounded-xl border p-0 shadow-lg'
+        className={cn(
+          'bg-popover z-50 w-[34rem] max-w-[calc(100vw-2rem)] rounded-xl border p-0 shadow-lg',
+          modelGroupSelectorLayoutClasses.desktopPanel
+        )}
         collisionPadding={8}
         side='top'
         sideOffset={8}

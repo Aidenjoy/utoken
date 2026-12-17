@@ -38,6 +38,7 @@ export const apiKeySchema = z.object({
   created_time: z.number(),
   accessed_time: z.number(),
   group: z.string().nullish().default(''),
+  auto_groups: z.array(z.string()).nullish().default(null),
   // 绑定渠道：>0 时该密钥的视频生成与素材上传强制走此渠道（B端可控路由），0=未绑定。
   // 仅超管可配置，路由/进价对下游保密。
   channel_id: z.number().nullish().default(0),
@@ -59,6 +60,7 @@ export const apiKeySchema = z.object({
   model_limits_enabled: z.boolean(),
   model_limits: z.string().nullish().default(''),
   allow_ips: z.string().nullish().default(''),
+  allow_user_quota_query: z.boolean().optional().default(false),
   // Ark 官方兼容 API 凭证：access_key 是标识符（列表原样展示），
   // secret_key 列表为掩码值，明文仅经 /api/token/:id/access-key 拉取
   access_key: z.string().nullish().default(''),
@@ -131,12 +133,19 @@ export interface ApiKeyFormData {
   model_limits_enabled: boolean
   model_limits: string
   allow_ips: string
+  allow_user_quota_query: boolean
   group: string
+  auto_groups: string[]
   channel_id?: number
   key_type?: ApiKeyType
   video_model?: string
   video_4k?: boolean
   cross_group_retry: boolean
+}
+
+export interface TokenAutoGroupsConfig {
+  groups: string[]
+  max_count: number
 }
 
 // ============================================================================

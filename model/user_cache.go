@@ -1,25 +1,25 @@
 package model
 
 import (
+	"errors"
 	"fmt"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 
 	"github.com/gin-gonic/gin"
-
-	"github.com/bytedance/gopkg/util/gopool"
 )
 
-// UserBase struct remains the same as it represents the cached data structure
+const userCacheSchemaVersion = 2
+
 type UserBase struct {
 	Id       int    `json:"id"`
 	Group    string `json:"group"`
 	Email    string `json:"email"`
 	Quota    int64  `json:"quota"`
 	Status   int    `json:"status"`
+	Role     int    `json:"role"`
 	Username string `json:"username"`
 	Setting  string `json:"setting"`
 	// ModelDiscounts 按模型折扣 JSON（管理员配置，空=无折扣），
@@ -39,8 +39,22 @@ type UserBase struct {
 	//
 	// AgentId>0 而 AllowedModels 为空表示代理行缺失或配置损坏，
 	// 分发层据此走 fail-open（放行 + 记录错误）而不是把全部流量拦下。
-	AgentId       int    `json:"agent_id"`
-	AllowedModels string `json:"allowed_models"`
+	AgentId        int    `json:"agent_id"`
+	AllowedModels  string `json:"allowed_models"`
+	AuthVersion    int64  `json:"-"`
+	CacheSchema    int    `json:"-"`
+	CacheExpiresAt int64  `json:"-"`
+	CacheMAC       string `json:"-"`
+}
+
+func (user UserBase) cacheMAC() (string, error) {
+	user.Quota = 0
+	return authCacheMAC(getUserCacheKey(user.Id), struct {
+		User           UserBase
+		AuthVersion    int64
+		CacheSchema    int
+		CacheExpiresAt int64
+	}{user, user.AuthVersion, user.CacheSchema, user.CacheExpiresAt})
 }
 
 func (user *UserBase) WriteContext(c *gin.Context) {
@@ -65,7 +79,7 @@ func (user *UserBase) GetSetting() dto.UserSetting {
 	if user.Setting != "" {
 		err := common.Unmarshal([]byte(user.Setting), &setting)
 		if err != nil {
-			common.SysLog("failed to unmarshal setting: " + err.Error())
+			common.SysLog(common.LogText("failed to unmarshal setting: %s", err.Error()))
 		}
 	}
 	return setting
@@ -75,6 +89,14 @@ func (user *UserBase) GetSetting() dto.UserSetting {
 // 键名带 micro 段：金额口径迁移后，迁移前写入的旧单位余额缓存绝不能被读到。
 func getUserCacheKey(userId int) string {
 	return fmt.Sprintf("user:micro:%d", userId)
+}
+
+func userCacheTTLSeconds() int {
+	ttl := common.RedisKeyCacheSeconds()
+	if ttl <= 0 {
+		return 60
+	}
+	return ttl
 }
 
 // invalidateUserCache clears user cache
@@ -91,16 +113,31 @@ func InvalidateUserCache(userId int) error {
 	return invalidateUserCache(userId)
 }
 
-func populateUserCache(userCache *UserBase) error {
+// userBaseWithContext 在用户快照上补齐企业/代理商上下文：OrgRole 与
+// AllowedModels 不在 users 表上，仅缓存 miss 时回查一次，分发层每个请求
+// 零额外查库。查不到代理行时保持空串，分发层 fail-open 并记录错误。
+func userBaseWithContext(user *User) *UserBase {
+	base := user.ToBaseUser()
+	if user.OrgId > 0 {
+		if member, memberErr := GetOrgMember(user.OrgId, user.Id); memberErr == nil {
+			base.OrgRole = member.OrgRole
+		}
+	}
+	if user.AgentId > 0 {
+		if agent, agentErr := GetAgentById(user.AgentId); agentErr == nil {
+			base.AllowedModels = agent.AllowedModelsJSON()
+		} else {
+			common.SysError(fmt.Sprintf("user %d references missing agent %d: %v", user.Id, user.AgentId, agentErr))
+		}
+	}
+	return base
+}
+
+func populateUserCache(user User) error {
 	if !common.RedisEnabled {
 		return nil
 	}
-
-	return common.RedisHSetObj(
-		getUserCacheKey(userCache.Id),
-		userCache,
-		time.Duration(common.RedisKeyCacheSeconds())*time.Second,
-	)
+	return writeUserCache(userBaseWithContext(&user), true)
 }
 
 // updateUserCache refreshes non-quota user cache fields.
@@ -110,72 +147,37 @@ func updateUserCache(user User) error {
 	if !common.RedisEnabled {
 		return nil
 	}
-	if err := updateUserGroupCache(user.Id, user.Group); err != nil {
-		return err
-	}
-	if err := updateUserEmailCache(user.Id, user.Email); err != nil {
-		return err
-	}
-	if err := updateUserStatusCache(user.Id, user.Status == common.UserStatusEnabled); err != nil {
-		return err
-	}
-	if err := updateUserNameCache(user.Id, user.Username); err != nil {
-		return err
-	}
-	// ModelDiscounts 故意不在此处刷新：本函数可能收到只带部分字段的 User
-	// （如 UpdateSelf 的 cleanUser），零值会误清折扣缓存；折扣写入走专用
-	// updateUserModelDiscountsCache，缓存重建时由 ToBaseUser 带入。
-	return updateUserSettingCache(user.Id, user.Setting)
+	return writeUserCache(userBaseWithContext(&user), false)
 }
 
 // GetUserCache gets complete user cache from hash
-func GetUserCache(userId int) (userCache *UserBase, err error) {
-	var user *User
-	var fromDB bool
-	defer func() {
-		// Update Redis cache asynchronously on successful DB read
-		if shouldUpdateRedis(fromDB, err) && userCache != nil {
-			cacheToPopulate := *userCache
-			gopool.Go(func() {
-				if err := populateUserCache(&cacheToPopulate); err != nil {
-					common.SysLog("failed to update user status cache: " + err.Error())
-				}
-			})
-		}
-	}()
-
+func GetUserCache(userId int) (*UserBase, error) {
 	// Try getting from Redis first
-	userCache, err = cacheGetUserBase(userId)
+	userCache, err := cacheGetUserBase(userId)
 	if err == nil {
 		return userCache, nil
 	}
 
-	// If Redis fails, get from DB
-	fromDB = true
-	user, err = GetUserById(userId, false)
+	// Redis misses and read failures both fall back to the shared database. A
+	// version fence newer than the database is the one exception: allowing that
+	// snapshot would re-authorize a user while a restrictive update is pending.
+	user, err := GetUserById(userId, false)
 	if err != nil {
-		return nil, err // Return nil and error if DB lookup fails
+		return nil, err
 	}
-
-	// Create cache object from user data
-	userCache = user.ToBaseUser()
-	// 企业上下文：OrgRole 不在 users 表上，需回查成员记录（仅缓存 miss 时发生）
-	if user.OrgId > 0 {
-		if member, memberErr := GetOrgMember(user.OrgId, userId); memberErr == nil {
-			userCache.OrgRole = member.OrgRole
+	if common.RedisEnabled {
+		floor, floorErr := getUserAuthVersionFloor(userId)
+		if floorErr == nil && floor > user.AuthVersion {
+			return nil, ErrUserAuthCachePending
+		}
+		if err := populateUserCache(*user); err != nil {
+			if errors.Is(err, ErrUserAuthCachePending) {
+				return nil, err
+			}
+			common.SysLog(common.LogText("failed to synchronously populate user cache: %s", err.Error()))
 		}
 	}
-	// 代理商授权清单同样不在 users 表上，仅缓存 miss 时回查。
-	// 查不到（代理行已删）时保持空串，分发层会 fail-open 并记录错误。
-	if user.AgentId > 0 {
-		if agent, agentErr := GetAgentById(user.AgentId); agentErr == nil {
-			userCache.AllowedModels = agent.AllowedModelsJSON()
-		} else {
-			common.SysError(fmt.Sprintf("user %d references missing agent %d: %v", userId, user.AgentId, agentErr))
-		}
-	}
-
-	return userCache, nil
+	return userBaseWithContext(user), nil
 }
 
 func cacheGetUserBase(userId int) (*UserBase, error) {
@@ -188,19 +190,49 @@ func cacheGetUserBase(userId int) (*UserBase, error) {
 	if err != nil {
 		return nil, err
 	}
+	if userCache.Id != userId || userCache.CacheSchema != userCacheSchemaVersion || userCache.AuthVersion <= 0 {
+		return nil, fmt.Errorf("user cache schema is stale")
+	}
+	mac, err := userCache.cacheMAC()
+	if err != nil || !validAuthCacheMAC(mac, userCache.CacheMAC, userCache.CacheExpiresAt) {
+		return nil, fmt.Errorf("user cache integrity check failed")
+	}
+	floor, err := getUserAuthVersionFloor(userId)
+	if err != nil {
+		return nil, err
+	}
+	if floor > userCache.AuthVersion {
+		return nil, ErrUserAuthCachePending
+	}
 	return &userCache, nil
 }
 
-// Add atomic quota operations using hash fields
+// Add atomic quota operations using hash fields.
+// 通过守卫式 Lua 脚本执行：哈希不存在时直接跳过（下次读取会从数据库水合），
+// 不会像裸 HINCRBY 那样创建只含 Quota 字段的残缺哈希。
 func cacheIncrUserQuota(userId int, delta int64) error {
 	if !common.RedisEnabled {
 		return nil
 	}
-	return common.RedisHIncrBy(getUserCacheKey(userId), "Quota", delta)
+	_, err := cacheApplyUserQuotaDelta(userId, delta)
+	return err
 }
 
 func cacheDecrUserQuota(userId int, delta int64) error {
 	return cacheIncrUserQuota(userId, -delta)
+}
+
+// syncCreditUserQuotaCache 在授信事务（充值/兑换等）提交后同步把增量补进缓存
+// 余额。预扣以缓存值为准（存在期间），授信不能绕过它，否则新到账的额度在
+// 缓存过期前不可用；缓存未命中无需处理，下次读取会从已提交的数据库余额水合。
+func syncCreditUserQuotaCache(userId int, quota int64, operation string) {
+	if quota <= 0 {
+		return
+	}
+	if err := cacheIncrUserQuota(userId, quota); err != nil {
+		common.SysLog(common.LogText("failed to sync %s credit to user quota cache: %s", operation, err.Error()))
+	}
+	rearmWalletQuotaReminderIfRecovered(userId)
 }
 
 // Helper functions to get individual fields if needed
@@ -220,14 +252,6 @@ func getUserQuotaCache(userId int) (int64, error) {
 	return cache.Quota, nil
 }
 
-func getUserStatusCache(userId int) (int, error) {
-	cache, err := GetUserCache(userId)
-	if err != nil {
-		return 0, err
-	}
-	return cache.Status, nil
-}
-
 func getUserNameCache(userId int) (string, error) {
 	cache, err := GetUserCache(userId)
 	if err != nil {
@@ -244,18 +268,8 @@ func getUserSettingCache(userId int) (dto.UserSetting, error) {
 	return cache.GetSetting(), nil
 }
 
-// New functions for individual field updates
-func updateUserStatusCache(userId int, status bool) error {
-	if !common.RedisEnabled {
-		return nil
-	}
-	statusInt := common.UserStatusEnabled
-	if !status {
-		statusInt = common.UserStatusDisabled
-	}
-	return common.RedisHSetField(getUserCacheKey(userId), "Status", fmt.Sprintf("%d", statusInt))
-}
-
+// updateUserQuotaCache 直接回填 Quota 字段。Quota 不参与 cacheMAC 签名，
+// 且 RedisHSetField 仅在缓存键已存在时写入，不会创建残缺哈希。
 func updateUserQuotaCache(userId int, quota int64) error {
 	if !common.RedisEnabled {
 		return nil
@@ -263,43 +277,23 @@ func updateUserQuotaCache(userId int, quota int64) error {
 	return common.RedisHSetField(getUserCacheKey(userId), "Quota", fmt.Sprintf("%d", quota))
 }
 
-func updateUserGroupCache(userId int, group string) error {
-	if !common.RedisEnabled {
-		return nil
-	}
-	return common.RedisHSetField(getUserCacheKey(userId), "Group", group)
+// updateUserNameCache 刷新用户名。Username 参与 cacheMAC 签名，不能裸改
+// 单字段（会使整条缓存校验失败），改为从数据库整体重发布元数据；
+// writeUserCache(includeQuota=false) 保留原子增减路径维护的 Quota 计数。
+func updateUserNameCache(userId int, _ string) error {
+	return PublishUserAuthCache(userId)
 }
 
-func UpdateUserGroupCache(userId int, group string) error {
-	return updateUserGroupCache(userId, group)
+// RefreshUserGroupCache publishes current user metadata after a group change.
+func RefreshUserGroupCache(userId int) error {
+	return PublishUserAuthCache(userId)
 }
 
-func updateUserEmailCache(userId int, email string) error {
-	if !common.RedisEnabled {
-		return nil
-	}
-	return common.RedisHSetField(getUserCacheKey(userId), "Email", email)
-}
-
-func updateUserNameCache(userId int, username string) error {
-	if !common.RedisEnabled {
-		return nil
-	}
-	return common.RedisHSetField(getUserCacheKey(userId), "Username", username)
-}
-
-func updateUserSettingCache(userId int, setting string) error {
-	if !common.RedisEnabled {
-		return nil
-	}
-	return common.RedisHSetField(getUserCacheKey(userId), "Setting", setting)
-}
-
-func updateUserModelDiscountsCache(userId int, discounts string) error {
-	if !common.RedisEnabled {
-		return nil
-	}
-	return common.RedisHSetField(getUserCacheKey(userId), "ModelDiscounts", discounts)
+// updateUserModelDiscountsCache 刷新按模型折扣。调用方均已先把折扣写入
+// users 表；ModelDiscounts 参与 cacheMAC 签名，同样走整体重发布，
+// 保留原子增减路径维护的 Quota 计数。
+func updateUserModelDiscountsCache(userId int, _ string) error {
+	return PublishUserAuthCache(userId)
 }
 
 // GetUserLanguage returns the user's language preference from cache

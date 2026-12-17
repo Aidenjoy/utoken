@@ -18,13 +18,48 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 
-import { getSystemOptions } from '../api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
-export function useSystemOptions() {
+import { getSystemOptions } from '../api'
+import type { SystemOption } from '../types'
+
+/**
+ * `/api/option/` 的生产契约是 `[{ key, value }]` 数组（见 controller.GetOptions），
+ * 下游 getOptionValue、SettingsPage 的 resolveSettings(raw) 等都按数组消费。这里在
+ * 响应进入 Query 缓存的边界统一形状：异常载荷（键值对象、含非对象项）归一为数组，
+ * 避免局部脏数据让整棵组件树在渲染期抛错。
+ */
+function normalizeSystemOptions(data: unknown): SystemOption[] {
+  if (Array.isArray(data)) {
+    return data.filter(
+      (option): option is SystemOption =>
+        Boolean(option) &&
+        typeof option === 'object' &&
+        typeof (option as SystemOption).key === 'string'
+    )
+  }
+
+  if (data && typeof data === 'object') {
+    return Object.entries(data as Record<string, unknown>)
+      .filter(([, value]) => value !== undefined && value !== null)
+      .map(([key, value]) => ({
+        key,
+        value: typeof value === 'string' ? value : String(value),
+      }))
+  }
+
+  return []
+}
+
+export function useSystemOptions(enabled = true) {
   return useQuery({
     queryKey: ['system-options'],
-    queryFn: getSystemOptions,
+    queryFn: async () => {
+      const response = requireServerSuccess(await getSystemOptions())
+      return { ...response, data: normalizeSystemOptions(response.data) }
+    },
     staleTime: 5 * 60 * 1000,
+    enabled,
   })
 }
 
@@ -99,10 +134,14 @@ function parseOptionValueSafe<T>(
   return { success: true, value: value as T }
 }
 
+/** 非数组入参直接回退默认值：正常载荷已在 useSystemOptions 归一为数组，这里只兜底异常调用点。 */
 export function getOptionValue<
   T extends Record<string, string | number | boolean | unknown[]>,
->(options: Array<{ key: string; value: string }> | undefined, defaults: T): T {
-  if (!options) return defaults
+>(
+  options: Array<{ key: string; value: string }> | undefined | null,
+  defaults: T
+): T {
+  if (!Array.isArray(options)) return defaults
 
   const result = { ...defaults }
   const errors: Array<{ key: string; error: string }> = []

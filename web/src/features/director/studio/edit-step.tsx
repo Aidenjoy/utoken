@@ -192,7 +192,7 @@ export function EditStep(props: EditStepProps) {
         invalidateEditProject()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const saveDraft = (manual: boolean) => {
@@ -249,7 +249,7 @@ export function EditStep(props: EditStepProps) {
         props.onSaved()
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   // 渲染完成自动切到成片

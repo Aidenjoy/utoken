@@ -1,14 +1,25 @@
 package operation_setting
 
-import "github.com/QuantumNous/new-api/setting/config"
+import (
+	"fmt"
+	"math"
+	"strconv"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/config"
+)
 
 type QuotaSetting struct {
-	EnableFreeModelPreConsume bool `json:"enable_free_model_pre_consume"` // 是否对免费模型启用预消耗
+	EnableFreeModelPreConsume bool    `json:"enable_free_model_pre_consume"` // 是否对免费模型启用预消耗
+	TrustQuotaUSD             float64 `json:"trust_quota_usd"`               // 钱包免预扣门槛，0 表示禁用
+	PreConsumeMultiplier      float64 `json:"pre_consume_multiplier"`        // 预计输入费用的预扣倍率，仅影响预留
 }
 
 // 默认配置
 var quotaSetting = QuotaSetting{
 	EnableFreeModelPreConsume: true,
+	TrustQuotaUSD:             10,
+	PreConsumeMultiplier:      1,
 }
 
 func init() {
@@ -18,4 +29,40 @@ func init() {
 
 func GetQuotaSetting() *QuotaSetting {
 	return &quotaSetting
+}
+
+// TrustQuotaMicro returns the wallet trust-bypass threshold converted to the
+// micro quota unit used by `UserQuota` / `token_quota`. A configured USD value
+// of zero, or a non-finite / negative one, disables the bypass and is reported
+// as 0 so callers can short-circuit with `if trustQuota <= 0 { ... }`.
+func TrustQuotaMicro() int64 {
+	usd := quotaSetting.TrustQuotaUSD
+	if usd <= 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
+		return 0
+	}
+	return common.QuotaFromFloat(usd * common.QuotaPerUnit)
+}
+
+// ValidateQuotaOption validates reservation settings before they are persisted.
+func ValidateQuotaOption(key, value string) error {
+	if key != "quota_setting.trust_quota_usd" && key != "quota_setting.pre_consume_multiplier" {
+		return nil
+	}
+	number, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(number) || math.IsInf(number, 0) || number < 0 {
+		return fmt.Errorf("%s must be a finite non-negative number", key)
+	}
+	if key == "quota_setting.pre_consume_multiplier" && number == 0 {
+		return fmt.Errorf("%s must be greater than zero", key)
+	}
+	return nil
+}
+
+// InputPreConsumeMultiplier rejects invalid runtime settings as well as invalid saves.
+func InputPreConsumeMultiplier() (float64, error) {
+	multiplier := quotaSetting.PreConsumeMultiplier
+	if multiplier <= 0 || math.IsNaN(multiplier) || math.IsInf(multiplier, 0) {
+		return 0, fmt.Errorf("pre-consume multiplier must be a finite number greater than zero")
+	}
+	return multiplier, nil
 }

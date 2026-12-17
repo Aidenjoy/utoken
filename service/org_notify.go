@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 
 	"github.com/bytedance/gopkg/util/gopool"
 )
@@ -214,27 +214,27 @@ func sendOrgAlert(org *model.Organization, notifyType string, title string, cont
 // recordOrgAlertAudit 把告警事件写入审计日志，归属到企业负责人（缺失时退回首个企业管理员）。
 // 告警由系统触发而非人工操作，因此 admin_info 显式标注 system_generated，
 // 便于在审计列表里与真实的管理动作区分。
-func recordOrgAlertAudit(org *model.Organization, action string, params map[string]interface{}) {
+func recordOrgAlertAudit(org *model.Organization, action string, params map[string]any) {
 	logUserId := org.OwnerUserId
 	if logUserId <= 0 {
 		if adminIds, err := model.GetOrgAdminUserIds(org.Id); err == nil && len(adminIds) > 0 {
 			logUserId = adminIds[0]
 		}
 	}
-	model.RecordOperationAuditLog(logUserId, orgAlertAuditContent(action, params), "", action, params,
-		map[string]interface{}{
-			"admin_id":         logUserId,
-			"admin_username":   orgAlertUsername(logUserId),
-			"auth_method":      "system",
-			"system_generated": true,
-			"org_id":           org.Id,
+	params["org_id"] = org.Id
+	params["system_generated"] = true
+	model.RecordOperationAuditLog(logUserId, common.RoleAdminUser, orgAlertAuditContent(action, params), "", action, params,
+		&model.AuditAdminInfo{
+			AdminID:       logUserId,
+			AdminUsername: orgAlertUsername(logUserId),
+			AuthMethod:    "system",
 		}, nil)
 }
 
 // orgAlertAuditContent 渲染告警审计日志的英文兜底文本，与 controller 侧
 // auditContentTemplates 中同名 action 的模板保持一致（service 无法复用该表，
 // 因为它是 controller 包的私有变量）。
-func orgAlertAuditContent(action string, params map[string]interface{}) string {
+func orgAlertAuditContent(action string, params map[string]any) string {
 	name := fmt.Sprintf("%v", params["name"])
 	threshold := fmt.Sprintf("%v", params["threshold"])
 	switch action {

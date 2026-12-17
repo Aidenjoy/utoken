@@ -29,6 +29,19 @@ var commonFalseVal string
 var logKeyCol string
 var logGroupCol string
 
+// jsonScanBytes 归一化 json 列的驱动返回值:不同驱动/协议模式下同一列可能
+// 以 []byte 或 string 返回,静默丢弃 string 会导致字段被清零而不报错。
+func jsonScanBytes(value any) []byte {
+	switch v := value.(type) {
+	case []byte:
+		return v
+	case string:
+		return []byte(v)
+	default:
+		return nil
+	}
+}
+
 // InitCol 初始化数据库方言相关的列名常量。InitDB 内部会调用；
 // 测试包自行搭建 DB（不走 InitDB）时也须调用，否则 `group` 等保留列名为空导致查询失败。
 func InitCol() {
@@ -62,7 +75,7 @@ func createRootAccountIfNeed() error {
 	var user User
 	//if user.Status != common.UserStatusEnabled {
 	if err := DB.First(&user).Error; err != nil {
-		common.SysLog("no user exists, create a root user for you: username is root, password is 123456")
+		common.SysLog(common.LogText("no user exists, create a root user for you: username is root, password is 123456"))
 		hashedPassword, err := common.Password2Hash("123456")
 		if err != nil {
 			return err
@@ -86,7 +99,7 @@ func CheckSetup() {
 	if setup == nil {
 		// No setup record exists, check if we have a root user
 		if RootUserExists() {
-			common.SysLog("system is not initialized, but root user exists")
+			common.SysLog(common.LogText("system is not initialized, but root user exists"))
 			// Create setup record
 			newSetup := Setup{
 				Version:       common.Version,
@@ -94,16 +107,16 @@ func CheckSetup() {
 			}
 			err := DB.Create(&newSetup).Error
 			if err != nil {
-				common.SysLog("failed to create setup record: " + err.Error())
+				common.SysLog(common.LogText("failed to create setup record: %s", err.Error()))
 			}
 			constant.Setup = true
 		} else {
-			common.SysLog("system is not initialized and no root user exists")
+			common.SysLog(common.LogText("system is not initialized and no root user exists"))
 			constant.Setup = false
 		}
 	} else {
 		// Setup record exists, system is initialized
-		common.SysLog("system is already initialized at: " + time.Unix(setup.InitializedAt, 0).String())
+		common.SysLog(common.LogText("system is already initialized at: %s", time.Unix(setup.InitializedAt, 0).String()))
 		constant.Setup = true
 	}
 }
@@ -135,26 +148,49 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 			if !isLog {
 				return nil, "", fmt.Errorf("%s does not support ClickHouse; use SQLite, MySQL, or PostgreSQL for the primary database and LOG_SQL_DSN for ClickHouse logs", envName)
 			}
-			common.SysLog("using ClickHouse as log database")
-			db, err := gorm.Open(clickhouse.Open(normalizeClickHouseDSN(dsn)), &gorm.Config{
-				PrepareStmt: false,
-			})
+			common.SysLog(common.LogText("using ClickHouse as log database"))
+			dialect := clickHouseDialector{&clickhouse.Dialector{Config: &clickhouse.Config{DSN: normalizeClickHouseDSN(dsn)}}}
+			db, err := openDatabase(dialect, false)
 			return db, common.DatabaseTypeClickHouse, err
 		}
+		if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+			// Use PostgreSQL
+			common.SysLog(common.LogText("using PostgreSQL as database"))
+			// 同时关闭 pgx 隐式与 GORM 显式预处理语句:命名 prepared statement 与
+			// 事务池代理(PgBouncer/Neon/Supabase)不兼容,会触发 FATAL 08P01/42P05。
+			db, err := openDatabase(postgresMigrationDialector{postgres.Dialector{Config: &postgres.Config{
+				DSN:                  dsn,
+				PreferSimpleProtocol: true,
+			}}}, false)
+			return db, common.DatabaseTypePostgreSQL, err
+		}
 		if strings.HasPrefix(dsn, "local") {
-			common.SysLog("SQL_DSN not set, using SQLite as database")
-			db, err := gorm.Open(sqlite.Open(common.SQLitePath), &gorm.Config{
-				PrepareStmt: true, // precompile SQL
-			})
+			common.SysLog(common.LogText("SQL_DSN not set, using SQLite as database"))
+			db, err := openDatabase(sqliteDialector{sqlite.Dialector{DSN: common.SQLitePath}}, true)
 			return db, common.DatabaseTypeSQLite, err
 		}
-		return openDBByDSN(dsn)
+		if strings.HasPrefix(dsn, "sqlite://") {
+			// fork：显式 sqlite:// 文件 DSN（与外接冷库 openDBByDSN 同一约定）。
+			common.SysLog(common.LogText("using SQLite as database"))
+			db, err := openDatabase(sqliteDialector{sqlite.Dialector{DSN: strings.TrimPrefix(dsn, "sqlite://")}}, true)
+			return db, common.DatabaseTypeSQLite, err
+		}
+		// Use MySQL
+		common.SysLog(common.LogText("using MySQL as database"))
+		// check parseTime
+		if !strings.Contains(dsn, "parseTime") {
+			if strings.Contains(dsn, "?") {
+				dsn += "&parseTime=true"
+			} else {
+				dsn += "?parseTime=true"
+			}
+		}
+		db, err := openDatabase(mysqlMigrationDialector{mysql.Dialector{Config: &mysql.Config{DSN: dsn}}}, true)
+		return db, common.DatabaseTypeMySQL, err
 	}
 	// Use SQLite
-	common.SysLog("SQL_DSN not set, using SQLite as database")
-	db, err := gorm.Open(sqlite.Open(common.SQLitePath), &gorm.Config{
-		PrepareStmt: true, // precompile SQL
-	})
+	common.SysLog(common.LogText("SQL_DSN not set, using SQLite as database"))
+	db, err := openDatabase(sqliteDialector{sqlite.Dialector{DSN: common.SQLitePath}}, true)
 	return db, common.DatabaseTypeSQLite, err
 }
 
@@ -209,6 +245,9 @@ func InitDB() (err error) {
 				panic(err)
 			}
 		}
+		if err := ensureUserQuotaColumns(DB, common.MainDatabaseType()); err != nil {
+			return err
+		}
 		sqlDB, err := DB.DB()
 		if err != nil {
 			return err
@@ -218,12 +257,17 @@ func InitDB() (err error) {
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
 		if !common.IsMasterNode {
+			// Only the master node migrates. A node that cannot read the deadline
+			// keeps rejecting legacy access tokens instead of refusing to start.
+			if err := EnsureLegacyAccessTokenRetireAt(common.GetTimestamp()); err != nil {
+				common.SysError(common.LogText("initialize legacy access token deadline: %s", err.Error()))
+			}
 			return nil
 		}
 		if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
 			//_, _ = sqlDB.Exec("ALTER TABLE channels MODIFY model_mapping TEXT;") // TODO: delete this line when most users have upgraded
 		}
-		common.SysLog("database migration started")
+		common.SysLog(common.LogText("database migration started"))
 		err = migrateDB()
 		return err
 	} else {
@@ -237,8 +281,11 @@ func InitLogDB() (err error) {
 		LOG_DB = DB
 		common.SetLogDatabaseType(common.MainDatabaseType())
 		InitCol()
-		// 单库部署不走 migrateLOGDB，运营工作台快照回填仍需执行（主库已迁移）。
+		// 单库部署不走 migrateLOGDB，审计日志迁移与运营工作台快照回填仍需执行（主库已迁移）。
 		if common.IsMasterNode {
+			if err := MigrateAuditLogs(); err != nil {
+				return err
+			}
 			if err := backfillQuotaDataPaidColumns(); err != nil {
 				return err
 			}
@@ -271,7 +318,7 @@ func InitLogDB() (err error) {
 		if !common.IsMasterNode {
 			return nil
 		}
-		common.SysLog("database migration started")
+		common.SysLog(common.LogText("database migration started"))
 		err = migrateLOGDB()
 		if err != nil {
 			return err
@@ -288,7 +335,59 @@ func InitLogDB() (err error) {
 	return err
 }
 
+var userQuotaColumns = []string{"quota", "used_quota", "aff_quota", "aff_history"}
+
+// ensureUserQuotaColumns rejects a legacy 32-bit wallet schema before any
+// migrations run. The 64-bit-only build intentionally does not auto-upgrade
+// an existing wallet; operators must migrate it explicitly before starting.
+func ensureUserQuotaColumns(db *gorm.DB, dbType common.DatabaseType) error {
+	if common.GetEnvOrDefaultBool("SKIP_64BIT_QUOTA_SCHEMA_CHECK", false) {
+		common.SysLog(common.LogText("SKIP_64BIT_QUOTA_SCHEMA_CHECK=true; skipping user quota schema check"))
+		return nil
+	}
+	if db == nil || dbType == common.DatabaseTypeSQLite {
+		return nil
+	}
+	if !db.Migrator().HasTable(&User{}) {
+		return nil
+	}
+	columnTypes, err := db.Migrator().ColumnTypes(&User{})
+	if err != nil {
+		return fmt.Errorf("failed to inspect users schema: %w", err)
+	}
+	for _, expected := range userQuotaColumns {
+		for _, actual := range columnTypes {
+			if !strings.EqualFold(actual.Name(), expected) {
+				continue
+			}
+			dataType := actual.DatabaseTypeName()
+			if !is64BitIntegerType(dbType, dataType) {
+				return fmt.Errorf("users.%s uses %s; 32-bit is not supported", expected, dataType)
+			}
+		}
+	}
+	return nil
+}
+
+func is64BitIntegerType(dbType common.DatabaseType, dataType string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(dataType))
+	switch dbType {
+	case common.DatabaseTypeMySQL:
+		return normalized == "bigint" || normalized == "unsigned bigint" || normalized == "bigint unsigned"
+	case common.DatabaseTypePostgreSQL:
+		return normalized == "bigint" || normalized == "int8"
+	default:
+		return false
+	}
+}
+
 func migrateDB() error {
+	if err := migrateTokenKeyUniqueness(DB); err != nil {
+		return err
+	}
+	if err := migratePrefillGroupUniqueness(DB); err != nil {
+		return err
+	}
 	// Migrate price_amount column from float/double to decimal for existing tables
 	migrateSubscriptionPlanPriceAmount()
 	// Migrate model_limits column from varchar to text for existing tables
@@ -303,6 +402,9 @@ func migrateDB() error {
 	if err := normalizeUserSubscriptionFloatDefaultsSQLite(); err != nil {
 		return err
 	}
+	if err := migrateOptionPrimaryKey(DB); err != nil {
+		common.SysError(common.LogText("failed to migrate options primary key: %s", err.Error()))
+	}
 
 	err := DB.AutoMigrate(
 		&Channel{},
@@ -312,8 +414,12 @@ func migrateDB() error {
 		&DesktopAuthSession{},
 		&ConversationInfo{},
 		&ConversationMessageDetail{},
+		&UserSession{},
+		&AuthFlow{},
+		&ExternalIdentityClaim{},
 		&PasskeyCredential{},
 		&Option{},
+		&LoginEncryptionKey{},
 		&Redemption{},
 		&Ability{},
 		&Log{},
@@ -324,6 +430,7 @@ func migrateDB() error {
 		&TopUp{},
 		&QuotaData{},
 		&Task{},
+		&TaskPlugin{},
 		&Model{},
 		&ModelInfo{},
 		&Vendor{},
@@ -379,8 +486,18 @@ func migrateDB() error {
 		&UpstreamGraduationRecord{},
 		&UpstreamAdjustmentRecord{},
 		&ChannelDiscountRecord{},
+		&UserAccessToken{},
 	)
 	if err != nil {
+		return err
+	}
+	if err := InitializeUserAuthVersions(); err != nil {
+		return err
+	}
+	if err := EnsureLegacyAccessTokenRetireAt(common.GetTimestamp()); err != nil {
+		return fmt.Errorf("initialize legacy access token deadline: %w", err)
+	}
+	if err := InitializeExternalIdentityClaims(); err != nil {
 		return err
 	}
 	// 「折扣邀请码」已降级为纯邀请码：码不再携带折扣，改由代理商的按模型授权决定
@@ -449,7 +566,7 @@ func dropObsoleteDiscountCodeTable() error {
 func dropDirectorRedundantColumns() error {
 	// 回填：旧行 prompt 为空但外观/描述有值时，先搬进 prompt
 	backfills := []struct {
-		model  interface{}
+		model  any
 		source string
 	}{
 		{&DirectorCharacter{}, "appearance"},
@@ -466,7 +583,7 @@ func dropDirectorRedundantColumns() error {
 		}
 	}
 	drops := []struct {
-		model  interface{}
+		model  any
 		column string
 	}{
 		{&DirectorCharacter{}, "description"},
@@ -522,7 +639,7 @@ func dropDirectorRedundantColumns() error {
 // 持久化计费真源、不随公式重算，故存量费率不受影响，仅下次保存才按新公式生效。
 // 幂等：purchase_discount=0 仅表示未经新 UI 设置过；回填后置 1，新 UI 保存时两折扣均 >0，都不会再次命中。
 func backfillTokenRateDiscounts() error {
-	backfill := map[string]interface{}{
+	backfill := map[string]any{
 		"purchase_discount": 1,
 		"expected_discount": gorm.Expr("token_rate"),
 	}
@@ -536,112 +653,10 @@ func backfillTokenRateDiscounts() error {
 		Updates(backfill).Error
 }
 
-func migrateDBFast() error {
-
-	var wg sync.WaitGroup
-
-	migrations := []struct {
-		model interface{}
-		name  string
-	}{
-		{&Channel{}, "Channel"},
-		{&Token{}, "Token"},
-		{&User{}, "User"},
-		{&DesktopAuthCode{}, "DesktopAuthCode"},
-		{&DesktopAuthSession{}, "DesktopAuthSession"},
-		{&ConversationInfo{}, "ConversationInfo"},
-		{&ConversationMessageDetail{}, "ConversationMessageDetail"},
-		{&PasskeyCredential{}, "PasskeyCredential"},
-		{&Option{}, "Option"},
-		{&Redemption{}, "Redemption"},
-		{&Ability{}, "Ability"},
-		{&Log{}, "Log"},
-		{&LogBody{}, "LogBody"},
-		{&LogBodyArchive{}, "LogBodyArchive"},
-		{&ColdStorageConfig{}, "ColdStorageConfig"},
-		{&Midjourney{}, "Midjourney"},
-		{&TopUp{}, "TopUp"},
-		{&QuotaData{}, "QuotaData"},
-		{&Task{}, "Task"},
-		{&Model{}, "Model"},
-		{&Vendor{}, "Vendor"},
-		{&PrefillGroup{}, "PrefillGroup"},
-		{&Setup{}, "Setup"},
-		{&TwoFA{}, "TwoFA"},
-		{&TwoFABackupCode{}, "TwoFABackupCode"},
-		{&Checkin{}, "Checkin"},
-		{&SubscriptionOrder{}, "SubscriptionOrder"},
-		{&UserSubscription{}, "UserSubscription"},
-		{&SubscriptionPreConsumeRecord{}, "SubscriptionPreConsumeRecord"},
-		{&Coupon{}, "Coupon"},
-		{&CouponPreConsumeRecord{}, "CouponPreConsumeRecord"},
-		{&DiscountTemplate{}, "DiscountTemplate"},
-		{&CustomOAuthProvider{}, "CustomOAuthProvider"},
-		{&UserOAuthBinding{}, "UserOAuthBinding"},
-		{&PerfMetric{}, "PerfMetric"},
-		{&SystemInstance{}, "SystemInstance"},
-		{&SystemTask{}, "SystemTask"},
-		{&SystemTaskLock{}, "SystemTaskLock"},
-		{&DirectorProject{}, "DirectorProject"},
-		{&DirectorEpisode{}, "DirectorEpisode"},
-		{&DirectorCharacter{}, "DirectorCharacter"},
-		{&DirectorScene{}, "DirectorScene"},
-		{&DirectorProp{}, "DirectorProp"},
-		{&DirectorStoryboard{}, "DirectorStoryboard"},
-		{&DirectorImageGeneration{}, "DirectorImageGeneration"},
-		{&DirectorVideoGeneration{}, "DirectorVideoGeneration"},
-		{&DirectorEditProject{}, "DirectorEditProject"},
-		{&DirectorAsset{}, "DirectorAsset"},
-		{&DirectorAssetCategory{}, "DirectorAssetCategory"},
-		{&DirectorModelSettings{}, "DirectorModelSettings"},
-		{&DirectorUserToken{}, "DirectorUserToken"},
-		{&CanvasProject{}, "CanvasProject"},
-		{&CanvasGeneration{}, "CanvasGeneration"},
-		{&ChannelUpstreamRecharge{}, "ChannelUpstreamRecharge"},
-		{&ChannelUpstreamReconciliation{}, "ChannelUpstreamReconciliation"},
-	}
-	// 动态计算migration数量，确保errChan缓冲区足够大
-	errChan := make(chan error, len(migrations))
-
-	// SQLite 存量 tokens 表预加 Ark AK/SK 普通列（须在并发 AutoMigrate 之前完成）
-	if err := EnsureTokenArkColumnsSQLite(); err != nil {
+func migrateLOGDB() error {
+	if err := MigrateAuditLogs(); err != nil {
 		return err
 	}
-
-	for _, m := range migrations {
-		wg.Add(1)
-		go func(model interface{}, name string) {
-			defer wg.Done()
-			if err := DB.AutoMigrate(model); err != nil {
-				errChan <- fmt.Errorf("failed to migrate %s: %v", name, err)
-			}
-		}(m.model, m.name)
-	}
-
-	// Wait for all migrations to complete
-	wg.Wait()
-	close(errChan)
-
-	// Check for any errors
-	for err := range errChan {
-		if err != nil {
-			return err
-		}
-	}
-	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
-		if err := ensureSubscriptionPlanTableSQLite(); err != nil {
-			return err
-		}
-	} else {
-		if err := DB.AutoMigrate(&SubscriptionPlan{}); err != nil {
-			return err
-		}
-	}
-	common.SysLog("database migrated")
-	return nil
-}
-
-func migrateLOGDB() error {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return migrateClickHouseLogDB()
 	}
@@ -1091,7 +1106,7 @@ func migrateTokenModelLimitsToText() error {
 		if err := DB.Raw(`SELECT data_type FROM information_schema.columns
 			WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`,
 			tableName, columnName).Scan(&dataType).Error; err != nil {
-			common.SysLog(fmt.Sprintf("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
+			common.SysLog(common.LogText("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
 		} else if dataType == "text" {
 			return nil
 		}
@@ -1101,7 +1116,7 @@ func migrateTokenModelLimitsToText() error {
 		if err := DB.Raw(`SELECT COLUMN_TYPE FROM information_schema.columns
 				WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?`,
 			tableName, columnName).Scan(&columnType).Error; err != nil {
-			common.SysLog(fmt.Sprintf("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
+			common.SysLog(common.LogText("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
 		} else if strings.ToLower(columnType) == "text" {
 			return nil
 		}
@@ -1114,7 +1129,7 @@ func migrateTokenModelLimitsToText() error {
 		if err := DB.Exec(alterSQL).Error; err != nil {
 			return fmt.Errorf("failed to migrate %s.%s to text: %w", tableName, columnName, err)
 		}
-		common.SysLog(fmt.Sprintf("Successfully migrated %s.%s to text", tableName, columnName))
+		common.SysLog(common.LogText("Successfully migrated %s.%s to text", tableName, columnName))
 	}
 	return nil
 }
@@ -1148,7 +1163,7 @@ func migrateSubscriptionPlanPriceAmount() {
 		if err := DB.Raw(`SELECT data_type FROM information_schema.columns
 			WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`,
 			tableName, columnName).Scan(&dataType).Error; err != nil {
-			common.SysLog(fmt.Sprintf("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
+			common.SysLog(common.LogText("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
 		} else if dataType == "numeric" {
 			return // Already decimal/numeric
 		}
@@ -1160,7 +1175,7 @@ func migrateSubscriptionPlanPriceAmount() {
 		if err := DB.Raw(`SELECT COLUMN_TYPE FROM information_schema.columns
 				WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?`,
 			tableName, columnName).Scan(&columnType).Error; err != nil {
-			common.SysLog(fmt.Sprintf("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
+			common.SysLog(common.LogText("Warning: failed to query metadata for %s.%s: %v", tableName, columnName, err))
 		} else if strings.HasPrefix(strings.ToLower(columnType), "decimal") {
 			return // Already decimal
 		}
@@ -1172,9 +1187,9 @@ func migrateSubscriptionPlanPriceAmount() {
 
 	if alterSQL != "" {
 		if err := DB.Exec(alterSQL).Error; err != nil {
-			common.SysLog(fmt.Sprintf("Warning: failed to migrate %s.%s to decimal: %v", tableName, columnName, err))
+			common.SysLog(common.LogText("Warning: failed to migrate %s.%s to decimal: %v", tableName, columnName, err))
 		} else {
-			common.SysLog(fmt.Sprintf("Successfully migrated %s.%s to decimal(10,6)", tableName, columnName))
+			common.SysLog(common.LogText("Successfully migrated %s.%s to decimal(10,6)", tableName, columnName))
 		}
 	}
 }
@@ -1208,7 +1223,7 @@ func checkMySQLChineseSupport(db *gorm.DB) error {
 	var schemaCharset, schemaCollation string
 	err := db.Raw("SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = DATABASE()").Row().Scan(&schemaCharset, &schemaCollation)
 	if err != nil {
-		return fmt.Errorf("读取当前库默认字符集/排序规则失败 / Failed to read schema default charset/collation: %v", err)
+		return fmt.Errorf("Failed to read schema default charset/collation: %v", err)
 	}
 
 	toLower := func(s string) string { return strings.ToLower(s) }
@@ -1240,8 +1255,8 @@ func checkMySQLChineseSupport(db *gorm.DB) error {
 
 	// 1) 当前库默认值必须支持中文
 	if !isChineseCapable(schemaCharset, schemaCollation) {
-		return fmt.Errorf("当前库默认字符集/排序规则不支持中文：schema(%s/%s)。请将库设置为 utf8mb4/utf8/gbk/big5/gb18030 / Schema default charset/collation is not Chinese-capable: schema(%s/%s). Please set to utf8mb4/utf8/gbk/big5/gb18030",
-			schemaCharset, schemaCollation, schemaCharset, schemaCollation)
+		return fmt.Errorf("Schema default charset/collation is not Chinese-capable: schema(%s/%s). Please set to utf8mb4/utf8/gbk/big5/gb18030",
+			schemaCharset, schemaCollation)
 	}
 
 	// 2) 所有物理表的排序规则（隐含字符集）必须支持中文
@@ -1251,7 +1266,7 @@ func checkMySQLChineseSupport(db *gorm.DB) error {
 	}
 	var tables []tableInfo
 	if err := db.Raw("SELECT TABLE_NAME, TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'").Scan(&tables).Error; err != nil {
-		return fmt.Errorf("读取表排序规则失败 / Failed to read table collations: %v", err)
+		return fmt.Errorf("Failed to read table collations: %v", err)
 	}
 
 	var badTables []string
@@ -1283,8 +1298,8 @@ func checkMySQLChineseSupport(db *gorm.DB) error {
 			shown = shown[:maxShow]
 		}
 		return fmt.Errorf(
-			"存在不支持中文的表，请修复其排序规则/字符集。示例（最多展示 %d 项）：%v / Found tables not Chinese-capable. Please fix their collation/charset. Examples (showing up to %d): %v",
-			maxShow, shown, maxShow, shown,
+			"Found tables not Chinese-capable. Please fix their collation/charset. Examples (showing up to %d): %v",
+			maxShow, shown,
 		)
 	}
 	return nil
@@ -1305,17 +1320,17 @@ func PingDB() error {
 
 	sqlDB, err := DB.DB()
 	if err != nil {
-		log.Printf("Error getting sql.DB from GORM: %v", err)
-		return err
+		log.Print(common.LogText("Error getting sql.DB from GORM: %v", err))
+		return protectDatabaseError(err)
 	}
 
 	err = sqlDB.Ping()
 	if err != nil {
-		log.Printf("Error pinging DB: %v", err)
-		return err
+		log.Print(common.LogText("Error pinging DB: %v", err))
+		return protectDatabaseError(err)
 	}
 
 	lastPingTime = time.Now()
-	common.SysLog("Database pinged successfully")
+	common.SysLog(common.LogText("Database pinged successfully"))
 	return nil
 }

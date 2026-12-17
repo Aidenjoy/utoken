@@ -79,8 +79,8 @@ func GetWorkbenchSubscriptionSales(start, end int64) (WorkbenchSubscriptionSales
 		BalanceCount int64   `gorm:"column:balance_count"`
 		BalanceMoney float64 `gorm:"column:balance_money"`
 	}
-	if err := query.Select("COUNT(*) AS order_count, COALESCE(SUM(money), 0) AS paid_money, " +
-		"COALESCE(SUM(CASE WHEN payment_method = ? THEN 1 ELSE 0 END), 0) AS balance_count, " +
+	if err := query.Select("COUNT(*) AS order_count, COALESCE(SUM(money), 0) AS paid_money, "+
+		"COALESCE(SUM(CASE WHEN payment_method = ? THEN 1 ELSE 0 END), 0) AS balance_count, "+
 		"COALESCE(SUM(CASE WHEN payment_method = ? THEN money ELSE 0 END), 0) AS balance_money",
 		PaymentMethodBalance, PaymentMethodBalance).Scan(&agg).Error; err != nil {
 		return sales, err

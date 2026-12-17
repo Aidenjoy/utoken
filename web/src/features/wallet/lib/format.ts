@@ -16,6 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { TFunction } from 'i18next'
+
+import { discountBadgeParts } from '@/features/pricing/lib/effective-discount'
+
 import { DEFAULT_DISCOUNT_RATE } from '../constants'
 
 // ============================================================================
@@ -64,12 +68,18 @@ export function formatCurrency(amount: number | string): string {
 /**
  * Get discount label for display (e.g., "20% OFF")
  */
-export function getDiscountLabel(discount: number): string {
+export function getDiscountLabel(discount: number, t: TFunction): string {
   if (discount >= DEFAULT_DISCOUNT_RATE) {
     return ''
   }
   const off = Math.round((1 - discount) * 100)
-  return `${off}% OFF`
+  // 同一个键服务两种口径：中文读作 “{{value}}折”，其余语言读作 “{{percent}}% OFF”，
+  // 因此两个占位符都要传，否则中文界面会直接渲染出裸露的 “{{value}}”。
+  // value 沿用定价徽标的换算口径（见 pricing/lib/effective-discount）。
+  return t('{{percent}}% OFF', {
+    percent: off,
+    value: discountBadgeParts(discount).value,
+  })
 }
 
 /**

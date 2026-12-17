@@ -87,7 +87,7 @@ export function AssetCategoryDialog(props: AssetCategoryDialogProps) {
         toast.error(res.message || t('Operation failed'))
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const renameMutation = useMutation({
@@ -102,7 +102,7 @@ export function AssetCategoryDialog(props: AssetCategoryDialogProps) {
         toast.error(res.message || t('Operation failed'))
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const deleteMutation = useMutation({
@@ -116,7 +116,7 @@ export function AssetCategoryDialog(props: AssetCategoryDialogProps) {
         toast.error(res.message || t('Operation failed'))
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const submitCreate = () => {

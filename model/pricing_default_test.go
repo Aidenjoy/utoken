@@ -2,6 +2,7 @@ package model
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -120,7 +121,7 @@ func TestInitDefaultVendorMappingSharedMetaNotMutated(t *testing.T) {
 // 回归：MiniMax-M4 等模型自动创建的 MiniMax 供应商必须带官方 Minimax.Color 图标，
 // 否则模型广场没有 logo、价格页供应商列显示 "-"。
 func TestInitDefaultVendorMappingCreatesMiniMaxVendorWithIcon(t *testing.T) {
-	require.NoError(t, DB.AutoMigrate(&Vendor{}))
+	require.NoError(t, DB.AutoMigrate(&Vendor{}, &Option{}))
 	require.NoError(t, DB.Unscoped().Where("name = ?", "MiniMax").Delete(&Vendor{}).Error)
 
 	vendorMap := make(map[int]*Vendor)
@@ -150,7 +151,7 @@ func TestInitDefaultVendorMappingCreatesMiniMaxVendorWithIcon(t *testing.T) {
 // 回归：dreamina-seedance 系列（BytePlus 海外版）必须映射到 BytePlus 供应商并带官方图标，
 // 否则价格页供应商列显示 "-"、模型行无 logo；存量未关联供应商的元数据须被补齐。
 func TestInitDefaultVendorMappingCreatesBytePlusVendorWithIcon(t *testing.T) {
-	require.NoError(t, DB.AutoMigrate(&Vendor{}))
+	require.NoError(t, DB.AutoMigrate(&Vendor{}, &Option{}))
 	require.NoError(t, DB.Unscoped().Where("name = ?", "BytePlus").Delete(&Vendor{}).Error)
 
 	vendorMap := make(map[int]*Vendor)
@@ -178,4 +179,48 @@ func TestInitDefaultVendorMappingCreatesBytePlusVendorWithIcon(t *testing.T) {
 	cached, ok := vendorMap[meta.VendorID]
 	require.True(t, ok)
 	assert.Equal(t, "BytePlus", cached.Icon)
+}
+
+// 回归：本分支在定价缓存刷新内部自动落库创建供应商（getOrCreateVendor），而刷新全程
+// 持有 updatePricingLock。写入路径若再走会刷新缓存的 Vendor.Insert，就会对同一把不可
+// 重入锁二次加锁，GetPricing/RefreshPricing 永久挂死（合并 main 给 Vendor.Insert 加的
+// RefreshPricing 曾触发该死锁，表现为 TestListAgentMembers 超时）。
+func TestRefreshPricingAutoCreatesVendorDoesNotDeadlock(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&Vendor{}, &Ability{}, &Option{}))
+	require.NoError(t, DB.Unscoped().Where("model = ?", "viduq1-t2v").Delete(&Ability{}).Error)
+	require.NoError(t, DB.Unscoped().Where("name = ?", "Vidu").Delete(&Vendor{}).Error)
+	require.NoError(t, DB.Create(&Ability{Group: "default", Model: "viduq1-t2v", ChannelId: 4242, Enabled: true}).Error)
+	t.Cleanup(func() {
+		DB.Unscoped().Where("model = ?", "viduq1-t2v").Delete(&Ability{})
+		DB.Unscoped().Where("name = ?", "Vidu").Delete(&Vendor{})
+		RefreshPricing()
+	})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		RefreshPricing()
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("RefreshPricing deadlocked: vendor auto-creation inside updatePricing must not re-enter RefreshPricing")
+	}
+
+	// 缓存刷新完成后，自动创建的供应商仍须持久落库并带官方图标（本分支展示口径）
+	var vendor Vendor
+	require.NoError(t, DB.First(&vendor, "name = ?", "Vidu").Error)
+	assert.Equal(t, "Vidu", vendor.Icon)
+	assert.Equal(t, 1, vendor.Status)
+
+	pricings := GetPricing()
+	var found *Pricing
+	for i := range pricings {
+		if pricings[i].ModelName == "viduq1-t2v" {
+			found = &pricings[i]
+			break
+		}
+	}
+	require.NotNil(t, found, "enabled ability must be listed in the pricing cache")
+	assert.Equal(t, vendor.Id, found.VendorID, "auto-created vendor must be linked in the pricing cache")
 }

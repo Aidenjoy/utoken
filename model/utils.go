@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"sync"
 	"time"
@@ -29,7 +30,7 @@ var batchUpdateStores []map[int]int64
 var batchUpdateLocks []sync.Mutex
 
 func init() {
-	for i := 0; i < BatchUpdateTypeCount; i++ {
+	for range BatchUpdateTypeCount {
 		batchUpdateStores = append(batchUpdateStores, make(map[int]int64))
 		batchUpdateLocks = append(batchUpdateLocks, sync.Mutex{})
 	}
@@ -118,10 +119,23 @@ func tryQueueBatchDecrease(type_ int, id int, remain int64, quota int64, readFai
 	return true
 }
 
+// pendingBatchUpdateDelta 返回某实体已排队但未刷写的本地 delta（micro）。
+// Redis 可用时增量直接写入 Redis 累加器，本地 store 只含降级残留；调用方
+// （GetSettledUserQuota）仅在 Redis 不可用时使用本函数。
+func pendingBatchUpdateDelta(type_ int, id int) int64 {
+	if !common.BatchUpdateEnabled {
+		return 0
+	}
+	batchUpdateLocks[type_].Lock()
+	delta := batchUpdateStores[type_][id]
+	batchUpdateLocks[type_].Unlock()
+	return delta
+}
+
 func batchUpdate() {
 	// check if there's any data to update
 	hasData := false
-	for i := 0; i < BatchUpdateTypeCount; i++ {
+	for i := range BatchUpdateTypeCount {
 		batchUpdateLocks[i].Lock()
 		if len(batchUpdateStores[i]) > 0 {
 			hasData = true
@@ -140,14 +154,14 @@ func batchUpdate() {
 		}
 	}
 
-	common.SysLog("batch update started")
+	common.SysLog(common.LogText("batch update started"))
 
 	// 先从 Redis 累加器原子取出待刷写的 delta，再与本地累加器合并。
 	// 本地累加器仅含 Redis 故障期间降级的残留 delta，同一笔增量只存在
 	// 于一处，合并不会重复计费。Redis 是跨节点共享的，任一节点都可以
 	// 安全地取走并刷写（取值即清零，其他节点不会再取到同一批 delta）。
 	localStores := make([]map[int]int64, BatchUpdateTypeCount)
-	for i := 0; i < BatchUpdateTypeCount; i++ {
+	for i := range BatchUpdateTypeCount {
 		batchUpdateLocks[i].Lock()
 		localStores[i] = batchUpdateStores[i]
 		batchUpdateStores[i] = make(map[int]int64)
@@ -155,7 +169,7 @@ func batchUpdate() {
 	}
 
 	stores := make([]map[int]int64, BatchUpdateTypeCount)
-	for i := 0; i < BatchUpdateTypeCount; i++ {
+	for i := range BatchUpdateTypeCount {
 		stores[i] = mergeBatchDeltas(localStores[i], drainRedisPendingDeltas(i))
 	}
 
@@ -169,7 +183,7 @@ func batchUpdate() {
 				if value >= 0 {
 					// 增加操作：无余额保护需求
 					if err := increaseTokenQuota(key, value); err != nil {
-						common.SysLog("failed to batch update token quota (increase): " + err.Error())
+						common.SysLog(common.LogText("failed to batch update token quota: %s", err.Error()))
 					}
 				} else {
 					// 扣减操作：使用带余额保护的 decreaseTokenQuota，防止刷写导致负数
@@ -178,7 +192,7 @@ func batchUpdate() {
 						if errors.Is(err, ErrInsufficientTokenQuota) {
 							common.SysLog(fmt.Sprintf("batch flush token quota overdraft skipped (tokenId=%d, delta=%d)", key, value))
 						} else {
-							common.SysLog("failed to batch update token quota (decrease): " + err.Error())
+							common.SysLog(common.LogText("failed to batch update token quota: %s", err.Error()))
 						}
 					}
 				}
@@ -209,7 +223,7 @@ func batchUpdate() {
 	for key := range userIDs {
 		batchFlushUserUpdates(key, userQuotaStore[key], usedQuotaStore[key], requestCountStore[key], subscriptionRequestCountStore[key])
 	}
-	common.SysLog("batch update finished")
+	common.SysLog(common.LogText("batch update finished"))
 }
 
 // batchFlushUserUpdates 安全地刷写用户额度/已用/请求数批量更新。
@@ -295,10 +309,26 @@ func enqueueBatchDeltaToRedis(type_ int, id int, value int64) bool {
 }
 
 // addLocalBatchDelta 把一笔增量写入进程内累加器（Redis 不可用时的降级路径）。
+// 累加溢出时饱和到 int64 边界并记录日志，避免回绕把扣费变成入账。
 func addLocalBatchDelta(type_ int, id int, value int64) {
 	batchUpdateLocks[type_].Lock()
-	batchUpdateStores[type_][id] += value
-	batchUpdateLocks[type_].Unlock()
+	defer batchUpdateLocks[type_].Unlock()
+	old, ok := batchUpdateStores[type_][id]
+	if !ok {
+		batchUpdateStores[type_][id] = value
+		return
+	}
+
+	sum := old + value
+	if (value > 0 && sum < old) || (value < 0 && sum > old) {
+		common.SysError(common.LogText("batch update overflow: type=%d id=%d old=%d value=%d", type_, id, old, value))
+		if value > 0 {
+			sum = math.MaxInt64
+		} else {
+			sum = math.MinInt64
+		}
+	}
+	batchUpdateStores[type_][id] = sum
 }
 
 // tryQueueBatchDecreaseScript 原子完成「余额预检查 + 排队扣减」：
@@ -373,7 +403,7 @@ func hasRedisPendingDeltas() bool {
 		return false
 	}
 	ctx := context.Background()
-	for i := 0; i < BatchUpdateTypeCount; i++ {
+	for i := range BatchUpdateTypeCount {
 		if n, err := common.RDB.HLen(ctx, batchDeltaRedisKey(i)).Result(); err == nil && n > 0 {
 			return true
 		}

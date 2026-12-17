@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery } from '@tanstack/react-query'
 import { Pencil } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -31,6 +31,8 @@ import {
   sideDrawerFormClassName,
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
+import { PasswordInput } from '@/components/password-input'
+import { PasswordStrength } from '@/components/password-strength'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -64,15 +66,22 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import {
   ADMIN_MENU_ACTIONS,
+  ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
   ADMIN_SETTINGS_ACTIONS,
   EMPTY_PERMISSION_CATALOG,
+  hasPermission,
   normalizeAdminPermissions,
+  type AdminPermissionMatrix,
   type PermissionActionDef,
 } from '@/lib/admin-permissions'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { formatQuota, parseQuotaFromDollars } from '@/lib/format'
+import { handleServerError } from '@/lib/handle-server-error'
+import { accountPasswordSchema } from '@/lib/password-policy'
 import { ROLE } from '@/lib/roles'
+import { AuthOperationError } from '@/lib/secure-verification'
+import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
@@ -210,18 +219,21 @@ export function UsersMutateDrawer({
 }: UsersMutateDrawerProps) {
   const { t } = useTranslation()
   const isUpdate = !!currentRow
-  const { triggerRefresh } = useUsers()
+  const { triggerRefresh, requestVerification } = useUsers()
   const currentUser = useAuthStore((s) => s.auth.user)
   // 用户管理员（运营）创建用户时角色固定为普通用户，不展示角色选择，
   // 也无需拉取仅 Admin 可见的分组/权限目录
   const isUserManager = (currentUser?.role ?? 0) < ROLE.ADMIN
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
+  // Matrix as loaded from the server; an unchanged matrix is not resubmitted so
+  // routine edits of an administrator do not require step-up verification.
+  const loadedPermissions = useRef<AdminPermissionMatrix | undefined>(undefined)
 
   // Fetch groups
   const { data: groupsData } = useQuery({
     queryKey: ['groups'],
-    queryFn: getGroups,
+    queryFn: async () => requireServerSuccess(await getGroups()),
     staleTime: 5 * 60 * 1000,
     enabled: !isUserManager,
   })
@@ -231,7 +243,7 @@ export function UsersMutateDrawer({
   // Permission catalog is owned by the backend; fetched once and reused.
   const { data: permissionCatalog = EMPTY_PERMISSION_CATALOG } = useQuery({
     queryKey: ['admin-permission-catalog'],
-    queryFn: getPermissionCatalog,
+    queryFn: async () => requireServerSuccess(await getPermissionCatalog()),
     staleTime: 5 * 60 * 1000,
     enabled: !isUserManager,
   })
@@ -248,12 +260,13 @@ export function UsersMutateDrawer({
       getUser(currentRow.id)
         .then((result) => {
           if (result.success && result.data) {
+            loadedPermissions.current = result.data.admin_permissions
             form.reset(transformUserToFormDefaults(result.data))
+          } else {
+            handleServerError(result, t('Failed to load'))
           }
         })
-        .catch(() => {
-          toast.error(t(ERROR_MESSAGES.UNEXPECTED))
-        })
+        .catch((error) => handleServerError(error, t('Failed to load')))
     } else if (open && !isUpdate) {
       // For create, reset to defaults
       form.reset(USER_FORM_DEFAULT_VALUES)
@@ -270,12 +283,11 @@ export function UsersMutateDrawer({
   const targetIsAdmin = (selectedRole ?? currentRow?.role ?? 0) >= ROLE.ADMIN
 
   const onSubmit = async (data: UserFormValues) => {
-    if (!isUpdate) {
-      const passwordLength = data.password?.length || 0
-      if (passwordLength < 8 || passwordLength > 20) {
+    if (!isUpdate || data.password) {
+      if (!accountPasswordSchema.safeParse(data.password ?? '').success) {
         form.setError('password', {
           type: 'manual',
-          message: t('Password must be between 8 and 20 characters'),
+          message: t('Password must contain between 8 and 128 characters.'),
         })
         return
       }
@@ -288,9 +300,54 @@ export function UsersMutateDrawer({
         currentRow?.id,
         permissionCatalog
       )
+      if (
+        isUpdate &&
+        payload.admin_permissions &&
+        JSON.stringify(payload.admin_permissions) ===
+          JSON.stringify(
+            normalizeAdminPermissions(
+              loadedPermissions.current,
+              permissionCatalog
+            )
+          )
+      ) {
+        delete payload.admin_permissions
+      }
+      // Resetting a password, rewriting admin permissions, or creating an
+      // administrator changes who can sign in or what they may do.
+      let proofToken: string | undefined
+      if (isUpdate && currentRow) {
+        if (payload.password || payload.admin_permissions) {
+          const proof = await requestVerification({
+            scope: 'admin.user.update',
+            context: { user_id: currentRow.id },
+            title: t('Verify to update user credentials'),
+            description: t(
+              'Confirm your identity before changing the account {{username}}.',
+              { username: currentRow.username }
+            ),
+          })
+          if (!proof) return
+          proofToken = proof.proof_token
+        }
+      } else if ((payload.role ?? 0) >= ROLE.ADMIN) {
+        const proof = await requestVerification({
+          scope: 'admin.user.create',
+          context: { role: payload.role ?? ROLE.ADMIN },
+          title: t('Verify to create administrator'),
+          description: t(
+            'Confirm your identity before creating an administrator account.'
+          ),
+        })
+        if (!proof) return
+        proofToken = proof.proof_token
+      }
       const result = isUpdate
-        ? await updateUser(payload as typeof payload & { id: number })
-        : await createUser(payload)
+        ? await updateUser(
+            payload as typeof payload & { id: number },
+            proofToken
+          )
+        : await createUser(payload, proofToken)
 
       if (result.success) {
         toast.success(
@@ -301,15 +358,13 @@ export function UsersMutateDrawer({
         onOpenChange(false)
         triggerRefresh()
       } else {
-        toast.error(
-          result.message ||
-            (isUpdate
-              ? t(ERROR_MESSAGES.UPDATE_FAILED)
-              : t(ERROR_MESSAGES.CREATE_FAILED))
-        )
+        handleServerError(result, t(ERROR_MESSAGES.CREATE_FAILED))
       }
-    } catch {
-      toast.error(t(ERROR_MESSAGES.UNEXPECTED))
+    } catch (error) {
+      handleServerError(
+        AuthOperationError.from(error),
+        t(ERROR_MESSAGES.UNEXPECTED)
+      )
     } finally {
       setIsSubmitting(false)
     }
@@ -317,11 +372,16 @@ export function UsersMutateDrawer({
 
   const refreshUserData = async () => {
     if (!currentRow) return
-    const result = await getUser(currentRow.id)
-    if (result.success && result.data) {
-      form.reset(transformUserToFormDefaults(result.data))
+    try {
+      const result = requireServerSuccess(await getUser(currentRow.id))
+      if (result.success && result.data) {
+        loadedPermissions.current = result.data.admin_permissions
+        form.reset(transformUserToFormDefaults(result.data))
+      }
+      triggerRefresh()
+    } catch (error) {
+      handleServerError(error, t('Failed to load'))
     }
-    triggerRefresh()
   }
 
   return (
@@ -472,17 +532,29 @@ export function UsersMutateDrawer({
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>{t('Password')}</FormLabel>
-                      <FormControl>
-                        <Input
+                      <FormControl
+                        describedBy={
+                          !isUpdate || field.value
+                            ? 'user-password-strength'
+                            : undefined
+                        }
+                      >
+                        <PasswordInput
                           {...field}
-                          type='password'
+                          value={field.value ?? ''}
+                          autoComplete='new-password'
                           placeholder={
                             isUpdate
                               ? t('Leave empty to keep unchanged')
-                              : t('Enter password (8-20 characters)')
+                              : t('Enter password (8–128 characters)')
                           }
                         />
                       </FormControl>
+                      <PasswordStrength
+                        id='user-password-strength'
+                        value={field.value ?? ''}
+                        quietWhenEmpty={isUpdate}
+                      />
                       <FormMessage />
                     </FormItem>
                   )}
@@ -614,34 +686,68 @@ export function UsersMutateDrawer({
                               )
                           )
                         }
+                        const absorbed = new Set(
+                          PERMISSION_EDITOR_GROUPS.map(
+                            (group) => group.absorbs
+                          ).filter(Boolean) as string[]
+                        )
+                        const sections: {
+                          titleKey: string
+                          entries: PermissionEditorEntry[]
+                        }[] = []
+                        for (const group of PERMISSION_EDITOR_GROUPS) {
+                          const entries = [
+                            ...group.entries,
+                            ...(group.absorbs
+                              ? (extras[group.absorbs] ?? []).map(
+                                  (action): PermissionEditorEntry => ({
+                                    resource: group.absorbs as string,
+                                    action: action.action,
+                                  })
+                                )
+                              : []),
+                          ].filter((entry) =>
+                            defs.has(`${entry.resource}:${entry.action}`)
+                          )
+                          if (entries.length > 0) {
+                            sections.push({
+                              titleKey: group.titleKey,
+                              entries,
+                            })
+                          }
+                        }
+                        // 目录里未被任何分组认领（entries / absorbs）的资源权限
+                        // 仍需展示与勾选，否则后端新增权限在界面上完全不可见；
+                        // 这类分组以目录资源自身的标题追加在末尾。
+                        for (const resource of permissionCatalog.resources) {
+                          if (absorbed.has(resource.resource)) continue
+                          const entries = (extras[resource.resource] ?? []).map(
+                            (action): PermissionEditorEntry => ({
+                              resource: resource.resource,
+                              action: action.action,
+                            })
+                          )
+                          if (entries.length > 0) {
+                            sections.push({
+                              titleKey: resource.label_key,
+                              entries,
+                            })
+                          }
+                        }
                         return (
                           <FormItem>
                             <div className='space-y-4 rounded-md border p-3'>
-                              {PERMISSION_EDITOR_GROUPS.map((group) => {
-                                const entries = [
-                                  ...group.entries,
-                                  ...(group.absorbs
-                                    ? (extras[group.absorbs] ?? []).map(
-                                        (action): PermissionEditorEntry => ({
-                                          resource: group.absorbs as string,
-                                          action: action.action,
-                                        })
-                                      )
-                                    : []),
-                                ].filter((entry) =>
-                                  defs.has(`${entry.resource}:${entry.action}`)
-                                )
-                                if (entries.length === 0) return null
+                              {sections.map((group, groupIndex) => {
                                 return (
                                   <div
-                                    key={group.titleKey}
+                                    key={`${group.titleKey}-${groupIndex}`}
                                     className='space-y-2'
                                   >
                                     <div className='text-muted-foreground text-xs font-medium'>
                                       {t(group.titleKey)}
                                     </div>
                                     <div className='space-y-2'>
-                                      {entries.map((entry) => {
+                                      {group.entries.map((entry) => {
                                         const def = defs.get(
                                           `${entry.resource}:${entry.action}`
                                         )
@@ -690,6 +796,21 @@ export function UsersMutateDrawer({
                         )
                       }}
                     />
+                    {currentUser && (
+                      <p className='text-muted-foreground text-xs'>
+                        {hasPermission(
+                          currentUser,
+                          ADMIN_PERMISSION_RESOURCES.CHANNEL,
+                          ADMIN_PERMISSION_ACTIONS.SENSITIVE_WRITE
+                        )
+                          ? t(
+                              'Your account can edit sensitive channel settings.'
+                            )
+                          : t(
+                              'Your account cannot edit sensitive channel settings.'
+                            )}
+                      </p>
+                    )}
                   </SideDrawerSection>
                 )}
 
@@ -701,7 +822,7 @@ export function UsersMutateDrawer({
                   </h3>
                   <p className='text-muted-foreground text-xs'>
                     {t(
-                      'Third-party account bindings (read-only, managed by user in profile settings)'
+                      'Third-party account bindings (read-only, managed by user in Security & Access)'
                     )}
                   </p>
 

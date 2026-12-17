@@ -19,19 +19,20 @@ func CloseResponseBodyGracefully(httpResponse *http.Response) {
 	}
 	err := httpResponse.Body.Close()
 	if err != nil {
-		common.SysError("failed to close response body: " + err.Error())
+		common.SysError(common.LogText("failed to close response body: %s", err.Error()))
 	}
 }
 
 // copyableUpstreamHeaders is the allow-list of standard, functionally-necessary
 // response headers forwarded from upstream to the client: body typing
 // (Content-Type / Content-Disposition / Content-Encoding), media range seeking
-// (Accept-Ranges / Content-Range) and caching (Cache-Control / Expires / ETag /
-// Last-Modified). Keys must be in http.CanonicalHeaderKey form (note "ETag"
-// canonicalizes to "Etag"). Everything else is dropped fail-closed so a normal
-// user cannot fingerprint the upstream provider/channel via headers such as
-// Server, Via, vendor X-* identifiers, CDN/trace IDs or upstream rate-limit
-// counters.
+// (Accept-Ranges / Content-Range), caching (Cache-Control / Expires / ETag /
+// Last-Modified) and the Codex reasoning/turn-state headers a client needs to
+// bill reasoning tokens and continue a turn. Keys must be in
+// http.CanonicalHeaderKey form (note "ETag" canonicalizes to "Etag"). Everything
+// else is dropped fail-closed so a normal user cannot fingerprint the upstream
+// provider/channel via headers such as Server, Via, vendor X-* identifiers,
+// CDN/trace IDs or upstream rate-limit counters.
 var copyableUpstreamHeaders = map[string]struct{}{
 	"Content-Type":        {},
 	"Content-Disposition": {},
@@ -42,6 +43,11 @@ var copyableUpstreamHeaders = map[string]struct{}{
 	"Expires":             {},
 	"Etag":                {},
 	"Last-Modified":       {},
+	// Codex 协议头，不是供应商指纹：上游回传后客户端据此计入推理 token 并续接
+	// 下一轮次，丢弃会让 Codex 客户端计费与多轮对话失效。
+	// relay/helper.copyCodexSSEHeaders 在转发前先经 ShouldCopyUpstreamHeader 复核。
+	"X-Reasoning-Included": {},
+	"X-Codex-Turn-State":   {},
 }
 
 // ShouldCopyUpstreamHeader checks whether a given upstream response header
@@ -95,7 +101,7 @@ func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 
 	_, err := io.Copy(c.Writer, body)
 	if err != nil {
-		logger.LogError(c, fmt.Sprintf("failed to copy response body: %s", err.Error()))
+		logger.LogError(c, common.LogText("failed to copy response body: %s", err.Error()))
 	}
 	c.Writer.Flush()
 }

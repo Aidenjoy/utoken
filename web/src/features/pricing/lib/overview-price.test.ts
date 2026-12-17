@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { before, describe, test } from 'node:test'
+
+import { beforeAll, describe, test } from 'vitest'
 
 import {
   DEFAULT_CURRENCY_CONFIG,
@@ -40,7 +41,7 @@ const tokenModel: PricingModel = {
 }
 
 describe('model overview cache price slots', () => {
-  before(() => {
+  beforeAll(() => {
     useSystemConfigStore.getState().setConfig({
       currency: { ...DEFAULT_CURRENCY_CONFIG },
     })

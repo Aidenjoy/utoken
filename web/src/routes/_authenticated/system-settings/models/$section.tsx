@@ -28,6 +28,22 @@ export const Route = createFileRoute(
   '/_authenticated/system-settings/models/$section'
 )({
   beforeLoad: ({ params }) => {
+    // 上游 main 把渠道亲和性 / 路由可靠性设置迁到了 request-policies，这里保留旧
+    // URL 的重定向（书签不能失效）；fork 自己的 model-info 入口仍优先跳 /model-info。
+    if (params.section === 'channel-affinity') {
+      throw redirect({
+        to: '/system-settings/request-policies/$section',
+        params: { section: 'routing' },
+        replace: true,
+      })
+    }
+    if (params.section === 'routing-reliability') {
+      throw redirect({
+        to: '/system-settings/request-policies/$section',
+        params: { section: 'routing' },
+        replace: true,
+      })
+    }
     if (params.section === 'model-info') {
       throw redirect({ to: '/model-info' })
     }

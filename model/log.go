@@ -183,48 +183,19 @@ func StripAdminOnlyLogFields(logs []*Log) {
 		logs[i].UpstreamPromptTokens = 0
 		logs[i].UpstreamCompletionTokens = 0
 		logs[i].Content = sanitizeUserLogContent(logs[i].Content)
-		var otherMap map[string]interface{}
-		otherMap, _ = common.StrToMap(logs[i].Other)
-		if otherMap != nil {
-			NormalizeLogMoney(otherMap)
-			// Remove admin-only debug fields.
-			delete(otherMap, "admin_info")
-			delete(otherMap, "channel_id")
-			delete(otherMap, "channel_name")
-			delete(otherMap, "channel_type")
-			// Remove operation-audit details (operator/route info), admin-only.
-			delete(otherMap, "audit_info")
-			// delete(otherMap, "reject_reason")
-			delete(otherMap, "stream_status")
-			delete(otherMap, "request_url")
-			delete(otherMap, "request_conversion")
-			delete(otherMap, "is_model_mapped")
-			delete(otherMap, "upstream_model_name")
-			// Remove internal billing rates: every *_ratio* / *_price* multiplier and unit
-			// price (Contains, not HasSuffix, so variants like cache_creation_ratio_5m are
-			// caught), resolution-keyed ratios, tiered-billing expressions, and the task
-			// OtherRatios expanded to top level (duration/resolution/count multipliers).
-			for key := range otherMap {
-				if strings.Contains(key, "_ratio") || strings.Contains(key, "_price") ||
-					strings.HasPrefix(key, "resolution-") {
-					delete(otherMap, key)
-				}
-			}
-			for _, key := range userHiddenBillingKeys {
-				delete(otherMap, key)
-			}
-		}
-		logs[i].Other = common.MapToJsonStr(otherMap)
+		logs[i].formatForViewer(logOtherVisibilityUser)
 	}
 }
 
-// userHiddenBillingKeys 是不带 _ratio/_price 后缀、却仍暴露内部计费口径的 Other 键：
-// 分层计费表达式，以及任务提交/结算展开到顶层的时长、尺寸、张数等倍率。
+// userHiddenBillingKeys 是不带 _ratio/_price 后缀、却仍暴露内部计费口径或上游
+// 路由诊断的 Other 键：分层计费表达式、任务提交/结算展开到顶层的时长/尺寸/张数
+// 倍率，以及流状态、上游地址、请求转换链与模型映射。
 // 注意：discount/original_quota 不在此列——它们是用户自己的零售折扣与折前原价
 // （非上游成本口径），前端「原价 / 折扣」两列对普通用户也依赖这两个键展示。
 var userHiddenBillingKeys = []string{
 	"billing_mode", "expr_b64", "matched_tier",
 	"user_discount", "seconds", "size", "n", "duration", "video_input", "prompt_extend",
+	"stream_status", "request_url", "request_conversion", "is_model_mapped", "upstream_model_name",
 }
 
 // sanitizeUserLogContent 剥离任务计费日志正文里嵌入的费率/倍率明细，仅保留动作标签，
@@ -257,6 +228,29 @@ func formatUserLogs(logs []*Log, startIdx int) {
 	assignDisplayLogIds(logs, startIdx)
 }
 
+// FormatAdminLogs removes root-only diagnostics while retaining operational
+// admin_info. Root callers must not pass their results through this formatter.
+func FormatAdminLogs(logs []*Log) {
+	for i := range logs {
+		logs[i].formatForViewer(logOtherVisibilityAdmin)
+	}
+}
+
+// FormatRootLogs normalizes legacy metadata into the current scoped shape
+// without removing root-only diagnostics.
+func FormatRootLogs(logs []*Log) {
+	for i := range logs {
+		logs[i].formatForViewer(logOtherVisibilityRoot)
+	}
+}
+
+func (log *Log) formatForViewer(visibility logOtherVisibility) {
+	if log.Type == LogTypeError || log.Type == LogTypeRefund {
+		log.Content = common.PublicErrorText(log.Content)
+	}
+	log.Other = common.PublicErrorFieldsJSON(formatLogOtherJSON(NormalizeLogMoneyStr(log.Other), visibility))
+}
+
 func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
 	order := "id desc"
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
@@ -284,27 +278,33 @@ func GetLogUserIdByRequestId(requestId string) (int, bool, error) {
 	return log.UserId, true, nil
 }
 
-func RecordLog(userId int, logType int, content string) {
+func RecordLog(userId int, logType int, content *common.Message) {
 	if logType == LogTypeConsume && !common.LogConsumeEnabled {
 		return
 	}
 	username, group := GetUsernameAndGroupById(userId)
+	other := NewLogOther()
 	log := &Log{
 		UserId:    userId,
 		Username:  username,
 		Group:     group,
 		CreatedAt: common.GetTimestamp(),
 		Type:      logType,
-		Content:   content,
+		Content:   other.setContent([]*common.Message{content}),
+		Other:     other.JSONString(),
 	}
 	err := createLog(log)
 	if err != nil {
-		common.SysLog("failed to record log: " + err.Error())
+		common.SysLog(common.LogText("failed to record log: %s", err.Error()))
 	}
 }
 
-// RecordLogWithAdminInfo 记录操作日志，并将管理员相关信息存入 Other.admin_info，
-func RecordLogWithAdminInfo(userId int, logType int, content string, adminInfo map[string]interface{}) {
+// RecordLogWithAdminInfo stores operator metadata under other.admin_info and
+// an optional, user-visible operation descriptor under other.op for localization.
+// Amount parameters (op.params) are micro quota, the fork-wide unit, so the row is
+// written with the money_unit marker; the LogTypeManage branch marks its own rows
+// in recordManageAuditLogRow.
+func RecordLogWithAdminInfo(userId int, logType int, content string, adminInfo *AuditAdminInfo, operation *AuditOperation, request ...*gin.Context) {
 	if logType == LogTypeConsume && !common.LogConsumeEnabled {
 		return
 	}
@@ -317,76 +317,100 @@ func RecordLogWithAdminInfo(userId int, logType int, content string, adminInfo m
 		Type:      logType,
 		Content:   content,
 	}
-	if len(adminInfo) > 0 {
-		other := map[string]interface{}{
-			"admin_info": adminInfo,
+	if logType == LogTypeManage {
+		var c *gin.Context
+		if len(request) > 0 {
+			c = request[0]
 		}
-		MarkLogMoneyMicro(other)
-		log.Other = common.MapToJsonStr(other)
+		actorRole := 0
+		if c != nil {
+			actorRole = c.GetInt("role")
+		}
+		RecordAuditLog(c, AuditLog{UserId: userId, Username: username, ActorRole: actorRole, Category: AuditCategoryOperation, Content: content, Other: AuditOther{AdminInfo: adminInfo, Op: operation}, Success: true})
+		recordManageAuditLogRow(userId, content, "", operation, adminInfo, nil)
+		return
+	}
+	if len(request) > 0 && request[0] != nil {
+		log.RequestId = request[0].GetString(common.RequestIdKey)
+	}
+	if adminInfo != nil || operation != nil {
+		// 未打 marker 的 other 会被读路径 NormalizeLogMoney 当作迁移前的整数 quota
+		// 再乘一次 MicroPerQuota，调额金额展示会放大百万倍。
+		data, err := common.Marshal(AuditOther{AdminInfo: adminInfo, Op: operation, MoneyUnit: LogMoneyUnitMicro})
+		if err != nil {
+			common.SysError(common.LogText("failed to encode log admin info: %s", err.Error()))
+			return
+		}
+		log.Other = string(data)
 	}
 	if err := createLog(log); err != nil {
-		common.SysLog("failed to record log: " + err.Error())
+		common.SysLog(common.LogText("failed to record log: %s", err.Error()))
 	}
 }
 
-// buildOpField 构建语言无关的操作描述（写入 Other.op）。
-// 前端依据 action(稳定操作标识) + params(结构化参数) 在渲染期用 i18n 本地化展示，
-// 因此不在数据库中存储自然语言句子。
-func buildOpField(action string, params map[string]interface{}) map[string]interface{} {
-	op := map[string]interface{}{
-		"action": action,
-	}
-	if len(params) > 0 {
-		op["params"] = params
-	}
-	return op
-}
-
-// RecordLoginLog 记录用户登录成功的审计日志（type=LogTypeLogin）。
+// RecordLoginLog writes new login events to the independent audit table.
 // username 由调用方传入（登录流程已持有用户对象），避免额外的数据库查询。
-// content 为英文兜底文本（用于导出等非本地化场景）；action+params 供前端本地化渲染。
-// extra 可携带 login_method、user_agent 等附加信息（普通用户可见）。
-func RecordLoginLog(userId int, username string, group string, content string, ip string, action string, params map[string]interface{}, extra map[string]interface{}) {
-	other := map[string]interface{}{}
-	for k, v := range extra {
-		other[k] = v
+// content 为英文兜底文本（用于导出）；action+params 供前端本地化渲染。
+// other 包含 login_method、user_agent 等结构化信息。
+func RecordLoginLog(userId, actorRole int, username string, content string, ip string, action string, params map[string]any, other AuditOther, request ...*gin.Context) {
+	other.Op = &AuditOperation{Action: action, Params: params}
+	var c *gin.Context
+	if len(request) > 0 {
+		c = request[0]
 	}
-	other["op"] = buildOpField(action, params)
-	log := &Log{
-		UserId:    userId,
-		Username:  username,
-		Group:     group,
-		CreatedAt: common.GetTimestamp(),
-		Type:      LogTypeLogin,
-		Content:   content,
-		Ip:        ip,
-		Other:     common.MapToJsonStr(other),
-	}
-	if err := createLog(log); err != nil {
-		common.SysLog("failed to record login log: " + err.Error())
-	}
+	RecordAuditLog(c, AuditLog{UserId: userId, Username: username, ActorRole: actorRole, Category: AuditCategoryLogin, Action: action, Content: content, Ip: ip, Other: other, Success: true})
 }
 
-// RecordOperationAuditLog 记录管理/高危操作审计日志（type=LogTypeManage）。
+// RecordOperationAuditLog writes new operation/security events to the audit table.
 // logUserId 为日志归属者，管理审计日志应归属实际操作者；目标资源/用户放入
-// action params。username 内部按 logUserId 查询。content 为英文兜底文本（供导出等非本地化场景使用）。
+// action params。username 内部按 logUserId 查询。content 为英文兜底文本（供导出使用）。
 // action+params 写入 Other.op，供前端本地化渲染（普通用户可见，不含敏感信息）。
 // adminInfo 存放操作者身份（写入 Other.admin_info，普通用户查询时剥离）；
 // auditInfo 存放路由/方法/结果等中间件兜底信息（写入 Other.audit_info，普通用户查询时剥离）。
-func RecordOperationAuditLog(logUserId int, content string, ip string, action string, params map[string]interface{}, adminInfo map[string]interface{}, auditInfo map[string]interface{}) {
-	username, group := GetUsernameAndGroupById(logUserId)
-	other := map[string]interface{}{
-		"op": buildOpField(action, params),
+func RecordOperationAuditLog(logUserId, actorRole int, content string, ip string, action string, params map[string]any, adminInfo *AuditAdminInfo, auditInfo *AuditRequestInfo, request ...*gin.Context) {
+	username, _ := GetUsernameById(logUserId, false)
+	other := AuditOther{
+		Op:        &AuditOperation{Action: action, Params: params},
+		AdminInfo: adminInfo,
+		AuditInfo: auditInfo,
 	}
-	if len(adminInfo) > 0 {
+	var c *gin.Context
+	if len(request) > 0 {
+		c = request[0]
+	}
+	category := AuditCategoryOperation
+	if adminInfo == nil {
+		category = AuditCategorySecurity
+	}
+	status, success := 200, true
+	if auditInfo != nil {
+		status = auditInfo.Status
+		success = auditInfo.Success
+	}
+	RecordAuditLog(c, AuditLog{UserId: logUserId, Username: username, ActorRole: actorRole, Category: category, Action: action, Content: content, Ip: ip, Status: status, Success: success, Other: other})
+	recordManageAuditLogRow(logUserId, content, ip, other.Op, adminInfo, auditInfo)
+}
+
+// recordManageAuditLogRow 把管理/操作审计同时写入用量日志表的 LogTypeManage 行。
+// 本分支的账单中心（充值流水对账、钱包调额汇总、线下标记）以 logs.id 为键，从
+// type=LogTypeManage 行的 other.op 还原调额审计；上游独立的 audit_logs 表不承载
+// 该对账口径，故两处都写：audit_logs 供安全审计独立留存，logs 供账单中心对账。
+// 金额参数按 micro 落库（MarkLogMoneyMicro），读路径 NormalizeLogMoney 不再二次换算。
+func recordManageAuditLogRow(userId int, content, ip string, operation *AuditOperation, adminInfo *AuditAdminInfo, auditInfo *AuditRequestInfo) {
+	username, group := GetUsernameAndGroupById(userId)
+	other := map[string]any{}
+	if operation != nil {
+		other["op"] = operation
+	}
+	if adminInfo != nil {
 		other["admin_info"] = adminInfo
 	}
-	if len(auditInfo) > 0 {
+	if auditInfo != nil {
 		other["audit_info"] = auditInfo
 	}
 	MarkLogMoneyMicro(other)
 	log := &Log{
-		UserId:    logUserId,
+		UserId:    userId,
 		Username:  username,
 		Group:     group,
 		CreatedAt: common.GetTimestamp(),
@@ -396,46 +420,44 @@ func RecordOperationAuditLog(logUserId int, content string, ip string, action st
 		Other:     common.MapToJsonStr(other),
 	}
 	if err := createLog(log); err != nil {
-		common.SysLog("failed to record operation audit log: " + err.Error())
+		common.SysLog(common.LogText("failed to record manage audit log: %s", err.Error()))
 	}
 }
 
-func RecordTopupLog(userId int, content string, callerIp string, paymentMethod string, callbackPaymentMethod string) {
+func RecordTopupLog(userId int, content *common.Message, callerIp string, paymentMethod string, callbackPaymentMethod string) {
 	username, group := GetUsernameAndGroupById(userId)
-	adminInfo := map[string]interface{}{
+	other := NewLogOther()
+	other.MergeAdmin(map[string]any{
 		"server_ip":               common.GetIp(),
 		"node_name":               common.NodeName,
 		"caller_ip":               callerIp,
 		"payment_method":          paymentMethod,
 		"callback_payment_method": callbackPaymentMethod,
 		"version":                 common.Version,
-	}
-	other := map[string]interface{}{
-		"admin_info": adminInfo,
-	}
+	})
 	log := &Log{
 		UserId:    userId,
 		Username:  username,
 		Group:     group,
 		CreatedAt: common.GetTimestamp(),
 		Type:      LogTypeTopup,
-		Content:   content,
+		Content:   other.setContent([]*common.Message{content}),
 		Ip:        callerIp,
-		Other:     common.MapToJsonStr(other),
+		Other:     other.JSONString(),
 	}
 	err := createLog(log)
 	if err != nil {
-		common.SysLog("failed to record topup log: " + err.Error())
+		common.SysLog(common.LogText("failed to record topup log: %s", err.Error()))
 	}
 }
 
 func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string, tokenName string, content string, tokenId int, useTimeSeconds int,
-	isStream bool, group string, other map[string]interface{}) {
-	logger.LogInfo(c, fmt.Sprintf("record error log: userId=%d, channelId=%d, modelName=%s, tokenName=%s, content=%s", userId, channelId, modelName, tokenName, common.LocalLogPreview(content)))
+	isStream bool, group string, other *LogOther) {
+	logger.LogInfo(c, common.LogText("record error log: userId=%d, channelId=%d, modelName=%s, tokenName=%s, content=%s", userId, channelId, modelName, tokenName, common.LocalLogPreview(content)))
 	username := c.GetString("username")
 	requestId := c.GetString(common.RequestIdKey)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
-	otherStr := common.MapToJsonStr(other)
+	otherStr := other.JSONString()
 	// 判断是否需要记录 IP
 	needRecordIp := false
 	if settingMap, err := GetUserSetting(userId, false); err == nil {
@@ -471,22 +493,22 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 	}
 	err := createLog(log)
 	if err != nil {
-		logger.LogError(c, "failed to record log: "+err.Error())
+		logger.LogError(c, common.LogText("failed to record log: %s", err.Error()))
 	}
 }
 
 type RecordConsumeLogParams struct {
-	ChannelId        int    `json:"channel_id"`
-	PromptTokens     int    `json:"prompt_tokens"`
-	CompletionTokens int    `json:"completion_tokens"`
-	ModelName        string `json:"model_name"`
-	TokenName        string `json:"token_name"`
-	Quota            int64  `json:"quota"`
-	Content          string `json:"content"`
-	TokenId          int    `json:"token_id"`
-	UseTimeSeconds   int    `json:"use_time_seconds"`
-	IsStream         bool   `json:"is_stream"`
-	Group            string `json:"group"`
+	ChannelId        int               `json:"channel_id"`
+	PromptTokens     int               `json:"prompt_tokens"`
+	CompletionTokens int               `json:"completion_tokens"`
+	ModelName        string            `json:"model_name"`
+	TokenName        string            `json:"token_name"`
+	Quota            int64             `json:"quota"`
+	Content          []*common.Message `json:"content"`
+	TokenId          int               `json:"token_id"`
+	UseTimeSeconds   int               `json:"use_time_seconds"`
+	IsStream         bool              `json:"is_stream"`
+	Group            string            `json:"group"`
 	// OrgId 是消费归属的企业（组织），0 表示非企业成员。
 	// 留空时由 RecordConsumeLog 从请求上下文回落，因此既有调用点无需逐个改动
 	// 即可获得企业维度的用量统计。
@@ -497,16 +519,19 @@ type RecordConsumeLogParams struct {
 	CacheSavedQuota int64 `json:"cache_saved_quota,omitempty"`
 	// UpstreamPromptTokens/UpstreamCompletionTokens 为上游真实 token 用量，
 	// 0 表示与计费 tokens 一致（回退口径），见 Log 同名字段注释。
-	UpstreamPromptTokens     int                    `json:"upstream_prompt_tokens,omitempty"`
-	UpstreamCompletionTokens int                    `json:"upstream_completion_tokens,omitempty"`
-	Other                    map[string]interface{} `json:"other"`
+	UpstreamPromptTokens     int       `json:"upstream_prompt_tokens,omitempty"`
+	UpstreamCompletionTokens int       `json:"upstream_completion_tokens,omitempty"`
+	Other                    *LogOther `json:"other"`
 }
 
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
+	// Request plugin report hooks read what the request settled, whether or
+	// not consume logs are kept.
+	common.SetContextKey(c, constant.ContextKeyConsumeLog, &params)
 	if !common.LogConsumeEnabled {
 		return
 	}
-	logger.LogInfo(c, fmt.Sprintf("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
+	logger.LogInfo(c, common.LogText("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
 	username := c.GetString("username")
 	requestId := c.GetString(common.RequestIdKey)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
@@ -518,8 +543,9 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	if orgId == 0 {
 		orgId = common.GetContextKeyInt(c, constant.ContextKeyUserOrgId)
 	}
-	MarkLogMoneyMicro(params.Other)
-	otherStr := common.MapToJsonStr(params.Other)
+	other := params.Other
+	content := other.setContent(params.Content)
+	otherStr := other.JSONString()
 	// 判断是否需要记录 IP
 	needRecordIp := false
 	if settingMap, err := GetUserSetting(userId, false); err == nil {
@@ -532,7 +558,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		Username:         username,
 		CreatedAt:        createdAt,
 		Type:             LogTypeConsume,
-		Content:          params.Content,
+		Content:          content,
 		PromptTokens:     params.PromptTokens,
 		CompletionTokens: params.CompletionTokens,
 		TokenName:        params.TokenName,
@@ -556,42 +582,52 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		UpstreamPromptTokens:     params.UpstreamPromptTokens,
 		UpstreamCompletionTokens: params.UpstreamCompletionTokens,
 	}
-	log.splitSubscriptionCharge(params.Other)
+	log.splitSubscriptionCharge(other)
 	err := createLog(log)
 	if err != nil {
-		logger.LogError(c, "failed to record log: "+err.Error())
+		logger.LogError(c, common.LogText("failed to record log: %s", err.Error()))
 	}
 	if common.DataExportEnabled {
 		var couponQuota int64
-		if params.Other["billing_source"] == "coupon" {
-			couponQuota = log.Quota
-		}
-		var upstreamPaid int64
-		if !params.CacheHit {
-			upstreamPaid = upstreamPaidFromOther(params.Other)
-		}
 		var orgPaid int64
-		if params.Other["billing_source"] == "organization" {
-			orgPaid = log.Quota
+		var upstreamPaid int64
+		var cacheReadTokens, cacheCreationTokens int
+		if other != nil {
+			billingSource, _ := other.public["billing_source"].(string)
+			if billingSource == "coupon" {
+				couponQuota = log.Quota
+			}
+			if billingSource == "organization" {
+				orgPaid = log.Quota
+			}
+			cacheReadTokens, _ = other.public["cache_tokens"].(int)
+			// The settlement path already normalizes the cache creation total.
+			// Do not add the 5m/1h breakdown again or infer tokens from prices.
+			cacheCreationTokens, _ = other.public["cache_write_tokens"].(int)
+		}
+		if !params.CacheHit {
+			upstreamPaid = upstreamPaidFromOther(other.Snapshot())
 		}
 		LogQuotaData(QuotaDataLogParams{
-			UserID:            userId,
-			OrgId:             orgId,
-			Username:          username,
-			ModelName:         params.ModelName,
-			Quota:             log.Quota,
-			SubscriptionQuota: log.SubscriptionQuota,
-			CouponQuota:       couponQuota,
-			CreatedAt:         createdAt,
-			TokenUsed:         params.PromptTokens + params.CompletionTokens,
-			UseGroup:          params.Group,
-			TokenID:           params.TokenId,
-			ChannelID:         params.ChannelId,
-			NodeName:          common.NodeName,
-			CacheHit:          params.CacheHit,
-			CacheSavedQuota:   params.CacheSavedQuota,
-			UpstreamPaidQuota: upstreamPaid,
-			OrgPaidQuota:      orgPaid,
+			UserID:              userId,
+			OrgId:               orgId,
+			Username:            username,
+			ModelName:           params.ModelName,
+			Quota:               log.Quota,
+			SubscriptionQuota:   log.SubscriptionQuota,
+			CouponQuota:         couponQuota,
+			CreatedAt:           createdAt,
+			TokenUsed:           params.PromptTokens + params.CompletionTokens,
+			CacheReadTokens:     int64(cacheReadTokens),
+			CacheCreationTokens: int64(cacheCreationTokens),
+			UseGroup:            params.Group,
+			TokenID:             params.TokenId,
+			ChannelID:           params.ChannelId,
+			NodeName:            common.NodeName,
+			CacheHit:            params.CacheHit,
+			CacheSavedQuota:     params.CacheSavedQuota,
+			UpstreamPaidQuota:   upstreamPaid,
+			OrgPaidQuota:        orgPaid,
 		})
 	}
 }
@@ -681,7 +717,7 @@ func RecordApiCallLog(c *gin.Context, userId int, params RecordApiCallLogParams)
 type RecordTaskBillingLogParams struct {
 	UserId    int
 	LogType   int
-	Content   string
+	Content   []*common.Message
 	ChannelId int
 	ModelName string
 	Quota     int64
@@ -700,7 +736,7 @@ type RecordTaskBillingLogParams struct {
 	// TokenRateScale 非空表示结算 tokens 已被用户费率缩放，取其原始值写入
 	// upstream tokens 列（存正值，供明细/审计追溯缩放前的上游真实用量）。
 	TokenRateScale *TaskTokenRateScale
-	Other          map[string]interface{}
+	Other          *LogOther
 	NodeName       string // 任务发起节点；为空时回退当前节点
 	// QuotaDataCreatedAt 为任务提交时刻（task.SubmitTime）。结算修正落到提交
 	// 同一小时桶，避免差额/退款跨桶跨天漂移；为 0 时回退日志时间。
@@ -747,13 +783,13 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		}
 		upstreamCompletion = scale.OriginalCompletionTokens
 	}
-	MarkLogMoneyMicro(params.Other)
+	other := params.Other
 	log := &Log{
 		UserId:           params.UserId,
 		Username:         username,
 		CreatedAt:        createdAt,
 		Type:             params.LogType,
-		Content:          params.Content,
+		Content:          other.setContent(params.Content),
 		PromptTokens:     params.PromptTokens,
 		CompletionTokens: params.CompletionTokens,
 		TokenName:        tokenName,
@@ -762,16 +798,16 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		ChannelId:        params.ChannelId,
 		TokenId:          params.TokenId,
 		Group:            params.Group,
-		Other:            common.MapToJsonStr(params.Other),
+		Other:            other.JSONString(),
 		// 结算行标记见 Log.TaskSettle 注释：上游对账只认预扣回填行，避免双计。
 		TaskSettle:               params.TaskSettle,
 		UpstreamPromptTokens:     int(upstreamPrompt),
 		UpstreamCompletionTokens: int(upstreamCompletion),
 	}
-	log.splitSubscriptionCharge(params.Other)
+	log.splitSubscriptionCharge(other)
 	err := createLog(log)
 	if err != nil {
-		common.SysLog("failed to record task billing log: " + err.Error())
+		common.SysLog(common.LogText("failed to record task billing log: %s", err.Error()))
 	}
 	if common.DataExportEnabled {
 		nodeName := params.NodeName
@@ -787,12 +823,15 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		quota := log.Quota
 		subscriptionQuota := log.SubscriptionQuota
 		var couponQuota int64
-		if params.Other["billing_source"] == "coupon" {
-			couponQuota = log.Quota
-		}
 		var orgPaid int64
-		if params.Other["billing_source"] == "organization" {
-			orgPaid = log.Quota
+		if other != nil {
+			billingSource, _ := other.public["billing_source"].(string)
+			if billingSource == "coupon" {
+				couponQuota = log.Quota
+			}
+			if billingSource == "organization" {
+				orgPaid = log.Quota
+			}
 		}
 		if params.LogType == LogTypeRefund {
 			quota = -quota
@@ -817,7 +856,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 			NodeName:          nodeName,
 			Adjustment:        true,
 			// 快照已带符号（退款冲销为负），不随上面资金字段二次取负。
-			UpstreamPaidQuota: upstreamPaidFromOther(params.Other),
+			UpstreamPaidQuota: upstreamPaidFromOther(other.Snapshot()),
 			OrgPaidQuota:      orgPaid,
 		})
 	}
@@ -951,6 +990,18 @@ func MergeUpstreamSnapshotIntoAdminInfo(adminInfo map[string]interface{}, paid i
 	} else {
 		delete(adminInfo, "upstream_offpeak")
 	}
+}
+
+// MergeUpstreamSnapshotIntoLogOther 与 MergeUpstreamSnapshotIntoAdminInfo 同口径，
+// 直接写入 LogOther 的 admin 作用域（键的清除语义一并保留）。
+func MergeUpstreamSnapshotIntoLogOther(other *LogOther, paid int64, ratio float64, official int64, receivable int64, deducted int64, fullPrice bool, offpeak bool) {
+	if other == nil {
+		return
+	}
+	if other.adminInfo == nil {
+		other.adminInfo = make(map[string]any)
+	}
+	MergeUpstreamSnapshotIntoAdminInfo(other.adminInfo, paid, ratio, official, receivable, deducted, fullPrice, offpeak)
 }
 
 // mergeUpstreamPaidIntoOther 把上游支付快照合并进日志 other 的 admin_info 下，
@@ -1101,8 +1152,8 @@ func applyCommonStatusFilter(tx *gorm.DB, status string) *gorm.DB {
 	}
 }
 
-// LogListFilter 管理端日志列表/导出共用的筛选条件（与 GetAllLogs 查询参数同源）。
-type LogListFilter struct {
+// LogFilter 管理端日志列表/导出共用的筛选条件。个人查询先按 user_id 收窄再套用。
+type LogFilter struct {
 	LogType           int
 	StartTimestamp    int64
 	EndTimestamp      int64
@@ -1121,7 +1172,7 @@ type LogListFilter struct {
 	ChannelIDs []int
 }
 
-func applyLogListFilters(tx *gorm.DB, filter LogListFilter) (*gorm.DB, error) {
+func (filter LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	if filter.LogType != LogTypeUnknown {
 		tx = tx.Where("logs.type = ?", filter.LogType)
 	}
@@ -1168,8 +1219,8 @@ func applyLogListFilters(tx *gorm.DB, filter LogListFilter) (*gorm.DB, error) {
 // ScanLogsForExport 导出专用分批扫描：非 ClickHouse 按主键游标（id 升序，
 // afterId 传上一批末行 id）；ClickHouse 无稳定主键，按列表同款稳定排序 +
 // offset 分页（offset 传已扫行数）。只读，不改任何行。
-func ScanLogsForExport(filter LogListFilter, afterId int64, offset int, limit int) ([]*Log, error) {
-	tx, err := applyLogListFilters(LOG_DB.Model(&Log{}), filter)
+func ScanLogsForExport(filter LogFilter, afterId int64, offset int, limit int) ([]*Log, error) {
+	tx, err := filter.apply(LOG_DB.Model(&Log{}))
 	if err != nil {
 		return nil, err
 	}
@@ -1256,21 +1307,8 @@ func GetChannelFirstLogAt(channelID int, notBefore int64) (int64, error) {
 	return times[0], nil
 }
 
-func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, upstreamRequestId string, taskID string, status string) (logs []*Log, total int64, err error) {
-	tx, err := applyLogListFilters(LOG_DB, LogListFilter{
-		LogType:           logType,
-		StartTimestamp:    startTimestamp,
-		EndTimestamp:      endTimestamp,
-		ModelName:         modelName,
-		Username:          username,
-		TokenName:         tokenName,
-		Channel:           channel,
-		Group:             group,
-		RequestId:         requestId,
-		UpstreamRequestId: upstreamRequestId,
-		TaskID:            taskID,
-		Status:            status,
-	})
+func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
+	tx, err := filter.apply(LOG_DB)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1371,43 +1409,15 @@ func attachLogChannelNames(logs []*Log) error {
 
 const logSearchCountLimit = 10000
 
-func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, startIdx int, num int, group string, requestId string, upstreamRequestId string, taskID string, status string) (logs []*Log, total int64, err error) {
-	var tx *gorm.DB
-	if logType == LogTypeUnknown {
-		tx = LOG_DB.Where("logs.user_id = ?", userId)
-	} else {
-		tx = LOG_DB.Where("logs.user_id = ? and logs.type = ?", userId, logType)
-	}
-
-	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", modelName); err != nil {
+func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
+	tx, err := filter.apply(LOG_DB.Where("logs.user_id = ?", userId))
+	if err != nil {
 		return nil, 0, err
 	}
-	if tokenName != "" {
-		tx = tx.Where("logs.token_name = ?", tokenName)
-	}
-	if requestId != "" {
-		tx = tx.Where("logs.request_id = ?", requestId)
-	}
-	if upstreamRequestId != "" {
-		tx = tx.Where("logs.upstream_request_id = ?", upstreamRequestId)
-	}
-	if startTimestamp != 0 {
-		tx = tx.Where("logs.created_at >= ?", startTimestamp)
-	}
-	if endTimestamp != 0 {
-		tx = tx.Where("logs.created_at <= ?", endTimestamp)
-	}
-	if group != "" {
-		tx = tx.Where("logs."+logGroupCol+" = ?", group)
-	}
-	if taskID != "" {
-		tx = tx.Where("logs.other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID))
-	}
-	tx = applyCommonStatusFilter(tx, status)
 	err = tx.Model(&Log{}).Limit(logSearchCountLimit).Count(&total).Error
 	if err != nil {
-		common.SysError("failed to count user logs: " + err.Error())
-		return nil, 0, errors.New("查询日志失败")
+		common.SysError(common.LogText("failed to count user logs: %s", err.Error()))
+		return nil, 0, common.NewMessage("Failed to query logs")
 	}
 	order := "logs.id desc"
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
@@ -1415,8 +1425,8 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 	}
 	err = tx.Order(order).Limit(num).Offset(startIdx).Find(&logs).Error
 	if err != nil {
-		common.SysError("failed to search user logs: " + err.Error())
-		return nil, 0, errors.New("查询日志失败")
+		common.SysError(common.LogText("failed to search user logs: %s", err.Error()))
+		return nil, 0, common.NewMessage("Failed to query logs")
 	}
 
 	formatUserLogs(logs, startIdx)
@@ -1480,6 +1490,76 @@ func GetAgentScopedLogs(userIds []int, logType int, startTimestamp int64, endTim
 	return logs, total, err
 }
 
+// StreamAllLogs calls fn with each log matching filter, newest first, as an
+// administrator with role sees it. Rows are read one at a time, so an export
+// never holds the whole result in memory.
+func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log) error) error {
+	tx, err := filter.apply(LOG_DB.WithContext(ctx))
+	if err != nil {
+		return err
+	}
+	visibility := logOtherVisibilityAdmin
+	if role >= common.RoleRootUser {
+		visibility = logOtherVisibilityRoot
+	}
+	channelNames := make(map[int]string)
+	return streamLogs(tx, "logs.created_at desc, logs.id desc", func(log *Log) error {
+		if log.ChannelId != 0 {
+			name, ok := channelNames[log.ChannelId]
+			if !ok {
+				if channel, err := CacheGetChannel(log.ChannelId); err == nil {
+					name = channel.Name
+				}
+				channelNames[log.ChannelId] = name
+			}
+			log.ChannelName = name
+		}
+		log.formatForViewer(visibility)
+		return fn(log)
+	})
+}
+
+// StreamUserLogs is StreamAllLogs for one user's own logs, shaped like the
+// user log list.
+func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*Log) error) error {
+	tx, err := filter.apply(LOG_DB.WithContext(ctx).Where("logs.user_id = ?", userId))
+	if err != nil {
+		return err
+	}
+	count := 0
+	return streamLogs(tx, "logs.id desc", func(log *Log) error {
+		count++
+		log.Id = count
+		log.ChannelName = ""
+		log.formatForViewer(logOtherVisibilityUser)
+		return fn(log)
+	})
+}
+
+func streamLogs(tx *gorm.DB, order string, fn func(*Log) error) error {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		order = clickHouseLogOrder("logs.")
+	}
+	rows, err := tx.Model(&Log{}).Order(order).Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var log Log
+		if err := LOG_DB.ScanRows(rows, &log); err != nil {
+			return err
+		}
+		if err := fn(&log); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return reportDirectDatabaseError(tx, err)
+	}
+	return nil
+}
+
 // Stat 返回筛选范围内的钱包用量、订阅点数、优惠券消耗及实时请求速率。
 // Quota 为含优惠券的总额口径，CouponQuota 单列其中的券消耗供展示拆分。
 type Stat struct {
@@ -1492,60 +1572,55 @@ type Stat struct {
 
 // SumUsedQuota 按日志筛选条件分别汇总钱包金额与订阅点数，兼容点数仍存于 quota 的历史日志。
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
-	tx := LOG_DB.Table("logs").Select(`COALESCE(SUM(CASE WHEN subscription_quota > 0 OR replace(COALESCE(other, ''), ' ', '') LIKE ? THEN 0 ELSE quota END), 0) AS quota,
+	tx, err := applyExplicitLogTextFilter(LOG_DB, "logs.username", username)
+	if err != nil {
+		return stat, err
+	}
+	return sumUsedQuota(tx, startTimestamp, endTimestamp, modelName, tokenName, channel, group)
+}
+
+func SumUserUsedQuota(userId int, startTimestamp, endTimestamp int64, modelName, tokenName string, channel int, group string) (Stat, error) {
+	if userId <= 0 {
+		return Stat{}, common.NewMessage("Invalid user ID")
+	}
+	return sumUsedQuota(LOG_DB.Where("logs.user_id = ?", userId), startTimestamp, endTimestamp, modelName, tokenName, channel, group)
+}
+
+func sumUsedQuota(logs *gorm.DB, startTimestamp, endTimestamp int64, modelName, tokenName string, channel int, group string) (stat Stat, err error) {
+	filter := LogFilter{LogType: LogTypeConsume, ModelName: modelName, TokenName: tokenName, Channel: channel, Group: group}
+	logs, err = filter.apply(logs.Table("logs"))
+	if err != nil {
+		return stat, err
+	}
+	// Quota uses the requested time range. Rates use the same logs over the last minute.
+	logs = logs.Session(&gorm.Session{})
+	// 钱包口径排除订阅行；订阅点数单列（兼容点数仍存于 quota 的历史行），券消耗单列。
+	quotaQuery := logs.Select(`COALESCE(SUM(CASE WHEN subscription_quota > 0 OR replace(COALESCE(other, ''), ' ', '') LIKE ? THEN 0 ELSE quota END), 0) AS quota,
 		COALESCE(SUM(CASE WHEN subscription_quota > 0 THEN subscription_quota WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) AS subscription_quota,
 		COALESCE(SUM(CASE WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) AS coupon_quota`,
 		`%"billing_source":"subscription"%`, `%"billing_source":"subscription"%`, `%"billing_source":"coupon"%`)
-
-	// 为rpm和tpm创建单独的查询
-	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
-
-	if tx, err = applyExplicitLogTextFilter(tx, "username", username); err != nil {
-		return stat, err
-	}
-	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "username", username); err != nil {
-		return stat, err
-	}
-	if tokenName != "" {
-		tx = tx.Where("token_name = ?", tokenName)
-		rpmTpmQuery = rpmTpmQuery.Where("token_name = ?", tokenName)
-	}
 	if startTimestamp != 0 {
-		tx = tx.Where("created_at >= ?", startTimestamp)
+		quotaQuery = quotaQuery.Where("created_at >= ?", startTimestamp)
 	}
 	if endTimestamp != 0 {
-		tx = tx.Where("created_at <= ?", endTimestamp)
+		quotaQuery = quotaQuery.Where("created_at <= ?", endTimestamp)
 	}
-	if tx, err = applyExplicitLogTextFilter(tx, "model_name", modelName); err != nil {
-		return stat, err
+	rpmTpmQuery := logs.Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm").
+		Where("created_at >= ?", time.Now().Add(-time.Minute).Unix())
+	if err := quotaQuery.Scan(&stat).Error; err != nil {
+		common.SysError(common.LogText("failed to query log stat: %s", err.Error()))
+		return stat, common.NewMessage("Failed to query statistics")
 	}
-	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "model_name", modelName); err != nil {
-		return stat, err
+	var rateStat struct {
+		Rpm int
+		Tpm int
 	}
-	if channel != 0 {
-		tx = tx.Where("channel_id = ?", channel)
-		rpmTpmQuery = rpmTpmQuery.Where("channel_id = ?", channel)
+	if err := rpmTpmQuery.Scan(&rateStat).Error; err != nil {
+		common.SysError(common.LogText("failed to query rpm/tpm stat: %s", err.Error()))
+		return stat, common.NewMessage("Failed to query statistics")
 	}
-	if group != "" {
-		tx = tx.Where(logGroupCol+" = ?", group)
-		rpmTpmQuery = rpmTpmQuery.Where(logGroupCol+" = ?", group)
-	}
-
-	tx = tx.Where("type = ?", LogTypeConsume)
-	rpmTpmQuery = rpmTpmQuery.Where("type = ?", LogTypeConsume)
-
-	// 只统计最近60秒的rpm和tpm
-	rpmTpmQuery = rpmTpmQuery.Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix())
-
-	// 执行查询
-	if err := tx.Scan(&stat).Error; err != nil {
-		common.SysError("failed to query log stat: " + err.Error())
-		return stat, errors.New("查询统计数据失败")
-	}
-	if err := rpmTpmQuery.Scan(&stat).Error; err != nil {
-		common.SysError("failed to query rpm/tpm stat: " + err.Error())
-		return stat, errors.New("查询统计数据失败")
-	}
+	stat.Rpm = rateStat.Rpm
+	stat.Tpm = rateStat.Tpm
 
 	return stat, nil
 }
@@ -1592,15 +1667,22 @@ func SumUsedQuotaByUserIds(userIds []int, logType int, startTimestamp int64, end
 	// 只统计最近60秒的rpm和tpm
 	rpmTpmQuery = rpmTpmQuery.Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix())
 
-	// 执行查询
+	// 执行查询。rpm/tpm 单独扫描到独立结构：GORM v1.31 的 Scan 会先把目标结构
+	// 清零，复用 &stat 会把上一条查询汇总的金额字段抹掉。
 	if err := tx.Scan(&stat).Error; err != nil {
 		common.SysError("failed to query agent scoped log stat: " + err.Error())
 		return stat, errors.New("查询统计数据失败")
 	}
-	if err := rpmTpmQuery.Scan(&stat).Error; err != nil {
+	var rateStat struct {
+		Rpm int
+		Tpm int
+	}
+	if err := rpmTpmQuery.Scan(&rateStat).Error; err != nil {
 		common.SysError("failed to query agent scoped rpm/tpm stat: " + err.Error())
 		return stat, errors.New("查询统计数据失败")
 	}
+	stat.Rpm = rateStat.Rpm
+	stat.Tpm = rateStat.Tpm
 
 	return stat, nil
 }
@@ -1699,8 +1781,11 @@ func DeleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int) (i
 
 // splitSubscriptionCharge 将已计算的订阅扣费移入独立字段；退款方向继续由日志 Type 表示。
 // 这里只拆分审计记录，不改变实际扣费，也不对额度再次乘倍率或做展示换算。
-func (log *Log) splitSubscriptionCharge(other map[string]interface{}) {
-	if other["billing_source"] == "subscription" {
+func (log *Log) splitSubscriptionCharge(other *LogOther) {
+	if other == nil {
+		return
+	}
+	if source, _ := other.public["billing_source"].(string); source == "subscription" {
 		log.SubscriptionQuota = log.Quota
 		log.Quota = 0
 	}

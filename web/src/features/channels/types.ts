@@ -34,6 +34,35 @@ export const channelInfoSchema = z.object({
 
 export type ChannelInfo = z.infer<typeof channelInfoSchema>;
 
+/** One limit of a balance, such as a usage window that resets. */
+const channelBalanceWindowSchema = z.object({
+  name: z.union([z.string(), z.record(z.string(), z.string())]),
+  used: z.number(),
+  limit: z.number(),
+  unit: z.string().nullish(),
+  /** Unix seconds. */
+  resetAt: z.number().nullish(),
+});
+
+const channelBalanceResultSchema = z.object({
+  /** In `currency`; null when the upstream reports only windows. */
+  amount: z.number().nullish(),
+  currency: z.string().nullish(),
+  unlimited: z.boolean().nullish(),
+  windows: z.array(channelBalanceWindowSchema).nullish(),
+  /** The last failed query, kept beside the last good result. */
+  error: z.string().nullish(),
+});
+
+export const channelBalanceDetailSchema = channelBalanceResultSchema.extend({
+  /** The balance of each key of a multi-key channel, by key index. */
+  keys: z.record(z.string(), channelBalanceResultSchema).nullish(),
+});
+
+export type ChannelBalanceWindow = z.infer<typeof channelBalanceWindowSchema>;
+export type ChannelBalanceResult = z.infer<typeof channelBalanceResultSchema>;
+export type ChannelBalanceDetail = z.infer<typeof channelBalanceDetailSchema>;
+
 export const channelSchema = z.object({
   id: z.number(),
   type: z.number(),
@@ -50,6 +79,7 @@ export const channelSchema = z.object({
   other: z.string().default(""),
   balance: z.number().default(0), // in USD
   balance_updated_time: z.number(),
+  balance_detail: channelBalanceDetailSchema.nullish(),
   models: z.string().default(""),
   group: z.string().default("default"),
   used_quota: z.number().default(0),
@@ -63,7 +93,12 @@ export const channelSchema = z.object({
   param_override: z.string().nullish(),
   header_override: z.string().nullish(),
   remark: z.string().default(""),
-  info: z.string().default(""),
+  // 后端 Channel.Info 是 *string（可为 null），创建载荷也会把空串归一为 null，
+  // 因此这里接受 null/undefined 并统一回空串，保持 Channel["info"] 仍是 string。
+  info: z
+    .string()
+    .nullish()
+    .transform((value) => value ?? ""),
   max_input_tokens: z.number().default(0),
   channel_info: channelInfoSchema.default({
     is_multi_key: false,
@@ -90,12 +125,21 @@ export interface ChannelModelRouteConfig {
 }
 
 export interface ChannelSettings {
+  task_plugin_key?: string;
+  task_extend_plugin_keys?: string[];
+  /** Request processing instance ids, in the order they run. */
+  request_plugins?: string[];
   force_format?: boolean;
   thinking_to_content?: boolean;
   proxy?: string;
   pass_through_body_enabled?: boolean;
+  responses_websocket_enabled?: boolean;
   system_prompt?: string;
   system_prompt_override?: boolean;
+  http_protocol?: "auto" | "http1" | string;
+  http2_connection_shards?: number;
+  tls_insecure_skip_verify?: boolean;
+  no_charge_empty_failure?: boolean;
   /**
    * 按模型列出该渠道不支持的分辨率（如 { "doubao-seedance-2-0": ["4k"] }）。
    * 未列出的模型视为支持全部分辨率；选路阶段据此剔除做不了该分辨率的渠道。
@@ -107,8 +151,11 @@ export interface ChannelSettings {
 export interface ChannelOtherSettings {
   azure_responses_version?: string;
   vertex_key_type?: "json" | "api_key";
+  vertex_project_id?: string;
+  vertex_api_version?: "v1" | "v1beta1";
   openrouter_enterprise?: boolean;
   aws_key_type?: "ak_sk" | "api_key";
+  aws_api_type?: "invoke_model" | "mantle";
   allow_service_tier?: boolean;
   disable_store?: boolean;
   allow_safety_identifier?: boolean;
@@ -116,6 +163,7 @@ export interface ChannelOtherSettings {
   allow_inference_geo?: boolean;
   allow_speed?: boolean;
   claude_beta_query?: boolean;
+  ollama_openai_chat?: boolean;
   disable_task_polling_sleep?: boolean;
   upstream_model_update_check_enabled?: boolean;
   upstream_model_update_auto_sync_enabled?: boolean;
@@ -124,6 +172,10 @@ export interface ChannelOtherSettings {
   upstream_model_update_last_detected_models?: string[];
   advanced_custom?: AdvancedCustomConfig;
   upstream_test?: UpstreamTestSettings;
+  /** The values of the bound plugin's channel settings (task plugin type). */
+  plugin_config?: Record<string, unknown>;
+  /** Switches of the bound plugin's relay routes that differ from defaults. */
+  plugin_routes?: Record<string, boolean>;
 }
 
 /** 上游测试期：额度模式（quota）或时间模式（time），只影响上游成本核算。 */
@@ -141,7 +193,9 @@ export interface AdvancedCustomRoute {
   incoming_path?: string;
   upstream_path?: string;
   converter?: AdvancedCustomConverter;
+  models?: string[];
   auth?: AdvancedCustomRouteAuth;
+  pass_through_body_enabled?: boolean;
 }
 
 export interface AdvancedCustomRouteAuth {
@@ -156,8 +210,12 @@ export type AdvancedCustomConverter =
   | "openai_chat_completions_to_anthropic_messages"
   | "openai_chat_completions_to_openai_responses"
   | "openai_responses_to_openai_chat_completions"
+  | "openai_responses_to_gemini_generate_content"
+  | "openai_responses_to_claude_messages"
   | "gemini_generate_content_to_openai_chat_completions"
-  | "openai_chat_completions_to_gemini_generate_content";
+  | "openai_chat_completions_to_gemini_generate_content"
+  | "claude_messages_to_openai_responses"
+  | "gemini_generate_content_to_openai_responses";
 
 export type AdvancedCustomAuthType = "none" | "header" | "query";
 
@@ -198,6 +256,10 @@ export interface ChannelOpsResponse {
   message?: string;
   data?: {
     retry_times: number;
+    request_policy?: {
+      automatic_disable: boolean;
+      source: string;
+    };
   };
 }
 
@@ -216,7 +278,9 @@ export interface ChannelBalanceResponse {
   success: boolean;
   message?: string;
   balance?: number;
+  balance_detail?: ChannelBalanceDetail | null;
   currency?: string;
+  raw_response?: string;
 }
 
 export interface FetchModelsResponse {

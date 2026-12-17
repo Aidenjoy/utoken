@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -186,4 +187,76 @@ func TestNormalizeLogMoneyStr(t *testing.T) {
 	assert.EqualValues(t, 12500*common.MicroPerQuota, other["original_quota"])
 	assert.Equal(t, 0.002, other["model_price"])
 	assert.Equal(t, normalized, NormalizeLogMoneyStr(normalized))
+}
+
+// TestRecordLogWithAdminInfoMicroRoundTrip 锁定管理调额记录的金额口径往返：
+// 调用方（controller/user_quota.go）以 micro int64 写 other.op.params，落库行必须
+// 带 money_unit marker；否则读路径 NormalizeLogMoney 把它当作迁移前的整数 quota
+// 再乘一次 MicroPerQuota，用户/管理视图展示的金额放大百万倍。marker 只声明单位，
+// 不改动任何参数值与键。
+func TestRecordLogWithAdminInfoMicroRoundTrip(t *testing.T) {
+	user := User{Username: "micro-round-trip", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: 1_000}
+	require.NoError(t, DB.Create(&user).Error)
+	t.Cleanup(func() {
+		DB.Exec("DELETE FROM logs WHERE user_id = ?", user.Id)
+		DB.Exec("DELETE FROM users WHERE id = ?", user.Id)
+	})
+
+	const (
+		fromValue int64 = 1_000
+		toValue   int64 = 500*common.MicroPerQuota + 1_000
+		delta           = toValue - fromValue
+	)
+	operation := &AuditOperation{Action: "user.quota_add", Params: AuditFields{
+		"target_user_id": user.Id,
+		"mode":           "add",
+		"from_value":     fromValue,
+		"to_value":       toValue,
+		"quota_value":    delta,
+		// 展示态字符串与条数键不参与换算，一并验证 marker 不改变其余键。
+		"quota": "500 点额度",
+	}}
+	RecordLogWithAdminInfo(user.Id, LogTypeTopup, "Increased user quota",
+		&AuditAdminInfo{AdminID: 9, AdminUsername: "root", AdminRole: common.RoleAdminUser, AuthMethod: "session"}, operation)
+
+	// 期望等于写入值：读回只补 marker，绝不二次放大。
+	wantParams := fmt.Sprintf(`{"target_user_id":%d,"mode":"add","from_value":%d,"to_value":%d,"quota_value":%d,"quota":"500 点额度"}`, user.Id, fromValue, toValue, delta)
+
+	var stored Log
+	require.NoError(t, LOG_DB.Where("user_id = ? AND type = ?", user.Id, LogTypeTopup).First(&stored).Error)
+	var storedOther AuditOther
+	require.NoError(t, common.UnmarshalJsonStr(stored.Other, &storedOther))
+	assert.Equal(t, LogMoneyUnitMicro, storedOther.MoneyUnit, "micro 金额行落库必须带 money_unit marker")
+
+	for _, view := range []struct {
+		name string
+		load func() ([]*Log, error)
+	}{
+		{"user", func() ([]*Log, error) {
+			logs, _, err := GetUserLogs(user.Id, LogFilter{LogType: LogTypeTopup}, 0, 10)
+			return logs, err
+		}},
+		{"admin", func() ([]*Log, error) {
+			logs, _, err := GetAllLogs(LogFilter{LogType: LogTypeTopup, Username: user.Username}, 0, 10)
+			if err != nil {
+				return nil, err
+			}
+			FormatAdminLogs(logs)
+			return logs, nil
+		}},
+	} {
+		t.Run(view.name, func(t *testing.T) {
+			logs, err := view.load()
+			require.NoError(t, err)
+			require.Len(t, logs, 1)
+			var other AuditOther
+			require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
+			assert.Equal(t, LogMoneyUnitMicro, other.MoneyUnit)
+			require.NotNil(t, other.Op)
+			assert.Equal(t, operation.Action, other.Op.Action)
+			params, err := common.Marshal(other.Op.Params)
+			require.NoError(t, err)
+			assert.JSONEq(t, wantParams, string(params), "micro 金额读回不得再乘 MicroPerQuota")
+		})
+	}
 }

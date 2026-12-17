@@ -21,6 +21,7 @@ import type { PricingModel, TokenUnit } from '../types'
 import {
   formatDynamicUnitPrice,
   getDynamicDisplayGroupRatio,
+  getDynamicPriceUnitLabelKey,
   getDynamicPricingSummary,
 } from './dynamic-price'
 import { sanitizeDiscountRatio } from './effective-discount'
@@ -39,6 +40,7 @@ import {
   seedanceTierEnteredPricePer1M,
   type SeedanceTierVariant,
 } from './seed-price'
+import { taskPriceLabel, taskUsageUnitLabel } from './task-price-display'
 
 /**
  * Which column / slot a billing row feeds: `input`, `output`, `cached` and
@@ -56,6 +58,8 @@ export type OverviewPriceRow = {
   field: OverviewPriceField
   /** i18n key of the billing item label */
   labelKey: string
+  /** Already localized label (task usage schema descriptions); skips `t()` */
+  label?: string
   /** Raw text shown before the translated label (e.g. a resolution) */
   labelPrefix?: string
   /** Already localized unit suffix, e.g. "/ 1M tokens" */
@@ -78,6 +82,8 @@ type OverviewPriceOptions = {
   usdExchangeRate?: number
   translate?: (key: string) => string
   discount?: number
+  /** Interface language code, used to localize task usage labels and units */
+  language?: string
 }
 
 const SEEDANCE_VARIANT_LABELS: {
@@ -109,6 +115,7 @@ export function getModelOverviewPriceInfo(
   const priceRate = options.priceRate ?? 1
   const usdExchangeRate = options.usdExchangeRate ?? 1
   const translate = options.translate ?? ((key: string) => key)
+  const language = options.language ?? 'en'
   const discount = sanitizeDiscountRatio(options.discount)
   const hasDiscount = discount < 1
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
@@ -198,14 +205,29 @@ export function getModelOverviewPriceInfo(
   if (dynamicSummary) {
     isSpecialExpression = dynamicSummary.isSpecialExpression
     for (const entry of dynamicSummary.entries) {
+      // 任务用量计价按实际计量单位展示，schema 标签不走 t()
+      const unitLabelKey = getDynamicPriceUnitLabelKey(entry)
+      const unitLabel = taskUsageUnitLabel(
+        entry,
+        language,
+        unitLabelKey ? translate(unitLabelKey) : tokenUnitLabel
+      )
       pushRow(
         {
           field: fieldForDynamicEntry(entry.field),
           labelKey: entry.label,
-          sub: tokenSub,
-          value: stripTrailingZeros(entry.originalFormatted),
+          label:
+            entry.labelKind === 'schema'
+              ? taskPriceLabel(entry.description, entry.shortLabel, language)
+              : undefined,
+          sub: entry.unit === 'token' ? tokenSub : `/ ${unitLabel}`,
+          value: stripTrailingZeros(
+            entry.originalFormattedRange ?? entry.originalFormatted
+          ),
         },
-        hasDiscount ? stripTrailingZeros(entry.formatted) : null
+        hasDiscount
+          ? stripTrailingZeros(entry.formattedRange ?? entry.formatted)
+          : null
       )
     }
     return { rows, isSpecialExpression }

@@ -30,7 +30,9 @@ import { getLobeIcon } from '@/lib/lobe-icon'
 import { DEFAULT_TOKEN_UNIT, QUOTA_TYPE_VALUES } from '../constants'
 import {
   getDynamicDisplayGroupRatio,
+  getDynamicPriceUnitLabelKey,
   getDynamicPricingSummary,
+  isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
 import { sanitizeDiscountRatio } from '../lib/effective-discount'
 import { parseTags } from '../lib/filters'
@@ -49,6 +51,7 @@ import {
   isSeedreamBillingModel,
   isWanBillingModel,
 } from '../lib/seed-price'
+import { taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, PriceType, TokenUnit } from '../types'
 import { DiscountBadge, DiscountedPrice } from './discounted-price'
 
@@ -67,7 +70,7 @@ export interface PricingColumnsOptions {
 export function usePricingColumns(
   options: PricingColumnsOptions = {}
 ): ColumnDef<PricingModel>[] {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const {
     tokenUnit = DEFAULT_TOKEN_UNIT,
     priceRate = 1,
@@ -110,17 +113,28 @@ export function usePricingColumns(
         return <span className='text-muted-foreground/30 text-xs'>—</span>
       }
 
+      const unitLabelKey = getDynamicPriceUnitLabelKey(entry)
+      const unitLabel = taskUsageUnitLabel(
+        entry,
+        i18n.language,
+        unitLabelKey ? t(unitLabelKey) : tokenUnitLabel
+      )
+
       return (
         <div className='max-w-full min-w-0'>
           <span className='font-mono text-sm tabular-nums'>
             <DiscountedPrice
               ratio={discount}
-              original={stripTrailingZeros(entry.originalFormatted)}
-              discounted={stripTrailingZeros(entry.formatted)}
+              original={stripTrailingZeros(
+                entry.originalFormattedRange ?? entry.originalFormatted
+              )}
+              discounted={stripTrailingZeros(
+                entry.formattedRange ?? entry.formatted
+              )}
             />
           </span>
           <div className='text-muted-foreground/50 text-[10px]'>
-            / {tokenUnitLabel}
+            / {unitLabel}
           </div>
         </div>
       )
@@ -278,10 +292,24 @@ export function usePricingColumns(
           if (primaryEntries.length === 0) {
             return (
               <span className='text-muted-foreground text-xs'>
-                {t('Dynamic Pricing')}
+                {dynamicSummary.hasUnconfiguredProviders ||
+                isUnconfiguredTaskUsageModel(model)
+                  ? t('Usage-based billing · price not configured')
+                  : t('Dynamic Pricing')}
               </span>
             )
           }
+
+          // 任务用量计价按实际计量单位展示（秒 / 张 / 次），不套用 token 单位
+          const firstEntry = primaryEntries[0]
+          const unitLabelKey = getDynamicPriceUnitLabelKey(firstEntry)
+          const unitLabel = dynamicSummary.isTaskUsage
+            ? taskUsageUnitLabel(
+                firstEntry,
+                i18n.language,
+                unitLabelKey ? t(unitLabelKey) : tokenUnitLabel
+              )
+            : `${tokenUnitLabel} tokens`
 
           return (
             <div className='max-w-full min-w-0'>
@@ -293,14 +321,18 @@ export function usePricingColumns(
                     )}
                     <DiscountedPrice
                       ratio={discount}
-                      original={stripTrailingZeros(entry.originalFormatted)}
-                      discounted={stripTrailingZeros(entry.formatted)}
+                      original={stripTrailingZeros(
+                        entry.originalFormattedRange ?? entry.originalFormatted
+                      )}
+                      discounted={stripTrailingZeros(
+                        entry.formattedRange ?? entry.formatted
+                      )}
                     />
                   </span>
                 ))}
               </span>
               <div className='text-muted-foreground/50 text-[10px]'>
-                / {tokenUnitLabel} tokens
+                / {unitLabel}
                 {dynamicSummary.tierCount > 1 &&
                   ` · ${t('{{count}} tiers', {
                     count: dynamicSummary.tierCount,

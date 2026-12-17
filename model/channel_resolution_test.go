@@ -68,7 +68,7 @@ func TestGetRandomSatisfiedChannelByResolution(t *testing.T) {
 
 	// 请求 m1@4k：候选 {A=1, C=3}，绝不会命中被过滤的 B=2。
 	for i := 0; i < 60; i++ {
-		ch, err := GetRandomSatisfiedChannel("default", "m1", 0, "", "4k")
+		ch, err := GetRandomSatisfiedChannel("default", "m1", 0, nil, "4k")
 		require.NoError(t, err)
 		require.NotNil(t, ch)
 		assert.Contains(t, []int{1, 3}, ch.Id)
@@ -76,7 +76,7 @@ func TestGetRandomSatisfiedChannelByResolution(t *testing.T) {
 
 	// 请求 m2@4k：候选 {B=2, C=3}，绝不会命中被过滤的 A=1。
 	for i := 0; i < 60; i++ {
-		ch, err := GetRandomSatisfiedChannel("default", "m2", 0, "", "4k")
+		ch, err := GetRandomSatisfiedChannel("default", "m2", 0, nil, "4k")
 		require.NoError(t, err)
 		require.NotNil(t, ch)
 		assert.Contains(t, []int{2, 3}, ch.Id)
@@ -85,7 +85,7 @@ func TestGetRandomSatisfiedChannelByResolution(t *testing.T) {
 	// 未指定分辨率：三个渠道都应可达（加权随机，采样足够次数后全部命中）。
 	seen := map[int]bool{}
 	for i := 0; i < 200; i++ {
-		ch, err := GetRandomSatisfiedChannel("default", "m1", 0, "", "")
+		ch, err := GetRandomSatisfiedChannel("default", "m1", 0, nil, "")
 		require.NoError(t, err)
 		require.NotNil(t, ch)
 		seen[ch.Id] = true
@@ -98,7 +98,7 @@ func TestGetRandomSatisfiedChannelByResolution(t *testing.T) {
 		2: {"m1": {"4k"}},
 		3: {"m1": {"4k"}},
 	}
-	ch, err := GetRandomSatisfiedChannel("default", "m1", 0, "", "4k")
+	ch, err := GetRandomSatisfiedChannel("default", "m1", 0, nil, "4k")
 	require.NoError(t, err)
 	assert.Nil(t, ch, "no channel supports the required resolution")
 }
@@ -137,27 +137,27 @@ func TestGetChannelDBPathFiltersResolutionBeforePriorityTier(t *testing.T) {
 
 	// 480p 与未指定分辨率：最高优先级层全可用，选 A。
 	for _, res := range []string{"480p", ""} {
-		ch, err := GetChannel("default", "m1", 0, "", res)
+		ch, err := GetChannel("default", "m1", 0, nil, res)
 		require.NoError(t, err)
 		require.NotNil(t, ch, "resolution=%q", res)
 		assert.Equal(t, 1, ch.Id, "resolution=%q", res)
 	}
 
 	// 4k：A 被能力矩阵剔除，降级到 B 而不是报无可用渠道。
-	ch, err := GetChannel("default", "m1", 0, "", "4k")
+	ch, err := GetChannel("default", "m1", 0, nil, "4k")
 	require.NoError(t, err)
 	require.NotNil(t, ch)
 	assert.Equal(t, 2, ch.Id)
 
 	// retry 超出剩余层数时 clamp 到最低层，不应报错。
-	ch, err = GetChannel("default", "m1", 3, "", "4k")
+	ch, err = GetChannel("default", "m1", 3, nil, "4k")
 	require.NoError(t, err)
 	require.NotNil(t, ch)
 	assert.Equal(t, 2, ch.Id)
 
 	// 全部渠道都做不了 4k 时才返回 nil（由调用方给出无可用渠道文案）。
 	require.NoError(t, DB.Model(&Channel{}).Where("id = ?", 2).Update("setting", blacklist).Error)
-	ch, err = GetChannel("default", "m1", 0, "", "4k")
+	ch, err = GetChannel("default", "m1", 0, nil, "4k")
 	require.NoError(t, err)
 	assert.Nil(t, ch)
 }

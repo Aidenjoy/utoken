@@ -52,7 +52,7 @@ func TestParseTaskResultStatusMapping(t *testing.T) {
 	adaptor := &TaskAdaptor{}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			taskResult, err := adaptor.ParseTaskResult([]byte(tt.respBody))
+			taskResult, err := adaptor.ParseTaskResult(nil, nil, []byte(tt.respBody))
 			require.NoError(t, err)
 			require.NotEmpty(t, taskResult.Status, "empty status makes the poller fail the task")
 			assert.Equal(t, string(tt.wantStatus), taskResult.Status)

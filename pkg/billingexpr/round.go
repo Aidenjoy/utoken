@@ -12,3 +12,8 @@ import "github.com/QuantumNous/new-api/common"
 func QuotaRound(f float64) int64 {
 	return common.QuotaRound(f)
 }
+
+// QuotaRoundStrict rejects an unrepresentable pre-consume estimate.
+func QuotaRoundStrict(f float64) (int64, error) {
+	return common.QuotaRoundStrict(f)
+}

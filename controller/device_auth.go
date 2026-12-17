@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/system_setting"
-	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -129,9 +129,9 @@ func deviceCSRF(cookie, purpose string) string {
 
 // deviceBrowserUser accepts only an enabled browser session; bearer tokens cannot approve themselves.
 func deviceBrowserUser(c *gin.Context) (*model.User, string) {
-	id, ok := sessions.Default(c).Get("id").(int)
-	cookie, err := c.Cookie("session")
-	if !ok || err != nil || cookie == "" {
+	id := middleware.DashboardBrowserUserID(c)
+	cookie, err := c.Cookie(middleware.DashboardSessionCookieName)
+	if id <= 0 || err != nil || cookie == "" {
 		return nil, ""
 	}
 	user, err := model.GetUserById(id, false)

@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/task/doubao"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 
@@ -68,7 +69,7 @@ var timeNow = time.Now
 // model 必填；duration 是用户可控的计费乘数，必须强制上下界（计费安全不变量）。
 // 不做通用格式解析，其余字段全部透传。
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError {
-	info.Action = constant.TaskActionGenerate
+	info.Action = constant.TaskActionImageToVideo
 
 	storage, err := common.GetBodyStorage(c)
 	if err != nil {
@@ -91,9 +92,9 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 		duration := int(*req.Duration)
 		// -1 是视频编辑（含参考视频）任务的合法值：输出时长跟随输入视频；
 		// 其余负值与超大值作为用户可控计费乘数必须拒绝（计费安全不变量）。
-		if duration < -1 || duration > relaycommon.MaxTaskDurationSeconds {
+		if duration < -1 || duration > common.MaxTaskDurationSeconds {
 			return service.TaskErrorWrapperLocal(
-				fmt.Errorf("duration must be -1 (follow input video) or between 0 and %d, got %d", relaycommon.MaxTaskDurationSeconds, duration),
+				fmt.Errorf("duration must be -1 (follow input video) or between 0 and %d, got %d", common.MaxTaskDurationSeconds, duration),
 				"invalid_request", http.StatusBadRequest)
 		}
 	}
@@ -136,10 +137,10 @@ func (a *TaskAdaptor) validateSeedanceResolution(info *relaycommon.RelayInfo, re
 // submitProbe 提交请求体的最小解析结构：同时覆盖官方协议与统一视频协议字段，
 // 用于区分两种格式并提取计费相关字段
 type submitProbe struct {
-	Model      string         `json:"model"`
-	Resolution string         `json:"resolution"`
-	Duration   *dto.IntValue  `json:"duration"`
-	Watermark  *dto.BoolValue `json:"watermark"`
+	Model      string            `json:"model"`
+	Resolution string            `json:"resolution"`
+	Duration   *kitdto.IntValue  `json:"duration"`
+	Watermark  *kitdto.BoolValue `json:"watermark"`
 	Content    []struct {
 		Type string `json:"type"`
 	} `json:"content"`
@@ -159,13 +160,13 @@ func (a *TaskAdaptor) validateUnifiedSubmit(req *submitProbe) *dto.TaskError {
 	}
 	if raw, ok := req.Metadata["duration"]; ok {
 		if b, err := common.Marshal(raw); err == nil {
-			var dv dto.IntValue
+			var dv kitdto.IntValue
 			if common.Unmarshal(b, &dv) == nil {
 				duration := int(dv)
 				// 与顶层校验同标：-1 合法（视频编辑跟随输入视频），其余负值拒绝
-				if duration < -1 || duration > relaycommon.MaxTaskDurationSeconds {
+				if duration < -1 || duration > common.MaxTaskDurationSeconds {
 					return service.TaskErrorWrapperLocal(
-						fmt.Errorf("duration must be -1 (follow input video) or between 0 and %d, got %d", relaycommon.MaxTaskDurationSeconds, duration),
+						fmt.Errorf("duration must be -1 (follow input video) or between 0 and %d, got %d", common.MaxTaskDurationSeconds, duration),
 						"invalid_request", http.StatusBadRequest)
 				}
 			}
@@ -307,10 +308,12 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, req
 	return channel.DoTaskApiRequest(a, c, info, requestBody)
 }
 
-// DoResponse 原样透传上游提交响应，并以上游任务 ID 作为公开任务 ID。
+// ParseResponse 解析上游提交响应，并以上游任务 ID 作为公开任务 ID。
 // 任务 ID 提取兼容 id/task_id/taskId 顶层字段与 data/result 包装
 // （与手册官方 Python 示例 extract_task_id 一致）。
-func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (taskID string, taskData []byte, taskErr *dto.TaskError) {
+// 只解析不写客户端：上游响应原样作为 ClientResponse 交由控制器在任务落库与
+// 计费结算之后呈现。
+func (a *TaskAdaptor) ParseResponse(_ *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (submitted *channel.TaskSubmitResponse, taskErr *dto.TaskError) {
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		taskErr = service.TaskErrorWrapper(err, "read_response_body_failed", http.StatusInternalServerError)
@@ -348,13 +351,11 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 
 	info.PublicTaskID = submitID
 
-	c.Status(http.StatusOK)
-	c.Header("Content-Type", "application/json")
-	if _, err := c.Writer.Write(responseBody); err != nil {
-		taskErr = service.TaskErrorWrapper(err, "write_response_failed", http.StatusInternalServerError)
-		return
-	}
-	return submitID, responseBody, nil
+	return &channel.TaskSubmitResponse{
+		UpstreamTaskID: submitID,
+		TaskData:       responseBody,
+		ClientResponse: common.RawMessage(responseBody),
+	}, nil
 }
 
 // extractTaskID 从提交响应中递归提取任务 ID：顶层 id/task_id/taskId 优先，
@@ -391,9 +392,12 @@ func extractTaskID(body []byte) string {
 }
 
 // FetchTask fetch task status. key 为渠道密钥（"AK|SK"），按 BCE 签名请求。
-func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy string) (*http.Response, error) {
-	taskID, ok := body["task_id"].(string)
-	if !ok {
+func (a *TaskAdaptor) FetchTask(baseUrl, key string, task *model.Task, proxy string) (*http.Response, error) {
+	if task == nil {
+		return nil, fmt.Errorf("invalid task_id")
+	}
+	taskID := task.GetUpstreamTaskID()
+	if taskID == "" {
 		return nil, fmt.Errorf("invalid task_id")
 	}
 	cred, err := bce.ParseAKSK(key)
@@ -453,6 +457,6 @@ func (a *TaskAdaptor) GetChannelName() string {
 // DataBuilder 是 seedance 的方舟同族代理（路径/请求体与方舟官方一致），
 // 查询响应假定同为方舟 v3 schema（id/status/content.video_url/usage）。
 // 注意：本适配器不实现 OpenAIVideoConverter，对外查询走官方格式透传分支。
-func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, error) {
+func (a *TaskAdaptor) ParseTaskResult(_ *model.Task, _ *http.Response, respBody []byte) (*relaycommon.TaskInfo, error) {
 	return taskcommon.ParseVolcTaskResult(respBody, "[DataBuilder]")
 }

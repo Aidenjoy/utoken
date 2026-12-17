@@ -310,7 +310,8 @@ func TestBuildRequestURL(t *testing.T) {
 }
 
 // 提交响应必须原样透传，且公开任务 ID 采用上游 ID（客户端用它查询）。
-func TestDoResponsePassthrough(t *testing.T) {
+// 解析阶段不得写客户端：响应由控制器在落库与结算后呈现。
+func TestParseResponsePassthrough(t *testing.T) {
 	rec := httptest.NewRecorder()
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(rec)
@@ -324,16 +325,20 @@ func TestDoResponsePassthrough(t *testing.T) {
 
 	a := &TaskAdaptor{}
 	info := &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
-	taskID, taskData, taskErr := a.DoResponse(c, resp, info)
+	submitted, taskErr := a.ParseResponse(c, resp, info)
 
 	require.Nil(t, taskErr)
-	assert.Equal(t, "cgt-20260817204306-fskqb", taskID)
+	require.NotNil(t, submitted)
+	assert.Equal(t, "cgt-20260817204306-fskqb", submitted.UpstreamTaskID)
 	assert.Equal(t, "cgt-20260817204306-fskqb", info.PublicTaskID)
-	assert.JSONEq(t, upstreamBody, rec.Body.String())
-	assert.JSONEq(t, upstreamBody, string(taskData))
+	assert.JSONEq(t, upstreamBody, string(submitted.TaskData))
+	clientBody, err := common.Marshal(submitted.ClientResponse)
+	require.NoError(t, err)
+	assert.JSONEq(t, upstreamBody, string(clientBody))
+	assert.Empty(t, rec.Body.String(), "解析阶段不得写客户端响应")
 }
 
-func TestDoResponseUpstreamError(t *testing.T) {
+func TestParseResponseUpstreamError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(rec)
@@ -346,12 +351,14 @@ func TestDoResponseUpstreamError(t *testing.T) {
 
 	a := &TaskAdaptor{}
 	info := &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
-	_, _, taskErr := a.DoResponse(c, resp, info)
+	submitted, taskErr := a.ParseResponse(c, resp, info)
 
 	require.NotNil(t, taskErr)
+	assert.Nil(t, submitted)
 	assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
 	require.NotNil(t, taskErr.Error)
 	assert.Contains(t, taskErr.Error.Error(), "duration out of range")
+	assert.Empty(t, rec.Body.String(), "解析阶段不得写客户端响应")
 }
 
 func TestDeleteTaskUsesOfficialMethodPathAndBearerKey(t *testing.T) {

@@ -26,18 +26,18 @@ const (
 //	  "stickers":  [{"url":"...","x":10,"y":10,"width":120,"start":0,"end":5}]
 //	}
 type DirectorEditProject struct {
-	ID          int    `json:"id" gorm:"primaryKey"`
-	CreatedAt   int64  `json:"createdAt" gorm:"index"`
-	UpdatedAt   int64  `json:"updatedAt"`
-	UserID      int    `json:"userId" gorm:"index"`
-	EpisodeID   int    `json:"episodeId" gorm:"index;not null"`      // 所属分集
-	ProjectID   int    `json:"projectId" gorm:"index"`               // 所属项目
-	Name        string `json:"name" gorm:"size:128"`                 // 工程名称
-	Timeline    string `json:"timeline" gorm:"type:text"`            // 剪辑时间轴JSON
-	Status      string `json:"status" gorm:"size:32"`                // draft/rendering/done/failed
-	OutputURL   string `json:"outputUrl" gorm:"size:512"`            // 渲染输出地址
-	Progress    int    `json:"progress" gorm:"default:0"`            // 渲染进度 0-100
-	ErrorMsg    string `json:"errorMsg" gorm:"type:text"`            // 渲染错误信息
+	ID        int    `json:"id" gorm:"primaryKey"`
+	CreatedAt int64  `json:"createdAt" gorm:"index"`
+	UpdatedAt int64  `json:"updatedAt"`
+	UserID    int    `json:"userId" gorm:"index"`
+	EpisodeID int    `json:"episodeId" gorm:"index;not null"` // 所属分集
+	ProjectID int    `json:"projectId" gorm:"index"`          // 所属项目
+	Name      string `json:"name" gorm:"size:128"`            // 工程名称
+	Timeline  string `json:"timeline" gorm:"type:text"`       // 剪辑时间轴JSON
+	Status    string `json:"status" gorm:"size:32"`           // draft/rendering/done/failed
+	OutputURL string `json:"outputUrl" gorm:"size:512"`       // 渲染输出地址
+	Progress  int    `json:"progress" gorm:"default:0"`       // 渲染进度 0-100
+	ErrorMsg  string `json:"errorMsg" gorm:"type:text"`       // 渲染错误信息
 }
 
 func (DirectorEditProject) TableName() string { return "director_edit_projects" }

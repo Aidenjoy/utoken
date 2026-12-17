@@ -5,8 +5,10 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -118,4 +120,26 @@ func TestConvertOpenAIRequestBreaksRecursiveKimiToolSchema(t *testing.T) {
 	assert.NotContains(t, toolsJSON, `"$ref"`, "recursive refs must be inlined")
 	assert.NotContains(t, toolsJSON, `"$defs"`, "defs block must be removed")
 	assert.True(t, strings.Contains(toolsJSON, `"title"`), "non-recursive schema content must survive")
+}
+
+// Kimi serves OpenAI Responses natively (kimi-k3); the body is forwarded
+// unchanged and other models are rejected by the upstream.
+func TestResponsesRequestPassesThroughToV1Responses(t *testing.T) {
+	const body = `{"model":"kimi-k3","input":"Latest Go release?","tools":[{"type":"web_search"}],"stream":false}`
+	info := &relaycommon.RelayInfo{
+		RelayMode:   relayconstant.RelayModeResponses,
+		RelayFormat: types.RelayFormatOpenAIResponses,
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: "https://api.moonshot.invalid", UpstreamModelName: "kimi-k3"},
+	}
+	url, err := (&Adaptor{}).GetRequestURL(info)
+	require.NoError(t, err)
+	assert.Equal(t, "https://api.moonshot.invalid/v1/responses", url)
+
+	var request dto.OpenAIResponsesRequest
+	require.NoError(t, common.UnmarshalJsonStr(body, &request))
+	converted, err := (&Adaptor{}).ConvertOpenAIResponsesRequest(nil, info, request)
+	require.NoError(t, err)
+	wire, err := common.Marshal(converted)
+	require.NoError(t, err)
+	assert.JSONEq(t, body, string(wire))
 }

@@ -38,6 +38,19 @@ func TestChannelRoutesRegisterWithoutConflict(t *testing.T) {
 	assertChannelRouteHandler(t, routes, http.MethodDelete, "/api/channel/disabled", controller.DeleteDisabledChannel)
 	assertChannelRouteHandler(t, routes, http.MethodPut, "/api/channel/tag", controller.EditTagChannels)
 	assertChannelRouteHandler(t, routes, http.MethodPost, "/api/channel/batch/tag", controller.BatchSetChannelTag)
+	// 上游新增路由与本分支菜单权限路由共存，注册不得冲突。
+	assertChannelRouteHandler(t, routes, http.MethodGet, "/api/channel/priority/order", controller.GetChannelPriorityOrder)
+	assertChannelRouteHandler(t, routes, http.MethodPost, "/api/channel/priority/reorder", controller.ReorderChannelPriority)
+	assertChannelRouteHandler(t, routes, http.MethodGet, "/api/channel/default_base_urls", controller.GetChannelDefaultBaseURLs)
+	assertChannelRouteHandler(t, routes, http.MethodGet, "/api/channel/update_balance/task/:task_id", controller.GetChannelBalanceTask)
+	assertChannelRouteHandler(t, routes, http.MethodGet, "/api/channel/:id/vllm/status", controller.GetVLLMChannelStatus)
+	assertChannelRouteHandler(t, routes, http.MethodGet, "/api/channel/:id/sglang/status", controller.GetSGLangChannelStatus)
+	assertChannelRouteHandler(t, routes, http.MethodPost, "/api/channel/:id/plugin_login", controller.StartPluginLogin)
+	assertChannelRouteHandler(t, routes, http.MethodPost, "/api/channel/:id/plugin_login/continue", controller.ContinuePluginLogin)
+	assertChannelRouteHandler(t, routes, http.MethodPost, "/api/channel/plugin_login/callback", controller.CompletePluginLoginCallback)
+	assertChannelRouteHandler(t, routes, http.MethodGet, "/api/channel/:id/plugin_credentials", controller.GetPluginCredentials)
+	assertChannelRouteHandler(t, routes, http.MethodGet, "/api/channel/bound_tokens", controller.GetChannelBoundTokens)
+	assertChannelRouteHandler(t, routes, http.MethodPost, "/api/channel/rebind_tokens", controller.RebindChannelTokens)
 }
 
 func TestRequirePermissionEnforcesRevokedMenuAccess(t *testing.T) {

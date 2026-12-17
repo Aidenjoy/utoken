@@ -18,10 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
+import type { OnChangeFn, SortingState } from '@tanstack/react-table'
 import { Search } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import {
   DISABLED_ROW_DESKTOP,
@@ -33,20 +33,33 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import {
+  createServerError,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 
-import { getUsers, searchUsers } from '../api'
+import { getGroups, getUsers, searchUsers } from '../api'
 import {
   USER_STATUS,
   getUserStatusOptions,
   getUserRoleOptions,
   isUserDeleted,
 } from '../constants'
-import type { User } from '../types'
+import type { User, UserSortBy } from '../types'
 import { DataTableBulkActions } from './data-table-bulk-actions'
 import { useUsersColumns } from './users-columns'
 import { useUsers } from './users-provider'
 
 const route = getRouteApi('/_authenticated/users/')
+
+const USER_SORTABLE_COLUMNS = new Set<UserSortBy>([
+  'id',
+  'username',
+  'quota',
+  'group',
+  'created_at',
+  'last_login_at',
+])
 
 function isDisabledUserRow(user: User) {
   return (
@@ -56,13 +69,11 @@ function isDisabledUserRow(user: User) {
   )
 }
 
-// 点击搜索按钮后才提交的筛选快照；工具栏的输入/选择在此之前只是草稿，
-// 避免每改一下就发起一次请求。
+// 点击搜索按钮后才提交的输入类筛选快照；工具栏的输入框在此之前只是草稿，
+// 避免每敲一下就发起一次请求。标签类筛选（状态 / 角色 / 分组）由 URL 状态
+// 直接驱动，选中即生效，不进入快照。
 interface AppliedUserFilter {
   keyword: string
-  status: string
-  role: string
-  group: string
   agent: string
   org: string
 }
@@ -72,6 +83,7 @@ export function UsersTable() {
   const columns = useUsersColumns()
   const { refreshTrigger, readOnly } = useUsers()
   const isMobile = useMediaQuery('(max-width: 640px)')
+  const [sorting, setSorting] = useState<SortingState>([])
 
   const {
     globalFilter,
@@ -89,7 +101,7 @@ export function UsersTable() {
     columnFilters: [
       { columnId: 'status', searchKey: 'status', type: 'array' },
       { columnId: 'role', searchKey: 'role', type: 'array' },
-      { columnId: 'group', searchKey: 'group', type: 'string' },
+      { columnId: 'group', searchKey: 'group', type: 'array' },
     ],
   })
   const statusFilter =
@@ -101,26 +113,59 @@ export function UsersTable() {
       | string[]
       | undefined) ?? []
   const groupFilter =
-    (columnFilters.find((filter) => filter.id === 'group')?.value as string) ??
-    ''
+    (columnFilters.find((filter) => filter.id === 'group')?.value as
+      | string[]
+      | undefined) ?? []
+
+  const { data: groupsData } = useQuery({
+    queryKey: ['groups'],
+    queryFn: async () => requireServerSuccess(await getGroups()),
+    staleTime: 5 * 60 * 1000,
+  })
+
+  const sortParams = useMemo(() => {
+    const activeSort = sorting[0]
+    if (
+      !activeSort ||
+      !USER_SORTABLE_COLUMNS.has(activeSort.id as UserSortBy)
+    ) {
+      return {}
+    }
+
+    return {
+      sort_by: activeSort.id as UserSortBy,
+      sort_order: activeSort.desc ? 'desc' : 'asc',
+    } as const
+  }, [sorting])
+
+  const handleSortingChange: OnChangeFn<SortingState> = (updater) => {
+    setSorting(updater)
+    if (pagination.pageIndex > 0) {
+      onPaginationChange({ ...pagination, pageIndex: 0 })
+    }
+  }
 
   const [agentDraft, setAgentDraft] = useState('')
   const [orgDraft, setOrgDraft] = useState('')
   const [applied, setApplied] = useState<AppliedUserFilter>(() => ({
     keyword: globalFilter ?? '',
-    status: statusFilter[0] ?? '',
-    role: roleFilter[0] ?? '',
-    group: groupFilter,
     agent: '',
     org: '',
   }))
 
+  // 标签类筛选即时生效（含从 URL 恢复），输入类条件等点击搜索才提交。
+  const appliedFilters = {
+    keyword: applied.keyword,
+    status: statusFilter[0] ?? '',
+    role: roleFilter[0] ?? '',
+    group: groupFilter[0] ?? '',
+    agent: applied.agent,
+    org: applied.org,
+  }
+
   const handleSearch = () => {
     setApplied({
       keyword: globalFilter ?? '',
-      status: statusFilter[0] ?? '',
-      role: roleFilter[0] ?? '',
-      group: groupFilter,
       agent: agentDraft.trim(),
       org: orgDraft.trim(),
     })
@@ -133,40 +178,45 @@ export function UsersTable() {
       'users',
       pagination.pageIndex + 1,
       pagination.pageSize,
-      applied,
+      appliedFilters,
+      sortParams,
       refreshTrigger,
     ],
     queryFn: async () => {
       const hasFilter =
-        applied.keyword.trim() ||
-        applied.status ||
-        applied.role ||
-        applied.group ||
-        applied.agent ||
-        applied.org
+        appliedFilters.keyword.trim() ||
+        appliedFilters.status ||
+        appliedFilters.role ||
+        appliedFilters.group ||
+        appliedFilters.agent ||
+        appliedFilters.org
       const params = {
         p: pagination.pageIndex + 1,
         page_size: pagination.pageSize,
+        ...sortParams,
       }
 
       const result = hasFilter
         ? await searchUsers({
             ...params,
-            keyword: applied.keyword,
-            status: applied.status,
-            role: applied.role,
-            group: applied.group,
-            agent: applied.agent,
-            org: applied.org,
+            keyword: appliedFilters.keyword,
+            status: appliedFilters.status,
+            role: appliedFilters.role,
+            group: appliedFilters.group,
+            agent: appliedFilters.agent,
+            org: appliedFilters.org,
           })
         : await getUsers(params)
 
       if (!result.success) {
-        toast.error(
-          result.message ||
-            `Failed to ${applied.keyword ? 'search' : 'load'} users`
+        throw createServerError(
+          result,
+          t(
+            appliedFilters.keyword
+              ? 'Failed to search users'
+              : 'Failed to load users'
+          )
         )
-        return { items: [], total: 0 }
       }
 
       return {
@@ -186,6 +236,7 @@ export function UsersTable() {
     columnFilters,
     globalFilter,
     pagination,
+    sorting,
     globalFilterFn: (row, _columnId, filterValue) => {
       const searchValue = String(filterValue).toLowerCase()
       const fields = [
@@ -202,8 +253,10 @@ export function UsersTable() {
     onPaginationChange,
     onGlobalFilterChange,
     onColumnFiltersChange,
+    onSortingChange: handleSortingChange,
     manualPagination: true,
     manualFiltering: true,
+    manualSorting: true,
     totalCount: data?.total || 0,
     ensurePageInRange,
   })
@@ -260,6 +313,16 @@ export function UsersTable() {
             title: t('Role'),
             options: getUserRoleOptions(t),
             singleSelect: true,
+          },
+          {
+            columnId: 'group',
+            title: t('User Group'),
+            options: (groupsData?.data ?? []).map((group) => ({
+              label: group,
+              value: group,
+            })),
+            singleSelect: true,
+            translateOptionLabels: false,
           },
         ],
       }}

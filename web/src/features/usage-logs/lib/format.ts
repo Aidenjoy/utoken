@@ -25,12 +25,19 @@ import {
   BILLING_PRICING_VARS,
   normalizeTierLabel,
   parseTiersFromExpr,
+  splitBillingExprAndRequestRules,
   type ParsedTier,
 } from '@/features/pricing/lib/billing-expr'
+import {
+  getCachePriceLabels,
+  getTierCachePricingMode,
+} from '@/features/pricing/lib/cache-pricing'
 import { formatQuota } from '@/lib/format'
+import { translateServerText } from '@/lib/server-error-message'
 
 import type { UsageLog } from '../data/schema'
 import type { LogOtherData, TaskLog } from '../types'
+import { buildQuotaAuditOperation } from './quota-audit-operation'
 
 export { normalizeTierLabel }
 
@@ -97,6 +104,67 @@ export function isViolationFeeLog(other: LogOtherData | null): boolean {
   )
 }
 
+function isPositiveFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+}
+
+function hasLegacySearchSurcharge(
+  enabled: boolean | undefined,
+  count: number | undefined,
+  price: number | undefined
+): boolean {
+  return (
+    enabled === true &&
+    isPositiveFiniteNumber(count) &&
+    isPositiveFiniteNumber(price)
+  )
+}
+
+/**
+ * Check whether a consume log includes an actual tool-call surcharge.
+ * Structured surcharge items cover current logs, while the legacy fields keep
+ * historical Web Search, File Search, and Image Generation logs visible.
+ */
+export function hasToolSurcharge(other: LogOtherData | null): boolean {
+  if (!other) return false
+
+  const hasStructuredSurcharge =
+    Array.isArray(other.tool_surcharges) &&
+    other.tool_surcharges.some(
+      (item) =>
+        typeof item?.name === 'string' &&
+        item.name.trim() !== '' &&
+        isPositiveFiniteNumber(item.count) &&
+        isPositiveFiniteNumber(item.price)
+    )
+  if (hasStructuredSurcharge) return true
+
+  if (
+    hasLegacySearchSurcharge(
+      other.web_search,
+      other.web_search_call_count,
+      other.web_search_price
+    )
+  ) {
+    return true
+  }
+
+  if (
+    hasLegacySearchSurcharge(
+      other.file_search,
+      other.file_search_call_count,
+      other.file_search_price
+    )
+  ) {
+    return true
+  }
+
+  return (
+    other.image_generation_call === true &&
+    isPositiveFiniteNumber(other.image_generation_call_price)
+  )
+}
+
 /**
  * Parse the 'other' field from JSON string to object
  */
@@ -108,6 +176,25 @@ export function parseLogOther(other: string): LogOtherData | null {
     // eslint-disable-next-line no-console
     console.error('Failed to parse log other field:', error)
     return null
+  }
+}
+
+export function getReasoningEffortVariant(
+  effort: string | undefined
+): StatusBadgeProps['variant'] {
+  switch (effort?.trim().toLowerCase()) {
+    case 'max':
+    case 'xhigh':
+    case 'high':
+      return 'orange'
+    case 'medium':
+      return 'yellow'
+    case 'low':
+    case 'minimal':
+      return 'green'
+    case 'none':
+    default:
+      return 'grey'
   }
 }
 
@@ -162,6 +249,7 @@ export function formatModelName(log: UsageLog): {
   name: string
   isMapped: boolean
   actualModel?: string
+  responseModel?: LogOtherData['response_model']
 } {
   const other = parseLogOther(log.other)
   const isMapped = !!(
@@ -174,6 +262,7 @@ export function formatModelName(log: UsageLog): {
     name: log.model_name,
     isMapped,
     actualModel: isMapped ? other.upstream_model_name : undefined,
+    responseModel: other?.response_model,
   }
 }
 
@@ -200,7 +289,7 @@ export function decodeBillingExprB64(exprB64: string | undefined): string {
 
     return decodeURIComponent(
       Array.prototype.map
-        .call(bytes, (byte: number) => '%' + byte.toString(16).padStart(2, '0'))
+        .call(bytes, (byte: number) => `%${byte.toString(16).padStart(2, '0')}`)
         .join('')
     )
   } catch {
@@ -235,7 +324,12 @@ export function resolveMatchedTier(
 export interface TieredBillingSummary {
   tiers: ParsedTier[]
   tier: ParsedTier
-  priceEntries: Array<{ field: string; shortLabel: string; price: number }>
+  priceEntries: Array<{
+    field: string
+    shortLabel: string
+    price: number
+    unit?: 'request' | 'image'
+  }>
 }
 
 /**
@@ -249,23 +343,76 @@ export function hasAnyCacheTokens(
   if (!other) return false
   return (
     (other.cache_tokens || 0) > 0 ||
+    (other.image_cache_tokens || 0) > 0 ||
     (other.cache_creation_tokens || 0) > 0 ||
     (other.cache_creation_tokens_5m || 0) > 0 ||
-    (other.cache_creation_tokens_1h || 0) > 0
+    (other.cache_creation_tokens_1h || 0) > 0 ||
+    (other.cache_creation_tokens_12h || 0) > 0
   )
 }
 
 export function getTieredBillingSummary(
-  other: LogOtherData | null
+  other: LogOtherData | null,
+  modelName?: string
 ): TieredBillingSummary | null {
   if (!other || other.billing_mode !== 'tiered_expr') return null
   const exprStr = decodeBillingExprB64(other.expr_b64)
   if (!exprStr) return null
-  const tiers = parseTiersFromExpr(exprStr)
+  const tiers = parseTiersFromExpr(
+    splitBillingExprAndRequestRules(exprStr).billingExpr
+  )
   const tier = resolveMatchedTier(tiers, other.matched_tier)
+  if (
+    other.billing_unit === 'request' &&
+    typeof other.fixed_price === 'number' &&
+    Number.isFinite(other.fixed_price) &&
+    other.fixed_price >= 0
+  ) {
+    const fixedPrice = other.fixed_price
+    const actualTier = tiers.find(
+      (entry) =>
+        normalizeTierLabel(entry.label) ===
+          normalizeTierLabel(other.matched_tier) &&
+        entry.billingUnit === 'request' &&
+        entry.fixedPrice === fixedPrice
+    ) ?? {
+      label: other.matched_tier || '',
+      conditions: [],
+      billingUnit: 'request' as const,
+      fixedPrice,
+    }
+    return {
+      tiers,
+      tier: actualTier,
+      priceEntries: [
+        {
+          field: 'fixedPrice',
+          shortLabel:
+            other.image_count !== undefined ? 'Per image' : 'Per-call',
+          price: fixedPrice,
+          unit: other.image_count !== undefined ? 'image' : 'request',
+        },
+      ],
+    }
+  }
   if (!tier) return null
+  if (tier.billingUnit === 'request' && typeof tier.fixedPrice === 'number') {
+    return {
+      tiers,
+      tier,
+      priceEntries: [
+        {
+          field: 'fixedPrice',
+          shortLabel: tier.imageCount ? 'Per image' : 'Per-call',
+          price: tier.fixedPrice,
+          unit: tier.imageCount ? 'image' : 'request',
+        },
+      ],
+    }
+  }
 
   const cacheTokensPresent = hasAnyCacheTokens(other)
+  const cacheMode = getTierCachePricingMode(tiers, modelName)
 
   const priceEntries: TieredBillingSummary['priceEntries'] = []
   for (const v of BILLING_PRICING_VARS) {
@@ -273,10 +420,10 @@ export function getTieredBillingSummary(
     if (v.group === 'cache' && !cacheTokensPresent) continue
     const raw = tier[v.field as keyof ParsedTier]
     const price = Number(raw)
-    if (Number.isFinite(price) && price > 0) {
+    if (Number.isFinite(price) && price >= 0) {
       priceEntries.push({
         field: v.field,
-        shortLabel: v.shortLabel,
+        shortLabel: getCachePriceLabels(v, cacheMode).shortLabel,
         price,
       })
     }
@@ -314,11 +461,34 @@ export function formatDuration(
  * translatable instead of being frozen to whatever language was written to DB.
  */
 const AUDIT_TEMPLATES: Record<string, string> = {
+  'token.create': 'API token creation',
+  'token.update': 'API token configuration update',
+  'token.status_update': 'API token status update',
+  'token.delete': 'API token deletion',
+  'token.delete_batch': 'API token batch deletion',
+  'token.key_view': 'API token key access',
+  'token.key_view_batch': 'API token batch key access',
+  'access_token.generate': 'Created an access token',
+  'access_token.revoke': 'Revoked an access token',
+  'access_token.rename': 'Renamed an access token',
+  'access_token.update': 'Changed access token permissions',
+  'user.2fa_setup': 'Started two-factor authentication setup',
+  'user.2fa_enable': 'Enabled two-factor authentication',
+  'user.2fa_disable_self': 'Disabled two-factor authentication',
+  'user.2fa_backup_codes': 'Regenerated two-factor backup codes',
+  'user.security_verify': 'Completed security verification',
+  'user.password_change': 'Account password change',
+  'user.binding_start': 'Account binding request',
+  'user.binding_bind': 'Account binding',
+  'user.binding_unbind': 'Account unlinking',
+  'user.email_binding_resend': 'Email confirmation code resend',
+
   login: 'Logged in successfully via {{method}}',
   // User management
   'user.create': 'Created user {{username}} (role {{role}})',
   'user.update': 'Updated user {{username}} (ID: {{id}})',
   'user.delete': 'Deleted user {{username}} (ID: {{id}})',
+  'user.account_delete': 'Account deletion',
   'user.manage': 'Performed {{action}} on user {{username}} (ID: {{id}})',
   'user.quota_add': 'Increased user quota by {{quota}}',
   'user.quota_subtract': 'Decreased user quota by {{quota}}',
@@ -332,6 +502,13 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'user.oauth_unbind': 'Removed an OAuth binding for the user',
   // System settings
   'option.update': 'Updated system setting {{key}}',
+  'option.passkey_domains':
+    'Updated Passkey domains: removed {{domains}}; affected {{known}}; unknown {{unknown}}',
+  'option.passkey_domains_confirmed':
+    'Confirmed removal of Passkey domains: {{domains}}; affected {{known}}; unknown {{unknown}}',
+  'option.passkey_domains_blocked':
+    'Passkey domain change blocked: {{domains}}; affected {{known}}; unknown {{unknown}}',
+  'option.passkey_domains_failed': 'Passkey domain update failed',
   'option.payment_compliance': 'Confirmed payment compliance',
   'option.reset_ratio': 'Reset model ratios',
   'option.clear_affinity_cache': 'Cleared channel affinity cache',
@@ -346,6 +523,9 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   // Channel
   'channel.create': 'Created channel {{name}} (type {{type}}, count {{count}})',
   'channel.update': 'Updated channel {{name}} (ID: {{id}})',
+  'channel.status_update': 'Updated channel status (ID: {{id}})',
+  'channel.status_update_batch':
+    'Batch updated channel status ({{count}}/{{total}} changed)',
   'channel.delete': 'Deleted channel {{name}} (ID: {{id}})',
   'channel.delete_batch': 'Batch deleted {{count}} channels',
   'channel.delete_disabled': 'Deleted all disabled channels ({{count}})',
@@ -436,6 +616,7 @@ const AUDIT_TEMPLATES: Record<string, string> = {
     'Member {{username}} organization sub-quota usage exceeded {{threshold}}%',
   // Logs
   'log.clear': 'Cleared historical logs',
+  'log.cleanup_start': 'Log cleanup task started.',
   // Generic middleware fallback
   generic: '{{method}} {{route}}',
 }
@@ -458,6 +639,34 @@ const AUDIT_MONEY_PARAMS: Record<string, string[]> = {
 }
 
 /**
+ * Render a log's `other.content_parts`, which the backend stores as English
+ * source keys plus params so the text follows the viewer's language. Returns
+ * null for logs written before structured content, letting callers fall back
+ * to the raw `content` field.
+ */
+export function renderLogContent(
+  other: LogOtherData | null | undefined,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string | null {
+  const parts = other?.content_parts
+  if (!Array.isArray(parts) || parts.length === 0) return null
+  return parts.map((part) => t(part.key, part.params)).join(', ')
+}
+
+/**
+ * The token name to show for a log. A log written without a token, such as a
+ * channel test, carries a name the gateway stored as an English source key.
+ */
+export function logTokenName(
+  log: Pick<UsageLog, 'token_id' | 'token_name'>,
+  t: (key: string, opts?: Record<string, unknown>) => string
+): string {
+  return log.token_id === 0
+    ? translateServerText(t, log.token_name)
+    : log.token_name
+}
+
+/**
  * Render the localized content of an audit/login log from its structured
  * `other.op` descriptor. Returns null when the log has no recognized action,
  * letting callers fall back to the raw `content` field.
@@ -468,6 +677,24 @@ export function renderAuditContent(
 ): string | null {
   const op = other?.op
   if (!op?.action) return null
+  if (
+    op.action === 'redemption.delete_batch' ||
+    (op.action === 'redemption.delete' &&
+      other?.audit_info?.route === '/api/redemption/batch')
+  ) {
+    if (other?.audit_info?.success === false) {
+      return t('Failed to batch delete redemption codes')
+    }
+    const count = op.params?.count
+    if (
+      typeof count === 'number' &&
+      Number.isSafeInteger(count) &&
+      count >= 0
+    ) {
+      return t('Batch deleted {{count}} redemption codes', { count })
+    }
+    return t('Batch deleted redemption codes (count not recorded)')
+  }
   const template = AUDIT_TEMPLATES[op.action]
   if (!template) return null
   const params = { ...op.params } as Record<string, unknown>
@@ -476,7 +703,15 @@ export function renderAuditContent(
     // 展示态字符串金额（如 logger.LogQuota 写入的 quota）已是可读文本，不再格式化。
     if (typeof value === 'number') params[key] = formatQuota(value)
   }
-  const text = t(template, params)
+  const quotaOperation = buildQuotaAuditOperation(
+    op.action,
+    op.params ?? {},
+    other?.audit_info?.success !== false,
+    t
+  )
+  const text = quotaOperation
+    ? `${quotaOperation.summary} · ${quotaOperation.description}`
+    : t(template, params)
   if (!QUOTA_ADJUST_ACTIONS.has(op.action)) return text
   return `${text} · ${t(quotaFundingLabel(op.params?.mark))}`
 }

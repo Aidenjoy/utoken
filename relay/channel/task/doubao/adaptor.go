@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 
@@ -43,26 +44,26 @@ type MediaURL struct {
 }
 
 type requestPayload struct {
-	Model                 string         `json:"model"`
-	Content               []ContentItem  `json:"content,omitempty"`
-	CallbackURL           string         `json:"callback_url,omitempty"`
-	ReturnLastFrame       *dto.BoolValue `json:"return_last_frame,omitempty"`
-	ServiceTier           string         `json:"service_tier,omitempty"`
-	ExecutionExpiresAfter *dto.IntValue  `json:"execution_expires_after,omitempty"`
-	GenerateAudio         *dto.BoolValue `json:"generate_audio,omitempty"`
-	Draft                 *dto.BoolValue `json:"draft,omitempty"`
+	Model                 string            `json:"model"`
+	Content               []ContentItem     `json:"content,omitempty"`
+	CallbackURL           string            `json:"callback_url,omitempty"`
+	ReturnLastFrame       *kitdto.BoolValue `json:"return_last_frame,omitempty"`
+	ServiceTier           string            `json:"service_tier,omitempty"`
+	ExecutionExpiresAfter *kitdto.IntValue  `json:"execution_expires_after,omitempty"`
+	GenerateAudio         *kitdto.BoolValue `json:"generate_audio,omitempty"`
+	Draft                 *kitdto.BoolValue `json:"draft,omitempty"`
 	Tools                 []struct {
 		Type string `json:"type,omitempty"`
 	} `json:"tools,omitempty"`
-	SafetyIdentifier string         `json:"safety_identifier,omitempty"`
-	Priority         *dto.IntValue  `json:"priority,omitempty"`
-	Resolution       string         `json:"resolution,omitempty"`
-	Ratio            string         `json:"ratio,omitempty"`
-	Duration         *dto.IntValue  `json:"duration,omitempty"`
-	Frames           *dto.IntValue  `json:"frames,omitempty"`
-	Seed             *dto.IntValue  `json:"seed,omitempty"`
-	CameraFixed      *dto.BoolValue `json:"camera_fixed,omitempty"`
-	Watermark        *dto.BoolValue `json:"watermark,omitempty"`
+	SafetyIdentifier string            `json:"safety_identifier,omitempty"`
+	Priority         *kitdto.IntValue  `json:"priority,omitempty"`
+	Resolution       string            `json:"resolution,omitempty"`
+	Ratio            string            `json:"ratio,omitempty"`
+	Duration         *kitdto.IntValue  `json:"duration,omitempty"`
+	Frames           *kitdto.IntValue  `json:"frames,omitempty"`
+	Seed             *kitdto.IntValue  `json:"seed,omitempty"`
+	CameraFixed      *kitdto.BoolValue `json:"camera_fixed,omitempty"`
+	Watermark        *kitdto.BoolValue `json:"watermark,omitempty"`
 }
 
 type responsePayload struct {
@@ -93,7 +94,7 @@ func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
 // ValidateRequestAndSetAction parses body, validates fields and sets default action.
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) (taskErr *dto.TaskError) {
 	// Accept only POST /v1/video/generations as "generate" action.
-	if taskErr = relaycommon.ValidateBasicTaskRequest(c, info, constant.TaskActionGenerate); taskErr != nil {
+	if taskErr = relaycommon.ValidateBasicTaskRequest(c, info, constant.TaskActionImageToVideo); taskErr != nil {
 		return taskErr
 	}
 	// seedance：用户显式指定了模型未配置单价的分辨率时提前拦截
@@ -291,8 +292,9 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, req
 	return channel.DoTaskApiRequest(a, c, info, requestBody)
 }
 
-// DoResponse handles upstream response, returns taskID etc.
-func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (taskID string, taskData []byte, taskErr *dto.TaskError) {
+// ParseResponse handles upstream response. 只解析不写客户端：OpenAI 格式响应
+// 作为 ClientResponse 交由控制器在任务落库与计费结算之后呈现。
+func (a *TaskAdaptor) ParseResponse(_ *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (submitted *channel.TaskSubmitResponse, taskErr *dto.TaskError) {
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		taskErr = service.TaskErrorWrapper(err, "read_response_body_failed", http.StatusInternalServerError)
@@ -331,20 +333,26 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 
 	common.SysLog(fmt.Sprintf("[DoubaoVideo] Task submitted successfully: id=%s", dResp.ID))
 
-	ov := dto.NewOpenAIVideo()
+	ov := kitdto.NewOpenAIVideo()
 	ov.ID = info.PublicTaskID
 	ov.TaskID = info.PublicTaskID
 	ov.CreatedAt = time.Now().Unix()
 	ov.Model = info.OriginModelName
 
-	c.JSON(http.StatusOK, ov)
-	return dResp.ID, responseBody, nil
+	return &channel.TaskSubmitResponse{
+		UpstreamTaskID: dResp.ID,
+		TaskData:       responseBody,
+		ClientResponse: ov,
+	}, nil
 }
 
 // FetchTask fetch task status
-func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy string) (*http.Response, error) {
-	taskID, ok := body["task_id"].(string)
-	if !ok {
+func (a *TaskAdaptor) FetchTask(baseUrl, key string, task *model.Task, proxy string) (*http.Response, error) {
+	if task == nil {
+		return nil, fmt.Errorf("invalid task_id")
+	}
+	taskID := task.GetUpstreamTaskID()
+	if taskID == "" {
 		return nil, fmt.Errorf("invalid task_id")
 	}
 
@@ -427,7 +435,7 @@ func convertToRequestPayload(req *relaycommon.TaskSubmitReq) (*requestPayload, e
 	// 火山方舟默认给视频盖水印：未显式传 watermark 时默认关闭去水印，
 	// 显式传值（含 true）原样透传。
 	if r.Watermark == nil {
-		r.Watermark = lo.ToPtr(dto.BoolValue(false))
+		r.Watermark = lo.ToPtr(kitdto.BoolValue(false))
 	}
 
 	// Add video/audio reference URLs from metadata (reference mode)
@@ -455,7 +463,7 @@ func convertToRequestPayload(req *relaycommon.TaskSubmitReq) (*requestPayload, e
 	}
 
 	if sec, _ := strconv.Atoi(req.Seconds); sec > 0 {
-		r.Duration = lo.ToPtr(dto.IntValue(sec))
+		r.Duration = lo.ToPtr(kitdto.IntValue(sec))
 	}
 
 	r.Content = lo.Reject(r.Content, func(c ContentItem, _ int) bool { return c.Type == "text" })
@@ -477,7 +485,7 @@ func MarshalUnifiedRequestBody(req *relaycommon.TaskSubmitReq) ([]byte, error) {
 	return common.Marshal(body)
 }
 
-func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, error) {
+func (a *TaskAdaptor) ParseTaskResult(_ *model.Task, _ *http.Response, respBody []byte) (*relaycommon.TaskInfo, error) {
 	return taskcommon.ParseVolcTaskResult(respBody, "[DoubaoVideo]")
 }
 
@@ -487,7 +495,7 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(originTask *model.Task) ([]byte, erro
 		return nil, errors.Wrap(err, "unmarshal doubao task data failed")
 	}
 
-	openAIVideo := dto.NewOpenAIVideo()
+	openAIVideo := kitdto.NewOpenAIVideo()
 	openAIVideo.ID = originTask.TaskID
 	openAIVideo.TaskID = originTask.TaskID
 	openAIVideo.Status = originTask.Status.ToVideoStatus()
@@ -498,7 +506,7 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(originTask *model.Task) ([]byte, erro
 	openAIVideo.Model = originTask.Properties.OriginModelName
 
 	if dResp.Status == "failed" {
-		openAIVideo.Error = &dto.OpenAIVideoError{
+		openAIVideo.Error = &kitdto.OpenAIVideoError{
 			Message: dResp.Error.Message,
 			Code:    dResp.Error.Code,
 		}

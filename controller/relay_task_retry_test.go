@@ -15,22 +15,22 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
-	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// TestShouldRetryTaskRelaySkipsLocalBillingErrors 锁定任务（视频）重试的边界：只有渠道
+// TestDecideTaskRetrySkipsLocalBillingErrors 锁定任务（视频）重试的边界：只有渠道
 // 侧故障才值得换渠道再试，本地/用户侧错误换渠道不可能成功。
 //
 // 回归 2026-10-29 生产事故：用户令牌余额不足时，预扣费返回的 403 在 task 路径被丢掉
 // SkipRetry 语义，一个请求依次撞了 14→5（另一个撞 33→27），每次尝试都往错误日志里写
 // 一行文案完全相同、只有 channel_id 不同的记录，看起来像所有渠道同时余额不足。
-func TestShouldRetryTaskRelaySkipsLocalBillingErrors(t *testing.T) {
+func TestDecideTaskRetrySkipsLocalBillingErrors(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/video/generations", nil)
@@ -69,13 +69,12 @@ func TestShouldRetryTaskRelaySkipsLocalBillingErrors(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.expected, shouldRetryTaskRelay(c, 14, tc.taskErr, 1))
+			assert.Equal(t, tc.expected, decideTaskRetry(c, tc.taskErr, 1).Action == "retry")
 		})
 	}
 
-	assert.False(t, shouldRetryTaskRelay(c, 14, nil, 1))
+	assert.NotEqual(t, "retry", decideTaskRetry(c, nil, 1).Action)
 }
 
 func TestRelayTaskBoundVideoKeyRetriesSameChannel(t *testing.T) {
@@ -284,30 +283,32 @@ func TestLockTokenBoundVideoChannelScope(t *testing.T) {
 	})
 }
 
-// TestTaskErrorAsChannelErrorKeepsLocalErrorSemantics 锁定「任务错误 → 渠道错误」的换算：
+// TestTaskSubmissionAPIErrorKeepsLocalErrorSemantics 锁定「任务错误 → 渠道错误」的换算：
 // 预扣费失败必须原样带上 APIError，一旦归一化成 bad_response_status_code 就丢了真实
 // error_code 与 SkipRetry / NoRecordErrorLog 选项，用户令牌余额不足会被当成渠道故障。
-func TestTaskErrorAsChannelErrorKeepsLocalErrorSemantics(t *testing.T) {
+func TestTaskSubmissionAPIErrorKeepsLocalErrorSemantics(t *testing.T) {
 	preConsumeErr := service.TaskErrorFromAPIError(types.NewErrorWithStatusCode(
 		errors.New("token quota is not enough"), types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden,
 		types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog()))
 	require.NotNil(t, preConsumeErr)
 
 	// 本地生成的类型化错误：原对象下传，选项不丢
-	assert.Same(t, preConsumeErr.APIError, taskErrorAsChannelError(preConsumeErr))
-
-	// 本地错误（setup/取渠道/读 body 失败）与渠道无关，不走渠道错误处理
-	assert.Nil(t, taskErrorAsChannelError(
-		service.TaskErrorWrapperLocal(errors.New("invalid api platform"), "invalid_api_platform", http.StatusBadRequest)))
-	assert.Nil(t, taskErrorAsChannelError(nil))
+	assert.Same(t, preConsumeErr.APIError, taskSubmissionAPIError(preConsumeErr))
 
 	// 上游错误：归一化为 bad_response_status_code，保留状态码与文案
-	upstream := taskErrorAsChannelError(
+	upstream := taskSubmissionAPIError(
 		service.TaskErrorWrapper(errors.New("upstream boom"), "fail_to_fetch_task", http.StatusInternalServerError))
 	require.NotNil(t, upstream)
 	assert.Equal(t, types.ErrorCodeBadResponseStatusCode, upstream.GetErrorCode())
 	assert.Equal(t, http.StatusInternalServerError, upstream.StatusCode)
 	assert.Contains(t, upstream.Error(), "upstream boom")
+
+	// 无 APIError 的本地拒绝（setup/取渠道/读 body 失败）由调用方按 LocalError 跳过
+	// 渠道错误处理，重试也必须停下，不能换渠道再撞一次。
+	local := service.TaskErrorWrapperLocal(errors.New("invalid api platform"), "invalid_api_platform", http.StatusBadRequest)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/video/generations", nil)
+	assert.Equal(t, "stop", decideTaskRetry(c, local, 1).Action)
 }
 
 // TestProcessChannelErrorDoesNotLogLocalBillingFailure 锁定错误日志的渠道归属：预扣费
@@ -342,8 +343,8 @@ func TestProcessChannelErrorDoesNotLogLocalBillingFailure(t *testing.T) {
 	}{{14, "qd8"}, {5, "备用渠道"}} {
 		c.Set("channel_id", ch.id)
 		c.Set("channel_name", ch.name)
-		processChannelError(c, *types.NewChannelError(ch.id, 59, ch.name, false, "sk-test", false),
-			taskErrorAsChannelError(preConsumeErr))
+		processChannelError(c, *types.NewChannelError(ch.id, constant.ChannelTypeArkNative, ch.name, false, "sk-test", false),
+			taskSubmissionAPIError(preConsumeErr), &relaycommon.RelayInfo{})
 	}
 
 	var errorLogs int64
@@ -354,8 +355,8 @@ func TestProcessChannelErrorDoesNotLogLocalBillingFailure(t *testing.T) {
 	c.Set("channel_id", 14)
 	c.Set("channel_name", "qd8")
 	upstreamErr := service.TaskErrorWrapper(errors.New("upstream boom"), "fail_to_fetch_task", http.StatusInternalServerError)
-	processChannelError(c, *types.NewChannelError(14, 59, "qd8", false, "sk-test", false),
-		taskErrorAsChannelError(upstreamErr))
+	processChannelError(c, *types.NewChannelError(14, constant.ChannelTypeArkNative, "qd8", false, "sk-test", false),
+		taskSubmissionAPIError(upstreamErr), &relaycommon.RelayInfo{})
 
 	var recorded []model.Log
 	require.NoError(t, db.Where("type = ?", model.LogTypeError).Find(&recorded).Error)
@@ -382,20 +383,20 @@ func TestProcessChannelErrorAttributesToOriginatingChannel(t *testing.T) {
 	c.Set("original_model", "doubao-seedance-2.0")
 	c.Set("channel_id", 14)
 	c.Set("channel_name", "qd8")
-	c.Set("channel_type", 59)
+	c.Set("channel_type", constant.ChannelTypeArkNative)
 
 	errOn14 := types.NewOpenAIError(errors.New("channel 14 boom"), types.ErrorCodeBadResponseStatusCode, http.StatusInternalServerError)
-	channel14 := *types.NewChannelError(14, 59, "qd8", false, "sk-14", false)
+	channel14 := *types.NewChannelError(14, constant.ChannelTypeArkNative, "qd8", false, "sk-14", false)
 
 	// 渠道 14 的错误还没落库，重试已经把上下文切到渠道 5
 	c.Set("channel_id", 5)
 	c.Set("channel_name", "备用渠道")
 	c.Set("channel_type", 1)
-	processChannelError(c, channel14, errOn14)
+	processChannelError(c, channel14, errOn14, &relaycommon.RelayInfo{})
 
 	// 渠道 5 自己的错误：另起一行，文案只属于自己的上游响应
 	errOn5 := types.NewOpenAIError(errors.New("channel 5 boom"), types.ErrorCodeBadResponseStatusCode, http.StatusBadGateway)
-	processChannelError(c, *types.NewChannelError(5, 1, "备用渠道", false, "sk-5", false), errOn5)
+	processChannelError(c, *types.NewChannelError(5, 1, "备用渠道", false, "sk-5", false), errOn5, &relaycommon.RelayInfo{})
 
 	var recorded []model.Log
 	require.NoError(t, db.Where("type = ?", model.LogTypeError).Order("id").Find(&recorded).Error)
@@ -408,16 +409,6 @@ func TestProcessChannelErrorAttributesToOriginatingChannel(t *testing.T) {
 	assert.Equal(t, 5, recorded[1].ChannelId)
 	assert.Contains(t, recorded[1].Content, "channel 5 boom")
 	assert.NotContains(t, recorded[1].Content, "channel 14 boom")
-
-	for i, want := range []struct {
-		id   float64
-		name string
-		typ  float64
-	}{{14, "qd8", 59}, {5, "备用渠道", 1}} {
-		var other map[string]interface{}
-		require.NoError(t, common.UnmarshalJsonStr(recorded[i].Other, &other))
-		assert.Equal(t, want.id, other["channel_id"], "other.channel_id 必须与行渠道一致")
-		assert.Equal(t, want.name, other["channel_name"])
-		assert.Equal(t, want.typ, other["channel_type"])
-	}
+	// 渠道名称/信息不再写进 other：读取时由 attachLogChannelNames 按行 ChannelId 回填，
+	// 因此行渠道归属正确即展示归属正确。
 }

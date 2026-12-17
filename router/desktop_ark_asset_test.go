@@ -13,8 +13,9 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
@@ -41,7 +42,15 @@ func TestDesktopArkAssetRoute(t *testing.T) {
 		common.SetDatabaseTypes(previousMainType, previousLogType)
 		_ = sqlDB.Close()
 	})
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.DesktopAuthSession{}, &model.AssetGroup{}, &model.Asset{}, &model.Channel{}, &model.Log{}, &model.OrgMember{}))
+	// DesktopCreateDashboardSession runs main's login-verification flow
+	// (service.StartLoginVerification), which reads the 2FA/passkey credential
+	// tables and then persists the issued session, so the fixture has to carry
+	// those tables even though the test itself never configures a second factor.
+	require.NoError(t, db.AutoMigrate(
+		&model.User{}, &model.DesktopAuthSession{}, &model.AssetGroup{}, &model.Asset{},
+		&model.Channel{}, &model.Log{}, &model.OrgMember{},
+		&model.TwoFA{}, &model.PasskeyCredential{}, &model.UserSession{}, &model.AuthFlow{},
+	))
 	owner := model.User{Username: "ark-owner", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default"}
 	other := model.User{Username: "ark-other", AffCode: "other", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default"}
 	require.NoError(t, db.Create(&owner).Error)
@@ -114,15 +123,47 @@ func TestDesktopArkAssetRoute(t *testing.T) {
 	out = post("/api/desktop-auth/session", "", bearer, nil, "")
 	require.Equal(t, http.StatusOK, out.Code, out.Body.String())
 	cookies := out.Result().Cookies()
-	require.Len(t, cookies, 1)
-	assert.Equal(t, http.StatusUnauthorized, post(desktop+"GetAssetGroup", getGroup, bearer, cookies[0], strconv.Itoa(other.Id)).Code)
-	out = post(desktop+"CreateAsset", `{"Name":"Frame","GroupId":"canvas-group","URL":"https://example.com/frame.png","AssetType":"Image"}`, "", cookies[0], strconv.Itoa(owner.Id))
+	// main replaced the fork's browser session with a dashboard session: one
+	// /desktop-auth/session call now lands the HttpOnly refresh cookie plus the
+	// script-readable session hint, and keeps the signed "session" cookie the
+	// desktop client is contractually required to store (electron/desktop-auth.js
+	// picks the Set-Cookie by name). The Ark routes keep authenticating through the
+	// desktop bearer credential, so no dashboard cookie is a relay credential.
+	names := make([]string, 0, len(cookies))
+	var refresh *http.Cookie
+	for _, cookie := range cookies {
+		names = append(names, cookie.Name)
+		if cookie.Name == service.RefreshCookieName {
+			refresh = cookie
+		}
+	}
+	assert.ElementsMatch(t, []string{"session", service.RefreshCookieName, service.SessionHintCookieName}, names)
+	require.NotNil(t, refresh)
+	assert.True(t, refresh.HttpOnly, "the refresh credential must stay unreadable to scripts")
+	assert.Equal(t, http.StatusUnauthorized, post(desktop+"ListAssets", `{"PageNumber":1,"PageSize":20}`, "", refresh, strconv.Itoa(owner.Id)).Code)
+
+	out = post(desktop+"CreateAsset", `{"Name":"Frame","GroupId":"canvas-group","URL":"https://example.com/frame.png","AssetType":"Image"}`, bearer, nil, strconv.Itoa(owner.Id))
 	require.Equal(t, http.StatusOK, out.Code, out.Body.String())
 	assert.Contains(t, out.Body.String(), `"Id":"canvas-asset"`)
+	// Ownership follows the presented desktop credential: a forged New-Api-User
+	// header cannot widen it, and another user's desktop credential sees nothing.
 	out = post(desktop+"ListAssets", `{"Filter":{"GroupType":"AIGC"},"PageNumber":1,"PageSize":20}`, bearer, nil, strconv.Itoa(other.Id))
 	require.Equal(t, http.StatusOK, out.Code, out.Body.String())
 	assert.Contains(t, out.Body.String(), `"Id":"canvas-asset"`)
 	assert.Contains(t, out.Body.String(), `"Status":"Active"`)
+
+	otherCredential := make([]byte, 32)
+	for i := range otherCredential {
+		otherCredential[i] = byte(i + 1)
+	}
+	otherBearer := base64.RawURLEncoding.EncodeToString(otherCredential)
+	otherDigest := sha256.Sum256([]byte(otherBearer))
+	require.NoError(t, db.Create(&model.DesktopAuthSession{
+		Digest: hex.EncodeToString(otherDigest[:]), UserID: other.Id, ExpiresAt: time.Now().Add(time.Hour).Unix(),
+	}).Error)
+	out = post(desktop+"ListAssets", `{"Filter":{"GroupType":"AIGC"},"PageNumber":1,"PageSize":20}`, otherBearer, nil, strconv.Itoa(owner.Id))
+	require.Equal(t, http.StatusOK, out.Code, out.Body.String())
+	assert.NotContains(t, out.Body.String(), `"Id":"canvas-asset"`, "identity comes from the desktop credential, never from New-Api-User")
 
 	require.NoError(t, db.Model(&channel).Update("status", common.ChannelStatusManuallyDisabled).Error)
 	out = post(desktop+"CreateAssetGroup", createGroup, bearer, nil, "")

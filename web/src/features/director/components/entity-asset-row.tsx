@@ -53,7 +53,7 @@ export function EntityAssetRow(props: EntityAssetRowProps) {
         toast.error(res.message || t('Operation failed'))
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
 
   const asset = props.asset

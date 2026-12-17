@@ -106,7 +106,7 @@ func TestGetAllLogsShowsAllTypesByDefault(t *testing.T) {
 	require.NoError(t, LOG_DB.Create(&Log{UserId: 1, Type: LogTypeApiCall, Content: "write"}).Error)
 	require.NoError(t, LOG_DB.Create(&Log{UserId: 1, Type: LogTypeApiQuery, Content: "poll"}).Error)
 
-	logs, total, err := GetAllLogs(LogTypeUnknown, 0, 0, "", "", "", 0, 10, 0, "", "", "", "", "")
+	logs, total, err := GetAllLogs(LogFilter{}, 0, 10)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), total)
 	gotTypes := make([]int, 0, len(logs))
@@ -116,7 +116,7 @@ func TestGetAllLogsShowsAllTypesByDefault(t *testing.T) {
 	assert.ElementsMatch(t, []int{LogTypeConsume, LogTypeApiCall, LogTypeApiQuery}, gotTypes)
 
 	// 显式选型时只返回所选类型。
-	logs, total, err = GetAllLogs(LogTypeApiQuery, 0, 0, "", "", "", 0, 10, 0, "", "", "", "", "")
+	logs, total, err = GetAllLogs(LogFilter{LogType: LogTypeApiQuery}, 0, 10)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), total)
 	require.Len(t, logs, 1)
@@ -141,7 +141,7 @@ func TestGetAllLogsStatusFilter(t *testing.T) {
 	}
 
 	contents := func(status string) []string {
-		logs, total, err := GetAllLogs(LogTypeUnknown, 0, 0, "", "", "", 0, 10, 0, "", "", "", "", status)
+		logs, total, err := GetAllLogs(LogFilter{Status: status}, 0, 10)
 		require.NoError(t, err)
 		require.Equal(t, int64(len(logs)), total)
 		got := make([]string, 0, len(logs))

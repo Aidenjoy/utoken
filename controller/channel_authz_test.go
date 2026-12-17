@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -73,4 +75,49 @@ func TestChannelStatusValidation(t *testing.T) {
 	assert.True(t, isManageableChannelStatus(common.ChannelStatusManuallyDisabled))
 	assert.False(t, isManageableChannelStatus(common.ChannelStatusAutoDisabled))
 	assert.False(t, isManageableChannelStatus(0))
+}
+
+// TestChannelFieldsAreClassified guards the fail-closed sensitivity check: every
+// JSON field of PatchChannel (including the embedded model.Channel) must be listed
+// in channelSensitiveFields, channelNonSensitiveFields, or
+// channelOperationalFields. A newly added field that is left unclassified will
+// fail this test, forcing a conscious permission decision instead of silently
+// defaulting either way.
+func TestChannelFieldsAreClassified(t *testing.T) {
+	classified := func(name string) bool {
+		if _, ok := channelSensitiveFields[name]; ok {
+			return true
+		}
+		if _, ok := channelNonSensitiveFields[name]; ok {
+			return true
+		}
+		if _, ok := channelOperationalFields[name]; ok {
+			return true
+		}
+		_, ok := channelReadOnlyFields[name]
+		return ok
+	}
+
+	var collect func(rt reflect.Type) []string
+	collect = func(rt reflect.Type) []string {
+		var names []string
+		for i := range rt.NumField() {
+			field := rt.Field(i)
+			if field.Anonymous && field.Type.Kind() == reflect.Struct {
+				names = append(names, collect(field.Type)...)
+				continue
+			}
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name == "" || name == "-" {
+				continue
+			}
+			names = append(names, name)
+		}
+		return names
+	}
+
+	for _, name := range collect(reflect.TypeFor[PatchChannel]()) {
+		assert.Truef(t, classified(name),
+			"channel field %q is not classified; add it to channelSensitiveFields, channelNonSensitiveFields, channelOperationalFields, or channelReadOnlyFields in channel_authz.go", name)
+	}
 }

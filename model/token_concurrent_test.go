@@ -19,9 +19,9 @@ func TestConcurrentDecreaseTokenQuota(t *testing.T) {
 	defer func() { common.BatchUpdateEnabled = false }()
 
 	token := &Token{
-		Key:          "test_concurrent_token_" + t.Name(),
-		UserId:       1,
-		RemainQuota:  10000,
+		Key:            "test_concurrent_token_" + t.Name(),
+		UserId:         1,
+		RemainQuota:    10000,
 		UnlimitedQuota: false,
 	}
 	require.NoError(t, DB.Create(token).Error)

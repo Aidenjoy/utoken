@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -95,7 +96,7 @@ func init() {
 // LogFilter/TaskFilter 与列表接口筛选口径完全一致（按 Kind 二选一）。
 type LogExportPayload struct {
 	Kind            string                    `json:"kind"`
-	LogFilter       model.LogListFilter       `json:"log_filter"`
+	LogFilter       model.LogFilter           `json:"log_filter"`
 	TaskFilter      model.SyncTaskQueryParams `json:"task_filter"`
 	Filename        string                    `json:"filename"`
 	RequestedByName string                    `json:"requested_by_name"`
@@ -458,7 +459,7 @@ func logExportDiscountStatus(fullPrice bool, deducted int64) string {
 }
 
 // StartLogExport 创建导出任务（每次导出独立排队键，FIFO 执行）。
-func StartLogExport(kind string, logFilter model.LogListFilter, taskFilter model.SyncTaskQueryParams, filename string, operatorName string) (*model.SystemTask, error) {
+func StartLogExport(kind string, logFilter model.LogFilter, taskFilter model.SyncTaskQueryParams, filename string, operatorName string) (*model.SystemTask, error) {
 	if kind != LogExportKindUsage && kind != LogExportKindTask {
 		return nil, errors.New("导出类型无效")
 	}
@@ -598,4 +599,60 @@ func runLogExportCleanupTask(ctx context.Context, task *model.SystemTask, runner
 	if err := model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, result, ""); err != nil {
 		logSystemTaskLockError(ctx, task, err)
 	}
+}
+
+const logExportLockTTL = time.Minute
+
+const logExportLockRenewScript = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
+return 0`
+
+const logExportLockReleaseScript = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0`
+
+// logExportLocks holds the running exports when Redis is disabled.
+var logExportLocks sync.Map
+
+// AcquireLogExportLock reserves the one log export a user may run at a time.
+// With Redis the reservation spans all nodes and lapses within a minute if
+// this node dies. ok is false while another export of the user is running;
+// otherwise release must be called when the export ends.
+func AcquireLogExportLock(userId int) (release func(), ok bool, err error) {
+	if !common.RedisEnabled {
+		if _, running := logExportLocks.LoadOrStore(userId, struct{}{}); running {
+			return nil, false, nil
+		}
+		return func() { logExportLocks.Delete(userId) }, true, nil
+	}
+
+	ctx := context.Background()
+	key := fmt.Sprintf("log_export:%d", userId)
+	owner := common.GetRandomString(16)
+	acquired, err := common.RDB.SetNX(ctx, key, owner, logExportLockTTL).Result()
+	if err != nil || !acquired {
+		return nil, false, err
+	}
+
+	stop := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(logExportLockTTL / 3)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				common.RDB.Eval(ctx, logExportLockRenewScript, []string{key}, owner, logExportLockTTL.Milliseconds())
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		common.RDB.Eval(ctx, logExportLockReleaseScript, []string{key}, owner)
+	}, true, nil
 }
