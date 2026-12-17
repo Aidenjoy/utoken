@@ -97,7 +97,7 @@ func (ctx *videoRouteContext) matchChannel(modelName string, video4K bool) *mode
 			}
 			seen[channelId] = true
 			channel, err := model.GetChannelById(channelId, true)
-			if err != nil || channel.Status != common.ChannelStatusEnabled || !VideoKeyBindableChannel(channel) {
+			if err != nil || channel.Status != common.ChannelStatusEnabled {
 				continue
 			}
 			config, ok := videoRouteConfig(channel, modelName)
@@ -164,16 +164,14 @@ func ListVideoKeyOptions(userId int, tokenGroup string) ([]VideoKeyOption, error
 	return options, nil
 }
 
-// videoChannelModels 枚举渠道上配置了路由、在用户授权范围内且在 Key 分组下启用的视频模型。
-// 「按渠道」创建与空模型 Key 改派共用这一口径：模型跟随渠道，不做快照。
+// videoChannelModels 枚举渠道上在用户授权范围内且在 Key 分组下启用的视频模型。
+// 「按渠道」创建与空模型 Key 改派共用这一口径：模型跟随渠道，不做快照，
+// 不要求素材上传协议或模型映射/路由配置（路由配置仅参与按模型自动匹配）。
 func videoChannelModels(ctx *videoRouteContext, channel *model.Channel) []string {
 	models := make([]string, 0)
 	for _, modelName := range channel.GetModels() {
 		modelName = strings.TrimSpace(modelName)
 		if modelName == "" || !model.IsVideoModelName(modelName) || !ctx.allowsModel(modelName) {
-			continue
-		}
-		if _, ok := videoRouteConfig(channel, modelName); !ok {
 			continue
 		}
 		enabled := false
@@ -203,9 +201,6 @@ func ListVideoKeyChannels(userId int, tokenGroup string) ([]VideoKeyChannelOptio
 	}
 	options := make([]VideoKeyChannelOption, 0)
 	for _, channel := range channels {
-		if !VideoKeyBindableChannel(channel) {
-			continue
-		}
 		models := videoChannelModels(ctx, channel)
 		if len(models) == 0 {
 			continue
@@ -217,13 +212,17 @@ func ListVideoKeyChannels(userId int, tokenGroup string) ([]VideoKeyChannelOptio
 }
 
 // VideoChannelAllowsModel 判定渠道型视频 Key（未绑定单一模型）能否调用给定模型：
-// 模型必须是视频模型且在绑定渠道上配置了路由。分组/代理商授权由分发层另行校验。
+// 模型必须是视频模型且在渠道模型列表中。分组/代理商授权由分发层另行校验。
 func VideoChannelAllowsModel(channel *model.Channel, modelName string) bool {
 	if channel == nil || !model.IsVideoModelName(modelName) {
 		return false
 	}
-	_, ok := videoRouteConfig(channel, modelName)
-	return ok
+	for _, name := range channel.GetModels() {
+		if strings.TrimSpace(name) == modelName {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateVideoTokenChannel 校验超管手动改派，优先级不参与手动改派判断。
@@ -259,9 +258,14 @@ func ValidateVideoTokenChannel(token *model.Token, channelID int) error {
 	if !enabled {
 		return fmt.Errorf("渠道 %d 不支持密钥分组和模型 %s", channelID, token.VideoModel)
 	}
-	config, ok := videoRouteConfig(channel, token.VideoModel)
-	if !ok || (token.Video4K && !config.Supports4K) {
-		return fmt.Errorf("渠道 %d 不支持密钥模型 %s 或所需分辨率", channelID, token.VideoModel)
+	if !VideoChannelAllowsModel(channel, token.VideoModel) {
+		return fmt.Errorf("渠道 %d 不支持密钥模型 %s", channelID, token.VideoModel)
+	}
+	// 4K 能力仅在渠道显式声明了路由配置时校验；未配置的渠道不因此拦截。
+	if token.Video4K {
+		if config, ok := videoRouteConfig(channel, token.VideoModel); ok && !config.Supports4K {
+			return fmt.Errorf("渠道 %d 不支持密钥模型 %s 的 4K 分辨率", channelID, token.VideoModel)
+		}
 	}
 	return nil
 }

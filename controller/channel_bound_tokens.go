@@ -84,7 +84,7 @@ func GetChannelBoundTokens(c *gin.Context) {
 		})
 	}
 
-	// 改派候选：启用且可被 Key 绑定的渠道，排除本次下线的源渠道。
+	// 改派候选：启用的渠道，排除本次下线的源渠道；兼容性由逐 Key 校验把关。
 	sourceSet := make(map[int]bool, len(ids))
 	for _, id := range ids {
 		sourceSet[id] = true
@@ -94,7 +94,7 @@ func GetChannelBoundTokens(c *gin.Context) {
 		common.SysLog("failed to load rebind candidate channels: " + err.Error())
 	} else {
 		for _, channel := range channels {
-			if sourceSet[channel.Id] || !service.VideoKeyBindableChannel(channel) {
+			if sourceSet[channel.Id] {
 				continue
 			}
 			candidates = append(candidates, gin.H{
@@ -111,7 +111,7 @@ func GetChannelBoundTokens(c *gin.Context) {
 }
 
 // RebindChannelTokens 把绑定在源渠道上的密钥批量改派到目标渠道。
-// 逐个复用手动改派的兼容性校验（模型/4K/分组/素材协议），不兼容的密钥
+// 逐个复用手动改派的兼容性校验（模型/4K/分组），不兼容的密钥
 // 保持原绑定并逐条返回原因，由管理员单独处理。
 func RebindChannelTokens(c *gin.Context) {
 	req := struct {

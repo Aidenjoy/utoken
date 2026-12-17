@@ -19,16 +19,17 @@ const (
 )
 
 type videoRouteChannelFixture struct {
-	id          int
-	modelName   string
-	group       string
-	priority    *int
-	supports4K  bool
-	status      int
-	channelType int
-	noProtocol  bool
-	noAbility   bool
-	noMapping   bool
+	id            int
+	modelName     string
+	group         string
+	priority      *int
+	supports4K    bool
+	status        int
+	channelType   int
+	noProtocol    bool
+	noAbility     bool
+	noMapping     bool
+	noRouteConfig bool
 }
 
 func videoRoutePriority(value int) *int {
@@ -88,14 +89,16 @@ func seedVideoRouteChannel(t *testing.T, fixture videoRouteChannelFixture) {
 	}
 	mappingJSON, err := common.Marshal(mapping)
 	require.NoError(t, err)
-	settingJSON, err := common.Marshal(dto.ChannelSettings{
-		ModelRouteConfigs: map[string]dto.ChannelModelRouteConfig{
+	var routeConfigs map[string]dto.ChannelModelRouteConfig
+	if !fixture.noRouteConfig {
+		routeConfigs = map[string]dto.ChannelModelRouteConfig{
 			fixture.modelName: {
 				Priority:   fixture.priority,
 				Supports4K: fixture.supports4K,
 			},
-		},
-	})
+		}
+	}
+	settingJSON, err := common.Marshal(dto.ChannelSettings{ModelRouteConfigs: routeConfigs})
 	require.NoError(t, err)
 	protocol := dto.AssetUploadProtocolRelay
 	if fixture.noProtocol {
@@ -138,7 +141,6 @@ func TestMatchVideoKeyChannelSelectsHighestPriorityAndFiltersCandidates(t *testi
 
 	// 以下渠道若未被排除，都会以更高优先级改变匹配结果。
 	seedVideoRouteChannel(t, videoRouteChannelFixture{id: 5, modelName: videoRouteModel20, priority: videoRoutePriority(100), status: common.ChannelStatusManuallyDisabled})
-	seedVideoRouteChannel(t, videoRouteChannelFixture{id: 6, modelName: videoRouteModel20, priority: videoRoutePriority(100), noProtocol: true})
 	seedVideoRouteChannel(t, videoRouteChannelFixture{id: 7, modelName: videoRouteModel20, priority: videoRoutePriority(100), noAbility: true})
 	seedVideoRouteChannel(t, videoRouteChannelFixture{id: 8, modelName: videoRouteModel20})
 	seedVideoRouteChannel(t, videoRouteChannelFixture{id: 9, modelName: videoRouteModel20, priority: videoRoutePriority(100), noMapping: true})
@@ -227,63 +229,65 @@ func TestValidateVideoTokenChannelIgnoresPriorityButChecksCapability(t *testing.
 		Video4K:    true,
 	}
 
-	// 空优先级不参与自动匹配，但能力与协议合法时允许管理员手动改派。
+	// 空优先级不参与自动匹配，但模型在渠道上且分组能力合法时允许管理员手动改派；
+	// 模型映射不再是改派前提，4K 能力仅在配置了路由时校验。
 	_, err := MatchVideoKeyChannel(1, "default", videoRouteModel20, true)
 	assert.ErrorIs(t, err, ErrNoVideoKeyChannel)
 	assert.NoError(t, ValidateVideoTokenChannel(token, 1))
 	assert.Error(t, ValidateVideoTokenChannel(token, 2))
-	assert.Error(t, ValidateVideoTokenChannel(token, 3))
+	assert.NoError(t, ValidateVideoTokenChannel(token, 3))
 }
 
-// TestWanChannelSelectableWithoutAssetProtocol 锁定万相系渠道回归契约：
-// DashScope 上游无素材库，万相渠道（WanNative 官方透传与 Ali 统一协议）不配置
-// 素材上传协议也必须能出现在视频 Key 模型候选中并可被绑定/改派；
-// 同配置的普通渠道仍被素材协议门槛排除。
-func TestWanChannelSelectableWithoutAssetProtocol(t *testing.T) {
+// TestVideoKeyChannelSelectableWithoutAssetProtocol 锁定视频 Key 绑定门槛回归：
+// 素材上传协议不再是绑定条件，任意启用渠道（含万相系与普通渠道）
+// 只要在 Key 分组下有可用视频模型即可进入候选并被绑定/改派。
+func TestVideoKeyChannelSelectableWithoutAssetProtocol(t *testing.T) {
+	setupVideoRouteTest(t)
+	seedVideoRouteUser(t, 1, "default", 0)
 	wanModel := "wan3.0-video"
-	tests := []struct {
-		name        string
-		channelType int
-	}{
-		{name: "WanNative", channelType: constant.ChannelTypeWanNative},
-		{name: "Ali", channelType: constant.ChannelTypeAli},
+	seedVideoRouteChannel(t, videoRouteChannelFixture{
+		id: 1, modelName: wanModel, channelType: constant.ChannelTypeWanNative,
+		priority: videoRoutePriority(50), supports4K: true, noProtocol: true,
+	})
+	seedVideoRouteChannel(t, videoRouteChannelFixture{
+		id: 2, modelName: videoRouteModel20, priority: videoRoutePriority(50), noProtocol: true,
+	})
+
+	options, err := ListVideoKeyOptions(1, "default")
+	require.NoError(t, err)
+	assert.Equal(t, []VideoKeyOption{
+		{Model: videoRouteModel20},
+		{Model: wanModel, Supports4K: true},
+	}, options)
+
+	channel, err := MatchVideoKeyChannel(1, "default", wanModel, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, channel.Id)
+	channel, err = MatchVideoKeyChannel(1, "default", videoRouteModel20, false)
+	require.NoError(t, err)
+	assert.Equal(t, 2, channel.Id)
+
+	token := &model.Token{
+		UserId: 1, Group: "default", KeyType: model.TokenKeyTypeVideo, VideoModel: wanModel,
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			setupVideoRouteTest(t)
-			seedVideoRouteUser(t, 1, "default", 0)
-			seedVideoRouteChannel(t, videoRouteChannelFixture{
-				id: 1, modelName: wanModel, channelType: tt.channelType,
-				priority: videoRoutePriority(50), supports4K: true, noProtocol: true,
-			})
-			seedVideoRouteChannel(t, videoRouteChannelFixture{
-				id: 2, modelName: videoRouteModel20, priority: videoRoutePriority(50), noProtocol: true,
-			})
-
-			options, err := ListVideoKeyOptions(1, "default")
-			require.NoError(t, err)
-			assert.Equal(t, []VideoKeyOption{{Model: wanModel, Supports4K: true}}, options)
-
-			channel, err := MatchVideoKeyChannel(1, "default", wanModel, false)
-			require.NoError(t, err)
-			assert.Equal(t, 1, channel.Id)
-
-			token := &model.Token{
-				UserId: 1, Group: "default", KeyType: model.TokenKeyTypeVideo, VideoModel: wanModel,
-			}
-			assert.NoError(t, ValidateVideoTokenChannel(token, 1))
-		})
-	}
+	assert.NoError(t, ValidateVideoTokenChannel(token, 1))
+	token.VideoModel = videoRouteModel20
+	assert.NoError(t, ValidateVideoTokenChannel(token, 2))
 }
 
 // TestDreaminaChannelSelectableAsVideoKeyCandidate 锁定 dreamina 系模型回归：
-// 模型名不含 seedance/video 等关键词时也必须被识别为视频模型，
-// 否则配置好路由的渠道不会出现在视频 Key 的模型与渠道候选中。
+// 模型名不含 seedance/video 等关键词时也必须被识别为视频模型；
+// 且「按渠道」候选不要求素材上传协议、模型映射或路由配置，
+// 启用渠道只要在 Key 分组下有视频模型就能被选择绑定。
 func TestDreaminaChannelSelectableAsVideoKeyCandidate(t *testing.T) {
 	setupVideoRouteTest(t)
 	seedVideoRouteUser(t, 1, "default", 0)
 	dreaminaModel := "dreamina-3-0"
 	seedVideoRouteChannel(t, videoRouteChannelFixture{id: 50, modelName: dreaminaModel, priority: videoRoutePriority(50)})
+	// 未开素材协议、未配映射与路由的 dreamina 渠道同样可被「按渠道」绑定。
+	seedVideoRouteChannel(t, videoRouteChannelFixture{
+		id: 51, modelName: "dreamina-2-0", noProtocol: true, noMapping: true, noRouteConfig: true,
+	})
 
 	options, err := ListVideoKeyOptions(1, "default")
 	require.NoError(t, err)
@@ -293,7 +297,14 @@ func TestDreaminaChannelSelectableAsVideoKeyCandidate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []VideoKeyChannelOption{
 		{Id: 50, Name: "video-route-channel-50", Models: []string{dreaminaModel}},
+		{Id: 51, Name: "video-route-channel-51", Models: []string{"dreamina-2-0"}},
 	}, channels)
+
+	token := &model.Token{UserId: 1, Group: "default", KeyType: model.TokenKeyTypeVideo}
+	assert.NoError(t, ValidateVideoTokenChannel(token, 51))
+	channel, err := model.GetChannelById(51, true)
+	require.NoError(t, err)
+	assert.True(t, VideoChannelAllowsModel(channel, "dreamina-2-0"))
 }
 
 // TestChannelBoundVideoKeyFollowsChannelModels 锁定渠道型视频 Key（VideoModel 为空）契约：
@@ -310,8 +321,8 @@ func TestChannelBoundVideoKeyFollowsChannelModels(t *testing.T) {
 	token := &model.Token{UserId: 1, Group: "default", KeyType: model.TokenKeyTypeVideo}
 	assert.NoError(t, ValidateVideoTokenChannel(token, 1))
 	assert.NoError(t, ValidateVideoTokenChannel(token, 2))
-	// 无素材协议的普通渠道不可绑定；没有视频模型的渠道也不能承接渠道型 Key。
-	assert.Error(t, ValidateVideoTokenChannel(token, 3))
+	// 未开素材协议的渠道也可绑定；没有视频模型的渠道不能承接渠道型 Key。
+	assert.NoError(t, ValidateVideoTokenChannel(token, 3))
 	assert.Error(t, ValidateVideoTokenChannel(token, 4))
 	// 解绑（channelID 0）合法，对应「暂不绑定」创建。
 	assert.NoError(t, ValidateVideoTokenChannel(token, 0))
@@ -321,6 +332,7 @@ func TestChannelBoundVideoKeyFollowsChannelModels(t *testing.T) {
 	assert.Equal(t, []VideoKeyChannelOption{
 		{Id: 1, Name: "video-route-channel-1", Models: []string{videoRouteModel20}},
 		{Id: 2, Name: "video-route-channel-2", Models: []string{videoRouteModel25}},
+		{Id: 3, Name: "video-route-channel-3", Models: []string{videoRouteModel20}},
 	}, options)
 
 	channel, err := model.GetChannelById(1, true)
@@ -353,7 +365,7 @@ func TestChannelBoundVideoKeyFollowsChannelModels(t *testing.T) {
 
 	options, err = ListVideoKeyChannels(1, "default")
 	require.NoError(t, err)
-	require.Len(t, options, 2)
+	require.Len(t, options, 3)
 	assert.Equal(t, []string{videoRouteModel20, videoRouteModel25}, options[0].Models)
 
 	channel, err = model.GetChannelById(1, true)

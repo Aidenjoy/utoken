@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 )
 
@@ -47,17 +46,9 @@ func resolveBoundAssetChannel(channelID int) (*model.Channel, error) {
 	return channel, nil
 }
 
-// VideoKeyBindableChannel 报告渠道是否可被视频 Key 绑定/改派：开启素材上传协议的
-// 渠道，或万相系渠道（WanNative 官方透传与 Ali 统一协议，上游同为 DashScope，
-// 无素材库，素材协议对其不适用）。
-func VideoKeyBindableChannel(channel *model.Channel) bool {
-	return channel.GetOtherSettings().AssetUploadProtocol != "" ||
-		channel.Type == constant.ChannelTypeWanNative ||
-		channel.Type == constant.ChannelTypeAli
-}
-
-// resolveBoundVideoChannel 取视频 Key 绑定渠道并校验存在、启用且满足视频绑定条件。
-// 与素材接口的 resolveBoundAssetChannel 区分：万相渠道无素材协议但仍可绑定视频 Key。
+// resolveBoundVideoChannel 取视频 Key 绑定渠道并校验存在且启用。
+// 素材上传协议不是视频绑定条件（素材接口的 resolveBoundAssetChannel 另行校验），
+// 渠道能否承接视频由模型列表与分组能力在绑定/调用时校验。
 func resolveBoundVideoChannel(channelID int) (*model.Channel, error) {
 	channel, err := model.GetChannelById(channelID, true)
 	if err != nil {
@@ -65,9 +56,6 @@ func resolveBoundVideoChannel(channelID int) (*model.Channel, error) {
 	}
 	if channel.Status != common.ChannelStatusEnabled {
 		return nil, fmt.Errorf("绑定的渠道 %d 已被禁用，请联系管理员", channelID)
-	}
-	if !VideoKeyBindableChannel(channel) {
-		return nil, fmt.Errorf("绑定的渠道 %d 不支持视频 Key 绑定，请联系管理员", channelID)
 	}
 	return channel, nil
 }
