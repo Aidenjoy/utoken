@@ -276,6 +276,26 @@ func TestWanChannelSelectableWithoutAssetProtocol(t *testing.T) {
 	}
 }
 
+// TestDreaminaChannelSelectableAsVideoKeyCandidate 锁定 dreamina 系模型回归：
+// 模型名不含 seedance/video 等关键词时也必须被识别为视频模型，
+// 否则配置好路由的渠道不会出现在视频 Key 的模型与渠道候选中。
+func TestDreaminaChannelSelectableAsVideoKeyCandidate(t *testing.T) {
+	setupVideoRouteTest(t)
+	seedVideoRouteUser(t, 1, "default", 0)
+	dreaminaModel := "dreamina-3-0"
+	seedVideoRouteChannel(t, videoRouteChannelFixture{id: 50, modelName: dreaminaModel, priority: videoRoutePriority(50)})
+
+	options, err := ListVideoKeyOptions(1, "default")
+	require.NoError(t, err)
+	assert.Equal(t, []VideoKeyOption{{Model: dreaminaModel}}, options)
+
+	channels, err := ListVideoKeyChannels(1, "default")
+	require.NoError(t, err)
+	assert.Equal(t, []VideoKeyChannelOption{
+		{Id: 50, Name: "video-route-channel-50", Models: []string{dreaminaModel}},
+	}, channels)
+}
+
 // TestChannelBoundVideoKeyFollowsChannelModels 锁定渠道型视频 Key（VideoModel 为空）契约：
 // 模型跟随绑定渠道而非创建时快照，候选/改派校验只要求渠道在 Key 分组下
 // 至少有一个可用视频模型；渠道后续新增模型后，同一 Key 无需改动即可调用。

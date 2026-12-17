@@ -48,7 +48,7 @@ type ChannelBillingFilter struct {
 // 共用同一套分类）保持一致：模式均为纯子串、视频优先于图片。修改时必须两处
 // 同步，否则同一模型在价格页与渠道账单会落进不同类型。
 var (
-	channelBillingVideoPatterns = []string{"seedance", "sora", "hailuo", "vidu", "kling", "jimeng", "veo", "wan-", "hunyuanvideo", "pika", "video"}
+	channelBillingVideoPatterns = []string{"seedance", "sora", "hailuo", "vidu", "kling", "jimeng", "dreamina", "veo", "wan-", "hunyuanvideo", "pika", "video"}
 	channelBillingImagePatterns = []string{"seedream", "dall-e", "gpt-image", "cogview", "flux", "imagen", "stable-diffusion", "sdxl", "kolors", "qwen-image", "hunyuan-image", "step-1x", "ideogram", "recraft", "t2i", "image"}
 )
 

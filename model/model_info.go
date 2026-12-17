@@ -31,7 +31,7 @@ const (
 // 的模态计数同源），修改任一侧时必须同步另一侧。视频先于图片判定，
 // 使同时带两类线索的名字（如 hunyuanvideo）保持视频归类。
 var modelCategoryVideoHints = []string{
-	"seedance", "sora", "hailuo", "vidu", "kling", "jimeng",
+	"seedance", "sora", "hailuo", "vidu", "kling", "jimeng", "dreamina",
 	"veo", "wan-", "hunyuanvideo", "pika", "video",
 }
 

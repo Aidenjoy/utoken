@@ -311,7 +311,7 @@ var channelSortColumns = map[string]string{
 // 含任一视频模型→视频，否则含任一图片模型→图片，否则语言。
 // 仅影响列表默认展示顺序，不影响中转调度选型（见 ability.go）。
 var channelVideoModelKeywords = []string{
-	"seedance", "sora", "hailuo", "vidu", "kling", "jimeng", "veo", "wan-",
+	"seedance", "sora", "hailuo", "vidu", "kling", "jimeng", "dreamina", "veo", "wan-",
 	"hunyuanvideo", "pika", "video",
 }
 

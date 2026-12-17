@@ -25,6 +25,7 @@ const VIDEO_MODEL_PATTERNS = [
   /vidu/i,
   /kling/i,
   /jimeng/i,
+  /dreamina/i,
   /veo/i,
   /wan-/i,
   /hunyuanvideo/i,
