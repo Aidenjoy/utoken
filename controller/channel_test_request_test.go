@@ -123,7 +123,7 @@ func TestOpenAIChatSamplingCompatibility(t *testing.T) {
 	const sampling = `{"temperature":0.2,"top_p":0.8,"logprobs":true,"top_logprobs":5}`
 	// Upstream keeps a per-model/effort capability table in
 	// dto.GetOpenAIChatCapabilities. This fork layers a coarser rule on top of it
-	// (relay/channel/openai/adaptor.go isGPT5PlusGeneration): every gpt generation
+	// (relay/channel/openai/adaptor.go IsGPT5PlusGeneration): every gpt generation
 	// with a numeric major of 5 or more drops temperature/top_p/logprobs
 	// unconditionally, always sends max_completion_tokens and always maps the
 	// leading system message to the developer role, whatever the reasoning effort.

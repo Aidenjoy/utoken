@@ -35,9 +35,8 @@ func (v *Vendor) Insert() error {
 }
 
 // insertWithoutPricingRefresh 只落库、不刷新定价缓存。
-// 定价缓存刷新自身（updatePricing）在构建默认供应商映射时会通过 getOrCreateVendor
-// 落库创建供应商，而它已经持有 updatePricingLock；那条路径必须走这里，否则
-// RefreshPricing 会对同一把不可重入锁二次加锁，导致 GetPricing/RefreshPricing 永久挂死。
+// 调用方 Insert 在落库成功后显式调用 RefreshPricing，两步拆开以便在写入与
+// 缓存重建之间保持明确的先后顺序。
 func (v *Vendor) insertWithoutPricingRefresh() error {
 	v.Id = 0
 	err := metadataTransaction(func(tx *gorm.DB) error {

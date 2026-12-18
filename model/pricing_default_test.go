@@ -118,11 +118,13 @@ func TestInitDefaultVendorMappingSharedMetaNotMutated(t *testing.T) {
 	assert.Equal(t, 0, shared.VendorID)
 }
 
-// 回归：MiniMax-M4 等模型自动创建的 MiniMax 供应商必须带官方 Minimax.Color 图标，
-// 否则模型广场没有 logo、价格页供应商列显示 "-"。
-func TestInitDefaultVendorMappingCreatesMiniMaxVendorWithIcon(t *testing.T) {
+// 回归：MiniMax-M4 等模型的默认供应商必须以展示态条目出现在 vendorMap 中并带官方
+// Minimax.Color 图标，否则模型广场没有 logo、价格页供应商列显示 "-"；同时读定价
+// 不得落库重建供应商记录。
+func TestInitDefaultVendorMappingUsesDisplayVendorWithoutWriting(t *testing.T) {
 	require.NoError(t, DB.AutoMigrate(&Vendor{}, &Option{}))
-	require.NoError(t, DB.Unscoped().Where("name = ?", "MiniMax").Delete(&Vendor{}).Error)
+	var before int64
+	require.NoError(t, DB.Model(&Vendor{}).Where("name = ?", "MiniMax").Count(&before).Error)
 
 	vendorMap := make(map[int]*Vendor)
 	metaMap := make(map[string]*Model)
@@ -134,25 +136,25 @@ func TestInitDefaultVendorMappingCreatesMiniMaxVendorWithIcon(t *testing.T) {
 
 	meta, ok := metaMap["MiniMax-M4"]
 	require.True(t, ok)
-	require.NotZero(t, meta.VendorID, "vendor auto-creation must succeed")
-	t.Cleanup(func() { DB.Unscoped().Delete(&Vendor{}, meta.VendorID) })
+	require.Equal(t, defaultVendorDisplayIDs["MiniMax"], meta.VendorID)
 
-	var vendor Vendor
-	require.NoError(t, DB.First(&vendor, meta.VendorID).Error)
-	assert.Equal(t, "MiniMax", vendor.Name)
-	assert.Equal(t, "Minimax.Color", vendor.Icon)
-	assert.Equal(t, 1, vendor.Status)
-	// 供应商列表直接从 vendorMap 构建，缓存条目也必须带图标
+	// 展示态条目仅存在于本次构建的 vendorMap，供定价响应与模型行取名称与图标。
 	cached, ok := vendorMap[meta.VendorID]
 	require.True(t, ok)
+	assert.Equal(t, "MiniMax", cached.Name)
 	assert.Equal(t, "Minimax.Color", cached.Icon)
+
+	var after int64
+	require.NoError(t, DB.Model(&Vendor{}).Where("name = ?", "MiniMax").Count(&after).Error)
+	assert.Equal(t, before, after, "reading pricing must never create a vendor record")
 }
 
 // 回归：dreamina-seedance 系列（BytePlus 海外版）必须映射到 BytePlus 供应商并带官方图标，
 // 否则价格页供应商列显示 "-"、模型行无 logo；存量未关联供应商的元数据须被补齐。
-func TestInitDefaultVendorMappingCreatesBytePlusVendorWithIcon(t *testing.T) {
+func TestInitDefaultVendorMappingUsesBytePlusDisplayVendor(t *testing.T) {
 	require.NoError(t, DB.AutoMigrate(&Vendor{}, &Option{}))
-	require.NoError(t, DB.Unscoped().Where("name = ?", "BytePlus").Delete(&Vendor{}).Error)
+	var before int64
+	require.NoError(t, DB.Model(&Vendor{}).Where("name = ?", "BytePlus").Count(&before).Error)
 
 	vendorMap := make(map[int]*Vendor)
 	metaMap := map[string]*Model{
@@ -167,32 +169,29 @@ func TestInitDefaultVendorMappingCreatesBytePlusVendorWithIcon(t *testing.T) {
 
 	meta, ok := metaMap["dreamina-seedance-2.5"]
 	require.True(t, ok)
-	require.NotZero(t, meta.VendorID, "vendor auto-creation must succeed")
-	t.Cleanup(func() { DB.Unscoped().Delete(&Vendor{}, meta.VendorID) })
+	require.Equal(t, defaultVendorDisplayIDs["BytePlus"], meta.VendorID)
 	assert.Equal(t, meta.VendorID, metaMap["dreamina-seedance-2.5-flash"].VendorID)
 
-	var vendor Vendor
-	require.NoError(t, DB.First(&vendor, meta.VendorID).Error)
-	assert.Equal(t, "BytePlus", vendor.Name)
-	assert.Equal(t, "BytePlus", vendor.Icon)
-	assert.Equal(t, 1, vendor.Status)
 	cached, ok := vendorMap[meta.VendorID]
 	require.True(t, ok)
+	assert.Equal(t, "BytePlus", cached.Name)
 	assert.Equal(t, "BytePlus", cached.Icon)
+
+	var after int64
+	require.NoError(t, DB.Model(&Vendor{}).Where("name = ?", "BytePlus").Count(&after).Error)
+	assert.Equal(t, before, after, "reading pricing must never create a vendor record")
 }
 
-// 回归：本分支在定价缓存刷新内部自动落库创建供应商（getOrCreateVendor），而刷新全程
-// 持有 updatePricingLock。写入路径若再走会刷新缓存的 Vendor.Insert，就会对同一把不可
-// 重入锁二次加锁，GetPricing/RefreshPricing 永久挂死（合并 main 给 Vendor.Insert 加的
-// RefreshPricing 曾触发该死锁，表现为 TestListAgentMembers 超时）。
-func TestRefreshPricingAutoCreatesVendorDoesNotDeadlock(t *testing.T) {
+// 回归：定价缓存刷新全程持有 updatePricingLock，构建默认供应商映射时不得写入数据库，
+// 否则任何会刷新缓存的写入路径都会对同一把不可重入锁二次加锁，GetPricing/RefreshPricing
+// 永久挂死（合并 main 给 Vendor.Insert 加的 RefreshPricing 曾触发该死锁）。
+func TestRefreshPricingDoesNotDeadlockOrWriteVendors(t *testing.T) {
 	require.NoError(t, DB.AutoMigrate(&Vendor{}, &Ability{}, &Option{}))
 	require.NoError(t, DB.Unscoped().Where("model = ?", "viduq1-t2v").Delete(&Ability{}).Error)
 	require.NoError(t, DB.Unscoped().Where("name = ?", "Vidu").Delete(&Vendor{}).Error)
 	require.NoError(t, DB.Create(&Ability{Group: "default", Model: "viduq1-t2v", ChannelId: 4242, Enabled: true}).Error)
 	t.Cleanup(func() {
 		DB.Unscoped().Where("model = ?", "viduq1-t2v").Delete(&Ability{})
-		DB.Unscoped().Where("name = ?", "Vidu").Delete(&Vendor{})
 		RefreshPricing()
 	})
 
@@ -204,14 +203,12 @@ func TestRefreshPricingAutoCreatesVendorDoesNotDeadlock(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(20 * time.Second):
-		t.Fatal("RefreshPricing deadlocked: vendor auto-creation inside updatePricing must not re-enter RefreshPricing")
+		t.Fatal("RefreshPricing deadlocked: default vendor mapping must not write inside updatePricing")
 	}
 
-	// 缓存刷新完成后，自动创建的供应商仍须持久落库并带官方图标（本分支展示口径）
-	var vendor Vendor
-	require.NoError(t, DB.First(&vendor, "name = ?", "Vidu").Error)
-	assert.Equal(t, "Vidu", vendor.Icon)
-	assert.Equal(t, 1, vendor.Status)
+	var count int64
+	require.NoError(t, DB.Model(&Vendor{}).Where("name = ?", "Vidu").Count(&count).Error)
+	assert.Zero(t, count, "refresh must not recreate a deleted vendor record")
 
 	pricings := GetPricing()
 	var found *Pricing
@@ -222,5 +219,5 @@ func TestRefreshPricingAutoCreatesVendorDoesNotDeadlock(t *testing.T) {
 		}
 	}
 	require.NotNil(t, found, "enabled ability must be listed in the pricing cache")
-	assert.Equal(t, vendor.Id, found.VendorID, "auto-created vendor must be linked in the pricing cache")
+	assert.Equal(t, defaultVendorDisplayIDs["Vidu"], found.VendorID, "pricing must link the display vendor")
 }

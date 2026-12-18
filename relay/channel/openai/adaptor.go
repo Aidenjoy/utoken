@@ -252,9 +252,9 @@ func (a *Adaptor) SetupRequestHeader(c *gin.Context, header *http.Header, info *
 	return nil
 }
 
-// isGPT5PlusGeneration 判断模型是否属于 gpt-5 及之后的推理世代（如 gpt-6-luna）：
+// IsGPT5PlusGeneration 判断模型是否属于 gpt-5 及之后的推理世代（如 gpt-6-luna）：
 // 按 "gpt-<主版本>" 解析主版本（>=5 命中），名字不带数字主版本时返回 false。
-func isGPT5PlusGeneration(modelName string) bool {
+func IsGPT5PlusGeneration(modelName string) bool {
 	rest, ok := strings.CutPrefix(modelName, "gpt-")
 	if !ok {
 		return false
@@ -443,7 +443,7 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 	// fork 口径：gpt-5 及之后的推理世代（gpt-6-luna 等）整体拒收 temperature/top_p/logprobs
 	// 等采样参数，只接受 max_completion_tokens，不随上游能力表按 reasoning effort 放开。
 	// 按 "gpt-<主版本>" 解析主版本（>=5 命中）；gpt-4o、gpt-4.1、gpt-oss 等保持经典 chat 行为。
-	if isGPT5PlusGeneration(info.UpstreamModelName) {
+	if IsGPT5PlusGeneration(info.UpstreamModelName) {
 		capabilities.UseMaxCompletionTokens = true
 		capabilities.UseDeveloperRole = true
 		capabilities.SupportsTemperature = false

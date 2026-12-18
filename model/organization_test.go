@@ -336,16 +336,20 @@ func TestGetOrgUsageAggregatesByOrgDimension(t *testing.T) {
 	now := common.GetTimestamp()
 	today := OrgDayStart(now)
 	twoDaysAgo := OrgDayStart(now - 2*86400)
+	// 今日行必须落在 [today, now] 内：凌晨执行时 today+3600 会晚于 now，
+	// 被总量与报表的时间窗排除，只剩两天前那一行。
+	todayFirst := min(today+3600, now)
+	todaySecond := min(today+7200, now)
 
 	rows := []*QuotaData{
 		// 本企业今日：admin 用 modelA（含一次缓存命中）
-		{UserID: admin.UserId, OrgId: org.Id, Username: "user-301", ModelName: "modelA", CreatedAt: today + 3600, Count: 2, Quota: 200, TokenUsed: 1000, CacheHits: 1, CacheSavedQuota: 80},
+		{UserID: admin.UserId, OrgId: org.Id, Username: "user-301", ModelName: "modelA", CreatedAt: todayFirst, Count: 2, Quota: 200, TokenUsed: 1000, CacheHits: 1, CacheSavedQuota: 80},
 		// 本企业今日：member 用 modelB
-		{UserID: member.UserId, OrgId: org.Id, Username: "user-302", ModelName: "modelB", CreatedAt: today + 7200, Count: 1, Quota: 50, TokenUsed: 300},
+		{UserID: member.UserId, OrgId: org.Id, Username: "user-302", ModelName: "modelB", CreatedAt: todaySecond, Count: 1, Quota: 50, TokenUsed: 300},
 		// 本企业两天前：admin 用 modelA（验证按日分桶）
 		{UserID: admin.UserId, OrgId: org.Id, Username: "user-301", ModelName: "modelA", CreatedAt: twoDaysAgo + 3600, Count: 1, Quota: 100, TokenUsed: 500},
 		// 另一企业：必须被隔离，不计入本企业报表
-		{UserID: 303, OrgId: other.Id, Username: "user-303", ModelName: "modelA", CreatedAt: today + 3600, Count: 9, Quota: 9999, TokenUsed: 9999},
+		{UserID: 303, OrgId: other.Id, Username: "user-303", ModelName: "modelA", CreatedAt: todayFirst, Count: 9, Quota: 9999, TokenUsed: 9999},
 	}
 	require.NoError(t, DB.Create(&rows).Error)
 

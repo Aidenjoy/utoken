@@ -209,6 +209,47 @@ func TestTextRequestViaResponsesConvertsClaudeDirectly(t *testing.T) {
 	assert.Equal(t, "ok", response.Content[0].GetText())
 }
 
+// 回归：渠道系统提示注入的角色必须与 ConvertOpenAIRequest 的 fork 口径一致。
+// 上游能力表只列已发布的模型快照，未知世代（gpt-7 等）会返回 system，而同一次请求里
+// 客户端自带的系统消息已被转成 developer，两种角色混发会让上游拒收或忽略该提示。
+func TestApplySystemPromptIfNeededFollowsForkGenerationRole(t *testing.T) {
+	tests := []struct {
+		name          string
+		upstreamModel string
+		wantRole      string
+	}{
+		{name: "unknown future gpt generation uses the developer role", upstreamModel: "gpt-7", wantRole: "developer"},
+		{name: "classic chat model keeps the system role", upstreamModel: "gpt-4o", wantRole: "system"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			info := &relaycommon.RelayInfo{
+				ChannelMeta: &relaycommon.ChannelMeta{
+					UpstreamModelName: tt.upstreamModel,
+					ChannelSetting: dto.ChannelSettings{
+						SystemPrompt: "Answer in English.",
+					},
+				},
+			}
+			request := &dto.GeneralOpenAIRequest{
+				Model:    tt.upstreamModel,
+				Messages: []dto.Message{{Role: "user", Content: "What time is it in Beijing?"}},
+			}
+
+			applySystemPromptIfNeeded(c, info, request)
+
+			require.Len(t, request.Messages, 2)
+			assert.Equal(t, tt.wantRole, request.Messages[0].Role)
+			assert.Equal(t, "Answer in English.", request.Messages[0].Content)
+			assert.Equal(t, "user", request.Messages[1].Role)
+		})
+	}
+}
+
 func TestApplySystemPromptIfNeededSkipsToolLoadingMessages(t *testing.T) {
 	tools := json.RawMessage(`[{"type":"function","function":{"name":"get_current_time","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}]`)
 	toolLoading := dto.Message{Role: "system", Tools: tools}

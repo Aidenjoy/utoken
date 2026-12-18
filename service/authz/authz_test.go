@@ -336,6 +336,7 @@ func TestCapabilitiesUseCatalogShape(t *testing.T) {
 	assert.True(t, capabilities[ResourceChannel][ActionSensitiveWrite])
 	assert.False(t, capabilities[ResourceChannel][ActionSecretView])
 	assert.False(t, capabilities[ResourceTaskPlugin][ActionBind])
+	assert.False(t, capabilities[ResourceAudit][ActionRead])
 }
 
 func TestInitMigratesLegacyPolicies(t *testing.T) {

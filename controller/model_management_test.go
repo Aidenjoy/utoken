@@ -1092,7 +1092,7 @@ func TestVendorManagementDatabaseMatrix(t *testing.T) {
 			}
 			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
 
-			t.Run("pricing_reads_materialize_default_brand_vendors", func(t *testing.T) {
+			t.Run("pricing_reads_keep_default_brand_vendors_display_only", func(t *testing.T) {
 				channel := model.Channel{Name: "Vendor fixture", Type: 1, Status: common.ChannelStatusEnabled}
 				require.NoError(t, db.Create(&channel).Error)
 				require.NoError(t, db.Create(&model.Ability{Model: "gemini-vendor-fixture", Group: "default", ChannelId: channel.Id, Enabled: true}).Error)
@@ -1102,32 +1102,30 @@ func TestVendorManagementDatabaseMatrix(t *testing.T) {
 				require.Len(t, vendors, 1)
 				assert.Equal(t, "Google", vendors[0].Name)
 				assert.Equal(t, "Gemini.Color", vendors[0].Icon)
-				// Upstream keeps a brand that no vendor row owns as a display-only
-				// negative id and never writes. This fork instead materializes the
-				// default brand matched by an enabled ability as a real row so the
-				// marketplace and pricing page can show its official logo
-				// (model/pricing_default.go getOrCreateVendor).
-				assert.Positive(t, vendors[0].ID)
+				// 读定价只把默认品牌作为展示态条目返回：模型广场与价格页仍能拿到官方
+				// 图标，但绝不落库重建供应商记录（上游契约，model/pricing_default.go
+				// getDisplayVendor）。
+				assert.Negative(t, vendors[0].ID)
 				var count int64
 				require.NoError(t, db.Model(&model.Vendor{}).Count(&count).Error)
-				assert.EqualValues(t, 1, count, "reading the pricing persists the matched default brand")
-				var stored model.Vendor
-				require.NoError(t, db.Where("name = ?", "Google").First(&stored).Error)
-				assert.Equal(t, stored.Id, vendors[0].ID)
-				assert.Equal(t, "Gemini.Color", stored.Icon)
-				// The materialized row owns the name, so a manual insert collides.
-				assert.Error(t, (&model.Vendor{Name: "Google", Icon: "Gemini.Color"}).Insert())
-				require.NoError(t, stored.Delete())
+				assert.Zero(t, count, "reading the pricing must not persist the default brand")
+
+				// 管理员手动建同名供应商后，读定价改用这条真实记录的正 ID。
+				manual := model.Vendor{Name: "Google", Icon: "Gemini.Color"}
+				require.NoError(t, manual.Insert())
+				stored := model.GetVendors()
+				require.Len(t, stored, 1)
+				assert.Equal(t, manual.Id, stored[0].ID)
+
+				// 删除后回到展示态，且下一次读定价不得把它重新落库。
+				require.NoError(t, manual.Delete())
 				model.RefreshPricing()
-				// Deleting it does not fall back to a synthetic entry either: the
-				// enabled ability still matches the brand, so the next read
-				// materializes a row again.
-				recreated := model.GetVendors()
-				require.Len(t, recreated, 1)
-				assert.Equal(t, "Google", recreated[0].Name)
-				assert.Positive(t, recreated[0].ID)
+				afterDelete := model.GetVendors()
+				require.Len(t, afterDelete, 1)
+				assert.Equal(t, "Google", afterDelete[0].Name)
+				assert.Negative(t, afterDelete[0].ID)
 				require.NoError(t, db.Model(&model.Vendor{}).Count(&count).Error)
-				assert.EqualValues(t, 1, count, "an enabled ability keeps materializing its default brand")
+				assert.Zero(t, count, "a deleted brand must not be recreated by a pricing read")
 			})
 			t.Run("metadata_ownership_preview_merge_delete_and_rollback", func(t *testing.T) {
 				source := model.Vendor{Name: "  Vendor Source  ", Icon: "Gemini.Color"}

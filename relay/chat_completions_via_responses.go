@@ -29,6 +29,12 @@ func applySystemPromptIfNeeded(c *gin.Context, info *relaycommon.RelayInfo, requ
 	}
 
 	systemRole := request.GetSystemRoleName()
+	// fork 口径：gpt-5 及之后的推理世代一律用 developer 角色注入渠道系统提示，与
+	// ConvertOpenAIRequest 的转换保持一致。上游能力表只认已发布的模型快照，未知世代
+	// （gpt-7 等）会返回 system，与同一次请求里已被转成 developer 的系统消息冲突。
+	if systemRole == "system" && openaichannel.IsGPT5PlusGeneration(info.UpstreamModelName) {
+		systemRole = "developer"
+	}
 
 	// A Kimi K3 dynamic tool loading message ({"role":"system","tools":[...]})
 	// declares tools rather than a system prompt and must never receive content.

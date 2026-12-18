@@ -101,7 +101,7 @@ func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vend
 		for _, pattern := range patterns {
 			vendorName := defaultVendorRules[pattern]
 			if strings.Contains(modelLower, pattern) {
-				vendorID = getOrCreateVendor(vendorName, vendorMap)
+				vendorID = getDisplayVendor(vendorName, vendorMap)
 				break
 			}
 		}
@@ -128,28 +128,51 @@ func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vend
 	}
 }
 
-// getOrCreateVendor 查找或创建供应商。本分支按「模型广场/价格页必须展示官方 logo」
-// 建模：启用能力命中的默认供应商若不存在则落库创建（带默认图标），使其在供应商列表
-// 与模型行持久可见。上游曾改为仅返回负数展示态 ID、绝不落库，但这会让自动创建的
-// MiniMax/BytePlus 等供应商没有图标与正 ID，违背本分支的展示约定，故保留落库创建；该写入必须不触发定价缓存刷新，因为调用方 updatePricing 已持有 updatePricingLock。
-func getOrCreateVendor(vendorName string, vendorMap map[int]*Vendor) int {
+// Default vendor entries are presentation data. Reading pricing must never
+// recreate a deleted/merged database record.
+var defaultVendorDisplayIDs = map[string]int{
+	"360":        -1001,
+	"Anthropic":  -1002,
+	"Cloudflare": -1003,
+	"Cohere":     -1004,
+	"DeepSeek":   -1005,
+	"Google":     -1006,
+	"Jina":       -1007,
+	"Meta":       -1008,
+	"MiniMax":    -1009,
+	"Mistral":    -1010,
+	"Moonshot":   -1011,
+	"OpenAI":     -1012,
+	"Vidu":       -1013,
+	"xAI":        -1014,
+	"即梦":         -1015,
+	"字节跳动":       -1016,
+	"快手":         -1017,
+	"智谱":         -1018,
+	"百度":         -1019,
+	"腾讯":         -1020,
+	"讯飞":         -1021,
+	"阿里巴巴":       -1022,
+	"零一万物":       -1023,
+	"BytePlus":   -1024,
+}
+
+// getDisplayVendor 返回供应商的展示态 ID：命中已有记录时返回其正 ID，否则返回一个
+// 稳定的负 ID 并仅写入本次构建的 vendorMap，供定价响应与模型行展示名称与图标。
+// 读定价绝不落库重建已被删除或合并的供应商记录；负 ID 条目不会进入供应商管理列表，
+// 因为后者直接查询数据库。
+func getDisplayVendor(vendorName string, vendorMap map[int]*Vendor) int {
 	for id, vendor := range vendorMap {
 		if strings.EqualFold(vendor.Name, vendorName) {
 			return id
 		}
 	}
-
-	newVendor := &Vendor{
-		Name:   vendorName,
-		Status: 1,
-		Icon:   getDefaultVendorIcon(vendorName),
-	}
-	if err := newVendor.insertWithoutPricingRefresh(); err != nil {
+	id := defaultVendorDisplayIDs[vendorName]
+	if id == 0 {
 		return 0
 	}
-
-	vendorMap[newVendor.Id] = newVendor
-	return newVendor.Id
+	vendorMap[id] = &Vendor{Id: id, Name: vendorName, Status: 1, Icon: getDefaultVendorIcon(vendorName)}
+	return id
 }
 
 // 获取供应商默认图标
