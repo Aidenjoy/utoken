@@ -1085,6 +1085,7 @@
     "By username": "По имени пользователя",
     "ByteDance": "ByteDance",
     "BytePlus": "BytePlus",
+    "BytePlus asset gateway. Defaults to the official gateway; change it only when a third-party Ark-compatible gateway is used. The path is kept as entered and ?Action=...&Version=2024-01-01 is appended automatically, so include the full path prefix. The signature region stays ap-southeast-1.": "Шлюз материалов BytePlus. По умолчанию используется официальный шлюз; изменяйте его только при использовании стороннего Ark-совместимого шлюза. Путь сохраняется как введено, а ?Action=...&Version=2024-01-01 добавляется автоматически, поэтому укажите полный префикс пути. Регион подписи остаётся ap-southeast-1.",
     "Cache": "Кэш",
     "Cache create (1h) price": "Цена создания кэша (1 ч)",
     "Cache create price": "Цена создания кэша",

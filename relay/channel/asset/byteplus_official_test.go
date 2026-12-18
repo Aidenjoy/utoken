@@ -25,7 +25,7 @@ func byteplusOfficialConfig(baseURL string) ChannelConfig {
 }
 
 func TestNewByteplusOfficialProtocolEndpointAndRegion(t *testing.T) {
-	// 素材网关是固定服务：无论 base_url 怎么填（视频中转地址），
+	// asset_endpoint 留空：无论 base_url 怎么填（视频中转地址），
 	// endpoint 恒为 BytePlus 官方网关，ProjectName 缺省落 default
 	for _, base := range []string{"", "https://ark.ap-southeast.bytepluses.com/api/v3", "https://mirror.example.com/v1"} {
 		p, err := NewProtocol(byteplusOfficialConfig(base))
@@ -50,6 +50,25 @@ func TestNewByteplusOfficialProtocolEndpointAndRegion(t *testing.T) {
 	assert.Equal(t, "my-project", ark.cfg.Settings.AssetProjectName)
 }
 
+func TestNewByteplusOfficialProtocolUsesConfiguredAssetEndpoint(t *testing.T) {
+	// 第三方中转的方舟兼容网关：asset_endpoint 生效，query 由代码按接口写入；
+	// region 仍锁定 ap-southeast-1，签名 scope 不随网关改变
+	cfg := byteplusOfficialConfig("https://api.reelframehk.com/api/v3")
+	cfg.Settings.AssetEndpoint = "https://api.reelframehk.com/api/v3?Action=CreateAsset&Version=2024-01-01"
+	p, err := NewProtocol(cfg)
+	require.NoError(t, err)
+	ark, ok := p.(*ArkOfficialProtocol)
+	require.True(t, ok)
+	assert.Equal(t, "https://api.reelframehk.com/api/v3", ark.endpoint)
+	assert.Equal(t, "ap-southeast-1", ark.cfg.Settings.AssetRegionOrDefault())
+
+	// 非法地址直接拒绝，避免静默回退到官方网关把素材传到别家账号
+	cfg.Settings.AssetEndpoint = "api.reelframehk.com/api/v3"
+	_, err = NewProtocol(cfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid asset endpoint")
+}
+
 func TestByteplusOfficialUploadSignsApSoutheastScope(t *testing.T) {
 	var gotAction, gotVersion, gotAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,8 +79,9 @@ func TestByteplusOfficialUploadSignsApSoutheastScope(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := newByteplusOfficialProtocol(byteplusOfficialConfig(""))
-	p.endpoint = srv.URL // 测试覆盖：生产恒用 byteplusOfficialEndpoint
+	p, err := newByteplusOfficialProtocol(byteplusOfficialConfig(""))
+	require.NoError(t, err)
+	p.endpoint = srv.URL // 测试覆盖：生产走 byteplusOfficialEndpoint 或渠道 asset_endpoint
 	res, err := p.Upload(UploadRequest{URL: "https://example.com/a.jpg", AssetType: model.AssetTypeImage, Name: "test"})
 	require.NoError(t, err)
 	assert.Equal(t, "asset-bp-1", res.AssetID)
@@ -88,7 +108,8 @@ func TestByteplusOfficialQuerySendsProjectName(t *testing.T) {
 
 	cfg := byteplusOfficialConfig("")
 	cfg.Settings.AssetProjectName = "zc_en_01"
-	p := newByteplusOfficialProtocol(cfg)
+	p, err := newByteplusOfficialProtocol(cfg)
+	require.NoError(t, err)
 	p.endpoint = srv.URL
 	res, err := p.Query("asset-x")
 	require.NoError(t, err)

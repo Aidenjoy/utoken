@@ -144,6 +144,7 @@ import {
 } from "../../constants";
 import { useChannelMutateForm } from "../../hooks/use-channel-mutate-form";
 import {
+  BYTEPLUS_DEFAULT_ASSET_ENDPOINT,
   CHANNEL_FORM_DEFAULT_VALUES,
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   channelFormSchema,
@@ -726,6 +727,15 @@ export function ChannelMutateDrawer({
     t(
       "Asset group used by the Volcengine CreateAsset API; if empty, a default group is created automatically",
     );
+
+  // 选中 BytePlus 协议即预填官方素材网关：不改就走官方，需要时改成第三方方舟兼容网关。
+  // 管理员主动清空后不再回填——后端对空值同样回退官方地址。
+  useEffect(() => {
+    if (currentAssetUploadProtocol !== "byteplus_official") return;
+    if (form.getValues("asset_endpoint")?.trim()) return;
+    form.setValue("asset_endpoint", BYTEPLUS_DEFAULT_ASSET_ENDPOINT);
+  }, [currentAssetUploadProtocol, form]);
+
   const currentSystemPrompt = form.watch("system_prompt");
   const currentSystemPromptOverride = form.watch("system_prompt_override");
   const currentAllowServiceTier = form.watch("allow_service_tier");
@@ -2935,8 +2945,10 @@ export function ChannelMutateDrawer({
                                     currentAssetUploadProtocol ===
                                       "qihoo360") && (
                                     <>
-                                      {currentAssetUploadProtocol ===
-                                        "ark_official" && (
+                                      {(currentAssetUploadProtocol ===
+                                        "ark_official" ||
+                                        currentAssetUploadProtocol ===
+                                          "byteplus_official") && (
                                         <FormField
                                           control={form.control}
                                           name="asset_endpoint"
@@ -2947,14 +2959,24 @@ export function ChannelMutateDrawer({
                                               </FormLabel>
                                               <FormControl>
                                                 <Input
-                                                  placeholder="https://open.volcengineapi.com"
+                                                  placeholder={
+                                                    currentAssetUploadProtocol ===
+                                                    "byteplus_official"
+                                                      ? BYTEPLUS_DEFAULT_ASSET_ENDPOINT
+                                                      : "https://open.volcengineapi.com"
+                                                  }
                                                   {...field}
                                                 />
                                               </FormControl>
                                               <FormDescription>
-                                                {t(
-                                                  "Optional Ark-compatible asset gateway. The path is kept as entered and ?Action=CreateAssetGroup&Version=2024-01-01 is appended automatically, so include the full path prefix (e.g. https://aigw.bce.baidu.com/volc/ for Baidu, https://relay.example.com/v1/assets/ for a relay). Leave empty to use the Volcengine official endpoint https://open.volcengineapi.com.",
-                                                )}
+                                                {currentAssetUploadProtocol ===
+                                                "byteplus_official"
+                                                  ? t(
+                                                      "BytePlus asset gateway. Defaults to the official gateway; change it only when a third-party Ark-compatible gateway is used. The path is kept as entered and ?Action=...&Version=2024-01-01 is appended automatically, so include the full path prefix. The signature region stays ap-southeast-1.",
+                                                    )
+                                                  : t(
+                                                      "Optional Ark-compatible asset gateway. The path is kept as entered and ?Action=CreateAssetGroup&Version=2024-01-01 is appended automatically, so include the full path prefix (e.g. https://aigw.bce.baidu.com/volc/ for Baidu, https://relay.example.com/v1/assets/ for a relay). Leave empty to use the Volcengine official endpoint https://open.volcengineapi.com.",
+                                                    )}
                                               </FormDescription>
                                               <FormMessage />
                                             </FormItem>

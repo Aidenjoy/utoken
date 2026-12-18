@@ -1085,6 +1085,7 @@
     "By username": "Theo tên người dùng",
     "ByteDance": "ByteDance",
     "BytePlus": "BytePlus",
+    "BytePlus asset gateway. Defaults to the official gateway; change it only when a third-party Ark-compatible gateway is used. The path is kept as entered and ?Action=...&Version=2024-01-01 is appended automatically, so include the full path prefix. The signature region stays ap-southeast-1.": "Cổng tài nguyên BytePlus. Mặc định dùng cổng chính thức; chỉ đổi khi dùng cổng tương thích Ark của bên thứ ba. Đường dẫn được giữ nguyên như đã nhập và ?Action=...&Version=2024-01-01 được thêm tự động, nên hãy nhập đầy đủ tiền tố đường dẫn. Vùng ký vẫn là ap-southeast-1.",
     "Cache": "Bộ nhớ đệm",
     "Cache create (1h) price": "Giá tạo cache (1 giờ)",
     "Cache create price": "Giá tạo cache",

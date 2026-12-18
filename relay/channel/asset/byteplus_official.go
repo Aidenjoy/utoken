@@ -22,14 +22,21 @@ const (
 )
 
 // newByteplusOfficialProtocol 构造 BytePlus ModelArk 素材协议。
-// 素材网关是固定服务，与渠道 base_url（视频中转用）无关，
-// 恒用官方 endpoint——与 ark_official/bit_official 忽略 base_url 的先例一致。
-// region 恒为 ap-southeast-1：网关域名已锁定区域，开放配置只会造成签名不一致。
-func newByteplusOfficialProtocol(cfg ChannelConfig) *ArkOfficialProtocol {
+// 素材网关与渠道 base_url（视频中转用）无关：asset_endpoint 留空恒用官方 endpoint，
+// 填了方舟兼容网关（如第三方中转）则按配置走——与 ark_official 的先例一致。
+// region 恒为 ap-southeast-1：官方网关域名已锁定区域，开放配置只会造成签名不一致。
+func newByteplusOfficialProtocol(cfg ChannelConfig) (*ArkOfficialProtocol, error) {
 	cfg.Settings.AssetProjectName = strings.TrimSpace(cfg.Settings.AssetProjectName)
 	if cfg.Settings.AssetProjectName == "" {
 		cfg.Settings.AssetProjectName = byteplusDefaultProject
 	}
 	cfg.Settings.AssetRegion = byteplusOfficialRegion
-	return &ArkOfficialProtocol{cfg: cfg, endpoint: byteplusOfficialEndpoint}
+	endpoint, err := normalizeAssetEndpoint(cfg.Settings.AssetEndpoint)
+	if err != nil {
+		return nil, err
+	}
+	if endpoint == "" {
+		endpoint = byteplusOfficialEndpoint
+	}
+	return &ArkOfficialProtocol{cfg: cfg, endpoint: endpoint}, nil
 }

@@ -1085,6 +1085,7 @@
     "By username": "Par nom d'utilisateur",
     "ByteDance": "ByteDance",
     "BytePlus": "BytePlus",
+    "BytePlus asset gateway. Defaults to the official gateway; change it only when a third-party Ark-compatible gateway is used. The path is kept as entered and ?Action=...&Version=2024-01-01 is appended automatically, so include the full path prefix. The signature region stays ap-southeast-1.": "Passerelle d'assets BytePlus. Par défaut, la passerelle officielle est utilisée ; ne la modifiez que si vous utilisez une passerelle tierce compatible Ark. Le chemin est conservé tel quel et ?Action=...&Version=2024-01-01 est ajouté automatiquement : indiquez donc le préfixe de chemin complet. La région de signature reste ap-southeast-1.",
     "Cache": "Cache",
     "Cache create (1h) price": "Prix de création du cache (1 h)",
     "Cache create price": "Prix de création du cache",

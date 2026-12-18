@@ -36,6 +36,11 @@ import {
 // Form Validation Schema
 // ============================================================================
 
+// BytePlus 素材库官方网关：asset_endpoint 留空时后端回退到该地址。
+// 表单选中 BytePlus 协议时预填它，管理员可改成第三方方舟兼容网关。
+export const BYTEPLUS_DEFAULT_ASSET_ENDPOINT =
+  "https://ark.ap-southeast-1.byteplusapi.com";
+
 function parseOptionalJson(value: string | undefined): unknown {
   if (!value?.trim()) return undefined;
   return JSON.parse(value);
@@ -942,10 +947,12 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
       settingsObj.asset_group_id = formData.asset_group_id || "";
       settingsObj.asset_project_name = formData.asset_project_name || "";
     }
-    // 素材网关地址只有「火山官方」协议可自定义（用于方舟兼容网关，如百度智能云）；
-    // tokenbit / 星枢无极 / 移动云的网关是各自固定服务，落库也只会被后端忽略。
+    // 素材网关地址只有「火山官方」与「BytePlus」协议可自定义（用于方舟兼容网关，
+    // 如百度智能云或第三方中转）；tokenbit / 星枢无极 / 移动云的网关是各自固定服务，
+    // 落库也只会被后端忽略。
     if (
-      formData.asset_upload_protocol === "ark_official" &&
+      (formData.asset_upload_protocol === "ark_official" ||
+        formData.asset_upload_protocol === "byteplus_official") &&
       formData.asset_endpoint?.trim()
     ) {
       settingsObj.asset_endpoint = formData.asset_endpoint.trim();

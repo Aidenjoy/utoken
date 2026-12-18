@@ -176,8 +176,8 @@ type ChannelOtherSettings struct {
 	AssetProjectName    string `json:"asset_project_name,omitempty"`    // 官方协议 ProjectName
 	AssetRegion         string `json:"asset_region,omitempty"`          // 官方协议区域，默认 cn-beijing
 	// AssetEndpoint 方舟兼容素材网关地址（如百度智能云网关 https://aigw.bce.baidu.com/volc）。
-	// 仅 ark_official 协议读取：留空走火山官方默认地址，bit_official/xswj_official/byteplus_official
-	// 的网关是各自固定服务，仍由代码内常量决定，不受该字段影响。
+	// 仅 ark_official 与 byteplus_official 协议读取：留空分别走火山官方与 BytePlus 官方默认地址，
+	// bit_official/xswj_official 的网关是各自固定服务，仍由代码内常量决定，不受该字段影响。
 	AssetEndpoint string `json:"asset_endpoint,omitempty"`
 	// AssetAuthMode ark_official 协议的鉴权方式：""/v4 走 AK/SK V4 签名，bearer 走渠道密钥。
 	// 选 bearer 时 AssetAK/AssetSK/AssetRegion 一律不参与请求。

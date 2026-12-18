@@ -1085,6 +1085,7 @@
     "By username": "按用户名",
     "ByteDance": "字节跳动",
     "BytePlus": "BytePlus",
+    "BytePlus asset gateway. Defaults to the official gateway; change it only when a third-party Ark-compatible gateway is used. The path is kept as entered and ?Action=...&Version=2024-01-01 is appended automatically, so include the full path prefix. The signature region stays ap-southeast-1.": "BytePlus 素材网关地址，默认使用官方网关；仅在使用第三方方舟兼容网关时需要修改。路径按填写原样保留，系统会自动追加 ?Action=...&Version=2024-01-01，因此请填写完整路径前缀。签名区域固定为 ap-southeast-1。",
     "Cache": "缓存",
     "Cache create (1h) price": "1 小时缓存写入价格",
     "Cache create price": "缓存写入价格",
