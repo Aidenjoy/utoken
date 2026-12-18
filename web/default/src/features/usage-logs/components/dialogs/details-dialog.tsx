@@ -367,11 +367,12 @@ function BillingBreakdown(props: {
     })
   }
 
-  // happywan 上游把输入/输出视频时长拆开返回：按「输入 / 输出」展示，
+  // happywan 上游把输入/输出视频时长拆开返回：只要写了任一拆分字段就按
+  // 「输入 / 输出」两段展示（缺失侧显示 0），与有输入视频的任务保持同一格式，
   // 否则只看到总时长，无法核对输入与输出各计了多少秒。
   const inputSeconds = other.video_input_seconds ?? 0
   const outputSeconds = other.video_output_seconds ?? 0
-  if (inputSeconds > 0 || outputSeconds > 0) {
+  if (other.video_input_seconds != null || other.video_output_seconds != null) {
     rows.push({
       label: `${t('Input')} / ${t('Output')}`,
       value: `${inputSeconds} / ${outputSeconds}`,

@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/samber/lo"
@@ -719,13 +720,22 @@ func ApplyUpstreamTaskResult(ctx context.Context, adaptor TaskPollingAdaptor, ta
 			task.PrivateData.VideoSeconds = math.Min(d, float64(relaycommon.MaxTaskDurationSeconds))
 		}
 		// happywan 上游把输入/输出视频时长拆开返回（usage.input_video_duration /
-		// output_video_duration），日志需要分别展示；其它模型不填这两个字段。
-		// 负值与 NaN 不记录（> 0 为 false），荒谬值钳制到与计费相同的上限。
-		if in := taskResult.InputDuration; in > 0 && !math.IsInf(in, 0) {
+		// output_video_duration），日志按「输入 / 输出」两段展示。上游未拆分时整段
+		// duration 归为输出（与计费口径 ResolveHappyWanSeconds 一致），保证至少有一侧
+		// 时长；缺失侧写 0，避免无输入视频的任务退化成单个总时长。
+		// 其它模型不返回拆分字段，保持原样不写。
+		if billing_setting.GetBillingMode(taskModelName(task)) == billing_setting.BillingModeHappyWan {
+			in, out := ResolveHappyWanSeconds(taskResult)
 			task.PrivateData.VideoInputSeconds = math.Min(in, float64(relaycommon.MaxTaskDurationSeconds))
-		}
-		if out := taskResult.OutputDuration; out > 0 && !math.IsInf(out, 0) {
 			task.PrivateData.VideoOutputSeconds = math.Min(out, float64(relaycommon.MaxTaskDurationSeconds))
+		} else {
+			// 负值与 NaN 不记录（> 0 为 false），荒谬值钳制到与计费相同的上限。
+			if in := taskResult.InputDuration; in > 0 && !math.IsInf(in, 0) {
+				task.PrivateData.VideoInputSeconds = math.Min(in, float64(relaycommon.MaxTaskDurationSeconds))
+			}
+			if out := taskResult.OutputDuration; out > 0 && !math.IsInf(out, 0) {
+				task.PrivateData.VideoOutputSeconds = math.Min(out, float64(relaycommon.MaxTaskDurationSeconds))
+			}
 		}
 		shouldSettle = true
 	case model.TaskStatusFailure:
@@ -884,7 +894,9 @@ func backfillPreConsumeLogUsage(ctx context.Context, task *model.Task, taskResul
 		useTime = 0
 	}
 	videoSeconds := task.PrivateData.VideoSeconds
-	if promptTokens+completionTokens <= 0 && useTime <= 0 && videoSeconds <= 0 {
+	// happywan 的输入/输出秒数是必写的展示字段，即使 tokens/耗时/总时长全为 0 也不能早退。
+	isHappyWan := billing_setting.GetBillingMode(taskModelName(task)) == billing_setting.BillingModeHappyWan
+	if !isHappyWan && promptTokens+completionTokens <= 0 && useTime <= 0 && videoSeconds <= 0 {
 		return
 	}
 	// 预扣回填行是上游对账唯一计入行：被用户费率缩放过的任务（seedance）
@@ -897,14 +909,17 @@ func backfillPreConsumeLogUsage(ctx context.Context, task *model.Task, taskResul
 		}
 		upstreamCompletion = int(scale.OriginalCompletionTokens)
 	}
+	// 输入/输出秒数拆分是纯展示字段，与下面的「仅首次回填」幂等条件无关，单独回填；
+	// 放在 usage 回填之前，usage 回填失败也不影响秒数展示。
+	if isHappyWan {
+		if err := model.UpdateTaskConsumeLogVideoSeconds(task.TaskID, task.PrivateData.VideoInputSeconds, task.PrivateData.VideoOutputSeconds); err != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("回填预扣消费日志输入/输出秒数失败 task %s: %s", task.TaskID, err.Error()))
+		}
+	}
 	n, err := model.UpdateTaskConsumeLogUsage(task.TaskID, promptTokens, completionTokens, useTime, upstreamPrompt, upstreamCompletion, videoSeconds, task.TokenRateScale)
 	if err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("回填预扣消费日志失败 task %s: %s", task.TaskID, err.Error()))
 		return
-	}
-	// 输入/输出秒数拆分是纯展示字段，与上面的「仅首次回填」幂等条件无关，单独回填。
-	if err := model.UpdateTaskConsumeLogVideoSeconds(task.TaskID, task.PrivateData.VideoInputSeconds, task.PrivateData.VideoOutputSeconds); err != nil {
-		logger.LogWarn(ctx, fmt.Sprintf("回填预扣消费日志输入/输出秒数失败 task %s: %s", task.TaskID, err.Error()))
 	}
 	if n > 0 {
 		logger.LogInfo(ctx, fmt.Sprintf("任务 %s 回填预扣消费日志 tokens=%d+%d 耗时=%ds 视频秒数=%.2f", task.TaskID, promptTokens, completionTokens, useTime, videoSeconds))

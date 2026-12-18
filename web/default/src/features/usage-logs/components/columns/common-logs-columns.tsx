@@ -1064,13 +1064,12 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
         const log = row.original
         if (!isDisplayableLogType(log.type)) return null
         const other = parseLogOther(log.other)
-        // happywan 上游把输入/输出视频时长拆开返回：按「输入 / 输出」展示，
+        // happywan 上游把输入/输出视频时长拆开返回：只要写了任一拆分字段就按
+        // 「输入 / 输出」两段展示（缺失侧显示 0），与有输入视频的任务保持同一格式，
         // 否则只看到总时长，无法核对输入与输出各计了多少秒。
         const inputSeconds = other?.video_input_seconds
         const outputSeconds = other?.video_output_seconds
-        const hasSplit =
-          (inputSeconds != null && inputSeconds > 0) ||
-          (outputSeconds != null && outputSeconds > 0)
+        const hasSplit = inputSeconds != null || outputSeconds != null
         if (hasSplit) {
           return (
             <span className='font-mono text-xs tabular-nums'>

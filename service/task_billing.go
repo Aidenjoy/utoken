@@ -245,12 +245,11 @@ func taskBillingOther(task *model.Task) map[string]interface{} {
 	if seconds := task.PrivateData.VideoSeconds; seconds > 0 {
 		other["video_seconds"] = seconds
 	}
-	// happywan 上游拆分返回的输入/输出视频时长：供前端把「输入 / 输出」秒数分开显示。
-	if seconds := task.PrivateData.VideoInputSeconds; seconds > 0 {
-		other["video_input_seconds"] = seconds
-	}
-	if seconds := task.PrivateData.VideoOutputSeconds; seconds > 0 {
-		other["video_output_seconds"] = seconds
+	// happywan 上游拆分返回的输入/输出视频时长：只要有一侧就两段都写（缺失侧为 0），
+	// 前端统一按「输入 / 输出」展示，避免无输入视频的任务退化成单个总时长。
+	if in, out := task.PrivateData.VideoInputSeconds, task.PrivateData.VideoOutputSeconds; in > 0 || out > 0 {
+		other["video_input_seconds"] = in
+		other["video_output_seconds"] = out
 	}
 	// 按秒计费的视频任务（wan / happywan）：model_price 是每秒单价而非按次价，
 	// 显式标注计费模式，避免前端按 model_price>0 误判为按次计费。

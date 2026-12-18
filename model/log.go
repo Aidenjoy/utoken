@@ -914,6 +914,8 @@ func UpdateTaskConsumeLogUsage(taskID string, promptTokens, completionTokens, us
 // 任务预扣消费日志行的 other（video_input_seconds / video_output_seconds）。
 // 与 UpdateTaskConsumeLogUsage 分开：后者带「仅首次回填」幂等条件并据此累计上游成本，
 // 而秒数拆分只是展示字段，重放时直接覆盖为最新值即可。
+// 只要有一侧时长就两段都写（缺失侧写 0）：前端统一按「输入 / 输出」两段展示，
+// 否则无输入视频的任务会退化成单个总时长，与有输入的任务格式不一致。
 func UpdateTaskConsumeLogVideoSeconds(taskID string, inputSeconds, outputSeconds float64) error {
 	if taskID == "" || (inputSeconds <= 0 && outputSeconds <= 0) {
 		return nil
@@ -933,12 +935,8 @@ func UpdateTaskConsumeLogVideoSeconds(taskID string, inputSeconds, outputSeconds
 	if strings.TrimSpace(pre.Other) != "" {
 		_ = common.UnmarshalJsonStr(pre.Other, &other)
 	}
-	if inputSeconds > 0 {
-		other["video_input_seconds"] = inputSeconds
-	}
-	if outputSeconds > 0 {
-		other["video_output_seconds"] = outputSeconds
-	}
+	other["video_input_seconds"] = inputSeconds
+	other["video_output_seconds"] = outputSeconds
 	data, err := common.Marshal(other)
 	if err != nil {
 		return err
