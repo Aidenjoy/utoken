@@ -298,6 +298,8 @@ export interface LogStatistics {
   subscription_quota: number
   quota: number
   coupon_quota?: number
+  /** Wallet consumption imputed to admin-granted test quota (test-first). */
+  test_quota?: number
   rpm: number
   tpm: number
 }

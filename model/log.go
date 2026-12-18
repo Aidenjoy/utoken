@@ -1557,12 +1557,14 @@ func GetAgentScopedLogs(userIds []int, logType int, startTimestamp int64, endTim
 	return logs, total, err
 }
 
-// Stat 返回筛选范围内的钱包用量、订阅点数、优惠券消耗及实时请求速率。
-// Quota 为含优惠券的总额口径，CouponQuota 单列其中的券消耗供展示拆分。
+// Stat 返回筛选范围内的钱包用量、订阅点数、优惠券消耗、测试额度消耗及实时请求速率。
+// Quota 为含优惠券的总额口径，CouponQuota 单列其中的券消耗供展示拆分；
+// TestQuota 是钱包消耗中按「测试额度优先」推算归属测试额度的部分（口径见 log_test_quota.go）。
 type Stat struct {
 	SubscriptionQuota int `json:"subscription_quota"`
 	Quota             int `json:"quota"`
 	CouponQuota       int `json:"coupon_quota"`
+	TestQuota         int `json:"test_quota"`
 	Rpm               int `json:"rpm"`
 	Tpm               int `json:"tpm"`
 }
@@ -1622,6 +1624,19 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	if err := rpmTpmQuery.Scan(&stat).Error; err != nil {
 		common.SysError("failed to query rpm/tpm stat: " + err.Error())
 		return stat, errors.New("查询统计数据失败")
+	}
+
+	// 测试额度消耗是推算值，单项失败只降级为 0 并记日志，不让整个统计栏不可用。
+	if testQuota, err := sumTestQuotaUsed(logStatFilter{
+		username:  username,
+		modelName: modelName,
+		tokenName: tokenName,
+		channel:   channel,
+		group:     group,
+	}, startTimestamp, endTimestamp); err != nil {
+		common.SysError("failed to query test quota stat: " + err.Error())
+	} else {
+		stat.TestQuota = testQuota
 	}
 
 	return stat, nil

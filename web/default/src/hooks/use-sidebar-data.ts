@@ -528,6 +528,14 @@ export function useSidebarData(): SidebarData {
       title: t('Operations Workbench'),
       items: [
         {
+          // 与「常规」分组的同名入口同页：管理员在此看到的是全站数据
+          // （/api/data），无需再回常规分组找入口。
+          title: t('Dashboard'),
+          url: '/dashboard/models',
+          icon: LayoutDashboard,
+          requiredRole: ROLE.ADMIN,
+        },
+        {
           title: t('Channel Dashboard'),
           url: '/operations-workbench',
           icon: Gauge,

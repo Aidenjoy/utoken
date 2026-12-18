@@ -86,6 +86,7 @@ export function CommonLogsStats() {
       <div className='flex items-center gap-2'>
         <Skeleton className='h-7 w-[150px] rounded-md' />
         <Skeleton className='h-7 w-[150px] rounded-md' />
+        <Skeleton className='h-7 w-[150px] rounded-md' />
         <Skeleton className='h-7 w-[100px] rounded-md' />
         <Skeleton className='h-7 w-[120px] rounded-md' />
       </div>
@@ -106,6 +107,16 @@ export function CommonLogsStats() {
         }
         accent='bg-amber-500/70'
       />
+      {/* 测试额度是管理员手动发放的平台赠送额度，代理商视角不展示（服务端亦不返回）。 */}
+      {scope !== 'agent' && (
+        <StatBadge
+          label={t('Test Consumption')}
+          value={
+            sensitiveVisible ? formatLogQuota(stats?.test_quota || 0) : '••••'
+          }
+          accent='bg-emerald-500/70'
+        />
+      )}
       <StatBadge
         label={t('Subscription Points')}
         value={
