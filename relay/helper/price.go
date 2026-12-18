@@ -210,6 +210,30 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types
 		}
 	}
 
+	// happywan 绝对单价模式：与 wan 同构，但每档分辨率有输入/输出两个每秒单价。
+	// 提交时输入视频时长未知，预扣按输出档价 × 1 秒计（提交侧由适配器注入 seconds 倍率），
+	// 终态由 AdjustBillingOnComplete 按上游 usage.input_video_duration /
+	// output_video_duration 分别计价后差额结算。输入单价允许为 0。
+	if billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeHappyWan {
+		if tier, ok := billing_setting.GetHappyWanTierPrice(info.OriginModelName, info.WanResolution); ok {
+			quota := common.QuotaFromFloat(tier.Output * common.QuotaPerUnit * groupRatioInfo.GroupRatio)
+			freeModel := false
+			if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
+				if groupRatioInfo.GroupRatio == 0 {
+					quota = 0
+					freeModel = true
+				}
+			}
+			return types.PriceData{
+				FreeModel:      freeModel,
+				ModelPrice:     tier.Output,
+				UsePrice:       false,
+				Quota:          quota,
+				GroupRatioInfo: groupRatioInfo,
+			}, nil
+		}
+	}
+
 	// seedance 绝对单价模式：管理员配置了分辨率档单价（seedance_config）时，档价即每
 	// 百万 token 实际单价，按档价/2 合成模型倍率后沿用既有按量计费公式，无需再配置
 	// ModelRatio。分辨率未指定时取该「含/不含视频」变体最高档价作预扣兜底，结算时按
@@ -301,7 +325,7 @@ func HasModelBillingConfig(modelName string) bool {
 	if _, ok, _ := ratio_setting.GetModelRatio(modelName); ok {
 		return true
 	}
-	// seedance/seedream/wan 绝对单价配置同样是有效计费配置（无需 ModelRatio/ModelPrice）
+	// seedance/seedream/wan/happywan 绝对单价配置同样是有效计费配置（无需 ModelRatio/ModelPrice）
 	if _, ok := billing_setting.GetSeedanceConfig(modelName); ok {
 		return true
 	}
@@ -309,6 +333,9 @@ func HasModelBillingConfig(modelName string) bool {
 		return true
 	}
 	if _, ok := billing_setting.GetWanConfig(modelName); ok {
+		return true
+	}
+	if _, ok := billing_setting.GetHappyWanConfig(modelName); ok {
 		return true
 	}
 	if billing_setting.GetBillingMode(modelName) != billing_setting.BillingModeTieredExpr {

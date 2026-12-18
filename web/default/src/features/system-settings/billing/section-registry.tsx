@@ -39,6 +39,7 @@ const getModelDefaults = (settings: BillingSettings) => ({
   BillingMode: settings['billing_setting.billing_mode'],
   BillingExpr: settings['billing_setting.billing_expr'],
   WanConfig: settings['billing_setting.wan_config'],
+  HappyWanConfig: settings['billing_setting.happywan_config'],
   SeedanceConfig: settings['billing_setting.seedance_config'],
   SeedreamConfig: settings['billing_setting.seedream_config'],
 })

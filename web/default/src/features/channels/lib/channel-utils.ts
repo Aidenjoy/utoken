@@ -240,7 +240,7 @@ export function parseModelsList(models: string): string[] {
 export type ChannelModelKind = 'llm' | 'image' | 'video'
 
 const VIDEO_MODEL_PATTERN =
-  /seedance|sora|kling|vidu|veo|video|wan2|hailuo|pixverse|mochi|dreamina/i
+  /seedance|sora|kling|vidu|veo|video|wan2|happywan|hailuo|pixverse|mochi|dreamina/i
 const IMAGE_MODEL_PATTERN =
   /dall|gpt-image|image|midjourney|flux|seedream|cogview|nano-banana|ideogram|recraft|mj-|imagen/i
 

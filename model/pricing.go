@@ -36,11 +36,12 @@ type Pricing struct {
 	SupportedEndpointTypes []constant.EndpointType `json:"supported_endpoint_types"`
 	BillingMode            string                  `json:"billing_mode,omitempty"`
 	BillingExpr            string                  `json:"billing_expr,omitempty"`
-	// SeedanceConfig / SeedreamConfig / WanConfig 为按模型单价配置的原始 JSON 字符串（见 billing_setting），
-	// 仅当对应计费模式生效时填充，供模型广场展示按分辨率/按张/按秒单价
+	// SeedanceConfig / SeedreamConfig / WanConfig / HappyWanConfig 为按模型单价配置的原始 JSON 字符串
+	// （见 billing_setting），仅当对应计费模式生效时填充，供模型广场展示按分辨率/按张/按秒单价
 	SeedanceConfig string `json:"seedance_config,omitempty"`
 	SeedreamConfig string `json:"seedream_config,omitempty"`
 	WanConfig      string `json:"wan_config,omitempty"`
+	HappyWanConfig string `json:"happywan_config,omitempty"`
 	PricingVersion string `json:"pricing_version,omitempty"`
 }
 
@@ -296,6 +297,7 @@ func updatePricing() {
 	seedanceConfigs := billing_setting.GetSeedanceConfigCopy()
 	seedreamConfigs := billing_setting.GetSeedreamConfigCopy()
 	wanConfigs := billing_setting.GetWanConfigCopy()
+	happyWanConfigs := billing_setting.GetHappyWanConfigCopy()
 	for model, groups := range modelGroupsMap {
 		pricing := Pricing{
 			ModelName:              model,
@@ -363,6 +365,11 @@ func updatePricing() {
 			if cfg, ok := wanConfigs[model]; ok && strings.TrimSpace(cfg) != "" {
 				pricing.BillingMode = billing_setting.BillingModeWan
 				pricing.WanConfig = cfg
+			}
+		case billing_setting.BillingModeHappyWan:
+			if cfg, ok := happyWanConfigs[model]; ok && strings.TrimSpace(cfg) != "" {
+				pricing.BillingMode = billing_setting.BillingModeHappyWan
+				pricing.HappyWanConfig = cfg
 			}
 		}
 		pricingMap = append(pricingMap, pricing)

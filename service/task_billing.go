@@ -539,6 +539,27 @@ func ComputeTaskQuotaByTokens(task *model.Task, totalTokens int) (int, bool) {
 	return quota, ok
 }
 
+// taskFinalGroupRatio 解析任务的最终分组倍率（用户专属倍率优先于分组倍率）。
+// 任务未记录分组时回查用户分组；仍为空返回 ok=false，调用方应放弃重算。
+func taskFinalGroupRatio(task *model.Task) (float64, bool) {
+	group := task.Group
+	if group == "" {
+		user, err := model.GetUserById(task.UserId, false)
+		if err == nil {
+			group = user.Group
+		}
+	}
+	if group == "" {
+		return 0, false
+	}
+	groupRatio := ratio_setting.GetGroupRatio(group)
+	userGroupRatio, hasUserGroupRatio := ratio_setting.GetGroupGroupRatio(group, group)
+	if hasUserGroupRatio {
+		return userGroupRatio, true
+	}
+	return groupRatio, true
+}
+
 // ComputeTaskQuotaBySeconds 计算 wan 按秒档价的最终额度（纯计算，不结算），
 // 供 ali 适配器 AdjustBillingOnComplete 按上游真实 usage.duration × 实际分辨率档价重算。
 // 公式：seconds × pricePerSecond × QuotaPerUnit × finalGroupRatio × otherMultiplier（饱和转换）。
@@ -554,22 +575,9 @@ func ComputeTaskQuotaBySeconds(task *model.Task, seconds float64, pricePerSecond
 		seconds = float64(relaycommon.MaxTaskDurationSeconds)
 	}
 
-	group := task.Group
-	if group == "" {
-		user, err := model.GetUserById(task.UserId, false)
-		if err == nil {
-			group = user.Group
-		}
-	}
-	if group == "" {
+	finalGroupRatio, ok := taskFinalGroupRatio(task)
+	if !ok {
 		return 0, false
-	}
-
-	groupRatio := ratio_setting.GetGroupRatio(group)
-	userGroupRatio, hasUserGroupRatio := ratio_setting.GetGroupGroupRatio(group, group)
-	finalGroupRatio := groupRatio
-	if hasUserGroupRatio {
-		finalGroupRatio = userGroupRatio
 	}
 
 	// OtherRatios() 已过滤非正/NaN/Inf 倍率；跳过 seconds 避免与显式秒数重复相乘
@@ -584,6 +592,71 @@ func ComputeTaskQuotaBySeconds(task *model.Task, seconds float64, pricePerSecond
 	}
 
 	quota, _ := common.QuotaFromFloatChecked(seconds * pricePerSecond * common.QuotaPerUnit * finalGroupRatio * otherMultiplier)
+	return quota, true
+}
+
+// ResolveHappyWanSeconds 从上游任务结果解析 happywan 的输入/输出计费秒数。
+// 上游未拆分输入/输出时长（两个字段都缺失）时，整段 usage.duration 归为输出秒数，
+// 与 wan 模式口径一致，避免漏计；负值与 NaN/Inf 归零。
+func ResolveHappyWanSeconds(taskResult *relaycommon.TaskInfo) (inputSeconds, outputSeconds float64) {
+	if taskResult == nil {
+		return 0, 0
+	}
+	inputSeconds = taskResult.InputDuration
+	outputSeconds = taskResult.OutputDuration
+	if inputSeconds <= 0 && outputSeconds <= 0 && taskResult.Duration > 0 {
+		outputSeconds = taskResult.Duration
+	}
+	if inputSeconds < 0 || math.IsNaN(inputSeconds) || math.IsInf(inputSeconds, 0) {
+		inputSeconds = 0
+	}
+	if outputSeconds < 0 || math.IsNaN(outputSeconds) || math.IsInf(outputSeconds, 0) {
+		outputSeconds = 0
+	}
+	return inputSeconds, outputSeconds
+}
+
+// ComputeTaskQuotaByInputOutputSeconds 计算 happywan 按输入/输出秒数分别计价的最终额度
+// （纯计算，不结算），供适配器 AdjustBillingOnComplete 按上游真实输入/输出时长 × 实际
+// 分辨率档的输入/输出单价重算。
+// 公式：(inputSeconds × inputPrice + outputSeconds × outputPrice) × QuotaPerUnit ×
+// finalGroupRatio × otherMultiplier（饱和转换）。快照 OtherRatios 中的 "seconds" 键被跳过
+// （秒数已显式传入），user_discount 等其它附加倍率保留。两个秒数各自钳制到
+// MaxTaskDurationSeconds，防止上游返回荒谬时长溢出成负数。
+// 返回 (quota, ok)：ok=false 表示输入无效、总价为 0 或分组信息缺失。
+func ComputeTaskQuotaByInputOutputSeconds(task *model.Task, inputSeconds, outputSeconds, inputPrice, outputPrice float64) (int, bool) {
+	for _, v := range []float64{inputSeconds, outputSeconds, inputPrice, outputPrice} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
+	}
+	if inputSeconds < 0 || outputSeconds < 0 || inputPrice < 0 || outputPrice < 0 {
+		return 0, false
+	}
+	maxSeconds := float64(relaycommon.MaxTaskDurationSeconds)
+	inputSeconds = min(inputSeconds, maxSeconds)
+	outputSeconds = min(outputSeconds, maxSeconds)
+	cost := inputSeconds*inputPrice + outputSeconds*outputPrice
+	if cost <= 0 {
+		return 0, false
+	}
+
+	finalGroupRatio, ok := taskFinalGroupRatio(task)
+	if !ok {
+		return 0, false
+	}
+
+	otherMultiplier := 1.0
+	if priceData := taskBillingContextPriceData(task.PrivateData.BillingContext); priceData != nil {
+		for key, ratio := range priceData.OtherRatios() {
+			if key == "seconds" {
+				continue
+			}
+			otherMultiplier *= ratio
+		}
+	}
+
+	quota, _ := common.QuotaFromFloatChecked(cost * common.QuotaPerUnit * finalGroupRatio * otherMultiplier)
 	return quota, true
 }
 
@@ -687,6 +760,33 @@ func computeTaskOfficialQuota(task *model.Task, taskResult *relaycommon.TaskInfo
 		}
 		return decimal.NewFromFloat(seconds).
 			Mul(decimal.NewFromFloat(tierPrice)).
+			Mul(decimal.NewFromFloat(common.QuotaPerUnit)).
+			Mul(decimal.NewFromFloat(otherMultiplier)), true
+	}
+
+	// happywan 按输入/输出秒数分别计价：官方价 = (输入秒 × 输入档价 + 输出秒 × 输出档价)
+	// × QuotaPerUnit × 官方倍率。
+	if billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeHappyWan {
+		tier, ok := billing_setting.GetHappyWanTierPrice(modelName, strings.TrimSpace(taskResult.Resolution))
+		if !ok {
+			return decimal.Decimal{}, false
+		}
+		inputSeconds, outputSeconds := ResolveHappyWanSeconds(taskResult)
+		if inputSeconds <= 0 && outputSeconds <= 0 {
+			return decimal.Decimal{}, false
+		}
+		otherMultiplier := 1.0
+		if priceData := taskBillingContextPriceData(bc); priceData != nil {
+			for key, ratio := range priceData.OtherRatios() {
+				// seconds 已显式计入，user_discount 是售价侧折扣，均剔除
+				if key == "seconds" || key == relaycommon.OtherRatioUserDiscount {
+					continue
+				}
+				otherMultiplier *= ratio
+			}
+		}
+		return decimal.NewFromFloat(inputSeconds).Mul(decimal.NewFromFloat(tier.Input)).
+			Add(decimal.NewFromFloat(outputSeconds).Mul(decimal.NewFromFloat(tier.Output))).
 			Mul(decimal.NewFromFloat(common.QuotaPerUnit)).
 			Mul(decimal.NewFromFloat(otherMultiplier)), true
 	}

@@ -113,6 +113,7 @@ const createModelSchema = (t: Translate) =>
     BillingMode: createJsonStringField(t),
     BillingExpr: createJsonStringField(t),
     WanConfig: createJsonStringField(t),
+    HappyWanConfig: createJsonStringField(t),
     SeedanceConfig: createJsonStringField(t),
     SeedreamConfig: createJsonStringField(t),
   })
@@ -201,6 +202,7 @@ export function RatioSettingsCard({
     BillingMode: normalizeJsonString(modelDefaults.BillingMode),
     BillingExpr: normalizeJsonString(modelDefaults.BillingExpr),
     WanConfig: normalizeJsonString(modelDefaults.WanConfig),
+    HappyWanConfig: normalizeJsonString(modelDefaults.HappyWanConfig),
     SeedanceConfig: normalizeJsonString(modelDefaults.SeedanceConfig),
     SeedreamConfig: normalizeJsonString(modelDefaults.SeedreamConfig),
   })
@@ -240,6 +242,7 @@ export function RatioSettingsCard({
       BillingMode: formatJsonForTextarea(modelDefaults.BillingMode),
       BillingExpr: formatJsonForTextarea(modelDefaults.BillingExpr),
       WanConfig: formatJsonForTextarea(modelDefaults.WanConfig),
+      HappyWanConfig: formatJsonForTextarea(modelDefaults.HappyWanConfig),
       SeedanceConfig: formatJsonForTextarea(modelDefaults.SeedanceConfig),
       SeedreamConfig: formatJsonForTextarea(modelDefaults.SeedreamConfig),
     },
@@ -277,6 +280,7 @@ export function RatioSettingsCard({
       BillingMode: normalizeJsonString(modelDefaults.BillingMode),
       BillingExpr: normalizeJsonString(modelDefaults.BillingExpr),
       WanConfig: normalizeJsonString(modelDefaults.WanConfig),
+      HappyWanConfig: normalizeJsonString(modelDefaults.HappyWanConfig),
       SeedanceConfig: normalizeJsonString(modelDefaults.SeedanceConfig),
       SeedreamConfig: normalizeJsonString(modelDefaults.SeedreamConfig),
     }
@@ -297,6 +301,7 @@ export function RatioSettingsCard({
       BillingMode: formatJsonForTextarea(modelDefaults.BillingMode),
       BillingExpr: formatJsonForTextarea(modelDefaults.BillingExpr),
       WanConfig: formatJsonForTextarea(modelDefaults.WanConfig),
+      HappyWanConfig: formatJsonForTextarea(modelDefaults.HappyWanConfig),
       SeedanceConfig: formatJsonForTextarea(modelDefaults.SeedanceConfig),
       SeedreamConfig: formatJsonForTextarea(modelDefaults.SeedreamConfig),
     })
@@ -343,6 +348,7 @@ export function RatioSettingsCard({
         BillingMode: normalizeJsonString(values.BillingMode),
         BillingExpr: normalizeJsonString(values.BillingExpr),
         WanConfig: normalizeJsonString(values.WanConfig),
+        HappyWanConfig: normalizeJsonString(values.HappyWanConfig),
         SeedanceConfig: normalizeJsonString(values.SeedanceConfig),
         SeedreamConfig: normalizeJsonString(values.SeedreamConfig),
       }
@@ -351,6 +357,7 @@ export function RatioSettingsCard({
         BillingMode: 'billing_setting.billing_mode',
         BillingExpr: 'billing_setting.billing_expr',
         WanConfig: 'billing_setting.wan_config',
+        HappyWanConfig: 'billing_setting.happywan_config',
         SeedanceConfig: 'billing_setting.seedance_config',
         SeedreamConfig: 'billing_setting.seedream_config',
       }
@@ -474,6 +481,7 @@ export function RatioSettingsCard({
           'billing_setting.billing_mode': modelDefaults.BillingMode,
           'billing_setting.billing_expr': modelDefaults.BillingExpr,
           'billing_setting.wan_config': modelDefaults.WanConfig,
+          'billing_setting.happywan_config': modelDefaults.HappyWanConfig,
           'billing_setting.seedance_config': modelDefaults.SeedanceConfig,
           'billing_setting.seedream_config': modelDefaults.SeedreamConfig,
         }}

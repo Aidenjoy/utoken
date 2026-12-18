@@ -362,6 +362,123 @@ func TestComputeTaskQuotaBySeconds(t *testing.T) {
 	})
 }
 
+// TestResolveHappyWanSeconds 锁定 happywan 输入/输出计费秒数的解析边界：
+// 上游拆分时长时分别取 input/output；两个字段都缺失时整段 duration 归为输出秒数
+// （与 wan 口径一致，避免漏计）；负值与 NaN/Inf 归零。
+func TestResolveHappyWanSeconds(t *testing.T) {
+	tests := []struct {
+		name       string
+		taskResult *relaycommon.TaskInfo
+		wantInput  float64
+		wantOutput float64
+	}{
+		{name: "空结果", taskResult: nil},
+		{name: "拆分输入输出时长", taskResult: &relaycommon.TaskInfo{Duration: 12, InputDuration: 4, OutputDuration: 8}, wantInput: 4, wantOutput: 8},
+		{name: "未拆分时整段归为输出", taskResult: &relaycommon.TaskInfo{Duration: 8}, wantOutput: 8},
+		{name: "仅输入时长不回落到总时长", taskResult: &relaycommon.TaskInfo{Duration: 4, InputDuration: 4}, wantInput: 4},
+		{name: "负输入归零", taskResult: &relaycommon.TaskInfo{InputDuration: -5, OutputDuration: 8}, wantOutput: 8},
+		{name: "NaN输入归零", taskResult: &relaycommon.TaskInfo{InputDuration: math.NaN(), OutputDuration: 8}, wantOutput: 8},
+		{name: "Inf输出归零", taskResult: &relaycommon.TaskInfo{InputDuration: 4, OutputDuration: math.Inf(1)}, wantInput: 4},
+		{name: "无任何时长", taskResult: &relaycommon.TaskInfo{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inputSeconds, outputSeconds := ResolveHappyWanSeconds(tt.taskResult)
+			assert.InDelta(t, tt.wantInput, inputSeconds, 1e-9)
+			assert.InDelta(t, tt.wantOutput, outputSeconds, 1e-9)
+		})
+	}
+}
+
+// TestComputeTaskQuotaByInputOutputSeconds 锁定 happywan 按输入/输出秒数分别计价的结算边界：
+// (inputSeconds × inputPrice + outputSeconds × outputPrice) × QuotaPerUnit × 分组倍率 ×
+// 附加倍率（跳过 seconds 键），两个秒数各自钳制到 MaxTaskDurationSeconds，
+// 非法输入/总价为 0/分组缺失时放弃重算（保持预扣）。
+func TestComputeTaskQuotaByInputOutputSeconds(t *testing.T) {
+	truncate(t)
+	saved := map[string]string{}
+	require.NoError(t, config.GlobalConfig.SaveToDB(func(key, value string) error {
+		saved[key] = value
+		return nil
+	}))
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(saved))
+	})
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"group_ratio_setting.group_ratio": `{"default":1,"vip":2}`,
+	}))
+
+	t.Run("输入输出分别计价", func(t *testing.T) {
+		task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		quota, ok := ComputeTaskQuotaByInputOutputSeconds(task, 4, 8, 0.125, 0.5)
+		require.True(t, ok)
+		// (4s × $0.125 + 8s × $0.5) × 500000 = 4.5 × 500000
+		assert.Equal(t, 2_250_000, quota)
+	})
+
+	t.Run("输入单价为0只计输出", func(t *testing.T) {
+		task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		quota, ok := ComputeTaskQuotaByInputOutputSeconds(task, 4, 8, 0, 0.5)
+		require.True(t, ok)
+		assert.Equal(t, 2_000_000, quota)
+	})
+
+	t.Run("分组倍率", func(t *testing.T) {
+		task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		task.Group = "vip"
+		quota, ok := ComputeTaskQuotaByInputOutputSeconds(task, 4, 8, 0.125, 0.5)
+		require.True(t, ok)
+		assert.Equal(t, 4_500_000, quota)
+	})
+
+	t.Run("跳过seconds快照倍率保留折扣", func(t *testing.T) {
+		task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		task.PrivateData.BillingContext.OtherRatios = map[string]float64{
+			"seconds":       8,
+			"user_discount": 0.5,
+		}
+		quota, ok := ComputeTaskQuotaByInputOutputSeconds(task, 4, 8, 0.125, 0.5)
+		require.True(t, ok)
+		// seconds 键不重复相乘，仅折扣生效：2250000 × 0.5
+		assert.Equal(t, 1_125_000, quota)
+	})
+
+	t.Run("超长时长分别钳制", func(t *testing.T) {
+		task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		quota, ok := ComputeTaskQuotaByInputOutputSeconds(task, 1e9, 1e9, 0.125, 0.5)
+		require.True(t, ok)
+		// 两个秒数各自钳制到 3600s：(3600 × 0.125 + 3600 × 0.5) × 500000
+		assert.Equal(t, 1_125_000_000, quota)
+	})
+
+	t.Run("非法输入放弃重算", func(t *testing.T) {
+		task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+		invalid := []struct {
+			inputSeconds  float64
+			outputSeconds float64
+			inputPrice    float64
+			outputPrice   float64
+		}{
+			{-1, 8, 0.125, 0.5}, {4, -8, 0.125, 0.5},
+			{4, 8, -0.125, 0.5}, {4, 8, 0.125, -0.5},
+			{math.NaN(), 8, 0.125, 0.5}, {4, math.Inf(1), 0.125, 0.5},
+			{4, 8, math.NaN(), 0.5}, {4, 8, 0.125, math.Inf(1)},
+			{0, 0, 0.125, 0.5}, {4, 8, 0, 0},
+		}
+		for _, in := range invalid {
+			_, ok := ComputeTaskQuotaByInputOutputSeconds(task, in.inputSeconds, in.outputSeconds, in.inputPrice, in.outputPrice)
+			assert.False(t, ok, "input=%v output=%v inPrice=%v outPrice=%v", in.inputSeconds, in.outputSeconds, in.inputPrice, in.outputPrice)
+		}
+	})
+
+	t.Run("分组缺失放弃重算", func(t *testing.T) {
+		task := makeTask(999_999, 1, 100, 0, BillingSourceWallet, 0)
+		task.Group = ""
+		_, ok := ComputeTaskQuotaByInputOutputSeconds(task, 4, 8, 0.125, 0.5)
+		assert.False(t, ok)
+	})
+}
+
 func TestTaskBillingOtherFiltersHistoricalOtherRatios(t *testing.T) {
 	task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
 	task.PrivateData.BillingContext.OtherRatios = map[string]float64{

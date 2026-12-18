@@ -76,6 +76,7 @@ type ModelRatioVisualEditorProps = {
   savedBillingMode: string
   savedBillingExpr: string
   savedWanConfig: string
+  savedHappyWanConfig: string
   savedSeedanceConfig: string
   savedSeedreamConfig: string
   modelPrice: string
@@ -89,6 +90,7 @@ type ModelRatioVisualEditorProps = {
   billingMode: string
   billingExpr: string
   wanConfig: string
+  happyWanConfig: string
   seedanceConfig: string
   seedreamConfig: string
   onChange: (field: string, value: string) => void
@@ -118,6 +120,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
     savedBillingMode,
     savedBillingExpr,
     savedWanConfig,
+    savedHappyWanConfig,
     savedSeedanceConfig,
     savedSeedreamConfig,
     modelPrice,
@@ -131,6 +134,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
     billingMode,
     billingExpr,
     wanConfig,
+    happyWanConfig,
     seedanceConfig,
     seedreamConfig,
     onChange,
@@ -205,6 +209,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       billingMode: savedBillingMode,
       billingExpr: savedBillingExpr,
       wanConfig: savedWanConfig,
+      happyWanConfig: savedHappyWanConfig,
       seedanceConfig: savedSeedanceConfig,
       seedreamConfig: savedSeedreamConfig,
     })
@@ -220,6 +225,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       billingMode,
       billingExpr,
       wanConfig,
+      happyWanConfig,
       seedanceConfig,
       seedreamConfig,
     })
@@ -259,6 +265,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
     savedBillingMode,
     savedBillingExpr,
     savedWanConfig,
+    savedHappyWanConfig,
     savedSeedanceConfig,
     savedSeedreamConfig,
     modelPrice,
@@ -272,6 +279,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
     billingMode,
     billingExpr,
     wanConfig,
+    happyWanConfig,
     seedanceConfig,
     seedreamConfig,
   ])
@@ -289,6 +297,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
             model.billingMode === 'per-request' ||
             model.billingMode === 'tiered_expr' ||
             model.billingMode === 'wan' ||
+            model.billingMode === 'happywan' ||
             model.billingMode === 'seedance' ||
             model.billingMode === 'seedream'
               ? model.billingMode
@@ -301,6 +310,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
           'per-request': 0,
           tiered_expr: 0,
           wan: 0,
+          happywan: 0,
           seedance: 0,
           seedream: 0,
         } as Record<
@@ -308,6 +318,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
           | 'per-request'
           | 'tiered_expr'
           | 'wan'
+          | 'happywan'
           | 'seedance'
           | 'seedream',
           number
@@ -330,20 +341,19 @@ const ModelRatioVisualEditorComponent = forwardRef<
         audioRatio: editableModel.audioRatio,
         audioCompletionRatio: editableModel.audioCompletionRatio,
         billingMode:
-          editableModel.billingMode === 'tiered_expr'
-            ? 'tiered_expr'
-            : editableModel.billingMode === 'wan'
-              ? 'wan'
-              : editableModel.billingMode === 'seedance'
-                ? 'seedance'
-                : editableModel.billingMode === 'seedream'
-                  ? 'seedream'
-                  : editableModel.price && editableModel.price !== ''
-                    ? 'per-request'
-                    : 'per-token',
+          editableModel.billingMode === 'tiered_expr' ||
+          editableModel.billingMode === 'wan' ||
+          editableModel.billingMode === 'happywan' ||
+          editableModel.billingMode === 'seedance' ||
+          editableModel.billingMode === 'seedream'
+            ? editableModel.billingMode
+            : editableModel.price && editableModel.price !== ''
+              ? 'per-request'
+              : 'per-token',
         billingExpr: editableModel.billingExpr,
         requestRuleExpr: editableModel.requestRuleExpr,
         wanConfig: editableModel.wanConfig,
+        happyWanConfig: editableModel.happyWanConfig,
         seedanceConfig: editableModel.seedanceConfig,
         seedreamConfig: editableModel.seedreamConfig,
       })
@@ -420,6 +430,10 @@ const ModelRatioVisualEditorComponent = forwardRef<
         fallback: {},
         silent: true,
       })
+      const happyWanConfigMap = safeJsonParse<Record<string, string>>(
+        happyWanConfig,
+        { fallback: {}, silent: true }
+      )
       const seedanceConfigMap = safeJsonParse<Record<string, string>>(
         seedanceConfig,
         { fallback: {}, silent: true }
@@ -440,6 +454,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       delete billingModeMap[name]
       delete billingExprMap[name]
       delete wanConfigMap[name]
+      delete happyWanConfigMap[name]
       delete seedanceConfigMap[name]
       delete seedreamConfigMap[name]
 
@@ -465,6 +480,10 @@ const ModelRatioVisualEditorComponent = forwardRef<
       onChange(
         'billing_setting.wan_config',
         JSON.stringify(wanConfigMap, null, 2)
+      )
+      onChange(
+        'billing_setting.happywan_config',
+        JSON.stringify(happyWanConfigMap, null, 2)
       )
       onChange(
         'billing_setting.seedance_config',
@@ -493,6 +512,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       billingMode,
       billingExpr,
       wanConfig,
+      happyWanConfig,
       seedanceConfig,
       seedreamConfig,
       onChange,
@@ -583,6 +603,10 @@ const ModelRatioVisualEditorComponent = forwardRef<
         fallback: {},
         silent: true,
       })
+      const happyWanConfigMap = safeJsonParse<Record<string, string>>(
+        happyWanConfig,
+        { fallback: {}, silent: true }
+      )
       const seedanceConfigMap = safeJsonParse<Record<string, string>>(
         seedanceConfig,
         { fallback: {}, silent: true }
@@ -614,6 +638,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
         delete billingModeMap[name]
         delete billingExprMap[name]
         delete wanConfigMap[name]
+        delete happyWanConfigMap[name]
         delete seedanceConfigMap[name]
         delete seedreamConfigMap[name]
       }
@@ -648,6 +673,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
         } else if (data.billingMode === 'wan') {
           billingModeMap[name] = 'wan'
           if (data.wanConfig) wanConfigMap[name] = data.wanConfig
+        } else if (data.billingMode === 'happywan') {
+          billingModeMap[name] = 'happywan'
+          if (data.happyWanConfig) {
+            happyWanConfigMap[name] = data.happyWanConfig
+          }
         } else if (data.billingMode === 'seedance') {
           billingModeMap[name] = 'seedance'
           if (data.seedanceConfig) seedanceConfigMap[name] = data.seedanceConfig
@@ -693,6 +723,10 @@ const ModelRatioVisualEditorComponent = forwardRef<
         JSON.stringify(wanConfigMap, null, 2)
       )
       onChange(
+        'billing_setting.happywan_config',
+        JSON.stringify(happyWanConfigMap, null, 2)
+      )
+      onChange(
         'billing_setting.seedance_config',
         JSON.stringify(seedanceConfigMap, null, 2)
       )
@@ -713,6 +747,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       billingMode,
       billingExpr,
       wanConfig,
+      happyWanConfig,
       seedanceConfig,
       seedreamConfig,
       onChange,
@@ -797,6 +832,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
                     label: 'Wan',
                     value: 'wan',
                     count: modeCounts.wan,
+                  },
+                  {
+                    label: 'HappyWan',
+                    value: 'happywan',
+                    count: modeCounts.happywan,
                   },
                   {
                     label: 'Seedance',
@@ -947,6 +987,7 @@ export const ModelRatioVisualEditor = memo(
       prevProps.billingMode === nextProps.billingMode &&
       prevProps.billingExpr === nextProps.billingExpr &&
       prevProps.wanConfig === nextProps.wanConfig &&
+      prevProps.happyWanConfig === nextProps.happyWanConfig &&
       prevProps.seedanceConfig === nextProps.seedanceConfig &&
       prevProps.seedreamConfig === nextProps.seedreamConfig &&
       prevProps.onChange === nextProps.onChange &&

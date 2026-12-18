@@ -28,6 +28,7 @@ const VIDEO_MODEL_PATTERNS = [
   /dreamina/i,
   /veo/i,
   /wan-/i,
+  /happywan/i,
   /hunyuanvideo/i,
   /pika/i,
   /video/i,

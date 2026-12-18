@@ -55,14 +55,18 @@ type AliVideoInput struct {
 
 // AliVideoParameters 视频参数
 type AliVideoParameters struct {
-	Resolution   string `json:"resolution,omitempty"`    // 分辨率: 480P/720P/1080P（图生视频、首尾帧生视频）
-	Size         string `json:"size,omitempty"`          // 尺寸: 如 "832*480"（文生视频）
-	Ratio        string `json:"ratio,omitempty"`         // 画面比例（wan3.0：adaptive/16:9/9:16 等）
-	Duration     int    `json:"duration,omitempty"`      // 时长: 3-10秒
-	PromptExtend bool   `json:"prompt_extend,omitempty"` // 是否开启prompt智能改写
-	Watermark    bool   `json:"watermark,omitempty"`     // 是否添加水印
-	Audio        *bool  `json:"audio,omitempty"`         // 是否添加音频（wan2.5）
-	Seed         int    `json:"seed,omitempty"`          // 随机数种子
+	Resolution        string `json:"resolution,omitempty"`          // 分辨率: 480P/720P/1080P（图生视频、首尾帧生视频）；happywan 额外支持 4K
+	Size              string `json:"size,omitempty"`                // 尺寸: 如 "832*480"（文生视频）
+	Ratio             string `json:"ratio,omitempty"`               // 画面比例（wan3/happywan：adaptive/16:9/9:16 等）
+	Duration          int    `json:"duration,omitempty"`            // 时长: 3-10秒
+	PromptExtend      bool   `json:"prompt_extend,omitempty"`       // 是否开启prompt智能改写
+	Watermark         bool   `json:"watermark,omitempty"`           // 是否添加水印
+	Audio             *bool  `json:"audio,omitempty"`               // 是否添加音频（wan2.5）
+	Seed              int    `json:"seed,omitempty"`                // 随机数种子
+	DynamicRange      string `json:"dynamic_range,omitempty"`       // 动态范围（happywan，仅 4K 支持 hdr）
+	ReferenceTaskType string `json:"reference_task_type,omitempty"` // 参考素材任务类型（happywan）
+	ReturnLastFrame   *bool  `json:"return_last_frame,omitempty"`   // 是否返回尾帧图（happywan）
+	OutputFormat      string `json:"output_format,omitempty"`       // 输出格式（happywan）
 }
 
 // AliVideoResponse 阿里通义万相响应
@@ -90,9 +94,12 @@ type AliVideoOutput struct {
 
 // AliUsage 使用统计
 type AliUsage struct {
-	Duration   dto.FloatValue `json:"duration,omitempty"` // wan3.0 返回浮点秒数（输入+输出视频总时长）
-	VideoCount dto.IntValue   `json:"video_count,omitempty"`
-	SR         dto.IntValue   `json:"SR,omitempty"`
+	Duration            dto.FloatValue `json:"duration,omitempty"`              // wan3.0/happywan 返回浮点秒数（输入+输出视频总时长）
+	InputVideoDuration  dto.FloatValue `json:"input_video_duration,omitempty"`  // happywan 输入（参考）视频时长
+	OutputVideoDuration dto.FloatValue `json:"output_video_duration,omitempty"` // happywan 生成视频时长
+	VideoCount          dto.IntValue   `json:"video_count,omitempty"`
+	SR                  dto.IntValue   `json:"SR,omitempty"`
+	DynamicRange        string         `json:"dynamic_range,omitempty"` // happywan 输出动态范围（sdr/hdr）
 }
 
 type AliMetadata struct {
@@ -160,51 +167,109 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	}
 	// 提取用户显式指定的分辨率档（顶层 size 或 metadata.parameters）
 	raw := strings.TrimSpace(taskReq.Size)
-	if raw == "" && taskReq.Metadata != nil {
+	dynamicRange := ""
+	if taskReq.Metadata != nil {
 		if params, ok := taskReq.Metadata["parameters"].(map[string]interface{}); ok {
-			if v, ok := params["resolution"].(string); ok && strings.TrimSpace(v) != "" {
-				raw = strings.TrimSpace(v)
-			} else if v, ok := params["size"].(string); ok {
-				raw = strings.TrimSpace(v)
+			if raw == "" {
+				if v, ok := params["resolution"].(string); ok && strings.TrimSpace(v) != "" {
+					raw = strings.TrimSpace(v)
+				} else if v, ok := params["size"].(string); ok {
+					raw = strings.TrimSpace(v)
+				}
+			}
+			if v, ok := params["dynamic_range"].(string); ok {
+				dynamicRange = v
 			}
 		}
 	}
-	// wan3.0 上游仅支持 480P/720P/1080P，提前拦截避免提交上游后才失败
-	if IsWan3Model(taskReq.Model) && raw != "" {
-		res := strings.ToLower(raw)
-		if !strings.HasSuffix(res, "p") && res != "4k" {
-			res += "p"
+	// wan3.0 上游仅支持 480P/720P/1080P，happywan 额外支持 4K（且仅 4K 可开 HDR），
+	// 提前拦截避免提交上游后才失败。HDR 相关校验只对 happywan 生效，既有模型族行为不变。
+	if raw != "" && usesMediaArrayProtocol(taskReq.Model) {
+		happyWan := IsHappyWanModel(taskReq.Model)
+		resolution, resErr := resolveWanTierResolution(happyWan, raw, dynamicRange)
+		if resErr != nil {
+			return service.TaskErrorWrapper(resErr, "unsupported_resolution", http.StatusBadRequest)
 		}
-		if res != "480p" && res != "720p" && res != "1080p" {
-			return service.TaskErrorWrapper(fmt.Errorf("wan3.0 仅支持 480P/720P/1080P 分辨率: %s", raw), "unsupported_resolution", http.StatusBadRequest)
+		baseResolution := resolution
+		if baseResolution == HappyWanHDRResolution {
+			baseResolution = "4k"
+		}
+		supported := baseResolution == "480p" || baseResolution == "720p" || baseResolution == "1080p"
+		if happyWan && baseResolution == "4k" {
+			supported = true
+		}
+		if !supported {
+			return service.TaskErrorWrapper(fmt.Errorf("%s 不支持该分辨率: %s", taskReq.Model, raw), "unsupported_resolution", http.StatusBadRequest)
+		}
+		if happyWan && strings.EqualFold(strings.TrimSpace(dynamicRange), "hdr") && baseResolution != "4k" {
+			return service.TaskErrorWrapper(errors.New("dynamic_range=hdr 仅在 4K 分辨率下可用"), "unsupported_resolution", http.StatusBadRequest)
 		}
 	}
-	// wan 按秒档价模式：校验用户显式指定的分辨率档，未填的档 = 不支持，直接 400 拒绝。
+	// wan / happywan 按秒档价模式：校验用户显式指定的分辨率档，未填的档 = 不支持，直接 400 拒绝。
 	// 未指定分辨率时留空，预扣按已配置最高档兜底，结算按上游真实分辨率重算。
-	if billing_setting.GetBillingMode(info.OriginModelName) != billing_setting.BillingModeWan {
-		return nil
-	}
-	if _, ok := billing_setting.GetWanConfig(info.OriginModelName); !ok {
+	mode := billing_setting.GetBillingMode(info.OriginModelName)
+	if mode != billing_setting.BillingModeWan && mode != billing_setting.BillingModeHappyWan {
 		return nil
 	}
 	if raw == "" {
 		return nil
 	}
-	resolution := strings.ToLower(raw)
-	if strings.Contains(raw, "*") {
-		mapped, err := sizeToResolution(raw)
-		if err != nil {
-			return service.TaskErrorWrapper(err, "unsupported_resolution", http.StatusBadRequest)
-		}
-		resolution = strings.ToLower(mapped)
-	} else if !strings.HasSuffix(resolution, "p") && resolution != "4k" {
-		resolution += "p"
+	// HDR 独立档只对 happywan 生效（请求模型或映射后的上游模型命中即可），
+	// 其余模型族保持既有档位解析行为不变。
+	happyWan := IsHappyWanModel(taskReq.Model) || IsHappyWanModel(info.UpstreamModelName)
+	resolution, err := resolveWanTierResolution(happyWan, raw, dynamicRange)
+	if err != nil {
+		return service.TaskErrorWrapper(err, "unsupported_resolution", http.StatusBadRequest)
 	}
-	if _, ok := billing_setting.GetWanTierPrice(info.OriginModelName, resolution); !ok {
-		return service.TaskErrorWrapper(fmt.Errorf("此模型暂不支持该分辨率: %s", raw), "unsupported_resolution", http.StatusBadRequest)
+	switch mode {
+	case billing_setting.BillingModeWan:
+		if _, ok := billing_setting.GetWanConfig(info.OriginModelName); !ok {
+			return nil
+		}
+		if _, ok := billing_setting.GetWanTierPrice(info.OriginModelName, resolution); !ok {
+			return service.TaskErrorWrapper(fmt.Errorf("此模型暂不支持该分辨率: %s", raw), "unsupported_resolution", http.StatusBadRequest)
+		}
+	case billing_setting.BillingModeHappyWan:
+		if _, ok := billing_setting.GetHappyWanConfig(info.OriginModelName); !ok {
+			return nil
+		}
+		if _, ok := billing_setting.GetHappyWanTierPrice(info.OriginModelName, resolution); !ok {
+			return service.TaskErrorWrapper(fmt.Errorf("此模型暂不支持该分辨率: %s", raw), "unsupported_resolution", http.StatusBadRequest)
+		}
 	}
 	info.WanResolution = resolution
 	return nil
+}
+
+// resolveWanTierResolution 把用户显式指定的分辨率归一化为计费档键：
+// happywan 的 4K + dynamic_range=hdr 归入独立的 4k-hdr 档；非 happywan 模型族
+// 不做 HDR 映射，保持既有 wan 模型的档位解析行为不变。
+func resolveWanTierResolution(happyWan bool, raw, dynamicRange string) (string, error) {
+	resolution, err := normalizeResolutionTier(raw)
+	if err != nil {
+		return "", err
+	}
+	if happyWan && resolution == "4k" && strings.EqualFold(strings.TrimSpace(dynamicRange), "hdr") {
+		resolution = HappyWanHDRResolution
+	}
+	return resolution, nil
+}
+
+// normalizeResolutionTier 把用户显式指定的分辨率归一化为档键：
+// size（如 1280*720）先映射为分辨率档，其余补 p 后缀（4k 特判）。
+func normalizeResolutionTier(raw string) (string, error) {
+	resolution := strings.ToLower(strings.TrimSpace(raw))
+	if strings.Contains(resolution, "*") {
+		mapped, err := sizeToResolution(resolution)
+		if err != nil {
+			return "", err
+		}
+		return strings.ToLower(mapped), nil
+	}
+	if !strings.HasSuffix(resolution, "p") && resolution != "4k" {
+		resolution += "p"
+	}
+	return resolution, nil
 }
 
 // NormalizeWanBaseURL 归一化 DashScope base_url：去掉尾部斜杠与版本路径后缀
@@ -268,6 +333,11 @@ var (
 		"1632*1248",
 		"1248*1632",
 	}
+	size4k = []string{
+		"3840*2160",
+		"2160*3840",
+		"2880*2880",
+	}
 )
 
 func sizeToResolution(size string) (string, error) {
@@ -277,6 +347,8 @@ func sizeToResolution(size string) (string, error) {
 		return "720P", nil
 	} else if lo.Contains(size1080p, size) {
 		return "1080P", nil
+	} else if lo.Contains(size4k, size) {
+		return "4K", nil
 	}
 	return "", fmt.Errorf("invalid size: %s", size)
 }
@@ -351,6 +423,26 @@ func isWan27I2VModel(model string) bool {
 // 支持参考图/参考视频/参考音频输入，分辨率仅 480P/720P/1080P。
 func IsWan3Model(model string) bool {
 	return strings.HasPrefix(model, "wan3")
+}
+
+// HappyWanHDRResolution 是 happywan 4K HDR 输出的计费档键（仅 resolution=4K 且
+// dynamic_range=hdr 时命中）。
+const HappyWanHDRResolution = "4k-hdr"
+
+// HappyWanMaxDurationSeconds 是 happywan 上游允许的最大时长（秒）。
+// duration 是用户可控的计费乘数，超出上游上限的值必须提前拦截。
+const HappyWanMaxDurationSeconds = 45
+
+// IsHappyWanModel 判断 happywan 系列模型（happywan / happywan-prime / happywan-prime-us）。
+// 该系列与 wan3 共用官方 input.media 数组协议，但支持 4K 输出与更长的时长上限，
+// 且输入视频与生成视频分别计价。
+func IsHappyWanModel(model string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "happywan")
+}
+
+// usesMediaArrayProtocol 判断模型是否使用官方 input.media 数组协议（wan3 与 happywan 共用）。
+func usesMediaArrayProtocol(model string) bool {
+	return IsWan3Model(model) || IsHappyWanModel(model)
 }
 
 func firstNonEmpty(values ...string) string {
@@ -463,8 +555,8 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 			aliReq.Parameters.Size = req.Size
 		} else {
 			resolution := strings.ToUpper(req.Size)
-			// 支持 480p, 720p, 1080p 或 480P, 720P, 1080P
-			if !strings.HasSuffix(resolution, "P") {
+			// 支持 480p, 720p, 1080p 或 480P, 720P, 1080P；4K 没有 p 后缀
+			if resolution != "4K" && !strings.HasSuffix(resolution, "P") {
 				resolution = resolution + "P"
 			}
 			aliReq.Parameters.Resolution = resolution
@@ -525,30 +617,39 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 		return nil, errors.New("can't change model with metadata")
 	}
 
+	// happywan 专属参数对其它模型族上游不识别：metadata 里携带时保持既有行为（不透传），
+	// 避免既有 wan2.x/wan3 请求因新增字段被上游拒绝。
+	if !IsHappyWanModel(aliReq.Model) && !IsHappyWanModel(req.Model) {
+		aliReq.Parameters.DynamicRange = ""
+		aliReq.Parameters.ReferenceTaskType = ""
+		aliReq.Parameters.ReturnLastFrame = nil
+		aliReq.Parameters.OutputFormat = ""
+	}
+
 	// metadata 可绕过顶层时长校验：duration 是计费乘数，必须强制上下界。
-	// -1 是 wan3 智能时长的合法值（预扣按 5 秒估算，结算按上游真实时长），
+	// -1 是 wan3/happywan 智能时长的合法值（预扣按 5 秒估算，结算按上游真实时长），
 	// 其余模型不支持智能时长，归入默认 5 秒。
 	// 模型映射可能把 wan3 映射为别名（或反向），协议判定同时看原始与上游模型名。
-	wan3 := IsWan3Model(aliReq.Model) || IsWan3Model(req.Model)
+	mediaProtocol := usesMediaArrayProtocol(aliReq.Model) || usesMediaArrayProtocol(req.Model)
 	if aliReq.Parameters.Duration > relaycommon.MaxTaskDurationSeconds || aliReq.Parameters.Duration < -1 {
 		return nil, fmt.Errorf("duration must be -1 (smart duration) or between 0 and %d", relaycommon.MaxTaskDurationSeconds)
 	}
 	if aliReq.Parameters.Duration <= 0 {
-		if aliReq.Parameters.Duration == -1 && wan3 {
+		if aliReq.Parameters.Duration == -1 && mediaProtocol {
 			// 保留 -1 透传上游智能时长
 		} else {
 			aliReq.Parameters.Duration = 5
 		}
 	}
-	if !wan3 {
-		// ratio 仅 wan3 支持，legacy 模型发送会被上游拒绝
+	if !mediaProtocol {
+		// ratio 仅 wan3/happywan 支持，legacy 模型发送会被上游拒绝
 		aliReq.Parameters.Ratio = ""
 	}
 
 	if err := normalizeWan27I2VInput(aliReq, req); err != nil {
 		return nil, err
 	}
-	if err := normalizeWan3Input(aliReq, req); err != nil {
+	if err := normalizeMediaArrayInput(aliReq, req); err != nil {
 		return nil, err
 	}
 
@@ -578,10 +679,16 @@ func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInf
 	otherRatios := map[string]float64{
 		"seconds": float64(min(seconds, relaycommon.MaxTaskDurationSeconds)),
 	}
-	// wan 按秒档价模式：档价已在 ModelPriceHelperPerCall 中按每秒绝对单价计费，
+	// wan / happywan 按秒档价模式：档价已在 ModelPriceHelperPerCall 中按每秒绝对单价计费，
 	// 只注入 seconds 倍率，不再叠加 legacy 分辨率相对倍率。
-	if billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeWan {
+	mode := billing_setting.GetBillingMode(info.OriginModelName)
+	if mode == billing_setting.BillingModeWan {
 		if _, ok := billing_setting.GetWanConfig(info.OriginModelName); ok {
+			return otherRatios
+		}
+	}
+	if mode == billing_setting.BillingModeHappyWan {
+		if _, ok := billing_setting.GetHappyWanConfig(info.OriginModelName); ok {
 			return otherRatios
 		}
 	}
@@ -606,11 +713,27 @@ func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, taskResult *rela
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.OriginModelName != "" {
 		modelName = bc.OriginModelName
 	}
-	if billing_setting.GetBillingMode(modelName) != billing_setting.BillingModeWan {
+	mode := billing_setting.GetBillingMode(modelName)
+	if mode != billing_setting.BillingModeWan && mode != billing_setting.BillingModeHappyWan {
 		return 0
 	}
 	resolution := strings.TrimSpace(taskResult.Resolution)
-	if resolution == "" || taskResult.Duration <= 0 {
+	if resolution == "" {
+		return 0
+	}
+	if mode == billing_setting.BillingModeHappyWan {
+		tier, ok := billing_setting.GetHappyWanTierPrice(modelName, resolution)
+		if !ok {
+			return 0
+		}
+		inputSeconds, outputSeconds := service.ResolveHappyWanSeconds(taskResult)
+		quota, ok := service.ComputeTaskQuotaByInputOutputSeconds(task, inputSeconds, outputSeconds, tier.Input, tier.Output)
+		if !ok || quota <= 0 {
+			return 0
+		}
+		return quota
+	}
+	if taskResult.Duration <= 0 {
 		return 0
 	}
 	tierPrice, ok := billing_setting.GetWanTierPrice(modelName, resolution)
@@ -728,13 +851,19 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 		// wan 按秒结算依据：实际输出分辨率（SR）与计费时长（duration，可为浮点）
 		if aliResp.Usage != nil {
 			if sr := int(aliResp.Usage.SR); sr > 0 {
-				if sr >= 2160 {
+				switch {
+				case sr >= 2160 && strings.EqualFold(aliResp.Usage.DynamicRange, "hdr"):
+					taskResult.Resolution = HappyWanHDRResolution
+				case sr >= 2160:
 					taskResult.Resolution = "4k"
-				} else {
+				default:
 					taskResult.Resolution = fmt.Sprintf("%dp", sr)
 				}
 			}
 			taskResult.Duration = float64(aliResp.Usage.Duration)
+			// happywan 输入/输出分别计价：上游未返回拆分时长时由结算侧回退到总时长
+			taskResult.InputDuration = float64(aliResp.Usage.InputVideoDuration)
+			taskResult.OutputDuration = float64(aliResp.Usage.OutputVideoDuration)
 		}
 	case "FAILED", "CANCELED", "UNKNOWN":
 		taskResult.Status = model.TaskStatusFailure

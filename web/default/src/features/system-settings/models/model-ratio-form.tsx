@@ -57,6 +57,7 @@ type ModelFormValues = {
   BillingMode: string
   BillingExpr: string
   WanConfig: string
+  HappyWanConfig: string
   SeedanceConfig: string
   SeedreamConfig: string
 }
@@ -252,6 +253,7 @@ export const ModelRatioForm = memo(function ModelRatioForm({
               savedBillingMode={savedValues.BillingMode}
               savedBillingExpr={savedValues.BillingExpr}
               savedWanConfig={savedValues.WanConfig}
+              savedHappyWanConfig={savedValues.HappyWanConfig}
               savedSeedanceConfig={savedValues.SeedanceConfig}
               savedSeedreamConfig={savedValues.SeedreamConfig}
               modelPrice={form.watch('ModelPrice')}
@@ -265,6 +267,7 @@ export const ModelRatioForm = memo(function ModelRatioForm({
               billingMode={form.watch('BillingMode')}
               billingExpr={form.watch('BillingExpr')}
               wanConfig={form.watch('WanConfig')}
+              happyWanConfig={form.watch('HappyWanConfig')}
               seedanceConfig={form.watch('SeedanceConfig')}
               seedreamConfig={form.watch('SeedreamConfig')}
               onSave={handleSave}
@@ -274,6 +277,7 @@ export const ModelRatioForm = memo(function ModelRatioForm({
                   'billing_setting.billing_mode': 'BillingMode',
                   'billing_setting.billing_expr': 'BillingExpr',
                   'billing_setting.wan_config': 'WanConfig',
+                  'billing_setting.happywan_config': 'HappyWanConfig',
                   'billing_setting.seedance_config': 'SeedanceConfig',
                   'billing_setting.seedream_config': 'SeedreamConfig',
                 }

@@ -50,6 +50,7 @@ type arkTaskBody struct {
 	Resolution    string           `json:"resolution"`
 	Ratio         string           `json:"ratio"`
 	Duration      *dto.IntValue    `json:"duration"`
+	DynamicRange  string           `json:"dynamic_range"`
 	GenerateAudio *dto.BoolValue   `json:"generate_audio"`
 	Watermark     *dto.BoolValue   `json:"watermark"`
 }
@@ -66,7 +67,7 @@ func ConvertArkTaskBody(raw []byte) (unified []byte, isArk bool, err error) {
 		return nil, false, nil
 	}
 
-	wan3 := IsWan3Model(req.Model)
+	mediaProtocol := usesMediaArrayProtocol(req.Model)
 	wan27 := isWan27I2VModel(req.Model)
 
 	var texts, images []string
@@ -87,11 +88,11 @@ func ConvertArkTaskBody(raw []byte) (unified []byte, isArk bool, err error) {
 				continue
 			}
 			images = append(images, u)
-			if wan3 || wan27 {
+			if mediaProtocol || wan27 {
 				mediaType := "first_frame"
 				if item.Role == "last_frame" {
 					mediaType = "last_frame"
-				} else if wan3 && item.Role == "reference_image" {
+				} else if mediaProtocol && item.Role == "reference_image" {
 					mediaType = "reference_image"
 				}
 				media = append(media, AliVideoMedia{Type: mediaType, URL: u})
@@ -104,7 +105,7 @@ func ConvertArkTaskBody(raw []byte) (unified []byte, isArk bool, err error) {
 			if u == "" {
 				continue
 			}
-			if !wan3 {
+			if !mediaProtocol {
 				return nil, true, fmt.Errorf("%s 不支持参考视频输入", req.Model)
 			}
 			media = append(media, AliVideoMedia{Type: "reference_video", URL: u})
@@ -116,7 +117,7 @@ func ConvertArkTaskBody(raw []byte) (unified []byte, isArk bool, err error) {
 			if u == "" {
 				continue
 			}
-			if wan3 {
+			if mediaProtocol {
 				media = append(media, AliVideoMedia{Type: "reference_audio", URL: u})
 			} else if wan27 {
 				media = append(media, AliVideoMedia{Type: "driving_audio", URL: u})
@@ -125,8 +126,8 @@ func ConvertArkTaskBody(raw []byte) (unified []byte, isArk bool, err error) {
 			}
 		}
 	}
-	if wan3 {
-		if err := validateWan3Media(media); err != nil {
+	if mediaProtocol {
+		if err := validateMediaArray(media); err != nil {
 			return nil, true, err
 		}
 	}
@@ -164,6 +165,10 @@ func ConvertArkTaskBody(raw []byte) (unified []byte, isArk bool, err error) {
 	}
 	if ratio := strings.TrimSpace(req.Ratio); ratio != "" {
 		parameters["ratio"] = ratio
+	}
+	// dynamic_range 是 happywan 专属参数，其它模型族不透传（保持既有行为）。
+	if dynamicRange := strings.TrimSpace(req.DynamicRange); dynamicRange != "" && IsHappyWanModel(req.Model) {
+		parameters["dynamic_range"] = dynamicRange
 	}
 	if req.GenerateAudio != nil {
 		parameters["audio"] = bool(*req.GenerateAudio)
@@ -231,10 +236,10 @@ func BuildOfficialWanBody(unifiedBody []byte, info *relaycommon.RelayInfo) ([]by
 	return common.Marshal(aliReq)
 }
 
-// validateWan3Media 按官方文档校验 wan3.0 media 数组：
+// validateMediaArray 按官方文档校验 input.media 数组（wan3 / happywan 共用）：
 // first_frame/last_frame 各 ≤1，reference_image ≤10，reference_video/reference_audio 各 ≤5，
 // file/link 各 ≤1；首尾帧与参考素材互斥，file 与 link 互斥。
-func validateWan3Media(media []AliVideoMedia) error {
+func validateMediaArray(media []AliVideoMedia) error {
 	counts := map[string]int{}
 	hasFrame, hasReference, hasFile, hasLink := false, false, false, false
 	for _, item := range media {
@@ -251,7 +256,7 @@ func validateWan3Media(media []AliVideoMedia) error {
 		case "link":
 			hasLink = true
 		default:
-			return fmt.Errorf("wan3.0 不支持的媒体类型: %s", item.Type)
+			return fmt.Errorf("不支持的媒体类型: %s", item.Type)
 		}
 		counts[item.Type]++
 	}
@@ -262,23 +267,26 @@ func validateWan3Media(media []AliVideoMedia) error {
 	}
 	for mediaType, count := range counts {
 		if count > limits[mediaType] {
-			return fmt.Errorf("wan3.0 %s 输入数量超过上限 %d", mediaType, limits[mediaType])
+			return fmt.Errorf("%s 输入数量超过上限 %d", mediaType, limits[mediaType])
 		}
 	}
 	if hasFrame && hasReference {
-		return fmt.Errorf("wan3.0 首尾帧与参考素材不能同时使用")
+		return fmt.Errorf("首尾帧与参考素材不能同时使用")
 	}
 	if hasFile && hasLink {
-		return fmt.Errorf("wan3.0 file 与 link 不能同时使用")
+		return fmt.Errorf("file 与 link 不能同时使用")
 	}
 	return nil
 }
 
-// normalizeWan3Input 把 wan3 请求归一化为官方 input.media 数组协议：
-// 未显式提供 media 时从 legacy 图片/音频字段组装，随后清除 legacy 字段
-// （wan3 上游不识别 img_url 等旧字段）。文生视频允许无 media。
-func normalizeWan3Input(aliReq *AliVideoRequest, req relaycommon.TaskSubmitReq) error {
-	if !IsWan3Model(aliReq.Model) && !IsWan3Model(req.Model) {
+// normalizeMediaArrayInput 把使用 input.media 数组协议的请求（wan3 / happywan）
+// 归一化为官方协议：未显式提供 media 时从 legacy 图片/音频字段组装，随后清除 legacy 字段
+// （上游不识别 img_url 等旧字段）。文生视频允许无 media。
+// 分辨率与时长上限按模型族区分：wan3 仅 480P/720P/1080P、时长 -1 或 2-30；
+// happywan 额外支持 4K（且仅 4K 可开 HDR）、时长 -1 或 2-45。
+func normalizeMediaArrayInput(aliReq *AliVideoRequest, req relaycommon.TaskSubmitReq) error {
+	happyWan := IsHappyWanModel(aliReq.Model) || IsHappyWanModel(req.Model)
+	if !happyWan && !IsWan3Model(aliReq.Model) && !IsWan3Model(req.Model) {
 		return nil
 	}
 
@@ -296,11 +304,11 @@ func normalizeWan3Input(aliReq *AliVideoRequest, req relaycommon.TaskSubmitReq) 
 			aliReq.Input.Media = append(aliReq.Input.Media, AliVideoMedia{Type: "reference_audio", URL: audioURL})
 		}
 	}
-	if err := validateWan3Media(aliReq.Input.Media); err != nil {
+	if err := validateMediaArray(aliReq.Input.Media); err != nil {
 		return err
 	}
 
-	// size（如 1280*720）映射为分辨率档，wan3 不接受具体尺寸
+	// size（如 1280*720）映射为分辨率档，上游不接受具体尺寸
 	if aliReq.Parameters.Size != "" {
 		resolution, err := sizeToResolution(aliReq.Parameters.Size)
 		if err != nil {
@@ -309,11 +317,26 @@ func normalizeWan3Input(aliReq *AliVideoRequest, req relaycommon.TaskSubmitReq) 
 		aliReq.Parameters.Resolution = resolution
 		aliReq.Parameters.Size = ""
 	}
-	if res := aliReq.Parameters.Resolution; res != "" && res != "480P" && res != "720P" && res != "1080P" {
-		return fmt.Errorf("wan3.0 仅支持 480P/720P/1080P 分辨率: %s", res)
+	res := aliReq.Parameters.Resolution
+	if res != "" {
+		supported := res == "480P" || res == "720P" || res == "1080P"
+		if happyWan && res == "4K" {
+			supported = true
+		}
+		if !supported {
+			return fmt.Errorf("%s 不支持该分辨率: %s", aliReq.Model, res)
+		}
+		if happyWan && strings.EqualFold(aliReq.Parameters.DynamicRange, "hdr") && res != "4K" {
+			return fmt.Errorf("dynamic_range=hdr 仅在 4K 分辨率下可用")
+		}
 	}
-	if aliReq.Parameters.Duration != -1 && (aliReq.Parameters.Duration < 2 || aliReq.Parameters.Duration > 30) {
-		return fmt.Errorf("wan3.0 duration must be -1 (smart duration) or between 2 and 30")
+
+	maxDuration := 30
+	if happyWan {
+		maxDuration = HappyWanMaxDurationSeconds
+	}
+	if aliReq.Parameters.Duration != -1 && (aliReq.Parameters.Duration < 2 || aliReq.Parameters.Duration > maxDuration) {
+		return fmt.Errorf("%s duration must be -1 (smart duration) or between 2 and %d", aliReq.Model, maxDuration)
 	}
 
 	aliReq.Input.ImgURL = ""

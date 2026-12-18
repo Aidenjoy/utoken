@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay/channel/task/ali"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/config"
@@ -357,21 +358,122 @@ func TestValidateArkContentBody(t *testing.T) {
 	}
 }
 
-// EstimateBilling 注入 seconds 倍率：-1 智能时长/未指定按 5 秒预估，超大值截断到上界。
+// happyWanBillingFixture 注入 happywan 输入/输出按秒计费配置：
+// 1080p 输入 $1.08/s、输出 $1.8/s；480p 输入 0（只计生成视频）；720p 输出 0（该档不支持）；
+// 4k-hdr 独立档；4k 未配置，验证 4k-hdr 回落。
+func happyWanBillingFixture(t *testing.T) {
+	t.Helper()
+	saved := map[string]string{}
+	require.NoError(t, config.GlobalConfig.SaveToDB(func(key, value string) error {
+		saved[key] = value
+		return nil
+	}))
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(saved))
+	})
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode":    `{"happywan-settle-model":"happywan"}`,
+		"billing_setting.happywan_config": `{"happywan-settle-model":"{\"480p\":{\"input\":0,\"output\":0.3},\"720p\":{\"input\":0.54,\"output\":0},\"1080p\":{\"input\":1.08,\"output\":1.8},\"4k-hdr\":{\"input\":1.98,\"output\":3.8}}"}`,
+		"group_ratio_setting.group_ratio": `{"default":1}`,
+	}))
+}
+
+// happywan 请求边界：4K 仅 happywan 可用、HDR 仅 4K 可用、时长上限 45 秒，
+// 且未配置输出单价的分辨率档必须提前 400（避免提交上游后才失败与错误预扣费）。
+func TestValidateHappyWanRequest(t *testing.T) {
+	happyWanBillingFixture(t)
+
+	tests := []struct {
+		name    string
+		body    string
+		wantErr bool
+		wantRes string
+	}{
+		{
+			name:    "1080p accepted",
+			body:    `{"model":"happywan-settle-model","input":{"prompt":"p"},"parameters":{"resolution":"1080P"}}`,
+			wantRes: "1080p",
+		},
+		{
+			name:    "4k hdr maps to dedicated tier",
+			body:    `{"model":"happywan-settle-model","input":{"prompt":"p"},"parameters":{"resolution":"4K","dynamic_range":"hdr"}}`,
+			wantRes: "4k-hdr",
+		},
+		{
+			name:    "4k without hdr rejected (tier not configured)",
+			body:    `{"model":"happywan-settle-model","input":{"prompt":"p"},"parameters":{"resolution":"4k"}}`,
+			wantErr: true,
+		},
+		{
+			name:    "hdr below 4k rejected",
+			body:    `{"model":"happywan-settle-model","input":{"prompt":"p"},"parameters":{"resolution":"1080p","dynamic_range":"hdr"}}`,
+			wantErr: true,
+		},
+		{
+			name:    "tier with zero output price rejected",
+			body:    `{"model":"happywan-settle-model","input":{"prompt":"p"},"parameters":{"resolution":"720p"}}`,
+			wantErr: true,
+		},
+		{
+			name:    "duration at happywan cap accepted",
+			body:    `{"model":"happywan-settle-model","input":{"prompt":"p"},"parameters":{"duration":45}}`,
+			wantRes: "",
+		},
+		{
+			name:    "duration above happywan cap rejected",
+			body:    `{"model":"happywan-settle-model","input":{"prompt":"p"},"parameters":{"duration":46}}`,
+			wantErr: true,
+		},
+		{
+			name:    "wan3 4k rejected",
+			body:    `{"model":"wan3.0-video","input":{"prompt":"p"},"parameters":{"resolution":"4k"}}`,
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newTestContext(t, http.MethodPost, "/api/v1/services/aigc/video-generation/video-synthesis", tt.body)
+			a := &TaskAdaptor{}
+			info := newWanRelayInfo()
+			info.OriginModelName = "happywan-settle-model"
+			taskErr := a.ValidateRequestAndSetAction(c, info)
+			if tt.wantErr {
+				require.NotNil(t, taskErr)
+				assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+				return
+			}
+			require.Nil(t, taskErr)
+			assert.Equal(t, tt.wantRes, a.resolution)
+			assert.Equal(t, tt.wantRes, info.WanResolution)
+		})
+	}
+}
+
+// EstimateBilling 注入 seconds 倍率：-1 智能时长/未指定按 5 秒预估，超大值截断到上界；
+// happywan 上限收紧到 45 秒。
 func TestEstimateBillingSeconds(t *testing.T) {
 	tests := []struct {
+		name     string
+		model    string
 		duration int
 		want     float64
 	}{
-		{5, 5},
-		{15, 15},
-		{-1, 5},
-		{0, 5},
-		{relaycommon.MaxTaskDurationSeconds + 1, float64(relaycommon.MaxTaskDurationSeconds)},
+		{"wan 5s", "wan3.0-video", 5, 5},
+		{"wan 15s", "wan3.0-video", 15, 15},
+		{"wan smart duration", "wan3.0-video", -1, 5},
+		{"wan unspecified", "wan3.0-video", 0, 5},
+		{"wan oversized clamped", "wan3.0-video", relaycommon.MaxTaskDurationSeconds + 1, float64(relaycommon.MaxTaskDurationSeconds)},
+		{"happywan at cap", "happywan", ali.HappyWanMaxDurationSeconds, float64(ali.HappyWanMaxDurationSeconds)},
+		{"happywan above cap clamped", "happywan", relaycommon.MaxTaskDurationSeconds, float64(ali.HappyWanMaxDurationSeconds)},
 	}
 	for _, tt := range tests {
-		a := &TaskAdaptor{duration: tt.duration}
-		assert.Equal(t, map[string]float64{"seconds": tt.want}, a.EstimateBilling(nil, nil))
+		t.Run(tt.name, func(t *testing.T) {
+			a := &TaskAdaptor{duration: tt.duration}
+			info := newWanRelayInfo()
+			info.OriginModelName = tt.model
+			assert.Equal(t, map[string]float64{"seconds": tt.want}, a.EstimateBilling(nil, info))
+		})
 	}
 }
 

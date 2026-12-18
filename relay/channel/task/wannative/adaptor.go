@@ -67,16 +67,18 @@ type submitProbe struct {
 		} `json:"media"`
 	} `json:"input"`
 	Parameters *struct {
-		Resolution string        `json:"resolution"`
-		Duration   *dto.IntValue `json:"duration"`
+		Resolution   string        `json:"resolution"`
+		Duration     *dto.IntValue `json:"duration"`
+		DynamicRange string        `json:"dynamic_range"`
 	} `json:"parameters"`
 	// 方舟 content 协议字段（Playground 同源客户端）
 	Content []struct {
 		Type string `json:"type"`
 		Role string `json:"role"`
 	} `json:"content"`
-	Resolution string        `json:"resolution"`
-	Duration   *dto.IntValue `json:"duration"`
+	Resolution   string        `json:"resolution"`
+	Duration     *dto.IntValue `json:"duration"`
+	DynamicRange string        `json:"dynamic_range"`
 }
 
 // ValidateRequestAndSetAction 对原始请求体做最小校验：model 必填；duration 是
@@ -106,47 +108,55 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	if len(req.Content) > 0 {
 		a.arkContent = true
 		for _, item := range req.Content {
-			if item.Type == "video_url" && !ali.IsWan3Model(req.Model) {
-				// 仅 wan3 支持参考视频；其余模型静默丢弃会生成与用户预期不符的视频。
+			if item.Type == "video_url" && !ali.IsWan3Model(req.Model) && !ali.IsHappyWanModel(req.Model) {
+				// 仅 wan3 / happywan 支持参考视频；其余模型静默丢弃会生成与用户预期不符的视频。
 				return service.TaskErrorWrapperLocal(fmt.Errorf("%s 不支持参考视频输入", req.Model), "unsupported_input", http.StatusBadRequest)
 			}
 		}
 		if req.Duration != nil {
 			duration := int(*req.Duration)
-			if taskErr := validateDuration(duration); taskErr != nil {
+			if taskErr := validateDuration(req.Model, duration); taskErr != nil {
 				return taskErr
 			}
 			a.duration = duration
 		}
-		a.resolution = normalizeResolution(req.Resolution)
+		if taskErr := a.setResolution(req.Model, req.Resolution, req.DynamicRange); taskErr != nil {
+			return taskErr
+		}
 	} else {
 		if req.Input == nil || (strings.TrimSpace(req.Input.Prompt) == "" && strings.TrimSpace(req.Input.ImgURL) == "" && len(req.Input.Media) == 0) {
 			return service.TaskErrorWrapperLocal(errors.New("input.prompt is required"), "invalid_request", http.StatusBadRequest)
 		}
+		rawResolution, dynamicRange := "", ""
 		if req.Parameters != nil {
 			if req.Parameters.Duration != nil {
 				duration := int(*req.Parameters.Duration)
-				if taskErr := validateDuration(duration); taskErr != nil {
+				if taskErr := validateDuration(req.Model, duration); taskErr != nil {
 					return taskErr
 				}
 				a.duration = duration
 			}
-			a.resolution = normalizeResolution(req.Parameters.Resolution)
+			rawResolution = req.Parameters.Resolution
+			dynamicRange = req.Parameters.DynamicRange
 		}
-	}
-	// wan3 上游仅支持 480P/720P/1080P，提前拦截避免提交上游后才失败
-	if ali.IsWan3Model(req.Model) && a.resolution != "" && a.resolution != "480p" && a.resolution != "720p" && a.resolution != "1080p" {
-		return service.TaskErrorWrapperLocal(fmt.Errorf("wan3.0 仅支持 480P/720P/1080P 分辨率: %s", a.resolution), "unsupported_resolution", http.StatusBadRequest)
+		if taskErr := a.setResolution(req.Model, rawResolution, dynamicRange); taskErr != nil {
+			return taskErr
+		}
 	}
 	return a.validateWanResolution(info)
 }
 
 // validateDuration 校验时长边界：-1 是 wan 智能时长的合法值（输出时长由上游决定），
 // 其余负值与超大值作为用户可控计费乘数必须拒绝（计费安全不变量）。
-func validateDuration(duration int) *dto.TaskError {
-	if duration < -1 || duration > relaycommon.MaxTaskDurationSeconds {
+// happywan 上游仅接受 -1 或 2-45 秒，超出上限的值提前拦截。
+func validateDuration(model string, duration int) *dto.TaskError {
+	maxDuration := relaycommon.MaxTaskDurationSeconds
+	if ali.IsHappyWanModel(model) {
+		maxDuration = ali.HappyWanMaxDurationSeconds
+	}
+	if duration < -1 || duration > maxDuration {
 		return service.TaskErrorWrapperLocal(
-			fmt.Errorf("duration must be -1 (smart duration) or between 0 and %d, got %d", relaycommon.MaxTaskDurationSeconds, duration),
+			fmt.Errorf("duration must be -1 (smart duration) or between 0 and %d, got %d", maxDuration, duration),
 			"invalid_request", http.StatusBadRequest)
 	}
 	return nil
@@ -164,7 +174,35 @@ func normalizeResolution(raw string) string {
 	return res
 }
 
-// validateWanResolution wan 按秒档价模式：显式指定了未配置单价的分辨率档时
+// setResolution 归一化分辨率档并做模型族支持性校验：wan3 仅 480p/720p/1080p；
+// happywan 额外支持 4k，且仅 4k 可开 HDR（4k + dynamic_range=hdr 归入 4k-hdr 计费档）。
+// 未指定分辨率时留空，预扣按已配置最高档兜底，结算按上游真实分辨率重算。
+func (a *TaskAdaptor) setResolution(model, raw, dynamicRange string) *dto.TaskError {
+	resolution := normalizeResolution(raw)
+	if resolution == "" {
+		a.resolution = ""
+		return nil
+	}
+	if ali.IsHappyWanModel(model) {
+		if strings.EqualFold(strings.TrimSpace(dynamicRange), "hdr") {
+			if resolution != "4k" {
+				return service.TaskErrorWrapperLocal(errors.New("dynamic_range=hdr 仅在 4K 分辨率下可用"), "unsupported_resolution", http.StatusBadRequest)
+			}
+			resolution = ali.HappyWanHDRResolution
+		}
+		if resolution != "480p" && resolution != "720p" && resolution != "1080p" && resolution != "4k" && resolution != ali.HappyWanHDRResolution {
+			return service.TaskErrorWrapperLocal(fmt.Errorf("%s 不支持该分辨率: %s", model, raw), "unsupported_resolution", http.StatusBadRequest)
+		}
+	} else if ali.IsWan3Model(model) {
+		if resolution != "480p" && resolution != "720p" && resolution != "1080p" {
+			return service.TaskErrorWrapperLocal(fmt.Errorf("wan3.0 仅支持 480P/720P/1080P 分辨率: %s", raw), "unsupported_resolution", http.StatusBadRequest)
+		}
+	}
+	a.resolution = resolution
+	return nil
+}
+
+// validateWanResolution wan / happywan 按秒档价模式：显式指定了未配置单价的分辨率档时
 // 返回 400，避免提交上游后才失败与错误预扣费；分辨率落入 info 供预扣按档计费。
 // 未指定分辨率时留空，预扣按已配置最高档兜底，结算按上游真实分辨率重算。
 func (a *TaskAdaptor) validateWanResolution(info *relaycommon.RelayInfo) *dto.TaskError {
@@ -172,14 +210,21 @@ func (a *TaskAdaptor) validateWanResolution(info *relaycommon.RelayInfo) *dto.Ta
 	if a.resolution == "" {
 		return nil
 	}
-	if billing_setting.GetBillingMode(info.OriginModelName) != billing_setting.BillingModeWan {
-		return nil
-	}
-	if _, ok := billing_setting.GetWanConfig(info.OriginModelName); !ok {
-		return nil
-	}
-	if _, ok := billing_setting.GetWanTierPrice(info.OriginModelName, a.resolution); !ok {
-		return service.TaskErrorWrapperLocal(fmt.Errorf("此模型暂不支持该分辨率: %s", a.resolution), "unsupported_resolution", http.StatusBadRequest)
+	switch billing_setting.GetBillingMode(info.OriginModelName) {
+	case billing_setting.BillingModeWan:
+		if _, ok := billing_setting.GetWanConfig(info.OriginModelName); !ok {
+			return nil
+		}
+		if _, ok := billing_setting.GetWanTierPrice(info.OriginModelName, a.resolution); !ok {
+			return service.TaskErrorWrapperLocal(fmt.Errorf("此模型暂不支持该分辨率: %s", a.resolution), "unsupported_resolution", http.StatusBadRequest)
+		}
+	case billing_setting.BillingModeHappyWan:
+		if _, ok := billing_setting.GetHappyWanConfig(info.OriginModelName); !ok {
+			return nil
+		}
+		if _, ok := billing_setting.GetHappyWanTierPrice(info.OriginModelName, a.resolution); !ok {
+			return service.TaskErrorWrapperLocal(fmt.Errorf("此模型暂不支持该分辨率: %s", a.resolution), "unsupported_resolution", http.StatusBadRequest)
+		}
 	}
 	return nil
 }
@@ -199,13 +244,17 @@ func (a *TaskAdaptor) BuildRequestHeader(_ *gin.Context, req *http.Request, _ *r
 
 // EstimateBilling 注入 seconds 倍率：wan 按秒档价已在 ModelPriceHelperPerCall 中
 // 按每秒绝对单价计费。-1 智能时长/未指定按 5 秒预估，结算按上游真实时长重算。
-func (a *TaskAdaptor) EstimateBilling(_ *gin.Context, _ *relaycommon.RelayInfo) map[string]float64 {
+func (a *TaskAdaptor) EstimateBilling(_ *gin.Context, info *relaycommon.RelayInfo) map[string]float64 {
 	seconds := a.duration
 	if seconds <= 0 {
 		seconds = 5
 	}
+	maxSeconds := relaycommon.MaxTaskDurationSeconds
+	if ali.IsHappyWanModel(info.OriginModelName) {
+		maxSeconds = ali.HappyWanMaxDurationSeconds
+	}
 	return map[string]float64{
-		"seconds": float64(min(seconds, relaycommon.MaxTaskDurationSeconds)),
+		"seconds": float64(min(seconds, maxSeconds)),
 	}
 }
 

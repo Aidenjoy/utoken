@@ -228,6 +228,7 @@ export type ModelSettings = {
   'billing_setting.billing_mode': string
   'billing_setting.billing_expr': string
   'billing_setting.wan_config': string
+  'billing_setting.happywan_config': string
   'billing_setting.seedance_config': string
   'billing_setting.seedream_config': string
   'tool_price_setting.prices': string
@@ -285,6 +286,7 @@ export type BillingSettings = {
   'billing_setting.billing_mode': string
   'billing_setting.billing_expr': string
   'billing_setting.wan_config': string
+  'billing_setting.happywan_config': string
   'billing_setting.seedance_config': string
   'billing_setting.seedream_config': string
   'billing_setting.public_discount': number
@@ -425,6 +427,7 @@ export type RatioType =
   | 'billing_mode'
   | 'billing_expr'
   | 'wan_config'
+  | 'happywan_config'
   | 'seedance_config'
   | 'seedream_config'
 

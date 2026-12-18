@@ -50,6 +50,7 @@ export const SYNC_FIELD_ORDER: RatioType[] = [
   'billing_mode',
   'billing_expr',
   'wan_config',
+  'happywan_config',
   'seedance_config',
   'seedream_config',
 ]

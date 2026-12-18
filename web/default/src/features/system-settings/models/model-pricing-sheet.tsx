@@ -66,25 +66,31 @@ import { cn } from '@/lib/utils'
 import {
   EMPTY_LANE_ENABLED,
   EMPTY_LANE_PRICES,
+  HAPPYWAN_RESOLUTIONS,
   SEEDANCE_RESOLUTIONS,
   WAN_RESOLUTIONS,
   buildPreviewRows,
   createInitialLaneState,
   createModelPricingSchema,
+  emptyHappyWanPrices,
   emptySeedancePrices,
   emptySeedreamPrices,
   emptyWanPrices,
   hasValue,
   laneConfigs,
   numericDraftRegex,
+  parseHappyWanConfig,
   parseSeedanceConfig,
   parseSeedreamConfig,
   parseWanConfig,
   ratioFieldByLane,
+  serializeHappyWanConfig,
   serializeSeedanceConfig,
   serializeSeedreamConfig,
   serializeWanConfig,
   toNumberOrNull,
+  type HappyWanPriceForm,
+  type HappyWanResolution,
   type LaneKey,
   type ModelPricingFormValues,
   type ModelRatioData,
@@ -120,6 +126,20 @@ type ModelPricingEditorPanelProps = Omit<
 
 export type ModelPricingEditorPanelHandle = {
   commitDraft: () => Promise<ModelRatioData | null>
+}
+
+// 已保存的计费模式回显为编辑器页签；未识别或未设置时按是否有固定价回退。
+function resolvePricingMode(editData: ModelRatioData): PricingMode {
+  switch (editData.billingMode) {
+    case 'tiered_expr':
+    case 'wan':
+    case 'happywan':
+    case 'seedance':
+    case 'seedream':
+      return editData.billingMode
+    default:
+      return editData.price ? 'per-request' : 'per-token'
+  }
 }
 
 export const ModelPricingSheet = forwardRef<
@@ -181,6 +201,9 @@ export const ModelPricingEditorPanel = forwardRef<
     emptySeedreamPrices()
   )
   const [wanPrices, setWanPrices] = useState<WanPriceForm>(emptyWanPrices())
+  const [happyWanPrices, setHappyWanPrices] = useState<HappyWanPriceForm>(
+    emptyHappyWanPrices()
+  )
   const [editorReloadToken, setEditorReloadToken] = useState(0)
   const isEditMode = !!editData
 
@@ -214,24 +237,13 @@ export const ModelPricingEditorPanel = forwardRef<
         audioRatio: editData.audioRatio || '',
         audioCompletionRatio: editData.audioCompletionRatio || '',
       })
-      setPricingMode(
-        editData.billingMode === 'tiered_expr'
-          ? 'tiered_expr'
-          : editData.billingMode === 'wan'
-            ? 'wan'
-            : editData.billingMode === 'seedance'
-              ? 'seedance'
-              : editData.billingMode === 'seedream'
-                ? 'seedream'
-                : editData.price
-                  ? 'per-request'
-                  : 'per-token'
-      )
+      setPricingMode(resolvePricingMode(editData))
       setBillingExpr(editData.billingExpr || '')
       setRequestRuleExpr(editData.requestRuleExpr || '')
       setSeedancePrices(parseSeedanceConfig(editData.seedanceConfig))
       setSeedreamPrices(parseSeedreamConfig(editData.seedreamConfig))
       setWanPrices(parseWanConfig(editData.wanConfig))
+      setHappyWanPrices(parseHappyWanConfig(editData.happyWanConfig))
     } else {
       form.reset({
         name: '',
@@ -250,6 +262,7 @@ export const ModelPricingEditorPanel = forwardRef<
       setSeedancePrices(emptySeedancePrices())
       setSeedreamPrices(emptySeedreamPrices())
       setWanPrices(emptyWanPrices())
+      setHappyWanPrices(emptyHappyWanPrices())
     }
 
     setPromptPrice(nextLaneState.promptPrice)
@@ -409,6 +422,17 @@ export const ModelPricingEditorPanel = forwardRef<
     []
   )
 
+  const handleHappyWanPriceChange = useCallback(
+    (res: HappyWanResolution, field: 'input' | 'output', value: string) => {
+      if (!numericDraftRegex.test(value)) return
+      setHappyWanPrices((prev) => ({
+        ...prev,
+        [res]: { ...prev[res], [field]: value },
+      }))
+    },
+    []
+  )
+
   const watchedValues = form.watch()
   const previewRows = useMemo(
     () =>
@@ -423,10 +447,12 @@ export const ModelPricingEditorPanel = forwardRef<
         seedancePrices,
         seedreamPrices,
         wanPrices,
+        happyWanPrices,
         t
       ),
     [
       billingExpr,
+      happyWanPrices,
       laneEnabled,
       lanePrices,
       pricingMode,
@@ -540,6 +566,13 @@ export const ModelPricingEditorPanel = forwardRef<
         data.ratio = ''
       }
 
+      if (pricingMode === 'happywan') {
+        data.happyWanConfig = serializeHappyWanConfig(happyWanPrices)
+        // 档价即输入/输出每秒绝对单价，不依赖 ModelPrice/ModelRatio
+        data.price = ''
+        data.ratio = ''
+      }
+
       if (pricingMode === 'seedance') {
         data.seedanceConfig = serializeSeedanceConfig(seedancePrices)
         // 基准价（480p 不含视频）即 ModelRatio，后端据此换算档间倍率。
@@ -557,6 +590,7 @@ export const ModelPricingEditorPanel = forwardRef<
     },
     [
       billingExpr,
+      happyWanPrices,
       pricingMode,
       requestRuleExpr,
       seedancePrices,
@@ -653,7 +687,7 @@ export const ModelPricingEditorPanel = forwardRef<
                   onValueChange={handleModeChange}
                   className='gap-4'
                 >
-                  <TabsList className='grid w-full grid-cols-6'>
+                  <TabsList className='grid w-full grid-cols-7'>
                     <TabsTrigger value='per-token'>
                       {t('Per-token')}
                     </TabsTrigger>
@@ -664,6 +698,9 @@ export const ModelPricingEditorPanel = forwardRef<
                       {t('Expression')}
                     </TabsTrigger>
                     <TabsTrigger value='wan'>{t('Wan')}</TabsTrigger>
+                    <TabsTrigger value='happywan'>
+                      {t('HappyWan')}
+                    </TabsTrigger>
                     <TabsTrigger value='seedance'>{t('Seedance')}</TabsTrigger>
                     <TabsTrigger value='seedream'>{t('Seedream')}</TabsTrigger>
                   </TabsList>
@@ -800,6 +837,73 @@ export const ModelPricingEditorPanel = forwardRef<
                           </div>
                         ))}
                       </div>
+                      <FieldDescription>
+                        {t(
+                          'Resolutions left empty will be rejected with a 400 for this model.'
+                        )}
+                      </FieldDescription>
+                    </FieldGroup>
+                  </TabsContent>
+
+                  <TabsContent value='happywan' className='pt-0'>
+                    <FieldGroup className='gap-5'>
+                      <Field>
+                        <FieldLabel>
+                          {t('Per-second input/output resolution pricing')}
+                        </FieldLabel>
+                        <FieldDescription>
+                          {t(
+                            'Price per second for each resolution, split between the input (reference) video and the generated video. Billing uses the actual durations reported by the provider.'
+                          )}
+                        </FieldDescription>
+                      </Field>
+                      <div className='grid gap-3'>
+                        {HAPPYWAN_RESOLUTIONS.map((res) => (
+                          <div
+                            key={res}
+                            className='grid gap-3 rounded-lg border p-3 sm:grid-cols-[64px_1fr_1fr] sm:items-end'
+                          >
+                            <span className='text-sm font-medium'>{res}</span>
+                            <Field>
+                              <FieldLabel className='text-muted-foreground text-xs'>
+                                {t('Input price')}
+                              </FieldLabel>
+                              <PriceInput
+                                value={happyWanPrices[res].input}
+                                placeholder='0'
+                                onChange={(value) =>
+                                  handleHappyWanPriceChange(
+                                    res,
+                                    'input',
+                                    value
+                                  )
+                                }
+                              />
+                            </Field>
+                            <Field>
+                              <FieldLabel className='text-muted-foreground text-xs'>
+                                {t('Output price')}
+                              </FieldLabel>
+                              <PriceInput
+                                value={happyWanPrices[res].output}
+                                placeholder='0'
+                                onChange={(value) =>
+                                  handleHappyWanPriceChange(
+                                    res,
+                                    'output',
+                                    value
+                                  )
+                                }
+                              />
+                            </Field>
+                          </div>
+                        ))}
+                      </div>
+                      <FieldDescription>
+                        {t(
+                          'A resolution is enabled only when its output price is greater than 0. Leave the input price at 0 to bill the generated video only.'
+                        )}
+                      </FieldDescription>
                       <FieldDescription>
                         {t(
                           'Resolutions left empty will be rejected with a 400 for this model.'

@@ -849,8 +849,10 @@ type TaskInfo struct {
 	Progress         string  `json:"progress,omitempty"`
 	CompletionTokens int     `json:"completion_tokens,omitempty"` // 用于按倍率计费
 	TotalTokens      int     `json:"total_tokens,omitempty"`      // 用于按倍率计费
-	Resolution       string  `json:"resolution,omitempty"`        // 上游返回的实际输出分辨率，用于 seedance/wan 按分辨率结算
+	Resolution       string  `json:"resolution,omitempty"`        // 上游返回的实际输出分辨率，用于 seedance/wan/happywan 按分辨率结算
 	Duration         float64 `json:"duration,omitempty"`          // 上游返回的计费时长（秒，可为浮点），用于 wan 按秒结算
+	InputDuration    float64 `json:"input_duration,omitempty"`    // 上游返回的输入视频时长（秒），用于 happywan 输入/输出分别计价
+	OutputDuration   float64 `json:"output_duration,omitempty"`   // 上游返回的生成视频时长（秒），用于 happywan 输入/输出分别计价
 	FinishTime       int64   `json:"finish_time,omitempty"`       // 上游报告的终态时间（unix 秒），0 表示未知，结算时回退到本地检测时刻
 }
 

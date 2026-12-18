@@ -312,7 +312,7 @@ var channelSortColumns = map[string]string{
 // 仅影响列表默认展示顺序，不影响中转调度选型（见 ability.go）。
 var channelVideoModelKeywords = []string{
 	"seedance", "sora", "hailuo", "vidu", "kling", "jimeng", "dreamina", "veo", "wan-",
-	"hunyuanvideo", "pika", "video",
+	"happywan", "hunyuanvideo", "pika", "video",
 }
 
 var channelImageModelKeywords = []string{

@@ -48,7 +48,7 @@ type ChannelBillingFilter struct {
 // 共用同一套分类）保持一致：模式均为纯子串、视频优先于图片。修改时必须两处
 // 同步，否则同一模型在价格页与渠道账单会落进不同类型。
 var (
-	channelBillingVideoPatterns = []string{"seedance", "sora", "hailuo", "vidu", "kling", "jimeng", "dreamina", "veo", "wan-", "hunyuanvideo", "pika", "video"}
+	channelBillingVideoPatterns = []string{"seedance", "sora", "hailuo", "vidu", "kling", "jimeng", "dreamina", "veo", "wan-", "happywan", "hunyuanvideo", "pika", "video"}
 	channelBillingImagePatterns = []string{"seedream", "dall-e", "gpt-image", "cogview", "flux", "imagen", "stable-diffusion", "sdxl", "kolors", "qwen-image", "hunyuan-image", "step-1x", "ideogram", "recraft", "t2i", "image"}
 )
 
@@ -107,7 +107,7 @@ type ChannelBillingRecord struct {
 	// EstimatedCostQuota 为按渠道费率卡估算的正式（转商用后）上游成本（quota 口径）。
 	// 未配置该渠道价格时为 0 且 PriceConfigured=false，前端据此区分
 	// 「估算为 0」与「无法估算」，成本估算永远只是参考、token 才是对账主体。
-	EstimatedCostQuota int  `json:"estimated_cost_quota"`
+	EstimatedCostQuota int `json:"estimated_cost_quota"`
 	// TrialCostQuota 为测试期免费成本：行时间早于渠道转正截点（额度模式实际
 	// 转正时刻/时间模式配置时刻）的成本。展示按时间近似，边界请求的精确拆分
 	// 以渠道持久计数器为准（upstream_trial_cost/upstream_paid_cost）。
@@ -213,10 +213,10 @@ func fetchChannelBillingBuckets(filter ChannelBillingFilter) ([]channelBillingBu
 	}
 	var buckets []channelBillingBucket
 	err = channelBillingBaseQuery(filter, true).Select(
-		dayExpr+" AS bucket_day, channel_id, model_name, "+trialExpr+" AS is_trial, "+
-			"COUNT(*) AS request_count, "+
-			"SUM("+channelBillingTokenExpr("prompt_tokens", "upstream_prompt_tokens")+") AS prompt_tokens, "+
-			"SUM("+channelBillingTokenExpr("completion_tokens", "upstream_completion_tokens")+") AS completion_tokens",
+		dayExpr + " AS bucket_day, channel_id, model_name, " + trialExpr + " AS is_trial, " +
+			"COUNT(*) AS request_count, " +
+			"SUM(" + channelBillingTokenExpr("prompt_tokens", "upstream_prompt_tokens") + ") AS prompt_tokens, " +
+			"SUM(" + channelBillingTokenExpr("completion_tokens", "upstream_completion_tokens") + ") AS completion_tokens",
 	).Group(groupExpr).
 		Limit(channelBillingRowCap + 1).Find(&buckets).Error
 	if err != nil {

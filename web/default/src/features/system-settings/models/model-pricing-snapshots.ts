@@ -33,6 +33,7 @@ export type ModelPricingSnapshotInput = {
   billingMode: string
   billingExpr: string
   wanConfig: string
+  happyWanConfig: string
   seedanceConfig: string
   seedreamConfig: string
 }
@@ -51,6 +52,7 @@ export type ModelPricingSnapshot = {
   billingExpr?: string
   requestRuleExpr?: string
   wanConfig?: string
+  happyWanConfig?: string
   seedanceConfig?: string
   seedreamConfig?: string
   hasConflict: boolean
@@ -84,6 +86,7 @@ export const getModeLabel = (mode?: string) => {
   if (mode === 'per-request') return 'Per-request'
   if (mode === 'tiered_expr') return 'Expression'
   if (mode === 'wan') return 'Wan'
+  if (mode === 'happywan') return 'HappyWan'
   if (mode === 'seedance') return 'Seedance'
   if (mode === 'seedream') return 'Seedream'
   return 'Per-token'
@@ -91,10 +94,18 @@ export const getModeLabel = (mode?: string) => {
 
 export const getModeVariant = (
   mode?: string
-): 'warning' | 'info' | 'success' | 'purple' | 'teal' | 'orange' => {
+):
+  | 'warning'
+  | 'info'
+  | 'success'
+  | 'purple'
+  | 'teal'
+  | 'orange'
+  | 'violet' => {
   if (mode === 'per-request') return 'warning'
   if (mode === 'tiered_expr') return 'info'
   if (mode === 'wan') return 'orange'
+  if (mode === 'happywan') return 'violet'
   if (mode === 'seedance') return 'purple'
   if (mode === 'seedream') return 'teal'
   return 'success'
@@ -129,6 +140,22 @@ export const getPriceSummary = (
     const prices = Object.values(cfg ?? {}).filter(
       (price) => Number.isFinite(price) && price > 0
     )
+    if (prices.length === 0) return t('Unset price')
+    const min = Math.min(...prices)
+    const max = Math.max(...prices)
+    const range = min === max ? `$${min}` : `$${min}–$${max}`
+    return `${range} / ${t('second')}`
+  }
+  if (row.billingMode === 'happywan') {
+    const cfg = safeJsonParse<
+      Record<string, { input?: number; output?: number }>
+    >(row.happyWanConfig, { fallback: {}, silent: true })
+    const prices = Object.values(cfg ?? {})
+      .map((tier) => tier?.output)
+      .filter(
+        (price): price is number =>
+          typeof price === 'number' && Number.isFinite(price) && price > 0
+      )
     if (prices.length === 0) return t('Unset price')
     const min = Math.min(...prices)
     const max = Math.max(...prices)
@@ -189,6 +216,16 @@ export const getPriceDetail = (
       ? `${count} ${t('resolutions')} · ${t('Per-second pricing')}`
       : t('Per-second pricing')
   }
+  if (row.billingMode === 'happywan') {
+    const cfg = safeJsonParse<Record<string, unknown>>(row.happyWanConfig, {
+      fallback: {},
+      silent: true,
+    })
+    const count = cfg ? Object.keys(cfg).length : 0
+    return count > 0
+      ? `${count} ${t('resolutions')} · ${t('Per-second input/output pricing')}`
+      : t('Per-second input/output pricing')
+  }
   if (row.billingMode === 'seedream') {
     return t('Per-image pricing')
   }
@@ -232,6 +269,7 @@ export const buildModelSnapshots = ({
   billingMode,
   billingExpr,
   wanConfig,
+  happyWanConfig,
   seedanceConfig,
   seedreamConfig,
 }: ModelPricingSnapshotInput): ModelPricingSnapshot[] => {
@@ -279,6 +317,10 @@ export const buildModelSnapshots = ({
     fallback: {},
     context: 'wan config',
   })
+  const happyWanConfigMap = safeJsonParse<Record<string, string>>(
+    happyWanConfig,
+    { fallback: {}, context: 'happywan config' }
+  )
   const seedanceConfigMap = safeJsonParse<Record<string, string>>(
     seedanceConfig,
     { fallback: {}, context: 'seedance config' }
@@ -300,6 +342,7 @@ export const buildModelSnapshots = ({
     ...Object.keys(billingModeMap),
     ...Object.keys(billingExprMap),
     ...Object.keys(wanConfigMap),
+    ...Object.keys(happyWanConfigMap),
     ...Object.keys(seedanceConfigMap),
     ...Object.keys(seedreamConfigMap),
   ])
@@ -341,6 +384,23 @@ export const buildModelSnapshots = ({
         name,
         billingMode: 'wan',
         wanConfig: wanConfigMap[name] || '',
+        price,
+        ratio,
+        cacheRatio: cache,
+        createCacheRatio: createCache,
+        completionRatio: completion,
+        imageRatio: image,
+        audioRatio: audio,
+        audioCompletionRatio: audioCompletion,
+        hasConflict: false,
+      }
+    }
+
+    if (modeForModel === 'happywan') {
+      return {
+        name,
+        billingMode: 'happywan',
+        happyWanConfig: happyWanConfigMap[name] || '',
         price,
         ratio,
         cacheRatio: cache,
@@ -426,6 +486,7 @@ export const getSnapshotSignature = (snapshot?: ModelPricingSnapshot) => {
     billingExpr: snapshot.billingExpr || '',
     requestRuleExpr: snapshot.requestRuleExpr || '',
     wanConfig: snapshot.wanConfig || '',
+    happyWanConfig: snapshot.happyWanConfig || '',
     seedanceConfig: snapshot.seedanceConfig || '',
     seedreamConfig: snapshot.seedreamConfig || '',
   })

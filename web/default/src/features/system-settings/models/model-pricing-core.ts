@@ -45,6 +45,7 @@ export type PricingMode =
   | 'per-request'
   | 'tiered_expr'
   | 'wan'
+  | 'happywan'
   | 'seedance'
   | 'seedream'
 
@@ -84,6 +85,64 @@ export function serializeWanConfig(form: WanPriceForm): string {
     const price = toNumberOrNull(form[res])
     if (price === null || price <= 0) continue
     out[res] = price
+  }
+  return Object.keys(out).length > 0 ? JSON.stringify(out) : ''
+}
+
+// happywan：5 档分辨率（含 4K HDR）各一对输入/输出每秒单价（与按次 ModelPrice 同量纲）。
+// 输出单价 > 0 该档才生效（= 该分辨率支持）；输入单价允许为 0（不计输入时长）。
+// 编辑器以字符串持有输入，序列化为后端 {res: {input, output}} JSON。
+export const HAPPYWAN_RESOLUTIONS = [
+  '480p',
+  '720p',
+  '1080p',
+  '4k',
+  '4k-hdr',
+] as const
+export type HappyWanResolution = (typeof HAPPYWAN_RESOLUTIONS)[number]
+
+export type HappyWanPriceForm = Record<
+  HappyWanResolution,
+  { input: string; output: string }
+>
+
+export const emptyHappyWanPrices = (): HappyWanPriceForm =>
+  HAPPYWAN_RESOLUTIONS.reduce((acc, res) => {
+    acc[res] = { input: '', output: '' }
+    return acc
+  }, {} as HappyWanPriceForm)
+
+// parseHappyWanConfig / serializeHappyWanConfig 在编辑器的按分辨率字符串表单与
+// 后端 billing_setting.happywan_config[model] 存储的 JSON 之间双向映射。
+export function parseHappyWanConfig(raw?: string): HappyWanPriceForm {
+  const form = emptyHappyWanPrices()
+  const parsed = safeJsonParse<
+    Record<string, { input?: number; output?: number }>
+  >(raw, { fallback: {}, silent: true })
+  for (const res of HAPPYWAN_RESOLUTIONS) {
+    const tier = parsed?.[res]
+    if (!tier) continue
+    form[res] = {
+      input:
+        tier.input !== undefined && tier.input !== null
+          ? String(tier.input)
+          : '',
+      output:
+        tier.output !== undefined && tier.output !== null
+          ? String(tier.output)
+          : '',
+    }
+  }
+  return form
+}
+
+export function serializeHappyWanConfig(form: HappyWanPriceForm): string {
+  const out: Record<string, { input: number; output: number }> = {}
+  for (const res of HAPPYWAN_RESOLUTIONS) {
+    const output = toNumberOrNull(form[res]?.output)
+    if (output === null || output <= 0) continue
+    const input = toNumberOrNull(form[res]?.input)
+    out[res] = { input: input !== null && input > 0 ? input : 0, output }
   }
   return Object.keys(out).length > 0 ? JSON.stringify(out) : ''
 }
@@ -136,9 +195,11 @@ export type ModelRatioData = {
   billingMode?: PricingMode
   billingExpr?: string
   requestRuleExpr?: string
-  // wan/seedance/seedream 每模型配置的原始 JSON 字符串（对应
-  // billing_setting.wan_config[model] / seedance_config[model] / seedream_config[model] 的值）。
+  // wan/happywan/seedance/seedream 每模型配置的原始 JSON 字符串（对应
+  // billing_setting.wan_config[model] / happywan_config[model] /
+  // seedance_config[model] / seedream_config[model] 的值）。
   wanConfig?: string
+  happyWanConfig?: string
   seedanceConfig?: string
   seedreamConfig?: string
 }
@@ -355,6 +416,7 @@ export function buildPreviewRows(
   seedancePrices: SeedancePriceForm,
   seedreamPrices: SeedreamPriceForm,
   wanPrices: WanPriceForm,
+  happyWanPrices: HappyWanPriceForm,
   t: (key: string) => string
 ): PreviewRow[] {
   if (mode === 'wan') {
@@ -367,6 +429,23 @@ export function buildPreviewRows(
         key: res,
         label: res,
         value: price ? `$${price} / ${t('second')}` : t('Not supported'),
+      })
+    }
+    return rows
+  }
+
+  if (mode === 'happywan') {
+    const rows: PreviewRow[] = [
+      { key: 'mode', label: 'BillingMode', value: 'happywan' },
+    ]
+    for (const res of HAPPYWAN_RESOLUTIONS) {
+      const { input, output } = happyWanPrices[res]
+      rows.push({
+        key: res,
+        label: res,
+        value: output
+          ? `${t('Input')} $${input || '0'} · ${t('Output')} $${output} / ${t('second')}`
+          : t('Not supported'),
       })
     }
     return rows

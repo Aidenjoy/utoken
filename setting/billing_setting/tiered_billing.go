@@ -2,6 +2,7 @@ package billing_setting
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -16,24 +17,28 @@ const (
 	BillingModeRatio      = "ratio"
 	BillingModeTieredExpr = "tiered_expr"
 	BillingModeWan        = "wan"
+	BillingModeHappyWan   = "happywan"
 	BillingModeSeedance   = "seedance"
 	BillingModeSeedream   = "seedream"
 	BillingModeField      = "billing_mode"
 	BillingExprField      = "billing_expr"
 	WanConfigField        = "wan_config"
+	HappyWanConfigField   = "happywan_config"
 	SeedanceConfigField   = "seedance_config"
 	SeedreamConfigField   = "seedream_config"
 )
 
 // BillingSetting is managed by config.GlobalConfig.Register.
 // DB keys: billing_setting.billing_mode, billing_setting.billing_expr,
-// billing_setting.wan_config, billing_setting.seedance_config, billing_setting.seedream_config
+// billing_setting.wan_config, billing_setting.happywan_config,
+// billing_setting.seedance_config, billing_setting.seedream_config
 type BillingSetting struct {
 	BillingMode map[string]string `json:"billing_mode"`
 	BillingExpr map[string]string `json:"billing_expr"`
-	// WanConfig / SeedanceConfig / SeedreamConfig 的 value 为 JSON 字符串，读取时手动反序列化，
-	// 与 BillingExpr 同构，避免 config 框架处理嵌套结构。
+	// WanConfig / HappyWanConfig / SeedanceConfig / SeedreamConfig 的 value 为 JSON 字符串，
+	// 读取时手动反序列化，与 BillingExpr 同构，避免 config 框架处理嵌套结构。
 	WanConfig      map[string]string `json:"wan_config"`
+	HappyWanConfig map[string]string `json:"happywan_config"`
 	SeedanceConfig map[string]string `json:"seedance_config"`
 	SeedreamConfig map[string]string `json:"seedream_config"`
 	// PublicModelDiscounts 网站按模型折扣 (0,1]，1 = 不打折；键为精确模型名。
@@ -48,10 +53,20 @@ var billingSetting = BillingSetting{
 	BillingMode:          make(map[string]string),
 	BillingExpr:          make(map[string]string),
 	WanConfig:            make(map[string]string),
+	HappyWanConfig:       make(map[string]string),
 	SeedanceConfig:       make(map[string]string),
 	SeedreamConfig:       make(map[string]string),
 	PublicModelDiscounts: make(map[string]float64),
 	PublicDiscount:       1,
+}
+
+// HappyWanTierPrice 是 happywan 单模型单分辨率档的每秒单价（与按次 ModelPrice 同量纲）。
+// Input=输入视频（参考视频）每秒单价，Output=生成视频每秒单价。
+// 上游按 usage.input_video_duration / output_video_duration 分别计价，
+// 两者单价可以不同；输入单价允许为 0（表示该档不计输入时长）。
+type HappyWanTierPrice struct {
+	Input  float64 `json:"input"`
+	Output float64 `json:"output"`
 }
 
 // SeedanceResolutionPrice 是 seedance 单模型单分辨率档的单价（元/百万 token，
@@ -141,6 +156,78 @@ func GetWanTierPrice(model, resolution string) (float64, bool) {
 		return 0, false
 	}
 	return maxPrice, true
+}
+
+// happyWanHDRResolutionKey 是 happywan 4K HDR 输出档的键名；上游只在 resolution=4K
+// 且 parameters.dynamic_range=hdr 时输出 HDR，对应独立价档。
+const happyWanHDRResolutionKey = "4k-hdr"
+
+// GetHappyWanConfig 返回模型 happywan 按秒单价配置（key 为分辨率档，已归一化为小写去空格，
+// value 为 {input, output} 每秒绝对单价，与按次 ModelPrice 同量纲）。
+// 未配置该模型或解析失败时返回 ok=false。
+func GetHappyWanConfig(model string) (map[string]HappyWanTierPrice, bool) {
+	raw, ok := billingSetting.HappyWanConfig[model]
+	if !ok || raw == "" {
+		return nil, false
+	}
+	var parsed map[string]HappyWanTierPrice
+	if err := common.UnmarshalJsonStr(raw, &parsed); err != nil {
+		common.SysError(fmt.Sprintf("billing_setting: parse happywan_config for %q failed: %v", model, err))
+		return nil, false
+	}
+	normalized := make(map[string]HappyWanTierPrice, len(parsed))
+	for res, tier := range parsed {
+		key := strings.ToLower(strings.TrimSpace(res))
+		if key == "" {
+			continue
+		}
+		// 输入单价允许为 0（不计输入时长），但负数/NaN/Inf 属于配置错误，按 0 处理。
+		if tier.Input < 0 || math.IsNaN(tier.Input) || math.IsInf(tier.Input, 0) {
+			tier.Input = 0
+		}
+		if math.IsNaN(tier.Output) || math.IsInf(tier.Output, 0) {
+			tier.Output = 0
+		}
+		normalized[key] = tier
+	}
+	if len(normalized) == 0 {
+		return nil, false
+	}
+	return normalized, true
+}
+
+// GetHappyWanTierPrice 返回模型指定分辨率档的输入/输出每秒绝对单价（与按次 ModelPrice
+// 同量纲，经 QuotaPerUnit 换算为额度，再乘秒数与分组倍率）。
+// resolution 为空（用户未指定，走上游默认档）时返回已配置的最高输出档作预扣兜底，
+// 结算时按响应分辨率重算。4K HDR 档未单独配置时回落到 4K 档。
+// 未配置该模型、所请求分辨率不在配置内或对应档输出单价无效（<=0）时返回 ok=false
+// （即该档不支持）；输入单价为 0 仍然有效。
+func GetHappyWanTierPrice(model, resolution string) (HappyWanTierPrice, bool) {
+	cfg, ok := GetHappyWanConfig(model)
+	if !ok {
+		return HappyWanTierPrice{}, false
+	}
+	res := strings.ToLower(strings.TrimSpace(resolution))
+	if res != "" {
+		tier, found := cfg[res]
+		if !found && res == happyWanHDRResolutionKey {
+			tier, found = cfg["4k"]
+		}
+		if !found || tier.Output <= 0 {
+			return HappyWanTierPrice{}, false
+		}
+		return tier, true
+	}
+	var best HappyWanTierPrice
+	for _, tier := range cfg {
+		if tier.Output > best.Output {
+			best = tier
+		}
+	}
+	if best.Output <= 0 {
+		return HappyWanTierPrice{}, false
+	}
+	return best, true
 }
 
 // GetSeedanceConfig 返回模型 seedance 分辨率单价配置（key 为分辨率，已归一化为小写去空格）。
@@ -258,6 +345,10 @@ func GetWanConfigCopy() map[string]string {
 	return lo.Assign(billingSetting.WanConfig)
 }
 
+func GetHappyWanConfigCopy() map[string]string {
+	return lo.Assign(billingSetting.HappyWanConfig)
+}
+
 func GetSeedanceConfigCopy() map[string]string {
 	return lo.Assign(billingSetting.SeedanceConfig)
 }
@@ -276,6 +367,9 @@ func GetPricingSyncData(base map[string]any) map[string]any {
 	}
 	if cfg := GetWanConfigCopy(); len(cfg) > 0 {
 		extra[WanConfigField] = cfg
+	}
+	if cfg := GetHappyWanConfigCopy(); len(cfg) > 0 {
+		extra[HappyWanConfigField] = cfg
 	}
 	if cfg := GetSeedanceConfigCopy(); len(cfg) > 0 {
 		extra[SeedanceConfigField] = cfg
