@@ -46,7 +46,7 @@ const TABS: { id: DocsTabId; label: string; icon: LucideIcon }[] = [
   { id: 'language', label: 'Text Models', icon: MessageSquareText },
   { id: 'image', label: 'Image Models', icon: ImageIcon },
   { id: 'video', label: 'Video Models - Seedance', icon: Clapperboard },
-  { id: 'video-wan', label: 'Video Models - Wan', icon: Clapperboard },
+  { id: 'video-wan', label: 'Video Models - HappyWan', icon: Clapperboard },
   { id: 'faq', label: 'FAQ', icon: CircleHelp },
 ]
 
