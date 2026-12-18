@@ -458,6 +458,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 )}
               />
             </span>
+            /{tokenUnitLabel}
           </span>
         )}
         {hasCacheWritePrice && (
@@ -487,6 +488,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 )}
               />
             </span>
+            /{tokenUnitLabel}
           </span>
         )}
       </>
