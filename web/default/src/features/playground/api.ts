@@ -98,6 +98,11 @@ export async function getUserGroups(): Promise<GroupOption[]> {
 
 /**
  * Submit a video generation task
+ *
+ * 万相官方协议渠道（wannative）把上游 DashScope 提交响应原样透传给客户端：
+ * `{ output: { task_id, task_status }, request_id }`，没有顶层 id/task_id。
+ * 任务此时已真实创建并预扣费，必须把上游任务 ID 归一化到 id，否则界面会
+ * 误报「提交失败」而任务仍在后台执行。
  */
 export async function submitVideoTask(
   payload: VideoSubmitRequest
@@ -105,7 +110,12 @@ export async function submitVideoTask(
   const res = await api.post(VIDEO_API_ENDPOINTS.SUBMIT, payload, {
     skipErrorHandler: true,
   } as Record<string, unknown>)
-  return res.data
+  const raw = res.data as VideoSubmitResponse
+  const upstreamTaskId = raw?.output?.task_id
+  if (upstreamTaskId && !raw.id && !raw.task_id) {
+    return { ...raw, id: upstreamTaskId, task_id: upstreamTaskId }
+  }
+  return raw
 }
 
 /**

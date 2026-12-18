@@ -291,6 +291,11 @@ export interface VideoSubmitResponse {
   model: string
   status: string
   created_at: number
+  /** 万相官方协议渠道原样透传的 DashScope 提交响应，任务 ID 在 output.task_id */
+  output?: {
+    task_id?: string
+    task_status?: string
+  }
 }
 
 export interface VideoTaskResponse {

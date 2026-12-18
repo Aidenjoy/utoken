@@ -21,6 +21,7 @@ import type { DocSection, DocsTranslate } from './content'
 import { DocText, Note, P } from './doc-typography'
 
 const WAN_MODEL = 'wan3.0-video'
+const HAPPYWAN_MODEL = 'happywan'
 
 const wanSubmitResponse = `{
   "output": {
@@ -52,6 +53,13 @@ export function buildWanVideoSections(
           <P>
             <DocText
               text={t(
+                'The `wan3.0-video` model and the `happywan` model share exactly the same endpoints, request bodies and response formats — only the `model` value, the supported parameter ranges and the billing differ.'
+              )}
+            />
+          </P>
+          <P>
+            <DocText
+              text={t(
                 'Three creation modes are supported: reference-based generation, text-to-video, and first & last frame (the last frame can be omitted to animate a single first frame); a successful submission returns a task ID for later status queries.'
               )}
             />
@@ -70,13 +78,22 @@ export function buildWanVideoSections(
       id: 'wan-submit',
       title: t('Create Video Generation Task'),
       body: (
-        <P>
-          <DocText
-            text={t(
-              'Creates an asynchronous video generation task. `input.prompt` describes the video; `input.media` carries image, video and audio inputs for the image-to-video and reference-based modes. `parameters.resolution` selects the resolution tier (`480P` / `720P` / `1080P`), `parameters.ratio` the aspect ratio (`adaptive` follows the input media), and `parameters.duration` the video length in seconds (`2`-`30`, or `-1` to let the model decide automatically).'
-            )}
-          />
-        </P>
+        <>
+          <P>
+            <DocText
+              text={t(
+                'Creates an asynchronous video generation task. `input.prompt` describes the video; `input.media` carries image, video and audio inputs for the image-to-video and reference-based modes. `parameters.resolution` selects the resolution tier (`480P` / `720P` / `1080P`), `parameters.ratio` the aspect ratio (`adaptive` follows the input media), and `parameters.duration` the video length in seconds (`2`-`30`, or `-1` to let the model decide automatically).'
+              )}
+            />
+          </P>
+          <P>
+            <DocText
+              text={t(
+                'The `happywan` model additionally supports `parameters.resolution: "4K"`, the happywan-only `parameters.dynamic_range` (`hdr`, available at 4K only) and `parameters.duration` up to `45` seconds.'
+              )}
+            />
+          </P>
+        </>
       ),
       children: [
         {
@@ -331,6 +348,53 @@ export function buildWanVideoSections(
             </>
           ),
         },
+        {
+          id: 'wan-happywan',
+          title: t('HappyWan'),
+          body: (
+            <>
+              <P>
+                <DocText
+                  text={t(
+                    'The `happywan` model uses the same request body as `wan3.0-video`: switch `model` to `happywan` and use the extended parameters below.'
+                  )}
+                />
+              </P>
+              <CodeBlock
+                method='POST'
+                url={submitUrl}
+                lang='json'
+                code={`{
+  "model": "${HAPPYWAN_MODEL}",
+  "input": {
+    "prompt": "${t('The subject from image 1 follows the motion of video 1, with audio 1 as the background rhythm')}",
+    "media": [
+      {"type": "reference_video", "url": "https://example.com/reference.mp4"}
+    ]
+  },
+  "parameters": {
+    "resolution": "4K",
+    "dynamic_range": "hdr",
+    "ratio": "adaptive",
+    "duration": 10
+  }
+}`}
+              />
+              <CodeBlock
+                title={t('Response example')}
+                lang='json'
+                code={wanSubmitResponse}
+              />
+              <Note>
+                <DocText
+                  text={t(
+                    'Keep the returned `output.task_id` for querying the task. Tasks are asynchronous: poll the query endpoint until `task_status` reaches a terminal state.'
+                  )}
+                />
+              </Note>
+            </>
+          ),
+        },
       ],
     },
     {
@@ -376,6 +440,13 @@ curl ${tasksUrl}/{task_id} \\
             <DocText
               text={t(
                 'Task status flow: `PENDING` → `RUNNING` → `SUCCEEDED` / `FAILED` / `CANCELED` / `UNKNOWN`. Failed tasks include `code` and `message` describing the failure reason.'
+              )}
+            />
+          </Note>
+          <Note>
+            <DocText
+              text={t(
+                'For happywan tasks, `usage` additionally reports `input_video_duration` and `output_video_duration`: both the input video and the generated video are billed by duration, and the price tier is determined by the output resolution.'
               )}
             />
           </Note>

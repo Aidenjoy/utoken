@@ -52,6 +52,10 @@ type VideoTier = {
   withVideo?: OverviewPriceRow
   /** Wan per-second price: spans both video-input columns as one cell */
   perSecond?: OverviewPriceRow
+  /** HappyWan price for the input video duration */
+  input?: OverviewPriceRow
+  /** HappyWan price for the generated video duration */
+  output?: OverviewPriceRow
 }
 
 type ColumnDef = { field: OverviewPriceField; labelKey: string }
@@ -104,8 +108,8 @@ function groupByVendor(models: PricingModel[]): VendorGroup[] {
 }
 
 /**
- * Pivot a model's seedance billing rows into one tier per resolution so the
- * desktop table can show resolution / without-video / with-video columns.
+ * Pivot a model's video billing rows into one tier per resolution so the
+ * desktop table can show resolution / input / output price columns.
  * Wan rows carry a single per-second price shown as one merged cell.
  * Rows without a resolution (e.g. per-request video models) collapse into a
  * single tier rendered as one merged price cell.
@@ -122,8 +126,11 @@ function getVideoTiers(rows: OverviewPriceRow[]): VideoTier[] {
       tier = { resolution: row.labelPrefix }
       tiers.push(tier)
     }
-    if (row.labelKey === 'Video generation') tier.perSecond = row
-    else if (row.labelKey === 'With video input') tier.withVideo = row
+    if (row.videoSlot === 'perSecond') tier.perSecond = row
+    else if (row.videoSlot === 'withoutVideo') tier.withoutVideo = row
+    else if (row.videoSlot === 'withVideo') tier.withVideo = row
+    else if (row.videoSlot === 'input') tier.input = row
+    else if (row.videoSlot === 'output') tier.output = row
     else tier.withoutVideo = row
   }
   return tiers.length > 0 ? tiers : [{ resolution: null }]
@@ -160,6 +167,29 @@ function PriceValue(props: {
         </span>
       )}
     </span>
+  )
+}
+
+function VideoPriceCell(props: {
+  className: string
+  row?: OverviewPriceRow
+  label?: string
+}) {
+  const { t } = useTranslation()
+  return (
+    <td className={cn(props.className, 'text-right')}>
+      {props.label && (
+        <div className='text-muted-foreground/60 text-[10px]'>
+          {t(props.label)}
+        </div>
+      )}
+      <PriceValue
+        value={props.row?.value ?? null}
+        unit={props.row?.sub}
+        discountedValue={props.row?.discountedValue}
+        discount={props.row?.discount}
+      />
+    </td>
   )
 }
 
@@ -293,6 +323,23 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
 
   const columns = props.variant === 'text' ? TEXT_COLUMNS : IMAGE_COLUMNS
 
+  // HappyWan prices the input video and the generated video separately, so its
+  // two price columns mean something else than the seedance pair.
+  const videoTiers = bodyRows.flatMap((row) => (row.tier ? [row.tier] : []))
+  const hasInputOutputPrices = videoTiers.some(
+    (tier) => tier.input || tier.output
+  )
+  const hasVideoInputPrices = videoTiers.some(
+    (tier) => tier.resolution !== null && (tier.withoutVideo || tier.withVideo)
+  )
+  const videoHeaderLabels =
+    hasInputOutputPrices && !hasVideoInputPrices
+      ? { first: 'Video input', second: 'Video generation' }
+      : { first: 'Without video input', second: 'With video input' }
+  // A table mixing both billing modes keeps the seedance headers, so HappyWan
+  // cells carry their own label to stay readable.
+  const showVideoCellLabel = hasInputOutputPrices && hasVideoInputPrices
+
   return (
     <div className='bg-card overflow-hidden rounded-xl border shadow-xs'>
       {/* Desktop: grouped table with a spanning vendor column */}
@@ -308,10 +355,10 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
               <>
                 <th className='w-24 px-4 py-3'>{t('Resolution')}</th>
                 <th className='w-52 px-4 py-3 text-right'>
-                  {t('Without video input')}
+                  {t(videoHeaderLabels.first)}
                 </th>
                 <th className='w-52 px-4 py-3 text-right'>
-                  {t('With video input')}
+                  {t(videoHeaderLabels.second)}
                 </th>
               </>
             ) : (
@@ -390,24 +437,31 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
                           discount={tier.perSecond.discount}
                         />
                       </td>
+                    ) : tier.input || tier.output ? (
+                      <>
+                        <VideoPriceCell
+                          className={cellClass}
+                          row={tier.input}
+                          label={showVideoCellLabel ? 'Video input' : undefined}
+                        />
+                        <VideoPriceCell
+                          className={cellClass}
+                          row={tier.output}
+                          label={
+                            showVideoCellLabel ? 'Video generation' : undefined
+                          }
+                        />
+                      </>
                     ) : (
                       <>
-                        <td className={cn(cellClass, 'text-right')}>
-                          <PriceValue
-                            value={tier.withoutVideo?.value ?? null}
-                            unit={tier.withoutVideo?.sub}
-                            discountedValue={tier.withoutVideo?.discountedValue}
-                            discount={tier.withoutVideo?.discount}
-                          />
-                        </td>
-                        <td className={cn(cellClass, 'text-right')}>
-                          <PriceValue
-                            value={tier.withVideo?.value ?? null}
-                            unit={tier.withVideo?.sub}
-                            discountedValue={tier.withVideo?.discountedValue}
-                            discount={tier.withVideo?.discount}
-                          />
-                        </td>
+                        <VideoPriceCell
+                          className={cellClass}
+                          row={tier.withoutVideo}
+                        />
+                        <VideoPriceCell
+                          className={cellClass}
+                          row={tier.withVideo}
+                        />
                       </>
                     )}
                   </>

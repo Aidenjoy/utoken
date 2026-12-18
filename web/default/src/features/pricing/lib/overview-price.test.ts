@@ -90,3 +90,36 @@ describe('model overview cache price slots', () => {
     assert.equal(cacheWrite?.value, '$6.25')
   })
 })
+
+describe('model overview video price slots', () => {
+  before(() => {
+    useSystemConfigStore.getState().setConfig({
+      currency: { ...DEFAULT_CURRENCY_CONFIG },
+    })
+  })
+
+  test('happywan keeps input and output per-second prices in separate slots', () => {
+    const { rows } = getModelOverviewPriceInfo({
+      id: 2,
+      model_name: 'happywan-prime',
+      quota_type: QUOTA_TYPE_VALUES.REQUEST,
+      model_ratio: 1,
+      completion_ratio: 1,
+      enable_groups: [],
+      billing_mode: 'happywan',
+      happywan_config: JSON.stringify({
+        '480p': { input: 0.3, output: 0.6 },
+      }),
+    })
+
+    const input = rows.find((row) => row.videoSlot === 'input')
+    const output = rows.find((row) => row.videoSlot === 'output')
+    assert.equal(input?.labelKey, 'Video input')
+    assert.equal(input?.labelPrefix, '480p')
+    assert.equal(input?.sub, '/ second')
+    assert.equal(input?.value, '$0.3')
+    assert.equal(output?.labelKey, 'Video generation')
+    assert.equal(output?.labelPrefix, '480p')
+    assert.equal(output?.value, '$0.6')
+  })
+})

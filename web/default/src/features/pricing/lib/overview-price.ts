@@ -59,6 +59,11 @@ export type OverviewPriceRow = {
   labelKey: string
   /** Raw text shown before the translated label (e.g. a resolution) */
   labelPrefix?: string
+  /**
+   * Video overview column this row feeds. Set explicitly by the video billing
+   * modes so the table never has to guess a column from the label text.
+   */
+  videoSlot?: 'perSecond' | 'withoutVideo' | 'withVideo' | 'input' | 'output'
   /** Already localized unit suffix, e.g. "/ 1M tokens" */
   sub: string | null
   value: string | null
@@ -137,15 +142,16 @@ export function getModelOverviewPriceInfo(
   if (happyWanTiers) {
     const secondSub = `/ ${translate('second')}`
     for (const tier of happyWanTiers) {
-      for (const [labelKey, price] of [
-        ['Input price', tier.inputPerSecond],
-        ['Output price', tier.outputPerSecond],
+      for (const [labelKey, videoSlot, price] of [
+        ['Video input', 'input', tier.inputPerSecond],
+        ['Video generation', 'output', tier.outputPerSecond],
       ] as const) {
         pushRow(
           {
             field: 'item',
             labelKey,
             labelPrefix: tier.resolution,
+            videoSlot,
             sub: secondSub,
             value: stripTrailingZeros(
               formatUnitPrice(model, price, false, priceRate, usdExchangeRate)
@@ -178,6 +184,7 @@ export function getModelOverviewPriceInfo(
           field: 'item',
           labelKey: 'Video generation',
           labelPrefix: tier.resolution,
+          videoSlot: 'perSecond',
           sub: `/ ${translate('second')}`,
           value: stripTrailingZeros(
             formatUnitPrice(
@@ -218,6 +225,7 @@ export function getModelOverviewPriceInfo(
             field: 'item',
             labelKey,
             labelPrefix: tier.resolution,
+            videoSlot: variant,
             sub: tokenSub,
             value: stripTrailingZeros(
               formatDynamicUnitPrice(unit, { ...dynamicOptions, discount: 1 })

@@ -19,8 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 
-import { generateImages } from './api'
-import type { ImageGenerationRequest } from './types'
+import { api } from '@/lib/api'
+
+import { generateImages, submitVideoTask } from './api'
+import type { ImageGenerationRequest, VideoSubmitRequest } from './types'
 
 const payload: ImageGenerationRequest = {
   model: 'doubao-seedream-5-0-pro',
@@ -119,4 +121,59 @@ test('JSON fallback failures keep response.status and error.message', async () =
     assert.equal(e.response?.status, 400)
     return true
   })
+})
+
+const videoPayload: VideoSubmitRequest = {
+  model: 'happywan',
+  content: [{ type: 'text', text: 'a cat' }],
+}
+
+async function withSubmitResponse(
+  data: unknown,
+  run: () => Promise<void>
+): Promise<void> {
+  const originalAdapter = api.defaults.adapter
+  api.defaults.adapter = (async (config: unknown) => ({
+    data,
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+    config,
+  })) as typeof api.defaults.adapter
+  try {
+    await run()
+  } finally {
+    api.defaults.adapter = originalAdapter
+  }
+}
+
+// 万相官方协议渠道原样透传 DashScope 提交响应（任务 ID 在 output.task_id）：
+// 任务已真实创建并预扣费，前端拿不到 ID 就会误报「提交失败」而任务仍在执行。
+test('DashScope 提交响应归一化出任务 ID', async () => {
+  await withSubmitResponse(
+    {
+      output: {
+        task_id: '3502a3e1-f357-4cef-a714-3ce1152404bc',
+        task_status: 'PENDING',
+      },
+      request_id: 'req-1',
+    },
+    async () => {
+      const res = await submitVideoTask(videoPayload)
+      assert.equal(res.id, '3502a3e1-f357-4cef-a714-3ce1152404bc')
+      assert.equal(res.task_id, '3502a3e1-f357-4cef-a714-3ce1152404bc')
+    }
+  )
+})
+
+// 方舟与统一协议渠道的顶层 id 必须原样保留，不能被 output 覆盖。
+test('已有顶层 id 的提交响应原样返回', async () => {
+  await withSubmitResponse(
+    { id: 'ark-task-1', object: 'video', status: 'queued', created_at: 1 },
+    async () => {
+      const res = await submitVideoTask(videoPayload)
+      assert.equal(res.id, 'ark-task-1')
+      assert.equal(res.task_id, undefined)
+    }
+  )
 })
