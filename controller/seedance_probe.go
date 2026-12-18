@@ -164,6 +164,14 @@ func SeedanceProbeSubmit(c *gin.Context) {
 		}
 	}
 
+	// 探针不经 relay 管线，没有 distributor 的入口闸门：平台选路字段（group、
+	// channel_id）同样不能随请求体发给上游，否则上游会因多余参数报错。
+	upstreamBody, err = common.StripPlatformRoutingFields(upstreamBody)
+	if err != nil {
+		seedanceProbeFail(c, http.StatusInternalServerError, "server_error", "strip platform fields failed: "+err.Error())
+		return
+	}
+
 	startedAt := time.Now()
 	respBody, status, err := seedanceProbeRequest(c.Request.Context(), cfg, http.MethodPost,
 		cfg.baseURL+"/contents/generations/tasks", upstreamBody, seedanceProbeAPITimeout)

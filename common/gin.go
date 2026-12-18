@@ -115,6 +115,36 @@ func ReplaceBodyStorage(c *gin.Context, data []byte) error {
 	return nil
 }
 
+// StripPlatformRoutingFieldsFromRequest 删除请求体中的平台选路字段（group、channel_id），
+// 使它们不会随请求体转发给上游。只处理 JSON 请求体，其余类型原样放行；
+// 读取或改写失败时返回错误，调用方应放弃转发而不是放行未清洗的请求体。
+func StripPlatformRoutingFieldsFromRequest(c *gin.Context) error {
+	if !strings.HasPrefix(c.Request.Header.Get("Content-Type"), "application/json") {
+		return nil
+	}
+	storage, err := GetBodyStorage(c)
+	if err != nil {
+		return err
+	}
+	body, err := storage.Bytes()
+	if err != nil {
+		return err
+	}
+	stripped, err := StripPlatformRoutingFields(body)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(stripped, body) {
+		// 未命中任何选路字段：复位读取位置，保证下游直接读 c.Request.Body 仍拿到完整请求体
+		if _, err := storage.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		c.Request.Body = io.NopCloser(storage)
+		return nil
+	}
+	return ReplaceBodyStorage(c, stripped)
+}
+
 // CleanupBodyStorage 清理请求体存储（应在请求结束时调用）
 func CleanupBodyStorage(c *gin.Context) {
 	if storage, exists := c.Get(KeyBodyStorage); exists && storage != nil {

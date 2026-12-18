@@ -333,6 +333,14 @@ func Distribute() func(c *gin.Context) {
 			}
 		}
 
+		// 平台选路字段（group、channel_id）只用于网关自身选渠道：选路已全部完成，
+		// 必须在这里从请求体里删掉，否则透传型适配器会把它们原样发给上游，
+		// 既因多余参数被上游拒绝，也把平台内部分组与渠道信息泄露出去。
+		if err := common.StripPlatformRoutingFieldsFromRequest(c); err != nil {
+			abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
+			return
+		}
+
 		SetupContextForSelectedChannel(c, channel, modelRequest.Model)
 		c.Next()
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest {

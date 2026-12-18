@@ -260,7 +260,21 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		return nil, service.TaskErrorWrapper(err, "build_request_failed", http.StatusInternalServerError)
 	}
 
-	// 9. 发送请求
+	// 9. 出口统一剥离平台选路字段：透传型适配器会把客户端请求体原样发给上游，
+	//    group / channel_id 只对网关选渠道有意义，绝不能出现在上游请求里。
+	if requestBody != nil {
+		upstreamBody, err := io.ReadAll(requestBody)
+		if err != nil {
+			return nil, service.TaskErrorWrapper(err, "read_request_body_failed", http.StatusInternalServerError)
+		}
+		upstreamBody, err = common.StripPlatformRoutingFields(upstreamBody)
+		if err != nil {
+			return nil, service.TaskErrorWrapper(err, "strip_platform_fields_failed", http.StatusInternalServerError)
+		}
+		requestBody = bytes.NewReader(upstreamBody)
+	}
+
+	// 10. 发送请求
 	resp, err := adaptor.DoRequest(c, info, requestBody)
 	if err != nil {
 		return nil, service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError)
@@ -270,13 +284,13 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		return nil, service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode)
 	}
 
-	// 10. 解析响应
+	// 11. 解析响应
 	upstreamTaskID, taskData, taskErr := adaptor.DoResponse(c, resp, info)
 	if taskErr != nil {
 		return nil, taskErr
 	}
 
-	// 11. 提交后计费调整：让适配器根据上游实际返回调整 OtherRatios
+	// 12. 提交后计费调整：让适配器根据上游实际返回调整 OtherRatios
 	finalQuota := info.PriceData.Quota
 	if adjustedRatios := adaptor.AdjustBillingOnSubmit(info, taskData); len(adjustedRatios) > 0 {
 		if adjustedQuota, ok := recalcQuotaFromRatios(info, adjustedRatios); ok {
