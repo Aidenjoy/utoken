@@ -868,33 +868,47 @@ export const ModelPricingEditorPanel = forwardRef<
                               <FieldLabel className='text-muted-foreground text-xs'>
                                 {t('Input price')}
                               </FieldLabel>
-                              <PriceInput
-                                value={happyWanPrices[res].input}
-                                placeholder='0'
-                                onChange={(value) =>
-                                  handleHappyWanPriceChange(
-                                    res,
-                                    'input',
-                                    value
-                                  )
-                                }
-                              />
+                              <InputGroup>
+                                <InputGroupAddon>$</InputGroupAddon>
+                                <InputGroupInput
+                                  inputMode='decimal'
+                                  placeholder='0'
+                                  value={happyWanPrices[res].input}
+                                  onChange={(event) =>
+                                    handleHappyWanPriceChange(
+                                      res,
+                                      'input',
+                                      event.target.value
+                                    )
+                                  }
+                                />
+                                <InputGroupAddon align='inline-end'>
+                                  {t('per second')}
+                                </InputGroupAddon>
+                              </InputGroup>
                             </Field>
                             <Field>
                               <FieldLabel className='text-muted-foreground text-xs'>
                                 {t('Output price')}
                               </FieldLabel>
-                              <PriceInput
-                                value={happyWanPrices[res].output}
-                                placeholder='0'
-                                onChange={(value) =>
-                                  handleHappyWanPriceChange(
-                                    res,
-                                    'output',
-                                    value
-                                  )
-                                }
-                              />
+                              <InputGroup>
+                                <InputGroupAddon>$</InputGroupAddon>
+                                <InputGroupInput
+                                  inputMode='decimal'
+                                  placeholder='0'
+                                  value={happyWanPrices[res].output}
+                                  onChange={(event) =>
+                                    handleHappyWanPriceChange(
+                                      res,
+                                      'output',
+                                      event.target.value
+                                    )
+                                  }
+                                />
+                                <InputGroupAddon align='inline-end'>
+                                  {t('per second')}
+                                </InputGroupAddon>
+                              </InputGroup>
                             </Field>
                           </div>
                         ))}
