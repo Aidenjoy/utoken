@@ -62,6 +62,8 @@ export type PricingModel = {
   seedream_config?: string
   /** Raw wan per-second price config JSON (billing_mode === 'wan') */
   wan_config?: string
+  /** Raw happywan per-second input/output price config JSON (billing_mode === 'happywan') */
+  happywan_config?: string
   /** Pricing version returned by backend, useful for cache busting */
   pricing_version?: string
   /**

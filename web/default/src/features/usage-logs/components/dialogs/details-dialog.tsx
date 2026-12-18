@@ -173,6 +173,8 @@ function BillingBreakdown(props: {
   // Intl 只认 BCP-47，'zhCN' 直接传给 Intl.NumberFormat 会抛 RangeError。
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const isPerCall = isPerCallBilling(other.model_price)
+  const isPerSecond =
+    other.billing_mode === 'wan' || other.billing_mode === 'happywan'
   const isClaude = other.claude === true
   const isTieredExpr = other.billing_mode === 'tiered_expr'
   const tieredSummary = getTieredBillingSummary(other)
@@ -204,6 +206,14 @@ function BillingBreakdown(props: {
       rows.push({
         label: t('Matched Tier'),
         value: t('No matching results'),
+      })
+    }
+  } else if (isPerSecond) {
+    rows.push({ label: t('Billing Mode'), value: t('Per-second pricing') })
+    if (other.model_price != null) {
+      rows.push({
+        label: t('Model Price'),
+        value: `${fmtPrice(other.model_price)} / ${t('second')}`,
       })
     }
   } else if (isPerCall) {

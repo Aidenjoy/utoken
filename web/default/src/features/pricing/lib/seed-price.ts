@@ -37,6 +37,15 @@ export const SEEDANCE_RESOLUTION_ORDER = [
   '4k',
 ] as const
 
+// happywan 在 wan 的档位基础上多一个 4K HDR 独立档（与系统设置编辑器一致）
+export const HAPPYWAN_RESOLUTION_ORDER = [
+  '480p',
+  '720p',
+  '1080p',
+  '4k',
+  '4k-hdr',
+] as const
+
 export type SeedreamPrices = {
   inputImage: number
   outputImage: number
@@ -55,6 +64,12 @@ export type WanTierPrice = {
   pricePerSecond: number
 }
 
+export type HappyWanTierPrice = {
+  resolution: string
+  inputPerSecond: number
+  outputPerSecond: number
+}
+
 export function isSeedreamBillingModel(model: PricingModel): boolean {
   return model.billing_mode === 'seedream' && Boolean(model.seedream_config)
 }
@@ -65,6 +80,10 @@ export function isSeedanceBillingModel(model: PricingModel): boolean {
 
 export function isWanBillingModel(model: PricingModel): boolean {
   return model.billing_mode === 'wan' && Boolean(model.wan_config)
+}
+
+export function isHappyWanBillingModel(model: PricingModel): boolean {
+  return model.billing_mode === 'happywan' && Boolean(model.happywan_config)
 }
 
 function toPrice(value: unknown): number {
@@ -167,6 +186,53 @@ export function getWanTiers(model: PricingModel): WanTierPrice[] | null {
     .filter(
       (tier) =>
         !(SEEDANCE_RESOLUTION_ORDER as readonly string[]).includes(
+          tier.resolution
+        )
+    )
+    .sort((a, b) => a.resolution.localeCompare(b.resolution))
+  return [...known, ...extra]
+}
+
+/**
+ * Parse happywan per-second input/output prices (same dimension as model_price),
+ * ordered by the fixed resolution list. Tiers without a configured output price
+ * (<= 0) are omitted since they mean "unsupported resolution"; an input price of
+ * 0 is kept because it means input video is free. Returns null when the model is
+ * not in happywan mode or config is invalid.
+ */
+export function getHappyWanTiers(
+  model: PricingModel
+): HappyWanTierPrice[] | null {
+  if (!isHappyWanBillingModel(model)) return null
+  let parsed: Record<string, { input?: number; output?: number }>
+  try {
+    parsed = JSON.parse(model.happywan_config || '')
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object') return null
+
+  const byResolution = new Map<string, HappyWanTierPrice>()
+  for (const [key, tier] of Object.entries(parsed)) {
+    const resolution = key.trim().toLowerCase()
+    if (!resolution || !tier || typeof tier !== 'object') continue
+    const outputPerSecond = toPrice(tier.output)
+    if (outputPerSecond <= 0) continue
+    byResolution.set(resolution, {
+      resolution,
+      inputPerSecond: toPrice(tier.input),
+      outputPerSecond,
+    })
+  }
+  if (byResolution.size === 0) return null
+
+  const known = HAPPYWAN_RESOLUTION_ORDER.filter((res) =>
+    byResolution.has(res)
+  ).map((res) => byResolution.get(res) as HappyWanTierPrice)
+  const extra = [...byResolution.values()]
+    .filter(
+      (tier) =>
+        !(HAPPYWAN_RESOLUTION_ORDER as readonly string[]).includes(
           tier.resolution
         )
     )

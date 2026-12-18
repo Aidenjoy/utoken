@@ -35,6 +35,7 @@ import { parseTags } from '../lib/filters'
 import { getDisplayGroupRatio, isTokenBasedModel } from '../lib/model-helpers'
 import { formatPrice, formatRequestPrice, formatUnitPrice } from '../lib/price'
 import {
+  getHappyWanTiers,
   getSeedanceTiers,
   getSeedreamPrices,
   getWanTiers,
@@ -80,6 +81,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const seedreamPrices = getSeedreamPrices(props.model)
   const seedanceTiers = getSeedanceTiers(props.model)
   const wanTiers = getWanTiers(props.model)
+  const happyWanTiers = getHappyWanTiers(props.model)
   const seedanceEntries = seedanceTiers
     ? seedanceTiers
         .map((tier) => ({
@@ -125,7 +127,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     Math.max(endpoints.length - 2, 0) + Math.max(tags.length - 2, 0)
 
   let billingModeLabel = t('Per Request')
-  if (wanTiers) billingModeLabel = t('Per-second pricing')
+  if (happyWanTiers) billingModeLabel = t('Per-second input/output pricing')
+  else if (wanTiers) billingModeLabel = t('Per-second pricing')
   else if (seedreamPrices) billingModeLabel = t('Per-image pricing')
   else if (isTokenBased) billingModeLabel = t('Token-based')
 
@@ -175,6 +178,66 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         </span>
       )
     }
+  } else if (happyWanTiers) {
+    priceSummary = (
+      <>
+        {happyWanTiers.map((tier) => (
+          <span
+            key={tier.resolution}
+            className='text-muted-foreground whitespace-nowrap'
+          >
+            {tier.resolution} {t('Input price')}{' '}
+            <span className='text-foreground font-mono font-semibold'>
+              <DiscountedPrice
+                ratio={discount}
+                original={formatUnitPrice(
+                  props.model,
+                  tier.inputPerSecond,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup
+                )}
+                discounted={formatUnitPrice(
+                  props.model,
+                  tier.inputPerSecond,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup,
+                  discount
+                )}
+              />
+            </span>
+            <span className='text-muted-foreground/40 mx-1'>·</span>
+            {t('Output price')}{' '}
+            <span className='text-foreground font-mono font-semibold'>
+              <DiscountedPrice
+                ratio={discount}
+                original={formatUnitPrice(
+                  props.model,
+                  tier.outputPerSecond,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup
+                )}
+                discounted={formatUnitPrice(
+                  props.model,
+                  tier.outputPerSecond,
+                  showRechargePrice,
+                  priceRate,
+                  usdExchangeRate,
+                  props.selectedGroup,
+                  discount
+                )}
+              />
+            </span>
+            / {t('second')}
+          </span>
+        ))}
+      </>
+    )
   } else if (wanTiers) {
     priceSummary = (
       <>

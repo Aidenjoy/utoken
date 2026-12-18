@@ -76,9 +76,11 @@ import {
   formatUnitPriceWithRatio,
 } from '../lib/price'
 import {
+  getHappyWanTiers,
   getSeedanceTiers,
   getSeedreamPrices,
   getWanTiers,
+  isHappyWanBillingModel,
   isSeedanceBillingModel,
   isSeedreamBillingModel,
   isWanBillingModel,
@@ -478,7 +480,7 @@ function ModelBackendProviderSection(props: { model: PricingModel }) {
   cells.push(
     <CatalogInfoCell key='type' label={t('Type')}>
       <CatalogTextValue>
-        {isWanBillingModel(model)
+        {isWanBillingModel(model) || isHappyWanBillingModel(model)
           ? t('Per-second pricing')
           : model.quota_type === QUOTA_TYPE_VALUES.TOKEN
             ? t('Token-based')
@@ -584,13 +586,15 @@ function ModelHeader(props: { model: PricingModel; discount: number }) {
         )}
         <span className='text-muted-foreground/30'>·</span>
         <span className='text-muted-foreground/70'>
-          {isWanBillingModel(model)
-            ? t('Per-second pricing')
-            : isSeedreamBillingModel(model)
-              ? t('Per-image pricing')
-              : model.quota_type === QUOTA_TYPE_VALUES.TOKEN
-                ? t('Token-based')
-                : t('Per Request')}
+          {isHappyWanBillingModel(model)
+            ? t('Per-second input/output pricing')
+            : isWanBillingModel(model)
+              ? t('Per-second pricing')
+              : isSeedreamBillingModel(model)
+                ? t('Per-image pricing')
+                : model.quota_type === QUOTA_TYPE_VALUES.TOKEN
+                  ? t('Token-based')
+                  : t('Per Request')}
         </span>
         {isWanBillingModel(model) && (
           <>
@@ -659,6 +663,7 @@ function PriceSection(props: {
   const seedreamPrices = getSeedreamPrices(props.model)
   const seedanceTiers = getSeedanceTiers(props.model)
   const wanTiers = getWanTiers(props.model)
+  const happyWanTiers = getHappyWanTiers(props.model)
   const formatSeedanceTier = (
     tier: SeedanceTierPrice,
     variant: SeedanceTierVariant,
@@ -797,6 +802,61 @@ function PriceSection(props: {
             </div>
           </div>
         )}
+      </section>
+    )
+  }
+
+  if (happyWanTiers) {
+    return (
+      <section>
+        <SectionTitle>{t('Base Price')}</SectionTitle>
+        <div className='grid grid-cols-2 gap-2'>
+          {happyWanTiers.flatMap((tier) =>
+            [
+              {
+                key: 'input',
+                label: t('Input price'),
+                price: tier.inputPerSecond,
+              },
+              {
+                key: 'output',
+                label: t('Output price'),
+                price: tier.outputPerSecond,
+              },
+            ].map((item) => (
+              <div
+                key={`${tier.resolution}-${item.key}`}
+                className='bg-muted/20 rounded-lg border p-3'
+              >
+                <div className='text-muted-foreground text-xs'>
+                  {tier.resolution} · {item.label}
+                </div>
+                <div className='text-foreground mt-1 font-mono text-base font-semibold tabular-nums'>
+                  {discounted(
+                    formatUnitPriceWithRatio(
+                      item.price,
+                      1,
+                      props.showRechargePrice,
+                      props.priceRate,
+                      props.usdExchangeRate
+                    ),
+                    formatUnitPriceWithRatio(
+                      item.price,
+                      1,
+                      props.showRechargePrice,
+                      props.priceRate,
+                      props.usdExchangeRate,
+                      discount
+                    )
+                  )}
+                  <span className='text-muted-foreground/40 ml-1 text-xs font-normal'>
+                    / {t('second')}
+                  </span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
       </section>
     )
   }
@@ -1123,6 +1183,7 @@ function GroupPricingSection(props: {
   const seedreamPrices = getSeedreamPrices(props.model)
   const seedanceTiers = getSeedanceTiers(props.model)
   const wanTiers = getWanTiers(props.model)
+  const happyWanTiers = getHappyWanTiers(props.model)
 
   const extraPriceTypes = useMemo(() => {
     const types: { label: string; type: PriceType }[] = []
@@ -1285,6 +1346,97 @@ function GroupPricingSection(props: {
           })}
           <p className='text-muted-foreground/40 mt-1.5 text-[10px]'>
             {t('Prices shown per')} {tokenUnitLabel} tokens
+          </p>
+        </div>
+      </section>
+    )
+  }
+
+  if (happyWanTiers) {
+    return (
+      <section>
+        <SectionTitle>{t('Pricing by Group')}</SectionTitle>
+        <AutoGroupChain model={props.model} autoGroups={props.autoGroups} />
+        <div className='space-y-3'>
+          {availableGroups.map((group) => {
+            const ratio = props.groupRatio[group] || 1
+            return (
+              <div key={group} className='overflow-hidden rounded-lg border'>
+                <div className='bg-muted/20 flex items-center justify-between gap-3 border-b px-3 py-2'>
+                  <GroupBadge group={group} size='sm' />
+                  <span className='text-muted-foreground font-mono text-xs'>
+                    {ratio}x
+                  </span>
+                </div>
+                <StaticDataTable
+                  className='rounded-none border-0'
+                  tableClassName='text-sm'
+                  headerRowClassName='hover:bg-transparent'
+                  data={happyWanTiers}
+                  getRowKey={(tier) => `${group}-${tier.resolution}`}
+                  columns={[
+                    {
+                      id: 'resolution',
+                      header: t('Resolution'),
+                      className: thClass,
+                      cellClassName: 'text-muted-foreground py-2.5',
+                      cell: (tier) => tier.resolution,
+                    },
+                    {
+                      id: 'input_price_per_second',
+                      header: t('Input price'),
+                      className: `${thClass} text-right`,
+                      cellClassName: 'py-2.5 text-right font-mono',
+                      cell: (tier: (typeof happyWanTiers)[number]) =>
+                        discounted(
+                          formatUnitPriceWithRatio(
+                            tier.inputPerSecond,
+                            ratio,
+                            showRechargePrice,
+                            props.priceRate,
+                            props.usdExchangeRate
+                          ),
+                          formatUnitPriceWithRatio(
+                            tier.inputPerSecond,
+                            ratio,
+                            showRechargePrice,
+                            props.priceRate,
+                            props.usdExchangeRate,
+                            discount
+                          )
+                        ),
+                    },
+                    {
+                      id: 'output_price_per_second',
+                      header: t('Output price'),
+                      className: `${thClass} text-right`,
+                      cellClassName: 'py-2.5 text-right font-mono',
+                      cell: (tier: (typeof happyWanTiers)[number]) =>
+                        discounted(
+                          formatUnitPriceWithRatio(
+                            tier.outputPerSecond,
+                            ratio,
+                            showRechargePrice,
+                            props.priceRate,
+                            props.usdExchangeRate
+                          ),
+                          formatUnitPriceWithRatio(
+                            tier.outputPerSecond,
+                            ratio,
+                            showRechargePrice,
+                            props.priceRate,
+                            props.usdExchangeRate,
+                            discount
+                          )
+                        ),
+                    },
+                  ]}
+                />
+              </div>
+            )
+          })}
+          <p className='text-muted-foreground/40 mt-1.5 text-[10px]'>
+            {t('Prices shown per second of generated video')}
           </p>
         </div>
       </section>

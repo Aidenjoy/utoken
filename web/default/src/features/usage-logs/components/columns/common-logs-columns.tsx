@@ -233,8 +233,14 @@ function buildTypeDetailSegments(
       })
     }
   } else {
+    const isPerSecond =
+      other.billing_mode === 'wan' || other.billing_mode === 'happywan'
     const isPerCall = isPerCallBilling(other.model_price)
-    if (isPerCall) {
+    if (isPerSecond) {
+      segments.push({
+        text: `${t('Per-second pricing')} · ${formatBillingCurrencyFromUSD(other.model_price ?? 0, priceOpts)} / ${t('second')}`,
+      })
+    } else if (isPerCall) {
       segments.push({
         text: `${t('Per-call')} · ${formatBillingCurrencyFromUSD(other.model_price ?? 0, priceOpts)}`,
       })

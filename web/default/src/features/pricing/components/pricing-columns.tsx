@@ -42,9 +42,11 @@ import {
   stripTrailingZeros,
 } from '../lib/price'
 import {
+  getHappyWanTiers,
   getSeedanceTiers,
   getSeedreamPrices,
   getWanTiers,
+  isHappyWanBillingModel,
   isSeedanceBillingModel,
   isSeedreamBillingModel,
   isWanBillingModel,
@@ -130,7 +132,8 @@ export function usePricingColumns(
       !isTokenBasedModel(model) ||
       ratio == null ||
       isSeedreamBillingModel(model) ||
-      isWanBillingModel(model)
+      isWanBillingModel(model) ||
+      isHappyWanBillingModel(model)
     ) {
       return <span className='text-muted-foreground/30 text-xs'>—</span>
     }
@@ -212,18 +215,21 @@ export function usePricingColumns(
       cell: ({ row }) => {
         const isTokenBased = row.original.quota_type === QUOTA_TYPE_VALUES.TOKEN
         const isWan = isWanBillingModel(row.original)
+        const isHappyWan = isHappyWanBillingModel(row.original)
         let seedMode: string | null = null
         if (isSeedreamBillingModel(row.original)) seedMode = t('Seedream')
         else if (isSeedanceBillingModel(row.original)) seedMode = t('Seedance')
         let variant: 'orange' | 'info' | 'neutral' = 'neutral'
-        if (isWan) variant = 'orange'
+        if (isWan || isHappyWan) variant = 'orange'
         else if (isTokenBased || seedMode) variant = 'info'
         return (
           <StatusBadge
             label={
-              isWan
-                ? t('Wan')
-                : seedMode || (isTokenBased ? t('Token') : t('Request'))
+              isHappyWan
+                ? t('HappyWan')
+                : isWan
+                  ? t('Wan')
+                  : seedMode || (isTokenBased ? t('Token') : t('Request'))
             }
             variant={variant}
             copyable={false}
@@ -313,6 +319,62 @@ export function usePricingColumns(
         const isTokenBased = isTokenBasedModel(model)
         const seedreamPrices = getSeedreamPrices(model)
         const wanTiers = getWanTiers(model)
+        const happyWanTiers = getHappyWanTiers(model)
+
+        if (happyWanTiers) {
+          const formatHappyWanPrice = (price: number, wanDiscount = 1) =>
+            stripTrailingZeros(
+              formatUnitPrice(
+                model,
+                price,
+                showRechargePrice,
+                priceRate,
+                usdExchangeRate,
+                selectedGroup,
+                wanDiscount
+              )
+            )
+          const renderRange = (prices: number[]) => {
+            const min = Math.min(...prices)
+            const max = Math.max(...prices)
+            return (
+              <>
+                <DiscountedPrice
+                  ratio={discount}
+                  original={formatHappyWanPrice(min)}
+                  discounted={formatHappyWanPrice(min, discount)}
+                />
+                {max !== min && (
+                  <>
+                    <span className='text-muted-foreground/40 mx-1'>–</span>
+                    <DiscountedPrice
+                      ratio={discount}
+                      original={formatHappyWanPrice(max)}
+                      discounted={formatHappyWanPrice(max, discount)}
+                    />
+                  </>
+                )}
+              </>
+            )
+          }
+
+          return (
+            <div className='max-w-full min-w-0'>
+              <div className='font-mono text-sm tabular-nums'>
+                {t('Input price')}{' '}
+                {renderRange(happyWanTiers.map((tier) => tier.inputPerSecond))}
+              </div>
+              <div className='font-mono text-sm tabular-nums'>
+                {t('Output price')}{' '}
+                {renderRange(happyWanTiers.map((tier) => tier.outputPerSecond))}
+              </div>
+              <div className='text-muted-foreground/50 text-[10px]'>
+                / {t('second')}
+                {` · ${t('{{count}} tiers', { count: happyWanTiers.length })}`}
+              </div>
+            </div>
+          )
+        }
 
         if (wanTiers) {
           const tierPrices = wanTiers.map((tier) => tier.pricePerSecond)

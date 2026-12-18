@@ -32,6 +32,7 @@ import {
   stripTrailingZeros,
 } from './price'
 import {
+  getHappyWanTiers,
   getSeedanceTiers,
   getSeedreamPrices,
   getWanTiers,
@@ -130,6 +131,43 @@ export function getModelOverviewPriceInfo(
     usdExchangeRate,
     groupRatioMultiplier: getDynamicDisplayGroupRatio(model),
     discount,
+  }
+
+  const happyWanTiers = getHappyWanTiers(model)
+  if (happyWanTiers) {
+    const secondSub = `/ ${translate('second')}`
+    for (const tier of happyWanTiers) {
+      for (const [labelKey, price] of [
+        ['Input price', tier.inputPerSecond],
+        ['Output price', tier.outputPerSecond],
+      ] as const) {
+        pushRow(
+          {
+            field: 'item',
+            labelKey,
+            labelPrefix: tier.resolution,
+            sub: secondSub,
+            value: stripTrailingZeros(
+              formatUnitPrice(model, price, false, priceRate, usdExchangeRate)
+            ),
+          },
+          hasDiscount
+            ? stripTrailingZeros(
+                formatUnitPrice(
+                  model,
+                  price,
+                  false,
+                  priceRate,
+                  usdExchangeRate,
+                  undefined,
+                  discount
+                )
+              )
+            : null
+        )
+      }
+    }
+    return { rows, isSpecialExpression }
   }
 
   const wanTiers = getWanTiers(model)

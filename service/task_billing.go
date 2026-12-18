@@ -240,6 +240,11 @@ func taskBillingOther(task *model.Task) map[string]interface{} {
 	if seconds := task.PrivateData.VideoSeconds; seconds > 0 {
 		other["video_seconds"] = seconds
 	}
+	// 按秒计费的视频任务（wan / happywan）：model_price 是每秒单价而非按次价，
+	// 显式标注计费模式，避免前端按 model_price>0 误判为按次计费。
+	if mode := billing_setting.GetBillingMode(taskModelName(task)); mode == billing_setting.BillingModeWan || mode == billing_setting.BillingModeHappyWan {
+		other["billing_mode"] = mode
+	}
 	// token 费率缩放前的原始用量与费率是超管对账数据：嵌套在 admin_info 下，
 	// model.formatUserLogs 会对非管理员视图剥离整个对象，列天然超管专属。
 	if scale := task.TokenRateScale; scale != nil {
