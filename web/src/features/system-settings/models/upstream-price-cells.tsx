@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -29,9 +30,11 @@ import {
   getSyncPriceKind,
   getSyncPriceLines,
   getSyncExpressionPricing,
+  getSyncConfigPricing,
   getUpstreamDisplayName,
   sameSyncPrice,
   useSyncPriceSelection,
+  type SyncConfigSection,
 } from './upstream-ratio-sync-helpers'
 import type { PricingSyncRow } from './upstream-ratio-sync-table'
 
@@ -41,15 +44,18 @@ export function SyncPriceCell(props: {
 }) {
   const { t } = useTranslation()
   const kind = getSyncPriceKind(props.values)
+  // wan / seedance / seedream tier tables ride along with the base price; they
+  // are stored as JSON text and shown as their own quoted section.
+  const sections = getSyncConfigPricing(props.values, t)
+  let base: ReactNode
   if (kind === 'unset') {
-    return <span className='text-muted-foreground'>{t('Unset price')}</span>
-  }
-  if (kind === 'expression') {
+    base = <span className='text-muted-foreground'>{t('Unset price')}</span>
+  } else if (kind === 'expression') {
     const parsed = getSyncExpressionPricing(
       String(props.values.billing_expr),
       t
     )
-    return (
+    base = (
       <div className='min-w-0 flex-1 space-y-1'>
         <div className='flex items-center gap-2'>
           <span className='text-muted-foreground text-xs!'>
@@ -93,17 +99,55 @@ export function SyncPriceCell(props: {
         )}
       </div>
     )
-  }
-  const lines = getSyncPriceLines(props.values, t)
-  if (kind === 'request') {
-    return (
+  } else if (kind === 'request') {
+    const lines = getSyncPriceLines(props.values, t)
+    base = (
       <span className='whitespace-nowrap'>
         <span className='font-medium tabular-nums'>{lines[0].value}</span>
         <span className='text-muted-foreground'> / {t('request')}</span>
       </span>
     )
+  } else {
+    base = <SyncPriceMetrics lines={getSyncPriceLines(props.values, t)} />
   }
-  return <SyncPriceMetrics lines={lines} />
+  if (!sections.length) return base
+  return (
+    <div className='min-w-0 flex-1 space-y-2'>
+      {base}
+      {sections.map((section) => (
+        <SyncConfigPricingBlock key={section.field} section={section} />
+      ))}
+    </div>
+  )
+}
+
+function SyncConfigPricingBlock(props: { section: SyncConfigSection }) {
+  const section = props.section
+  return (
+    <div className='space-y-1'>
+      <div className='text-muted-foreground text-xs!'>
+        {section.title} · {section.unit}
+      </div>
+      {section.tiers ? (
+        <div className='space-y-2'>
+          {section.tiers.map((tier) => (
+            <div key={tier.label || section.field} className='space-y-1'>
+              {tier.label && (
+                <div className='text-muted-foreground text-xs!'>
+                  {tier.label}
+                </div>
+              )}
+              <SyncPriceMetrics lines={tier.lines} />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <code className='block text-xs! leading-relaxed break-all whitespace-pre-wrap'>
+          {section.raw}
+        </code>
+      )}
+    </div>
+  )
 }
 
 // Positional word diff: only meaningful when both expressions share one shape.

@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useLogsScope } from '@/hooks/use-admin'
 import { formatLogQuota, formatSubscriptionPoints } from '@/lib/format'
+import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { getLogStats, getUserLogStats, getAgentLogStats } from '../api'
@@ -67,11 +68,11 @@ export function CommonLogsStats() {
 
       let result
       if (scope === 'admin') {
-        result = await getLogStats(params)
+        result = requireServerSuccess(await getLogStats(params))
       } else if (scope === 'agent') {
-        result = await getAgentLogStats(params)
+        result = requireServerSuccess(await getAgentLogStats(params))
       } else {
-        result = await getUserLogStats(params)
+        result = requireServerSuccess(await getUserLogStats(params))
       }
 
       return result.success

@@ -17,10 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
-import { CircleAlert, GitBranch, Info, Sparkles, KeyRound } from 'lucide-react'
+import { GitBranch, Info, Sparkles, KeyRound } from 'lucide-react'
 import { useState, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import {
@@ -51,12 +52,9 @@ import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatModelDiscount } from '@/lib/discount'
-import {
-  formatUseTime,
-  formatLogQuota,
-  formatTimestampToDate,
-} from '@/lib/format'
+import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
@@ -64,12 +62,11 @@ import {
   formatModelName,
   getLogCharges,
   formatSubscriptionPoints,
-  getFirstResponseTimeColor,
-  getResponseTimeColor,
   decodeBillingExprB64,
   getTieredBillingSummary,
   getUpstreamProfit,
   hasAnyCacheTokens,
+  logTokenName,
   parseLogOther,
   isViolationFeeLog,
   renderAuditContent,
@@ -89,6 +86,7 @@ import { DetailsDialog } from '../dialogs/details-dialog'
 import { LogCostDisplay } from '../log-cost-display'
 import { ModelBadge } from '../model-badge'
 import { RequestPluginLogMarker } from '../request-plugin-record'
+import { TimingMetricsCell, StreamTpsCell } from '../timing-metrics-cell'
 import { useUsageLogsContext } from '../usage-logs-provider'
 import { CacheTokensLine } from './cache-tokens-line'
 import { createRequestIdColumn } from './column-helpers'
@@ -106,19 +104,19 @@ function formatRatioCompact(ratio: number | undefined): string {
     : ratio.toFixed(4).replace(/\.?0+$/, '')
 }
 
-function getGroupRatioText(other: LogOtherData | null): string | null {
+function getGroupRatio(other: LogOtherData | null): number | null {
   const userGroupRatio = other?.user_group_ratio
   if (
     userGroupRatio != null &&
     userGroupRatio !== -1 &&
     Number.isFinite(userGroupRatio)
   ) {
-    return `${formatRatioCompact(userGroupRatio)}x`
+    return userGroupRatio
   }
 
   const groupRatio = other?.group_ratio
   if (groupRatio != null && groupRatio !== 1 && Number.isFinite(groupRatio)) {
-    return `${formatRatioCompact(groupRatio)}x`
+    return groupRatio
   }
 
   return null
@@ -377,6 +375,8 @@ export function useCommonLogsColumns(
   const { t, i18n } = useTranslation()
   // Intl 只认 BCP-47，'zhCN' 直接传给 Intl.NumberFormat 会抛 RangeError。
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  // Log formatters read currency settings from the store.
+  const currency = useSystemConfigStore((state) => state.config.currency)
   // 列定义（包括 cell 组件函数）必须跨渲染保持稳定，否则父级刷新会让详情弹窗
   // 重新挂载而自动关闭；口径与 main 一致，仅影响列内容/文案的输入参与重建。
   return useMemo<ColumnDef<UsageLog>[]>(() => {
@@ -578,7 +578,7 @@ export function useCommonLogsColumns(
         cell: ({ row }) => {
           const log = row.original
           const timestamp = row.getValue('created_at') as number
-          const config = getLogTypeConfig(log.type)
+          const config = getLogTypeConfig(log.type, parseLogOther(log.other))
 
           return (
             <div className='flex min-w-0 flex-col gap-0.5'>
@@ -848,20 +848,14 @@ export function useCommonLogsColumns(
         const log = row.original
         if (!isDisplayableLogType(log.type)) return null
 
-        const tokenName = log.token_name
+        const tokenName = logTokenName(log, t)
         if (!tokenName) return null
 
         const other = parseLogOther(log.other)
         const displayName = sensitiveVisible ? tokenName : '••••'
         let group = log.group
         if (!group) group = other?.group || ''
-
-        const metaParts: string[] = []
-        const groupRatioText = getGroupRatioText(other)
-        if (group) {
-          metaParts.push(sensitiveVisible ? group : '••••')
-        }
-        if (groupRatioText) metaParts.push(groupRatioText)
+        const groupRatio = getGroupRatio(other)
 
         return (
           <div className='flex max-w-[200px] flex-col gap-0.5'>
@@ -871,7 +865,7 @@ export function useCommonLogsColumns(
                   <StatusBadge
                     label={displayName}
                     icon={KeyRound}
-                    copyText={sensitiveVisible ? tokenName : undefined}
+                    copyText={sensitiveVisible ? log.token_name : undefined}
                     size='sm'
                     showDot={false}
                     className='border-border/60 bg-muted/30 text-foreground h-6 max-w-full gap-1.5 overflow-hidden rounded-md border px-2 py-0.5 [font-family:var(--font-body)]'
@@ -884,9 +878,23 @@ export function useCommonLogsColumns(
                 )}
               </Tooltip>
             </TooltipProvider>
-            {metaParts.length > 0 && (
-              <span className='text-muted-foreground/60 truncate [font-family:var(--font-body)] !text-xs'>
-                {metaParts.join(' · ')}
+            {(group || groupRatio != null) && (
+              <span className='block max-w-full truncate text-xs leading-none'>
+                {group ? (
+                  <GroupBadge
+                    group={group}
+                    label={sensitiveVisible ? undefined : '••••'}
+                    type='text'
+                    size='sm'
+                    className='inline align-baseline text-xs leading-none [&>span]:leading-none'
+                  />
+                ) : null}
+                {group && groupRatio != null ? ' ' : null}
+                {groupRatio != null ? (
+                  <span className='text-muted-foreground/60 relative top-px align-baseline tabular-nums'>
+                    {formatRatioCompact(groupRatio)}x
+                  </span>
+                ) : null}
               </span>
             )}
           </div>
@@ -910,6 +918,7 @@ export function useCommonLogsColumns(
               <ModelBadge
                 modelName={modelInfo.name}
                 actualModel={modelInfo.actualModel}
+                responseModel={modelInfo.responseModel}
               />
               {requestPlugins?.length ? (
                 <RequestPluginLogMarker items={requestPlugins} />
@@ -920,6 +929,32 @@ export function useCommonLogsColumns(
         meta: { mobileTitle: true },
       },
       {
+        accessorKey: 'is_stream',
+        header: t('Stream'),
+        cell: ({ row }) => {
+          const log = row.original
+          if (!isTimingLogType(log.type)) return null
+
+          const useTime = row.getValue('use_time') as number
+          const other = parseLogOther(log.other)
+          const tokensPerSecond =
+            useTime > 0 && log.completion_tokens > 0
+              ? log.completion_tokens / useTime
+              : null
+
+          return (
+            <StreamTpsCell
+              isStream={log.is_stream}
+              isTask={other?.is_task === true}
+              isSyncTask={other?.task_sync === true}
+              tokensPerSecond={tokensPerSecond}
+              streamStatus={other?.stream_status}
+            />
+          )
+        },
+        meta: { label: t('Stream') },
+      },
+      {
         accessorKey: 'use_time',
         header: t('Timing'),
         cell: ({ row }) => {
@@ -928,112 +963,14 @@ export function useCommonLogsColumns(
 
           const useTime = row.getValue('use_time') as number
           const other = parseLogOther(log.other)
-          const frt = other?.frt
-          const tokensPerSecond =
-            useTime > 0 && log.completion_tokens > 0
-              ? log.completion_tokens / useTime
-              : null
-          const timeVariant = getResponseTimeColor(
-            useTime,
-            log.completion_tokens
-          )
-          const frtVariant = frt
-            ? getFirstResponseTimeColor(frt / 1000)
-            : 'neutral'
-
-          const timingBgMap: Record<string, string> = {
-            success:
-              'border border-emerald-200/40 bg-emerald-50/35 !text-emerald-600 dark:border-emerald-900/40 dark:bg-emerald-950/15 dark:!text-emerald-400',
-            warning:
-              'border border-amber-200/45 bg-amber-50/35 !text-amber-600 dark:border-amber-900/40 dark:bg-amber-950/15 dark:!text-amber-400',
-            danger:
-              'border border-rose-200/50 bg-rose-50/35 !text-red-600 dark:border-rose-900/40 dark:bg-rose-950/15 dark:!text-red-400',
-            neutral:
-              'border border-border/60 bg-muted/30 dark:border-border/40 dark:bg-muted/20',
-          }
 
           return (
-            <div className='flex flex-col gap-1'>
-              <div className='flex items-center gap-1.5'>
-                <StatusBadge
-                  label={formatUseTime(useTime)}
-                  variant={timeVariant as StatusBadgeProps['variant']}
-                  size='sm'
-                  copyable={false}
-                  className={cn(
-                    'rounded-md font-mono',
-                    timingBgMap[timeVariant]
-                  )}
-                />
-                {log.is_stream &&
-                  (frt != null && frt > 0 ? (
-                    <StatusBadge
-                      label={formatUseTime(frt / 1000)}
-                      variant={frtVariant as StatusBadgeProps['variant']}
-                      size='sm'
-                      showDot={false}
-                      copyable={false}
-                      className={cn(
-                        'rounded-md font-mono',
-                        timingBgMap[frtVariant]
-                      )}
-                    />
-                  ) : (
-                    <StatusBadge
-                      label='N/A'
-                      variant='neutral'
-                      size='sm'
-                      showDot={false}
-                      copyable={false}
-                      className={cn(
-                        'rounded-md font-mono',
-                        timingBgMap.neutral
-                      )}
-                    />
-                  ))}
-              </div>
-              <div className='flex items-center gap-1 [font-family:var(--font-body)] !text-xs leading-none'>
-                <span className='text-muted-foreground/60 [font-family:var(--font-body)] !text-xs leading-none'>
-                  {log.is_stream ? t('Stream') : t('Non-stream')}
-                  {tokensPerSecond != null && (
-                    <>
-                      {' · '}
-                      <span className='tabular-nums'>
-                        {Math.round(tokensPerSecond)}
-                      </span>
-                      {' t/s'}
-                    </>
-                  )}
-                </span>
-                {log.is_stream &&
-                  other?.stream_status &&
-                  other.stream_status.status !== 'ok' && (
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <CircleAlert className='size-3 text-red-500' />
-                          }
-                        ></TooltipTrigger>
-                        <TooltipContent>
-                          <div className='space-y-0.5 text-xs'>
-                            <p>
-                              {t('Stream Status')}: {t('Error')}
-                            </p>
-                            <p>{other.stream_status.end_reason || 'unknown'}</p>
-                            {(other.stream_status.error_count ?? 0) > 0 && (
-                              <p>
-                                {t('Soft Errors')}:{' '}
-                                {other.stream_status.error_count}
-                              </p>
-                            )}
-                          </div>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  )}
-              </div>
-            </div>
+            <TimingMetricsCell
+              useTimeSec={useTime}
+              completionTokens={log.completion_tokens}
+              frtMs={other?.frt}
+              isStream={log.is_stream}
+            />
           )
         },
       },
@@ -1354,5 +1291,6 @@ export function useCommonLogsColumns(
     t,
     locale,
     i18n.language,
+    currency,
   ])
 }

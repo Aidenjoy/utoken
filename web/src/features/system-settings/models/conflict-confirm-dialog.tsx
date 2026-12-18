@@ -29,6 +29,7 @@ export type ConflictItem = {
   current: string
   newVal: string
   adjustment?: string
+  note?: string
   siteVal?: string
 }
 type ConflictConfirmDialogProps = {
@@ -105,6 +106,11 @@ export function ConflictConfirmDialog(props: ConflictConfirmDialogProps) {
                 {conflict.adjustment && (
                   <p className='text-muted-foreground text-xs'>
                     {conflict.adjustment}
+                  </p>
+                )}
+                {conflict.note && (
+                  <p className='text-muted-foreground text-xs'>
+                    {conflict.note}
                   </p>
                 )}
                 <pre className='text-sm whitespace-pre-wrap'>

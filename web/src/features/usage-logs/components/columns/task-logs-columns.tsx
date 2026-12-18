@@ -18,34 +18,31 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
-import { Info, Music, RefreshCw } from 'lucide-react'
+import type { TFunction } from 'i18next'
+import { Info, RefreshCw } from 'lucide-react'
 /* eslint-disable react-refresh/only-export-components */
-import { useState, useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { StatusBadge } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { useIsSuperAdmin } from '@/hooks/use-admin'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatTimestampToDate, formatLogQuota } from '@/lib/format'
+import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { refetchTaskLog } from '../../api'
-import {
-  REFETCH_RESULT_TOAST,
-  TASK_ACTIONS,
-  TASK_STATUS,
-} from '../../constants'
+import { REFETCH_RESULT_TOAST } from '../../constants'
 import { getTaskUpstreamProfit } from '../../lib/format'
 import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
 import type { TaskLog, LogsScope } from '../../types'
-import {
-  AudioPreviewDialog,
-  type AudioClip,
-} from '../dialogs/audio-preview-dialog'
 import { FailReasonDialog } from '../dialogs/fail-reason-dialog'
 import { TaskDetailsDialog } from '../dialogs/task-details-dialog'
 import { ModelBadge } from '../model-badge'
+import { PluginAuthorLink } from '../plugin-author-link'
+import { TaskArtifactsCell } from '../task-artifacts'
 import { useUsageLogsContext } from '../usage-logs-provider'
 import {
   createDurationColumn,
@@ -55,53 +52,7 @@ import {
 } from './column-helpers'
 
 // Video-generation actions / formatTime 已随弹窗本体迁至 dialogs/task-details-dialog.tsx。
-
-function parseTaskData(data: unknown): unknown[] {
-  if (Array.isArray(data)) return data
-  if (typeof data === 'string') {
-    try {
-      const parsed = JSON.parse(data)
-      return Array.isArray(parsed) ? parsed : []
-    } catch {
-      return []
-    }
-  }
-  return []
-}
-
-function AudioPreviewCell({ log }: { log: TaskLog }) {
-  const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-  const clips = useMemo(() => {
-    const data = parseTaskData(log.data)
-    return data.filter(
-      (c) =>
-        c && typeof c === 'object' && (c as Record<string, unknown>).audio_url
-    )
-  }, [log.data])
-
-  if (clips.length === 0) return null
-
-  return (
-    <>
-      <button
-        type='button'
-        className='group flex items-center gap-1 text-left text-xs'
-        onClick={() => setOpen(true)}
-      >
-        <Music className='text-muted-foreground size-3' />
-        <span className='text-foreground leading-snug group-hover:underline'>
-          {t('Click to preview audio')}
-        </span>
-      </button>
-      <AudioPreviewDialog
-        open={open}
-        onOpenChange={setOpen}
-        clips={clips as AudioClip[]}
-      />
-    </>
-  )
-}
+// 产物预览（插件产物 / 旧版 Suno 音频 / 旧版视频）统一由 artifacts 列承担。
 
 // 管理员手动补录：重新回源上游并结算单个任务（找回被超时清扫丢弃的结果）。
 function TaskRefetchCell({ log }: { log: TaskLog }) {
@@ -151,8 +102,13 @@ function TaskRefetchCell({ log }: { log: TaskLog }) {
 // 仅运营工作台（admin 视角）可见：查看单个任务的完整请求/响应数据（含提示词、
 // 分辨率、上游返回、视频地址与 token 消耗），对所有获准进入工作台的角色一致；
 // 常规个人页（self/agent）对所有人都不渲染该按钮。
-// 弹窗本体复用共享 TaskDetailsDialog（与使用日志关联任务的详情同一份代码）。
-function TaskDetailsCell({ log }: { log: TaskLog }) {
+// 弹窗本体复用共享 TaskDetailsDialog（与使用日志关联任务的详情同一份代码），
+// isAdmin / isRoot 决定弹窗内的插件信息与 root 诊断区块是否渲染。
+function TaskDetailsCell(props: {
+  log: TaskLog
+  isAdmin: boolean
+  isRoot: boolean
+}) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
 
@@ -167,15 +123,23 @@ function TaskDetailsCell({ log }: { log: TaskLog }) {
         <Info className='size-3.5' />
         <span>{t('Protocol Details')}</span>
       </button>
-      <TaskDetailsDialog task={log} open={open} onOpenChange={setOpen} />
+      <TaskDetailsDialog
+        task={props.log}
+        isAdmin={props.isAdmin}
+        isRoot={props.isRoot}
+        open={open}
+        onOpenChange={setOpen}
+      />
     </>
   )
 }
 
-export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
-  const isAdmin = scope === 'admin'
-  const isAgent = scope === 'agent'
-  const { t } = useTranslation()
+function buildTaskLogsColumns(
+  t: TFunction,
+  isAdmin: boolean,
+  isAgent: boolean,
+  isRoot: boolean
+): ColumnDef<TaskLog>[] {
   const columns: ColumnDef<TaskLog>[] = [
     {
       accessorKey: 'submit_time',
@@ -261,6 +225,40 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
     })
   }
 
+  // 任务插件列（仅管理员）：插件快照随 admin_info 下发（后端按角色剥离），
+  // 移动端摘要也按同一列 id 取值。
+  if (isAdmin) {
+    columns.push({
+      id: 'plugin',
+      header: t('Plugin'),
+      accessorFn: (row) => row.admin_info?.task_plugin?.key ?? '',
+      cell: ({ row }) => {
+        const plugin = row.original.admin_info?.task_plugin
+        if (!plugin) {
+          return <span className='text-muted-foreground/60 text-xs'>-</span>
+        }
+        return (
+          <div className='flex max-w-[170px] flex-col gap-0.5'>
+            <span className='truncate text-xs font-medium'>
+              {plugin.name || plugin.key}
+            </span>
+            <span className='text-muted-foreground truncate font-mono text-[11px]'>
+              {plugin.key}
+              {plugin.version ? ` @ ${plugin.version}` : ''}
+            </span>
+            {plugin.author ? (
+              <PluginAuthorLink
+                author={plugin.author}
+                showUrl
+                className='text-muted-foreground text-[11px]'
+              />
+            ) : null}
+          </div>
+        )
+      },
+    })
+  }
+
   columns.push(
     {
       accessorKey: 'task_id',
@@ -341,6 +339,17 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
       },
     },
     createProgressColumn<TaskLog>({ headerLabel: t('Progress') }),
+    // 产物列（所有视角）：插件产物 / 旧版 Suno 音频 / 旧版视频统一走产物接口，
+    // 按需拉取（列表不再携带快照）。移动端摘要也按同一列 id 取值。
+    {
+      id: 'artifacts',
+      header: t('Artifacts'),
+      cell: ({ row }) => (
+        <TaskArtifactsCell key={row.original.task_id} log={row.original} />
+      ),
+      size: 120,
+      maxSize: 140,
+    },
     // 费用/渠道应收/实收/毛利仅管理员日志页展示；快照缺失（未配置折扣/历史任务）显示 —。
     // 任务毛利按行展示，同一 task_id 的预扣+结算需折叠后才是整单毛利。
     ...(isAdmin
@@ -451,53 +460,15 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
       accessorKey: 'fail_reason',
       header: t('Details'),
       cell: function DetailsCell({ row }) {
-        const log = row.original
         const failReason = row.getValue('fail_reason') as string
-        const status = log.status
         const [dialogOpen, setDialogOpen] = useState(false)
-
-        const isSunoSuccess =
-          log.platform === 'suno' && status === TASK_STATUS.SUCCESS
-        if (isSunoSuccess) {
-          const data = parseTaskData(log.data)
-          if (
-            data.some(
-              (c) =>
-                c &&
-                typeof c === 'object' &&
-                (c as Record<string, unknown>).audio_url
-            )
-          ) {
-            return <AudioPreviewCell log={log} />
-          }
-        }
-
-        const isVideoTask =
-          log.action === TASK_ACTIONS.GENERATE ||
-          log.action === TASK_ACTIONS.TEXT_GENERATE ||
-          log.action === TASK_ACTIONS.FIRST_TAIL_GENERATE ||
-          log.action === TASK_ACTIONS.REFERENCE_GENERATE ||
-          log.action === TASK_ACTIONS.REMIX_GENERATE
-        const isSuccess = status === TASK_STATUS.SUCCESS
-        const isUrl = failReason?.startsWith('http')
-
-        if (isSuccess && isVideoTask && isUrl) {
-          const videoUrl = `/v1/videos/${log.task_id}/content`
-          return (
-            <a
-              href={videoUrl}
-              target='_blank'
-              rel='noopener noreferrer'
-              className='text-foreground text-xs hover:underline'
-            >
-              {t('Click to preview video')}
-            </a>
-          )
-        }
 
         if (!failReason) {
           return <span className='text-muted-foreground/60 text-xs'>-</span>
         }
+
+        // 服务端文案若是 i18n 键则翻译，否则原样展示（与 main 口径一致）。
+        const displayReason = translateServerText(t, failReason)
 
         return (
           <>
@@ -508,11 +479,11 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
               title={t('Click to view full error message')}
             >
               <span className='truncate leading-snug text-red-600 group-hover:underline dark:text-red-400'>
-                {failReason}
+                {displayReason}
               </span>
             </button>
             <FailReasonDialog
-              failReason={failReason}
+              failReason={displayReason}
               open={dialogOpen}
               onOpenChange={setDialogOpen}
             />
@@ -535,7 +506,7 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
         return (
           <div className='flex items-center gap-3'>
             <TaskRefetchCell log={log} />
-            <TaskDetailsCell log={log} />
+            <TaskDetailsCell log={log} isAdmin={isAdmin} isRoot={isRoot} />
           </div>
         )
       },
@@ -544,4 +515,20 @@ export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
   }
 
   return columns
+}
+
+export function useTaskLogsColumns(scope: LogsScope): ColumnDef<TaskLog>[] {
+  const isAdmin = scope === 'admin'
+  const isAgent = scope === 'agent'
+  // 详情弹窗的超管口径：root_info 只随管理端响应下发，因此 root 仅在 admin
+  // 视角生效（与 useCommonLogsColumns 一致，不依赖页内视角切换器）。
+  const isSuperAdmin = useIsSuperAdmin()
+  const isRoot = isAdmin && isSuperAdmin
+  const { t } = useTranslation()
+  // 列定义（包括 cell 组件函数）必须跨渲染保持稳定，否则父级刷新会让详情弹窗
+  // 重新挂载而自动关闭；口径与 main 一致。
+  return useMemo(
+    () => buildTaskLogsColumns(t, isAdmin, isAgent, isRoot),
+    [t, isAdmin, isAgent, isRoot]
+  )
 }

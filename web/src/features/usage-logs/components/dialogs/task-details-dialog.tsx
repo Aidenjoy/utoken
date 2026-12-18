@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Shield01Icon, Wrench01Icon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
 import { Check, Copy, Info } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,12 +29,17 @@ import {
   formatTimestampToDate,
   formatUseTime,
 } from '@/lib/format'
+import { translateServerText } from '@/lib/server-error-message'
 
 import { TASK_ACTIONS, TASK_STATUS } from '../../constants'
 import { getTaskUpstreamProfit } from '../../lib/format'
 import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
+import { resolveTaskDetailAccess } from '../../lib/task-details'
 import type { TaskLog } from '../../types'
+import { PluginAuthorLink } from '../plugin-author-link'
 import {
+  DetailRow,
+  DetailSection,
   RelayDetailsDialog,
   prettyJson,
   type RelayDetailRow,
@@ -54,6 +61,122 @@ function formatTime(timestamp?: number): string {
 }
 
 /**
+ * 权限区块：补回 main 的「Admin Only」与「Root Diagnostics」。
+ * 用户 / 渠道 / 分组 / 费用等管理字段已由 basicRows 展示，这里只补 main 独有、
+ * 本版式缺失的字段：请求 ID / 请求路径 / 任务插件信息，以及超管诊断信息。
+ * 门控统一走 resolveTaskDetailAccess（非管理员拿到空对象），后端也已按角色
+ * 剥离 admin_info / root_info，前端门控只是第二道闸。
+ */
+function TaskAccessSections(props: {
+  task: TaskLog
+  isAdmin: boolean
+  isRoot: boolean
+}) {
+  const { t } = useTranslation()
+  const access = resolveTaskDetailAccess(
+    props.task,
+    props.isAdmin,
+    props.isRoot
+  )
+  const plugin = access.plugin
+  const runtime = access.runtime
+  const adminInfo = props.task.admin_info
+  const showAdminSection =
+    props.isAdmin &&
+    Boolean(adminInfo?.request_id || adminInfo?.request_path || plugin)
+
+  return (
+    <>
+      {showAdminSection ? (
+        <DetailSection
+          icon={
+            <HugeiconsIcon
+              icon={Shield01Icon}
+              className='size-3.5 text-blue-500'
+              strokeWidth={2}
+            />
+          }
+          label={t('Admin Only')}
+        >
+          {adminInfo?.request_id ? (
+            <DetailRow
+              label={t('Request ID')}
+              mono
+              value={adminInfo.request_id}
+            />
+          ) : null}
+          {adminInfo?.request_path ? (
+            <DetailRow
+              label={t('Request Path')}
+              mono
+              value={adminInfo.request_path}
+            />
+          ) : null}
+          {plugin ? (
+            <>
+              <DetailRow
+                label={t('Task Plugin')}
+                value={plugin.name || plugin.key}
+              />
+              <DetailRow label={t('Plugin key')} mono value={plugin.key} />
+              <DetailRow
+                label={t('Version')}
+                mono
+                value={plugin.version || '-'}
+              />
+              {plugin.author ? (
+                <DetailRow
+                  label={t('Plugin author')}
+                  value={<PluginAuthorLink author={plugin.author} showUrl />}
+                />
+              ) : null}
+            </>
+          ) : null}
+        </DetailSection>
+      ) : null}
+
+      {props.isRoot && props.task.root_info ? (
+        <DetailSection
+          icon={
+            <HugeiconsIcon
+              icon={Wrench01Icon}
+              className='size-3.5 text-amber-500'
+              strokeWidth={2}
+            />
+          }
+          label={t('Root Diagnostics')}
+        >
+          {runtime ? (
+            <>
+              <DetailRow
+                label={t('API Version')}
+                mono
+                value={String(runtime.api_version)}
+              />
+              <DetailRow
+                label={t('Plugin Generation')}
+                mono
+                value={String(runtime.generation)}
+              />
+            </>
+          ) : null}
+          {access.upstreamTaskId ? (
+            <DetailRow
+              label={t('Upstream Task ID')}
+              mono
+              value={access.upstreamTaskId}
+            />
+          ) : null}
+          {access.nodeName ? (
+            <DetailRow label={t('Node Name')} mono value={access.nodeName} />
+          ) : null}
+        </DetailSection>
+      ) : null}
+    </>
+  )
+}
+
+/**
  * 任务详情弹窗：任务形态详情的唯一真源。任务日志表格与使用日志表格
  * （关联到任务的行）都渲染本组件，保证两处详情逐字段一致、共用一套代码。
  * task=null（使用日志行关联任务尚在加载）时渲染同一外壳的空态，
@@ -61,10 +184,14 @@ function formatTime(timestamp?: number): string {
  */
 export function TaskDetailsDialog({
   task,
+  isAdmin,
+  isRoot,
   open,
   onOpenChange,
 }: {
   task: TaskLog | null
+  isAdmin: boolean
+  isRoot: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
@@ -227,6 +354,9 @@ export function TaskDetailsDialog({
       title={title}
       description={description}
       basicRows={basicRows}
+      extraSections={
+        <TaskAccessSections task={task} isAdmin={isAdmin} isRoot={isRoot} />
+      }
       requestModel={model}
       upstreamModel={properties.upstream_model_name}
       requestUrl={properties.request_url}
@@ -234,7 +364,11 @@ export function TaskDetailsDialog({
       responseJson={responseJson}
       resultUrl={task.result_url}
       videoProxyUrl={videoProxyUrl}
-      failReason={task.fail_reason}
+      failReason={
+        task.fail_reason
+          ? translateServerText(t, task.fail_reason)
+          : task.fail_reason
+      }
     />
   )
 }

@@ -30,6 +30,7 @@ import { ThemeSwitch } from '@/components/theme-switch'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { SupportPopover } from '@/features/support/support-popover'
+import { SystemUpdateAction } from '@/features/system-update/system-update-action'
 import { useNotifications } from '@/hooks/use-notifications'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
@@ -228,68 +229,73 @@ export function PublicHeader(props: PublicHeaderProps) {
             )}
           >
             {/* Logo */}
-            {homeUrl.startsWith('http') ? (
-              <a
-                href={homeUrl}
-                className={cn(
-                  'group flex shrink-0 items-center transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
-                  scrolled ? 'gap-2' : 'gap-3.5'
-                )}
-              >
-                <div
+            <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1 lg:min-w-36'>
+              {homeUrl.startsWith('http') ? (
+                <a
+                  href={homeUrl}
                   className={cn(
-                    'flex shrink-0 items-center justify-center transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105',
-                    scrolled ? 'size-6' : 'size-9'
+                    'group flex shrink-0 items-center transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
+                    scrolled ? 'gap-2' : 'gap-3.5'
                   )}
                 >
-                  {logoContent}
-                </div>
-                <span
+                  <div
+                    className={cn(
+                      'flex shrink-0 items-center justify-center transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105',
+                      scrolled ? 'size-6' : 'size-9'
+                    )}
+                  >
+                    {logoContent}
+                  </div>
+                  <span
+                    className={cn(
+                      'max-w-48 truncate font-bold tracking-tight transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
+                      scrolled ? 'text-sm' : 'text-xl'
+                    )}
+                    title={displaySiteName}
+                  >
+                    {loading ? (
+                      <Skeleton className='h-4 w-16' />
+                    ) : (
+                      displaySiteName
+                    )}
+                  </span>
+                </a>
+              ) : (
+                <Link
+                  to={homeUrl}
                   className={cn(
-                    'font-bold tracking-tight transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
-                    scrolled ? 'text-sm' : 'text-xl'
+                    'group flex shrink-0 items-center transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
+                    scrolled ? 'gap-2' : 'gap-3.5'
                   )}
                 >
-                  {loading ? (
-                    <Skeleton className='h-4 w-16' />
-                  ) : (
-                    displaySiteName
-                  )}
-                </span>
-              </a>
-            ) : (
-              <Link
-                to={homeUrl}
-                className={cn(
-                  'group flex shrink-0 items-center transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
-                  scrolled ? 'gap-2' : 'gap-3.5'
-                )}
-              >
-                <div
-                  className={cn(
-                    'flex shrink-0 items-center justify-center transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105',
-                    scrolled ? 'size-6' : 'size-9'
-                  )}
-                >
-                  {logoContent}
-                </div>
-                <span
-                  className={cn(
-                    'font-bold tracking-tight transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
-                    scrolled ? 'text-sm' : 'text-xl'
-                  )}
-                >
-                  {loading ? (
-                    <Skeleton className='h-4 w-16' />
-                  ) : (
-                    displaySiteName
-                  )}
-                </span>
-              </Link>
-            )}
+                  <div
+                    className={cn(
+                      'flex shrink-0 items-center justify-center transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105',
+                      scrolled ? 'size-6' : 'size-9'
+                    )}
+                  >
+                    {logoContent}
+                  </div>
+                  <span
+                    className={cn(
+                      'max-w-48 truncate font-bold tracking-tight transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
+                      scrolled ? 'text-sm' : 'text-xl'
+                    )}
+                    title={displaySiteName}
+                  >
+                    {loading ? (
+                      <Skeleton className='h-4 w-16' />
+                    ) : (
+                      displaySiteName
+                    )}
+                  </span>
+                </Link>
+              )}
+              <SystemUpdateAction presentation='version' />
+            </div>
 
             {/* Desktop nav */}
-            <div className='hidden items-center gap-0.5 sm:flex'>
+            <div className='hidden min-w-0 items-center gap-0.5 lg:flex'>
               {links.map((link) => {
                 const isActive = pathname === link.href
                 if (link.children?.length) {
@@ -371,7 +377,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                       tabIndex={link.disabled ? -1 : undefined}
                       onClick={(event) => handleNavLinkClick(event, link)}
                       className={cn(
-                        'rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors duration-200',
+                        'min-w-0 truncate rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors duration-200',
                         navLinkIdleClass,
                         link.disabled && 'pointer-events-none opacity-50'
                       )}
@@ -388,7 +394,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                     disabled={link.disabled}
                     onClick={(event) => handleNavLinkClick(event, link)}
                     className={cn(
-                      'rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors duration-200',
+                      'min-w-0 truncate rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors duration-200',
                       isActive ? navLinkActiveClass : navLinkIdleClass,
                       link.disabled && 'pointer-events-none opacity-50'
                     )}
@@ -436,7 +442,7 @@ export function PublicHeader(props: PublicHeaderProps) {
             </div>
 
             {/* Mobile: compact actions + hamburger */}
-            <div className='flex items-center gap-2 sm:hidden'>
+            <div className='flex shrink-0 items-center gap-2 lg:hidden'>
               {showThemeSwitch && <ThemeSwitch />}
               {showAuthButtons && !loading && isAuthenticated && (
                 <ProfileDropdown />
@@ -478,7 +484,7 @@ export function PublicHeader(props: PublicHeaderProps) {
       {/* Mobile full-screen overlay */}
       <div
         className={cn(
-          'bg-background/98 fixed inset-0 z-40 backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] sm:pointer-events-none sm:hidden',
+          'bg-background/98 fixed inset-0 z-40 backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] lg:pointer-events-none lg:hidden',
           mobileOpen
             ? 'pointer-events-auto opacity-100'
             : 'pointer-events-none opacity-0'

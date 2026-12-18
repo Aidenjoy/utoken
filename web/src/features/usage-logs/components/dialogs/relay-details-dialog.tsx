@@ -222,6 +222,9 @@ interface RelayDetailsDialogProps {
   // Basic Info rows：任务日志与通用日志都从各自日志类型组装后传入，
   // 保证两种详情共用同一「基本信息」版式。
   basicRows?: RelayDetailRow[]
+  // 调用方按权限注入的额外区块（如任务详情的插件信息 / root 诊断），渲染在
+  // 「基本信息」之后、传入参数之前。权限判定由调用方负责，本组件不做门控。
+  extraSections?: React.ReactNode
   // Optional Model / Upstream Model rows shown atop the Input Parameters block.
   requestModel?: string
   upstreamModel?: string
@@ -320,6 +323,8 @@ export function RelayDetailsDialog(props: RelayDetailsDialogProps) {
               </div>
             </DetailSection>
           )}
+
+          {props.extraSections}
 
           {props.notice && (
             <p className='text-muted-foreground rounded-md border border-dashed p-2.5 text-xs'>

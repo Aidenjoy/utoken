@@ -47,6 +47,7 @@ import { UpstreamRatioSync } from '../models/upstream-ratio-sync'
 import {
   getSyncExpressionPricing,
   getSyncPriceLines,
+  sameSyncPrice,
   type PricingSourceSelections,
 } from '../models/upstream-ratio-sync-helpers'
 import { UpstreamRatioSyncTable } from '../models/upstream-ratio-sync-table'
@@ -1251,15 +1252,13 @@ it('disables both batch shortcuts when the configured exchange rate becomes inva
     })
   )
   await act(async () =>
-    useSystemConfigStore
-      .getState()
-      .setConfig({
-        currency: {
-          ...DEFAULT_CURRENCY_CONFIG,
-          quotaDisplayType: 'CNY',
-          usdExchangeRate: 0,
-        },
-      })
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'CNY',
+        usdExchangeRate: 0,
+      },
+    })
   )
   expect(
     screen.getByRole('button', { name: /Multiply by exchange rate/ })
@@ -1267,4 +1266,407 @@ it('disables both batch shortcuts when the configured exchange rate becomes inva
   expect(
     screen.getByRole('button', { name: /Divide by exchange rate/ })
   ).toBeDisabled()
+})
+
+describe('wan / seedance / seedream tier tables', () => {
+  it('quotes every tier table inline with its own unit', () => {
+    render(
+      <TableFixture
+        prices={{
+          m: {
+            current: {},
+            upstreams: {
+              upstream: {
+                model_price: 7,
+                wan_config: '{"480p":0.5,"1080p":1.25}',
+                seedance_config: '{"720p":{"with_video":3,"without_video":2}}',
+                seedream_config:
+                  '{"input_image_price":0.02,"output_image_price":0.04}',
+              },
+            },
+          },
+        }}
+      />
+    )
+    expect(screen.getByText('Wan config · USD / second')).toBeVisible()
+    expect(screen.getByText('Seedance config · USD / 1M token')).toBeVisible()
+    expect(screen.getByText('Seedream config · USD / image')).toBeVisible()
+    expect(screen.getByText('480p')).toBeVisible()
+    expect(screen.getByText('1080p')).toBeVisible()
+    expect(screen.getByText('$0.5')).toBeVisible()
+    expect(screen.getByText('$1.25')).toBeVisible()
+    expect(screen.getByText('720p')).toBeVisible()
+    expect(screen.getByText('With video input')).toBeVisible()
+    expect(screen.getByText('Without video input')).toBeVisible()
+    expect(screen.getByText('$3')).toBeVisible()
+    expect(screen.getByText('$2')).toBeVisible()
+    expect(screen.getByText('Input image price')).toBeVisible()
+    expect(screen.getByText('Output image price')).toBeVisible()
+    expect(screen.getByText('$0.02')).toBeVisible()
+    expect(screen.getByText('$0.04')).toBeVisible()
+    // The base price still renders next to the tables.
+    expect(screen.getByText('$7')).toBeVisible()
+  })
+
+  it('falls back to the stored text when a tier table cannot be read', () => {
+    render(<SyncPriceCell values={{ model_price: 7, wan_config: '{oops' }} />)
+    expect(screen.getByText('{oops')).toBeVisible()
+    expect(screen.getByText('Wan config · USD / second')).toBeVisible()
+  })
+
+  it('compares tier tables by meaning and keeps a real tier difference selectable', () => {
+    expect(
+      sameSyncPrice(
+        { wan_config: '{"480p":0.5,"1080p":1}' },
+        { wan_config: '{ "1080p": 1, "480p": 0.5 }' }
+      )
+    ).toBe(true)
+    expect(
+      sameSyncPrice(
+        { wan_config: '{"480p":0.5}' },
+        { wan_config: '{"480p":0.75}' }
+      )
+    ).toBe(false)
+    expect(
+      sameSyncPrice(
+        { seedance_config: '{"720p":{"with_video":3}}' },
+        { seedance_config: '{"720p":{"with_video":3,"without_video":0}}' }
+      )
+    ).toBe(false)
+    // Unreadable tables are never silently treated as equal.
+    expect(
+      sameSyncPrice({ seedream_config: '{oops' }, { seedream_config: '{oops' })
+    ).toBe(true)
+    expect(
+      sameSyncPrice(
+        { seedream_config: '{oops' },
+        { seedream_config: '{"input_image_price":1}' }
+      )
+    ).toBe(false)
+    render(
+      <TableFixture
+        prices={{
+          reordered: {
+            current: { model_price: 7, wan_config: '{"480p":0.5,"1080p":1}' },
+            upstreams: {
+              upstream: {
+                model_price: 7,
+                wan_config: '{ "1080p": 1, "480p": 0.5 }',
+              },
+            },
+          },
+          repriced: {
+            current: { model_price: 7, wan_config: '{"480p":0.5}' },
+            upstreams: {
+              upstream: { model_price: 7, wan_config: '{"480p":0.75}' },
+            },
+          },
+        }}
+      />
+    )
+    expect(screen.queryByText('reordered')).not.toBeInTheDocument()
+    expect(screen.getByText('repriced')).toBeVisible()
+    expect(
+      screen.getByRole('checkbox', {
+        name: 'Select price for repriced from upstream',
+      })
+    ).toBeVisible()
+  })
+
+  it('converts tier tables with the base price and refuses unreadable tables', () => {
+    const source = {
+      model_price: 8,
+      wan_config: '{"480p":8}',
+      seedance_config: '{"720p":{"with_video":8,"without_video":0}}',
+      seedream_config: '{"input_image_price":8,"output_image_price":0}',
+    }
+    expect(adjustSyncPrice(source, 'keep', null)).toEqual({ values: source })
+    expect(adjustSyncPrice(source, 'divide', 2)).toEqual({
+      values: {
+        model_price: 4,
+        wan_config: '{"480p":4}',
+        seedance_config: '{"720p":{"with_video":4,"without_video":0}}',
+        seedream_config: '{"input_image_price":4,"output_image_price":0}',
+      },
+    })
+    expect(adjustSyncPrice(source, 'multiply', 2)).toEqual({
+      values: {
+        model_price: 16,
+        wan_config: '{"480p":16}',
+        seedance_config: '{"720p":{"with_video":16,"without_video":0}}',
+        seedream_config: '{"input_image_price":16,"output_image_price":0}',
+      },
+    })
+    expect(
+      adjustSyncPrice({ model_price: 8, wan_config: '{oops' }, 'divide', 2)
+    ).toEqual({ error: 'Pricing must be a JSON object' })
+    expect(
+      adjustSyncPrice(
+        { model_price: 8, seedance_config: '{"720p":{"with_video":-1}}' },
+        'divide',
+        2
+      )
+    ).toEqual({ error: 'Pricing must be a JSON object' })
+    expect(
+      adjustSyncPrice(
+        { model_price: 8, wan_config: '{"480p":1e308}' },
+        'multiply',
+        2
+      )
+    ).toEqual({ error: 'The adjusted price is outside the supported range.' })
+    // A bundle that only carries tier tables still converts.
+    expect(adjustSyncPrice({ wan_config: '{"480p":8}' }, 'divide', 2)).toEqual({
+      values: { wan_config: '{"480p":4}' },
+    })
+  })
+
+  it('saves selected tier tables into their options and keeps every other model', async () => {
+    const seedream = '{"input_image_price":0.02,"output_image_price":0.04}'
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/ratio_sync/channels') {
+        return {
+          data: {
+            success: true,
+            data: [
+              {
+                id: 7,
+                name: 'Upstream',
+                base_url: 'https://example.test',
+                type: 1,
+                status: 1,
+              },
+            ],
+          },
+        }
+      }
+      if (url === '/api/option/') {
+        return {
+          data: {
+            success: true,
+            message: '',
+            data: [
+              {
+                key: 'billing_setting.wan_config',
+                value: '{"kept":"{\\"480p\\":1}"}',
+              },
+              {
+                key: 'billing_setting.seedream_config',
+                value: JSON.stringify({ m: seedream }),
+              },
+            ],
+          },
+        }
+      }
+      return {
+        data: {
+          success: true,
+          data: {
+            entries: [],
+            empty_version: 'empty',
+            options: pricingOptions({}),
+          },
+        },
+      }
+    })
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          prices: {
+            m: {
+              current: {
+                model_price: 7,
+                wan_config: '{"480p":1}',
+                seedream_config: seedream,
+              },
+              upstreams: {
+                'Upstream(7)': {
+                  model_price: 7,
+                  wan_config: '{"480p":0.5}',
+                  seedream_config: seedream,
+                },
+              },
+            },
+          },
+          differences: {},
+          test_results: [{ name: 'Upstream(7)', status: 'success' }],
+        },
+      },
+    })
+    const patch = vi
+      .spyOn(api, 'patch')
+      .mockResolvedValue({ data: { success: true } })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <UpstreamRatioSync />
+      </QueryClientProvider>
+    )
+    const user = userEvent.setup()
+    await user.click(
+      screen.getByRole('button', { name: 'Select price sources' })
+    )
+    await user.click(
+      await screen.findByRole('checkbox', { name: 'Select Upstream' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Confirm Selection' }))
+    await user.click(
+      await screen.findByRole('checkbox', {
+        name: 'Select price for m from Upstream(7)',
+      })
+    )
+    await user.click(screen.getByRole('button', { name: 'Apply Sync' }))
+    const dialog = screen.getByRole('alertdialog', {
+      name: 'Preview price changes',
+    })
+    expect(dialog).toHaveTextContent('Wan config')
+    expect(dialog).toHaveTextContent('480p: $0.5')
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Confirm Changes' })
+    )
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    expect(put).toHaveBeenCalledWith('/api/option/', {
+      key: 'billing_setting.wan_config',
+      value: JSON.stringify({ kept: '{"480p":1}', m: '{"480p":0.5}' }),
+    })
+    // The unchanged seedream table is never rewritten.
+    expect(put).not.toHaveBeenCalledWith(
+      '/api/option/',
+      expect.objectContaining({ key: 'billing_setting.seedream_config' })
+    )
+    // Tier tables never travel through the model-pricing payload.
+    expect(JSON.stringify(patch.mock.calls[0][1])).not.toContain('wan_config')
+  })
+
+  it('keeps a local tier billing mode while syncing its prices and tier tables', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/ratio_sync/channels') {
+        return {
+          data: {
+            success: true,
+            data: [
+              {
+                id: 7,
+                name: 'Upstream',
+                base_url: 'https://example.test',
+                type: 1,
+                status: 1,
+              },
+            ],
+          },
+        }
+      }
+      if (url === '/api/option/') {
+        return {
+          data: {
+            success: true,
+            message: '',
+            data: [
+              {
+                key: 'billing_setting.wan_config',
+                value: '{"m":"{\\"480p\\":1}"}',
+              },
+            ],
+          },
+        }
+      }
+      return {
+        data: {
+          success: true,
+          data: {
+            entries: [],
+            empty_version: 'empty',
+            options: pricingOptions({
+              'billing_setting.billing_mode': '{"m":"wan"}',
+            }),
+          },
+        },
+      }
+    })
+    // Upstream data normalizes every non-tiered_expr mode to ratio.
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          prices: {
+            m: {
+              current: {
+                model_price: 7,
+                wan_config: '{"480p":1}',
+                billing_mode: 'ratio',
+              },
+              upstreams: {
+                'Upstream(7)': {
+                  model_price: 8,
+                  wan_config: '{"480p":0.5}',
+                  billing_mode: 'ratio',
+                },
+              },
+            },
+          },
+          differences: {},
+          test_results: [{ name: 'Upstream(7)', status: 'success' }],
+        },
+      },
+    })
+    const patch = vi
+      .spyOn(api, 'patch')
+      .mockResolvedValue({ data: { success: true } })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <UpstreamRatioSync />
+      </QueryClientProvider>
+    )
+    const user = userEvent.setup()
+    await user.click(
+      screen.getByRole('button', { name: 'Select price sources' })
+    )
+    await user.click(
+      await screen.findByRole('checkbox', { name: 'Select Upstream' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Confirm Selection' }))
+    await user.click(
+      await screen.findByRole('checkbox', {
+        name: 'Select price for m from Upstream(7)',
+      })
+    )
+    await user.click(screen.getByRole('button', { name: 'Apply Sync' }))
+    const dialog = screen.getByRole('alertdialog', {
+      name: 'Preview price changes',
+    })
+    expect(dialog).toHaveTextContent('billing is kept')
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Confirm Changes' })
+    )
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1))
+    // The saved pricing keeps the local mode, so the wan table stays effective.
+    const changes = patch.mock.calls[0][1] as {
+      changes: Array<{ model_name: string; pricing: Record<string, unknown> }>
+    }
+    const saved = changes.changes.find((change) => change.model_name === 'm')
+    expect(saved?.pricing['billing_setting.billing_mode']).toBeUndefined()
+    expect(saved?.pricing.ModelPrice).toBe(8)
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    expect(put).toHaveBeenCalledWith('/api/option/', {
+      key: 'billing_setting.wan_config',
+      value: JSON.stringify({ m: '{"480p":0.5}' }),
+    })
+  })
 })

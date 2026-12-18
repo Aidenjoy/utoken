@@ -27,6 +27,10 @@ import {
 } from '@/features/pricing/lib/billing-expression/visual'
 
 import type { PricingSyncValues } from '../types'
+import {
+  hasSyncConfigValue,
+  scaleSyncConfigValues,
+} from './upstream-sync-config'
 
 export type PriceAdjustment = 'keep' | 'divide' | 'multiply'
 export type AdjustedSyncPrice =
@@ -44,20 +48,31 @@ export function adjustSyncPrice(
     return { error: 'A valid site exchange rate is required.' }
   }
   const adjusted = { ...values }
+  const adjust = (amount: number) => adjustPriceAmount(amount, mode, rate)
+  // wan / seedance / seedream tier tables are absolute prices of their own, so
+  // the exchange rate has to move them together with the base price.
+  const withConfigs = (next: PricingSyncValues): AdjustedSyncPrice =>
+    scaleSyncConfigValues(next, adjust)
   if (values.billing_mode !== 'tiered_expr') {
     const field =
       typeof values.model_price === 'number' ? 'model_price' : 'model_ratio'
     const amount = values[field]
-    if (typeof amount !== 'number') return { error: 'Unset price' }
-    const price = adjustPriceAmount(amount, mode, rate)
+    if (typeof amount !== 'number') {
+      if (!hasSyncConfigValue(values)) return { error: 'Unset price' }
+      return withConfigs(adjusted)
+    }
+    const price = adjust(amount)
     if (price === null) {
       return { error: 'The adjusted price is outside the supported range.' }
     }
     adjusted[field] = price
-    return { values: adjusted }
+    return withConfigs(adjusted)
   }
   const source = values.billing_expr
-  if (typeof source !== 'string') return { error: 'Unset price' }
+  if (typeof source !== 'string') {
+    if (!hasSyncConfigValue(values)) return { error: 'Unset price' }
+    return withConfigs(adjusted)
+  }
   const compiled = compileBillingExpression(source)
   const unsupported = {
     error:
@@ -125,7 +140,7 @@ export function adjustSyncPrice(
     return unsupported
   }
   adjusted.billing_expr = expression
-  return { values: adjusted }
+  return withConfigs(adjusted)
 }
 
 function adjustPriceAmount(

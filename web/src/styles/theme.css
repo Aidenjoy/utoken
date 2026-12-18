@@ -179,6 +179,9 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 .dark {
+  /* Native controls follow the theme; Dark Reader also reads this to detect
+     the built-in dark theme. */
+  color-scheme: dark;
   /* Visual Studio Dark 风格的低刺激深色：冷调炭灰画布（≈#222326）而非纯黑，
    * 菜单/卡片用更浅的灰（≈#2d2d30）分层，正文用柔和的 #d4d4d4 而非亮白，
    * 主色改用 VS 蓝（≈#007acc）代替刺眼的白色按钮/选中态。 */

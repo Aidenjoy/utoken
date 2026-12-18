@@ -22,6 +22,7 @@ import { NotificationPopover } from '@/components/notification-popover'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
 import { SupportPopover } from '@/features/support/support-popover'
+import { SystemUpdateAction } from '@/features/system-update/system-update-action'
 import { useNotifications } from '@/hooks/use-notifications'
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
 
@@ -117,14 +118,17 @@ export function AppHeader({
 
   return (
     <Header>
-      <SystemBrand variant='inline' />
+      <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1'>
+        <SystemBrand variant='inline' />
+        <SystemUpdateAction presentation='version' />
+      </div>
 
       {leftContent ? (
         <div className='ms-2 flex items-center'>{leftContent}</div>
       ) : null}
 
       {rightContent ?? (
-        <div className='ms-auto flex items-center gap-2 sm:gap-3'>
+        <div className='ms-auto flex shrink-0 items-center gap-2 sm:gap-3'>
           {showTopNav && (
             <div className='me-4 hidden items-center gap-4 lg:flex xl:me-8'>
               <TopNav links={links} />
@@ -134,7 +138,9 @@ export function AppHeader({
               />
             </div>
           )}
-          {showSearch && <Search />}
+          {showSearch && (
+            <Search className='w-8 flex-none [&>span]:hidden sm:[&>span]:inline' />
+          )}
           {showNotifications && (
             <NotificationPopover
               open={notifications.popoverOpen}

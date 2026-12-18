@@ -11301,6 +11301,7 @@
     "最多上传2张图片（首帧和尾帧）": "Télécharger jusqu'à 2 images (première et dernière image)",
     "图片": "Image",
     "视频": "Vidéo",
-    "音频": "Audio"
+    "音频": "Audio",
+    "Local {{mode}} billing is kept; sync does not switch this model to ratio billing.": "La facturation {{mode}} locale est conservée ; la synchronisation ne bascule pas ce modèle en facturation au ratio."
   }
 }

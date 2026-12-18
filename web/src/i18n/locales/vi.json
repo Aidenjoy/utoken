@@ -11301,6 +11301,7 @@
     "最多上传2张图片（首帧和尾帧）": "Tải lên tối đa 2 hình ảnh (khung đầu và khung cuối)",
     "图片": "Hình ảnh",
     "视频": "Video",
-    "音频": "Âm thanh"
+    "音频": "Âm thanh",
+    "Local {{mode}} billing is kept; sync does not switch this model to ratio billing.": "Giữ nguyên cách tính phí {{mode}} tại chỗ; đồng bộ không chuyển mô hình này sang tính phí theo hệ số."
   }
 }

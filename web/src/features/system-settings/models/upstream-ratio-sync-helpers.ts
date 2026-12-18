@@ -45,6 +45,15 @@ import type {
   PriceAdjustment,
   AdjustedSyncPrice,
 } from './upstream-price-adjustment'
+import {
+  isSyncConfigField,
+  parseSyncConfig,
+  sameSyncConfigValue,
+  sortSyncConfigTable,
+  SYNC_CONFIG_FIELDS,
+  type SyncConfigField,
+  type SyncConfigTable,
+} from './upstream-sync-config'
 
 export type PricingSourceSelection = { model: string; source: string }
 export type PricingSourceSelections = Record<string, string>
@@ -91,6 +100,11 @@ export function sameSyncPrice(
   for (const field of fields) {
     const a = left[field as keyof PricingSyncValues]
     const b = right[field as keyof PricingSyncValues]
+    // Tier tables are JSON text: compare their meaning, not their formatting.
+    if (isSyncConfigField(field)) {
+      if (!sameSyncConfigValue(field, a, b)) return false
+      continue
+    }
     if (typeof a === 'number' && typeof b === 'number') {
       if (Math.abs(a - b) >= 1e-9) return false
     } else if (a !== b) return false
@@ -211,10 +225,106 @@ export function getSyncExpressionPricing(
   }
 }
 
-export function describeSyncPrice(
-  values: PricingSyncValues,
+export type SyncConfigSection = {
+  field: SyncConfigField
+  title: string
+  unit: string
+  raw: string
+  tiers: Array<{
+    label: string
+    lines: Array<{ label: string; value: string }>
+  }> | null
+}
+
+const SYNC_CONFIG_TITLES: Record<SyncConfigField, string> = {
+  wan_config: 'Wan config',
+  seedance_config: 'Seedance config',
+  seedream_config: 'Seedream config',
+}
+
+function getSyncConfigUnit(
+  field: SyncConfigField,
+  t: (key: string) => string,
+  currency: PricingCurrency
+): string {
+  if (field === 'wan_config') return `${currency.label} / ${t('second')}`
+  if (field === 'seedance_config') {
+    return `${currency.label} / ${t('1M token')}`
+  }
+  return `${currency.label} / ${t('image')}`
+}
+
+function getSyncConfigEntryLabel(
+  field: SyncConfigField,
+  name: string,
+  t: (key: string) => string
+): string {
+  if (field === 'seedance_config') {
+    if (name === 'with_video') return t('With video input')
+    return t('Without video input')
+  }
+  if (name === 'input_image_price') return t('Input image price')
+  return t('Output image price')
+}
+
+function toSyncConfigDisplayTiers(
+  field: SyncConfigField,
+  table: SyncConfigTable,
+  t: (key: string) => string,
+  currency: PricingCurrency
+): Array<{ label: string; lines: Array<{ label: string; value: string }> }> {
+  const ordered = sortSyncConfigTable(table)
+  // wan quotes one price per resolution, so it reads best as a single list.
+  if (field === 'wan_config') {
+    return [
+      {
+        label: '',
+        lines: ordered.map((tier) => ({
+          label: tier.key.trim(),
+          value: formatSyncPriceAmount(tier.entries[0]?.amount ?? 0, currency),
+        })),
+      },
+    ]
+  }
+  return ordered.map((tier) => ({
+    label: field === 'seedance_config' ? tier.key.trim() : '',
+    lines: tier.entries.map((entry) => ({
+      label: getSyncConfigEntryLabel(field, entry.name, t),
+      value: formatSyncPriceAmount(entry.amount, currency),
+    })),
+  }))
+}
+
+/**
+ * Describe the wan / seedance / seedream tier tables carried by one price
+ * bundle. `tiers` is null when the stored JSON cannot be read, so callers can
+ * fall back to the source text instead of inventing prices.
+ */
+export function getSyncConfigPricing(
+  values: PricingSyncValues | undefined,
   t: (key: string) => string,
   currency = USD_PRICING_CURRENCY
+): SyncConfigSection[] {
+  const sections: SyncConfigSection[] = []
+  for (const field of SYNC_CONFIG_FIELDS) {
+    const raw = values?.[field]
+    if (typeof raw !== 'string' || !raw.trim()) continue
+    const table = parseSyncConfig(field, raw)
+    sections.push({
+      field,
+      title: t(SYNC_CONFIG_TITLES[field]),
+      unit: getSyncConfigUnit(field, t, currency),
+      raw,
+      tiers: table ? toSyncConfigDisplayTiers(field, table, t, currency) : null,
+    })
+  }
+  return sections
+}
+
+function describeSyncBasePrice(
+  values: PricingSyncValues,
+  t: (key: string) => string,
+  currency: PricingCurrency
 ): string {
   const kind = getSyncPriceKind(values)
   if (kind === 'expression') {
@@ -250,6 +360,29 @@ export function describeSyncPrice(
     ...getSyncPriceLines(values, t, currency).map(
       (line) => `${line.label}: ${line.value}`
     ),
+  ].join('\n')
+}
+
+export function describeSyncPrice(
+  values: PricingSyncValues,
+  t: (key: string) => string,
+  currency = USD_PRICING_CURRENCY
+): string {
+  const base = describeSyncBasePrice(values, t, currency)
+  const sections = getSyncConfigPricing(values, t, currency)
+  if (!sections.length) return base
+  return [
+    base,
+    ...sections.flatMap((section) => [
+      section.title,
+      section.unit,
+      ...(section.tiers
+        ? section.tiers.flatMap((tier) => [
+            ...(tier.label ? [tier.label] : []),
+            ...tier.lines.map((line) => `${line.label}: ${line.value}`),
+          ])
+        : [section.raw]),
+    ]),
   ].join('\n')
 }
 

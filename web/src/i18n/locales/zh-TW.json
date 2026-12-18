@@ -11301,6 +11301,7 @@
     "最多上传2张图片（首帧和尾帧）": "Upload up to 2 images (first and last frame)",
     "图片": "Image",
     "视频": "Video",
-    "音频": "音頻"
+    "音频": "音頻",
+    "Local {{mode}} billing is kept; sync does not switch this model to ratio billing.": "保留本機 {{mode}} 計費方式，同步不會把該模型改成依倍率計費。"
   }
 }

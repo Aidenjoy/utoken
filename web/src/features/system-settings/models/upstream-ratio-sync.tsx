@@ -45,7 +45,12 @@ import {
 } from '@/lib/server-error-message'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import { fetchUpstreamRatios, getUpstreamChannels } from '../api'
+import {
+  fetchUpstreamRatios,
+  getSystemOptions,
+  getUpstreamChannels,
+  updateSystemOption,
+} from '../api'
 import type {
   DifferencesMap,
   PricingSyncModels,
@@ -53,6 +58,7 @@ import type {
   UpstreamChannel,
   UpstreamConfig,
 } from '../types'
+import { safeJsonParse } from '../utils/json-parser'
 import { ChannelSelectorDialog } from './channel-selector-dialog'
 import {
   ConflictConfirmDialog,
@@ -79,6 +85,11 @@ import {
   type PricingSourceSelection,
 } from './upstream-ratio-sync-helpers'
 import { UpstreamRatioSyncTable } from './upstream-ratio-sync-table'
+import {
+  parseSyncConfigOptionMap,
+  SYNC_CONFIG_FIELDS,
+  SYNC_CONFIG_OPTION_KEYS,
+} from './upstream-sync-config'
 
 function getDefaultEndpointForChannel(channel: UpstreamChannel): string {
   if (channel.id === MODELS_DEV_PRESET_ID) return MODELS_DEV_PRESET_ENDPOINT
@@ -87,11 +98,61 @@ function getDefaultEndpointForChannel(channel: UpstreamChannel): string {
   return DEFAULT_ENDPOINT
 }
 
+// wan / seedance / seedream tier tables are stored in system options instead of
+// the model-pricing payload, so they are saved per option key.
+type SyncConfigUpdate = {
+  key: string
+  entries: Array<{ model: string; value: string }>
+}
+
+// The billing engine picks the tier table by mode, so a model priced by one of
+// these modes stops charging from its table the moment its mode is rewritten.
+const TIER_BILLING_MODES = ['wan', 'seedance', 'seedream']
+
 type SyncPreview = {
   conflicts: ConflictItem[]
   changes: ModelPricingChange[]
+  configUpdates: SyncConfigUpdate[]
   resolutions: Record<string, PricingSyncValues>
   exchangeRateSummary?: string
+}
+
+function collectSyncConfigUpdates(
+  resolutions: Record<string, PricingSyncValues>
+): SyncConfigUpdate[] {
+  return SYNC_CONFIG_FIELDS.flatMap((field): SyncConfigUpdate[] => {
+    const entries = Object.entries(resolutions).flatMap(([model, values]) => {
+      const value = values[field]
+      return typeof value === 'string' && value.trim() ? [{ model, value }] : []
+    })
+    if (!entries.length) return []
+    return [{ key: SYNC_CONFIG_OPTION_KEYS[field], entries }]
+  })
+}
+
+// Merge the selected models into the stored map and keep every other model:
+// this page only ever writes the values it compared.
+async function saveSyncConfigOptions(
+  updates: SyncConfigUpdate[],
+  invalidMessage: string
+) {
+  if (!updates.length) return
+  const options = requireServerSuccess(await getSystemOptions()).data
+  for (const update of updates) {
+    const stored = options.find((option) => option.key === update.key)?.value
+    const map = parseSyncConfigOptionMap(stored)
+    if (!map) throw new Error(invalidMessage)
+    let changed = false
+    for (const entry of update.entries) {
+      if (map[entry.model] === entry.value) continue
+      map[entry.model] = entry.value
+      changed = true
+    }
+    if (!changed) continue
+    await requireServerSuccess(
+      await updateSystemOption({ key: update.key, value: JSON.stringify(map) })
+    )
+  }
 }
 
 export function UpstreamRatioSync() {
@@ -229,6 +290,10 @@ export function UpstreamRatioSync() {
   const syncMutation = useMutation({
     mutationFn: async (confirmed: SyncPreview) => {
       await saveModelPricing(confirmed.changes)
+      await saveSyncConfigOptions(
+        confirmed.configUpdates,
+        t('Pricing must be a JSON object')
+      )
       return confirmed.resolutions
     },
     onSuccess: async (saved) => {
@@ -322,11 +387,26 @@ export function UpstreamRatioSync() {
     if (!pricingBaseline || hasAdjustmentErrors) return
     const resolutions: Record<string, PricingSyncValues> = {}
     const conflicts: ConflictItem[] = []
+    // Upstream data normalizes every non-tiered_expr mode to ratio, so writing it
+    // back would switch a locally tiered model to ratio billing. Such a model
+    // syncs its prices and tier tables while keeping its own billing mode.
+    const storedModes = safeJsonParse<Record<string, unknown>>(
+      pricingBaseline.options['billing_setting.billing_mode'],
+      { fallback: {}, silent: true }
+    )
+    const keptModes = new Map<string, string>()
     for (const [model, entry] of Object.entries(selections)) {
       const selected = adjustedPrices[model]?.values
       const row = prices[model]
       if (!row || !selected) return
       resolutions[model] = selected
+      const localMode = storedModes?.[model]
+      if (
+        typeof localMode === 'string' &&
+        TIER_BILLING_MODES.includes(localMode)
+      ) {
+        keptModes.set(model, localMode)
+      }
       let adjustment = t('Keep source price')
       if (entry.adjustment === 'divide') {
         adjustment = t('Divide by exchange rate (÷ {{rate}})', {
@@ -344,6 +424,12 @@ export function UpstreamRatioSync() {
         current: describeSyncPrice(row.current, t),
         newVal: describeSyncPrice(selected, t),
         adjustment,
+        note: keptModes.has(model)
+          ? t(
+              'Local {{mode}} billing is kept; sync does not switch this model to ratio billing.',
+              { mode: localMode }
+            )
+          : undefined,
         siteVal:
           isValidPricingCurrency(currency) &&
           (selected.billing_mode !== 'tiered_expr' ||
@@ -357,11 +443,19 @@ export function UpstreamRatioSync() {
         pricingBaseline.options,
         resolutions
       )
+      if (keptModes.size) {
+        const modes = JSON.parse(
+          after['billing_setting.billing_mode'] || '{}'
+        ) as Record<string, string>
+        for (const [model, mode] of keptModes) modes[model] = mode
+        after['billing_setting.billing_mode'] = JSON.stringify(modes)
+      }
       // Freeze the exact save payload and its preview together. Changes to the
       // site exchange rate while this dialog is open cannot change the charge.
       setPreview({
         conflicts,
         resolutions,
+        configUpdates: collectSyncConfigUpdates(resolutions),
         changes: buildPricingChanges(
           pricingBaseline,
           pricingBaseline.options,

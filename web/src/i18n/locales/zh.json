@@ -11301,6 +11301,7 @@
     "最多上传2张图片（首帧和尾帧）": "最多上传2张图片（首帧和尾帧）",
     "图片": "图片",
     "视频": "视频",
-    "音频": "音频"
+    "音频": "音频",
+    "Local {{mode}} billing is kept; sync does not switch this model to ratio billing.": "保留本地 {{mode}} 计费方式，同步不会把该模型改成按倍率计费。"
   }
 }

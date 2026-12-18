@@ -21,6 +21,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
+import { useIsSuperAdmin } from '@/hooks/use-admin'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 
@@ -58,6 +59,11 @@ export function CommonLogDetailsDialog({
 }) {
   const { t } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
+  // 关联任务详情里的插件信息 / root 诊断按视角门控：admin_info / root_info 只随
+  // 管理端响应下发，因此 root 仅在 admin 视角生效。
+  const isAdmin = scope === 'admin'
+  const isSuperAdmin = useIsSuperAdmin()
+  const isRoot = isAdmin && isSuperAdmin
   const typeConfig = getLogTypeConfig(log.type)
   const other = parseLogOther(log.other)
   const taskId = other?.task_id
@@ -96,7 +102,13 @@ export function CommonLogDetailsDialog({
   // 关联到任务的行：完全复用任务日志详情弹窗，保证两处逐字段一致。
   if (taskId) {
     return (
-      <TaskDetailsDialog task={task} open={open} onOpenChange={onOpenChange} />
+      <TaskDetailsDialog
+        task={task}
+        isAdmin={isAdmin}
+        isRoot={isRoot}
+        open={open}
+        onOpenChange={onOpenChange}
+      />
     )
   }
 
