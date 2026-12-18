@@ -10,6 +10,24 @@ import (
 func registerCompatRoutes(r *gin.Engine, api *gin.RouterGroup) {
 	registerCompatAssets(r, api)
 	desktop := api.Group("/desktop-auth")
+	// 桌面登录流程不接受查询串提交凭证，不允许浏览器缓存授权结果或向回调地址披露来路。
+	auth := desktop.Group("", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Header("Pragma", "no-cache")
+		c.Header("Referrer-Policy", "no-referrer")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("X-Content-Type-Options", "nosniff")
+		if c.Request.Method == "POST" && c.Request.URL.RawQuery != "" {
+			c.AbortWithStatusJSON(400, gin.H{"error": "invalid_request"})
+			return
+		}
+		c.Next()
+	})
+	auth.GET("/authorize", controller.DesktopAuthorize)
+	auth.POST("/authorize", middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), controller.DesktopAuthorizeDecision)
+	auth.POST("/token", middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), controller.DesktopExchange)
+	auth.GET("/me", middleware.CompatDesktopAuth(), controller.DesktopProfile)
+	auth.POST("/revoke", middleware.CompatDesktopAuth(), controller.DesktopRevoke)
 	desktop.POST("/session", middleware.CriticalRateLimit(), middleware.CompatDesktopAuth(), controller.CompatDesktopSession)
 	desktop.GET("/balance", middleware.CompatDesktopOrUserAuth(), controller.CompatDesktopBalance)
 	desktop.GET("/topup/info", middleware.CompatDesktopAuth(), controller.CompatTopUpInfo)
@@ -19,6 +37,9 @@ func registerCompatRoutes(r *gin.Engine, api *gin.RouterGroup) {
 	api.POST("/user/epay/notify", middleware.AnonymousRequestBodyLimit(), controller.CompatEpayNotify)
 	api.POST("/token/:tokenID/access-key", middleware.CriticalRateLimit(), middleware.UserAuth(), middleware.AnonymousRequestBodyLimit(), controller.CompatTokenAccessKey)
 	api.GET("/pricing", middleware.TryUserAuth(), controller.CompatPricing)
+	// 桌面客户端建立会话后固定打开 /dashboard，沿用受限会话可读的积分明细。
+	r.GET("/dashboard", controller.CompatWalletPage)
+	r.GET("/dashboard/", controller.CompatWalletPage)
 	r.GET("/wallet", controller.CompatWalletPage)
 	r.GET("/usage-logs", controller.CompatUsagePage)
 

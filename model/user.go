@@ -71,9 +71,6 @@ func GetUserByUsername(username string) (*User, error) {
 	return &user, nil
 }
 
-// ValidateAndFill 已移除：登录口令由原中转站校验，平台不再提供任何本地口令校验路径。
-// 历史遗留的本地口令哈希因此永远无法用于登录。
-
 // Insert 创建用户。用户名与邮箱唯一性由数据库索引兜底。
 func (user *User) Insert() error {
 	user.Username = strings.TrimSpace(user.Username)

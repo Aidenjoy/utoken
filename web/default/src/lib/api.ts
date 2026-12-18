@@ -59,6 +59,10 @@ const inFlightGet = new Map<string, Promise<unknown>>()
 const originalGet = api.get.bind(api)
 
 api.get = ((url: string, config: ApiRequestConfig = {}) => {
+  // 会话守卫和个人页会复用同一请求，两边都必须有等待上限。
+  if (url === '/api/user/self') {
+    config = { timeout: 10_000, ...config }
+  }
   const disableDuplicate = config.disableDuplicate
   // Independent abort signals must never share a transport promise.
   // React Query already coalesces observers of the same query key.

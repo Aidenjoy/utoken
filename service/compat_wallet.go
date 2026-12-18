@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,58 +20,30 @@ import (
 
 var (
 	epayNotifications singleflight.Group
-	epayPartner       = regexp.MustCompile("^[a-zA-Z0-9_-]{1,32}$")
-	epayMethod        = regexp.MustCompile("^[a-z0-9_]{1,32}$")
 	epayTransaction   = regexp.MustCompile("^[a-zA-Z0-9_-]{1,96}$")
 	epayAmount        = regexp.MustCompile("^[0-9]{1,14}([.][0-9]{1,2})?$")
 )
 
 // CompatEpay 仅提供已配置的易支付档位。密钥、商户和 URL 不参与对外序列化。
 type CompatEpay struct {
-	merchant, key, address, publicURL string
-	Methods                           []string
-	Amounts                           []int64
-	Prices                            map[int64]int64
+	merchant, key, address, publicURL, callbackURL string
+	Methods                                        []string
+	Amounts                                        []int64
+	Prices                                         map[int64]int64
 }
 
-// epayMerchant 校验显式启用与合规确认。撤下商品后，已付订单仍能用原商户凭据结算。
-func epayMerchant() (string, string, bool) {
-	pid, key := os.Getenv("POINTS_EPAY_PID"), os.Getenv("POINTS_EPAY_KEY")
-	valid := os.Getenv("POINTS_EPAY_ENABLED") == "true" && os.Getenv("POINTS_EPAY_COMPLIANCE") == "v1" &&
-		epayPartner.MatchString(pid) && len(key) >= 16 && strings.TrimSpace(key) == key
-	return pid, key, valid
-}
-
-// LoadCompatEpay 从服务端读取积分到人民币分的档位，任何缺项或非法配置均关闭下单。
-func LoadCompatEpay() *CompatEpay {
-	pid, key, enabled := epayMerchant()
-	if !enabled {
+// LoadCompatEpay 站点配置优先。缺项、无效配置或读取失败时不下单。
+func LoadCompatEpay(ctx context.Context) *CompatEpay {
+	cfg, key, err := model.ReadEpay(ctx)
+	if err != nil || !cfg.Enabled || !cfg.Valid(key) {
 		return nil
 	}
-	g := &CompatEpay{merchant: pid, key: key, address: strings.TrimRight(os.Getenv("POINTS_EPAY_ADDRESS"), "/"),
-		publicURL: strings.TrimRight(os.Getenv("POINTS_EPAY_PUBLIC_URL"), "/")}
-	for _, raw := range []string{g.address, g.publicURL} {
-		u, err := url.Parse(raw)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "?#&\\") ||
-			strings.EqualFold(strings.TrimRight(u.Hostname(), "."), "token.uyaogui.com") {
-			return nil
-		}
+	if cfg.CallbackURL == "" {
+		cfg.CallbackURL = cfg.PublicURL
 	}
-	for _, method := range strings.Split(os.Getenv("POINTS_EPAY_METHODS"), ",") {
-		method = strings.TrimSpace(method)
-		if !epayMethod.MatchString(method) || slices.Contains(g.Methods, method) {
-			return nil
-		}
-		g.Methods = append(g.Methods, method)
-	}
-	if err := common.UnmarshalJsonStr(os.Getenv("POINTS_EPAY_PRICES"), &g.Prices); err != nil || len(g.Prices) == 0 {
-		return nil
-	}
-	const maxSafeInteger = 1<<53 - 1 // 旧协议将数量和金额作为 JSON 数字传递。
-	for amount, fen := range g.Prices {
-		if amount < 1 || amount > maxSafeInteger || fen < 1 || fen > maxSafeInteger {
-			return nil
-		}
+	g := &CompatEpay{merchant: cfg.Merchant, key: key, address: cfg.Address,
+		publicURL: cfg.PublicURL, callbackURL: cfg.CallbackURL, Methods: cfg.Methods, Prices: cfg.Prices}
+	for amount := range g.Prices {
 		g.Amounts = append(g.Amounts, amount)
 	}
 	slices.Sort(g.Amounts)
@@ -127,7 +98,7 @@ func (g *CompatEpay) Purchase(ctx context.Context, uid int, amount int64, method
 	fields := map[string]string{
 		"pid": order.Merchant, "type": order.Method, "out_trade_no": order.TradeNo, "name": fmt.Sprintf("充值%d积分", order.Amount),
 		"money": CompatYuan(order.MoneyFen), "device": "pc", "sign_type": "MD5",
-		"notify_url": g.publicURL + "/api/user/epay/notify", "return_url": g.publicURL + "/wallet?show_history=true",
+		"notify_url": g.callbackURL + "/api/user/epay/notify", "return_url": g.publicURL + "/wallet?show_history=true",
 	}
 	fields["sign"] = epaySign(fields, g.key)
 	return g.address + "/submit.php", fields, nil
@@ -135,20 +106,24 @@ func (g *CompatEpay) Purchase(ctx context.Context, uid int, amount int64, method
 
 // ConfirmCompatEpay 校验网关通知的唯一参数、签名、商户和交易状态，再按订单快照原子入账。
 func ConfirmCompatEpay(ctx context.Context, values url.Values) error {
-	pid, key, enabled := epayMerchant()
-	if !enabled {
+	cfg, key, err := model.ReadEpay(ctx)
+	if err != nil {
+		return err
+	}
+	pid := cfg.Merchant
+	if !cfg.CanNotify(key) {
 		return model.ErrPointInput
 	}
 	// 步骤1：验签前拒绝重复字段或二义性的签名原文，避免同名参数在不同层取值不一致。
 	params := make(map[string]string, len(values))
 	for name, list := range values {
-		if len(list) != 1 || !epayMethod.MatchString(name) || strings.ContainsAny(list[0], "&\r\n") {
+		if len(list) != 1 || !model.ValidEpayMethod(name) || strings.ContainsAny(list[0], "&\r\n") {
 			return model.ErrPointInput
 		}
 		params[name] = list[0]
 	}
 	if params["sign_type"] != "MD5" || subtle.ConstantTimeCompare([]byte(epaySign(params, key)), []byte(params["sign"])) != 1 ||
-		params["pid"] != pid || params["trade_status"] != "TRADE_SUCCESS" || !epayMethod.MatchString(params["type"]) ||
+		params["pid"] != pid || params["trade_status"] != "TRADE_SUCCESS" || !model.ValidEpayMethod(params["type"]) ||
 		!epayTransaction.MatchString(params["trade_no"]) || !epayTransaction.MatchString(params["out_trade_no"]) ||
 		!epayAmount.MatchString(params["money"]) {
 		return model.ErrPointInput

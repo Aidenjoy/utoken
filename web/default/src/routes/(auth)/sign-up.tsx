@@ -18,18 +18,22 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
+import { authSearchSchema } from '@/features/auth/constants'
+import { rememberInvite } from '@/features/auth/lib/storage'
 import { SignUp } from '@/features/auth/sign-up'
 import { postLoginPath } from '@/lib/app-mode'
 import { useAuthStore } from '@/stores/auth-store'
 
 export const Route = createFileRoute('/(auth)/sign-up')({
   component: SignUp,
-  beforeLoad: async () => {
+  validateSearch: authSearchSchema,
+  beforeLoad: async ({ search }) => {
+    rememberInvite(search.invite)
     const { auth } = useAuthStore.getState()
 
     // 已登录用户直接进入当前模式的工作台。
     if (auth.user) {
-      throw redirect({ to: postLoginPath() })
+      throw redirect({ to: postLoginPath(search.redirect) })
     }
   },
 })

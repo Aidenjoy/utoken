@@ -85,12 +85,15 @@ func compatAuthenticate(c *gin.Context, kind string, credentialID int64, owner i
 		return false
 	}
 	// 步骤2。旧管理接口必须核对原站用户头，桌面 Cookie 可带本地或原站 ID，均不用于选择用户。
-	header := c.GetHeader("New-Api-User")
-	if (kind == "management" || (kind == "desktop" && header != "")) &&
-		(len(c.Request.Header.Values("New-Api-User")) != 1 || (header != strconv.FormatInt(identity.UtokenUserID, 10) &&
-			(kind != "desktop" || header != strconv.Itoa(identity.UserID)))) {
-		compatAuthError(c, kind, model.ErrInvalidCredentials)
-		return false
+	headers := c.Request.Header.Values("New-Api-User")
+	if kind == "management" || (kind == "desktop" && len(headers) != 0) {
+		header := c.GetHeader("New-Api-User")
+		upstream := identity.UtokenUserID > 0 && header == strconv.FormatInt(identity.UtokenUserID, 10)
+		local := kind == "desktop" && header == strconv.Itoa(identity.UserID)
+		if len(headers) != 1 || (!upstream && !local) {
+			compatAuthError(c, kind, model.ErrInvalidCredentials)
+			return false
+		}
 	}
 	if kind == "api" {
 		if identity.TokenID == nil || *identity.TokenID <= 0 || !identity.AllowsIP(c.RemoteIP()) {
@@ -157,7 +160,7 @@ func compatRestrictedUser(c *gin.Context) bool {
 	return false
 }
 
-// CompatDesktopAuth 只接受原站桌面 Bearer，不接受 Cookie、管理令牌或模型 API Key。
+// CompatDesktopAuth 只接受有效桌面 Bearer，不接受 Cookie、管理令牌或模型 API Key。
 func CompatDesktopAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if compatAuthenticate(c, "desktop", 0, 0) {
@@ -266,7 +269,8 @@ func CompatVideoAllowed(c *gin.Context, modelName, resolution string) bool {
 	}
 	normalized := strings.ToLower(strings.TrimSpace(resolution))
 	is4K := normalized == "4k" || normalized == "2160p" || normalized == "3840x2160" || normalized == "2160x3840"
-	return (row.IsVideo4K == 1) == is4K
+	// 4K 授权是可选能力，普通分辨率和省略规格不要求关闭该权限。
+	return !is4K || row.IsVideo4K == 1
 }
 
 // CompatServiceID 返回原站渠道明确映射到的本地个人模型服务 ID，空值表示未绑定单一服务。

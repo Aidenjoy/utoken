@@ -85,25 +85,31 @@ type BillingChange struct {
 	Price                  ModelPrice
 }
 
-// InitBilling 运行库只有依赖和现有计费配置均可用时才允许消费，不插入默认值。
+// Load 只读取有效的平台积分消费策略，不能误用其他范围的开关或限额。
+func (c *BillingConfig) Load(db *gorm.DB) error {
+	return db.Where("scope = ? AND deleted = 0", "platform").Take(c).Error
+}
+
+// InitBilling 缺失时创建关闭全部消费开关的初始策略，复核成功后才能恢复任务。
 func InitBilling() error {
 	billingReady.Store(false)
-	if err := preparePointTables(&BillingConfig{}, &PlatformService{}, &ModelPrice{}, &ConsumeOrder{}, &ConsumeLog{}, &ImageInput{}); err != nil {
+	if err := prepareTables(&BillingConfig{}, &PlatformService{}, &ModelPrice{}, &ConsumeOrder{}, &ConsumeLog{}, &ImageInput{}); err != nil {
 		return err
 	}
 	if err := InitCanvas(); err != nil {
 		return err
 	}
-	if runtimeDatabase() {
-		var c BillingConfig
-		if err := DB.Where("scope=? AND deleted=0", "platform").Take(&c).Error; err != nil {
-			return err
-		}
-	} else {
+	var current BillingConfig
+	err := current.Load(DB)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c := BillingConfig{PointAudit: pointAudit("system"), Scope: "platform", Revision: 1}
 		if err := DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&c).Error; err != nil {
 			return err
 		}
+		err = current.Load(DB)
+	}
+	if err != nil {
+		return err
 	}
 	billingReady.Store(true)
 	return nil
@@ -113,12 +119,12 @@ func InitBilling() error {
 func billingTx(ctx context.Context, fn func(*gorm.DB, *BillingConfig) error) error {
 	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
-			if err := tx.Model(&BillingConfig{}).Where("scope=?", "platform").UpdateColumn("revision", gorm.Expr("revision")).Error; err != nil {
+			if err := tx.Model(&BillingConfig{}).Where("scope = ? AND deleted = 0", "platform").UpdateColumn("revision", gorm.Expr("revision")).Error; err != nil {
 				return err
 			}
 		}
 		var c BillingConfig
-		if err := lockForUpdate(tx).Where("scope=?", "platform").First(&c).Error; err != nil {
+		if err := c.Load(lockForUpdate(tx)); err != nil {
 			return err
 		}
 		return fn(tx, &c)

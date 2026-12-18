@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useNavigate } from '@tanstack/react-router'
 import { Loader2, LogIn } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
@@ -48,21 +49,33 @@ import { cn } from '@/lib/utils'
 export function UserAuthForm({
   className,
   redirectTo,
+  local,
   ...props
-}: AuthFormProps) {
+}: AuthFormProps & { local: boolean }) {
   const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(false)
   const [agreedToLegal, setAgreedToLegal] = useState(false)
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
 
-  const { status } = useStatus()
-  const passwordLoginEnabled = status?.password_login !== false
+  const navigate = useNavigate()
+  const { status, loading } = useStatus()
+  const upstreamEnabled = status?.password_login !== false
+  const localEnabled = status?.local_login_enabled === true
+  const passwordLoginEnabled = local ? localEnabled : upstreamEnabled
+  const methods = [
+    { local: false, label: t('Upstream account'), enabled: upstreamEnabled },
+    { local: true, label: t('Local account'), enabled: localEnabled },
+  ]
+  const section = local ? 'section-local' : 'section-upstream'
   const {
     isTurnstileEnabled,
     turnstileSiteKey,
     turnstileToken,
     setTurnstileToken,
     validateTurnstile,
+    challenge,
+    clearToken,
+    renewChallenge,
   } = useTurnstile()
   const { handleLoginSuccess } = useAuthRedirect()
 
@@ -83,6 +96,7 @@ export function UserAuthForm({
   })
 
   async function onSubmit(data: z.infer<typeof loginFormSchema>) {
+    if (!passwordLoginEnabled || isLoading) return
     if (requiresLegalConsent && !agreedToLegal) {
       toast.error(legalConsentErrorMessage)
       return
@@ -93,7 +107,8 @@ export function UserAuthForm({
     setIsLoading(true)
     try {
       const res = await login({
-        username: data.username,
+        provider: local ? 'local' : undefined,
+        username: local ? data.username.trim() : data.username,
         password: data.password,
         turnstile: turnstileToken,
       })
@@ -101,8 +116,11 @@ export function UserAuthForm({
       if (res.success) {
         await handleLoginSuccess(res.data ?? null, redirectTo)
         toast.success(t('Welcome back!'))
+      } else {
+        renewChallenge()
       }
-    } catch (_error) {
+    } catch {
+      renewChallenge()
       // Errors are handled by global interceptor
     } finally {
       setIsLoading(false)
@@ -116,6 +134,46 @@ export function UserAuthForm({
         className={cn('grid gap-4', className)}
         {...props}
       >
+        {(localEnabled || local) && (
+          <fieldset
+            className='bg-muted grid grid-cols-2 gap-1 rounded-lg p-1'
+            disabled={isLoading}
+          >
+            <legend className='sr-only'>{t('Sign in')}</legend>
+            {methods.map((method) => (
+              <label key={String(method.local)}>
+                <input
+                  type='radio'
+                  name='provider'
+                  className='peer sr-only'
+                  checked={local === method.local}
+                  disabled={!method.enabled}
+                  onChange={() =>
+                    navigate({
+                      to: '/sign-in',
+                      replace: true,
+                      search: {
+                        redirect: redirectTo,
+                        provider: method.local ? 'local' : undefined,
+                      },
+                    })
+                  }
+                />
+                <span className='text-muted-foreground peer-checked:bg-background peer-checked:text-foreground peer-focus-visible:ring-ring block cursor-pointer rounded-md px-2 py-1.5 text-center text-sm font-medium peer-checked:shadow-xs peer-focus-visible:ring-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50'>
+                  {method.label}
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+
+        {!passwordLoginEnabled && (
+          <p className='text-muted-foreground text-sm' role='status'>
+            {loading
+              ? t('Loading...')
+              : t('This sign-in method is currently unavailable.')}
+          </p>
+        )}
         {passwordLoginEnabled && (
           <>
             <FormField
@@ -125,7 +183,11 @@ export function UserAuthForm({
                 <FormItem>
                   <FormLabel>{t('Username')}</FormLabel>
                   <FormControl>
-                    <Input placeholder={t('Enter your username')} {...field} />
+                    <Input
+                      autoComplete={`${section} username`}
+                      placeholder={t('Enter your username')}
+                      {...field}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -140,6 +202,7 @@ export function UserAuthForm({
                   <FormLabel>{t('Password')}</FormLabel>
                   <FormControl>
                     <PasswordInput
+                      autoComplete={`${section} current-password`}
                       placeholder={t('Enter password')}
                       {...field}
                     />
@@ -161,7 +224,9 @@ export function UserAuthForm({
             {isTurnstileEnabled && (
               <div className='mt-2'>
                 <Turnstile
+                  key={challenge}
                   siteKey={turnstileSiteKey}
+                  onExpire={clearToken}
                   onVerify={setTurnstileToken}
                 />
               </div>

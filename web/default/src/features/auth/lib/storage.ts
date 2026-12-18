@@ -27,6 +27,7 @@ For commercial licensing, please contact support@quantumnous.com
 const STORAGE_KEYS = {
   USER_ID: 'uid',
   STATUS: 'status',
+  INVITE: 'yh-invite',
 } as const
 
 // ============================================================================
@@ -70,5 +71,15 @@ export function removeUserId(): void {
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Failed to remove user ID:', error)
+  }
+}
+
+/** 登录或注册前只保留格式有效的邀请，实际绑定仍由本人在福利中心确认。 */
+export function rememberInvite(invite?: string): void {
+  if (!invite || !/^[a-z0-9]+-[a-z0-9]+-[0-9a-f]{32}$/.test(invite)) return
+  try {
+    sessionStorage.setItem(STORAGE_KEYS.INVITE, invite)
+  } catch {
+    // 浏览器禁用存储时仍允许登录和注册。
   }
 }

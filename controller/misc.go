@@ -60,11 +60,14 @@ func GetHealth(c *gin.Context) {
 // GetStatus 返回创作平台前端启动所需的站点信息。
 // 不下发任何价格、倍率、额度、余额或支付相关字段。
 func GetStatus(c *gin.Context) {
-	systemName := common.SystemName
+	login, registration := passwordAccess()
+	common.OptionMapRWMutex.RLock()
+	systemName, logo, footer := common.SystemName, common.Logo, common.Footer
+	turnstile, siteKey := common.TurnstileCheckEnabled, common.TurnstileSiteKey
+	common.OptionMapRWMutex.RUnlock()
 	if name := os.Getenv("CREATIVE_SITE_NAME"); name != "" {
 		systemName = name
 	}
-	logo := common.Logo
 	if value := os.Getenv("CREATIVE_LOGO_URL"); value != "" {
 		logo = value
 	}
@@ -72,20 +75,21 @@ func GetStatus(c *gin.Context) {
 		"success": true,
 		"message": "",
 		"data": gin.H{
-			"version":        common.Version,
-			"app_mode":       "creative",
-			"unified_assets": !model.SharedCreativeDB(),
-			"start_time":     common.StartTime,
-			"system_name":    systemName,
-			"logo":           logo,
-			"footer_html":    common.Footer,
-			"server_address": common.CreativeOrigin,
-			"password_login": common.PasswordLoginEnabled,
-			// 账号只来自原站登录：本地注册永久关闭，前端据此隐藏注册入口。
-			"password_register":      false,
-			"register_enabled":       false,
-			"turnstile_check":        common.TurnstileCheckEnabled,
-			"turnstile_site_key":     common.TurnstileSiteKey,
+			"version":                common.Version,
+			"app_mode":               "creative",
+			"unified_assets":         !model.SharedCreativeDB(),
+			"start_time":             common.StartTime,
+			"system_name":            systemName,
+			"company_name":           os.Getenv("CREATIVE_COMPANY_NAME"),
+			"logo":                   logo,
+			"footer_html":            footer,
+			"server_address":         common.CreativeOrigin,
+			"password_login":         login,
+			"local_login_enabled":    login && constant.Setup,
+			"password_register":      registration,
+			"register_enabled":       registration,
+			"turnstile_check":        turnstile,
+			"turnstile_site_key":     siteKey,
 			"github_oauth":           false,
 			"linuxdo_oauth":          false,
 			"discord_oauth":          false,

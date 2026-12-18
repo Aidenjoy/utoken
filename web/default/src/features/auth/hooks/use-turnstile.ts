@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import i18next from 'i18next'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { toast } from 'sonner'
 
 import { useStatus } from '@/hooks/use-status'
@@ -28,6 +28,16 @@ import { useStatus } from '@/hooks/use-status'
 export function useTurnstile() {
   const { status } = useStatus()
   const [turnstileToken, setTurnstileToken] = useState('')
+
+  const [challenge, setChallenge] = useState(0)
+  const clearToken = useCallback(() => setTurnstileToken(''), [])
+
+  // 已提交的挑战不可重放，业务失败后也要获取新的验证结果。
+  const renewChallenge = () => {
+    if (!turnstileToken) return
+    clearToken()
+    setChallenge((n) => n + 1)
+  }
 
   const isTurnstileEnabled = !!(
     status?.turnstile_check && status?.turnstile_site_key
@@ -53,5 +63,8 @@ export function useTurnstile() {
     turnstileToken,
     setTurnstileToken,
     validateTurnstile,
+    challenge,
+    clearToken,
+    renewChallenge,
   }
 }

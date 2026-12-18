@@ -74,7 +74,7 @@ func chooseDB(envName string) (*gorm.DB, common.DatabaseType, error) {
 var runningDB *gorm.DB
 var isolatedAssets bool
 
-// runtimeDatabase 标识实际服务连接，禁止初始化逻辑在运行库建表或补写数据。
+// runtimeDatabase 标识由 InitDB 打开的实际服务连接，用于区分素材表布局。
 func runtimeDatabase() bool {
 	return runningDB != nil
 }
@@ -112,20 +112,20 @@ func InitDB() error {
 	}
 	DB, runningDB, isolatedAssets = db, db, isolated
 	if isolated {
-		common.SysLog("asset storage: verified isolated schema, automatic migrations disabled")
+		common.SysLog("asset storage: verified isolated schema")
 	} else {
-		common.SysLog("asset storage: shared, original tables, automatic migrations disabled")
+		common.SysLog("asset storage: shared, original tables")
 	}
 	return nil
 }
 
-// MigrateCreativeTables 仅供显式注入临时 DB 的隔离夹具。应用与离线命令不得用它准备运行库。
+// MigrateCreativeTables 补齐当前创作平台的表结构，不在两种素材布局之间搬运数据。
 func MigrateCreativeTables() error {
-	if runtimeDatabase() || DB == nil {
-		return errors.New("运行库禁止自动建表和迁移")
+	if DB == nil {
+		return errors.New("数据库尚未初始化")
 	}
-	return DB.AutoMigrate(
-		&SourceAsset{}, &Asset{}, &AssetGroup{},
+	tables := []any{
+		&Asset{}, &AssetGroup{},
 		&User{},
 		&UtokenBinding{},
 		&Option{},
@@ -145,8 +145,14 @@ func MigrateCreativeTables() error {
 		&CreativeModelCredential{},
 		&CreativeModelCategoryOverride{},
 		&CompatCredential{}, &CompatWalletOrder{}, &CompatWalletReceipt{},
-		&PromptTemplate{}, &CompatRequest{},
-	)
+		&PromptTemplate{}, &CompatRequest{}, &DesktopAuthCode{},
+	}
+	if SharedCreativeDB() {
+		tables = append(tables, &sharedSourceAsset{}, &DirectorAsset{})
+	} else {
+		tables = append(tables, &SourceAsset{})
+	}
+	return prepareTables(tables...)
 }
 
 // CheckSetup 只读检查已有安装状态，缺少 setup 行时沿用原有 root 判断，不补行。

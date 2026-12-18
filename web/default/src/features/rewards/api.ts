@@ -12,6 +12,7 @@ export type Wallet = {
   Soon: string
   Next: number
   Open: boolean
+  Unconfigured?: boolean
   Claims: number
 }
 export const base = '/api/operation/user/'

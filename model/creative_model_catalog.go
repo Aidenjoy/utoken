@@ -3,7 +3,6 @@ package model
 import (
 	"context"
 	"errors"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -248,15 +247,7 @@ func buildCreativeCatalog(parent context.Context, userID int, category, service 
 				infoCopy := info
 				infoPtr = &infoCopy
 			}
-			resolved, source := modelclient.Categorize(name, infoPtr)
-			if compat && source == modelclient.CategorySourceName {
-				switch {
-				case slices.Contains(item.SupportedEndpointTypes, "openai-video"):
-					resolved = "video"
-				case slices.Contains(item.SupportedEndpointTypes, "image-generation"):
-					resolved = "image"
-				}
-			}
+			resolved, source := modelclient.Categorize(name, infoPtr, item.SupportedEndpointTypes...)
 			if manual, ok := overrideMap[overrideKey(result.service.ID, name)]; ok {
 				resolved, source = manual, modelclient.CategorySourceManual
 			}
@@ -464,7 +455,7 @@ func CategorizeServiceModels(userID, serviceID int, models []modelclient.Model) 
 			infoCopy := info
 			infoPtr = &infoCopy
 		}
-		resolved, source := modelclient.Categorize(name, infoPtr)
+		resolved, source := modelclient.Categorize(name, infoPtr, item.SupportedEndpointTypes...)
 		if manual, ok := overrideMap[name]; ok {
 			resolved, source = manual, modelclient.CategorySourceManual
 		}

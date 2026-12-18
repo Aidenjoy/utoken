@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
@@ -15,20 +16,16 @@ import (
 )
 
 // ---------- 创作平台身份认证 ----------
-// 登录只用于创作平台自身的身份识别、项目归属与数据隔离，
-// 登录通过后，在服务端同步该账号的模型调用凭据。
-//
-// 口令校验全部委托给原中转站 POST /api/user/login：
-// 平台不保存原站密码，也不保存其哈希；校验失败直接返回错误，绝不回退本地密码认证。
-
+// 旧请求继续走原站，只有明确选择 local 才验证本地凭据。两条链路都不做失败回退。
 type LoginRequest struct {
+	Provider string `json:"provider"`
 	Username string `json:"username"`
 	Password string `json:"password"`
 }
 
 // Login 校验登录入参，将认证结果映射为兼容的会话响应。
 func Login(c *gin.Context) {
-	if !common.PasswordLoginEnabled {
+	if enabled, _ := passwordAccess(); !enabled {
 		common.ApiErrorI18n(c, i18n.MsgUserPasswordLoginDisabled)
 		return
 	}
@@ -43,6 +40,27 @@ func Login(c *gin.Context) {
 		return
 	}
 
+	switch req.Provider {
+	case "local":
+		if !constant.Setup || c.ContentType() != "application/json" || http.NewCrossOriginProtection().Check(c.Request) != nil {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
+		user, err := service.LoginLocal(c.Request.Context(), username, req.Password)
+		if errors.Is(err, model.ErrDatabase) {
+			common.SysError("local login lookup failed")
+			common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+		} else if err != nil {
+			common.ApiErrorI18n(c, i18n.MsgUserUsernameOrPasswordError)
+		} else {
+			setupLogin(user, c)
+		}
+		return
+	case "", "utoken":
+	default:
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
 	user, err := service.LoginWithUtoken(c.Request.Context(), username, req.Password)
 	if err != nil {
 		// 详细原因只写服务端日志，响应只给用户可执行的提示，不回显原站内部报文。
@@ -113,8 +131,36 @@ func Logout(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "", "success": true})
 }
 
-// Register 永久关闭本地注册。
-// 账号只能来自原站登录，平台不得在本地新建任何口令账号。
+// passwordAccess 统一登录页与接口的开关。未初始化时保留创建首位管理员的原有流程。
+func passwordAccess() (login, registration bool) {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	login = common.PasswordLoginEnabled
+	return login, constant.Setup && login && common.RegisterEnabled && common.PasswordRegisterEnabled
+}
+
+// Register 忽略外部身份、角色和模型字段。普通账号创建成功后复用网页登录和首次登录事件。
 func Register(c *gin.Context) {
-	common.ApiErrorMsg(c, "本平台不提供本地注册，请使用原站账号登录")
+	if _, enabled := passwordAccess(); !enabled {
+		common.ApiErrorI18n(c, i18n.MsgUserRegisterDisabled)
+		return
+	}
+	var req LoginRequest
+	if c.ContentType() != "application/json" || http.NewCrossOriginProtection().Check(c.Request) != nil ||
+		common.DecodeJson(c.Request.Body, &req) != nil || (req.Provider != "" && req.Provider != "local") {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	user, err := service.RegisterLocal(c.Request.Context(), req.Username, req.Password)
+	switch {
+	case errors.Is(err, model.ErrLocalUsernameUnavailable):
+		common.ApiErrorI18n(c, i18n.MsgUserNameUnavailable)
+	case errors.Is(err, model.ErrInvalidCredentials):
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+	case err != nil:
+		common.SysError("local registration failed")
+		common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+	default:
+		setupLogin(user, c)
+	}
 }

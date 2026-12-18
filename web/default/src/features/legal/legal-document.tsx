@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { FileWarning } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,7 +28,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { isHttpUrl, isLikelyHtml } from '@/lib/content-format'
 
-import { AttributionNotice } from './attribution'
 import type { LegalDocumentResponse } from './types'
 
 type LegalDocumentProps = {
@@ -87,7 +87,7 @@ export function LegalDocument({
             </CardHeader>
           </Card>
 
-          <AttributionNotice detailed />
+          <LicenseLink />
         </div>
       </PublicLayout>
     )
@@ -121,7 +121,7 @@ export function LegalDocument({
             </CardContent>
           </Card>
 
-          <AttributionNotice detailed />
+          <LicenseLink />
         </div>
       </PublicLayout>
     )
@@ -137,7 +137,7 @@ export function LegalDocument({
             content={rawContent}
           />
           <div className='mx-auto max-w-4xl px-4 pb-10'>
-            <AttributionNotice detailed />
+            <LicenseLink />
           </div>
         </>
       ) : (
@@ -152,9 +152,22 @@ export function LegalDocument({
             className='prose-neutral dark:prose-invert max-w-none'
           />
 
-          <AttributionNotice detailed />
+          <LicenseLink />
         </div>
       )}
     </PublicLayout>
+  )
+}
+
+/** 所有协议页均提供公开的开源声明入口。 */
+function LicenseLink() {
+  const { t } = useTranslation()
+  return (
+    <Link
+      to='/about'
+      className='text-muted-foreground hover:text-primary text-sm underline underline-offset-4'
+    >
+      {t('Open source licenses')}
+    </Link>
   )
 }

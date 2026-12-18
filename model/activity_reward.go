@@ -189,7 +189,7 @@ func RunActivityBatch(ctx context.Context) error {
 	db := DB.WithContext(ctx)
 	now := time.Now().Unix()
 	var c OperationConfig
-	if err := db.First(&c).Error; err != nil {
+	if err := c.Load(db); err != nil {
 		return err
 	}
 	s := c.Settings.Data

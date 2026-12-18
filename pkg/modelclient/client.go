@@ -119,8 +119,13 @@ func endpoint(baseURL, path string) (string, error) {
 	if !strings.HasPrefix(path, "/") || strings.Contains(path, "//") {
 		return "", errors.New("模型接口路径无效")
 	}
-	if strings.HasSuffix(base, "/v1") && strings.HasPrefix(path, "/v1/") {
-		path = strings.TrimPrefix(path, "/v1")
+	// 仅去掉 Base URL 与请求路径重合的完整段，保留自定义网关前缀。
+	_, hostPath, _ := strings.Cut(base, "://") // 避免把名为 api 的主机当作 /api 路径。
+	for _, prefix := range []string{"/api/v3", "/api/v1", "/api", "/v1"} {
+		if strings.HasSuffix(hostPath, prefix) && strings.HasPrefix(path, prefix+"/") {
+			path = strings.TrimPrefix(path, prefix)
+			break
+		}
 	}
 	return base + path, nil
 }

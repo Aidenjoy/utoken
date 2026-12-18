@@ -29,12 +29,13 @@ import type {
 // Authentication APIs
 // ============================================================================
 
-// 用户名密码登录。模型调用凭据由服务端同步，登录响应只包含账号信息。
+// 仅本地登录显式指定 provider，原站请求沿用现有协议。
 export async function login(payload: LoginPayload) {
   const turnstile = payload.turnstile ?? ''
   const res = await api.post<LoginResponse>(
     `/api/user/login?turnstile=${turnstile}`,
     {
+      provider: payload.provider,
       username: payload.username,
       password: payload.password,
     }
@@ -48,10 +49,12 @@ export async function logout(): Promise<ApiResponse> {
   return res.data
 }
 
-// 注册并自动登录
-export async function register(payload: RegisterPayload): Promise<ApiResponse> {
-  const res = await api.post('/api/user/register', payload, {
-    params: { turnstile: payload.turnstile ?? '' },
-  })
+// 注册本地账号并使用服务端建立的会话，不再向原站发起登录。
+export async function register(payload: RegisterPayload): Promise<LoginResponse> {
+  const res = await api.post<LoginResponse>(
+    '/api/user/register',
+    { username: payload.username, password: payload.password },
+    { params: { turnstile: payload.turnstile ?? '' } }
+  )
   return res.data
 }

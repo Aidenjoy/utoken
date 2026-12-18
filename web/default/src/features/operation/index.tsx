@@ -10,6 +10,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { Billing } from './Billing'
 import { Editor, Field, selectClass } from './Editor'
+import { Epay } from './Epay'
 import { Growth } from './Growth'
 import {
   type Campaign,
@@ -33,7 +34,7 @@ const groups = [
   ['Model billing', billingTabs],
   [
     'Controls and audit',
-    ['settings', 'permissions', 'audit', 'risk', 'events'],
+    ['settings', 'epay', 'permissions', 'audit', 'risk', 'events'],
   ],
 ] as const
 
@@ -76,7 +77,9 @@ export function Operations({ role }: { role: number }) {
     .map(([label, tabs]) => ({
       label,
       items: tabs.filter((k) => {
-        if (['settings', 'permissions', 'audit', 'policy'].includes(k)) {
+        if (
+          ['settings', 'epay', 'permissions', 'audit', 'policy'].includes(k)
+        ) {
           return role === 100
         }
         if (['events', 'risk', 'sweeps'].includes(k)) return role >= 10
@@ -129,7 +132,7 @@ export function Operations({ role }: { role: number }) {
               key={k}
               onClick={() => open(k)}
             >
-              {t(`Ops ${k}`)}
+              {k === 'epay' ? t('Epay gateway') : t(`Ops ${k}`)}
             </Button>
           ))}
         </nav>
@@ -137,6 +140,7 @@ export function Operations({ role }: { role: number }) {
         {config.error && <p role='alert'>{config.error.message}</p>}
         {config.data && active && (
           <div key={tab}>
+            {tab === 'epay' && role === 100 && <Epay uid={uid} />}
             {billingTabs.includes(tab) && (
               <Billing uid={uid} role={role} tab={tab} refresh={refresh} />
             )}

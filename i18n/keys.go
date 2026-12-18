@@ -21,6 +21,7 @@ const (
 const (
 	MsgUserPasswordLoginDisabled   = "user.password_login_disabled"
 	MsgUserRegisterDisabled        = "user.register_disabled"
+	MsgUserNameUnavailable         = "user.name_unavailable"
 	MsgUserUsernameOrPasswordError = "user.username_or_password_error"
 	MsgUserSessionSaveFailed       = "user.session_save_failed"
 )

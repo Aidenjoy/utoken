@@ -75,7 +75,11 @@ func GetUserByUtokenUserID(utokenUserID int64) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	return GetUserById(binding.LocalUserID, false)
+	user, err := GetUserById(binding.LocalUserID, false)
+	if err == nil && user.IsLocalAccount() {
+		return nil, ErrUtokenAlreadyBound
+	}
+	return user, err
 }
 
 // ResolveLocalUserForUtoken 返回原站身份对应的本地业务用户，不存在时创建并绑定。
@@ -165,8 +169,12 @@ func BindLocalUserToUtoken(localUserID int, utokenUserID int64, utokenUsername s
 	if localUserID <= 0 || utokenUserID <= 0 {
 		return nil, ErrInvalidCredentials
 	}
-	if _, err := GetUserById(localUserID, false); err != nil {
+	user, err := GetUserById(localUserID, false)
+	if err != nil {
 		return nil, err
+	}
+	if user.IsLocalAccount() {
+		return nil, ErrUtokenAlreadyBound
 	}
 	utokenBindMu.Lock()
 	defer utokenBindMu.Unlock()

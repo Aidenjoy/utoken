@@ -205,7 +205,7 @@ func OperationRead(resource string, self bool) gin.HandlerFunc {
 			data, err = model.Overview(ctx)
 		case "settings":
 			var cfg model.OperationConfig
-			err = db.First(&cfg).Error
+			err = cfg.Load(db)
 			if c.GetInt("role") == 5 {
 				cfg.Settings.Data.Blacklist = nil
 			}

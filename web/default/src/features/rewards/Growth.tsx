@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { write } from '@/lib/operation-client'
+import { operationRequestId, write } from '@/lib/operation-client'
 
 import { base, useRewards } from './api'
 
@@ -54,7 +54,7 @@ export function Growth() {
   )
   const [code, setCode] = useState('')
   const [busy, lock] = useState(false)
-  const [request, setRequest] = useState(() => crypto.randomUUID())
+  const [request, setRequest] = useState(() => operationRequestId())
   const [page, go] = useState(1)
   const [history, choose] = useState('invites')
   const records = useRewards<History>(`${history}?page=${page}`, 10000)
@@ -74,7 +74,7 @@ export function Growth() {
           return
         }
         await write(`${base}redeem`, { ...body, Revision: check.Revision })
-        setRequest(crypto.randomUUID())
+        setRequest(operationRequestId())
         setCode('')
         choose('redeemed')
         go(1)
@@ -164,7 +164,7 @@ export function Growth() {
               value={code}
               onChange={(e) => {
                 setCode(e.target.value)
-                setRequest(crypto.randomUUID())
+                setRequest(operationRequestId())
               }}
             />
             <Button disabled={busy || !code} onClick={() => void submit(false)}>

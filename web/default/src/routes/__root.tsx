@@ -101,7 +101,15 @@ export const Route = createRootRouteWithContext<{
       setSetupStatusCache(true)
     }
 
-    if (['/', '/index.html', '/console', '/console/'].includes(pathname)) {
+    if (pathname === '/') return
+    if (pathname === '/index.html') {
+      throw redirect({ to: '/', search: true, replace: true })
+    }
+    // 桌面开发模式可能直达前端服务，保持与 Go 入口相同的受限会话落点。
+    if (pathname === '/dashboard') {
+      throw redirect({ to: '/rewards', search: { tab: 'ledger' }, replace: true })
+    }
+    if (pathname === '/console') {
       throw redirect({ to: CREATIVE_HOME, search: true, replace: true })
     }
     if (!isCreativePage(pathname)) throw notFound()

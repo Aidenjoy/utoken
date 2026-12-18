@@ -13,7 +13,7 @@ import (
 func CaptureDirectorResults(ctx context.Context) error {
 	db := DB.WithContext(ctx)
 	var c OperationConfig
-	if err := db.First(&c).Error; err != nil {
+	if err := c.Load(db); err != nil {
 		return err
 	}
 	if !c.Settings.Data.Enabled {
@@ -65,7 +65,7 @@ func CaptureCanvasResults(ctx context.Context) error {
 	}
 	db := DB.WithContext(ctx)
 	var cfg OperationConfig
-	if err := db.First(&cfg).Error; err != nil {
+	if err := cfg.Load(db); err != nil {
 		return err
 	}
 	if !cfg.Settings.Data.Enabled {

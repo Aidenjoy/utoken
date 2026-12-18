@@ -29,16 +29,8 @@ export const Route = createFileRoute('/_authenticated')({
   beforeLoad: async ({ location }) => {
     const { auth } = useAuthStore.getState()
 
-    // 如果本地没有用户信息，直接跳转登录页
-    if (!auth.user) {
-      throw redirect({
-        to: '/sign-in',
-        search: { redirect: location.href },
-      })
-    }
-
-    // 本地有用户信息，但需要验证 session 是否有效（每个会话只验证一次）
-    if (!sessionVerified) {
+    // 桌面端可能只写入了会话 Cookie。没有本地缓存时先向服务端确认身份。
+    if (!auth.user || !sessionVerified) {
       // 仅 401 视为 session 失效；网络错误/超时/5xx 返回 null 放行，下次导航重验
       const res = await getSelf().catch((err: unknown) =>
         (err as { response?: { status?: number } })?.response?.status === 401
@@ -49,7 +41,7 @@ export const Route = createFileRoute('/_authenticated')({
         // 验证成功，更新用户信息（可能有变化）
         auth.setUser(res.data)
         sessionVerified = true
-      } else if (res) {
+      } else if (res || !auth.user) {
         // 验证失败，清除本地缓存并跳转登录页
         auth.reset()
         throw redirect({

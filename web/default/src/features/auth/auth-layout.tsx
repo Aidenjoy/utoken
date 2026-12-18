@@ -56,6 +56,12 @@ export function AuthLayout({ children }: AuthLayoutProps) {
       <div className='container flex items-center pt-16 sm:pt-0'>
         <div className='mx-auto flex w-full flex-col justify-center space-y-2 px-4 py-8 sm:w-[480px] sm:p-8'>
           {children}
+          <Link
+            to='/about'
+            className='text-muted-foreground hover:text-primary mt-4 self-center text-xs underline underline-offset-4'
+          >
+            {t('Open source licenses')}
+          </Link>
         </div>
       </div>
     </div>

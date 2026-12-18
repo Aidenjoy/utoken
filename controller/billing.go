@@ -156,7 +156,7 @@ func BillingRead(resource string, self bool) gin.HandlerFunc {
 			}
 		case "settings":
 			var cfg model.BillingConfig
-			err = db.First(&cfg).Error
+			err = cfg.Load(db)
 			data = cfg
 		case "services":
 			var rows []model.PlatformService

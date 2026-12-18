@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -11,10 +12,11 @@ import (
 // Wallet 在本地用户余额上附加业务日统计、未来七日到期金额与活动入口状态。
 type Wallet struct {
 	PointSummary
-	Today, Soon string
-	Next        int64
-	Open        bool
-	Claims      int64
+	Today, Soon  string
+	Next         int64
+	Open         bool
+	Unconfigured bool `json:"Unconfigured,omitempty"`
+	Claims       int64
 }
 
 // UserWallet 先通过现有账本清算到期，运营开关只影响活动入口。
@@ -26,7 +28,12 @@ func UserWallet(ctx context.Context, uid int) (Wallet, error) {
 		return w, err
 	}
 	var cfg OperationConfig
-	if err = db.First(&cfg).Error; err != nil {
+	// 旧库可能只有积分账本。未配置运营策略时按默认业务时区读余额，不启用活动或写入策略。
+	err = cfg.Load(db)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		w.Unconfigured = true
+		cfg.Settings.Data.Zone = "Asia/Shanghai"
+	} else if err != nil {
 		return w, err
 	}
 	s := cfg.Settings.Data
@@ -89,7 +96,7 @@ func Benefits(ctx context.Context, uid int) ([]Benefit, error) {
 // benefitsAt 在当前事务内按福利中心口径预检；指定活动时仅查询该活动及本人的相关进度。
 func benefitsAt(db *gorm.DB, uid int, activityID int64, now time.Time) ([]Benefit, error) {
 	var c OperationConfig
-	if err := db.First(&c).Error; err != nil {
+	if err := c.Load(db); err != nil {
 		return nil, err
 	}
 	s := c.Settings.Data

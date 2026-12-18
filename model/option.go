@@ -9,7 +9,7 @@ import (
 )
 
 // Option 保存创作平台的站点级配置。
-// 不包含任何模型价格、倍率、渠道、额度或支付相关配置。
+// 积分支付配置单独加密读取，不参与通用站点配置的加载。
 type Option struct {
 	Key   string `json:"key" gorm:"primaryKey"`
 	Value string `json:"value"`
@@ -32,7 +32,7 @@ func InitOptionMap() {
 
 func loadOptionsFromDatabase() {
 	var options []Option
-	if err := DB.Find(&options).Error; err != nil {
+	if err := DB.Not(&Option{Key: epayOption}).Find(&options).Error; err != nil {
 		common.SysError("failed to load options: " + err.Error())
 		return
 	}
@@ -46,8 +46,8 @@ func loadOptionsFromDatabase() {
 
 // applyOptions 把数据库配置写回运行时变量。
 func applyOptions() {
-	common.OptionMapRWMutex.RLock()
-	defer common.OptionMapRWMutex.RUnlock()
+	common.OptionMapRWMutex.Lock()
+	defer common.OptionMapRWMutex.Unlock()
 	apply := func(key string, setter func(string)) {
 		if value, ok := common.OptionMap[key]; ok {
 			setter(value)
@@ -66,6 +66,8 @@ func applyOptions() {
 	applyBool("PasswordLoginEnabled", func(v bool) { common.PasswordLoginEnabled = v })
 	applyBool("PasswordRegisterEnabled", func(v bool) { common.PasswordRegisterEnabled = v })
 	applyBool("RegisterEnabled", func(v bool) { common.RegisterEnabled = v })
+	apply("TurnstileSiteKey", func(v string) { common.TurnstileSiteKey = v })
+	apply("TurnstileSecretKey", func(v string) { common.TurnstileSecretKey = v })
 	applyBool("TurnstileCheckEnabled", func(v bool) { common.TurnstileCheckEnabled = v })
 	if err := config.GlobalConfig.LoadFromDB(common.OptionMap); err != nil {
 		common.SysError("failed to apply config modules: " + err.Error())

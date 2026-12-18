@@ -102,7 +102,8 @@ export function Rewards({ tab }: { tab?: 'ledger' | 'history' | 'orders' }) {
             )
           )}
         </nav>
-        {!tab && (
+        {!tab && w?.Unconfigured && <p>{t('No activities available')}</p>}
+        {!tab && w && !w.Unconfigured && (
           <>
             <Growth />
             <Activities />

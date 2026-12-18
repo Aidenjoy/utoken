@@ -117,7 +117,9 @@ func registerBillingRoutes(api *gin.RouterGroup) {
 		admin.GET("/"+k, controller.BillingRead(k, false))
 	}
 	admin.GET("/settings", middleware.RootOperation, controller.BillingRead("settings", false))
+	admin.GET("/epay", middleware.RootOperation, controller.GetOperationEpay)
 	admin.Use(middleware.OperationWrite, middleware.AnonymousRequestBodyLimit())
+	admin.POST("/epay", middleware.RootOperation, controller.UpdateOperationEpay)
 	for _, k := range []string{"price", "preview", "refund", "settle", "query"} {
 		admin.POST("/"+k, middleware.OperationAuth(true), controller.BillingWrite(k))
 	}

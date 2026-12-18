@@ -29,6 +29,7 @@ export type User = AuthUser
 // ============================================================================
 
 export interface LoginPayload {
+  provider?: 'local'
   username: string
   password: string
   turnstile?: string
@@ -37,8 +38,6 @@ export interface LoginPayload {
 export interface RegisterPayload {
   username: string
   password: string
-  display_name?: string
-  email?: string
   turnstile?: string
 }
 
@@ -80,6 +79,7 @@ export interface SystemStatus {
     footer_html?: string
     server_address?: string
     password_login?: boolean
+    local_login_enabled?: boolean
     password_register?: boolean
     register_enabled?: boolean
     turnstile_check?: boolean
@@ -97,6 +97,7 @@ export interface SystemStatus {
   footer_html?: string
   server_address?: string
   password_login?: boolean
+  local_login_enabled?: boolean
   password_register?: boolean
   register_enabled?: boolean
   turnstile_check?: boolean

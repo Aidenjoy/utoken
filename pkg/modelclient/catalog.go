@@ -2,11 +2,12 @@ package modelclient
 
 import (
 	"context"
+	"regexp"
 	"strings"
 )
 
 // 能力分类取值。text/image/video 与原 UToken /v1/modelsinfo 的 type 口径一致；
-// audio 是本平台扩展，原 UToken 未提供该 type，只能由名称线索识别。
+// audio 是本平台扩展，原 UToken 未提供该 type，使用专用端点和名称线索识别。
 const (
 	CategoryText  = "text"
 	CategoryImage = "image"
@@ -17,7 +18,7 @@ const (
 // 分类来源，便于前端提示「分类可能不准，可手动纠正」。
 const (
 	CategorySourceInfo   = "modelsinfo" // 上游 /v1/modelsinfo 明确返回
-	CategorySourceName   = "name"       // 回退到模型名称线索
+	CategorySourceName   = "name"       // 原有自动推断标记，含端点和名称线索
 	CategorySourceManual = "manual"     // 用户手动纠正
 )
 
@@ -35,7 +36,7 @@ var categoryImageHints = []string{
 }
 
 // 音频线索是本平台新增：原 UToken 的 /v1/modelsinfo 不提供 audio type，
-// 只能按名称识别，避免把语音合成模型误归为文本模型。
+// 上游未声明语音端点时，仍可按名称识别。
 var categoryAudioHints = []string{
 	"tts", "text-to-speech", "speech", "audio", "voice",
 	"whisper", "elevenlabs", "suno", "music", "asr",
@@ -98,9 +99,14 @@ func NormalizeCategory(raw string) string {
 	}
 }
 
+var videoTaskName = regexp.MustCompile(`(^|[-_./])(t2v|i2v|s2v|r2v|v2v|kf2v)([-_./]|$)`)
+
 // CategorizeByName 按模型名称线索分类，作为上游未提供明确类型时的回退。
 func CategorizeByName(modelName string) string {
 	lower := strings.ToLower(modelName)
+	if videoTaskName.MatchString(lower) {
+		return CategoryVideo
+	}
 	for _, hint := range categoryAudioHints {
 		if strings.Contains(lower, hint) {
 			return CategoryAudio
@@ -116,16 +122,37 @@ func CategorizeByName(modelName string) string {
 			return CategoryImage
 		}
 	}
+	// 不带任务标记的万相视频型号，已命中 t2i 或 image 的图片型号仍走上面的图片分支。
+	if strings.HasPrefix(lower, "wan2.") || strings.HasPrefix(lower, "wan3.") {
+		return CategoryVideo
+	}
 	return CategoryText
 }
 
-// Categorize 综合上游明确类型与名称回退，返回分类及其来源。
-// 优先级：上游明确 type > 名称线索。InputModalities 不参与分类。
-func Categorize(modelName string, info *ModelInfo) (category string, source string) {
+// Categorize 优先使用上游明确类型，再按专用端点和名称推断。输入模态不代表输出能力。
+func Categorize(modelName string, info *ModelInfo, endpoints ...string) (category string, source string) {
 	if info != nil {
 		if explicit := NormalizeCategory(info.Type); explicit != "" {
 			return explicit, CategorySourceInfo
 		}
+	}
+	// 单值分类保留原兼容目录的视频优先级，结果不依赖上游端点顺序。
+	var image, audio bool
+	for _, endpoint := range endpoints {
+		switch strings.TrimRight(strings.ToLower(strings.TrimSpace(endpoint)), "/") {
+		case "openai-video", "/v1/videos", "/v1/video/generations":
+			return CategoryVideo, CategorySourceName
+		case "image-generation", "/v1/images/generations":
+			image = true
+		case "audio-speech", "text-to-speech", "tts", "/v1/audio/speech":
+			audio = true
+		}
+	}
+	if image {
+		return CategoryImage, CategorySourceName
+	}
+	if audio {
+		return CategoryAudio, CategorySourceName
 	}
 	return CategorizeByName(modelName), CategorySourceName
 }

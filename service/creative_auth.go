@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -41,4 +44,46 @@ func LoginWithUtoken(ctx context.Context, username, password string) (*model.Use
 		}
 	}
 	return user, nil
+}
+
+// validLocalCredentials 限制独立用户名和密码长度，确保 bcrypt 不会截断多字节口令。
+func validLocalCredentials(username, password string) bool {
+	if len(username) > 128 || len(password) > 72 || !utf8.ValidString(password) {
+		return false
+	}
+	size := utf8.RuneCountInString(username)
+	length := utf8.RuneCountInString(password)
+	if size < 3 || size > 32 || length < 8 || length > 64 || strings.TrimSpace(password) == "" {
+		return false
+	}
+	hasName := false
+	for _, r := range username {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			hasName = true
+		} else if r != '-' && r != '_' && r != '.' {
+			return false
+		}
+	}
+	return hasName
+}
+
+// RegisterLocal 仅签发普通本地身份，原站派生名与管理保留名不对外注册。
+func RegisterLocal(ctx context.Context, username, password string) (*model.User, error) {
+	username = strings.TrimSpace(username)
+	if !validLocalCredentials(username, password) {
+		return nil, model.ErrInvalidCredentials
+	}
+	name := strings.ToLower(username)
+	if name == "root" || name == "admin" || name == "system" || strings.HasPrefix(name, "utoken_") {
+		return nil, model.ErrLocalUsernameUnavailable
+	}
+	return model.CreateLocalAccount(ctx, username, password)
+}
+
+// LoginLocal 只在用户明确选择本地登录时调用，不向原站发送密码或申请模型凭据。
+func LoginLocal(ctx context.Context, username, password string) (*model.User, error) {
+	if !validLocalCredentials(username, password) {
+		return nil, model.ErrInvalidCredentials
+	}
+	return model.VerifyLocalAccount(ctx, username, password)
 }

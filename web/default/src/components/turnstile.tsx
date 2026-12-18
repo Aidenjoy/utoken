@@ -21,7 +21,8 @@ import { useEffect, useRef } from 'react'
 declare global {
   interface Window {
     turnstile?: {
-      render: (element: HTMLElement, options: Record<string, unknown>) => void
+      render: (element: HTMLElement, options: Record<string, unknown>) => string
+      remove: (widgetId: string) => void
     }
   }
 }
@@ -42,10 +43,11 @@ export function Turnstile({
   const ref = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
+    let widget: string | undefined
     const render = () => {
       if (!ref.current || !window.turnstile) return
       try {
-        window.turnstile.render(ref.current, {
+        widget = window.turnstile.render(ref.current, {
           sitekey: siteKey,
           callback: (token: string) => onVerify(token),
           'error-callback': () => onExpire?.(),
@@ -56,20 +58,27 @@ export function Turnstile({
       }
     }
 
+    // 切换登录方式或进入注册页时，脚本可能仍在加载。新表单需要自己的监听。
+    const scriptId = 'cf-turnstile'
+    let script = document.querySelector<HTMLScriptElement>(`#${scriptId}`)
     if (window.turnstile) {
       render()
-      return
+    } else {
+      if (!script) {
+        const tag = document.createElement('script')
+        tag.id = scriptId
+        tag.src =
+          'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+        tag.async = true
+        tag.defer = true
+        script = document.head.appendChild(tag)
+      }
+      script.addEventListener('load', render)
     }
-    const scriptId = 'cf-turnstile'
-    if (document.getElementById(scriptId)) return
-    const s = document.createElement('script')
-    s.id = scriptId
-    s.src =
-      'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
-    s.async = true
-    s.defer = true
-    s.onload = () => render()
-    document.head.appendChild(s)
+    return () => {
+      script?.removeEventListener('load', render)
+      if (widget !== undefined) window.turnstile?.remove(widget)
+    }
   }, [siteKey, onVerify, onExpire])
 
   return <div ref={ref} className={className} />

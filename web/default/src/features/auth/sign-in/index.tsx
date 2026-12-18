@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Link, useSearch } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
-import { AttributionNotice } from '@/features/legal'
+import { canRegister } from '@/features/auth/lib/validation'
 import { useStatus } from '@/hooks/use-status'
 
 import { AuthLayout } from '../auth-layout'
@@ -28,8 +28,11 @@ import { UserAuthForm } from './components/user-auth-form'
 
 export function SignIn() {
   const { t } = useTranslation()
-  const { redirect } = useSearch({ from: '/(auth)/sign-in' })
+  const { redirect, provider } = useSearch({ from: '/(auth)/sign-in' })
   const { status } = useStatus()
+  const local =
+    provider === 'local' ||
+    (status?.password_login === false && status.local_login_enabled === true)
 
   return (
     <AuthLayout>
@@ -38,30 +41,32 @@ export function SignIn() {
           <h2 className='text-center text-2xl font-semibold tracking-tight sm:text-left'>
             {t('Sign in')}
           </h2>
-          {!status?.self_use_mode_enabled &&
-            status?.register_enabled !== false && (
-              <p className='text-muted-foreground text-left text-sm sm:text-base'>
-                {t("Don't have an account?")}{' '}
-                <Link
-                  to='/sign-up'
-                  className='hover:text-primary font-medium underline underline-offset-4'
-                >
-                  {t('Sign up')}
-                </Link>
-                .
-              </p>
-            )}
+          {canRegister(status) && (
+            <p className='text-muted-foreground text-left text-sm sm:text-base'>
+              {t("Don't have an account?")}{' '}
+              <Link
+                to='/sign-up'
+                search={{ redirect }}
+                className='hover:text-primary font-medium underline underline-offset-4'
+              >
+                {t('Sign up')}
+              </Link>
+            </p>
+          )}
         </div>
 
-        <UserAuthForm redirectTo={redirect} />
+        {/* 登录方式变更后重新挂载表单，不能复用另一种账号的密码。 */}
+        <UserAuthForm
+          key={local ? 'local' : 'upstream'}
+          local={local}
+          redirectTo={redirect}
+        />
 
         <TermsFooter
           variant='sign-in'
           status={status}
           className='text-center'
         />
-
-        <AttributionNotice className='text-center' />
       </div>
     </AuthLayout>
   )

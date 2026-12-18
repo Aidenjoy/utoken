@@ -23,7 +23,7 @@ func ActivityList(ctx context.Context, userID int) ([]ActivityView, error) {
 // activityListAt 复用调用方事务与同一时刻的受众和预算，activityID 为零时返回全部。
 func activityListAt(db *gorm.DB, userID int, activityID, now int64) ([]ActivityView, error) {
 	var c OperationConfig
-	if err := db.First(&c).Error; err != nil {
+	if err := c.Load(db); err != nil {
 		return nil, err
 	}
 	var user User
@@ -88,7 +88,7 @@ func Overview(ctx context.Context) (OperationStats, error) {
 	db := DB.WithContext(ctx)
 	var s OperationStats
 	var c OperationConfig
-	if err := db.First(&c).Error; err != nil {
+	if err := c.Load(db); err != nil {
 		return s, err
 	}
 	loc, err := time.LoadLocation(c.Settings.Data.Zone)

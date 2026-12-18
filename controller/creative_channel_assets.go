@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -29,6 +30,22 @@ func GetAssetProviders(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"providers": result})
 }
 
+// resolveAssetChannel 只接受本人的指定渠道，防止统一模型地址将旧渠道静默替换成默认服务。
+func resolveAssetChannel(userID, channelID int, requested string) (modelclient.Config, error) {
+	if channelID <= 0 {
+		return modelclient.Config{}, errors.New("无效的素材渠道")
+	}
+	cfg, err := model.ResolveCreativeModelForCall(userID, channelID, requested, "video")
+	if err != nil {
+		return modelclient.Config{}, err
+	}
+	if cfg.ServiceID != channelID {
+		return modelclient.Config{}, errors.New("素材渠道不可用")
+	}
+	return cfg, nil
+}
+
+// ListAssets 默认保留本人历史记录；指定模型时仅列出当前服务凭证可用的副本。
 func ListAssets(c *gin.Context) {
 	channel, _ := strconv.Atoi(c.Query("channel_id"))
 	offset, _ := strconv.Atoi(c.Query("start_idx"))
@@ -41,9 +58,21 @@ func ListAssets(c *gin.Context) {
 		assets = []*model.Asset{}
 	}
 	if requested := strings.TrimSpace(c.Query("model")); requested != "" {
+		// 同一渠道只解析一次，失败也缓存；请求结束即释放，不缓存密钥。
+		type channelVersion struct {
+			version int
+			valid   bool
+		}
+		versions := make(map[int]channelVersion)
 		filtered := assets[:0]
 		for _, asset := range assets {
-			if _, err := model.ResolveCreativeModelForCall(c.GetInt("id"), asset.ChannelID, requested, "video"); err == nil {
+			current, found := versions[asset.ChannelID]
+			if !found {
+				cfg, err := resolveAssetChannel(c.GetInt("id"), asset.ChannelID, requested)
+				current = channelVersion{version: cfg.CredentialVersion, valid: err == nil}
+				versions[asset.ChannelID] = current
+			}
+			if current.valid && current.version == asset.CredentialVersion {
 				filtered = append(filtered, asset)
 			}
 		}
@@ -52,6 +81,7 @@ func ListAssets(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"assets": assets})
 }
 
+// UploadAsset 使用本人指定的视频服务登记素材，不回退到其他渠道。
 func UploadAsset(c *gin.Context) {
 	var req struct {
 		Channel   int    `json:"channel_id"`
@@ -69,7 +99,7 @@ func UploadAsset(c *gin.Context) {
 		return
 	}
 	owner := c.GetInt("id")
-	cfg, err := model.ResolveCreativeModelForCall(owner, req.Channel, "", "video")
+	cfg, err := resolveAssetChannel(owner, req.Channel, "")
 	if err != nil {
 		sourceAssetJSONError(c, http.StatusBadRequest, "invalid_request", err.Error())
 		return
@@ -142,6 +172,7 @@ func ownedChannelAsset(c *gin.Context) *model.Asset {
 	return asset
 }
 
+// SyncSourceAsset 为本人原件逐渠道登记副本，空列表自动选择，失败项不影响其他渠道。
 func SyncSourceAsset(c *gin.Context) {
 	var req struct {
 		ID       int64 `json:"source_asset_id"`
@@ -169,7 +200,7 @@ func SyncSourceAsset(c *gin.Context) {
 	}
 	result := make([]gin.H, 0, len(req.Channels))
 	for _, id := range req.Channels {
-		cfg, err := model.ResolveCreativeModelForCall(source.UserID, id, "", "video")
+		cfg, err := resolveAssetChannel(source.UserID, id, "")
 		if err != nil {
 			result = append(result, gin.H{"channel_id": id, "status": "failed", "error": err.Error()})
 			continue

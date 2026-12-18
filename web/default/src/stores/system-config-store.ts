@@ -27,6 +27,7 @@ import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
  */
 export interface SystemConfig {
   systemName: string
+  companyName?: string
   logo: string
   footerHtml?: string
 }

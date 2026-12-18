@@ -16,37 +16,27 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Link } from '@tanstack/react-router'
 import { Scale } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 
 import { TitledCard } from '@/components/ui/titled-card'
-import { AttributionNotice } from '@/features/legal'
 
-/**
- * 设置页的「关于与开源许可」卡片。
- *
- * NOTICE（AGPLv3 第 7 条附加条款）要求修改版在 UI 的 about / legal /
- * footer / attribution 位置保留原项目归属与可见链接。
- */
+/** 设置页直达公开的项目署名、原项目链接及完整许可声明。 */
 export function AboutLicenseCard() {
+  const { t } = useTranslation()
   return (
     <TitledCard
-      title='关于与开源许可'
-      description='本软件为修改版本，遵循 GNU AGPL v3.0'
+      title={t('Open source licenses')}
       icon={<Scale className='size-4' />}
       disableHoverEffect
     >
-      <div className='space-y-3'>
-        <AttributionNotice />
-        <p className='text-muted-foreground text-xs leading-relaxed'>
-          许可证全文、NOTICE 与第三方许可证清单：
-          <a
-            href='/about'
-            className='hover:text-primary ml-1 underline underline-offset-4'
-          >
-            /about
-          </a>
-        </p>
-      </div>
+      <Link
+        to='/about'
+        className='text-muted-foreground hover:text-primary text-sm underline underline-offset-4'
+      >
+        {t('View license information')}
+      </Link>
     </TitledCard>
   )
 }

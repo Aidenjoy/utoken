@@ -34,6 +34,7 @@ interface StatusApiResponse {
   success: boolean
   data: {
     system_name?: string
+    company_name?: string
     logo?: string
     footer_html?: string
   }
@@ -49,6 +50,7 @@ export function mapStatusDataToConfig(
 
   return {
     systemName: data.system_name || DEFAULT_SYSTEM_NAME,
+    companyName: data.company_name?.trim() || data.system_name,
     logo: data.logo || DEFAULT_LOGO,
     footerHtml: data.footer_html,
   }
@@ -72,13 +74,13 @@ function preloadImage(
   onError: () => void
 ): () => void {
   const img = new Image()
-  img.onload = onLoad
-  img.onerror = onError
+  img.addEventListener('load', onLoad)
+  img.addEventListener('error', onError)
   img.src = src
 
   return () => {
-    img.onload = null
-    img.onerror = null
+    img.removeEventListener('load', onLoad)
+    img.removeEventListener('error', onError)
   }
 }
 

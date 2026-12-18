@@ -143,7 +143,7 @@ func (s *LLMService) chatOnce(cfg directorCallConfig, reqBody chatRequest) (stri
 		return "", isTimeoutErr(err) || strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), "接口返回 5"), err
 	}
 	if cr.Error != nil {
-		return "", false, errors.New(cr.Error.Message)
+		return "", false, errors.New("模型响应失败")
 	}
 	if len(cr.Choices) == 0 {
 		return "", false, errors.New("接口未返回任何内容")
@@ -179,8 +179,8 @@ func retryStructuredDecode(model string, call func() (string, error), decode fun
 		if lastErr = decode(extractJSON(content)); lastErr == nil {
 			return nil
 		}
-		common.SysError(fmt.Sprintf("云导演结构化输出解析失败(model=%s, attempt=%d/%d): %v; content=%s",
-			model, attempt, jsonParseMaxAttempts, lastErr, truncate(content, 800)))
+		common.SysError(fmt.Sprintf("云导演结构化输出解析失败(model=%s, attempt=%d/%d, error=%T, bytes=%d)",
+			model, attempt, jsonParseMaxAttempts, lastErr, len(content)))
 	}
 	return lastErr
 }
@@ -201,13 +201,6 @@ func extractJSON(content string) string {
 		return content[start : end+1]
 	}
 	return content
-}
-
-func truncate(s string, n int) string {
-	if len(s) > n {
-		return s[:n] + "..."
-	}
-	return s
 }
 
 // truncateRunes 按字符数截断文本（避免超长上下文）

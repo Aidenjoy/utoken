@@ -17,10 +17,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import type { SystemStatus } from '../types'
+
 /**
  * Basic email validation
  */
 export function isValidEmail(email: string): boolean {
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
   return emailRegex.test(email)
+}
+
+/** 仅在服务端明确开放注册及密码注册时显示本地账号入口。 */
+export function canRegister(status: SystemStatus | null): boolean {
+  return (
+    !status?.self_use_mode_enabled &&
+    status?.register_enabled === true &&
+    status.password_register === true
+  )
 }

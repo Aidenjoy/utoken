@@ -143,7 +143,7 @@ func BillingOffers(ctx context.Context, uid int) ([]BillingOffer, error) {
 	}
 	db := DB.WithContext(ctx)
 	var c BillingConfig
-	if err := db.First(&c).Error; err != nil {
+	if err := c.Load(db); err != nil {
 		return nil, err
 	}
 	if !c.Policy.Data.Enabled || len(c.Policy.Data.Users) != 0 && !slices.Contains(c.Policy.Data.Users, uid) {

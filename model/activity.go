@@ -197,33 +197,42 @@ func (OperationRisk) TableName() string { return "operation_risk_record" }
 // TableName 固定清算表。
 func (OperationSweep) TableName() string { return "operation_sweep_log" }
 
-// InitOperations 运行库只读取现有策略，未配置时禁止补写或重新计算历史边界。
+// Load 只读取有效的全局运营策略。事务调用方可传入已加锁的查询。
+func (c *OperationConfig) Load(db *gorm.DB) error {
+	return db.Where("scope = ? AND deleted = 0", "global").Take(c).Error
+}
+
+// InitOperations 首次启动时补齐默认关闭的运营策略，已有策略沿用原版本和历史用户边界。
 func InitOperations() error {
-	if err := preparePointTables(&OperationConfig{}, &Activity{}, &ActivityVersion{}, &ActivityEvent{}, &Participation{}, &Reward{}, &OperationRisk{}, &OperationAudit{}, &OperationSweep{}, &Invitation{}, &Voucher{}, &Redemption{}); err != nil {
+	if err := prepareTables(&OperationConfig{}, &Activity{}, &ActivityVersion{}, &ActivityEvent{}, &Participation{}, &Reward{}, &OperationRisk{}, &OperationAudit{}, &OperationSweep{}, &Invitation{}, &Voucher{}, &Redemption{}); err != nil {
 		return err
 	}
-	if runtimeDatabase() {
-		var cfg OperationConfig
-		return DB.Where("scope=? AND deleted=0", "global").Take(&cfg).Error
+	var current OperationConfig
+	if err := current.Load(DB); !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
 	}
 	cfg := OperationConfig{PointAudit: pointAudit("system"), Scope: "global", Revision: 1}
 	if err := DB.Unscoped().Model(&User{}).Select("COALESCE(MAX(id),0)").Scan(&cfg.HistoricalID).Error; err != nil {
 		return err
 	}
 	cfg.Settings.Data = OperationSettings{Zone: "Asia/Shanghai", BatchSize: 50, RetrySeconds: 30, Attempts: 5, UserRate: 30, IPRate: 300}
-	return DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&cfg).Error
+	// 多实例竞争时保留先写入的策略。冲突也可能来自已删除的同名行，需复核有效配置。
+	if err := DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&cfg).Error; err != nil {
+		return err
+	}
+	return current.Load(DB)
 }
 
 // operationTx 第一次读之前获取配置锁，避免 MySQL 可重复读事务看到旧预算。
 func operationTx(ctx context.Context, fn func(*gorm.DB, *OperationConfig) error) error {
 	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
-			if err := tx.Model(&OperationConfig{}).Where("scope=?", "global").UpdateColumn("revision", gorm.Expr("revision")).Error; err != nil {
+			if err := tx.Model(&OperationConfig{}).Where("scope = ? AND deleted = 0", "global").UpdateColumn("revision", gorm.Expr("revision")).Error; err != nil {
 				return err
 			}
 		}
 		var cfg OperationConfig
-		if err := lockForUpdate(tx).Where("scope=?", "global").First(&cfg).Error; err != nil {
+		if err := cfg.Load(lockForUpdate(tx)); err != nil {
 			return err
 		}
 		return fn(tx, &cfg)

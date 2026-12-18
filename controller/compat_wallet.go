@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -47,10 +48,31 @@ func CompatDesktopBalance(c *gin.Context) {
 	})
 }
 
+// GetOperationEpay 仅返回超管配置视图，不返回签名密钥。
+func GetOperationEpay(c *gin.Context) {
+	cfg, _, err := model.ReadEpay(c.Request.Context())
+	billingResponse(c, cfg, err)
+}
+
+func UpdateOperationEpay(c *gin.Context) {
+	var in model.EpayChange
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10))
+	if err != nil || common.Unmarshal(body, &in) != nil {
+		billingResponse(c, nil, model.ErrOperation)
+		return
+	}
+	for _, raw := range []*string{&in.Address, &in.PublicURL, &in.CallbackURL} {
+		*raw = strings.TrimRight(strings.TrimSpace(*raw), "/")
+	}
+	actor := &model.User{Id: c.GetInt("id"), Role: c.GetInt("role")}
+	cfg, err := model.SaveEpay(c.Request.Context(), actor, in)
+	billingResponse(c, cfg, err)
+}
+
 // CompatTopUpInfo 保留源站渠道和合规字段，仅公布当前可购买的服务端积分档位。
 func CompatTopUpInfo(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	gateway := service.LoadCompatEpay()
+	gateway := service.LoadCompatEpay(c.Request.Context())
 	methods := []gin.H{}
 	amounts := []int64{}
 	prices := map[int64]int64{}
@@ -74,7 +96,7 @@ func CompatTopUpInfo(c *gin.Context) {
 // CompatRequestEpay 校验已授权桌面用户的充值请求，返回原易支付表单外壳，禁止客户端选择实付金额。
 func CompatRequestEpay(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	gateway := service.LoadCompatEpay()
+	gateway := service.LoadCompatEpay(c.Request.Context())
 	if gateway == nil {
 		c.JSON(http.StatusForbidden, gin.H{"error": "payment_unavailable"})
 		return

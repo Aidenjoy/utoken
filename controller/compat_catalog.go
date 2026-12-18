@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -57,8 +56,6 @@ func compatCatalog(c *gin.Context) ([]model.CreativeAvailableModel, bool) {
 	return out, true
 }
 
-var canvasVideoName = regexp.MustCompile("(?i)(^|[-_./])(t2v|i2v|s2v|r2v|v2v|kf2v)([-_./]|$)")
-
 func CompatModels(c *gin.Context) {
 	canvas := c.FullPath() == "/v1/modelsinfo/canvas"
 	category := strings.ToLower(strings.TrimSpace(c.DefaultQuery("type", "all")))
@@ -78,7 +75,8 @@ func CompatModels(c *gin.Context) {
 		if seen[m.Model] {
 			continue
 		}
-		if canvas && (category != "all" && category != m.Category || m.Model != "doubao-seedance-2.0" && (m.Category == "video" || canvasVideoName.MatchString(m.Model))) {
+		// compatCatalog 已校验令牌绑定型号、白名单与能力，画布只进一步按请求类型筛选。
+		if canvas && category != "all" && category != m.Category {
 			continue
 		}
 		seen[m.Model] = true

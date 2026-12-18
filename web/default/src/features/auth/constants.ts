@@ -22,6 +22,11 @@ import { z } from 'zod'
 // Form Schemas
 // ============================================================================
 
+export const authSearchSchema = z.object({
+  redirect: z.string().optional(),
+  invite: z.string().optional(),
+})
+
 export const loginFormSchema = z.object({
   username: z.string().min(1, 'Please enter your username'),
   password: z.string().min(1, 'Please enter your password'),
@@ -29,14 +34,29 @@ export const loginFormSchema = z.object({
 
 export const registerFormSchema = z
   .object({
-    username: z.string().min(1, 'Please enter your username'),
-    displayName: z.string().optional(),
-    email: z.string().optional(),
+    username: z
+      .string()
+      .trim()
+      .regex(
+        /^(?=.*[\p{L}\p{N}])[\p{L}\p{N}._-]{3,32}$/u,
+        'Use 3–32 letters, numbers, dots, underscores or hyphens, including at least one letter or number.'
+      ),
+    // 按 Unicode 码点计数，并额外限制 bcrypt 的 UTF-8 字节数。
     password: z
       .string()
       .min(1, 'Please enter your password')
-      .min(8, 'Password must be at least 8 characters')
-      .max(64, 'Password must be at most 64 characters long'),
+      .refine(
+        (value) => value.trim().length > 0 && [...value].length >= PASSWORD_MIN_LENGTH,
+        'Password must be at least 8 characters'
+      )
+      .refine(
+        (value) => [...value].length <= PASSWORD_MAX_LENGTH,
+        'Password must be at most 64 characters long'
+      )
+      .refine(
+        (value) => new TextEncoder().encode(value).length <= 72,
+        'Password must be at most 72 bytes in UTF-8.'
+      ),
     confirmPassword: z.string().min(1, 'Please confirm your password'),
   })
   .refine((data) => data.password === data.confirmPassword, {

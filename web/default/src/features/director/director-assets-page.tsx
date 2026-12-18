@@ -220,10 +220,13 @@ export function DirectorAssetsPage() {
 
   const deleteMutation = useMutation({
     mutationFn: (id: number) => deleteDirectorAsset(id),
-    onSuccess: (res) => {
+    onSuccess: (res, id) => {
       if (res.success) {
         toast.success(t('Deleted'))
         setDeletingAsset(null)
+        if (page > 1 && list.length === 1 && list[0].id === id) {
+          setPage(page - 1)
+        }
         invalidateAssets()
       } else {
         toast.error(res.message || t('Operation failed'))
@@ -550,7 +553,7 @@ export function DirectorAssetsPage() {
       <AlertDialog
         open={Boolean(deletingAsset)}
         onOpenChange={(open) => {
-          if (!open) setDeletingAsset(null)
+          if (!open && !deleteMutation.isPending) setDeletingAsset(null)
         }}
       >
         <AlertDialogContent>
@@ -561,17 +564,14 @@ export function DirectorAssetsPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleteMutation.isPending}>
+              {t('Cancel')}
+            </AlertDialogCancel>
             <AlertDialogAction
               className='bg-destructive hover:bg-destructive/90 text-white'
+              disabled={deleteMutation.isPending}
               onClick={() => {
-                if (deletingAsset) {
-                  if (page > 1 && list.length === 1) {
-                    // 删除当前页最后一条时回退一页
-                    setPage((p) => p - 1)
-                  }
-                  deleteMutation.mutate(deletingAsset.id)
-                }
+                if (deletingAsset) deleteMutation.mutate(deletingAsset.id)
               }}
             >
               {deleteMutation.isPending ? t('Deleting...') : t('Delete')}

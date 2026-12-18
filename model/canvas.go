@@ -40,8 +40,8 @@ type CanvasNode struct {
 
 func (CanvasNode) TableName() string { return "canvas_node_record" }
 
-// InitCanvas 运行库只检查画布任务表，禁止自动建表和回填。
-func InitCanvas() error { return preparePointTables(&CanvasRun{}, &CanvasNode{}) }
+// InitCanvas 补齐画布任务表结构，不回填历史任务。
+func InitCanvas() error { return prepareTables(&CanvasRun{}, &CanvasNode{}) }
 
 type CanvasMedia struct{ Image, Mask, Audio string }
 

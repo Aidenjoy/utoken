@@ -201,10 +201,13 @@ func InitResources() error {
 	logger.SetupLogger()
 	service.InitHttpClient()
 
-	// 连接已有数据库，只读确认素材模式及已准备的业务依赖。
+	// 服务启动时自动补齐业务结构，单独打开连接的离线工具不触发补表。
 	if err := model.InitDB(); err != nil {
 		common.FatalLog("failed to initialize database: " + err.Error())
 		return err
+	}
+	if err := model.MigrateCreativeTables(); err != nil {
+		return fmt.Errorf("prepare creative tables: %w", err)
 	}
 	model.CheckSetup()
 	if err := model.InitPoints(); err != nil {

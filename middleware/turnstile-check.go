@@ -15,10 +15,14 @@ type turnstileCheckResponse struct {
 
 func TurnstileCheck() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if common.TurnstileCheckEnabled {
+		common.OptionMapRWMutex.RLock()
+		enabled, secret := common.TurnstileCheckEnabled, common.TurnstileSecretKey
+		common.OptionMapRWMutex.RUnlock()
+		if enabled {
 			session := sessions.Default(c)
 			turnstileChecked := session.Get("turnstile")
-			if turnstileChecked != nil {
+			// 注册新身份时，每次都验证新的挑战，禁止用已验证的会话批量注册。
+			if turnstileChecked != nil && c.FullPath() != "/api/user/register" {
 				c.Next()
 				return
 			}
@@ -32,7 +36,7 @@ func TurnstileCheck() gin.HandlerFunc {
 				return
 			}
 			rawRes, err := http.PostForm("https://challenges.cloudflare.com/turnstile/v0/siteverify", url.Values{
-				"secret":   {common.TurnstileSecretKey},
+				"secret":   {secret},
 				"response": {response},
 				"remoteip": {c.ClientIP()},
 			})
@@ -72,6 +76,7 @@ func TurnstileCheck() gin.HandlerFunc {
 					"message": "无法保存会话信息，请重试",
 					"success": false,
 				})
+				c.Abort()
 				return
 			}
 		}

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { api } from '@/lib/api'
+import { operationRequestId } from '@/lib/operation-client'
 
 import { base } from './api'
 
@@ -22,7 +23,7 @@ export function useParticipation() {
       action: 'join' | 'checkin' | 'claim'
       id: string
     }) => {
-      if (!keys.current.has(id)) keys.current.set(id, crypto.randomUUID())
+      if (!keys.current.has(id)) keys.current.set(id, operationRequestId())
       const { data } = await api.post(
         base + action,
         { ID: id, request_key: keys.current.get(id) },

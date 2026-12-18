@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
+import { operationRequestId } from '@/lib/operation-client'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { instant } from './api'
@@ -64,7 +65,7 @@ export function Consumption({ compact = false }: { compact?: boolean }) {
           ID: id,
           Reason: 'user cancellation',
           Confirm: true,
-          RequestID: crypto.randomUUID(),
+          RequestID: operationRequestId(),
         },
         { headers: { 'X-Operation': '1' } }
       )

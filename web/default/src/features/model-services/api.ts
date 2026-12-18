@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { t } from 'i18next'
+
 import { api } from '@/lib/api'
 
 const BASE = '/api/creative/model-services'
@@ -155,7 +157,15 @@ export async function listAvailableModels(
     skipErrorHandler: true,
     skipBusinessError: true,
   })
-  return res.data
+  const result: ApiResponse<ModelCatalog> = res.data
+  if (
+    result?.success !== true ||
+    !Array.isArray(result.data?.models) ||
+    !Array.isArray(result.data?.services)
+  ) {
+    throw new Error(result?.message || t('Request failed'))
+  }
+  return result
 }
 
 /** 手动纠正某个模型的分类；category 传空串表示撤销纠正、恢复自动分类。 */

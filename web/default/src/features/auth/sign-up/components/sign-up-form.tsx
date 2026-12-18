@@ -41,13 +41,15 @@ import { LegalConsent } from '@/features/auth/components/legal-consent'
 import { registerFormSchema } from '@/features/auth/constants'
 import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
 import { useTurnstile } from '@/features/auth/hooks/use-turnstile'
+import type { AuthFormProps } from '@/features/auth/types'
 import { useStatus } from '@/hooks/use-status'
 import { cn } from '@/lib/utils'
 
 export function SignUpForm({
   className,
+  redirectTo,
   ...props
-}: React.HTMLAttributes<HTMLFormElement>) {
+}: AuthFormProps) {
   const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(false)
   const [agreedToLegal, setAgreedToLegal] = useState(false)
@@ -60,6 +62,9 @@ export function SignUpForm({
     turnstileToken,
     setTurnstileToken,
     validateTurnstile,
+    challenge,
+    clearToken,
+    renewChallenge,
   } = useTurnstile()
   const { handleLoginSuccess } = useAuthRedirect()
 
@@ -67,8 +72,6 @@ export function SignUpForm({
     resolver: zodResolver(registerFormSchema),
     defaultValues: {
       username: '',
-      displayName: '',
-      email: '',
       password: '',
       confirmPassword: '',
     },
@@ -84,6 +87,7 @@ export function SignUpForm({
   }, [requiresLegalConsent])
 
   async function onSubmit(data: z.infer<typeof registerFormSchema>) {
+    if (isLoading) return
     if (requiresLegalConsent && !agreedToLegal) {
       toast.error(legalConsentErrorMessage)
       return
@@ -96,19 +100,18 @@ export function SignUpForm({
       const res = await register({
         username: data.username,
         password: data.password,
-        display_name: data.displayName?.trim() || undefined,
-        email: data.email?.trim() || undefined,
         turnstile: turnstileToken,
       })
 
       if (res?.success) {
         // 后端注册成功后直接建立会话，无需再次登录
-        await handleLoginSuccess()
+        await handleLoginSuccess(res.data, redirectTo)
         toast.success(t('Account created!'))
       } else {
-        toast.error(res?.message || t('Failed to create account'))
+        renewChallenge()
       }
-    } catch (_error) {
+    } catch {
+      renewChallenge()
       // Errors are handled by global interceptor
     } finally {
       setIsLoading(false)
@@ -129,37 +132,9 @@ export function SignUpForm({
             <FormItem>
               <FormLabel>{t('Username')}</FormLabel>
               <FormControl>
-                <Input placeholder={t('Enter your username')} {...field} />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name='displayName'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Display name (optional)')}</FormLabel>
-              <FormControl>
-                <Input placeholder={t('Enter your display name')} {...field} />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name='email'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Email (optional)')}</FormLabel>
-              <FormControl>
                 <Input
-                  placeholder={t('name@example.com')}
-                  type='email'
+                  autoComplete='section-local username'
+                  placeholder={t('Enter your username')}
                   {...field}
                 />
               </FormControl>
@@ -176,6 +151,7 @@ export function SignUpForm({
               <FormLabel>{t('Password')}</FormLabel>
               <FormControl>
                 <PasswordInput
+                  autoComplete='section-local new-password'
                   placeholder={t('Enter password (at least 8 characters)')}
                   {...field}
                 />
@@ -192,7 +168,11 @@ export function SignUpForm({
             <FormItem>
               <FormLabel>{t('Confirm password')}</FormLabel>
               <FormControl>
-                <PasswordInput placeholder={t('Confirm password')} {...field} />
+                <PasswordInput
+                  autoComplete='section-local new-password'
+                  placeholder={t('Confirm password')}
+                  {...field}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -202,7 +182,9 @@ export function SignUpForm({
         {isTurnstileEnabled && (
           <div className='mt-2'>
             <Turnstile
+              key={challenge}
               siteKey={turnstileSiteKey}
+              onExpire={clearToken}
               onVerify={setTurnstileToken}
             />
           </div>

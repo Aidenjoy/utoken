@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// CompatCredential 记录经运维核准的旧站凭证摘要和权限边界，不存旧站明文令牌或平台 Key。
+// CompatCredential 记录本机签发的桌面凭证或运维核准的旧站凭证摘要和权限边界，不存明文令牌或平台 Key。
 type CompatCredential struct {
 	PointAudit
 	Digest          string  `gorm:"size:64;uniqueIndex:uk_compat_credential_record_digest;not null" json:"-"`
@@ -171,17 +171,34 @@ func (row CompatCredential) allowsIP(remote string, validateOnly bool) bool {
 	return len(values) > 0 && (match || validateOnly)
 }
 
-// activeCompatCredentials 在一次查询中核对原站与本地的双向绑定、用户可用性及授权有效期，不缓存撤销状态。
+// activeCompatCredentials 每次使用均核对用户状态、有效期与当前绑定，不缓存撤销结果。
 func activeCompatCredentials(kind string) *gorm.DB {
-	return compatDB().Model(&CompatCredential{}).
-		Joins("JOIN utoken_bindings b ON b.utoken_user_id = compat_credential_record.utoken_user_id AND b.local_user_id = compat_credential_record.user_id").
-		Joins("JOIN users u ON u.id = b.local_user_id AND u.deleted_at IS NULL AND u.status = ? AND u.role >= ?", common.UserStatusEnabled, common.RoleCommonUser).
-		Where("compat_credential_record.deleted = 0 AND compat_credential_record.kind = ? AND compat_credential_record.expires_at > ?", kind, time.Now().Unix())
+	q := compatDB().Model(&CompatCredential{}).
+		Joins("JOIN users u ON u.id = compat_credential_record.user_id AND u.deleted_at IS NULL AND u.status = ? AND u.role >= ?", common.UserStatusEnabled, common.RoleCommonUser).
+		Where("compat_credential_record.deleted = 0 AND compat_credential_record.expires_at > ?", time.Now().Unix())
+	if kind == "desktop" {
+		// 旧站桌面凭证仍须命中原有绑定。只有本机签发的独立账号凭证才接受无绑定状态。
+		return q.Joins("LEFT JOIN utoken_bindings b ON b.local_user_id = compat_credential_record.user_id").
+			Where("((compat_credential_record.kind = ? AND b.utoken_user_id = compat_credential_record.utoken_user_id AND b.utoken_user_id > 0) OR "+
+				"(compat_credential_record.kind = ? AND compat_credential_record.utoken_user_id = 0 AND b.id IS NULL))", "desktop", localDesktopKind)
+	}
+	return q.Joins("JOIN utoken_bindings b ON b.utoken_user_id = compat_credential_record.utoken_user_id AND b.local_user_id = compat_credential_record.user_id").
+		Where("compat_credential_record.kind = ? AND b.utoken_user_id > 0", kind)
 }
 
 // ResolveCompatIdentity 从令牌摘要或受签名保护的桌面 Cookie 读取有效身份。两种查询禁止混用。
 func ResolveCompatIdentity(kind, digest string, credentialID int64, userID int) (*CompatIdentity, error) {
-	q := activeCompatCredentials(kind).Select("compat_credential_record.id, compat_credential_record.kind, compat_credential_record.user_id, compat_credential_record.utoken_user_id, expires_at, token_id, key_type, model_limits, video_model, is_video_4k, allow_ips, is_allow_points, service_code, u.username, u.display_name")
+	if kind != "desktop" && kind != "management" && kind != "api" {
+		return nil, ErrInvalidCredentials
+	}
+	const fields = "compat_credential_record.id, compat_credential_record.kind, compat_credential_record.user_id, compat_credential_record.utoken_user_id, expires_at, token_id, key_type, model_limits, video_model, is_video_4k, allow_ips, is_allow_points, service_code, u.username, u.display_name"
+	q := activeCompatCredentials(kind)
+	if kind == "desktop" {
+		// 只取格式标记做精确比较，不读取或返回完整密码哈希。
+		q = q.Select(fields+", SUBSTR(u.password, 1, ?) AS password_tag", len(localPasswordPrefix))
+	} else {
+		q = q.Select(fields)
+	}
 	if kind == "desktop" && credentialID > 0 && userID > 0 && digest == "" {
 		q = q.Where("compat_credential_record.id = ? AND compat_credential_record.user_id = ?", credentialID, userID)
 	} else if digest != "" && credentialID == 0 && userID == 0 {
@@ -189,17 +206,26 @@ func ResolveCompatIdentity(kind, digest string, credentialID int64, userID int) 
 	} else {
 		return nil, ErrInvalidCredentials
 	}
-	var identity CompatIdentity
-	if err := q.Take(&identity).Error; err != nil {
+	var row struct {
+		CompatIdentity
+		PasswordTag string
+	}
+	if err := q.Take(&row).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrInvalidCredentials
 		}
 		return nil, ErrDatabase
 	}
-	if strings.TrimSpace(identity.Username) == "" {
+	if row.UserID <= 0 || strings.TrimSpace(row.Username) == "" {
 		return nil, ErrInvalidCredentials
 	}
-	return &identity, nil
+	if kind == "desktop" {
+		if (row.Kind == localDesktopKind) != (row.PasswordTag == localPasswordPrefix) {
+			return nil, ErrInvalidCredentials
+		}
+		row.Kind = "desktop"
+	}
+	return &row.CompatIdentity, nil
 }
 
 // CompatAccessKey 仅向当前用户返回本人有效令牌的本地 AK/SK。首次请求并发时只保留一个结果。

@@ -16,10 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Link } from '@tanstack/react-router'
+import { Link, useSearch } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
-import { AttributionNotice } from '@/features/legal'
+import { canRegister } from '@/features/auth/lib/validation'
 import { useStatus } from '@/hooks/use-status'
 
 import { AuthLayout } from '../auth-layout'
@@ -28,46 +28,44 @@ import { SignUpForm } from './components/sign-up-form'
 
 export function SignUp() {
   const { t } = useTranslation()
-  const { status } = useStatus()
-  // 本地注册已关闭：账号只能来自原站登录，直接访问该页面时给出说明而不是死表单。
-  const registerDisabled = status?.register_enabled === false
+  const { redirect } = useSearch({ from: '/(auth)/sign-up' })
+  const { status, loading } = useStatus()
+  const enabled = canRegister(status)
 
   return (
     <AuthLayout>
       <div className='w-full space-y-8'>
         <div className='space-y-2'>
           <h2 className='text-center text-2xl font-semibold tracking-tight sm:text-left'>
-            {t('Create an account')}
+            {t('Create a local account')}
           </h2>
           <p className='text-muted-foreground text-left text-sm sm:text-base'>
             {t('Already have an account?')}{' '}
             <Link
               to='/sign-in'
+              search={{ redirect, provider: 'local' }}
               className='hover:text-primary font-medium underline underline-offset-4'
             >
               {t('Sign in')}
             </Link>
-            .
           </p>
         </div>
 
-        {registerDisabled ? (
-          <p className='text-muted-foreground text-left text-sm sm:text-base'>
-            {t(
-              'Local registration is disabled. Please sign in with your upstream account.'
-            )}
-          </p>
+        {enabled ? (
+          <SignUpForm redirectTo={redirect} />
         ) : (
-          <SignUpForm />
+          <p className='text-muted-foreground text-sm' role='status'>
+            {loading ? t('Loading...') : t('Registration is currently closed.')}
+          </p>
         )}
 
-        <TermsFooter
-          variant='sign-up'
-          status={status}
-          className='text-center'
-        />
-
-        <AttributionNotice className='text-center' />
+        {enabled && (
+          <TermsFooter
+            variant='sign-up'
+            status={status}
+            className='text-center'
+          />
+        )}
       </div>
     </AuthLayout>
   )

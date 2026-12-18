@@ -386,7 +386,7 @@ func GrowthSummary(ctx context.Context, uid int, self bool) (map[string]any, err
 		}
 		var offers []map[string]any
 		var cfg OperationConfig
-		if err = db.First(&cfg).Error; err != nil {
+		if err = cfg.Load(db); err != nil {
 			return nil, err
 		}
 		if !slices.Contains(cfg.Settings.Data.Blacklist, uid) {
@@ -444,7 +444,7 @@ func GrowthSummary(ctx context.Context, uid int, self bool) (map[string]any, err
 	out["Granted"] = amounts.Granted
 	out["Reserved"] = amounts.Reserved
 	var cfg OperationConfig
-	if err := db.First(&cfg).Error; err != nil {
+	if err := cfg.Load(db); err != nil {
 		return nil, err
 	}
 	out["Budget"] = cfg.Settings.Data.Budget
