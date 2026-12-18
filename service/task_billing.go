@@ -53,6 +53,11 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, taskID stri
 	if info.PriceData.ModelRatio > 0 {
 		other["model_ratio"] = info.PriceData.ModelRatio
 	}
+	// 按秒计费的视频任务（wan / happywan）：model_price 是每秒单价而非按次价，
+	// 显式标注计费模式，避免前端按 model_price>0 误判为按次计费（与结算行口径一致）。
+	if mode := billing_setting.GetBillingMode(info.OriginModelName); mode == billing_setting.BillingModeWan || mode == billing_setting.BillingModeHappyWan {
+		other["billing_mode"] = mode
+	}
 	other["group_ratio"] = info.PriceData.GroupRatioInfo.GroupRatio
 	if info.PriceData.GroupRatioInfo.HasSpecialRatio {
 		other["user_group_ratio"] = info.PriceData.GroupRatioInfo.GroupSpecialRatio
@@ -240,6 +245,13 @@ func taskBillingOther(task *model.Task) map[string]interface{} {
 	if seconds := task.PrivateData.VideoSeconds; seconds > 0 {
 		other["video_seconds"] = seconds
 	}
+	// happywan 上游拆分返回的输入/输出视频时长：供前端把「输入 / 输出」秒数分开显示。
+	if seconds := task.PrivateData.VideoInputSeconds; seconds > 0 {
+		other["video_input_seconds"] = seconds
+	}
+	if seconds := task.PrivateData.VideoOutputSeconds; seconds > 0 {
+		other["video_output_seconds"] = seconds
+	}
 	// 按秒计费的视频任务（wan / happywan）：model_price 是每秒单价而非按次价，
 	// 显式标注计费模式，避免前端按 model_price>0 误判为按次计费。
 	if mode := billing_setting.GetBillingMode(taskModelName(task)); mode == billing_setting.BillingModeWan || mode == billing_setting.BillingModeHappyWan {
@@ -358,6 +370,12 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string, usage
 	if len(usage) >= 2 {
 		refundPromptTokens, refundCompletionTokens = usage[0], usage[1]
 	}
+	// 退款行与预扣行是同一任务的两条日志：复用预扣行的请求 ID，避免用户看到
+	// 「一次调用两个请求 ID」。
+	requestId, requestIdErr := model.GetTaskConsumeLogRequestId(task.TaskID)
+	if requestIdErr != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("读取任务预扣日志请求 ID 失败 task %s: %s", task.TaskID, requestIdErr.Error()))
+	}
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
 		UserId:             task.UserId,
 		LogType:            model.LogTypeRefund,
@@ -374,6 +392,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string, usage
 		NodeName:           task.PrivateData.NodeName,
 		QuotaDataCreatedAt: task.SubmitTime,
 		CreatedAt:          task.FinishTime,
+		RequestId:          requestId,
 	})
 	// 退款后清除任务上的上游快照（管理端任务日志显示「—」），与日志冲销行对齐。
 	// 测试渠道快照 paid=0 也要清除，靠标记判定。
@@ -501,6 +520,12 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	for _, clamp := range clamps {
 		attachQuotaSaturationToOther(other, clamp)
 	}
+	// 差额行与预扣行是同一任务的两条日志：复用预扣行的请求 ID，避免用户看到
+	// 「一次调用两个请求 ID」。
+	requestId, requestIdErr := model.GetTaskConsumeLogRequestId(task.TaskID)
+	if requestIdErr != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("读取任务预扣日志请求 ID 失败 task %s: %s", task.TaskID, requestIdErr.Error()))
+	}
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
 		UserId:           task.UserId,
 		LogType:          logType,
@@ -520,6 +545,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		NodeName:           task.PrivateData.NodeName,
 		QuotaDataCreatedAt: task.SubmitTime,
 		CreatedAt:          task.FinishTime,
+		RequestId:          requestId,
 	})
 }
 

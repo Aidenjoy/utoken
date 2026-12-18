@@ -149,9 +149,18 @@ function VideoTaskCard({ task }: { task: VideoTask }) {
 
       {task.status === 'failed' && (
         <div className='border-border/60 border-t p-3'>
-          <div className='bg-destructive/5 text-destructive flex items-center gap-2 rounded-lg px-3 py-2 text-sm'>
-            <AlertCircleIcon size={16} />
-            <span>{task.error || t('Generation failed')}</span>
+          <div className='bg-destructive/5 text-destructive flex items-start gap-2 rounded-lg px-3 py-2 text-sm'>
+            <AlertCircleIcon size={16} className='mt-0.5 shrink-0' />
+            <div className='min-w-0 space-y-1'>
+              <span className='block'>{t('Generation failed')}</span>
+              {/* 上游失败原因可能很长（参数校验错误会带完整 Issues JSON），
+                  限高可滚动，避免把整张卡片撑高。 */}
+              {task.error && (
+                <p className='text-muted-foreground max-h-40 overflow-y-auto text-xs leading-relaxed break-words whitespace-pre-wrap'>
+                  {task.error}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}

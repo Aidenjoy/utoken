@@ -237,6 +237,11 @@ type TaskPrivateData struct {
 	// VideoSeconds 为上游终态返回的视频计费时长（秒，wan usage.duration / seedance duration），
 	// 随日志 other.video_seconds 展示；仅成功任务写入，旧任务为 0。
 	VideoSeconds float64 `json:"video_seconds,omitempty"`
+	// VideoInputSeconds/VideoOutputSeconds 为 happywan 上游拆分返回的输入/输出视频时长
+	// （usage.input_video_duration / output_video_duration），随日志 other 展示，
+	// 供前端把「输入 / 输出」秒数分开显示；其它模型不填，旧任务为 0。
+	VideoInputSeconds  float64 `json:"video_input_seconds,omitempty"`
+	VideoOutputSeconds float64 `json:"video_output_seconds,omitempty"`
 }
 
 // TaskBillingContext 记录任务提交时的计费参数，以便轮询阶段可以重新计算额度。

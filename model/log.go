@@ -706,6 +706,9 @@ type RecordTaskBillingLogParams struct {
 	// 发生点；为 0 时回退当前时间。仅影响展示与时间筛选，不改动额度，统计桶仍由
 	// QuotaDataCreatedAt（提交时刻）决定。
 	CreatedAt int64
+	// RequestId 复用任务预扣消费日志行的请求 ID：差额结算/退款行是同一任务的另一
+	// 条日志，生成新 ID 会让用户看到「一次调用两个请求 ID」。为空时由 createLog 兜底。
+	RequestId string
 }
 
 func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
@@ -757,6 +760,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		TokenId:          params.TokenId,
 		Group:            params.Group,
 		Other:            common.MapToJsonStr(params.Other),
+		RequestId:        params.RequestId,
 		// 结算行标记见 Log.TaskSettle 注释：上游对账只认预扣回填行，避免双计。
 		TaskSettle:               params.TaskSettle,
 		UpstreamPromptTokens:     int(upstreamPrompt),
@@ -904,6 +908,63 @@ func UpdateTaskConsumeLogUsage(taskID string, promptTokens, completionTokens, us
 		Where("COALESCE(upstream_prompt_tokens, 0) = 0 AND COALESCE(upstream_completion_tokens, 0) = 0").
 		Updates(updates)
 	return res.RowsAffected, res.Error
+}
+
+// UpdateTaskConsumeLogVideoSeconds 把 happywan 上游拆分返回的输入/输出视频时长回填到
+// 任务预扣消费日志行的 other（video_input_seconds / video_output_seconds）。
+// 与 UpdateTaskConsumeLogUsage 分开：后者带「仅首次回填」幂等条件并据此累计上游成本，
+// 而秒数拆分只是展示字段，重放时直接覆盖为最新值即可。
+func UpdateTaskConsumeLogVideoSeconds(taskID string, inputSeconds, outputSeconds float64) error {
+	if taskID == "" || (inputSeconds <= 0 && outputSeconds <= 0) {
+		return nil
+	}
+	var pre Log
+	err := LOG_DB.Where("type = ?", LogTypeConsume).
+		Where("other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID)).
+		Order("id ASC").
+		First(&pre).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return err
+	}
+	other := map[string]interface{}{}
+	if strings.TrimSpace(pre.Other) != "" {
+		_ = common.UnmarshalJsonStr(pre.Other, &other)
+	}
+	if inputSeconds > 0 {
+		other["video_input_seconds"] = inputSeconds
+	}
+	if outputSeconds > 0 {
+		other["video_output_seconds"] = outputSeconds
+	}
+	data, err := common.Marshal(other)
+	if err != nil {
+		return err
+	}
+	return LOG_DB.Model(&Log{}).Where("id = ?", pre.Id).Update("other", string(data)).Error
+}
+
+// GetTaskConsumeLogRequestId 读取任务预扣消费日志行的请求 ID，供差额结算/退款行复用：
+// 同一任务的多条日志必须指向同一次请求，否则用户会看到「一次调用两个请求 ID」。
+// 无预扣行（历史任务）时返回空串，由 createLog 兜底生成。
+func GetTaskConsumeLogRequestId(taskID string) (string, error) {
+	if taskID == "" {
+		return "", nil
+	}
+	var pre Log
+	err := LOG_DB.Where("type = ?", LogTypeConsume).
+		Where("other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID)).
+		Order("id ASC").
+		First(&pre).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	return pre.RequestId, nil
 }
 
 // upstreamPaidFromOther 读取日志 other.admin_info.upstream_paid_quota 快照（已带符号）。

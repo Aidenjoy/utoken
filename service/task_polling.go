@@ -718,6 +718,15 @@ func ApplyUpstreamTaskResult(ctx context.Context, adaptor TaskPollingAdaptor, ta
 		if d := taskResult.Duration; d > 0 && !math.IsInf(d, 0) {
 			task.PrivateData.VideoSeconds = math.Min(d, float64(relaycommon.MaxTaskDurationSeconds))
 		}
+		// happywan 上游把输入/输出视频时长拆开返回（usage.input_video_duration /
+		// output_video_duration），日志需要分别展示；其它模型不填这两个字段。
+		// 负值与 NaN 不记录（> 0 为 false），荒谬值钳制到与计费相同的上限。
+		if in := taskResult.InputDuration; in > 0 && !math.IsInf(in, 0) {
+			task.PrivateData.VideoInputSeconds = math.Min(in, float64(relaycommon.MaxTaskDurationSeconds))
+		}
+		if out := taskResult.OutputDuration; out > 0 && !math.IsInf(out, 0) {
+			task.PrivateData.VideoOutputSeconds = math.Min(out, float64(relaycommon.MaxTaskDurationSeconds))
+		}
 		shouldSettle = true
 	case model.TaskStatusFailure:
 		task.Status = model.TaskStatusFailure
@@ -892,6 +901,10 @@ func backfillPreConsumeLogUsage(ctx context.Context, task *model.Task, taskResul
 	if err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("回填预扣消费日志失败 task %s: %s", task.TaskID, err.Error()))
 		return
+	}
+	// 输入/输出秒数拆分是纯展示字段，与上面的「仅首次回填」幂等条件无关，单独回填。
+	if err := model.UpdateTaskConsumeLogVideoSeconds(task.TaskID, task.PrivateData.VideoInputSeconds, task.PrivateData.VideoOutputSeconds); err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("回填预扣消费日志输入/输出秒数失败 task %s: %s", task.TaskID, err.Error()))
 	}
 	if n > 0 {
 		logger.LogInfo(ctx, fmt.Sprintf("任务 %s 回填预扣消费日志 tokens=%d+%d 耗时=%ds 视频秒数=%.2f", task.TaskID, promptTokens, completionTokens, useTime, videoSeconds))

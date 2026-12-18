@@ -269,6 +269,14 @@ export interface LogOtherData {
   // 上游返回的视频计费秒数（wan 按秒计费 / seedance），写在 other 顶层而非
   // admin_info：用户看自己日志也需可见；历史行缺失时秒数列显示 '-'。
   video_seconds?: number
+  // happywan 上游拆分返回的输入/输出视频时长（秒）：秒数列按「输入 / 输出」展示，
+  // 不再只显示总时长；其它模型与历史行缺失。
+  video_input_seconds?: number
+  video_output_seconds?: number
+  // 差额结算行携带：提交时预扣的额度与按上游真实用量重算后的实际额度，
+  // 详情里展示「预扣 + 差额 = 实际」，避免同一任务两条日志被误读为重复扣费。
+  pre_consumed_quota?: number
+  actual_quota?: number
   // API 审计日志（type=8/9）的响应 HTTP 状态码。新行同步落 http_status 真列，
   // 此处保留供历史行（真列为 0）展示回落。
   http_status?: number

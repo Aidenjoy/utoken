@@ -503,6 +503,12 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 	// 计费、内部 request_url 与请求快照，不能用于公开 API；通用视频格式也不透传上游快照。
 	publicTask := TaskModel2PublicDto(originTask)
 	publicTask.Data = nil
+	// 体验页是登录用户本人的会话界面：失败原因与「使用日志 → 退款详情」同源，
+	// 卡片上必须能直接看到真实原因，否则只剩一句无信息的 "task failed"。对外 API
+	// 仍隐藏上游原因（可能含渠道信息），保持既有公开契约。
+	if strings.HasPrefix(c.Request.URL.Path, "/pg/") && originTask.Status == model.TaskStatusFailure {
+		publicTask.FailReason = originTask.FailReason
+	}
 	respBody, err = common.Marshal(dto.TaskResponse[any]{
 		Code: "success",
 		Data: publicTask,

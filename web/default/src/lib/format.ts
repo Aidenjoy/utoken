@@ -212,7 +212,9 @@ export function formatLogQuota(quota: number): string {
     digitsLarge: 8,
     digitsSmall: 8,
     abbreviate: false,
-    fixedDecimals: true,
+    // 不补齐小数位：¥1.50000000 这类固定 8 位展示既难读又容易被当成「多扣了钱」，
+    // 最多保留 8 位精度、去掉无意义的尾零（¥1.5）。
+    fixedDecimals: false,
   })
 }
 

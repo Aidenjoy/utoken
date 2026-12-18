@@ -1063,8 +1063,23 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
       cell: ({ row }) => {
         const log = row.original
         if (!isDisplayableLogType(log.type)) return null
+        const other = parseLogOther(log.other)
+        // happywan 上游把输入/输出视频时长拆开返回：按「输入 / 输出」展示，
+        // 否则只看到总时长，无法核对输入与输出各计了多少秒。
+        const inputSeconds = other?.video_input_seconds
+        const outputSeconds = other?.video_output_seconds
+        const hasSplit =
+          (inputSeconds != null && inputSeconds > 0) ||
+          (outputSeconds != null && outputSeconds > 0)
+        if (hasSplit) {
+          return (
+            <span className='font-mono text-xs tabular-nums'>
+              {inputSeconds ?? 0} / {outputSeconds ?? 0}
+            </span>
+          )
+        }
         // 上游返回的视频计费秒数（wan/seedance）；非视频行/历史行缺失时显示 '-'。
-        const seconds = parseLogOther(log.other)?.video_seconds
+        const seconds = other?.video_seconds
         if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) {
           return <span className='text-muted-foreground/60 text-xs'>-</span>
         }
@@ -1072,7 +1087,7 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
           <span className='font-mono text-xs tabular-nums'>{seconds}s</span>
         )
       },
-      size: 80,
+      size: 100,
     },
 
     {

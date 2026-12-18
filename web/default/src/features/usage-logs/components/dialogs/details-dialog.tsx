@@ -367,11 +367,33 @@ function BillingBreakdown(props: {
     })
   }
 
-  // 上游返回的视频计费秒数（wan 按秒计费 / seedance），仅视频任务日志携带。
-  if (other.video_seconds != null && other.video_seconds > 0) {
+  // happywan 上游把输入/输出视频时长拆开返回：按「输入 / 输出」展示，
+  // 否则只看到总时长，无法核对输入与输出各计了多少秒。
+  const inputSeconds = other.video_input_seconds ?? 0
+  const outputSeconds = other.video_output_seconds ?? 0
+  if (inputSeconds > 0 || outputSeconds > 0) {
+    rows.push({
+      label: `${t('Input')} / ${t('Output')}`,
+      value: `${inputSeconds} / ${outputSeconds}`,
+    })
+  } else if (other.video_seconds != null && other.video_seconds > 0) {
+    // 上游返回的视频计费秒数（wan 按秒计费 / seedance），仅视频任务日志携带。
     rows.push({
       label: t('Seconds'),
       value: `${other.video_seconds}s`,
+    })
+  }
+
+  // 差额结算行：预扣与按上游真实用量重算的实际额度同时展示，
+  // 让「预扣 + 差额 = 实际」一目了然，避免同一任务的两条日志被误读为重复扣费。
+  if (other.pre_consumed_quota != null && other.actual_quota != null) {
+    rows.push({
+      label: t('Pre-consumed'),
+      value: formatLogQuota(other.pre_consumed_quota),
+    })
+    rows.push({
+      label: t('Actual Cost'),
+      value: formatLogQuota(other.actual_quota),
     })
   }
 

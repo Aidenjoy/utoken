@@ -284,7 +284,9 @@ export function useVideoHandler(config: VideoConfig) {
         if (status === 'failed') {
           // eslint-disable-next-line no-console
           console.log('[VideoTask] task failed:', resp.error)
-          const failMsg = resp.error?.message ?? 'Unknown error'
+          // 上游没有给出原因时保持 undefined，卡片只显示「生成失败」标题，
+          // 不再补一句无信息的 "Unknown error"。
+          const failMsg = resp.error?.message
           updateTask(taskId, (t) => ({
             ...t,
             status: 'failed',

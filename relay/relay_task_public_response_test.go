@@ -170,6 +170,28 @@ func TestVideoFetchByIDResponseDoesNotExposeInternalTaskFields(t *testing.T) {
 		})
 	}
 
+	// 体验页是任务所有者本人的会话界面：失败原因与「使用日志 → 退款详情」同源，
+	// 必须回填真实原因，否则卡片上只剩一句无信息的 "task failed"。
+	t.Run("playground failure returns the real reason to the task owner", func(t *testing.T) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/pg/video/generations/failed-task", nil)
+		c.Params = gin.Params{{Key: "task_id", Value: "failed-task"}}
+		c.Set("id", 119)
+
+		body, taskErr := videoFetchByIDRespBodyBuilder(c)
+		require.Nil(t, taskErr)
+		var response struct {
+			Code string         `json:"code"`
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(body, &response))
+		assert.Equal(t, "FAILURE", response.Data["status"])
+		assert.Equal(t, "upstream channel #15 rejected by vendor", response.Data["fail_reason"])
+		// 公开字段白名单不因回填原因而放宽。
+		assert.NotContains(t, string(body), `"channel_id"`)
+		assert.NotContains(t, string(body), "internal-model")
+	})
+
 	t.Run("Jimeng result query uses public whitelist after middleware rewrite", func(t *testing.T) {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodPost, "/jimeng/?Action=CVSync2AsyncGetResult&Version=2022-08-31", strings.NewReader(`{"task_id":"generic-task"}`))
