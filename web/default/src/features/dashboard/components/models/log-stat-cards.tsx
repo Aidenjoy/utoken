@@ -67,6 +67,7 @@ export function LogStatCards(props: LogStatCardsProps) {
     totalCount: number
     totalTokens: number
     totalCoupon: number
+    totalTest: number
   } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
@@ -142,6 +143,11 @@ export function LogStatCards(props: LogStatCardsProps) {
         config.key === 'quota' && (stats?.totalCoupon ?? 0) > 0
           ? `${t('Coupon Consumption')}: ${formatQuota(stats?.totalCoupon ?? 0)}`
           : null,
+      // 测试额度消耗读 quota_data.test_quota 原始列，与优惠券副行并列。
+      testDetail:
+        config.key === 'quota' && (stats?.totalTest ?? 0) > 0
+          ? `${t('Test Consumption')}: ${formatQuota(stats?.totalTest ?? 0)}`
+          : null,
     }
   })
 
@@ -195,6 +201,11 @@ export function LogStatCards(props: LogStatCardsProps) {
                   {it.couponDetail && (
                     <div className='text-muted-foreground/60 mt-0.5 hidden text-xs md:block'>
                       {it.couponDetail}
+                    </div>
+                  )}
+                  {it.testDetail && (
+                    <div className='text-muted-foreground/60 mt-0.5 hidden text-xs md:block'>
+                      {it.testDetail}
                     </div>
                   )}
                 </>

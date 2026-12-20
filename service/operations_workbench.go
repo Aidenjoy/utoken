@@ -67,43 +67,17 @@ func workbenchCached(key string, fn func() (any, error)) (any, error) {
 	return v, err
 }
 
-// workbenchTestUsedCum 测试优先累计推算：截至某时刻的钱包累计消耗中记到测试额度的部分。
-// 钱包单一池无每笔标记，与钱包页 allocateWalletFunding 同口径（先扣测试、用尽扣现金）。
-func workbenchTestUsedCum(walletUsed, testGranted int64) int64 {
-	if walletUsed < 0 {
-		walletUsed = 0
-	}
-	if testGranted < 0 {
-		testGranted = 0
-	}
-	if walletUsed < testGranted {
-		return walletUsed
-	}
-	return testGranted
-}
-
-// workbenchRangeSplit 用累计差值把范围内个人钱包消耗拆成测试/现金两段。
-// 差值可能因历史退款/调额而非单调，clamp 到 [0, rangeWallet] 保证两段非负且和等于范围消耗。
-func workbenchRangeSplit(rangeWallet, walletStart, walletEnd, grantStart, grantEnd int64) (testUsed, cashUsed int64) {
-	if rangeWallet < 0 {
-		rangeWallet = 0
-	}
-	testUsed = workbenchTestUsedCum(walletEnd, grantEnd) - workbenchTestUsedCum(walletStart, grantStart)
-	if testUsed < 0 {
-		testUsed = 0
-	}
-	if testUsed > rangeWallet {
-		testUsed = rangeWallet
-	}
-	cashUsed = rangeWallet - testUsed
-	return testUsed, cashUsed
-}
-
 // workbenchUserRow 把单用户聚合行拆成测试/现金并算利润（个人现金 + 企业池 − 全部上游）。
-func workbenchUserRow(row model.WorkbenchConsumptionRow, walletStart, walletEnd, grantStart, grantEnd map[int]int64) dto.OperationsWorkbenchUserRow {
-	testUsed, cashUsed := workbenchRangeSplit(row.WalletQuota,
-		walletStart[row.UserID], walletEnd[row.UserID],
-		grantStart[row.UserID], grantEnd[row.UserID])
+// 测试/现金直接读 quota_data.test_quota 原始列（写入时一次算定），不再做累计优先推算；
+// 钳制保证 TestConsume ∈ [0, WalletConsume] 且 TestConsume + CashConsume == WalletConsume。
+func workbenchUserRow(row model.WorkbenchConsumptionRow) dto.OperationsWorkbenchUserRow {
+	testUsed := row.TestQuota
+	if testUsed < 0 || row.WalletQuota <= 0 {
+		testUsed = 0
+	} else if testUsed > row.WalletQuota {
+		testUsed = row.WalletQuota
+	}
+	cashUsed := row.WalletQuota - testUsed
 	return dto.OperationsWorkbenchUserRow{
 		UserID:              row.UserID,
 		TestConsume:         testUsed,
@@ -166,18 +140,6 @@ func buildOperationsWorkbench(start, end int64) (*dto.OperationsWorkbenchData, e
 	if err != nil {
 		return nil, err
 	}
-	walletStart, err := model.GetWorkbenchWalletUsedCum(start, false)
-	if err != nil {
-		return nil, err
-	}
-	walletEnd, err := model.GetWorkbenchWalletUsedCum(end, true)
-	if err != nil {
-		return nil, err
-	}
-	grantStart, grantEnd, err := model.GetWorkbenchTestGrantedCum(start, end)
-	if err != nil {
-		return nil, err
-	}
 	recharge, err := model.GetWorkbenchRechargeSplit(start, end)
 	if err != nil {
 		return nil, err
@@ -210,7 +172,7 @@ func buildOperationsWorkbench(start, end int64) (*dto.OperationsWorkbenchData, e
 	perUser := make([]dto.OperationsWorkbenchUserRow, 0, len(rows))
 	var totals dto.OperationsWorkbenchTotals
 	for _, row := range rows {
-		u := workbenchUserRow(row, walletStart, walletEnd, grantStart, grantEnd)
+		u := workbenchUserRow(row)
 		perUser = append(perUser, u)
 		totals.TestConsume += u.TestConsume
 		totals.CashConsume += u.CashConsume
@@ -261,7 +223,7 @@ func buildOperationsWorkbench(start, end int64) (*dto.OperationsWorkbenchData, e
 			SubscriptionConsume: row.SubscriptionQuota,
 			OrgPoolConsume:      row.OrgPaidQuota,
 			UpstreamCost:        row.UpstreamPaidQuota,
-			// 日趋势利润为钱包+企业池口径（无法按日精确拆测试/现金），与卡片现金口径差异由 UI 注明。
+			// 日趋势利润为钱包+企业池口径（与卡片现金口径差异由 UI 注明）。
 			Profit:       row.WalletQuota + row.OrgPaidQuota - row.UpstreamPaidQuota,
 			RequestCount: row.RequestCount,
 		})
@@ -532,20 +494,8 @@ func buildUserDetail(data *dto.OperationsWorkbenchDetailData, id int, start, end
 	if err != nil {
 		return err
 	}
-	walletStart, err := model.GetWorkbenchWalletUsedCum(start, false)
-	if err != nil {
-		return err
-	}
-	walletEnd, err := model.GetWorkbenchWalletUsedCum(end, true)
-	if err != nil {
-		return err
-	}
-	grantStart, grantEnd, err := model.GetWorkbenchTestGrantedCum(start, end)
-	if err != nil {
-		return err
-	}
 	if len(rows) > 0 {
-		u := workbenchUserRow(rows[0], walletStart, walletEnd, grantStart, grantEnd)
+		u := workbenchUserRow(rows[0])
 		names, _ := model.GetUserNamesByIds([]int{id})
 		u.Username = names[id]
 		data.UserSummary = &u
@@ -596,21 +546,9 @@ func buildOrgDetail(data *dto.OperationsWorkbenchDetailData, id int, start, end 
 	if err != nil {
 		return err
 	}
-	walletStart, err := model.GetWorkbenchWalletUsedCum(start, false)
-	if err != nil {
-		return err
-	}
-	walletEnd, err := model.GetWorkbenchWalletUsedCum(end, true)
-	if err != nil {
-		return err
-	}
-	grantStart, grantEnd, err := model.GetWorkbenchTestGrantedCum(start, end)
-	if err != nil {
-		return err
-	}
 	members := make([]dto.OperationsWorkbenchUserRow, 0, len(memberRows))
 	for _, row := range memberRows {
-		members = append(members, workbenchUserRow(row, walletStart, walletEnd, grantStart, grantEnd))
+		members = append(members, workbenchUserRow(row))
 	}
 	workbenchSortUsers(members)
 	if len(members) > workbenchDetailListCap {
@@ -681,21 +619,9 @@ func buildModelDetail(data *dto.OperationsWorkbenchDetailData, modelName string,
 	if err != nil {
 		return err
 	}
-	walletStart, err := model.GetWorkbenchWalletUsedCum(start, false)
-	if err != nil {
-		return err
-	}
-	walletEnd, err := model.GetWorkbenchWalletUsedCum(end, true)
-	if err != nil {
-		return err
-	}
-	grantStart, grantEnd, err := model.GetWorkbenchTestGrantedCum(start, end)
-	if err != nil {
-		return err
-	}
 	users := make([]dto.OperationsWorkbenchUserRow, 0, len(userRows))
 	for _, row := range userRows {
-		users = append(users, workbenchUserRow(row, walletStart, walletEnd, grantStart, grantEnd))
+		users = append(users, workbenchUserRow(row))
 	}
 	workbenchSortUsers(users)
 	if len(users) > workbenchDetailListCap {

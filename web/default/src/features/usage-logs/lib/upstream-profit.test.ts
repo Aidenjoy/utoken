@@ -21,7 +21,12 @@ import { describe, test } from 'node:test'
 
 import type { UsageLog } from '../data/schema'
 import type { TaskLog } from '../types'
-import { getTaskUpstreamProfit, getUpstreamProfit } from './format'
+import {
+  fundingSourceLabelKey,
+  getLogFundingSource,
+  getTaskUpstreamProfit,
+  getUpstreamProfit,
+} from './format'
 
 function makeLog(overrides: Partial<UsageLog> = {}): UsageLog {
   return {
@@ -52,6 +57,8 @@ function makeLog(overrides: Partial<UsageLog> = {}): UsageLog {
     upstream_request_id: '',
     http_status: 0,
     task_settle: false,
+    funding_source: '',
+    test_quota: 0,
     ...overrides,
   }
 }
@@ -71,10 +78,7 @@ describe('getUpstreamProfit', () => {
 
   test('missing snapshot yields null (rendered as —)', () => {
     assert.equal(getUpstreamProfit(makeLog()), null)
-    assert.equal(
-      getUpstreamProfit(makeLog({ other: withAdminInfo({}) })),
-      null
-    )
+    assert.equal(getUpstreamProfit(makeLog({ other: withAdminInfo({}) })), null)
   })
 
   test('subscription rows are incomparable (points vs quota)', () => {
@@ -125,6 +129,37 @@ describe('getUpstreamProfit', () => {
   })
 })
 
+describe('getLogFundingSource', () => {
+  test('reads the funding_source column first', () => {
+    const log = makeLog({
+      funding_source: 'test_quota',
+      other: JSON.stringify({ billing_source: 'coupon' }),
+    })
+    assert.equal(getLogFundingSource(log), 'test_quota')
+    assert.equal(fundingSourceLabelKey(getLogFundingSource(log)), 'Test Quota')
+  })
+
+  test('falls back to other.billing_source for rows not yet backfilled', () => {
+    const log = makeLog({
+      other: JSON.stringify({ billing_source: 'subscription' }),
+    })
+    assert.equal(getLogFundingSource(log), 'subscription')
+  })
+
+  test('unknown / unmarked rows resolve to null (rendered as —)', () => {
+    assert.equal(getLogFundingSource(makeLog()), null)
+    assert.equal(
+      getLogFundingSource(makeLog({ other: JSON.stringify({ foo: 1 }) })),
+      null
+    )
+    assert.equal(
+      getLogFundingSource(makeLog({ funding_source: 'weird' })),
+      null
+    )
+    assert.equal(fundingSourceLabelKey(null), null)
+  })
+})
+
 describe('getTaskUpstreamProfit', () => {
   const baseTask: TaskLog = {
     id: 1,
@@ -158,7 +193,11 @@ describe('getTaskUpstreamProfit', () => {
 
   test('negative profit when cost exceeds charge', () => {
     assert.equal(
-      getTaskUpstreamProfit({ ...baseTask, quota: 1000, upstream_paid_quota: 2000 }),
+      getTaskUpstreamProfit({
+        ...baseTask,
+        quota: 1000,
+        upstream_paid_quota: 2000,
+      }),
       -1000
     )
   })

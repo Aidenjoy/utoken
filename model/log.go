@@ -106,6 +106,15 @@ type Log struct {
 	// 按成功/失败筛选。此前只存于 other JSON，SQL 过滤跨三库不可行（同 cache_hit、
 	// task_settle 先例），故加真列；非 API 行与历史行为 0，展示层回落 other 兜底。
 	HttpStatus int `json:"http_status" gorm:"index;default:0"`
+	// FundingSource 记录本行的资金来源（写入时一次算定，供统计/账单直接读原始列）：
+	// coupon / subscription / organization / test_quota / balance / mixed / channel_test；
+	// 空串表示历史行无法重建（由读取侧回退 other JSON 兜底）。
+	// 与 cache_hit/task_settle/http_status 同理加真列：other JSON 无法跨三库 SQL 过滤。
+	FundingSource string `json:"funding_source" gorm:"type:varchar(32);not null;default:''"`
+	// TestQuota 是本行由钱包「测试额度」子池承担的金额，恒满足 0 <= TestQuota <= Quota
+	// （退款行 quota 存正数，TestQuota 同步存正数，净额 = consume − refund）。
+	// 非钱包行（券/订阅/企业池/渠道测试）恒为 0。
+	TestQuota int `json:"test_quota" gorm:"not null;default:0"`
 }
 
 // UpstreamTokenUsage 返回上游对账口径的真实 token 用量：
@@ -497,6 +506,42 @@ type RecordConsumeLogParams struct {
 	UpstreamPromptTokens     int                    `json:"upstream_prompt_tokens,omitempty"`
 	UpstreamCompletionTokens int                    `json:"upstream_completion_tokens,omitempty"`
 	Other                    map[string]interface{} `json:"other"`
+	// FundingSource 显式指定本行资金来源（见 FundingSource* 常量）。留空时仅按
+	// other.billing_source 派生；仍无法判定则留空，由读取侧回退 other JSON 兜底。
+	FundingSource string `json:"funding_source,omitempty"`
+	// TestQuota 是本行由钱包「测试额度」子池承担的金额（0..Quota）；
+	// 钱包行必须与 FundingSource 一起由调用方传入（拆分在扣减时已确定）。
+	TestQuota int `json:"test_quota,omitempty"`
+}
+
+// resolveLogFunding 确定一条日志行的 funding_source 与 test_quota。
+// 优先取调用方显式传入（拆分在扣减时已确定），其次按 other.billing_source 派生；
+// 两者都缺失时留空：宁可留空由读取侧兜底，也不猜错资金性质。
+func resolveLogFunding(explicit string, other map[string]interface{}, quota int, testQuota int) (string, int) {
+	if explicit != "" {
+		test := testQuota
+		if explicit != FundingSourceTestQuota && explicit != FundingSourceMixed {
+			test = 0
+		}
+		if test < 0 {
+			test = 0
+		}
+		if test > quota {
+			test = quota
+		}
+		return explicit, test
+	}
+	if other != nil {
+		switch other["billing_source"] {
+		case FundingSourceCoupon:
+			return FundingSourceCoupon, 0
+		case FundingSourceSubscription:
+			return FundingSourceSubscription, 0
+		case FundingSourceOrganization:
+			return FundingSourceOrganization, 0
+		}
+	}
+	return "", 0
 }
 
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
@@ -552,14 +597,18 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		UpstreamPromptTokens:     params.UpstreamPromptTokens,
 		UpstreamCompletionTokens: params.UpstreamCompletionTokens,
 	}
-	log.splitSubscriptionCharge(params.Other)
+	log.FundingSource, log.TestQuota = resolveLogFunding(params.FundingSource, params.Other, params.Quota, params.TestQuota)
+	log.splitSubscriptionCharge()
 	err := createLog(log)
 	if err != nil {
 		logger.LogError(c, "failed to record log: "+err.Error())
 	}
 	if common.DataExportEnabled {
+		// 资金性质一律以落库的 funding_source 真列为准（显式传入优先、other 兜底），
+		// 不能只看 other.billing_source：MJ 等路径显式落列而 other 不带 billing_source，
+		// 只读 other 会把券/企业池消耗漏记进 quota_data。
 		couponQuota := 0
-		if params.Other["billing_source"] == "coupon" {
+		if log.FundingSource == FundingSourceCoupon {
 			couponQuota = log.Quota
 		}
 		upstreamPaid := 0
@@ -567,7 +616,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			upstreamPaid = upstreamPaidFromOther(params.Other)
 		}
 		orgPaid := 0
-		if params.Other["billing_source"] == "organization" {
+		if log.FundingSource == FundingSourceOrganization {
 			orgPaid = log.Quota
 		}
 		LogQuotaData(QuotaDataLogParams{
@@ -588,6 +637,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			CacheSavedQuota:   params.CacheSavedQuota,
 			UpstreamPaidQuota: upstreamPaid,
 			OrgPaidQuota:      orgPaid,
+			TestQuota:         log.TestQuota,
 		})
 	}
 }
@@ -709,6 +759,10 @@ type RecordTaskBillingLogParams struct {
 	// RequestId 复用任务预扣消费日志行的请求 ID：差额结算/退款行是同一任务的另一
 	// 条日志，生成新 ID 会让用户看到「一次调用两个请求 ID」。为空时由 createLog 兜底。
 	RequestId string
+	// FundingSource 显式指定本行资金来源；留空时仅按 other.billing_source 派生。
+	FundingSource string
+	// TestQuota 是本行由钱包「测试额度」子池承担的金额（退款行为回补到测试池的部分）。
+	TestQuota int
 }
 
 func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
@@ -766,7 +820,8 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		UpstreamPromptTokens:     int(upstreamPrompt),
 		UpstreamCompletionTokens: int(upstreamCompletion),
 	}
-	log.splitSubscriptionCharge(params.Other)
+	log.FundingSource, log.TestQuota = resolveLogFunding(params.FundingSource, params.Other, params.Quota, params.TestQuota)
+	log.splitSubscriptionCharge()
 	err := createLog(log)
 	if err != nil {
 		common.SysLog("failed to record task billing log: " + err.Error())
@@ -784,18 +839,20 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		}
 		quota := log.Quota
 		subscriptionQuota := log.SubscriptionQuota
+		testQuota := log.TestQuota
 		couponQuota := 0
-		if params.Other["billing_source"] == "coupon" {
+		if log.FundingSource == FundingSourceCoupon {
 			couponQuota = log.Quota
 		}
 		orgPaid := 0
-		if params.Other["billing_source"] == "organization" {
+		if log.FundingSource == FundingSourceOrganization {
 			orgPaid = log.Quota
 		}
 		if params.LogType == LogTypeRefund {
 			quota = -quota
 			subscriptionQuota = -subscriptionQuota
 			couponQuota = -couponQuota
+			testQuota = -testQuota
 			// 池实付跟随资金字段取负（退款冲销），与上游快照的预置符号不同。
 			orgPaid = -orgPaid
 		}
@@ -817,6 +874,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 			// 快照已带符号（退款冲销为负），不随上面资金字段二次取负。
 			UpstreamPaidQuota: upstreamPaidFromOther(params.Other),
 			OrgPaidQuota:      orgPaid,
+			TestQuota:         testQuota,
 		})
 	}
 }
@@ -963,6 +1021,32 @@ func GetTaskConsumeLogRequestId(taskID string) (string, error) {
 		return "", err
 	}
 	return pre.RequestId, nil
+}
+
+// GetTaskConsumeLogTestQuotaNet 汇总某任务全部 consume/refund 日志行上已由
+// 「测试额度」子池承担的净额（consume − refund），供退款按原扣减拆分对称回补。
+// 无预扣行、历史行未清洗或净额为负时返回 0：此时退款全额回余额池，
+// 绝不虚增测试额度（同 GetTaskConsumeLogUpstreamPaid 的「无快照不冲销」原则）。
+func GetTaskConsumeLogTestQuotaNet(taskID string) (int, error) {
+	if taskID == "" {
+		return 0, nil
+	}
+	var row struct {
+		Net int `gorm:"column:net"`
+	}
+	err := LOG_DB.Table("logs").
+		Select(`COALESCE(SUM(CASE WHEN type = ? THEN test_quota WHEN type = ? THEN -test_quota ELSE 0 END), 0) AS net`,
+			LogTypeConsume, LogTypeRefund).
+		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
+		Where("other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID)).
+		Scan(&row).Error
+	if err != nil {
+		return 0, err
+	}
+	if row.Net < 0 {
+		return 0, nil
+	}
+	return row.Net, nil
 }
 
 // upstreamPaidFromOther 读取日志 other.admin_info.upstream_paid_quota 快照（已带符号）。
@@ -1559,7 +1643,7 @@ func GetAgentScopedLogs(userIds []int, logType int, startTimestamp int64, endTim
 
 // Stat 返回筛选范围内的钱包用量、订阅点数、优惠券消耗、测试额度消耗及实时请求速率。
 // Quota 为含优惠券的总额口径，CouponQuota 单列其中的券消耗供展示拆分；
-// TestQuota 是钱包消耗中按「测试额度优先」推算归属测试额度的部分（口径见 log_test_quota.go）。
+// TestQuota 直接汇总 logs.test_quota 原始列（写入时一次算定），不再现场推算。
 type Stat struct {
 	SubscriptionQuota int `json:"subscription_quota"`
 	Quota             int `json:"quota"`
@@ -1569,12 +1653,32 @@ type Stat struct {
 	Tpm               int `json:"tpm"`
 }
 
+// logFundingSourceMatch 判定某行资金来源是否为 source：优先读 funding_source 真列，
+// 历史行（列仍为空、清洗任务尚未覆盖）回退 other JSON 空白无关匹配。
+// 返回 SQL 片段与绑定参数，跨 SQLite/MySQL/PostgreSQL/ClickHouse 可用。
+func logFundingSourceMatch(source string) (string, []interface{}) {
+	return "(COALESCE(funding_source, '') = ? OR (COALESCE(funding_source, '') = '' AND replace(COALESCE(other, ''), ' ', '') LIKE ?))",
+		[]interface{}{source, `%"billing_source":"` + source + `"%`}
+}
+
+// logFundingSourceNotMatch 判定某行资金来源不是 source（历史行回退 other JSON）。
+func logFundingSourceNotMatch(source string) (string, []interface{}) {
+	return "(COALESCE(funding_source, '') <> ? AND (COALESCE(funding_source, '') <> '' OR replace(COALESCE(other, ''), ' ', '') NOT LIKE ?))",
+		[]interface{}{source, `%"billing_source":"` + source + `"%`}
+}
+
 // SumUsedQuota 按日志筛选条件分别汇总钱包金额与订阅点数，兼容点数仍存于 quota 的历史日志。
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
-	tx := LOG_DB.Table("logs").Select(`COALESCE(SUM(CASE WHEN subscription_quota > 0 OR replace(COALESCE(other, ''), ' ', '') LIKE ? THEN 0 ELSE quota END), 0) AS quota,
-		COALESCE(SUM(CASE WHEN subscription_quota > 0 THEN subscription_quota WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) AS subscription_quota,
-		COALESCE(SUM(CASE WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) AS coupon_quota`,
-		`%"billing_source":"subscription"%`, `%"billing_source":"subscription"%`, `%"billing_source":"coupon"%`)
+	subscriptionCond, subscriptionArgs := logFundingSourceMatch(FundingSourceSubscription)
+	couponCond, couponArgs := logFundingSourceMatch(FundingSourceCoupon)
+	selectArgs := make([]interface{}, 0, len(subscriptionArgs)*2+len(couponArgs))
+	selectArgs = append(selectArgs, subscriptionArgs...)
+	selectArgs = append(selectArgs, subscriptionArgs...)
+	selectArgs = append(selectArgs, couponArgs...)
+	tx := LOG_DB.Table("logs").Select(`COALESCE(SUM(CASE WHEN subscription_quota > 0 OR `+subscriptionCond+` THEN 0 ELSE quota END), 0) AS quota,
+		COALESCE(SUM(CASE WHEN subscription_quota > 0 THEN subscription_quota WHEN `+subscriptionCond+` THEN quota ELSE 0 END), 0) AS subscription_quota,
+		COALESCE(SUM(CASE WHEN `+couponCond+` THEN quota ELSE 0 END), 0) AS coupon_quota,
+		COALESCE(SUM(COALESCE(test_quota, 0)), 0) AS test_quota`, selectArgs...)
 
 	// 为rpm和tpm创建单独的查询
 	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
@@ -1626,19 +1730,6 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 		return stat, errors.New("查询统计数据失败")
 	}
 
-	// 测试额度消耗是推算值，单项失败只降级为 0 并记日志，不让整个统计栏不可用。
-	if testQuota, err := sumTestQuotaUsed(logStatFilter{
-		username:  username,
-		modelName: modelName,
-		tokenName: tokenName,
-		channel:   channel,
-		group:     group,
-	}, startTimestamp, endTimestamp); err != nil {
-		common.SysError("failed to query test quota stat: " + err.Error())
-	} else {
-		stat.TestQuota = testQuota
-	}
-
 	return stat, nil
 }
 
@@ -1649,10 +1740,16 @@ func SumUsedQuotaByUserIds(userIds []int, logType int, startTimestamp int64, end
 	if len(userIds) == 0 {
 		return stat, nil
 	}
-	tx := LOG_DB.Table("logs").Select(`COALESCE(SUM(CASE WHEN subscription_quota > 0 OR replace(COALESCE(other, ''), ' ', '') LIKE ? THEN 0 ELSE quota END), 0) AS quota,
-		COALESCE(SUM(CASE WHEN subscription_quota > 0 THEN subscription_quota WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) AS subscription_quota,
-		COALESCE(SUM(CASE WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) AS coupon_quota`,
-		`%"billing_source":"subscription"%`, `%"billing_source":"subscription"%`, `%"billing_source":"coupon"%`).Where("user_id IN ?", userIds)
+	subscriptionCond, subscriptionArgs := logFundingSourceMatch(FundingSourceSubscription)
+	couponCond, couponArgs := logFundingSourceMatch(FundingSourceCoupon)
+	selectArgs := make([]interface{}, 0, len(subscriptionArgs)*2+len(couponArgs))
+	selectArgs = append(selectArgs, subscriptionArgs...)
+	selectArgs = append(selectArgs, subscriptionArgs...)
+	selectArgs = append(selectArgs, couponArgs...)
+	tx := LOG_DB.Table("logs").Select(`COALESCE(SUM(CASE WHEN subscription_quota > 0 OR `+subscriptionCond+` THEN 0 ELSE quota END), 0) AS quota,
+		COALESCE(SUM(CASE WHEN subscription_quota > 0 THEN subscription_quota WHEN `+subscriptionCond+` THEN quota ELSE 0 END), 0) AS subscription_quota,
+		COALESCE(SUM(CASE WHEN `+couponCond+` THEN quota ELSE 0 END), 0) AS coupon_quota,
+		COALESCE(SUM(COALESCE(test_quota, 0)), 0) AS test_quota`, selectArgs...).Where("user_id IN ?", userIds)
 
 	// 为rpm和tpm创建单独的查询
 	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm").Where("user_id IN ?", userIds)
@@ -1708,11 +1805,12 @@ func SumCouponQuotaByUserIds(userIds []int) (map[int]int, error) {
 		UserId      int `gorm:"column:user_id"`
 		CouponQuota int `gorm:"column:coupon_quota"`
 	}
+	couponCond, couponArgs := logFundingSourceMatch(FundingSourceCoupon)
 	err := LOG_DB.Table("logs").
 		Select("user_id, COALESCE(SUM(quota), 0) AS coupon_quota").
 		Where("user_id IN ?", userIds).
 		Where("type = ?", LogTypeConsume).
-		Where("replace(COALESCE(other, ''), ' ', '') LIKE ?", `%"billing_source":"coupon"%`).
+		Where(couponCond, couponArgs...).
 		Group("user_id").
 		Scan(&rows).Error
 	if err != nil {
@@ -1791,8 +1889,9 @@ func DeleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int) (i
 
 // splitSubscriptionCharge 将已计算的订阅扣费移入独立字段；退款方向继续由日志 Type 表示。
 // 这里只拆分审计记录，不改变实际扣费，也不对额度再次乘倍率或做展示换算。
-func (log *Log) splitSubscriptionCharge(other map[string]interface{}) {
-	if other["billing_source"] == "subscription" {
+// 判定读 funding_source 真列而非 other JSON（写入时已由 resolveLogFunding 算定）。
+func (log *Log) splitSubscriptionCharge() {
+	if log.FundingSource == FundingSourceSubscription {
 		log.SubscriptionQuota = log.Quota
 		log.Quota = 0
 	}

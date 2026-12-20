@@ -52,8 +52,29 @@ func TransferUserQuotaToOrg(userId int, orgId int, quota int) (int, error) {
 			return ErrOrgDisabled
 		}
 
-		result := tx.Model(&User{}).Where("id = ? AND quota >= ?", userId, quota).
-			Update("quota", gorm.Expr("quota - ?", quota))
+		// 钱包转企业池按普通钱包扣减处理：先扣测试额度、不足再扣余额池。
+		// 单条 UPDATE 同时校验并扣减两个池，保持既有「无行锁、单语句原子」特性。
+		var wallet struct {
+			Quota     int `gorm:"column:quota"`
+			TestQuota int `gorm:"column:test_quota"`
+		}
+		if err := tx.Model(&User{}).Where("id = ?", userId).
+			Select("quota, test_quota").Scan(&wallet).Error; err != nil {
+			return err
+		}
+		testUsed := wallet.TestQuota
+		if testUsed > quota {
+			testUsed = quota
+		}
+		if testUsed < 0 {
+			testUsed = 0
+		}
+		result := tx.Model(&User{}).
+			Where("id = ? AND quota >= ? AND test_quota >= ?", userId, quota, testUsed).
+			Updates(map[string]interface{}{
+				"quota":      gorm.Expr("quota - ?", quota),
+				"test_quota": gorm.Expr("test_quota - ?", testUsed),
+			})
 		if result.Error != nil {
 			return result.Error
 		}

@@ -15,11 +15,13 @@ import "database/sql"
 
 // channelDashboardSelect 渠道看板唯一聚合口径：
 // 用户实收 = SUM(quota) 全口径（含券/订阅/企业池支付部分）；
-// 上游实付 = SUM(upstream_paid_quota)；请求数 = SUM(count)；tokens = SUM(token_used)。
+// 上游实付 = SUM(upstream_paid_quota)；请求数 = SUM(count)；tokens = SUM(token_used)；
+// 测试额度 = SUM(test_quota)，仅新增拆分维度（实收/利润口径不变，测试额度仍在实收内）。
 const channelDashboardSelect = "COALESCE(SUM(quota), 0) AS revenue_quota, " +
 	"COALESCE(SUM(upstream_paid_quota), 0) AS upstream_paid_quota, " +
 	"COALESCE(SUM(count), 0) AS request_count, " +
-	"COALESCE(SUM(token_used), 0) AS token_used"
+	"COALESCE(SUM(token_used), 0) AS token_used, " +
+	"COALESCE(SUM(test_quota), 0) AS test_quota"
 
 // ChannelDashboardProfit 利润 = 用户实收 − 上游实付。聚合侧唯一利润计算点。
 func ChannelDashboardProfit(revenueQuota, upstreamPaidQuota int64) int64 {
@@ -32,6 +34,8 @@ type ChannelDashboardMetricsRow struct {
 	UpstreamPaidQuota int64 `gorm:"column:upstream_paid_quota"`
 	RequestCount      int64 `gorm:"column:request_count"`
 	TokenUsed         int64 `gorm:"column:token_used"`
+	// TestQuota 是实收中由钱包测试额度子池承担的部分（quota_data.test_quota 原始列汇总）。
+	TestQuota int64 `gorm:"column:test_quota"`
 }
 
 // ChannelDashboardChannelRow 按渠道聚合行。

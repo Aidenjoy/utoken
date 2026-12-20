@@ -9,8 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 钱包只有一个资金池，三行视图靠「先扣测试、后扣充值」推算。
-// 这里守住两条对外承诺：分摊顺序，以及「两行剩余 + 其他变动 = 真实余额」的对账恒等式。
+// 钱包两行全部读原始数据：已消耗看 logs.test_quota 净额，剩余看 users.quota /
+// users.test_quota 两个子池，次数按行级 test_quota > 0 计数。
+// 这里守住三条对外承诺：两行剩余之和恒等于钱包余额、两行已消耗之和恒等于钱包消耗、
+// 两行次数之和恒等于日志钱包次数；OtherDelta 保留为授予推算与真实子池的差异诊断。
 func TestAllocateWalletFunding(t *testing.T) {
 	cases := []struct {
 		name              string
@@ -24,7 +26,7 @@ func TestAllocateWalletFunding(t *testing.T) {
 		wantRechargeGrant int
 	}{
 		{
-			name: "no test grant puts all consumption on recharge",
+			name: "no test consumption puts all usage on recharge",
 			in: walletFundingInput{
 				WalletBalance: 700,
 				UsedQuota:     300,
@@ -39,12 +41,14 @@ func TestAllocateWalletFunding(t *testing.T) {
 			wantRechargeGrant: 1000,
 		},
 		{
-			name: "test grant covers consumption so recharge stays untouched",
+			name: "test usage comes from log column regardless of grant",
 			in: walletFundingInput{
-				WalletBalance: 1500,
-				UsedQuota:     500,
-				Recharge:      model.UserRechargeInflow{OnlineQuota: 1000},
-				Adjust:        model.UserQuotaAdjustment{TestQuota: 1000},
+				WalletBalance:      1500,
+				TestQuotaRemaining: 500,
+				UsedQuota:          500,
+				TestQuotaUsed:      500,
+				Recharge:           model.UserRechargeInflow{OnlineQuota: 1000},
+				Adjust:             model.UserQuotaAdjustment{TestQuota: 1000},
 			},
 			wantRechargeUsed:  0,
 			wantRechargeLeft:  1000,
@@ -55,12 +59,14 @@ func TestAllocateWalletFunding(t *testing.T) {
 			wantRechargeGrant: 1000,
 		},
 		{
-			name: "test grant exhausted then recharge is charged",
+			name: "mixed row splits by the recorded test amount",
 			in: walletFundingInput{
-				WalletBalance: 400,
-				UsedQuota:     800,
-				Recharge:      model.UserRechargeInflow{OnlineQuota: 1000},
-				Adjust:        model.UserQuotaAdjustment{TestQuota: 200},
+				WalletBalance:      400,
+				TestQuotaRemaining: 0,
+				UsedQuota:          800,
+				TestQuotaUsed:      200,
+				Recharge:           model.UserRechargeInflow{OnlineQuota: 1000},
+				Adjust:             model.UserQuotaAdjustment{TestQuota: 200},
 			},
 			wantRechargeUsed:  600,
 			wantRechargeLeft:  400,
@@ -73,14 +79,16 @@ func TestAllocateWalletFunding(t *testing.T) {
 		{
 			name: "coupon consumption is excluded from wallet usage",
 			in: walletFundingInput{
-				WalletBalance:   900,
-				UsedQuota:       600,
-				CouponQuotaUsed: 500,
-				Recharge:        model.UserRechargeInflow{OnlineQuota: 1000},
-				Adjust:          model.UserQuotaAdjustment{TestQuota: 300},
+				WalletBalance:      900,
+				TestQuotaRemaining: 200,
+				UsedQuota:          600,
+				CouponQuotaUsed:    500,
+				TestQuotaUsed:      100,
+				Recharge:           model.UserRechargeInflow{OnlineQuota: 1000},
+				Adjust:             model.UserQuotaAdjustment{TestQuota: 300},
 			},
 			wantRechargeUsed:  0,
-			wantRechargeLeft:  1000,
+			wantRechargeLeft:  700,
 			wantTestUsed:      100,
 			wantTestLeft:      200,
 			wantOtherDelta:    -300,
@@ -108,7 +116,7 @@ func TestAllocateWalletFunding(t *testing.T) {
 			wantRechargeGrant: 1200,
 		},
 		{
-			name: "negative net test grant is clamped and surfaces as other delta",
+			name: "negative net test grant surfaces as other delta",
 			in: walletFundingInput{
 				WalletBalance: 100,
 				UsedQuota:     0,
@@ -116,7 +124,7 @@ func TestAllocateWalletFunding(t *testing.T) {
 				Adjust:        model.UserQuotaAdjustment{TestQuota: -200},
 			},
 			wantRechargeUsed:  0,
-			wantRechargeLeft:  300,
+			wantRechargeLeft:  100,
 			wantTestUsed:      0,
 			wantTestLeft:      0,
 			wantOtherDelta:    -200,
@@ -124,17 +132,19 @@ func TestAllocateWalletFunding(t *testing.T) {
 			wantRechargeGrant: 300,
 		},
 		{
-			name: "consumption beyond recorded inflow never yields negative remaining",
+			name: "recorded test usage beyond wallet usage is clamped",
 			in: walletFundingInput{
-				WalletBalance: 0,
-				UsedQuota:     900,
-				Recharge:      model.UserRechargeInflow{OnlineQuota: 100},
+				WalletBalance:      0,
+				TestQuotaRemaining: 0,
+				UsedQuota:          900,
+				TestQuotaUsed:      2000,
+				Recharge:           model.UserRechargeInflow{OnlineQuota: 100},
 			},
-			wantRechargeUsed:  900,
+			wantRechargeUsed:  0,
 			wantRechargeLeft:  0,
-			wantTestUsed:      0,
+			wantTestUsed:      900,
 			wantTestLeft:      0,
-			wantOtherDelta:    0,
+			wantOtherDelta:    800,
 			wantWalletUsed:    900,
 			wantRechargeGrant: 100,
 		},
@@ -146,12 +156,28 @@ func TestAllocateWalletFunding(t *testing.T) {
 				Recharge:      model.UserRechargeInflow{OnlineQuota: 500},
 			},
 			wantRechargeUsed:  200,
-			wantRechargeLeft:  300,
+			wantRechargeLeft:  800,
 			wantTestUsed:      0,
 			wantTestLeft:      0,
 			wantOtherDelta:    500,
 			wantWalletUsed:    200,
 			wantRechargeGrant: 500,
+		},
+		{
+			name: "test pool above wallet balance is clamped to keep the invariant",
+			in: walletFundingInput{
+				WalletBalance:      300,
+				TestQuotaRemaining: 900,
+				UsedQuota:          0,
+				Recharge:           model.UserRechargeInflow{OnlineQuota: 300},
+			},
+			wantRechargeUsed:  0,
+			wantRechargeLeft:  0,
+			wantTestUsed:      0,
+			wantTestLeft:      300,
+			wantOtherDelta:    0,
+			wantWalletUsed:    0,
+			wantRechargeGrant: 300,
 		},
 	}
 
@@ -165,10 +191,14 @@ func TestAllocateWalletFunding(t *testing.T) {
 			assert.Equal(t, tc.wantTestLeft, got.Test.Remaining)
 			assert.Equal(t, tc.wantWalletUsed, got.WalletUsed)
 			assert.Equal(t, tc.wantOtherDelta, got.OtherDelta)
-			assert.Equal(t, tc.in.WalletBalance,
-				got.Recharge.Remaining+got.Test.Remaining+got.OtherDelta)
+			// 两行剩余直接读子池余额：之和恒等于钱包余额。
+			assert.Equal(t, tc.in.WalletBalance, got.Recharge.Remaining+got.Test.Remaining)
+			// 两行已消耗之和恒等于钱包消耗。
+			assert.Equal(t, got.WalletUsed, got.Recharge.Used+got.Test.Used)
 			assert.GreaterOrEqual(t, got.Recharge.Remaining, 0)
 			assert.GreaterOrEqual(t, got.Test.Remaining, 0)
+			assert.GreaterOrEqual(t, got.Recharge.Used, 0)
+			assert.GreaterOrEqual(t, got.Test.Used, 0)
 		})
 	}
 }
@@ -186,7 +216,6 @@ func TestAllocateWalletFundingCouponRow(t *testing.T) {
 			RevokedQuota:  50,
 			UsableCount:   2,
 			TotalCount:    5,
-			ExpiredCount:  1,
 			NextExpiresAt: 1893456000,
 		},
 		Requests: model.UserConsumeRequests{Wallet: 7, Coupon: 4, Subscription: 2},
@@ -204,60 +233,30 @@ func TestAllocateWalletFundingCouponRow(t *testing.T) {
 	assert.Equal(t, 0, got.Test.Used)
 }
 
-// 钱包次数按已消耗金额占比拆到两行，且两行之和必须等于日志钱包次数。
+// 钱包次数按行级 test_quota > 0 计数（原始列），两行之和必须等于日志钱包次数。
 func TestAllocateWalletFundingRequestSplit(t *testing.T) {
 	cases := []struct {
 		name         string
 		walletCalls  int
-		testQuota    int
-		usedQuota    int
+		testCalls    int
 		wantTestCall int
 	}{
-		{name: "no consumption", walletCalls: 0, testQuota: 500, usedQuota: 0, wantTestCall: 0},
-		{name: "all on test", walletCalls: 10, testQuota: 500, usedQuota: 200, wantTestCall: 10},
-		{name: "all on recharge", walletCalls: 10, testQuota: 0, usedQuota: 200, wantTestCall: 0},
-		{name: "half each", walletCalls: 10, testQuota: 100, usedQuota: 200, wantTestCall: 5},
-		{name: "rounding down keeps sum exact", walletCalls: 3, testQuota: 100, usedQuota: 300, wantTestCall: 1},
+		{name: "no consumption", walletCalls: 0, testCalls: 0, wantTestCall: 0},
+		{name: "all on test", walletCalls: 10, testCalls: 10, wantTestCall: 10},
+		{name: "all on recharge", walletCalls: 10, testCalls: 0, wantTestCall: 0},
+		{name: "mixed rows counted individually", walletCalls: 10, testCalls: 4, wantTestCall: 4},
+		{name: "test calls beyond wallet calls clamped", walletCalls: 3, testCalls: 9, wantTestCall: 3},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := allocateWalletFunding(walletFundingInput{
 				WalletBalance: 1000,
-				UsedQuota:     tc.usedQuota,
+				UsedQuota:     200,
 				Recharge:      model.UserRechargeInflow{OnlineQuota: 1000},
-				Adjust:        model.UserQuotaAdjustment{TestQuota: tc.testQuota},
-				Requests:      model.UserConsumeRequests{Wallet: tc.walletCalls},
+				Requests:      model.UserConsumeRequests{Wallet: tc.walletCalls, Test: tc.testCalls},
 			})
 			assert.Equal(t, tc.wantTestCall, got.Test.Requests)
 			assert.Equal(t, tc.walletCalls, got.Test.Requests+got.Recharge.Requests)
-		})
-	}
-}
-
-// TestSplitWalletUsedByTestGrant 锁定测试优先扣减的纯函数口径：
-// 先扣测试额度、用尽才扣现金，负数输入 clamp，两段之和恒等于钱包消耗。
-func TestSplitWalletUsedByTestGrant(t *testing.T) {
-	cases := []struct {
-		name        string
-		walletUsed  int
-		testGranted int
-		wantTest    int
-		wantCash    int
-	}{
-		{name: "all on test", walletUsed: 100, testGranted: 500, wantTest: 100, wantCash: 0},
-		{name: "test exhausted", walletUsed: 700, testGranted: 500, wantTest: 500, wantCash: 200},
-		{name: "no test grant", walletUsed: 300, testGranted: 0, wantTest: 0, wantCash: 300},
-		{name: "exact boundary", walletUsed: 500, testGranted: 500, wantTest: 500, wantCash: 0},
-		{name: "negative wallet clamped", walletUsed: -50, testGranted: 500, wantTest: 0, wantCash: 0},
-		{name: "negative grant clamped", walletUsed: 100, testGranted: -20, wantTest: 0, wantCash: 100},
-		{name: "zero usage", walletUsed: 0, testGranted: 500, wantTest: 0, wantCash: 0},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			testUsed, cashUsed := splitWalletUsedByTestGrant(tc.walletUsed, tc.testGranted)
-			assert.Equal(t, tc.wantTest, testUsed)
-			assert.Equal(t, tc.wantCash, cashUsed)
-			assert.Equal(t, max(tc.walletUsed, 0), testUsed+cashUsed)
 		})
 	}
 }

@@ -478,11 +478,12 @@ export function getLogCharges(log: UsageLog): {
   subscriptionQuota: number
   couponQuota: number
 } {
-  const other = parseLogOther(log.other)
+  // 资金性质读 funding_source 真列（写入时一次算定），历史未清洗行回落
+  // other.billing_source；两者都判不出时按钱包口径展示金额。
+  const source = getLogFundingSource(log)
   const subscription =
-    (log.subscription_quota || 0) > 0 ||
-    other?.billing_source === 'subscription'
-  const coupon = !subscription && other?.billing_source === 'coupon'
+    (log.subscription_quota || 0) > 0 || source === 'subscription'
+  const coupon = !subscription && source === 'coupon'
   return {
     walletQuota: subscription || coupon ? 0 : log.quota,
     subscriptionQuota: subscription
@@ -493,6 +494,61 @@ export function getLogCharges(log: UsageLog): {
 }
 
 export { formatSubscriptionPoints } from '@/lib/format'
+
+/** funding_source 真列取值（与后端 model/wallet_funding.go 保持一致）。 */
+export type LogFundingSource =
+  | 'coupon'
+  | 'subscription'
+  | 'organization'
+  | 'test_quota'
+  | 'balance'
+  | 'mixed'
+  | 'channel_test'
+
+const FUNDING_SOURCE_LABEL_KEYS: Record<LogFundingSource, string> = {
+  coupon: 'Coupon',
+  subscription: 'Subscription',
+  organization: 'Organization',
+  test_quota: 'Test Quota',
+  balance: 'Balance',
+  mixed: 'Mixed',
+  channel_test: 'Channel Test',
+}
+
+function toFundingSource(value: unknown): LogFundingSource | null {
+  if (typeof value !== 'string') return null
+  return FUNDING_SOURCE_LABEL_KEYS[value as LogFundingSource]
+    ? (value as LogFundingSource)
+    : null
+}
+
+/**
+ * 本行资金来源：优先读 funding_source 真列（写入时一次算定），历史未清洗行
+ * （真列为空）回落 other.billing_source 兜底；两者都判不出时返回 null，
+ * 展示层显示 —，绝不在前端做累计优先推算。
+ */
+export function getLogFundingSource(log: UsageLog): LogFundingSource | null {
+  const fromColumn = toFundingSource(log.funding_source)
+  if (fromColumn) return fromColumn
+  return toFundingSource(parseLogOther(log.other)?.billing_source)
+}
+
+/** 资金来源对应的 i18n key（配合 t() 使用）；未知/空来源返回 null。 */
+export function fundingSourceLabelKey(source: unknown): string | null {
+  const value = toFundingSource(source)
+  return value ? FUNDING_SOURCE_LABEL_KEYS[value] : null
+}
+
+/** 资金来源筛选项（渠道账单/使用日志共用），顺序与后端枚举一致。 */
+export const LOG_FUNDING_SOURCES: LogFundingSource[] = [
+  'coupon',
+  'subscription',
+  'organization',
+  'test_quota',
+  'balance',
+  'mixed',
+  'channel_test',
+]
 
 /**
  * 管理员视角的毛利 = 用户实付（钱包+代金券）− 渠道实收快照
@@ -506,7 +562,7 @@ export function getUpstreamProfit(log: UsageLog): number | null {
   if (paid == null || !Number.isFinite(paid)) return null
   if (log.type !== 2 || log.task_settle) return null
   const { walletQuota, subscriptionQuota, couponQuota } = getLogCharges(log)
-  if (subscriptionQuota > 0 || other?.billing_source === 'subscription') {
+  if (subscriptionQuota > 0 || getLogFundingSource(log) === 'subscription') {
     return null
   }
   return walletQuota + couponQuota - paid

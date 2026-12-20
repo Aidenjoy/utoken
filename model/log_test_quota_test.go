@@ -7,122 +7,76 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func seedTestQuotaConsume(t *testing.T, userId int, username string, quota int, subscriptionQuota int, createdAt int64, modelName string, other string) {
+func seedFundingLog(t *testing.T, log *Log) {
 	t.Helper()
-	require.NoError(t, DB.Create(&Log{
-		UserId:            userId,
-		Username:          username,
-		Type:              LogTypeConsume,
-		Quota:             quota,
-		SubscriptionQuota: subscriptionQuota,
-		CreatedAt:         createdAt,
-		ModelName:         modelName,
-		Other:             other,
-	}).Error)
-}
-
-func seedTestQuotaAdjust(t *testing.T, params string, createdAt int64) int {
-	t.Helper()
-	log := &Log{
-		UserId:    1,
-		Username:  "root",
-		Type:      LogTypeManage,
-		CreatedAt: createdAt,
-		Other:     `{"op":{"action":"user.quota_add","params":` + params + `}}`,
-	}
 	require.NoError(t, DB.Create(log).Error)
-	return log.Id
 }
 
-// 测试额度消耗按「测试额度优先」累计推算：先扣测试额度、用尽才扣充值，
-// 范围内取两个时间截点的差值，因此时间范围不会重复计入历史已消耗的测试额度。
-func TestSumUsedQuotaTestQuotaImputation(t *testing.T) {
+// 使用日志统计直接读 logs.funding_source + logs.test_quota 原始列：
+// 测试额度消耗是写入时算定的金额，不再按「测试额度优先」现场推算，
+// 因此授予多少测试额度与消耗归属完全解耦。
+func TestSumUsedQuotaReadsFundingColumns(t *testing.T) {
 	const base = int64(1_800_000_000)
 
 	cases := []struct {
-		name  string
-		seed  func(t *testing.T)
-		start int64
-		end   int64
-		want  int
+		name      string
+		seed      func(t *testing.T)
+		start     int64
+		end       int64
+		wantTest  int
+		wantQuota int
 	}{
 		{
-			name: "消耗未超出测试额度时全部归属测试额度",
+			name: "测试额度列直接汇总，不受授予金额影响",
 			seed: func(t *testing.T) {
-				seedTestQuotaAdjust(t, `{"target_user_id":7,"quota_value":500}`, base-1000)
-				seedTestQuotaConsume(t, 7, "alice", 300, 0, base-100, "", `{}`)
+				seedFundingLog(t, &Log{UserId: 7, Username: "alice", Type: LogTypeConsume, CreatedAt: base - 100,
+					Quota: 300, TestQuota: 120, FundingSource: FundingSourceMixed})
 			},
-			want: 300,
+			wantTest:  120,
+			wantQuota: 300,
 		},
 		{
-			name: "消耗超出测试额度时封顶于测试额度净额",
+			name: "有测试额度授予但日志未标记测试消耗时不得推算",
 			seed: func(t *testing.T) {
-				seedTestQuotaAdjust(t, `{"target_user_id":7,"quota_value":500}`, base-1000)
-				seedTestQuotaConsume(t, 7, "alice", 800, 0, base-100, "", `{}`)
+				seedFundingLog(t, &Log{UserId: 1, Username: "root", Type: LogTypeManage, CreatedAt: base - 1000,
+					Other: `{"op":{"action":"user.quota_add","params":{"target_user_id":7,"quota_value":500}}}`})
+				seedFundingLog(t, &Log{UserId: 7, Username: "alice", Type: LogTypeConsume, CreatedAt: base - 100,
+					Quota: 300, FundingSource: FundingSourceBalance})
 			},
-			want: 500,
+			wantTest:  0,
+			wantQuota: 300,
 		},
 		{
-			name: "范围前已消耗的测试额度不重复计入",
+			name: "纯测试额度行全额计入",
 			seed: func(t *testing.T) {
-				seedTestQuotaAdjust(t, `{"target_user_id":7,"quota_value":500}`, base-1000)
-				seedTestQuotaConsume(t, 7, "alice", 300, 0, base-500, "", `{}`)
-				seedTestQuotaConsume(t, 7, "alice", 400, 0, base-100, "", `{}`)
+				seedFundingLog(t, &Log{UserId: 7, Username: "alice", Type: LogTypeConsume, CreatedAt: base - 100,
+					Quota: 300, TestQuota: 300, FundingSource: FundingSourceTestQuota})
 			},
-			start: base - 400,
-			want:  200,
+			wantTest:  300,
+			wantQuota: 300,
 		},
 		{
-			name: "已标记线下充值的调额不算测试额度",
+			name: "券/订阅/企业池行不产生测试额度消耗",
 			seed: func(t *testing.T) {
-				seedTestQuotaAdjust(t, `{"target_user_id":7,"quota_value":500,"mark":"offline_recharge"}`, base-1000)
-				seedTestQuotaConsume(t, 7, "alice", 300, 0, base-100, "", `{}`)
+				seedFundingLog(t, &Log{UserId: 7, Username: "alice", Type: LogTypeConsume, CreatedAt: base - 100,
+					Quota: 200, FundingSource: FundingSourceCoupon})
+				seedFundingLog(t, &Log{UserId: 7, Username: "alice", Type: LogTypeConsume, CreatedAt: base - 100,
+					Quota: 100, FundingSource: FundingSourceOrganization})
 			},
-			want: 0,
+			wantTest:  0,
+			wantQuota: 300,
 		},
 		{
-			name: "覆盖层把线下充值改回测试额度",
+			name: "时间范围只收窄日志行，与授予时刻无关",
 			seed: func(t *testing.T) {
-				logId := seedTestQuotaAdjust(t, `{"target_user_id":7,"quota_value":500,"mark":"offline_recharge"}`, base-1000)
-				require.NoError(t, DB.Create(&QuotaAdjustMark{LogId: logId, Mark: ""}).Error)
-				seedTestQuotaConsume(t, 7, "alice", 300, 0, base-100, "", `{}`)
+				seedFundingLog(t, &Log{UserId: 7, Username: "alice", Type: LogTypeConsume, CreatedAt: base - 500,
+					Quota: 400, TestQuota: 400, FundingSource: FundingSourceTestQuota})
+				seedFundingLog(t, &Log{UserId: 7, Username: "alice", Type: LogTypeConsume, CreatedAt: base - 100,
+					Quota: 200, TestQuota: 200, FundingSource: FundingSourceTestQuota})
 			},
-			want: 300,
-		},
-		{
-			name: "优惠券、订阅点数与企业池支付不参与推算",
-			seed: func(t *testing.T) {
-				seedTestQuotaAdjust(t, `{"target_user_id":7,"quota_value":500}`, base-1000)
-				seedTestQuotaConsume(t, 7, "alice", 200, 0, base-100, "", `{"billing_source":"coupon"}`)
-				seedTestQuotaConsume(t, 7, "alice", 0, 100, base-100, "", `{"billing_source":"subscription"}`)
-				seedTestQuotaConsume(t, 7, "alice", 100, 0, base-100, "", `{"billing_source":"organization"}`)
-				seedTestQuotaConsume(t, 7, "alice", 50, 0, base-100, "", `{}`)
-			},
-			want: 50,
-		},
-		{
-			name: "范围结束之后发放的测试额度不追溯",
-			seed: func(t *testing.T) {
-				seedTestQuotaAdjust(t, `{"target_user_id":7,"quota_value":500}`, base+100)
-				seedTestQuotaConsume(t, 7, "alice", 300, 0, base-100, "", `{}`)
-			},
-			end:  base,
-			want: 0,
-		},
-		{
-			name: "净额为负的未标记调减不产生测试额度消耗",
-			seed: func(t *testing.T) {
-				log := &Log{
-					UserId:    1,
-					Username:  "root",
-					Type:      LogTypeManage,
-					CreatedAt: base - 1000,
-					Other:     `{"op":{"action":"user.quota_subtract","params":{"target_user_id":7,"quota_value":100}}}`,
-				}
-				require.NoError(t, DB.Create(log).Error)
-				seedTestQuotaConsume(t, 7, "alice", 300, 0, base-100, "", `{}`)
-			},
-			want: 0,
+			start:     base - 400,
+			wantTest:  200,
+			wantQuota: 200,
 		},
 	}
 
@@ -133,35 +87,80 @@ func TestSumUsedQuotaTestQuotaImputation(t *testing.T) {
 
 			stat, err := SumUsedQuota(LogTypeConsume, tc.start, tc.end, "", "", "", 0, "")
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, stat.TestQuota)
+			assert.Equal(t, tc.wantTest, stat.TestQuota)
+			assert.Equal(t, tc.wantQuota, stat.Quota)
 		})
 	}
 }
 
-// 推算按用户各自进行：测试额度不是全局资金池，用户名筛选与其他筛选都必须作用于
-// 参与推算的累计消耗。
-func TestSumUsedQuotaTestQuotaScopesByUserAndModel(t *testing.T) {
+// funding_source 真列优先，历史行（列为空）回退 other JSON 兜底：
+// 清洗任务完成前后口径一致，不会随清洗进度漂移。
+func TestSumUsedQuotaFundingSourceColumnWithLegacyFallback(t *testing.T) {
 	const base = int64(1_800_000_000)
 	setupWalletSummary(t)
 
-	seedTestQuotaAdjust(t, `{"target_user_id":7,"quota_value":500}`, base-1000)
-	seedTestQuotaConsume(t, 7, "alice", 300, 0, base-100, "model-a", `{}`)
-	seedTestQuotaConsume(t, 7, "alice", 200, 0, base-100, "model-b", `{}`)
-	seedTestQuotaConsume(t, 8, "bob", 100, 0, base-100, "model-a", `{}`)
+	// 真列：other 不含 billing_source，但 funding_source 已落库。
+	seedFundingLog(t, &Log{UserId: 7, Username: "alice", Type: LogTypeConsume, CreatedAt: base - 100,
+		Quota: 200, FundingSource: FundingSourceCoupon})
+	// 历史行：funding_source 为空，回退 other JSON（空白无关匹配）。
+	seedFundingLog(t, &Log{UserId: 7, Username: "alice", Type: LogTypeConsume, CreatedAt: base - 100,
+		Quota: 100, Other: `{"billing_source": "coupon"}`})
+	// 历史订阅行：点数仍在 quota，回退 other JSON 判定。
+	seedFundingLog(t, &Log{UserId: 7, Username: "alice", Type: LogTypeConsume, CreatedAt: base - 100,
+		Quota: 50, Other: `{"billing_source":"subscription"}`})
+	// 真列与 other 冲突时以真列为准：other 仍带 coupon，但已清洗为余额行。
+	seedFundingLog(t, &Log{UserId: 7, Username: "alice", Type: LogTypeConsume, CreatedAt: base - 100,
+		Quota: 70, FundingSource: FundingSourceBalance, Other: `{"billing_source":"coupon"}`})
 
 	stat, err := SumUsedQuota(LogTypeConsume, 0, 0, "", "", "", 0, "")
 	require.NoError(t, err)
-	assert.Equal(t, 500, stat.TestQuota, "alice 封顶于测试额度，bob 无测试额度")
+	assert.Equal(t, 300, stat.CouponQuota, "真列 200 + 历史兜底 100；被真列覆盖的 70 不计")
+	assert.Equal(t, 50, stat.SubscriptionQuota)
+	assert.Equal(t, 370, stat.Quota, "钱包口径 = 200 + 100 + 70，订阅点数 50 已剔除")
+	assert.Equal(t, 0, stat.TestQuota)
 
-	stat, err = SumUsedQuota(LogTypeConsume, 0, 0, "", "alice", "", 0, "")
+	coupons, err := SumCouponQuotaByUserIds([]int{7})
 	require.NoError(t, err)
-	assert.Equal(t, 500, stat.TestQuota)
+	assert.Equal(t, 300, coupons[7])
+}
 
-	stat, err = SumUsedQuota(LogTypeConsume, 0, 0, "", "bob", "", 0, "")
-	require.NoError(t, err)
-	assert.Equal(t, 0, stat.TestQuota, "他人测试额度不得跨用户共享")
+// 授予侧汇总保留：钱包页/运营工作台展示平台发放了多少测试额度，
+// 线下标记与 quota_adjust_marks 覆盖层口径不变。
+func TestSumTestQuotaGrantedByUser(t *testing.T) {
+	const base = int64(1_800_000_000)
+	setupWalletSummary(t)
 
-	stat, err = SumUsedQuota(LogTypeConsume, 0, 0, "model-b", "", "", 0, "")
+	seedAdjust := func(action string, params string, createdAt int64) int {
+		t.Helper()
+		log := &Log{
+			UserId:    1,
+			Username:  "root",
+			Type:      LogTypeManage,
+			CreatedAt: createdAt,
+			Other:     `{"op":{"action":"` + action + `","params":` + params + `}}`,
+		}
+		require.NoError(t, DB.Create(log).Error)
+		return log.Id
+	}
+
+	seedAdjust("user.quota_add", `{"target_user_id":7,"quota_value":500}`, base-1000)
+	offlineId := seedAdjust("user.quota_add", `{"target_user_id":7,"quota_value":300,"mark":"offline_recharge"}`, base-900)
+	seedAdjust("user.quota_subtract", `{"target_user_id":7,"quota_value":100}`, base-800)
+	seedAdjust("user.quota_add", `{"target_user_id":8,"quota_value":900}`, base-700)
+
+	granted, err := sumTestQuotaGrantedByUser([]int{7, 8}, 0, true)
 	require.NoError(t, err)
-	assert.Equal(t, 200, stat.TestQuota, "累计消耗按模型筛选，只推算该模型的消耗")
+	assert.Equal(t, 400, granted[7])
+	assert.Equal(t, 900, granted[8])
+
+	// 覆盖层把线下充值改回测试额度。
+	require.NoError(t, DB.Create(&QuotaAdjustMark{LogId: offlineId, Mark: ""}).Error)
+	granted, err = sumTestQuotaGrantedByUser([]int{7}, 0, true)
+	require.NoError(t, err)
+	assert.Equal(t, 700, granted[7])
+
+	// cutoff 边界：inclusive=false 只含 cutoff 之前的授予。
+	granted, err = sumTestQuotaGrantedByUser([]int{7}, base-900, false)
+	require.NoError(t, err)
+	assert.Equal(t, 500, granted[7])
 }

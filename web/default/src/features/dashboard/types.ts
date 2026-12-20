@@ -32,6 +32,8 @@ export interface QuotaDataItem {
   count?: number
   quota?: number
   coupon_quota?: number
+  /** 本桶由钱包「测试额度」子池承担的金额（写入时一次算定）。 */
+  test_quota?: number
 }
 
 export interface FlowQuotaDataItem {

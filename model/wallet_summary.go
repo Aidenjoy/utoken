@@ -46,6 +46,8 @@ type UserConsumeRequests struct {
 	Wallet       int
 	Coupon       int
 	Subscription int
+	// Test 是钱包行中由测试额度子池承担（logs.test_quota > 0）的条数，是 Wallet 的子集。
+	Test int
 }
 
 const walletSummaryRowCap = 20000
@@ -185,25 +187,35 @@ func GetUserCouponSummary(userId int, now int64) (UserCouponSummary, error) {
 	return summary, nil
 }
 
-// CountUserConsumeRequests 按 billing_source 统计消费日志条数。
-// 判定沿用日志统计的空白无关 JSON 匹配，兼容 SQLite/MySQL/PostgreSQL/ClickHouse。
+// CountUserConsumeRequests 按 funding_source 统计消费日志条数（真列优先，
+// 历史行回退 other JSON 空白无关匹配，兼容 SQLite/MySQL/PostgreSQL/ClickHouse）。
 func CountUserConsumeRequests(userId int) (UserConsumeRequests, error) {
 	var counts UserConsumeRequests
 	if userId <= 0 {
 		return counts, nil
 	}
+	subscriptionCond, subscriptionArgs := logFundingSourceMatch(FundingSourceSubscription)
+	couponCond, couponArgs := logFundingSourceMatch(FundingSourceCoupon)
 	type sourceCounts struct {
 		Wallet       int `gorm:"column:wallet"`
 		Coupon       int `gorm:"column:coupon"`
 		Subscription int `gorm:"column:subscription"`
+		Test         int `gorm:"column:test"`
 	}
 	var row sourceCounts
+	selectArgs := make([]interface{}, 0, len(subscriptionArgs)*3+len(couponArgs)*3)
+	selectArgs = append(selectArgs, subscriptionArgs...)
+	selectArgs = append(selectArgs, couponArgs...)
+	selectArgs = append(selectArgs, couponArgs...)
+	selectArgs = append(selectArgs, subscriptionArgs...)
+	selectArgs = append(selectArgs, subscriptionArgs...)
+	selectArgs = append(selectArgs, couponArgs...)
 	err := LOG_DB.Table("logs").
-		Select(`COALESCE(SUM(CASE WHEN subscription_quota > 0 OR replace(COALESCE(other, ''), ' ', '') LIKE ? THEN 0 WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN 0 ELSE 1 END), 0) AS wallet,
-			COALESCE(SUM(CASE WHEN replace(COALESCE(other, ''), ' ', '') LIKE ? THEN 1 ELSE 0 END), 0) AS coupon,
-			COALESCE(SUM(CASE WHEN subscription_quota > 0 OR replace(COALESCE(other, ''), ' ', '') LIKE ? THEN 1 ELSE 0 END), 0) AS subscription`,
-			`%"billing_source":"subscription"%`, `%"billing_source":"coupon"%`,
-			`%"billing_source":"coupon"%`, `%"billing_source":"subscription"%`).
+		Select(`COALESCE(SUM(CASE WHEN subscription_quota > 0 OR `+subscriptionCond+` THEN 0 WHEN `+couponCond+` THEN 0 ELSE 1 END), 0) AS wallet,
+			COALESCE(SUM(CASE WHEN `+couponCond+` THEN 1 ELSE 0 END), 0) AS coupon,
+			COALESCE(SUM(CASE WHEN subscription_quota > 0 OR `+subscriptionCond+` THEN 1 ELSE 0 END), 0) AS subscription,
+			COALESCE(SUM(CASE WHEN subscription_quota > 0 OR `+subscriptionCond+` OR `+couponCond+` THEN 0 WHEN COALESCE(test_quota, 0) > 0 THEN 1 ELSE 0 END), 0) AS test`,
+			selectArgs...).
 		Where("user_id = ? AND type = ?", userId, LogTypeConsume).
 		Scan(&row).Error
 	if err != nil {
@@ -212,5 +224,24 @@ func CountUserConsumeRequests(userId int) (UserConsumeRequests, error) {
 	counts.Wallet = row.Wallet
 	counts.Coupon = row.Coupon
 	counts.Subscription = row.Subscription
+	counts.Test = row.Test
 	return counts, nil
+}
+
+// SumUserTestQuotaUsed 用户钱包消耗中由测试额度子池承担的净额（consume − refund）。
+// 直接汇总 logs.test_quota 原始列：退款行同样存正数，故按日志类型带符号求和。
+// 历史行未清洗（列为 0）时返回 0，绝不按授予金额现场推算。
+func SumUserTestQuotaUsed(userId int) (int, error) {
+	if userId <= 0 {
+		return 0, nil
+	}
+	var total int64
+	err := LOG_DB.Table("logs").
+		Select("COALESCE(SUM(CASE WHEN type = ? THEN COALESCE(test_quota, 0) ELSE -COALESCE(test_quota, 0) END), 0)", LogTypeConsume).
+		Where("user_id = ? AND type IN ?", userId, []int{LogTypeConsume, LogTypeRefund}).
+		Scan(&total).Error
+	if err != nil {
+		return 0, err
+	}
+	return int(total), nil
 }

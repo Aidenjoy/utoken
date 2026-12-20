@@ -133,6 +133,10 @@ export interface BillingConsumptionStat {
   consume_quota: number;
   refund_quota: number;
   coupon_quota?: number;
+  /** 钱包「测试额度」子池承担的消耗（读 logs.test_quota 原始列）。 */
+  test_quota?: number;
+  /** 「购买订阅」实付金额单列，不再混入 consume_quota。 */
+  purchase_quota?: number;
   total_tokens: number;
   balance_quota: number;
 }
@@ -153,6 +157,8 @@ export interface BillingConsumptionRow {
   request_id: string;
   /** Raw log `other` JSON: carries original_quota / discount / billing_source. */
   other?: string;
+  /** 资金来源真列（写入时一次算定）；历史未清洗行为空，展示层回落 other.billing_source。 */
+  funding_source?: string;
 }
 
 export interface BillingApiResponse<T> {
@@ -188,6 +194,12 @@ export interface ChannelBillingFilter {
   modelSel: string[];
   /** '' = all types; otherwise the backend model_type: text/image/video. */
   modelType: string;
+  /**
+   * Funding sources to keep (logs.funding_source real column). Empty or
+   * undefined = every source. Rows not yet backfilled carry an empty column
+   * and never match a non-empty selection.
+   */
+  fundingSources?: string[];
   start?: number;
   end?: number;
 }
@@ -248,6 +260,10 @@ export interface ChannelBillingDetailRow {
   task_settle: boolean;
   request_id?: string;
   upstream_request_id?: string;
+  /** 资金来源真列；空串 = 历史行未清洗（展示为 —）。 */
+  funding_source?: string;
+  /** 本行由钱包「测试额度」子池承担的金额。 */
+  test_quota?: number;
 }
 
 // ============================================================================

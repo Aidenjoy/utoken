@@ -83,13 +83,18 @@ type BillingRechargeStat struct {
 	BalanceQuota       int `json:"balance_quota"`
 }
 
+// BillingConsumptionStat 消耗明细汇总。ConsumeQuota/RefundQuota 只统计日志消耗与退款，
+// PurchaseQuota 单列「购买订阅」实付金额（读时合并的不可变订单行），两者不再相加。
+// TestQuota 直接汇总 logs.test_quota 原始列（退款行按类型带符号冲销）。
 type BillingConsumptionStat struct {
-	RequestCount int64 `json:"request_count"`
-	ConsumeQuota int64 `json:"consume_quota"`
-	RefundQuota  int64 `json:"refund_quota"`
-	CouponQuota  int64 `json:"coupon_quota"`
-	TotalTokens  int64 `json:"total_tokens"`
-	BalanceQuota int   `json:"balance_quota"`
+	RequestCount  int64 `json:"request_count"`
+	ConsumeQuota  int64 `json:"consume_quota"`
+	RefundQuota   int64 `json:"refund_quota"`
+	CouponQuota   int64 `json:"coupon_quota"`
+	TestQuota     int64 `json:"test_quota"`
+	PurchaseQuota int64 `json:"purchase_quota"`
+	TotalTokens   int64 `json:"total_tokens"`
+	BalanceQuota  int   `json:"balance_quota"`
 }
 
 func containsInt(ids []int, target int) bool {
@@ -683,7 +688,9 @@ func GetBillingConsumption(userScope, orgScope BillingScope, startTimestamp, end
 
 	tx := LOG_DB.Model(&Log{}).Where("type IN ?", []int{LogTypeConsume, LogTypeRefund})
 	// Point spending belongs to the subscription ledger, never the monetary ledger.
-	tx = tx.Where("subscription_quota = 0 AND replace(COALESCE(other, ''), ' ', '') NOT LIKE ?", `%"billing_source":"subscription"%`)
+	// funding_source 真列优先，历史行（列为空）回退 other JSON 兜底。
+	notSubscriptionCond, notSubscriptionArgs := logFundingSourceNotMatch(FundingSourceSubscription)
+	tx = tx.Where("subscription_quota = 0 AND "+notSubscriptionCond, notSubscriptionArgs...)
 	if constrained {
 		if len(mergedIds) == 0 {
 			return nil, 0, stat, userOrg, orgNames, nil
@@ -702,15 +709,22 @@ func GetBillingConsumption(userScope, orgScope BillingScope, startTimestamp, end
 		ConsumeQuota int64 `gorm:"column:consume_quota"`
 		RefundQuota  int64 `gorm:"column:refund_quota"`
 		CouponQuota  int64 `gorm:"column:coupon_quota"`
+		TestQuota    int64 `gorm:"column:test_quota"`
 		TotalTokens  int64 `gorm:"column:total_tokens"`
 	}{}
+	couponCond, couponArgs := logFundingSourceMatch(FundingSourceCoupon)
+	statArgs := make([]interface{}, 0, 8+len(couponArgs))
+	statArgs = append(statArgs, LogTypeConsume, LogTypeConsume, LogTypeRefund, LogTypeConsume)
+	statArgs = append(statArgs, couponArgs...)
+	statArgs = append(statArgs, LogTypeConsume, LogTypeConsume, LogTypeRefund)
 	if err = tx.Session(&gorm.Session{}).Select(
 		"COALESCE(SUM(CASE WHEN type = ? THEN 1 ELSE 0 END), 0) request_count, "+
 			"COALESCE(SUM(CASE WHEN type = ? THEN quota ELSE 0 END), 0) consume_quota, "+
 			"COALESCE(SUM(CASE WHEN type = ? THEN quota ELSE 0 END), 0) refund_quota, "+
-			"COALESCE(SUM(CASE WHEN type = ? AND replace(COALESCE(other, ''), ' ', '') LIKE ? THEN quota ELSE 0 END), 0) coupon_quota, "+
-			"COALESCE(SUM(CASE WHEN type = ? THEN prompt_tokens + completion_tokens ELSE 0 END), 0) total_tokens",
-		LogTypeConsume, LogTypeConsume, LogTypeRefund, LogTypeConsume, `%"billing_source":"coupon"%`, LogTypeConsume,
+			"COALESCE(SUM(CASE WHEN type = ? AND "+couponCond+" THEN quota ELSE 0 END), 0) coupon_quota, "+
+			"COALESCE(SUM(CASE WHEN type = ? THEN prompt_tokens + completion_tokens ELSE 0 END), 0) total_tokens, "+
+			"COALESCE(SUM(CASE WHEN type = ? THEN COALESCE(test_quota, 0) WHEN type = ? THEN -COALESCE(test_quota, 0) ELSE 0 END), 0) test_quota",
+		statArgs...,
 	).Scan(&statRow).Error; err != nil {
 		return nil, 0, stat, nil, nil, err
 	}
@@ -719,6 +733,7 @@ func GetBillingConsumption(userScope, orgScope BillingScope, startTimestamp, end
 		ConsumeQuota: statRow.ConsumeQuota,
 		RefundQuota:  statRow.RefundQuota,
 		CouponQuota:  statRow.CouponQuota,
+		TestQuota:    statRow.TestQuota,
 		TotalTokens:  statRow.TotalTokens,
 	}
 	balance, balanceErr := computeBillingBalance(userScope, orgScope)
@@ -744,7 +759,7 @@ func GetBillingConsumption(userScope, orgScope BillingScope, startTimestamp, end
 		return nil, 0, stat, nil, nil, purchaseErr
 	}
 	total += purchaseCount
-	stat.ConsumeQuota += purchaseQuota
+	stat.PurchaseQuota = purchaseQuota
 	logs = append(logs, purchases...)
 	sort.SliceStable(logs, func(i, j int) bool {
 		if logs[i].CreatedAt != logs[j].CreatedAt {

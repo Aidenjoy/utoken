@@ -112,8 +112,14 @@ func DesktopUsageLogs(c *gin.Context) {
 			BillingSource string `json:"billing_source"`
 		}
 		_ = common.UnmarshalJsonStr(item.Other, &metadata)
+		// 资金性质读 funding_source 真列（写入时一次算定），历史未清洗行回落
+		// other.billing_source；两者都判不出时按钱包口径展示金额。
+		source := item.FundingSource
+		if source == "" {
+			source = metadata.BillingSource
+		}
 		walletQuota, subscriptionQuota := item.Quota, 0
-		if item.SubscriptionQuota > 0 || metadata.BillingSource == "subscription" {
+		if item.SubscriptionQuota > 0 || source == "subscription" {
 			walletQuota = 0
 			subscriptionQuota = item.SubscriptionQuota
 			if subscriptionQuota == 0 {

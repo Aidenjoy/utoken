@@ -56,6 +56,13 @@ export const usageLogSchema = z.object({
   http_status: z.number().default(0),
   // 异步任务差额结算行标记：tokens 为任务全量用量而非差额，利润列对其显示 —。
   task_settle: z.boolean().default(false),
+  // 本行资金来源真列（写入时一次算定，不做现场推算）：
+  // coupon / subscription / organization / test_quota / balance / mixed /
+  // channel_test；空串表示历史行无法重建，展示层回落 other.billing_source。
+  funding_source: z.string().default(''),
+  // 本行由钱包「测试额度」子池承担的金额，恒满足 0 <= test_quota <= quota
+  // （退款行存正数，净额 = consume − refund）；非钱包行恒为 0。
+  test_quota: z.number().default(0),
 })
 
 export type UsageLog = z.infer<typeof usageLogSchema>

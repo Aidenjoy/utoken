@@ -56,11 +56,11 @@ func TestGetUserCouponSummaryBuckets(t *testing.T) {
 	assert.Equal(t, now+3600, summary.NextExpiresAt)
 }
 
-// 调用次数按资金来源分流：订阅（含点数仍存于 quota 的历史日志）与优惠券
-// 都不能落进钱包次数，否则三行次数之和会超出真实调用。
+// 调用次数按 funding_source 真列分流（历史行回退 other JSON）：订阅与优惠券
+// 都不能落进钱包次数，否则三行次数之和会超出真实调用；测试额度次数是钱包次数的子集。
 func TestCountUserConsumeRequestsBySource(t *testing.T) {
 	setupWalletSummary(t)
-	insert := func(userId int, quota int, subscriptionQuota int, other string) {
+	insert := func(userId int, quota int, subscriptionQuota int, fundingSource string, testQuota int, other string) {
 		t.Helper()
 		require.NoError(t, DB.Create(&Log{
 			UserId:            userId,
@@ -68,25 +68,61 @@ func TestCountUserConsumeRequestsBySource(t *testing.T) {
 			CreatedAt:         common.GetTimestamp(),
 			Quota:             quota,
 			SubscriptionQuota: subscriptionQuota,
+			FundingSource:     fundingSource,
+			TestQuota:         testQuota,
 			Other:             other,
 		}).Error)
 	}
-	insert(7, 100, 0, `{"billing_source":"wallet"}`)
-	insert(7, 100, 0, `{"billing_source": "wallet"}`)
-	insert(7, 100, 0, `{"billing_source":"coupon","coupon_id":3}`)
-	insert(7, 100, 0, `{"billing_source":"subscription"}`)
-	insert(7, 100, 100, `{}`)
-	insert(7, 100, 0, `{}`)
-	insert(8, 100, 0, `{"billing_source":"wallet"}`)
+	// 真列：钱包三行（纯余额 / 纯测试 / 混合）。
+	insert(7, 100, 0, FundingSourceBalance, 0, ``)
+	insert(7, 100, 0, FundingSourceTestQuota, 100, ``)
+	insert(7, 100, 0, FundingSourceMixed, 40, ``)
+	// 真列：券与订阅。
+	insert(7, 100, 0, FundingSourceCoupon, 0, ``)
+	insert(7, 0, 100, FundingSourceSubscription, 0, ``)
+	// 历史行：funding_source 为空，回退 other JSON（空白无关匹配）。
+	insert(7, 100, 0, "", 0, `{"billing_source":"coupon"}`)
+	insert(7, 100, 0, "", 0, `{"billing_source":"subscription"}`)
+	insert(7, 100, 0, "", 0, `{}`)
+	// 他人行不计入。
+	insert(8, 100, 0, FundingSourceBalance, 0, ``)
 	require.NoError(t, DB.Create(&Log{
 		UserId: 7, Type: LogTypeTopup, CreatedAt: common.GetTimestamp(), Quota: 500,
 	}).Error)
 
 	counts, err := CountUserConsumeRequests(7)
 	require.NoError(t, err)
-	assert.Equal(t, 3, counts.Wallet)
-	assert.Equal(t, 1, counts.Coupon)
+	assert.Equal(t, 4, counts.Wallet)
+	assert.Equal(t, 2, counts.Coupon)
 	assert.Equal(t, 2, counts.Subscription)
+	assert.Equal(t, 2, counts.Test)
+}
+
+// 测试额度已消耗金额直接汇总 logs.test_quota：退款行存正数故按类型带符号求和，
+// 券/订阅/企业池行恒为 0，历史未清洗行不参与推算。
+func TestSumUserTestQuotaUsed(t *testing.T) {
+	setupWalletSummary(t)
+	now := common.GetTimestamp()
+	require.NoError(t, DB.Create(&Log{UserId: 7, Type: LogTypeConsume, CreatedAt: now,
+		Quota: 300, TestQuota: 120, FundingSource: FundingSourceMixed}).Error)
+	require.NoError(t, DB.Create(&Log{UserId: 7, Type: LogTypeConsume, CreatedAt: now,
+		Quota: 200, TestQuota: 200, FundingSource: FundingSourceTestQuota}).Error)
+	require.NoError(t, DB.Create(&Log{UserId: 7, Type: LogTypeRefund, CreatedAt: now,
+		Quota: 100, TestQuota: 50, FundingSource: FundingSourceMixed}).Error)
+	require.NoError(t, DB.Create(&Log{UserId: 7, Type: LogTypeConsume, CreatedAt: now,
+		Quota: 100, FundingSource: FundingSourceCoupon}).Error)
+	require.NoError(t, DB.Create(&Log{UserId: 7, Type: LogTypeConsume, CreatedAt: now,
+		Quota: 100, FundingSource: FundingSourceBalance}).Error)
+	require.NoError(t, DB.Create(&Log{UserId: 8, Type: LogTypeConsume, CreatedAt: now,
+		Quota: 900, TestQuota: 900, FundingSource: FundingSourceTestQuota}).Error)
+
+	used, err := SumUserTestQuotaUsed(7)
+	require.NoError(t, err)
+	assert.Equal(t, 270, used, "120 + 200 − 50")
+
+	used, err = SumUserTestQuotaUsed(0)
+	require.NoError(t, err)
+	assert.Equal(t, 0, used)
 }
 
 // 调额时当场选择的资金性质随审计日志落库，无需 quota_adjust_marks 行即可分流；

@@ -25,7 +25,8 @@ import (
 
 // parseChannelBillingFilter 解析渠道账单查询参数：
 // channel_ids 逗号列表（缺省全部）、model_names 逗号精确列表（缺省全部）、
-// model_type（text/image/video，缺省全部）、时间戳范围。
+// model_type（text/image/video，缺省全部）、funding_source 逗号列表（缺省全部，
+// 只读 logs.funding_source 真列）、时间戳范围。
 // 参数非法时已写出错误响应并返回 false，调用方直接 return。
 func parseChannelBillingFilter(c *gin.Context) (model.ChannelBillingFilter, bool) {
 	filter := model.ChannelBillingFilter{}
@@ -45,6 +46,17 @@ func parseChannelBillingFilter(c *gin.Context) (model.ChannelBillingFilter, bool
 			return filter, false
 		}
 		filter.ModelType = raw
+	}
+	if raw := c.Query("funding_source"); raw != "" {
+		for _, source := range strings.Split(raw, ",") {
+			if source = strings.TrimSpace(source); source != "" {
+				if !model.IsChannelBillingFundingSource(source) {
+					common.ApiErrorMsg(c, "funding_source 无效")
+					return filter, false
+				}
+				filter.FundingSources = append(filter.FundingSources, source)
+			}
+		}
 	}
 	filter.Start, _ = strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	filter.End, _ = strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
@@ -149,7 +161,8 @@ func ExportChannelBillingDetail(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	header := []string{"时间", "渠道", "模型", "类型", "上游输入tokens", "上游输出tokens", "请求ID", "上游请求ID"}
+	// 金额口径不变（上游对账按 tokens/上游实付）；资金来源仅作为审计维度导出。
+	header := []string{"时间", "渠道", "模型", "类型", "资金来源", "上游输入tokens", "上游输出tokens", "请求ID", "上游请求ID"}
 	rows := make([][]string, 0, len(logs))
 	for _, log := range logs {
 		typeText := "消耗"
@@ -168,6 +181,7 @@ func ExportChannelBillingDetail(c *gin.Context) {
 			channelDisplayName(log.ChannelId, log.ChannelName),
 			log.ModelName,
 			typeText,
+			model.FundingSourceLabel(log.FundingSource),
 			strconv.Itoa(upstreamPrompt),
 			strconv.Itoa(upstreamCompletion),
 			log.RequestId,
@@ -374,7 +388,7 @@ type reconcileChannelUpstreamRequest struct {
 
 // ReconcileChannelUpstreamBilling 对账（盘点）：录入上游真实余额与本地推算余额
 // 对比。preview=true 只返回对比结果不落库；正式提交时差额超出容差必须填写备注
-//（少了是亏损，多了是溢出），容差随流水快照留档。
+// （少了是亏损，多了是溢出），容差随流水快照留档。
 func ReconcileChannelUpstreamBilling(c *gin.Context) {
 	var req reconcileChannelUpstreamRequest
 	if err := common.DecodeJson(c.Request.Body, &req); err != nil {

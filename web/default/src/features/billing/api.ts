@@ -157,6 +157,9 @@ function toChannelQueryParams(
   const modelNames = billingScopeToParam(params.modelSel);
   if (modelNames) out.model_names = modelNames;
   if (params.modelType) out.model_type = params.modelType;
+  if (params.fundingSources && params.fundingSources.length > 0) {
+    out.funding_source = params.fundingSources.join(",");
+  }
   if (params.start) out.start_timestamp = String(params.start);
   if (params.end) out.end_timestamp = String(params.end);
   if (params.p) out.p = String(params.p);

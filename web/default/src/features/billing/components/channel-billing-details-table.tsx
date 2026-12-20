@@ -31,7 +31,12 @@ import {
 import { StatusBadge } from '@/components/status-badge'
 import { TableId } from '@/components/table-id'
 import { Button } from '@/components/ui/button'
-import { formatNumber, formatTimestampToDate } from '@/lib/format'
+import { fundingSourceLabelKey } from '@/features/usage-logs/lib/format'
+import {
+  formatLogQuota,
+  formatNumber,
+  formatTimestampToDate,
+} from '@/lib/format'
 
 import { exportChannelBillingDetails, fetchChannelBillingDetails } from '../api'
 import type { ChannelBillingDetailRow, ChannelBillingFilter } from '../types'
@@ -78,6 +83,7 @@ export function ChannelBillingDetailsTable({
     filter.channelSel,
     filter.modelSel,
     filter.modelType,
+    filter.fundingSources,
     filter.start,
     filter.end,
   ])
@@ -88,6 +94,7 @@ export function ChannelBillingDetailsTable({
       filter.channelSel,
       filter.modelSel,
       filter.modelType,
+      filter.fundingSources,
       filter.start,
       filter.end,
       pagination.pageIndex + 1,
@@ -166,6 +173,35 @@ export function ChannelBillingDetailsTable({
               {row.original.task_settle && (
                 <span className='text-muted-foreground text-[10px] whitespace-nowrap'>
                   {t('Settle row (not counted)')}
+                </span>
+              )}
+            </div>
+          )
+        },
+        size: 130,
+      },
+      {
+        id: 'funding_source',
+        header: t('Funding Source'),
+        cell: ({ row }) => {
+          const labelKey = fundingSourceLabelKey(row.original.funding_source)
+          if (!labelKey) {
+            return <span className='text-muted-foreground/60 text-xs'>—</span>
+          }
+          const testQuota = row.original.test_quota || 0
+          return (
+            <div className='flex flex-col gap-0.5'>
+              <StatusBadge
+                variant='neutral'
+                size='sm'
+                copyable={false}
+                className='-ml-1.5'
+              >
+                {t(labelKey)}
+              </StatusBadge>
+              {testQuota > 0 && (
+                <span className='text-muted-foreground font-mono text-[10px] tabular-nums'>
+                  {formatLogQuota(testQuota)}
                 </span>
               )}
             </div>

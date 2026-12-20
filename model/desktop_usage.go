@@ -46,7 +46,7 @@ func GetDesktopUsageLogs(ctx context.Context, userID int, query dto.DesktopUsage
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("logs.")
 	}
-	err = tx.Select("logs.id", "logs.created_at", "logs.model_name", "logs.type", "logs.prompt_tokens", "logs.completion_tokens", "logs.quota", "logs.subscription_quota", "logs.token_name", "logs.request_id", "logs.http_status", "logs.use_time", "logs.is_stream", "logs.cache_hit", "logs.task_settle", "logs.other").Order(order).Offset(query.Offset).Limit(query.Limit).Find(&items).Error
+	err = tx.Select("logs.id", "logs.created_at", "logs.model_name", "logs.type", "logs.prompt_tokens", "logs.completion_tokens", "logs.quota", "logs.subscription_quota", "logs.funding_source", "logs.token_name", "logs.request_id", "logs.http_status", "logs.use_time", "logs.is_stream", "logs.cache_hit", "logs.task_settle", "logs.other").Order(order).Offset(query.Offset).Limit(query.Limit).Find(&items).Error
 	if err != nil {
 		return nil, 0, err
 	}

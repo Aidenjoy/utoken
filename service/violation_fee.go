@@ -124,10 +124,15 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 	}
 
 	feeQuota = ApplySubscriptionMarkup(relayInfo, feeQuota)
+	// 违规扣费是主流程（含退款）之后的追加扣款：本行只能记本次增量，
+	// 直接读 relayInfo 累计值会把主流程的拆分重复计入本行。
+	testBefore := relayInfo.WalletTestConsumed
 	if err := PostConsumeQuota(relayInfo, feeQuota, 0, true); err != nil {
 		logger.LogError(ctx, fmt.Sprintf("failed to charge violation fee: %s", err.Error()))
 		return false
 	}
+	fundingSource, feeTest := RelayLogFundingWithTest(
+		relayInfo.BillingSource, feeQuota, relayInfo.WalletTestConsumed-testBefore)
 
 	model.UpdateUserConsumption(relayInfo.UserId, feeQuota, relayInfo.BillingSource == BillingSourceSubscription, relayInfo.BillingSource == BillingSourceOrganization, true)
 	if relayInfo.BillingSource != BillingSourceSubscription {
@@ -161,6 +166,8 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 		UseTimeSeconds: int(useTimeSeconds),
 		IsStream:       relayInfo.IsStream,
 		Group:          relayInfo.UsingGroup,
+		FundingSource:  fundingSource,
+		TestQuota:      feeTest,
 		Other:          other,
 	})
 

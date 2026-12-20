@@ -298,7 +298,7 @@ export interface LogStatistics {
   subscription_quota: number
   quota: number
   coupon_quota?: number
-  /** Wallet consumption imputed to admin-granted test quota (test-first). */
+  /** 管理员发放的测试额度消耗：直接汇总 logs.test_quota 原始列（非现场推算）。 */
   test_quota?: number
   rpm: number
   tpm: number

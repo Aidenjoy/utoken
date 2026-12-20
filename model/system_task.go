@@ -25,6 +25,7 @@ const (
 	SystemTaskTypeAsyncTaskPoll      = "async_task_poll"
 	SystemTaskTypeAssetStatusPoll    = "asset_status_poll"
 	SystemTaskTypeChannelRecalc      = "channel_recalc"
+	SystemTaskTypeFundingBackfill    = "funding_backfill"
 	SystemTaskTypeLogExport          = "log_export"
 	SystemTaskTypeLogExportCleanup   = "log_export_cleanup"
 )
@@ -436,8 +437,8 @@ func RenewSystemTaskLock(taskID string, lockedBy string, lockUntil int64) error 
 }
 
 // MarkSystemTaskLeaseExpired 处理租约过期（执行节点崩溃/重启）的任务。
-// 渠道重算保留断点自动重排队（status 回 pending、active_key 与 state 游标
-// 不变），runner 下一轮认领后从断点续跑；其余类型标记 failed 并释放去重键。
+// 渠道重算与资金来源清洗保留断点自动重排队（status 回 pending、active_key 与
+// state 游标不变），runner 下一轮认领后从断点续跑；其余类型标记 failed 并释放去重键。
 func MarkSystemTaskLeaseExpired(taskID string) error {
 	var task SystemTask
 	if err := DB.Where("task_id = ? AND status = ?", taskID, SystemTaskStatusRunning).First(&task).Error; err != nil {
@@ -446,7 +447,7 @@ func MarkSystemTaskLeaseExpired(taskID string) error {
 		}
 		return err
 	}
-	if task.Type == SystemTaskTypeChannelRecalc {
+	if task.Type == SystemTaskTypeChannelRecalc || task.Type == SystemTaskTypeFundingBackfill {
 		return DB.Model(&SystemTask{}).
 			Where("task_id = ? AND status = ?", taskID, SystemTaskStatusRunning).
 			Updates(map[string]any{

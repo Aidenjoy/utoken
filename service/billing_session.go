@@ -58,6 +58,11 @@ func (s *BillingSession) Settle(actualQuota int) error {
 			return err
 		}
 		s.fundingSettled = true
+		// 信任旁路下预扣为 0，全部扣减都发生在 Settle；不同步则 relayInfo 上的
+		// 钱包拆分（WalletTestConsumed / WalletBalanceConsumed）仍是预扣时的旧值，
+		// 日志落列会错记资金来源。必须在下方的订阅 PostDelta 累加之前同步
+		// （syncRelayInfo 会把它重置为 0）。
+		s.syncRelayInfo()
 	}
 	// 2) 调整令牌额度
 	var tokenErr error
@@ -304,10 +309,9 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 func (s *BillingSession) reserveFunding(delta int) error {
 	switch funding := s.funding.(type) {
 	case *WalletFunding:
-		if err := model.DecreaseUserQuota(funding.userId, delta, false); err != nil {
+		if err := funding.PreConsume(delta); err != nil {
 			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
 		}
-		funding.consumed += delta
 		return nil
 	case *SubscriptionFunding:
 		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, int64(delta)); err != nil {
@@ -350,10 +354,9 @@ func (s *BillingSession) reserveFunding(delta int) error {
 func (s *BillingSession) rollbackFundingReserve(delta int) {
 	switch funding := s.funding.(type) {
 	case *WalletFunding:
-		if err := model.IncreaseUserQuota(funding.userId, delta, false); err != nil {
+		// 令牌补扣失败：按原拆分对称回滚本次补扣的额度。
+		if err := funding.Settle(-delta); err != nil {
 			common.SysLog("error rolling back wallet funding reserve: " + err.Error())
-		} else {
-			funding.consumed -= delta
 		}
 	case *SubscriptionFunding:
 		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
@@ -503,6 +506,11 @@ func (s *BillingSession) syncRelayInfo() {
 	if org, ok := s.funding.(*OrganizationFunding); ok {
 		info.OrgId = org.OrgId()
 		info.OrgName = org.OrgName()
+	}
+
+	// 钱包拆分：供日志写入时直接落 funding_source + test_quota。
+	if wallet, ok := s.funding.(*WalletFunding); ok {
+		info.WalletTestConsumed, info.WalletBalanceConsumed = wallet.Split()
 	}
 }
 

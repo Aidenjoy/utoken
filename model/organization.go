@@ -1167,10 +1167,11 @@ func CreateOrgMemberUser(user *User, member *OrgMember) error {
 		if err := user.InsertWithTx(tx, 0); err != nil {
 			return err
 		}
-		if err := tx.Model(&User{}).Where("id = ?", user.Id).Update("quota", 0).Error; err != nil {
+		if err := tx.Model(&User{}).Where("id = ?", user.Id).Updates(map[string]interface{}{"quota": 0, "test_quota": 0}).Error; err != nil {
 			return err
 		}
 		user.Quota = 0
+		user.TestQuota = 0
 		member.UserId = user.Id
 		return tx.Create(member).Error
 	}); err != nil {

@@ -511,7 +511,9 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		UseTimeSeconds:   int(consumedTime),
 		IsStream:         info.IsStream,
 		Group:            info.UsingGroup,
-		Other:            other,
+		// 渠道测试不扣任何用户资金，显式标记以免被当成真实消费。
+		FundingSource: model.FundingSourceChannelTest,
+		Other:         other,
 	})
 	// 渠道测试同样产生真实上游消耗，计入上游测试期成本。
 	model.AccumulateChannelUpstreamCost(channel.Id, info.OriginModelName, usage.PromptTokens, usage.CompletionTokens)

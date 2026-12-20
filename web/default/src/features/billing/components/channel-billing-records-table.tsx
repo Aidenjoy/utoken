@@ -70,6 +70,7 @@ export function ChannelBillingRecordsTable({
       filter.channelSel,
       filter.modelSel,
       filter.modelType,
+      filter.fundingSources,
       filter.start,
       filter.end,
     ],

@@ -35,13 +35,15 @@ const channelBillingRowCap = 100000
 // ChannelBillingFilter 渠道账单查询条件。ChannelIds 为空表示全部渠道；
 // ModelNames 为空表示全部模型（非空时精确匹配 IN 列表）；ModelType 为空表示
 // 全部类型，取值 text/image/video，分类口径见 channelBillingVideoPatterns /
-// channelBillingImagePatterns。
+// channelBillingImagePatterns；FundingSources 为空表示全部资金来源（非空时按
+// logs.funding_source 真列精确筛选，取值见 IsFundingSource）。
 type ChannelBillingFilter struct {
-	ChannelIds []int
-	ModelNames []string
-	ModelType  string
-	Start      int64
-	End        int64
+	ChannelIds     []int
+	ModelNames     []string
+	ModelType      string
+	FundingSources []string
+	Start          int64
+	End            int64
 }
 
 // 模型类型分类口径与前端 web/default/src/lib/model-category.ts（价格页与本页
@@ -59,6 +61,12 @@ func IsChannelBillingModelType(value string) bool {
 		return true
 	}
 	return false
+}
+
+// IsChannelBillingFundingSource 校验 funding_source 查询参数取值（枚举唯一出口在
+// model/wallet_funding.go，这里只做渠道账单入口的别名转发）。
+func IsChannelBillingFundingSource(value string) bool {
+	return IsFundingSource(value)
 }
 
 // likeAnyCondition 拼大小写不敏感的子串 OR 条件：LOWER(col) LIKE ? OR …。
@@ -162,6 +170,11 @@ func channelBillingBaseQuery(filter ChannelBillingFilter, recordsOnly bool) *gor
 	}
 	if len(filter.ModelNames) > 0 {
 		tx = tx.Where("model_name IN ?", filter.ModelNames)
+	}
+	// 资金来源筛选只读真列（金额口径不变）：历史未清洗行 funding_source 为空，
+	// 不参与筛选，如实反映「该来源仅统计已标记行」。
+	if len(filter.FundingSources) > 0 {
+		tx = tx.Where("COALESCE(funding_source, '') IN ?", filter.FundingSources)
 	}
 	tx = applyChannelBillingModelType(tx, filter.ModelType)
 	if filter.Start != 0 {

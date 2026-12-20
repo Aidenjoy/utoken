@@ -270,6 +270,7 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	if totalTokens > 0 {
 		attachUpstreamPaid(other, relayInfo.ChannelId, modelName, officialQuota)
 	}
+	fundingSource, logTestQuota := RelayLogFunding(relayInfo, quota)
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     usage.InputTokens,
@@ -282,6 +283,8 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 		UseTimeSeconds:   int(useTimeSeconds),
 		IsStream:         relayInfo.IsStream,
 		Group:            relayInfo.UsingGroup,
+		FundingSource:    fundingSource,
+		TestQuota:        logTestQuota,
 		Other:            other,
 	})
 }
@@ -415,6 +418,7 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	if totalTokens > 0 {
 		attachUpstreamPaid(other, relayInfo.ChannelId, relayInfo.OriginModelName, officialQuota)
 	}
+	fundingSource, logTestQuota := RelayLogFunding(relayInfo, quota)
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     usage.PromptTokens,
@@ -427,6 +431,8 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		UseTimeSeconds:   int(useTimeSeconds),
 		IsStream:         relayInfo.IsStream,
 		Group:            relayInfo.UsingGroup,
+		FundingSource:    fundingSource,
+		TestQuota:        logTestQuota,
 		Other:            other,
 	})
 	gopool.Go(func() {
@@ -478,9 +484,28 @@ func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQu
 	} else {
 		// Wallet
 		if quota > 0 {
-			err = model.DecreaseUserQuota(relayInfo.UserId, quota, false)
+			split, chargeErr := model.ChargeUserWallet(relayInfo.UserId, quota, false)
+			if chargeErr != nil {
+				return chargeErr
+			}
+			relayInfo.WalletTestConsumed += split.Test
+			relayInfo.WalletBalanceConsumed += split.Balance
 		} else {
-			err = model.IncreaseUserQuota(relayInfo.UserId, -quota, false)
+			// 退款按本请求已由测试额度承担的净额对称回补，绝不凭空创造测试额度。
+			restoreTest := -quota
+			if restoreTest > relayInfo.WalletTestConsumed {
+				restoreTest = relayInfo.WalletTestConsumed
+			}
+			err = model.RefundUserWallet(relayInfo.UserId, -quota, restoreTest, false)
+			if err == nil {
+				relayInfo.WalletTestConsumed -= restoreTest
+				if balance := -quota - restoreTest; balance > 0 {
+					relayInfo.WalletBalanceConsumed -= balance
+					if relayInfo.WalletBalanceConsumed < 0 {
+						relayInfo.WalletBalanceConsumed = 0
+					}
+				}
+			}
 		}
 		if err != nil {
 			return err

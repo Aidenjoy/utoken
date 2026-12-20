@@ -9,12 +9,15 @@ package dto
 // 利润 = 实收 − 上游实付。利润率由前端按 利润/实收 派生，不在后端重复实现。
 
 // ChannelDashboardMetrics 渠道看板核心指标（额度单位均为 quota）。
+// TestQuota 是实收中由钱包测试额度子池承担的部分，仅作拆分维度，
+// revenue/profit 口径不变（测试额度仍计入实收）。
 type ChannelDashboardMetrics struct {
 	RevenueQuota      int64 `json:"revenue_quota"`
 	UpstreamPaidQuota int64 `json:"upstream_paid_quota"`
 	Profit            int64 `json:"profit"`
 	RequestCount      int64 `json:"request_count"`
 	TokenUsed         int64 `json:"token_used"`
+	TestQuota         int64 `json:"test_quota"`
 }
 
 // ChannelDashboardTrendPoint 趋势点。Bucket 为桶起点秒级时间戳：

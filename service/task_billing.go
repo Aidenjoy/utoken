@@ -73,15 +73,20 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, taskID stri
 	if info.PriceData.UsePrice || common.StringsContains(constant.TaskPricePatches, info.OriginModelName) {
 		AttachUpstreamPaidPerCall(other, info.ChannelId, info.OriginModelName, info.PriceData.ModelPrice)
 	}
+	// 提交时的消费行对应本次预扣全额（异步任务强制预扣，不走信任旁路），
+	// 因此直接取 relayInfo 上已累计的钱包拆分。
+	fundingSource, logTestQuota := RelayLogFunding(info, info.PriceData.Quota)
 	model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
-		ChannelId: info.ChannelId,
-		ModelName: info.OriginModelName,
-		TokenName: tokenName,
-		Quota:     info.PriceData.Quota,
-		Content:   logContent,
-		TokenId:   info.TokenId,
-		Group:     info.UsingGroup,
-		Other:     other,
+		ChannelId:     info.ChannelId,
+		ModelName:     info.OriginModelName,
+		TokenName:     tokenName,
+		Quota:         info.PriceData.Quota,
+		Content:       logContent,
+		TokenId:       info.TokenId,
+		Group:         info.UsingGroup,
+		FundingSource: fundingSource,
+		TestQuota:     logTestQuota,
+		Other:         other,
 	})
 	model.UpdateUserConsumption(info.UserId, info.PriceData.Quota, info.BillingSource == BillingSourceSubscription, info.BillingSource == BillingSourceOrganization, true)
 	if info.BillingSource != BillingSourceSubscription {
@@ -116,9 +121,11 @@ func taskIsOrganization(task *model.Task) bool {
 
 // taskAdjustFunding 调整任务的资金来源（钱包、订阅、企业池或代金券），delta > 0 表示扣费，delta < 0 表示退还。
 // 返回的 QuotaClamp 非 nil 表示券结算发生饱和钳制，调用方须写入日志 admin_info 供审计。
-func taskAdjustFunding(task *model.Task, delta int) (*common.QuotaClamp, error) {
+// 返回的 walletTest 是本次钱包变动中由「测试额度」子池承担的金额（扣减与退款均为非负），
+// 供日志行落 funding_source + test_quota；非钱包来源恒为 0。
+func taskAdjustFunding(task *model.Task, delta int) (*common.QuotaClamp, int, error) {
 	if taskIsSubscription(task) {
-		return nil, model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
+		return nil, 0, model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
 	}
 	if task.PrivateData.BillingSource == BillingSourceOrganization {
 		// 企业计费的差额/退款必须回到企业池并同步成员子额度用量，
@@ -127,31 +134,44 @@ func taskAdjustFunding(task *model.Task, delta int) (*common.QuotaClamp, error) 
 		if orgId <= 0 {
 			org, _, err := model.GetActiveOrganizationForUser(task.UserId)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			if org != nil {
 				orgId = org.Id
 			}
 		}
 		if orgId <= 0 {
-			return nil, fmt.Errorf("task %s billed by organization but org id unresolved", task.TaskID)
+			return nil, 0, fmt.Errorf("task %s billed by organization but org id unresolved", task.TaskID)
 		}
 		if delta > 0 {
-			return nil, model.ConsumeOrgQuota(orgId, task.UserId, delta)
+			return nil, 0, model.ConsumeOrgQuota(orgId, task.UserId, delta)
 		}
-		return nil, model.RefundOrgQuota(orgId, task.UserId, -delta)
+		return nil, 0, model.RefundOrgQuota(orgId, task.UserId, -delta)
 	}
 	if task.PrivateData.BillingSource == BillingSourceCoupon {
 		if task.PrivateData.CouponId <= 0 {
-			return nil, fmt.Errorf("task %s billed by coupon but coupon id missing", task.TaskID)
+			return nil, 0, fmt.Errorf("task %s billed by coupon but coupon id missing", task.TaskID)
 		}
 		// requestId 留空：record.post_delta 只跟踪请求级结算，任务差额单独走券余额。
-		return model.SettleCouponDelta(task.PrivateData.CouponId, "", int64(delta))
+		clamp, err := model.SettleCouponDelta(task.PrivateData.CouponId, "", int64(delta))
+		return clamp, 0, err
 	}
 	if delta > 0 {
-		return nil, model.DecreaseUserQuota(task.UserId, delta, false)
+		split, err := model.ChargeUserWallet(task.UserId, delta, false)
+		return nil, split.Test, err
 	}
-	return nil, model.IncreaseUserQuota(task.UserId, -delta, false)
+	// 退款按原扣减拆分对称回补：回查该任务 consume 行上已由测试额度承担的净额，
+	// 回查不到（历史行未清洗）则全额回余额池。
+	restoreTest := -delta
+	if net, err := model.GetTaskConsumeLogTestQuotaNet(task.TaskID); err != nil {
+		logger.LogWarn(context.Background(), fmt.Sprintf("读取任务测试额度净额失败 task %s: %s", task.TaskID, err.Error()))
+	} else if restoreTest > net {
+		restoreTest = net
+	}
+	if restoreTest < 0 {
+		restoreTest = 0
+	}
+	return nil, restoreTest, model.RefundUserWallet(task.UserId, -delta, restoreTest, false)
 }
 
 // taskAdjustTokenQuota 调整任务的令牌额度，delta > 0 表示扣费，delta < 0 表示退还。
@@ -181,13 +201,13 @@ func taskAdjustTokenQuota(ctx context.Context, task *model.Task, delta int) {
 // 差额结算的资金调整（补扣/退款）失败会导致账目不平：补扣失败平台少收钱，
 // 退款失败用户被多扣。这类失败通常是瞬时故障（DB 连接抖动、行锁超时），
 // 重试可解决；重试耗尽则记录 recovery 日志，供管理员按 task_id 人工对账。
-func settleTaskFundingWithRetry(ctx context.Context, task *model.Task, delta int) (*common.QuotaClamp, error) {
+func settleTaskFundingWithRetry(ctx context.Context, task *model.Task, delta int) (*common.QuotaClamp, int, error) {
 	const maxAttempts = 3
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		clamp, err := taskAdjustFunding(task, delta)
+		clamp, walletTest, err := taskAdjustFunding(task, delta)
 		if err == nil {
-			return clamp, nil
+			return clamp, walletTest, nil
 		} else {
 			lastErr = err
 		}
@@ -206,7 +226,7 @@ func settleTaskFundingWithRetry(ctx context.Context, task *model.Task, delta int
 		task.TaskID, task.UserId, delta, direction,
 		task.PrivateData.BillingSource, lastErr.Error(),
 	))
-	return nil, lastErr
+	return nil, 0, lastErr
 }
 
 // taskBillingOther 从 task 的 BillingContext 构建日志 Other 字段。
@@ -322,7 +342,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string, usage
 	}
 
 	// 1. 退还资金来源（钱包、订阅、企业池或代金券）
-	clamp, err := taskAdjustFunding(task, -quota)
+	clamp, refundTest, err := taskAdjustFunding(task, -quota)
 	if err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("退还资金来源失败 task %s: %s", task.TaskID, err.Error()))
 		// 归还认领，让后续重试仍能退款；归还失败则登记待人工对账
@@ -375,6 +395,9 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string, usage
 	if requestIdErr != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("读取任务预扣日志请求 ID 失败 task %s: %s", task.TaskID, requestIdErr.Error()))
 	}
+	// 退款行与预扣行是同一任务的两条日志：test_quota 按本次实际回补测试池的金额落列，
+	// 与 taskAdjustFunding 的对称回补保持一致（绝不高于原扣减的测试额度净额）。
+	refundSource, refundLogTest := RelayLogFundingWithTest(task.PrivateData.BillingSource, quota, refundTest)
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
 		UserId:             task.UserId,
 		LogType:            model.LogTypeRefund,
@@ -387,6 +410,8 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string, usage
 		PromptTokens:       refundPromptTokens,
 		CompletionTokens:   refundCompletionTokens,
 		TokenRateScale:     task.TokenRateScale,
+		FundingSource:      refundSource,
+		TestQuota:          refundLogTest,
 		Other:              other,
 		NodeName:           task.PrivateData.NodeName,
 		QuotaDataCreatedAt: task.SubmitTime,
@@ -468,7 +493,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 
 	// 调整资金来源（带重试：结算失败意味着平台少收钱或多退款，
 	// 不能只记日志放过，重试耗尽后登记待人工处理的工单）
-	fundingClamp, err := settleTaskFundingWithRetry(ctx, task, quotaDelta)
+	fundingClamp, walletTest, err := settleTaskFundingWithRetry(ctx, task, quotaDelta)
 	if err != nil {
 		logger.LogError(ctx, fmt.Sprintf("差额结算资金调整最终失败 task %s: %s", task.TaskID, err.Error()))
 		return
@@ -525,6 +550,9 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	if requestIdErr != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("读取任务预扣日志请求 ID 失败 task %s: %s", task.TaskID, requestIdErr.Error()))
 	}
+	// 差额行只对应本次 delta：test_quota 取 taskAdjustFunding 返回的本次拆分，
+	// 而不是任务累计值，否则补扣行会把预扣行的拆分重复计入。
+	settleSource, settleLogTest := RelayLogFundingWithTest(task.PrivateData.BillingSource, logQuota, walletTest)
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
 		UserId:           task.UserId,
 		LogType:          logType,
@@ -540,6 +568,8 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		// 排除本行，并携带费率缩放前原始值供审计追溯。
 		TaskSettle:         true,
 		TokenRateScale:     task.TokenRateScale,
+		FundingSource:      settleSource,
+		TestQuota:          settleLogTest,
 		Other:              other,
 		NodeName:           task.PrivateData.NodeName,
 		QuotaDataCreatedAt: task.SubmitTime,

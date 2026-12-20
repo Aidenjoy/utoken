@@ -53,23 +53,8 @@ func addNewRecord(type_ int, id int, value int) {
 	addLocalBatchDelta(type_, id, value)
 }
 
-// tryQueueUserQuotaDecrease 批量模式下原子地检查余额并排队扣减。
-//
-// 余额判定为「DB 余额 + 已排队未刷写的 delta」，因此连续两次扣减不会
-// 因为刷写尚未发生而被重复放行（DB 余额在刷写前不会变化）。
-// DB 读放在锁外执行，避免 I/O 阻塞同类型的其他扣减。
-func tryQueueUserQuotaDecrease(userId int, quota int) bool {
-	remain := 0
-	readFailed := false
-	if err := DB.Model(&User{}).Where("id = ?", userId).Select("quota").Find(&remain).Error; err != nil {
-		// 查询失败：放行排队，由刷写阶段的带保护扣减兜底
-		readFailed = true
-	}
-	return tryQueueBatchDecrease(BatchUpdateTypeUserQuota, userId, remain, quota, readFailed)
-}
-
 // tryQueueTokenQuotaDecrease 批量模式下原子地检查令牌余额并排队扣减。
-// 余额判定与 tryQueueUserQuotaDecrease 同理，计入已排队的 delta。
+// 余额判定与 ChargeUserWallet 的批量分支同理，计入已排队的 delta。
 func tryQueueTokenQuotaDecrease(tokenId int, quota int) bool {
 	remain := 0
 	readFailed := false
@@ -223,16 +208,22 @@ func batchFlushUserUpdates(userId int, userQuotaDelta int, usedQuotaDelta int, r
 		return
 	}
 	if userQuotaDelta < 0 {
-		// 扣减操作：先执行带保护的扣减，再处理其他字段
+		// 扣减操作：先执行带保护的扣减，再处理其他字段。
+		// test_quota 必须与 quota 同步钳制：批量队列只排队纯余额扣减，
+		// 但排队期间 test_quota 可能被并发授予/扣减，刷写后必须保证
+		// 0 <= test_quota <= quota 不变式成立。
+		// 用原生 SQL 并把 test_quota 写在 quota 之前：MySQL 单表 UPDATE 的
+		// 赋值按从左到右求值，这样 test_quota 读到的是扣减前的 quota，
+		// PostgreSQL/SQLite 全部读旧值，三库结果一致。
 		deductAmount := -userQuotaDelta
-		result := DB.Model(&User{}).
-			Where("id = ? AND quota >= ?", userId, deductAmount).
-			Updates(map[string]interface{}{
-				"quota":                      gorm.Expr("quota - ?", deductAmount),
-				"used_quota":                 gorm.Expr("used_quota + ?", usedQuotaDelta),
-				"request_count":              gorm.Expr("request_count + ?", requestCountDelta),
-				"subscription_request_count": gorm.Expr("subscription_request_count + ?", subscriptionCount),
-			})
+		result := DB.Exec(`UPDATE users SET
+			test_quota = CASE WHEN test_quota > quota - ? THEN quota - ? ELSE test_quota END,
+			quota = quota - ?,
+			used_quota = used_quota + ?,
+			request_count = request_count + ?,
+			subscription_request_count = subscription_request_count + ?
+			WHERE id = ? AND quota >= ?`,
+			deductAmount, deductAmount, deductAmount, usedQuotaDelta, requestCountDelta, subscriptionCount, userId, deductAmount)
 		if result.Error != nil {
 			common.SysLog("failed to batch flush user quota (decrease): " + result.Error.Error())
 			return

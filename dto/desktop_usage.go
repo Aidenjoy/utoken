@@ -22,6 +22,8 @@ type DesktopUsageLog struct {
 	UserInput          *string                 `json:"user_input" gorm:"-"`
 	UserInputTruncated bool                    `json:"user_input_truncated" gorm:"-"`
 	Consumption        DesktopUsageConsumption `json:"consumption" gorm:"-"`
+	// FundingSource 仅供服务端判定资金性质（真列优先、other 兜底），不暴露给客户端。
+	FundingSource string `json:"-" gorm:"column:funding_source"`
 }
 
 // DesktopUsageLogQuery carries bounded filters; owner identity is supplied separately

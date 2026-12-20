@@ -74,7 +74,11 @@ func GetSubscriptionBilling(f SubscriptionBillingFilter, page *common.PageInfo) 
 	var tx *gorm.DB
 	switch f.Kind {
 	case "usage":
-		tx = LOG_DB.Model(&Log{}).Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).Where("subscription_quota <> 0 OR replace(COALESCE(other, ''), ' ', '') LIKE ?", `%"billing_source":"subscription"%`)
+		// funding_source 真列优先，历史行（列为空、清洗任务尚未覆盖）回退 other JSON 兜底，
+		// 与使用日志统计/账单中心同一口径，清洗前后结果一致。
+		subscriptionCond, subscriptionArgs := logFundingSourceMatch(FundingSourceSubscription)
+		tx = LOG_DB.Model(&Log{}).Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
+			Where("subscription_quota <> 0 OR "+subscriptionCond, subscriptionArgs...)
 		if constrained {
 			tx = tx.Where("user_id IN ?", ids)
 		}
@@ -85,6 +89,7 @@ func GetSubscriptionBilling(f SubscriptionBillingFilter, page *common.PageInfo) 
 			tx = tx.Where("created_at <= ?", f.End)
 		}
 		// Match JSON integer boundaries without database-specific JSON operators.
+		// subscription_plan_id / subscription_id 本次不加真列，仍走 other JSON LIKE（明确留档）。
 		for _, field := range []struct {
 			key   string
 			value int
@@ -94,6 +99,8 @@ func GetSubscriptionBilling(f SubscriptionBillingFilter, page *common.PageInfo) 
 				tx = tx.Where("replace(COALESCE(other, ''), ' ', '') LIKE ? OR replace(COALESCE(other, ''), ' ', '') LIKE ?", prefix+",%", prefix+"}%")
 			}
 		}
+		// charge 保留 CASE：清洗任务把历史行的点数从 quota 搬到 subscription_quota 真列，
+		// 未迁移行（仍留在 quota）也能正确计入，两者口径等价。
 		charge := "CASE WHEN subscription_quota <> 0 THEN subscription_quota ELSE quota END"
 		if err = tx.Session(&gorm.Session{}).Select("COALESCE(SUM(CASE WHEN type = ? AND task_settle = ? THEN 1 ELSE 0 END), 0) request_count, COALESCE(SUM(CASE WHEN type = ? THEN "+charge+" ELSE 0 END), 0) consumed, COALESCE(SUM(CASE WHEN type = ? THEN "+charge+" ELSE 0 END), 0) refunded", LogTypeConsume, false, LogTypeConsume, LogTypeRefund).Scan(&stat).Error; err != nil {
 			return rows, 0, stat, err

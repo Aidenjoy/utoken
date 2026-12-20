@@ -39,7 +39,11 @@ type User struct {
 	VerificationCode string  `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
 	AccessToken      *string `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
 	Quota            int     `json:"quota" gorm:"type:int;default:0"`
-	UsedQuota        int     `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
+	// TestQuota 是钱包内的「测试额度」子池余额，恒满足 0 <= TestQuota <= Quota。
+	// 余额池 = Quota - TestQuota；扣减一律先扣测试额度、不足再扣余额池，
+	// 因此日志写入时就能确定本行由哪个池承担（见 model/wallet_funding.go）。
+	TestQuota int `json:"test_quota" gorm:"type:int;not null;default:0"`
+	UsedQuota int `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
 	// SubscriptionRequestCount 仅统计真实使用订阅资金来源的调用，不包含购买、补扣或退款。
 	SubscriptionRequestCount int64          `json:"subscription_request_count" gorm:"type:bigint;not null;default:0"`
 	RequestCount             int            `json:"request_count" gorm:"type:int;default:0;"` // request number
@@ -1424,74 +1428,23 @@ func GetUserSetting(id int, fromDB bool) (settingMap dto.UserSetting, err error)
 	return userBase.GetSetting(), nil
 }
 
+// IncreaseUserQuota 回补钱包余额池（test_quota 不变）。
+// 需要按原扣减对称回补测试额度时必须改用 RefundUserWallet。
 func IncreaseUserQuota(id int, quota int, db bool) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
-	gopool.Go(func() {
-		err := cacheIncrUserQuota(id, int64(quota))
-		if err != nil {
-			common.SysLog("failed to increase user quota: " + err.Error())
-		}
-	})
-	if !db && common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUserQuota, id, quota)
-		return nil
-	}
-	return increaseUserQuota(id, quota)
+	return RefundUserWallet(id, quota, 0, db)
 }
 
-func increaseUserQuota(id int, quota int) (err error) {
-	err = DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota + ?", quota)).Error
-	if err != nil {
-		return err
-	}
-	return err
-}
-
+// DecreaseUserQuota 扣减钱包（先扣测试额度、不足再扣余额池），丢弃拆分。
+// 需要把拆分写入日志时必须改用 ChargeUserWallet。
 func DecreaseUserQuota(id int, quota int, db bool) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
-	if !db && common.BatchUpdateEnabled {
-		// 批量模式：原子地检查余额并排队扣减（计入已排队的 delta）
-		if !tryQueueUserQuotaDecrease(id, quota) {
-			return ErrInsufficientUserQuota
-		}
-		// 缓存必须同步更新：DB 要等下次刷写才变化，若缓存不同步，
-		// 后续 GetUserQuota 会读到扣减前的旧值，导致基于旧余额的判断失真。
-		gopool.Go(func() {
-			if err := cacheDecrUserQuota(id, int64(quota)); err != nil {
-				common.SysLog("failed to decrease user quota cache: " + err.Error())
-			}
-		})
-		return nil
-	}
-	if err := decreaseUserQuota(id, quota); err != nil {
-		return err
-	}
-	// DB 扣减成功后才更新 Redis 缓存
-	gopool.Go(func() {
-		if err := cacheDecrUserQuota(id, int64(quota)); err != nil {
-			common.SysLog("failed to decrease user quota cache: " + err.Error())
-		}
-	})
-	return nil
-}
-
-// decreaseUserQuota 原子扣减用户余额。
-// WHERE quota >= quota 保证并发安全：余额不足时返回 ErrInsufficientUserQuota。
-func decreaseUserQuota(id int, quota int) error {
-	result := DB.Model(&User{}).
-		Where("id = ? AND quota >= ?", id, quota).
-		Update("quota", gorm.Expr("quota - ?", quota))
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return ErrInsufficientUserQuota
-	}
-	return nil
+	_, err = ChargeUserWallet(id, quota, db)
+	return err
 }
 
 func DeltaUpdateUserQuota(id int, delta int) (err error) {

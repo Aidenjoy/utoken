@@ -1659,7 +1659,14 @@ func ManageUser(c *gin.Context) {
 				common.ApiErrorI18n(c, i18n.MsgUserQuotaChangeZero)
 				return
 			}
-			if err := model.IncreaseUserQuota(user.Id, req.Value, true); err != nil {
+			// 未标记的调增是测试额度的唯一来源：quota 与 test_quota 同增；
+			// 已标记为线下充值的调增是真金白银，只进余额池（test_quota 不变）。
+			if mark == "" {
+				if err := model.GrantUserTestQuota(user.Id, req.Value); err != nil {
+					common.ApiError(c, err)
+					return
+				}
+			} else if err := model.IncreaseUserQuota(user.Id, req.Value, true); err != nil {
 				common.ApiError(c, err)
 				return
 			}
@@ -1676,6 +1683,7 @@ func ManageUser(c *gin.Context) {
 				common.ApiErrorI18n(c, i18n.MsgUserQuotaChangeZero)
 				return
 			}
+			// 调减一律走钱包拆分扣减：先扣测试额度、不足再扣余额池。
 			if err := model.DecreaseUserQuota(user.Id, req.Value, true); err != nil {
 				common.ApiError(c, err)
 				return
@@ -1690,7 +1698,23 @@ func ManageUser(c *gin.Context) {
 			recordManageAuditFor(c, user.Id, "user.quota_subtract", params)
 		case "override":
 			oldQuota := user.Quota
-			if err := model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("quota", req.Value).Error; err != nil {
+			// 覆盖模式不参与外部资金定性（normalizeQuotaAdjustMark 拒绝任何 mark），
+			// 因此按 delta 走测试额度的发放/扣减语义，而不是直接改写 quota 列：
+			// 直接改写会让 test_quota 与 quota 的关系失去依据。
+			delta := req.Value - oldQuota
+			if delta > 0 {
+				if err := model.GrantUserTestQuota(user.Id, delta); err != nil {
+					common.ApiError(c, err)
+					return
+				}
+			} else if delta < 0 {
+				if _, err := model.ChargeUserWallet(user.Id, -delta, true); err != nil {
+					common.ApiError(c, err)
+					return
+				}
+			}
+			// 兜底：覆盖可能把 quota 压到 test_quota 以下，钳制回不变式区间。
+			if _, err := model.ClampUserTestQuota(user.Id); err != nil {
 				common.ApiError(c, err)
 				return
 			}

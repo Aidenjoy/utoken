@@ -27,6 +27,7 @@ const (
 )
 
 // channelDashboardMetrics 聚合行 → DTO（利润经唯一出口 ChannelDashboardProfit）。
+// TestQuota 仅透传拆分维度，不参与利润计算（实收口径不变）。
 func channelDashboardMetrics(row model.ChannelDashboardMetricsRow) dto.ChannelDashboardMetrics {
 	return dto.ChannelDashboardMetrics{
 		RevenueQuota:      row.RevenueQuota,
@@ -34,6 +35,7 @@ func channelDashboardMetrics(row model.ChannelDashboardMetricsRow) dto.ChannelDa
 		Profit:            model.ChannelDashboardProfit(row.RevenueQuota, row.UpstreamPaidQuota),
 		RequestCount:      row.RequestCount,
 		TokenUsed:         row.TokenUsed,
+		TestQuota:         row.TestQuota,
 	}
 }
 
@@ -98,6 +100,7 @@ func bucketChannelDashboardTrend(daily []model.ChannelDashboardDailyRow, granula
 		acc.UpstreamPaidQuota += row.UpstreamPaidQuota
 		acc.RequestCount += row.RequestCount
 		acc.TokenUsed += row.TokenUsed
+		acc.TestQuota += row.TestQuota
 		merged[bucket] = acc
 	}
 	points := make([]dto.ChannelDashboardTrendPoint, 0, len(merged))

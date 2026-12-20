@@ -43,7 +43,9 @@ type WalletCouponBucket struct {
 }
 
 // WalletFundingSummary 钱包资金三分视图。
-// Recharge.Remaining + Test.Remaining + OtherDelta 恒等于 WalletBalance。
+// Recharge.Remaining / Test.Remaining 直接读钱包两个子池余额（users.quota − users.test_quota
+// 与 users.test_quota），两者之和恒等于 WalletBalance；OtherDelta 是「授予净额 − 已消耗」
+// 推算出的两行剩余与真实子池余额的差异，保留为诊断项（批量刷写失败、清零、历史不可重建行等）。
 type WalletFundingSummary struct {
 	Recharge                 WalletRechargeBucket `json:"recharge"`
 	Test                     WalletTestBucket     `json:"test"`
@@ -60,9 +62,13 @@ type WalletFundingSummary struct {
 
 // walletFundingInput 是分配所需的全部量，便于表驱动测试直接构造。
 type walletFundingInput struct {
-	WalletBalance            int
-	UsedQuota                int
-	CouponQuotaUsed          int
+	WalletBalance int
+	// TestQuotaRemaining 是钱包测试额度子池的实时余额（users.test_quota）。
+	TestQuotaRemaining int
+	UsedQuota          int
+	CouponQuotaUsed    int
+	// TestQuotaUsed 是 logs.test_quota 净额（consume − refund），由 model.SumUserTestQuotaUsed 给出。
+	TestQuotaUsed            int
 	RequestCount             int
 	SubscriptionRequestCount int
 	Recharge                 model.UserRechargeInflow
@@ -71,27 +77,10 @@ type walletFundingInput struct {
 	Requests                 model.UserConsumeRequests
 }
 
-// splitWalletUsedByTestGrant 测试额度优先扣减：钱包消耗先记测试额度，用尽才记现金。
-// 负数输入 clamp 到 0，保证拆分结果非负且 testUsed+cashUsed==walletUsed。
-func splitWalletUsedByTestGrant(walletUsed, testGranted int) (testUsed, cashUsed int) {
-	if walletUsed < 0 {
-		walletUsed = 0
-	}
-	if testGranted < 0 {
-		testGranted = 0
-	}
-	testUsed = walletUsed
-	if testUsed > testGranted {
-		testUsed = testGranted
-	}
-	cashUsed = walletUsed - testUsed
-	return testUsed, cashUsed
-}
-
-// allocateWalletFunding 把单一钱包池拆成「充值」「测试」两行。
-// 日志只记录钱包扣费、不记录扣的是哪一笔钱，因此按既定顺序推算：
-// 先扣测试额度，测试额度用尽后才动真实充值。优惠券在计费侧已最先抵扣，
-// 这里把券消耗从 used_quota 中剔除，避免重复计入钱包消耗。
+// allocateWalletFunding 把钱包池拆成「充值」「测试」两行。
+// 消耗拆分与剩余余额全部读原始数据：消耗看 logs.test_quota（写入时一次算定），
+// 剩余看 users.quota / users.test_quota 两个子池；不再按「先扣测试额度」现场推算。
+// 优惠券在计费侧已最先抵扣，这里把券消耗从 used_quota 中剔除，避免重复计入钱包消耗。
 func allocateWalletFunding(in walletFundingInput) WalletFundingSummary {
 	walletUsed := in.UsedQuota - in.CouponQuotaUsed
 	if walletUsed < 0 {
@@ -108,19 +97,43 @@ func allocateWalletFunding(in walletFundingInput) WalletFundingSummary {
 		rechargeGranted = 0
 	}
 
-	testUsed, rechargeUsed := splitWalletUsedByTestGrant(walletUsed, testGranted)
-	rechargeRemaining := rechargeGranted - rechargeUsed
-	if rechargeRemaining < 0 {
-		rechargeRemaining = 0
+	// 已消耗：测试额度直接取日志原始列净额，其余归充值行；
+	// clamp 到 [0, walletUsed] 兜底历史未清洗行与口径差异，绝不为负。
+	testUsed := in.TestQuotaUsed
+	if testUsed < 0 {
+		testUsed = 0
 	}
-	testRemaining := testGranted - testUsed
+	if testUsed > walletUsed {
+		testUsed = walletUsed
+	}
+	rechargeUsed := walletUsed - testUsed
 
-	summary := WalletFundingSummary{
+	// 剩余：直接读两个子池余额，恒满足 rechargeRemaining + testRemaining == WalletBalance。
+	testRemaining := in.TestQuotaRemaining
+	if testRemaining < 0 {
+		testRemaining = 0
+	}
+	if testRemaining > in.WalletBalance {
+		testRemaining = in.WalletBalance
+	}
+	rechargeRemaining := in.WalletBalance - testRemaining
+
+	// 次数：按行级 test_quota > 0 计数（model.CountUserConsumeRequests），不再按金额占比拆分。
+	testRequests := in.Requests.Test
+	if testRequests < 0 {
+		testRequests = 0
+	}
+	if testRequests > in.Requests.Wallet {
+		testRequests = in.Requests.Wallet
+	}
+
+	return WalletFundingSummary{
 		Recharge: WalletRechargeBucket{
 			WalletFundingBucket: WalletFundingBucket{
 				Granted:   rechargeGranted,
 				Used:      rechargeUsed,
 				Remaining: rechargeRemaining,
+				Requests:  in.Requests.Wallet - testRequests,
 			},
 			OnlineQuota:     in.Recharge.OnlineQuota,
 			OfflineQuota:    in.Recharge.OfflineQuota + in.Adjust.OfflineQuota,
@@ -134,6 +147,7 @@ func allocateWalletFunding(in walletFundingInput) WalletFundingSummary {
 				Granted:   testGranted,
 				Used:      testUsed,
 				Remaining: testRemaining,
+				Requests:  testRequests,
 			},
 			AdjustCount: in.Adjust.TestCount,
 			NetQuota:    in.Adjust.TestQuota,
@@ -153,7 +167,7 @@ func allocateWalletFunding(in walletFundingInput) WalletFundingSummary {
 			NextExpiresAt: in.Coupon.NextExpiresAt,
 		},
 		WalletBalance:            in.WalletBalance,
-		OtherDelta:               in.WalletBalance - rechargeRemaining - testRemaining,
+		OtherDelta:               in.WalletBalance - (rechargeGranted - rechargeUsed) - (testGranted - testUsed),
 		WalletUsed:               walletUsed,
 		RequestCount:             in.RequestCount,
 		SubscriptionRequestCount: in.SubscriptionRequestCount,
@@ -161,23 +175,6 @@ func allocateWalletFunding(in walletFundingInput) WalletFundingSummary {
 		CouponRequests:           in.Requests.Coupon,
 		SubscriptionRequests:     in.Requests.Subscription,
 	}
-
-	// 钱包次数无法按笔归属到某一笔入账，按两行已消耗金额占比拆分，
-	// 余数给充值行，保证两行次数之和等于日志钱包次数。
-	summary.Test.Requests = splitRequestsByUsage(in.Requests.Wallet, testUsed, walletUsed)
-	summary.Recharge.Requests = in.Requests.Wallet - summary.Test.Requests
-	return summary
-}
-
-// splitRequestsByUsage 按金额占比拆分次数，向下取整避免两行相加超出总次数。
-func splitRequestsByUsage(total, part, whole int) int {
-	if total <= 0 || part <= 0 || whole <= 0 {
-		return 0
-	}
-	if part >= whole {
-		return total
-	}
-	return int(int64(total) * int64(part) / int64(whole))
 }
 
 // GetWalletFundingSummary 组装本人钱包资金三分视图。
@@ -185,6 +182,7 @@ func splitRequestsByUsage(total, part, whole int) int {
 func GetWalletFundingSummary(user *model.User) WalletFundingSummary {
 	in := walletFundingInput{
 		WalletBalance:            user.Quota,
+		TestQuotaRemaining:       user.TestQuota,
 		UsedQuota:                user.UsedQuota,
 		RequestCount:             user.RequestCount,
 		SubscriptionRequestCount: int(user.SubscriptionRequestCount),
@@ -213,6 +211,11 @@ func GetWalletFundingSummary(user *model.User) WalletFundingSummary {
 		common.SysError("failed to sum wallet coupon quota used: " + err.Error())
 	} else {
 		in.CouponQuotaUsed = used[user.Id]
+	}
+	if used, err := model.SumUserTestQuotaUsed(user.Id); err != nil {
+		common.SysError("failed to sum wallet test quota used: " + err.Error())
+	} else {
+		in.TestQuotaUsed = used
 	}
 	return allocateWalletFunding(in)
 }

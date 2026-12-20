@@ -213,7 +213,18 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 			if err != nil {
 				logger.LogError(ctx, "UpdateMidjourneyTask task error: "+err.Error())
 			} else if won && shouldReturnQuota {
-				err = model.IncreaseUserQuota(task.UserId, task.Quota, false)
+				// 按原扣减拆分对称回补：回查该 MJ 任务 consume 行上已由测试额度承担的净额，
+				// 回查不到（历史行未清洗）则全额回余额池，绝不凭空创造测试额度。
+				restoreTest := task.Quota
+				if net, netErr := model.GetTaskConsumeLogTestQuotaNet(task.MjId); netErr != nil {
+					logger.LogWarn(ctx, fmt.Sprintf("读取 MJ 任务测试额度净额失败 task %s: %s", task.MjId, netErr.Error()))
+				} else if restoreTest > net {
+					restoreTest = net
+				}
+				if restoreTest < 0 {
+					restoreTest = 0
+				}
+				err = model.RefundUserWallet(task.UserId, task.Quota, restoreTest, false)
 				if err != nil {
 					logger.LogError(ctx, "fail to increase user quota: "+err.Error())
 				}
@@ -225,14 +236,18 @@ func runMidjourneyTaskUpdateOnce(ctx context.Context, report func(processed, tot
 				if snapshot, snapErr := model.GetTaskConsumeLogUpstreamPaid(task.MjId); snapErr == nil {
 					service.AttachUpstreamPaidReversal(refundOther, task.ChannelId, snapshot)
 				}
+				// 退款实际回到钱包，因此按本次回补的拆分落资金来源。
+				refundSource, refundLogTest := service.RelayLogFundingWithTest(service.BillingSourceWallet, task.Quota, restoreTest)
 				model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
-					UserId:    task.UserId,
-					LogType:   model.LogTypeRefund,
-					Content:   "",
-					ChannelId: task.ChannelId,
-					ModelName: service.CovertMjpActionToModelName(task.Action),
-					Quota:     task.Quota,
-					Other:     refundOther,
+					UserId:        task.UserId,
+					LogType:       model.LogTypeRefund,
+					Content:       "",
+					ChannelId:     task.ChannelId,
+					ModelName:     service.CovertMjpActionToModelName(task.Action),
+					Quota:         task.Quota,
+					FundingSource: refundSource,
+					TestQuota:     refundLogTest,
+					Other:         refundOther,
 				})
 			}
 		}

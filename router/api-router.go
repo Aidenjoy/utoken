@@ -589,6 +589,10 @@ func SetApiRouter(router *gin.Engine) {
 		systemTaskRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.SettingsOperations))
 		{
 			systemTaskRoute.POST("/log-cleanup", controller.CreateLogCleanupSystemTask)
+			// 历史资金来源清洗：逐用户重放，把 funding_source/test_quota 落成原始列。
+			systemTaskRoute.POST("/funding-backfill", controller.StartFundingBackfillSystemTask)
+			systemTaskRoute.GET("/funding-backfill/list", controller.ListFundingBackfillSystemTasks)
+			systemTaskRoute.POST("/funding-backfill/control", controller.ControlFundingBackfillSystemTask)
 			systemTaskRoute.GET("/list", controller.ListSystemTasks)
 			systemTaskRoute.GET("/current", controller.GetCurrentSystemTask)
 			systemTaskRoute.GET("/:task_id", controller.GetSystemTask)

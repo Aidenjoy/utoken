@@ -217,9 +217,11 @@ export function ConsumptionTable({
           const log = row.original
           const other = log.other ? parseLogOther(log.other) : null
           // 退款与订阅抵扣不走钱包折扣，原价/折扣两列对它们没有意义。
+          // 订阅判定读 funding_source 真列，历史未清洗行回落 other.billing_source。
           if (
             log.type === 100 ||
             log.type === LOG_TYPE_REFUND ||
+            log.funding_source === 'subscription' ||
             other?.billing_source === 'subscription'
           ) {
             return <span className='text-muted-foreground/60 text-xs'>-</span>
@@ -244,6 +246,7 @@ export function ConsumptionTable({
           if (
             log.type === 100 ||
             log.type === LOG_TYPE_REFUND ||
+            log.funding_source === 'subscription' ||
             other?.billing_source === 'subscription'
           ) {
             return <span className='text-muted-foreground/60 text-xs'>-</span>
@@ -338,6 +341,11 @@ export function ConsumptionTable({
       accent: 'bg-amber-500/70',
     },
     {
+      label: t('Test Consumption'),
+      value: formatLogQuota(stat?.test_quota ?? 0),
+      accent: 'bg-teal-500/70',
+    },
+    {
       label: t('Refunded'),
       value: formatLogQuota(stat?.refund_quota ?? 0),
       accent: 'bg-emerald-500/70',
@@ -348,6 +356,11 @@ export function ConsumptionTable({
         (stat?.consume_quota ?? 0) - (stat?.refund_quota ?? 0)
       ),
       accent: 'bg-violet-500/70',
+    },
+    {
+      label: t('Subscription Purchase'),
+      value: formatLogQuota(stat?.purchase_quota ?? 0),
+      accent: 'bg-indigo-500/70',
     },
     {
       label: t('Current Balance'),

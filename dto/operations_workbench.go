@@ -29,7 +29,8 @@ type OperationsWorkbenchTotals struct {
 	PayingUsers         int64 `json:"paying_users"`
 }
 
-// OperationsWorkbenchUserRow 单用户明细。TestConsume/CashConsume 为测试优先推算（仅个人钱包）。
+// OperationsWorkbenchUserRow 单用户明细。TestConsume/CashConsume 直接读
+// quota_data.test_quota 原始列（写入时一次算定，仅个人钱包），不再现场推算。
 // TotalConsume = 个人钱包 + 企业池实付；Profit = 个人现金 + 企业池 − 该用户全部上游成本。
 type OperationsWorkbenchUserRow struct {
 	UserID              int    `json:"user_id"`
@@ -48,7 +49,7 @@ type OperationsWorkbenchUserRow struct {
 }
 
 // OperationsWorkbenchDailyPoint 每日趋势点（UTC 午夜桶）。
-// Profit 为钱包+企业池口径（wallet+org−upstream，无法按日精确拆测试/现金），与卡片现金口径不同，UI 注明。
+// Profit 仍为钱包+企业池口径（wallet+org−upstream），与卡片现金口径不同，UI 注明。
 type OperationsWorkbenchDailyPoint struct {
 	Day                 int64 `json:"day"`
 	WalletConsume       int64 `json:"wallet_consume"`

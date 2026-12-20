@@ -34,6 +34,8 @@ const GRID_COLUMNS: Record<number, string> = {
   4: 'lg:grid-cols-4',
   5: 'lg:grid-cols-5',
   6: 'lg:grid-cols-6',
+  7: 'lg:grid-cols-7',
+  8: 'lg:grid-cols-8',
 }
 
 export function BillingStatCards({ items, isLoading }: BillingStatCardsProps) {

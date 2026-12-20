@@ -49,6 +49,8 @@ import type { UsageLog } from '../../data/schema'
 import {
   parseLogOther,
   getLogCharges,
+  fundingSourceLabelKey,
+  getLogFundingSource,
   formatSubscriptionPoints,
   getParamOverrideActionLabel,
   parseAuditLine,
@@ -80,10 +82,11 @@ const CHANNEL_FIELD_LABELS: Record<string, string> = {
   key: 'Key',
 }
 
-const REASONING_EFFORT_VARIANT: Record<string, 'orange' | 'yellow' | 'green'> = {
-  high: 'orange',
-  medium: 'yellow',
-}
+const REASONING_EFFORT_VARIANT: Record<string, 'orange' | 'yellow' | 'green'> =
+  {
+    high: 'orange',
+    medium: 'yellow',
+  }
 
 function timingTextColorClass(
   variant: 'success' | 'warning' | 'danger'
@@ -355,7 +358,7 @@ function BillingBreakdown(props: {
     rows.push({
       label: t('Original Price'),
       value:
-        other.billing_source === 'subscription'
+        getLogFundingSource(log) === 'subscription'
           ? `${formatSubscriptionPoints(other.original_quota)} ${t('Points')}`
           : formatLogQuota(other.original_quota),
     })
@@ -403,6 +406,19 @@ function BillingBreakdown(props: {
     label: t('Total Cost'),
     value: formatLogQuota(walletQuota + couponQuota),
   })
+
+  // 资金来源读 funding_source 真列（写入时一次算定）；历史未清洗行回落
+  // other.billing_source，都判不出时不展示该行，绝不在前端现场推算。
+  const fundingLabelKey = fundingSourceLabelKey(getLogFundingSource(log))
+  if (fundingLabelKey) {
+    rows.push({ label: t('Funding Source'), value: t(fundingLabelKey) })
+  }
+  if ((log.test_quota || 0) > 0) {
+    rows.push({
+      label: t('Test Quota'),
+      value: formatLogQuota(log.test_quota || 0),
+    })
+  }
 
   if (subscriptionQuota > 0) {
     rows.push({
@@ -508,8 +524,8 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const isConsume = props.log.type === 2
   const isTopup = props.log.type === 1
   const isManage = props.log.type === 3
-  const isSubscription = other?.billing_source === 'subscription'
-  const isCoupon = other?.billing_source === 'coupon'
+  const isSubscription = getLogFundingSource(props.log) === 'subscription'
+  const isCoupon = getLogFundingSource(props.log) === 'coupon'
   const isTieredBilling =
     isConsume &&
     !isViolation &&

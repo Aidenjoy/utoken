@@ -29,6 +29,9 @@ const (
 	workbenchOrgCountSelect = "COALESCE(SUM(CASE WHEN org_id > 0 THEN count ELSE 0 END), 0)"
 	// 上游成本含企业池消耗产生的成本，不过滤 org。
 	workbenchUpstreamSelect = "COALESCE(SUM(upstream_paid_quota), 0)"
+	// 测试额度子池承担的部分（quota_data.test_quota 原始列，退款冲销为负）。
+	// 企业池实付行的 test_quota 恒为 0，故与钱包口径同范围、不按 org 过滤。
+	workbenchTestUsedSelect = "COALESCE(SUM(test_quota), 0)"
 )
 
 // WorkbenchFilter 聚合筛选：时间范围 + 下钻维度（0/空表示不限）。
@@ -58,6 +61,8 @@ type WorkbenchConsumptionRow struct {
 	UpstreamPaidQuota int64 `gorm:"column:upstream_paid_quota"`
 	RequestCount      int64 `gorm:"column:request_count"`
 	OrgRequestCount   int64 `gorm:"column:org_request_count"`
+	// TestQuota 是钱包消耗中由测试额度子池承担的部分（原始列汇总，不现场推算）。
+	TestQuota int64 `gorm:"column:test_quota"`
 }
 
 type WorkbenchDailyRow struct {
@@ -68,6 +73,7 @@ type WorkbenchDailyRow struct {
 	OrgPaidQuota      int64 `gorm:"column:org_paid_quota"`
 	UpstreamPaidQuota int64 `gorm:"column:upstream_paid_quota"`
 	RequestCount      int64 `gorm:"column:request_count"`
+	TestQuota         int64 `gorm:"column:test_quota"`
 }
 
 type WorkbenchOrgRow struct {
@@ -157,6 +163,7 @@ func workbenchConsumptionSelect() string {
 		workbenchUpstreamSelect + " AS upstream_paid_quota",
 		workbenchCountSelect + " AS request_count",
 		workbenchOrgCountSelect + " AS org_request_count",
+		workbenchTestUsedSelect + " AS test_quota",
 	}, ", ")
 }
 
@@ -169,37 +176,6 @@ func GetWorkbenchConsumptionByUser(f WorkbenchFilter) ([]WorkbenchConsumptionRow
 	query = applyWorkbenchFilter(query, f)
 	err := query.Find(&rows).Error
 	return rows, err
-}
-
-// GetWorkbenchWalletUsedCum 截至某时刻的个人钱包累计消耗（用于测试优先累计差值推算）。
-// inclusive=true 表示 created_at<=until（end 边界）；false 表示 created_at<until（start 边界）。
-// until==0 时：inclusive 视为无界（全量），exclusive 视为空（没有任何更早记录）。
-func GetWorkbenchWalletUsedCum(until int64, inclusive bool) (map[int]int64, error) {
-	result := make(map[int]int64)
-	if until == 0 && !inclusive {
-		return result, nil
-	}
-	var rows []struct {
-		UserID      int   `gorm:"column:user_id"`
-		WalletQuota int64 `gorm:"column:wallet_quota"`
-	}
-	query := DB.Table("quota_data").
-		Select("user_id, " + workbenchWalletSelect + " AS wallet_quota").
-		Group("user_id")
-	if until > 0 {
-		if inclusive {
-			query = query.Where("created_at <= ?", until)
-		} else {
-			query = query.Where("created_at < ?", until)
-		}
-	}
-	if err := query.Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	for _, r := range rows {
-		result[r.UserID] = r.WalletQuota
-	}
-	return result, nil
 }
 
 // GetWorkbenchDailyConsumption 按 UTC 午夜_day_桶聚合（与渠道账单先例一致）。
@@ -352,30 +328,6 @@ func GetOrgNamesByIds(ids []int) (map[int]string, error) {
 	return names, nil
 }
 
-// GetWorkbenchTestGrantedCum 返回测试额度授予的累计map：grantStart 为 start 之前、
-// grantEnd 为 end 之前（含范围内）。只认未标记线下性质的用户调额（测试额度）。
-func GetWorkbenchTestGrantedCum(start, end int64) (grantStart, grantEnd map[int]int64, err error) {
-	grantStart = make(map[int]int64)
-	grantEnd = make(map[int]int64)
-	records, err := collectAdjustRecords(BillingScope{Mode: BillingScopeAll}, BillingScope{Mode: BillingScopeNone}, 0, end)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := attachQuotaAdjustMarks(records); err != nil {
-		return nil, nil, err
-	}
-	for _, r := range records {
-		if r.Source != BillingSourceUserAdjust || r.Mark != "" {
-			continue
-		}
-		grantEnd[r.UserId] += int64(r.Quota)
-		if start > 0 && r.CreatedAt < start {
-			grantStart[r.UserId] += int64(r.Quota)
-		}
-	}
-	return grantStart, grantEnd, nil
-}
-
 type WorkbenchRechargeSplit struct {
 	OnlineQuota     int64 `json:"online_quota"`
 	OfflineQuota    int64 `json:"offline_quota"`
@@ -482,7 +434,7 @@ type backfillBucketPaid struct {
 // 的历史数据。只复制日志已记录的事实，绝不为未配置折扣的模型造成本。
 // 幂等：按日志重算聚合后对匹配行 overwrite（非累加），重复运行收敛；option 标记 done 后跳过。
 // 企业归属：中继日志 other.org_id 直取；任务日志回查 tasks.private_data（结算时才有企业上下文）。
-// node_name 统一落 ''：历史日志不记节点，多节点部署会多出纯快照行，但各口径均为跨行 SUM，
+// node_name 统一落 ”：历史日志不记节点，多节点部署会多出纯快照行，但各口径均为跨行 SUM，
 // 总额不受影响（与一期上游回填一致）。
 func backfillQuotaDataPaidColumns() error {
 	var opt Option

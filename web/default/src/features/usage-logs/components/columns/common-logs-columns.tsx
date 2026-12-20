@@ -49,7 +49,9 @@ import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import {
   formatModelName,
+  fundingSourceLabelKey,
   getLogCharges,
+  getLogFundingSource,
   formatSubscriptionPoints,
   getFirstResponseTimeColor,
   getResponseTimeColor,
@@ -999,7 +1001,7 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
         const other = parseLogOther(log.other)
         // 订阅抵扣不走钱包折扣，原价/折扣两列对它没有意义。
         if (
-          other?.billing_source === 'subscription' ||
+          getLogFundingSource(log) === 'subscription' ||
           getLogCharges(log).subscriptionQuota > 0
         ) {
           return <span className='text-muted-foreground/60 text-xs'>-</span>
@@ -1023,7 +1025,7 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
         if (!isDisplayableLogType(log.type)) return null
 
         const other = parseLogOther(log.other)
-        if (other?.billing_source === 'subscription') {
+        if (getLogFundingSource(log) === 'subscription') {
           return <span className='text-muted-foreground/60 text-xs'>-</span>
         }
         return (
@@ -1055,6 +1057,39 @@ export function useCommonLogsColumns(scope: LogsScope): ColumnDef<UsageLog>[] {
         )
       },
       size: 150,
+    },
+
+    {
+      id: 'funding_source',
+      accessorFn: (log) => getLogFundingSource(log) ?? '',
+      header: t('Funding Source'),
+      cell: ({ row }) => {
+        const log = row.original
+        if (!isDisplayableLogType(log.type)) return null
+        const labelKey = fundingSourceLabelKey(getLogFundingSource(log))
+        if (!labelKey) {
+          return <span className='text-muted-foreground/60 text-xs'>—</span>
+        }
+        const testQuota = log.test_quota || 0
+        return (
+          <div className='flex flex-col gap-0.5'>
+            <StatusBadge
+              variant='neutral'
+              size='sm'
+              copyable={false}
+              className='-ml-1.5'
+            >
+              {t(labelKey)}
+            </StatusBadge>
+            {testQuota > 0 && (
+              <span className='text-muted-foreground font-mono text-[10px] tabular-nums'>
+                {formatLogQuota(testQuota)}
+              </span>
+            )}
+          </div>
+        )
+      },
+      size: 130,
     },
 
     {

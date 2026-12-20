@@ -3,12 +3,13 @@ package model
 import (
 	"errors"
 	"fmt"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"math"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/cachex"
@@ -815,9 +816,19 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 			return errors.New("余额不足")
 		}
 		if requiredQuota > 0 {
+			// 余额兑换订阅按普通钱包扣减处理：先扣测试额度、不足再扣余额池。
+			// 行已在事务内加锁，直接按快照拆分即可。
+			testUsed := user.TestQuota
+			if testUsed > requiredQuota {
+				testUsed = requiredQuota
+			}
+			if testUsed < 0 {
+				testUsed = 0
+			}
 			if err := tx.Model(&User{}).Where("id = ?", userId).
 				Updates(map[string]interface{}{
 					"quota":      gorm.Expr("quota - ?", requiredQuota),
+					"test_quota": gorm.Expr("test_quota - ?", testUsed),
 					"used_quota": gorm.Expr("used_quota + ?", requiredQuota),
 				}).Error; err != nil {
 				return err

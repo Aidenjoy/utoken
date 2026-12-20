@@ -21,16 +21,16 @@ func workbenchExtraTables(t *testing.T) {
 
 // TestWorkbenchConsumptionOrgCaliber 锁定企业口径：个人钱包 = quota−coupon−org_paid
 // （全部行，企业成员回落个人钱包归个人、池实付剔除）；企业池只认 org_paid；
-// 上游成本含企业池；时间范围按 created_at 收窄。
+// 上游成本含企业池；时间范围按 created_at 收窄；测试额度直接汇总 test_quota 原始列。
 func TestWorkbenchConsumptionOrgCaliber(t *testing.T) {
 	truncateTables(t)
 	hour := int64(1_700_000_000) - (int64(1_700_000_000) % 3600)
 	seed := []QuotaData{
-		{UserID: 1, OrgId: 0, Username: "u1", ModelName: "m1", CreatedAt: hour, UseGroup: "default", Quota: 1000, CouponQuota: 200, SubscriptionQuota: 50, Count: 3, UpstreamPaidQuota: 80},
+		{UserID: 1, OrgId: 0, Username: "u1", ModelName: "m1", CreatedAt: hour, UseGroup: "default", Quota: 1000, CouponQuota: 200, SubscriptionQuota: 50, TestQuota: 120, Count: 3, UpstreamPaidQuota: 80},
 		// 企业池实付：org_paid=400，个人钱包剔除。
 		{UserID: 1, OrgId: 7, Username: "u1", ModelName: "m1", CreatedAt: hour, UseGroup: "default", TokenID: 1, Quota: 400, OrgPaidQuota: 400, Count: 2, UpstreamPaidQuota: 30},
 		// 企业成员回落个人钱包：org7 但 org_paid=0，归个人钱包。
-		{UserID: 1, OrgId: 7, Username: "u1", ModelName: "m1", CreatedAt: hour, UseGroup: "default", TokenID: 2, Quota: 150, Count: 1, UpstreamPaidQuota: 10},
+		{UserID: 1, OrgId: 7, Username: "u1", ModelName: "m1", CreatedAt: hour, UseGroup: "default", TokenID: 2, Quota: 150, TestQuota: 30, Count: 1, UpstreamPaidQuota: 10},
 		{UserID: 2, OrgId: 0, Username: "u2", ModelName: "m1", CreatedAt: hour, UseGroup: "default", Quota: 500, SubscriptionQuota: 10, Count: 1},
 		{UserID: 1, OrgId: 0, Username: "u1", ModelName: "m1", CreatedAt: hour - 86400, UseGroup: "default", Quota: 999, Count: 9, UpstreamPaidQuota: 999},
 	}
@@ -48,6 +48,7 @@ func TestWorkbenchConsumptionOrgCaliber(t *testing.T) {
 	assert.Equal(t, WorkbenchConsumptionRow{
 		UserID: 1, WalletQuota: 950, CouponQuota: 200, SubscriptionQuota: 50,
 		OrgPaidQuota: 400, UpstreamPaidQuota: 120, RequestCount: 3, OrgRequestCount: 3,
+		TestQuota: 150,
 	}, byUser[1])
 	assert.Equal(t, WorkbenchConsumptionRow{
 		UserID: 2, WalletQuota: 500, SubscriptionQuota: 10, RequestCount: 1,
@@ -62,38 +63,13 @@ func TestWorkbenchConsumptionOrgCaliber(t *testing.T) {
 	assert.Equal(t, int64(1119), total)
 }
 
-// TestWorkbenchWalletUsedCumBoundaries 锁定累计差值法的两个边界：
-// start  exclusive（< until）、end inclusive（<= until）；0 表示无界/空。
-func TestWorkbenchWalletUsedCumBoundaries(t *testing.T) {
-	truncateTables(t)
-	require.NoError(t, DB.Create(&QuotaData{UserID: 1, CreatedAt: 100, Quota: 300, Count: 1}).Error)
-	require.NoError(t, DB.Create(&QuotaData{UserID: 1, CreatedAt: 200, Quota: 400, Count: 1}).Error)
-	require.NoError(t, DB.Create(&QuotaData{UserID: 1, OrgId: 7, CreatedAt: 200, Quota: 900, OrgPaidQuota: 900, Count: 1}).Error)
-
-	exclusive, err := GetWorkbenchWalletUsedCum(200, false)
-	require.NoError(t, err)
-	assert.Equal(t, int64(300), exclusive[1])
-
-	inclusive, err := GetWorkbenchWalletUsedCum(200, true)
-	require.NoError(t, err)
-	assert.Equal(t, int64(700), inclusive[1])
-
-	unbounded, err := GetWorkbenchWalletUsedCum(0, true)
-	require.NoError(t, err)
-	assert.Equal(t, int64(700), unbounded[1])
-
-	empty, err := GetWorkbenchWalletUsedCum(0, false)
-	require.NoError(t, err)
-	assert.Empty(t, empty)
-}
-
 // TestWorkbenchDailyConsumptionUTCBuckets 日桶必须按 UTC 午夜切分，
 // 跨本地时区不漂移；个人钱包剔除企业池实付，企业池单列。
 func TestWorkbenchDailyConsumptionUTCBuckets(t *testing.T) {
 	truncateTables(t)
 	day1 := int64(86400 * 100)
 	day2 := int64(86400 * 101)
-	require.NoError(t, DB.Create(&QuotaData{UserID: 1, CreatedAt: day1 + 23*3600, Quota: 100, CouponQuota: 40, Count: 1, UpstreamPaidQuota: 10}).Error)
+	require.NoError(t, DB.Create(&QuotaData{UserID: 1, CreatedAt: day1 + 23*3600, Quota: 100, CouponQuota: 40, TestQuota: 25, Count: 1, UpstreamPaidQuota: 10}).Error)
 	require.NoError(t, DB.Create(&QuotaData{UserID: 1, CreatedAt: day2 + 3600, Quota: 200, Count: 1, UpstreamPaidQuota: 20}).Error)
 	require.NoError(t, DB.Create(&QuotaData{UserID: 1, OrgId: 7, CreatedAt: day2 + 3600, Quota: 500, OrgPaidQuota: 500, Count: 1, UpstreamPaidQuota: 5}).Error)
 
@@ -103,10 +79,12 @@ func TestWorkbenchDailyConsumptionUTCBuckets(t *testing.T) {
 	assert.Equal(t, day1, rows[0].Day)
 	assert.Equal(t, int64(60), rows[0].WalletQuota)
 	assert.Equal(t, int64(40), rows[0].CouponQuota)
+	assert.Equal(t, int64(25), rows[0].TestQuota)
 	assert.Equal(t, int64(10), rows[0].UpstreamPaidQuota)
 	assert.Equal(t, day2, rows[1].Day)
 	assert.Equal(t, int64(200), rows[1].WalletQuota)
 	assert.Equal(t, int64(500), rows[1].OrgPaidQuota)
+	assert.Equal(t, int64(0), rows[1].TestQuota)
 	assert.Equal(t, int64(25), rows[1].UpstreamPaidQuota)
 }
 
@@ -162,22 +140,6 @@ func TestWorkbenchRechargeSplit(t *testing.T) {
 	assert.Equal(t, int64(0), split.TestQuota)
 	assert.Equal(t, int64(500), split.OfflineQuota)
 	assert.Equal(t, int64(1050), split.CashQuota())
-}
-
-// TestWorkbenchTestGrantedCum 锁定测试授予累计边界：grantStart 只含 start 之前，
-// grantEnd 含范围内；线下标记行不算测试额度。
-func TestWorkbenchTestGrantedCum(t *testing.T) {
-	truncateTables(t)
-	workbenchExtraTables(t)
-	seedWorkbenchAdjust(t, 500, "user.quota_add", 400, "", 1)
-	seedWorkbenchAdjust(t, 1500, "user.quota_add", 300, "", 1)
-	seedWorkbenchAdjust(t, 1600, "user.quota_add", 200, QuotaAdjustMarkOfflineRecharge, 1)
-	seedWorkbenchAdjust(t, 2500, "user.quota_add", 900, "", 1)
-
-	grantStart, grantEnd, err := GetWorkbenchTestGrantedCum(1000, 2000)
-	require.NoError(t, err)
-	assert.Equal(t, int64(400), grantStart[1])
-	assert.Equal(t, int64(700), grantEnd[1])
 }
 
 // TestBackfillQuotaDataUpstreamPaid 保护历史上游成本回填：只复制已有快照、

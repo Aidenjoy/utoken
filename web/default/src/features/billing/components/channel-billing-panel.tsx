@@ -33,6 +33,10 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { getChannels } from '@/features/channels/api'
 import { CompactDateTimeRangePicker } from '@/features/usage-logs/components/compact-date-time-range-picker'
+import {
+  LOG_FUNDING_SOURCES,
+  fundingSourceLabelKey,
+} from '@/features/usage-logs/lib/format'
 
 import { fetchChannelBillingModels } from '../api'
 import {
@@ -52,6 +56,8 @@ interface ChannelFilterDraft {
   channelSel: string[]
   modelSel: string[]
   modelType: string
+  /** 资金来源多选（logs.funding_source 真列），默认全部。 */
+  fundingSel: string[]
   start?: Date
   end?: Date
 }
@@ -64,6 +70,7 @@ function getDefaultDraft(): ChannelFilterDraft {
     channelSel: [BILLING_SCOPE_ALL],
     modelSel: [BILLING_SCOPE_ALL],
     modelType: '',
+    fundingSel: [BILLING_SCOPE_ALL],
     start,
     end,
   }
@@ -116,11 +123,26 @@ export function ChannelBillingPanel() {
     [modelOptions, t]
   )
 
+  // 资金来源筛选只读 logs.funding_source 真列：历史未清洗行为空串，不参与筛选。
+  const fundingScopeOptions = useMemo(
+    () => [
+      { value: BILLING_SCOPE_ALL, label: t('All') },
+      ...LOG_FUNDING_SOURCES.map((source) => ({
+        value: source,
+        label: t(fundingSourceLabelKey(source) ?? source),
+      })),
+    ],
+    [t]
+  )
+
   const filter = useMemo<ChannelBillingFilter>(
     () => ({
       channelSel: applied.channelSel,
       modelSel: applied.modelSel,
       modelType: applied.modelType,
+      fundingSources: applied.fundingSel.includes(BILLING_SCOPE_ALL)
+        ? []
+        : applied.fundingSel,
       start: applied.start
         ? Math.floor(applied.start.getTime() / 1000)
         : undefined,
@@ -180,6 +202,20 @@ export function ChannelBillingPanel() {
               <SelectItem value='video'>{t('Video Model')}</SelectItem>
             </SelectContent>
           </Select>
+
+          <MultiSelect
+            className='min-w-[160px] flex-1'
+            options={fundingScopeOptions}
+            selected={draft.fundingSel}
+            onChange={(values) =>
+              setDraft((current) => ({
+                ...current,
+                fundingSel: normalizeBillingScope(current.fundingSel, values),
+              }))
+            }
+            placeholder={t('Funding Source')}
+            maxVisibleChips={2}
+          />
 
           <CompactDateTimeRangePicker
             start={draft.start}

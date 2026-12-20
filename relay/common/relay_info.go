@@ -181,6 +181,11 @@ type RelayInfo struct {
 	SubscriptionPlanTitle string
 	// CouponId is the coupons.id used when BillingSource == "coupon"
 	CouponId int
+	// WalletTestConsumed / WalletBalanceConsumed 是本次请求钱包扣减在
+	// 「测试额度」与「余额」两个子池间的累计拆分（均为非负），供消费日志
+	// 写入时直接落 funding_source + test_quota，不必事后推算。
+	WalletTestConsumed    int
+	WalletBalanceConsumed int
 	// RequestId is used for idempotent pre-consume/refund
 	RequestId string
 	// SubscriptionAmountTotal / SubscriptionAmountUsedAfterPreConsume are used to compute remaining in logs.

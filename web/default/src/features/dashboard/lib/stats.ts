@@ -42,7 +42,14 @@ export function calculateDashboardStats(data: QuotaDataItem[]) {
       totalCount: acc.totalCount + (Number(item.count) || 0),
       totalTokens: acc.totalTokens + (Number(item.token_used) || 0),
       totalCoupon: acc.totalCoupon + (Number(item.coupon_quota) || 0),
+      totalTest: acc.totalTest + (Number(item.test_quota) || 0),
     }),
-    { totalQuota: 0, totalCount: 0, totalTokens: 0, totalCoupon: 0 }
+    {
+      totalQuota: 0,
+      totalCount: 0,
+      totalTokens: 0,
+      totalCoupon: 0,
+      totalTest: 0,
+    }
   )
 }
