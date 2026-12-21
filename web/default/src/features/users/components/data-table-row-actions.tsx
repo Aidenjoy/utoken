@@ -368,87 +368,106 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         </DropdownMenuItem>
       </DataTableRowActionMenu>
 
-      <ConfirmDialog
-        open={resetPasskeyOpen}
-        onOpenChange={setResetPasskeyOpen}
-        title={t('Reset Passkey')}
-        desc={t(
-          'Reset Passkey for {{username}}? The user will need to register a new Passkey before using passwordless login.',
-          { username: user.username }
-        )}
-        confirmText={t('Reset Passkey')}
-        handleConfirm={handleResetPasskey}
-      />
+      {/* 弹窗只在打开时挂载：列表每行都带这套操作，常驻 9 个弹窗组件（含表单与查询订阅）会让整表渲染明显变慢。 */}
+      {resetPasskeyOpen && (
+        <ConfirmDialog
+          open={resetPasskeyOpen}
+          onOpenChange={setResetPasskeyOpen}
+          title={t('Reset Passkey')}
+          desc={t(
+            'Reset Passkey for {{username}}? The user will need to register a new Passkey before using passwordless login.',
+            { username: user.username }
+          )}
+          confirmText={t('Reset Passkey')}
+          handleConfirm={handleResetPasskey}
+        />
+      )}
 
-      <ConfirmDialog
-        open={resetTwoFAOpen}
-        onOpenChange={setResetTwoFAOpen}
-        title={t('Reset Two-Factor Authentication')}
-        desc={t(
-          'Reset 2FA for {{username}}? The user must set up 2FA again to continue using it.',
-          { username: user.username }
-        )}
-        confirmText={t('Reset 2FA')}
-        handleConfirm={handleResetTwoFA}
-      />
+      {resetTwoFAOpen && (
+        <ConfirmDialog
+          open={resetTwoFAOpen}
+          onOpenChange={setResetTwoFAOpen}
+          title={t('Reset Two-Factor Authentication')}
+          desc={t(
+            'Reset 2FA for {{username}}? The user must set up 2FA again to continue using it.',
+            { username: user.username }
+          )}
+          confirmText={t('Reset 2FA')}
+          handleConfirm={handleResetTwoFA}
+        />
+      )}
 
-      <UserBindingDialog
-        open={bindingDialogOpen}
-        onOpenChange={setBindingDialogOpen}
-        userId={user.id}
-        onUnbindSuccess={triggerRefresh}
-      />
+      {bindingDialogOpen && (
+        <UserBindingDialog
+          open={bindingDialogOpen}
+          onOpenChange={setBindingDialogOpen}
+          userId={user.id}
+          onUnbindSuccess={triggerRefresh}
+        />
+      )}
 
-      <UserSubscriptionsDialog
-        open={subscriptionsDialogOpen}
-        onOpenChange={setSubscriptionsDialogOpen}
-        user={{ id: user.id, username: user.username }}
-        onSuccess={triggerRefresh}
-      />
+      {subscriptionsDialogOpen && (
+        <UserSubscriptionsDialog
+          open={subscriptionsDialogOpen}
+          onOpenChange={setSubscriptionsDialogOpen}
+          user={{ id: user.id, username: user.username }}
+          onSuccess={triggerRefresh}
+        />
+      )}
 
-      <UserCouponsDialog
-        open={couponsDialogOpen}
-        onOpenChange={setCouponsDialogOpen}
-        user={{ id: user.id, username: user.username }}
-        onSuccess={triggerRefresh}
-      />
+      {couponsDialogOpen && (
+        <UserCouponsDialog
+          open={couponsDialogOpen}
+          onOpenChange={setCouponsDialogOpen}
+          user={{ id: user.id, username: user.username }}
+          onSuccess={triggerRefresh}
+        />
+      )}
 
-      <UserApiKeysDialog
-        open={apiKeysDialogOpen}
-        onOpenChange={setApiKeysDialogOpen}
-        user={{ id: user.id, username: user.username }}
-      />
+      {apiKeysDialogOpen && (
+        <UserApiKeysDialog
+          open={apiKeysDialogOpen}
+          onOpenChange={setApiKeysDialogOpen}
+          user={{ id: user.id, username: user.username }}
+        />
+      )}
 
-      <UserEmailBindDialog
-        open={emailBindOpen}
-        onOpenChange={setEmailBindOpen}
-        user={{ id: user.id, username: user.username }}
-        onSuccess={triggerRefresh}
-      />
+      {emailBindOpen && (
+        <UserEmailBindDialog
+          open={emailBindOpen}
+          onOpenChange={setEmailBindOpen}
+          user={{ id: user.id, username: user.username }}
+          onSuccess={triggerRefresh}
+        />
+      )}
 
-      <UserAgentBindDialog
-        open={agentBindOpen}
-        onOpenChange={setAgentBindOpen}
-        user={{
-          id: user.id,
-          username: user.username,
-          display_name: user.display_name,
-          agent_id: user.agent_id,
-          agent_username: user.agent_username,
-        }}
-        onSuccess={triggerRefresh}
-      />
+      {agentBindOpen && (
+        <UserAgentBindDialog
+          open={agentBindOpen}
+          onOpenChange={setAgentBindOpen}
+          user={{
+            id: user.id,
+            username: user.username,
+            display_name: user.display_name,
+            agent_id: user.agent_id,
+            agent_username: user.agent_username,
+          }}
+          onSuccess={triggerRefresh}
+        />
+      )}
 
-      <UserModelDiscountDialog
-        open={discountDialogOpen}
-        onOpenChange={setDiscountDialogOpen}
-        user={{
-          id: user.id,
-          username: user.username,
-          display_name: user.display_name,
-        }}
-        onSuccess={triggerRefresh}
-      />
+      {discountDialogOpen && (
+        <UserModelDiscountDialog
+          open={discountDialogOpen}
+          onOpenChange={setDiscountDialogOpen}
+          user={{
+            id: user.id,
+            username: user.username,
+            display_name: user.display_name,
+          }}
+          onSuccess={triggerRefresh}
+        />
+      )}
     </div>
   )
 }
