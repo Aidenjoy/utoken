@@ -235,10 +235,14 @@ func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
 	slowTask := seedPollingTask(t, slowChannelID, "task_public_slow", "upstream_slow_1")
 	fastFirst := seedPollingTask(t, fastChannelID, "task_public_fast_1", "upstream_fast_parallel_1")
 	fastSecond := seedPollingTask(t, fastChannelID, "task_public_fast_2", "upstream_fast_parallel_2")
+	// 轮询协程会用 GORM 改写这些 *model.Task，断言里不能再并发读它们的字段。
+	slowUpstreamID := slowTask.GetUpstreamTaskID()
+	fastFirstUpstreamID := fastFirst.GetUpstreamTaskID()
+	fastSecondUpstreamID := fastSecond.GetUpstreamTaskID()
 
 	adaptor := &taskPollingFetchAdaptor{
 		fetched:      make(chan string, 4),
-		blockTaskID:  slowTask.GetUpstreamTaskID(),
+		blockTaskID:  slowUpstreamID,
 		blockStarted: make(chan struct{}),
 		releaseBlock: make(chan struct{}),
 	}
@@ -257,16 +261,16 @@ func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
 	gopool.Go(func() {
 		errCh <- UpdateVideoTasks(context.Background(), constant.TaskPlatform("kling"), map[int][]string{
 			slowChannelID: {
-				slowTask.GetUpstreamTaskID(),
+				slowUpstreamID,
 			},
 			fastChannelID: {
-				fastFirst.GetUpstreamTaskID(),
-				fastSecond.GetUpstreamTaskID(),
+				fastFirstUpstreamID,
+				fastSecondUpstreamID,
 			},
 		}, map[string]*model.Task{
-			slowTask.GetUpstreamTaskID():   slowTask,
-			fastFirst.GetUpstreamTaskID():  fastFirst,
-			fastSecond.GetUpstreamTaskID(): fastSecond,
+			slowUpstreamID:       slowTask,
+			fastFirstUpstreamID:  fastFirst,
+			fastSecondUpstreamID: fastSecond,
 		})
 	})
 
@@ -279,16 +283,16 @@ func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
 	require.Eventually(t, func() bool {
 		fetchedTaskIDs := adaptor.fetchedTaskIDs()
 		return len(fetchedTaskIDs) == 2 &&
-			fetchedTaskIDs[0] == fastFirst.GetUpstreamTaskID() &&
-			fetchedTaskIDs[1] == fastSecond.GetUpstreamTaskID()
+			fetchedTaskIDs[0] == fastFirstUpstreamID &&
+			fetchedTaskIDs[1] == fastSecondUpstreamID
 	}, 500*time.Millisecond, 10*time.Millisecond)
 
 	releaseBlockedTask()
 	require.NoError(t, <-errCh)
 	assert.ElementsMatch(t, []string{
-		slowTask.GetUpstreamTaskID(),
-		fastFirst.GetUpstreamTaskID(),
-		fastSecond.GetUpstreamTaskID(),
+		slowUpstreamID,
+		fastFirstUpstreamID,
+		fastSecondUpstreamID,
 	}, adaptor.fetchedTaskIDs())
 }
 
@@ -714,7 +718,13 @@ func TestSweepTimedOutTasks404KeepsUnresolvedNoRefund(t *testing.T) {
 	truncate(t)
 	setSweepTestConfig(t, 1, 30, 168)
 
-	const (userID = 9411; tokenID = 9412; channelID = 9413; initQuota = 20000; preConsumed = 3000)
+	const (
+		userID      = 9411
+		tokenID     = 9412
+		channelID   = 9413
+		initQuota   = 20000
+		preConsumed = 3000
+	)
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-sweep-404", initQuota)
 	seedChannel(t, channelID)
@@ -746,7 +756,13 @@ func TestSweepTimedOutTasksCapsToUnresolvedNoRefund(t *testing.T) {
 	truncate(t)
 	setSweepTestConfig(t, 1, 30, 1) // 硬上限 1 小时
 
-	const (userID = 9421; tokenID = 9422; channelID = 9423; initQuota = 20000; preConsumed = 3000)
+	const (
+		userID      = 9421
+		tokenID     = 9422
+		channelID   = 9423
+		initQuota   = 20000
+		preConsumed = 3000
+	)
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-sweep-cap", initQuota)
 	seedChannel(t, channelID)
@@ -780,7 +796,13 @@ func TestSweepTimedOutTasksFlagsWhenChannelDeleted(t *testing.T) {
 	truncate(t)
 	setSweepTestConfig(t, 1, 30, 168)
 
-	const (userID = 9431; tokenID = 9432; channelID = 9433; initQuota = 20000; preConsumed = 3000)
+	const (
+		userID      = 9431
+		tokenID     = 9432
+		channelID   = 9433
+		initQuota   = 20000
+		preConsumed = 3000
+	)
 	seedUser(t, userID, initQuota)
 	seedToken(t, tokenID, userID, "sk-sweep-nochannel", initQuota)
 	// 故意不 seedChannel：模拟渠道已被删除
