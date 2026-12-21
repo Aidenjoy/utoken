@@ -247,18 +247,16 @@ func (p *BaiduDataBuilderProtocol) Query(assetID string) (*QueryResult, error) {
 	if preview == "" {
 		preview = result.URL
 	}
+	errCode := ""
 	errMsg := ""
 	if result.Error != nil {
+		errCode = strings.TrimSpace(result.Error.Code)
 		errMsg = strings.TrimSpace(result.Error.Message)
 		if errMsg == "" {
-			errMsg = strings.TrimSpace(result.Error.Code)
+			errMsg = errCode
 		}
 	}
-	return &QueryResult{
-		Status:     NormalizeUpstreamStatus(result.Status),
-		PreviewURL: preview,
-		ErrorMsg:   errMsg,
-	}, nil
+	return assetQueryResult(result.Status, preview, errCode, errMsg), nil
 }
 
 // call 执行一次素材库 Action 请求并把结果解析到 out。

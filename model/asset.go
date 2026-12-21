@@ -22,6 +22,10 @@ const (
 	AssetStatusFailed  = "failed"
 )
 
+// AssetFailedRecheckSeconds failed 素材的低频复查间隔：上游瞬时故障曾把素材误标 failed，
+// 恢复后必须能自愈，但终态失败也不该高频重查。
+const AssetFailedRecheckSeconds = 600
+
 // Asset 虚拟人像素材库记录。素材 ID 只在上传它的渠道上游有效，
 // 因此素材与「用户 × 渠道」绑定；视频任务引用 asset://<AssetID> 时
 // 由 Distribute 中间件强制锁定到 ChannelID 对应渠道转发。

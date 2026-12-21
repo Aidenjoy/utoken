@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,9 @@ type ArkOfficialProtocol struct {
 	signHost string
 	// signPath 覆写签名规范请求中的 URI 路径（如 "/assets/"）。空时用 URL.Path。
 	signPath string
+	// retryDelays 写操作遇限流/503 时的退避序列；空时用 arkDefaultRetryDelays。
+	// 单独留字段是为了让测试能把退避压到毫秒级。
+	retryDelays []time.Duration
 }
 
 const (
@@ -47,7 +51,14 @@ const (
 	arkDefaultAssetGroupName = "new-api-assets"
 	// arkDefaultGroupType 自动建默认组时使用的组类型（与官方缺省一致）。
 	arkDefaultGroupType = "AIGC"
+	// arkMaxRetryAfterDelay 上游 Retry-After 的封顶值：上游可能要求等几十秒，
+	// 素材请求不能因此把调用线程占住，超出封顶就按封顶等。
+	arkMaxRetryAfterDelay = 2 * time.Second
 )
+
+// arkDefaultRetryDelays 写操作遇限流/503 时的退避序列。
+// 上游限流必须由平台自己扛下：直接回给下游等于让客户永远创建不成功。
+var arkDefaultRetryDelays = []time.Duration{300 * time.Millisecond, 800 * time.Millisecond, 2 * time.Second}
 
 // normalizeAssetEndpoint 归一化渠道配置的方舟兼容素材网关地址。
 // 留空返回 ""，由 call() 回退到火山官方默认地址；非空则要求是带 host 的绝对 URL。
@@ -274,23 +285,70 @@ func (p *ArkOfficialProtocol) Query(assetID string) (*QueryResult, error) {
 			errMsg = errCode
 		}
 	}
-	return &QueryResult{
-		Status:     NormalizeUpstreamStatus(result.Status),
-		PreviewURL: preview,
-		ErrorCode:  errCode,
-		ErrorMsg:   errMsg,
-	}, nil
+	// 素材级错误只有内容类终态（尺寸/帧率/编码不合规）才落 failed；
+	// 网关把上游 503 之类的瞬时故障挂到素材上时必须保持 pending，等下一轮复查自愈。
+	return assetQueryResult(result.Status, preview, errCode, errMsg), nil
 }
 
-// call 执行一次请求并把 Result 解析到 out；鉴权方式按 asset_auth_mode 分支。
+// call 执行请求并把 Result 解析到 out；写操作遇限流/503 时按退避内部重试。
+// 鉴权方式按 asset_auth_mode 分支。
 func (p *ArkOfficialProtocol) call(action string, body []byte, out any) error {
+	delays := p.retryDelays
+	if len(delays) == 0 {
+		delays = arkDefaultRetryDelays
+	}
+	for attempt := 0; ; attempt++ {
+		err, retryAfter := p.callOnce(action, body, out)
+		if err == nil {
+			return nil
+		}
+		// 读路径不重试：GetAsset 的失败本来就被降级为 pending，重试只会拖慢列表/详情响应。
+		if action == arkActionGetAsset || attempt >= len(delays) || !retryableRequestError(err) {
+			return err
+		}
+		delay := delays[attempt]
+		if retryAfter > 0 {
+			delay = retryAfter
+		}
+		time.Sleep(delay)
+	}
+}
+
+// parseRetryAfter 解析上游 Retry-After（秒数或 HTTP 日期），并封顶到 arkMaxRetryAfterDelay。
+func parseRetryAfter(header string) time.Duration {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(header); err == nil {
+		if seconds <= 0 {
+			return 0
+		}
+		if delay := time.Duration(seconds) * time.Second; delay < arkMaxRetryAfterDelay {
+			return delay
+		}
+		return arkMaxRetryAfterDelay
+	}
+	if deadline, err := http.ParseTime(header); err == nil {
+		if delay := time.Until(deadline); delay > 0 {
+			if delay < arkMaxRetryAfterDelay {
+				return delay
+			}
+			return arkMaxRetryAfterDelay
+		}
+	}
+	return 0
+}
+
+// callOnce 执行单次请求；返回错误与上游要求的下次重试等待时长（无要求时为 0）。
+func (p *ArkOfficialProtocol) callOnce(action string, body []byte, out any) (error, time.Duration) {
 	endpoint := p.endpoint
 	if endpoint == "" {
 		endpoint = arkOfficialDefaultEndpoint
 	}
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return fmt.Errorf("invalid ark official endpoint: %w", err)
+		return fmt.Errorf("invalid ark official endpoint: %w", err), 0
 	}
 	query := map[string]string{
 		"Action":  action,
@@ -302,7 +360,7 @@ func (p *ArkOfficialProtocol) call(action string, body []byte, out any) error {
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
 	if err != nil {
-		return err
+		return err, 0
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
@@ -346,19 +404,20 @@ func (p *ArkOfficialProtocol) call(action string, body []byte, out any) error {
 
 	client, err := httpClient(p.cfg.Proxy)
 	if err != nil {
-		return err
+		return err, 0
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return fmt.Errorf("asset request failed: %w", err)
+		return fmt.Errorf("asset request failed: %w", err), 0
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return err
+		return err, 0
 	}
 	if resp.StatusCode != http.StatusOK {
-		return &UpstreamError{Protocol: "ark_official", Action: action, Status: resp.StatusCode, Message: truncate(respBody)}
+		return &UpstreamError{Protocol: "ark_official", Action: action, Status: resp.StatusCode, Message: truncate(respBody)},
+			parseRetryAfter(resp.Header.Get("Retry-After"))
 	}
 
 	var envelope struct {
@@ -372,20 +431,20 @@ func (p *ArkOfficialProtocol) call(action string, body []byte, out any) error {
 		Result jsonRaw `json:"Result"`
 	}
 	if err := common.Unmarshal(respBody, &envelope); err != nil {
-		return fmt.Errorf("parse %s response failed: %w, body: %s", action, err, truncate(respBody))
+		return fmt.Errorf("parse %s response failed: %w, body: %s", action, err, truncate(respBody)), 0
 	}
 	if envelope.ResponseMetadata.Error != nil {
 		e := envelope.ResponseMetadata.Error
 		// HTTP 200 但信封携带业务错误：真实状态由 C 系列错误码承载，Status 留 0，
 		// 交给 Terminal() 从 Code 解析（如 C400999 → 400 → 终端错误）。
-		return &UpstreamError{Protocol: "ark_official", Action: action, Code: e.Code, Message: e.Message}
+		return &UpstreamError{Protocol: "ark_official", Action: action, Code: e.Code, Message: e.Message}, 0
 	}
 	if out != nil {
 		if err := common.Unmarshal(envelope.Result, out); err != nil {
-			return fmt.Errorf("parse %s result failed: %w, body: %s", action, err, truncate(respBody))
+			return fmt.Errorf("parse %s result failed: %w, body: %s", action, err, truncate(respBody)), 0
 		}
 	}
-	return nil
+	return nil, 0
 }
 
 // jsonRaw 延迟解析 Result 字段。

@@ -131,10 +131,7 @@ func (p *RelayProtocol) Query(assetID string) (*QueryResult, error) {
 		}
 		return nil, upErr
 	}
-	return &QueryResult{
-		Status:     NormalizeUpstreamStatus(resp.Data.Status),
-		PreviewURL: resp.Data.URL,
-	}, nil
+	return assetQueryResult(resp.Data.Status, resp.Data.URL, "", ""), nil
 }
 
 // newRequest 构造带超时的请求；cancel 由调用方在请求完成后调用。

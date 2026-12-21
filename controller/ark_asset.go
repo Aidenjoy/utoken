@@ -144,6 +144,17 @@ func arkErr(c *gin.Context, action, region string, httpStatus int, code, msg str
 	c.JSON(httpStatus, assetrelay.OfficialErrorEnvelope(action, region, httpStatus, code, msg))
 }
 
+// arkUpstreamErr 把上游失败翻译成对外错误：瞬时故障（限流/5xx/网络抖动）回 503 且不透传
+// 上游原文，让下游按可重试处理，而不是把一次抖动当成素材报废；其余保持 502 + 上游原文。
+func arkUpstreamErr(c *gin.Context, action, region string, err error) {
+	if assetrelay.IsTransientUpstreamFailure(err) {
+		arkErr(c, action, region, http.StatusServiceUnavailable, "ServiceUnavailable",
+			"upstream asset service is temporarily unavailable, please retry later")
+		return
+	}
+	arkErr(c, action, region, http.StatusBadGateway, "UpstreamError", err.Error())
+}
+
 func arkDeref(p *string) string {
 	if p == nil {
 		return ""
@@ -276,7 +287,7 @@ func newArkAssetItem(a *model.Asset) arkAssetItem {
 		Status:      arkOfficialStatus(a.Status),
 		Moderation:  arkModeration{Strategy: arkModerationStrategyDefault},
 	}
-	if a.Status == model.AssetStatusFailed || a.ErrorMsg != "" {
+	if a.Status == model.AssetStatusFailed {
 		code := a.ErrorCode
 		if code == "" {
 			code = "AssetProcessingFailed"
@@ -550,7 +561,7 @@ func arkCreateAssetGroup(c *gin.Context, action, region string, userId int, body
 		groupID, err = mgmt.CreateAssetGroup(name, description, groupType, projectName)
 		if err != nil {
 			common.SysError(fmt.Sprintf("[ArkAsset] CreateAssetGroup upstream failed (user=%d, channel=%d): %v", userId, channel.Id, err))
-			arkErr(c, action, region, http.StatusBadGateway, "UpstreamError", err.Error())
+			arkUpstreamErr(c, action, region, err)
 			return
 		}
 	} else {
@@ -619,7 +630,7 @@ func arkCreateAsset(c *gin.Context, action, region string, userId int, body []by
 			res, err = mgmt.CreateAssetInGroup(groupID, assetURL, assetType, name, projectName)
 			if err != nil {
 				common.SysError(fmt.Sprintf("[ArkAsset] CreateAsset upstream failed (user=%d, channel=%d, group=%s): %v", userId, group.ChannelID, groupID, err))
-				arkErr(c, action, region, http.StatusBadGateway, "UpstreamError", err.Error())
+				arkUpstreamErr(c, action, region, err)
 				return
 			}
 		} else {
@@ -637,7 +648,7 @@ func arkCreateAsset(c *gin.Context, action, region string, userId int, body []by
 			res, err = proto.Upload(assetrelay.UploadRequest{URL: assetURL, AssetType: assetType, Name: name})
 			if err != nil {
 				common.SysError(fmt.Sprintf("[ArkAsset] CreateAsset upload failed (user=%d, channel=%d): %v", userId, ch.Id, err))
-				arkErr(c, action, region, http.StatusBadGateway, "UpstreamError", err.Error())
+				arkUpstreamErr(c, action, region, err)
 				return
 			}
 		}
@@ -661,7 +672,7 @@ func arkCreateAsset(c *gin.Context, action, region string, userId int, body []by
 		res, err = proto.Upload(assetrelay.UploadRequest{URL: assetURL, AssetType: assetType, Name: name})
 		if err != nil {
 			common.SysError(fmt.Sprintf("[ArkAsset] CreateAsset upload failed (user=%d, channel=%d): %v", userId, channel.Id, err))
-			arkErr(c, action, region, http.StatusBadGateway, "UpstreamError", err.Error())
+			arkUpstreamErr(c, action, region, err)
 			return
 		}
 		// 未指定组时用上游返回的 GroupId（可能为空）。
@@ -747,8 +758,9 @@ func arkListAssets(c *gin.Context, action, region string, userId int, body []byt
 		arkErr(c, action, region, http.StatusInternalServerError, "InternalError", err.Error())
 		return
 	}
-	// 本地优先：仅对结果中的 pending 项向上游刷新状态（防抖 10s，见 refreshPendingAssets）。
-	refreshPendingAssets(assets)
+	// 本地优先：只对结果里的 pending 项（10s 防抖）与 failed 项（10 分钟低频复查）向上游刷新，
+	// 见 refreshAssetStatuses。
+	refreshAssetStatuses(assets)
 	// 预览转存涉及跨境下载，走后台不阻塞列表响应。
 	backgroundRefreshAssets(assets)
 	items := make([]arkAssetItem, 0, len(assets))
@@ -788,7 +800,7 @@ func arkGetAsset(c *gin.Context, action, region string, userId int, body []byte)
 		return
 	}
 	a := assets[0]
-	refreshPendingAssets([]*model.Asset{a})
+	refreshAssetStatuses([]*model.Asset{a})
 	backgroundRefreshAssets([]*model.Asset{a})
 	arkOK(c, action, region, newArkAssetItem(a))
 }
@@ -842,7 +854,7 @@ func arkUpdateAsset(c *gin.Context, action, region string, userId int, body []by
 	if mgmtErr == nil {
 		if err := mgmt.UpdateAsset(id, name, projectName); err != nil {
 			common.SysError(fmt.Sprintf("[ArkAsset] UpdateAsset upstream failed (user=%d, upstream_id=%s): %v", userId, id, err))
-			arkErr(c, action, region, http.StatusBadGateway, "UpstreamError", err.Error())
+			arkUpstreamErr(c, action, region, err)
 			return
 		}
 	} else {
@@ -881,7 +893,7 @@ func arkUpdateAssetGroup(c *gin.Context, action, region string, userId int, body
 	if mgmtErr == nil {
 		if err := mgmt.UpdateAssetGroup(id, name, description, projectName); err != nil {
 			common.SysError(fmt.Sprintf("[ArkAsset] UpdateAssetGroup upstream failed (user=%d, group=%s): %v", userId, id, err))
-			arkErr(c, action, region, http.StatusBadGateway, "UpstreamError", err.Error())
+			arkUpstreamErr(c, action, region, err)
 			return
 		}
 	} else {

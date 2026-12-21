@@ -1,7 +1,9 @@
 package asset
 
 import (
+	"context"
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -111,4 +113,129 @@ func terminalFailureResult(err error) *QueryResult {
 		return &QueryResult{Status: model.AssetStatusFailed, ErrorCode: upErr.Code, ErrorMsg: upErr.UserMessage()}
 	}
 	return nil
+}
+
+// transientAssetErrorKeywords 是上游把平台/网关级故障写进素材记录或错误信封时的特征词。
+// 网关侧常把「建组时上游 503」这类故障直接挂到素材上（Code=UpstreamError），必须靠文案
+// 特征识别出来，否则会被当成素材本身不合规而永久判死。
+// 只收平台级故障：素材自身的处理失败（如下载源文件超时、尺寸不合规）重试也不会成功，
+// 必须保持 failed 并把原因透给用户，不能让素材无限期停在 pending。
+var transientAssetErrorKeywords = []string{
+	"serviceunavailable",
+	"service unavailable",
+	"service temporarily",
+	"temporarily unavailable",
+	"upstreamerror",
+	"upstream error",
+	"internalerror",
+	"internal error",
+	"internalservice",
+	"internal service",
+	"throttl",
+	"rate limit",
+	"ratelimit",
+	"too many requests",
+	"overloaded",
+	"bad gateway",
+	"gateway timeout",
+}
+
+// IsTransientAssetError 判断上游给出的素材级错误码/文案是否属于基础设施类瞬时故障。
+// 这类错误与素材内容无关（限流、5xx、超时、网关内部异常），既不能把素材判为永久失败，
+// 也不能原样回给下游——否则客户会把一次上游抖动当成素材报废并删掉它。
+func IsTransientAssetError(code, message string) bool {
+	if status := httpStatusFromArkCode(code); status == http.StatusRequestTimeout ||
+		status == http.StatusTooManyRequests || status >= http.StatusInternalServerError {
+		return true
+	}
+	haystack := strings.ToLower(strings.TrimSpace(code) + " " + strings.TrimSpace(message))
+	if haystack == "" {
+		return false
+	}
+	for _, keyword := range transientAssetErrorKeywords {
+		if strings.Contains(haystack, keyword) {
+			return true
+		}
+	}
+	return false
+}
+
+// Transient 报告该错误是否属于平台应自行扛下的瞬时故障（限流、5xx、超时、网络抖动）。
+// 与 Terminal() 互补：Terminal 只认内容类拒绝，其余一律不当成素材永久失败；
+// Transient 进一步回答「这次失败要不要对外说成可重试的 503」。
+func (e *UpstreamError) Transient() bool {
+	switch status := e.effectiveStatus(); {
+	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity:
+		return false
+	case status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= http.StatusInternalServerError:
+		return true
+	}
+	return IsTransientAssetError(e.Code, e.Message)
+}
+
+// Retryable 报告平台是否应当原样重试该请求。仅覆盖「上游明确未受理」的错误
+// （429/503 与限流类错误码）；结果不确定的超时不重试，避免在上游重复创建素材。
+func (e *UpstreamError) Retryable() bool {
+	switch e.effectiveStatus() {
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		return true
+	}
+	return isThrottlingError(e.Code, e.Message)
+}
+
+// isThrottlingError 识别限流语义：错误码或文案里带限流特征。
+func isThrottlingError(code, message string) bool {
+	haystack := strings.ToLower(strings.TrimSpace(code) + " " + strings.TrimSpace(message))
+	for _, keyword := range []string{"throttl", "rate limit", "ratelimit", "too many requests"} {
+		if strings.Contains(haystack, keyword) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsTransientUpstreamFailure 供控制层判断：这次上游失败是否属于平台应自行扛下的瞬时故障。
+// 命中时对外回 503（可重试），且不透传上游原文。
+func IsTransientUpstreamFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	var upErr *UpstreamError
+	if errors.As(err, &upErr) {
+		return upErr.Transient()
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr)
+}
+
+// retryableRequestError 报告平台是否应原样重试：上游明确未受理（429/503/限流码），
+// 或连接层失败（请求未被上游受理）。超时结果不确定，不重试，避免上游重复创建素材。
+func retryableRequestError(err error) bool {
+	var upErr *UpstreamError
+	if errors.As(err, &upErr) {
+		return upErr.Retryable()
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		// 连接层失败说明请求未被上游受理，可安全重试；超时结果不确定，
+		// 重试可能在上游重复创建素材。
+		return !netErr.Timeout()
+	}
+	return false
+}
+
+// assetQueryResult 汇总各协议 Query 的共性：素材级错误只有在明确的内容类终态下才落
+// failed 并透出原因；基础设施类瞬时错误一律保持 pending 且不写错误字段，等下一轮复查自愈。
+func assetQueryResult(status, previewURL, errCode, errMsg string) *QueryResult {
+	normalized := NormalizeUpstreamStatus(status)
+	if normalized != model.AssetStatusFailed {
+		return &QueryResult{Status: normalized, PreviewURL: previewURL}
+	}
+	if IsTransientAssetError(errCode, errMsg) {
+		return &QueryResult{Status: model.AssetStatusPending, PreviewURL: previewURL}
+	}
+	return &QueryResult{Status: model.AssetStatusFailed, PreviewURL: previewURL, ErrorCode: errCode, ErrorMsg: errMsg}
 }

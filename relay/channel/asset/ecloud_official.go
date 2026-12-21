@@ -161,11 +161,7 @@ func (p *EcloudOfficialProtocol) Query(assetID string) (*QueryResult, error) {
 		}
 		return nil, err
 	}
-	return &QueryResult{
-		Status:     NormalizeUpstreamStatus(detail.Status),
-		PreviewURL: detail.AssetURL,
-		ErrorMsg:   detail.ErrorMessage,
-	}, nil
+	return assetQueryResult(detail.Status, detail.AssetURL, "", detail.ErrorMessage), nil
 }
 
 // 网关把 Timestamp 当作北京时间墙钟比对（真实 AK/SK 实测：北京墙钟恒通过、

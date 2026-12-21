@@ -180,7 +180,7 @@ func DirectorGetEntityAssetList(c *gin.Context) {
 		assets = append(assets, a)
 		assetByKey[m.ID] = a.Status
 	}
-	refreshPendingAssets(assets)
+	refreshAssetStatuses(assets)
 	// 预览转存涉及跨境下载，走后台不阻塞列表响应。
 	backgroundRefreshAssets(assets)
 	statusByAsset := make(map[string]string, len(assets))

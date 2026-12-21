@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -602,7 +603,7 @@ func TestRelayArkAssetAction_ListAssetsStatusMapping(t *testing.T) {
 	const owner, other = 300, 400
 	insertArkAsset(t, owner, 911, "asset-active", "grp", "a", model.AssetStatusActive)
 	insertArkAsset(t, owner, 912, "asset-failed", "grp", "b", model.AssetStatusFailed)
-	// pending 素材会触发 refreshPendingAssets，但渠道 913 不存在 → 刷新空转 → 仍为 Processing。
+	// pending 素材会触发 refreshAssetStatuses，但渠道 913 不存在 → 刷新空转 → 仍为 Processing。
 	insertArkAsset(t, owner, 913, "asset-pending", "grp", "c", model.AssetStatusPending)
 	insertArkAsset(t, other, 914, "asset-other", "grp", "d", model.AssetStatusActive)
 	require.NoError(t, (&model.AssetGroup{UserID: owner, ChannelID: 911, GroupID: "grp", Name: "grp"}).Insert())
@@ -761,4 +762,87 @@ func TestBestEffortDeleteUpstreamAssetRelay(t *testing.T) {
 	assert.Equal(t, http.MethodDelete, gotMethod)
 	assert.Equal(t, "/api/assets/asset-relay", gotPath)
 	assert.Equal(t, "Bearer relay-secret", gotAuth)
+}
+
+// newArkOfficialChannel 建一个方舟官方协议渠道，素材网关指向给定的测试上游。
+func newArkOfficialChannel(t *testing.T, db *gorm.DB, channelID int, endpoint string) {
+	t.Helper()
+	settings, err := common.Marshal(dto.ChannelOtherSettings{
+		AssetUploadProtocol: dto.AssetUploadProtocolArkOfficial,
+		AssetAK:             "AKLT-test",
+		AssetSK:             "sk-test-secret",
+		AssetGroupID:        "group-1",
+		AssetEndpoint:       endpoint,
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.Channel{
+		Id: channelID, Name: "ark", Status: common.ChannelStatusEnabled, OtherSettings: string(settings),
+	}).Error)
+}
+
+// TestRelayArkAssetAction_CreateAssetRetriesUpstreamRateLimit 上游限流由平台内部重试，
+// 下游应拿到 200 + 素材 ID，而不是把限流当成创建失败。
+func TestRelayArkAssetAction_CreateAssetRetriesUpstreamRateLimit(t *testing.T) {
+	db := setupArkAssetControllerDB(t)
+	const channelID = 77
+
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		if attempts.Load() == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{"Error":{"Code":"ServiceUnavailable","Message":"Service temporarily unavailable."}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"asset-after-retry"}}`))
+	}))
+	defer srv.Close()
+	newArkOfficialChannel(t, db, channelID, srv.URL)
+
+	ctx, rec := newArkAssetContext(t, arkActionCreateAsset, 10, map[string]any{
+		"URL": "https://example.com/a.jpg", "AssetType": "Image", "Name": "a",
+	})
+	ctx.Set("token_channel_id", channelID)
+	RelayArkAssetAction(ctx)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	env := decodeArkEnvelope(t, rec)
+	require.Nil(t, env.ResponseMetadata.Error)
+	var created struct {
+		Id string `json:"Id"`
+	}
+	require.NoError(t, common.Unmarshal(env.Result, &created))
+	assert.Equal(t, "asset-after-retry", created.Id)
+	assert.Equal(t, int32(2), attempts.Load(), "上游限流应触发平台内部重试")
+}
+
+// TestRelayArkAssetAction_CreateAssetTransientFailureReturns503 上游持续不可用时对外回 503，
+// 不回显上游原文、不伪造素材 ID、不落本地记录——下游据此重试，而不是把素材当失败删除。
+func TestRelayArkAssetAction_CreateAssetTransientFailureReturns503(t *testing.T) {
+	db := setupArkAssetControllerDB(t)
+	const channelID = 78
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"ResponseMetadata":{"Error":{"Code":"ServiceUnavailable","Message":"upstream-internal-detail"}}}`))
+	}))
+	defer srv.Close()
+	newArkOfficialChannel(t, db, channelID, srv.URL)
+
+	ctx, rec := newArkAssetContext(t, arkActionCreateAsset, 10, map[string]any{
+		"URL": "https://example.com/a.jpg", "AssetType": "Image", "Name": "a",
+	})
+	ctx.Set("token_channel_id", channelID)
+	RelayArkAssetAction(ctx)
+
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	env := decodeArkEnvelope(t, rec)
+	require.NotNil(t, env.ResponseMetadata.Error)
+	assert.Equal(t, "ServiceUnavailable", env.ResponseMetadata.Error.Code)
+	assert.NotContains(t, rec.Body.String(), "upstream-internal-detail", "瞬时故障不得回显上游原文")
+	assert.Nil(t, env.Result, "失败响应不得携带 Result")
+
+	var count int64
+	require.NoError(t, db.Model(&model.Asset{}).Count(&count).Error)
+	assert.Zero(t, count, "上游没受理时不得落本地素材记录")
 }

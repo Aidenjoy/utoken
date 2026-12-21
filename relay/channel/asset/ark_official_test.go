@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +39,8 @@ func newOfficialProtocolForTest(endpoint string) *ArkOfficialProtocol {
 		cfg:      officialConfig(endpoint),
 		endpoint: endpoint,
 		now:      func() time.Time { return fixedTime },
+		// 退避压到毫秒级，避免测试真的等待 300ms/800ms/2s
+		retryDelays: []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond},
 	}
 }
 
@@ -524,6 +527,167 @@ func TestArkOfficialQueryAssetLevelError(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantStatus, res.Status)
 			assert.Equal(t, tt.wantErrMsg, res.ErrorMsg)
+		})
+	}
+}
+
+// TestArkOfficialRetriesTransientWriteFailure 上游限流/503 必须由平台内部重试，
+// 不能把限流原样回给下游——否则客户永远创建不成功。
+func TestArkOfficialRetriesTransientWriteFailure(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+	}{
+		{name: "service unavailable", status: http.StatusServiceUnavailable},
+		{name: "rate limited", status: http.StatusTooManyRequests},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				if attempts.Load() < 3 {
+					w.WriteHeader(tt.status)
+					_, _ = w.Write([]byte(`{"ResponseMetadata":{"Error":{"Code":"ServiceUnavailable","Message":"Service temporarily unavailable."}}}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"asset-after-retry"}}`))
+			}))
+			defer srv.Close()
+
+			p := newOfficialProtocolForTest(srv.URL)
+			res, err := p.Upload(UploadRequest{URL: "https://example.com/a.jpg", AssetType: model.AssetTypeImage, Name: "a"})
+			require.NoError(t, err)
+			assert.Equal(t, "asset-after-retry", res.AssetID)
+			assert.Equal(t, int32(3), attempts.Load())
+		})
+	}
+}
+
+// TestArkOfficialWriteRetryStops 内容类拒绝不重试；瞬时故障重试到退避耗尽后仍要报错，
+// 且必须能被识别为瞬时故障（控制层据此对外回 503 而不是把上游原文当失败原因）。
+func TestArkOfficialWriteRetryStops(t *testing.T) {
+	tests := []struct {
+		name          string
+		status        int
+		wantAttempts  int
+		wantTransient bool
+	}{
+		{name: "content rejection is not retried", status: http.StatusBadRequest, wantAttempts: 1},
+		{
+			name:          "transient failure exhausts retries",
+			status:        http.StatusServiceUnavailable,
+			wantAttempts:  4,
+			wantTransient: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(`{"ResponseMetadata":{"Error":{"Code":"X","Message":"upstream detail"}}}`))
+			}))
+			defer srv.Close()
+
+			p := newOfficialProtocolForTest(srv.URL)
+			_, err := p.Upload(UploadRequest{URL: "https://example.com/a.jpg", AssetType: model.AssetTypeImage, Name: "a"})
+			require.Error(t, err)
+			assert.Equal(t, int32(tt.wantAttempts), attempts.Load())
+			assert.Equal(t, tt.wantTransient, IsTransientUpstreamFailure(err))
+		})
+	}
+}
+
+// TestArkOfficialQueryDoesNotRetry 读路径不重试：GetAsset 失败本就降级为 pending，
+// 重试只会拖慢列表/详情响应。
+func TestArkOfficialQueryDoesNotRetry(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"ResponseMetadata":{"Error":{"Code":"ServiceUnavailable"}}}`))
+	}))
+	defer srv.Close()
+
+	p := newOfficialProtocolForTest(srv.URL)
+	_, err := p.Query("asset-x")
+	require.Error(t, err)
+	assert.Equal(t, int32(1), attempts.Load())
+}
+
+// TestArkOfficialQueryKeepsTransientAssetErrorPending 网关把上游 503 挂到素材记录上时，
+// 素材必须保持 pending 且不写错误字段（等下一轮复查自愈）；只有内容类终态失败才落 failed。
+func TestArkOfficialQueryKeepsTransientAssetErrorPending(t *testing.T) {
+	tests := []struct {
+		name        string
+		result      string
+		wantStatus  string
+		wantErrCode string
+		wantErrMsg  string
+	}{
+		{
+			name:       "gateway recorded upstream 503 on the asset",
+			result:     `{"Status":"Failed","Error":{"Code":"UpstreamError","Message":"ark_official CreateAssetGroup failed [http 503]: {\"Code\":\"ServiceUnavailable\",\"Message\":\"Service temporarily unavailable.\"}"}}`,
+			wantStatus: model.AssetStatusPending,
+		},
+		{
+			name:       "throttling recorded on the asset",
+			result:     `{"Status":"Failed","Error":{"Code":"Throttling","Message":"rate limit exceeded"}}`,
+			wantStatus: model.AssetStatusPending,
+		},
+		{
+			name:        "content failure stays terminal",
+			result:      `{"Status":"Failed","Error":{"Code":"InvalidParameter.HeightTooSmall","Message":"Height must be between 300px and 6000px."}}`,
+			wantStatus:  model.AssetStatusFailed,
+			wantErrCode: "InvalidParameter.HeightTooSmall",
+			wantErrMsg:  "Height must be between 300px and 6000px.",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":` + tt.result + `}`))
+			}))
+			defer srv.Close()
+
+			p := newOfficialProtocolForTest(srv.URL)
+			res, err := p.Query("asset-x")
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantStatus, res.Status)
+			assert.Equal(t, tt.wantErrCode, res.ErrorCode)
+			assert.Equal(t, tt.wantErrMsg, res.ErrorMsg)
+		})
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	tests := []struct {
+		name   string
+		header string
+		want   time.Duration
+	}{
+		{name: "empty", header: "", want: 0},
+		{name: "seconds", header: "1", want: time.Second},
+		{name: "capped", header: "60", want: arkMaxRetryAfterDelay},
+		{name: "zero", header: "0", want: 0},
+		{name: "negative", header: "-5", want: 0},
+		{name: "garbage", header: "soon", want: 0},
+		{
+			name:   "http date in the future is capped",
+			header: time.Now().Add(time.Hour).UTC().Format(http.TimeFormat),
+			want:   arkMaxRetryAfterDelay,
+		},
+		{
+			name:   "http date in the past",
+			header: time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat),
+			want:   0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, parseRetryAfter(tt.header))
 		})
 	}
 }

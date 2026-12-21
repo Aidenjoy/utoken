@@ -92,15 +92,28 @@ func assetProtocolFor(channelID int, protocols map[int]assetrelay.Protocol, chan
 	return proto
 }
 
-// refreshPendingAssets 对非终态（pending）素材向上游刷新状态，按渠道缓存协议适配器。
-func refreshPendingAssets(assets []*model.Asset) {
+// shouldRefreshAssetStatus 判断这条素材是否需要向上游复查：pending 走 10s 防抖；
+// failed 走 10 分钟低频复查——上游瞬时故障曾把素材误标 failed，恢复后必须能自愈。
+func shouldRefreshAssetStatus(a *model.Asset) bool {
+	switch a.Status {
+	case model.AssetStatusPending:
+	case model.AssetStatusFailed:
+		if time.Now().Unix()-a.UpdatedAt < model.AssetFailedRecheckSeconds {
+			return false
+		}
+	default:
+		return false
+	}
+	return shouldRefreshAsset(a.ID)
+}
+
+// refreshAssetStatuses 向上游刷新素材状态，按渠道缓存协议适配器：
+// pending 正常轮询，failed 低频复查以便误判自愈。
+func refreshAssetStatuses(assets []*model.Asset) {
 	protocols := map[int]assetrelay.Protocol{}
 	channelErrs := map[int]bool{}
 	for _, a := range assets {
-		if a.Status != model.AssetStatusPending {
-			continue
-		}
-		if !shouldRefreshAsset(a.ID) {
+		if !shouldRefreshAssetStatus(a) {
 			continue
 		}
 		proto := assetProtocolFor(a.ChannelID, protocols, channelErrs)
@@ -110,6 +123,10 @@ func refreshPendingAssets(assets []*model.Asset) {
 		res, err := proto.Query(a.AssetID)
 		if err != nil {
 			common.SysLog(fmt.Sprintf("[Asset] refresh failed (asset=%d, upstream_id=%s): %v", a.ID, a.AssetID, err))
+			continue
+		}
+		// 复查后仍是终态失败：不改写，避免刷新 updated_at 把下一次复查窗口无限推后。
+		if a.Status == model.AssetStatusFailed && res.Status == model.AssetStatusFailed {
 			continue
 		}
 		// 预览先原样落上游链接（带签名时效）：转存自有 TOS 涉及跨境下载，
@@ -255,7 +272,7 @@ func backgroundRefreshAssets(assets []*model.Asset) {
 		cp[i] = &c
 	}
 	go func() {
-		refreshPendingAssets(cp)
+		refreshAssetStatuses(cp)
 		remirrorExternalPreviews(cp)
 	}()
 }
@@ -545,6 +562,11 @@ func registerAssetToChannel(userId int, channel *model.Channel, url, assetType, 
 	})
 	if err != nil {
 		common.SysError(fmt.Sprintf("[Asset] upload failed (user=%d, channel=%d): %v", userId, channel.Id, err))
+		if assetrelay.IsTransientUpstreamFailure(err) {
+			// 上游限流/5xx 不能原样回给下游：回 503 且不透传上游原文，让调用方重试而不是当成素材失败。
+			return nil, &assetRegisterError{http.StatusServiceUnavailable, "service_unavailable",
+				"upstream asset service is temporarily unavailable, please retry later"}
+		}
 		return nil, &assetRegisterError{http.StatusBadGateway, "upstream_error", err.Error()}
 	}
 
@@ -653,6 +675,11 @@ func RelayUploadAsset(c *gin.Context) {
 	}
 	result, regErr := registerAssetForUser(userId, req)
 	if regErr != nil {
+		if regErr.status == http.StatusServiceUnavailable {
+			// 上游瞬时故障回 503：下游按可重试处理，不会把一次抖动当成素材注册失败。
+			c.JSON(http.StatusServiceUnavailable, gin.H{"code": 1, "message": regErr.msg})
+			return
+		}
 		relayAssetJSON(c, 1, regErr.msg, nil)
 		return
 	}
@@ -698,7 +725,7 @@ func RelayGetAsset(c *gin.Context) {
 	asset := assets[0]
 	// 1:1 契约：GetAsset 同步返回上游最新状态（Query 仅一次签名请求，快）；
 	// 预览转存涉及跨境下载，走后台不阻塞下游客户端。
-	refreshPendingAssets([]*model.Asset{asset})
+	refreshAssetStatuses([]*model.Asset{asset})
 	backgroundRefreshAssets([]*model.Asset{asset})
 	relayAssetJSON(c, 0, "ok", gin.H{
 		"Id":          asset.AssetID,
@@ -724,7 +751,7 @@ func relayGetSmartAsset(c *gin.Context, userId int, ref string) {
 		return
 	}
 	copies, _ := model.GetAssetsBySourceAssetId(source.ID)
-	refreshPendingAssets(copies)
+	refreshAssetStatuses(copies)
 	// 预览转存涉及跨境下载，走后台不阻塞状态查询。
 	backgroundRefreshAssets(copies)
 

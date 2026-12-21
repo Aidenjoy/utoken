@@ -342,11 +342,17 @@ func CheckAssetsByUpstreamIDs(channelId int, upstreamAssetIDs []string) *Preflig
 	return check
 }
 
-// PollAssetStatuses 定期轮询 pending 素材状态。
+// PollAssetStatuses 定期轮询素材状态：pending 高频轮询；failed 低频复查，
+// 让被上游瞬时故障误判为失败的素材有机会自愈。
 func PollAssetStatuses() {
-	assets, _ := model.GetAssetsByStatus(model.AssetStatusPending, 100)
+	pollAssetsByStatus(model.AssetStatusPending, 100, 30)
+	pollAssetsByStatus(model.AssetStatusFailed, 50, model.AssetFailedRecheckSeconds)
+}
+
+func pollAssetsByStatus(localStatus string, limit int, minAgeSeconds int64) {
+	assets, _ := model.GetAssetsByStatus(localStatus, limit)
 	for _, a := range assets {
-		if time.Now().Unix()-a.UpdatedAt < 30 {
+		if time.Now().Unix()-a.UpdatedAt < minAgeSeconds {
 			continue
 		}
 		channel, err := model.GetChannelById(a.ChannelID, true)
@@ -364,9 +370,11 @@ func PollAssetStatuses() {
 		if err != nil {
 			continue
 		}
-		if status != model.AssetStatusPending {
-			_ = model.UpdateAssetStatus(a.ID, status, previewURL, "", errMsg)
-			logger.LogInfo(nil, fmt.Sprintf("[AssetPoll] asset %d (upstream=%s) status changed to %s", a.ID, a.AssetID, status))
+		// 状态没变就不写库：否则 updated_at 会被刷新，下一次复查窗口永远等不到。
+		if status == a.Status {
+			continue
 		}
+		_ = model.UpdateAssetStatus(a.ID, status, previewURL, "", errMsg)
+		logger.LogInfo(nil, fmt.Sprintf("[AssetPoll] asset %d (upstream=%s) status changed to %s", a.ID, a.AssetID, status))
 	}
 }

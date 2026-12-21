@@ -1,7 +1,9 @@
 package service
 
 import (
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -35,7 +37,7 @@ func (s *stubAssetAdapter) Query(assetID string) (string, string, string, error)
 }
 
 // setupAssetSyncTest 确保 assets 表存在并注入 stub 协议工厂，测试结束恢复工厂并清表。
-func setupAssetSyncTest(t *testing.T, stub *stubAssetAdapter) {
+func setupAssetSyncTest(t *testing.T, stub AssetProtocolAdapter) {
 	t.Helper()
 	require.NoError(t, model.DB.AutoMigrate(&model.Asset{}))
 	orig := AssetProtocolFactoryFunc
@@ -186,4 +188,62 @@ func TestAdminDeleteChannelAssetByIdScoping(t *testing.T) {
 	assert.Error(t, err)
 	_, err = model.GetAssetById(keep.ID)
 	assert.NoError(t, err)
+}
+
+// pollStubAdapter 按素材 ID 返回指定状态的轮询替身，并记录被查询的素材。
+type pollStubAdapter struct {
+	statusByAssetID map[string]string
+	queried         []string
+}
+
+func (s *pollStubAdapter) Upload(string, string, string) (string, string, string, error) {
+	return "", "", "", errors.New("upload is not used by polling")
+}
+
+func (s *pollStubAdapter) Query(assetID string) (string, string, string, error) {
+	s.queried = append(s.queried, assetID)
+	return s.statusByAssetID[assetID], "", "", nil
+}
+
+// TestPollAssetStatusesSelfHealsFailedAssets 后台轮询也要给 failed 素材低频复查：
+// 超过窗口的 failed 复查后可自愈，窗口内的不查上游，状态没变不写库。
+func TestPollAssetStatusesSelfHealsFailedAssets(t *testing.T) {
+	stub := &pollStubAdapter{statusByAssetID: map[string]string{
+		"asset-healed":   model.AssetStatusActive,
+		"asset-terminal": model.AssetStatusFailed,
+		"asset-pending":  model.AssetStatusActive,
+	}}
+	setupAssetSyncTest(t, stub)
+	seedAssetChannel(t, 5, common.ChannelStatusEnabled, "ark_official")
+
+	seed := func(assetID, status string, updatedAt int64) int64 {
+		a := &model.Asset{
+			UserID: 1, ChannelID: 5, AssetID: assetID, Name: assetID,
+			AssetType: model.AssetTypeImage, Status: status,
+		}
+		require.NoError(t, a.Insert())
+		require.NoError(t, model.DB.Model(&model.Asset{}).Where("id = ?", a.ID).Update("updated_at", updatedAt).Error)
+		return a.ID
+	}
+	stale := time.Now().Unix() - model.AssetFailedRecheckSeconds - 1
+	healedID := seed("asset-healed", model.AssetStatusFailed, stale)
+	terminalID := seed("asset-terminal", model.AssetStatusFailed, stale)
+	freshID := seed("asset-fresh", model.AssetStatusFailed, time.Now().Unix())
+	pendingID := seed("asset-pending", model.AssetStatusPending, time.Now().Unix()-31)
+
+	PollAssetStatuses()
+
+	assert.ElementsMatch(t, []string{"asset-healed", "asset-terminal", "asset-pending"}, stub.queried,
+		"窗口内的 failed 素材不应向上游复查")
+
+	var healed, terminal, fresh, pending model.Asset
+	require.NoError(t, model.DB.First(&healed, healedID).Error)
+	assert.Equal(t, model.AssetStatusActive, healed.Status)
+	require.NoError(t, model.DB.First(&terminal, terminalID).Error)
+	assert.Equal(t, model.AssetStatusFailed, terminal.Status)
+	assert.Equal(t, stale, terminal.UpdatedAt, "终态失败复查后不得改写 updated_at")
+	require.NoError(t, model.DB.First(&fresh, freshID).Error)
+	assert.Equal(t, model.AssetStatusFailed, fresh.Status)
+	require.NoError(t, model.DB.First(&pending, pendingID).Error)
+	assert.Equal(t, model.AssetStatusActive, pending.Status)
 }
