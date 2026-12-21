@@ -104,7 +104,9 @@ export function ModelDiscountRowsEditor(props: ModelDiscountRowsEditorProps) {
         <span className='flex-1'>{t('Model name')}</span>
         <span className='w-28 text-right'>{t('Discount (%)')}</span>
         <span className='w-16 text-right'>{t('Multiplier')}</span>
-        {props.showOffpeak && <span className='w-28'>{t('Time-of-use pricing')}</span>}
+        {props.showOffpeak && (
+          <span className='w-28'>{t('Time-of-use pricing')}</span>
+        )}
         <span className='w-8' />
       </div>
       {visibleRows.length === 0 ? (

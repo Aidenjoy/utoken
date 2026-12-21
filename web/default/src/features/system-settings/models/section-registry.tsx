@@ -63,7 +63,9 @@ const MODELS_SECTIONS = [
             stream_drain_on_client_gone_enabled:
               settings['general_setting.stream_drain_on_client_gone_enabled'],
             stream_drain_on_client_gone_max_seconds:
-              settings['general_setting.stream_drain_on_client_gone_max_seconds'],
+              settings[
+                'general_setting.stream_drain_on_client_gone_max_seconds'
+              ],
           },
         }}
       />

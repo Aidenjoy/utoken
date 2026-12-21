@@ -248,7 +248,8 @@ function mergeOptions(
       options.minimumNonZero ?? DEFAULT_FORMAT_OPTIONS.minimumNonZero,
     compact: options.compact ?? DEFAULT_FORMAT_OPTIONS.compact,
     showSymbol: options.showSymbol ?? DEFAULT_FORMAT_OPTIONS.showSymbol,
-    fixedDecimals: options.fixedDecimals ?? DEFAULT_FORMAT_OPTIONS.fixedDecimals,
+    fixedDecimals:
+      options.fixedDecimals ?? DEFAULT_FORMAT_OPTIONS.fixedDecimals,
     locale: options.locale ?? DEFAULT_FORMAT_OPTIONS.locale,
   }
 }
@@ -315,8 +316,7 @@ function formatCurrencyValue(
   const digits =
     Math.abs(value) >= 1 ? options.digitsLarge : options.digitsSmall
   const adjustedValue = adjustForMinimum(value, digits, options.minimumNonZero)
-  const minFraction =
-    options.fixedDecimals && !options.compact ? digits : 0
+  const minFraction = options.fixedDecimals && !options.compact ? digits : 0
 
   if (meta.kind === 'currency') {
     if (!options.showSymbol) {

@@ -37,7 +37,11 @@ import { ModelDiscountRowsEditor } from '@/components/model-discount-rows-editor
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 
-import { getUpstreamDiscounts, getUpstreamHolidays, saveUpstreamDiscounts } from '../api'
+import {
+  getUpstreamDiscounts,
+  getUpstreamHolidays,
+  saveUpstreamDiscounts,
+} from '../api'
 import { ChannelCreditPanel } from './channel-credit-panel'
 
 const route = getRouteApi('/_authenticated/upstream-discounts/$channelId')
@@ -118,7 +122,9 @@ export function ChannelUpstreamDiscounts() {
   const hasOffpeak = rows.some((row) => row.offpeak === true)
   const year = beijingYear()
   const holidayMissing =
-    hasOffpeak && holidayData != null && holidayData.calendar[String(year)] == null
+    hasOffpeak &&
+    holidayData != null &&
+    holidayData.calendar[String(year)] == null
 
   // 无折扣/测试渠道互斥锁定：勾选时快照行值并整表置 100%/0%，
   // 取消勾选恢复快照，避免误勾丢已编辑的折扣。

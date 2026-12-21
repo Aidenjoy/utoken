@@ -73,7 +73,9 @@ export function ColdMigrateProgress(props: ColdMigrateProgressProps) {
     windowStart === windowEnd
       ? t('All day')
       : `${minutesToTime(windowStart)}–${minutesToTime(windowEnd)}`
-  const reason = result?.reason ? t(REASON_LABEL[result.reason] ?? result.reason) : ''
+  const reason = result?.reason
+    ? t(REASON_LABEL[result.reason] ?? result.reason)
+    : ''
   const lastError = state?.last_error || result?.last_error || props.task.error
 
   const stats: { label: string; value: string }[] = isPurge
@@ -94,12 +96,18 @@ export function ColdMigrateProgress(props: ColdMigrateProgressProps) {
           label: t('Current rate'),
           value: t('{{rate}} rows/s', { rate: state?.effective_rate ?? 0 }),
         },
-        { label: t('Remaining (est.)'), value: String(state?.remaining_rows ?? 0) },
+        {
+          label: t('Remaining (est.)'),
+          value: String(state?.remaining_rows ?? 0),
+        },
         {
           label: t('Checkpoint'),
           value: `${state?.cursor ?? 0} / ${state?.source_max_id ?? 0}`,
         },
-        { label: t('Throttle events'), value: String(state?.throttle_events ?? 0) },
+        {
+          label: t('Throttle events'),
+          value: String(state?.throttle_events ?? 0),
+        },
       ]
 
   return (
@@ -137,7 +145,7 @@ export function ColdMigrateProgress(props: ColdMigrateProgressProps) {
       </dl>
       {lastError ? (
         <Alert variant='destructive'>
-          <AlertDescription className='break-all text-xs'>
+          <AlertDescription className='text-xs break-all'>
             {lastError}
           </AlertDescription>
         </Alert>

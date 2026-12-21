@@ -94,14 +94,7 @@ export const getModeLabel = (mode?: string) => {
 
 export const getModeVariant = (
   mode?: string
-):
-  | 'warning'
-  | 'info'
-  | 'success'
-  | 'purple'
-  | 'teal'
-  | 'orange'
-  | 'violet' => {
+): 'warning' | 'info' | 'success' | 'purple' | 'teal' | 'orange' | 'violet' => {
   if (mode === 'per-request') return 'warning'
   if (mode === 'tiered_expr') return 'info'
   if (mode === 'wan') return 'orange'

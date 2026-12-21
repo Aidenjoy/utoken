@@ -51,10 +51,7 @@ import {
   coldStorageConfigSchema,
   type ColdStorageConfigFormValues,
 } from '../lib/schema'
-import type {
-  ColdStorageConfigInput,
-  ColdStorageConfigSource,
-} from '../types'
+import type { ColdStorageConfigInput, ColdStorageConfigSource } from '../types'
 
 const SOURCE_LABEL: Record<ColdStorageConfigSource, string> = {
   config: 'Source: page config',

@@ -13,10 +13,13 @@ const logTypeValues = [
   '9',
 ] as const
 const logTypeSearchSchema = z
-  .preprocess((value) => {
-    if (value == null || value === '') return undefined
-    return Array.isArray(value) ? value : [value]
-  }, z.array(z.enum(logTypeValues)).optional())
+  .preprocess(
+    (value) => {
+      if (value == null || value === '') return undefined
+      return Array.isArray(value) ? value : [value]
+    },
+    z.array(z.enum(logTypeValues)).optional()
+  )
   .catch([])
 
 // 使用日志与管理端日志共用同一套 URL 搜索参数（/usage-logs/* 与 /admin-logs/*）。

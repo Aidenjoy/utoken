@@ -79,7 +79,9 @@ export function ColdMigrationPanel() {
     queryFn: async () => {
       const res = await getColdMigrationStatus()
       if (!res.success || !res.data) {
-        throw new Error(res.message || t('We could not load the migration status.'))
+        throw new Error(
+          res.message || t('We could not load the migration status.')
+        )
       }
       return res.data
     },
@@ -195,7 +197,9 @@ export function ColdMigrationPanel() {
             <ArrowRightLeft className='size-4' aria-hidden='true' />
           </span>
           <div className='min-w-0'>
-            <h3 className='text-sm font-semibold'>{t('Cold Data Migration')}</h3>
+            <h3 className='text-sm font-semibold'>
+              {t('Cold Data Migration')}
+            </h3>
             <p className='text-muted-foreground mt-0.5 text-xs'>
               {t(
                 'Move archived log bodies to the external cold database with rate limiting, load protection and checkpoint resume.'
@@ -305,7 +309,9 @@ export function ColdMigrationPanel() {
                 {t('Cancel task')}
               </Button>
               <span className='text-muted-foreground text-xs'>
-                {t('The task finishes the current batch, then stops and keeps its checkpoint.')}
+                {t(
+                  'The task finishes the current batch, then stops and keeps its checkpoint.'
+                )}
               </span>
             </div>
           ) : (
@@ -316,7 +322,10 @@ export function ColdMigrationPanel() {
                   startMutation.mutate(false)
                 })}
               >
-                <ColdMigrateParamsForm form={form} disabled={busy || !configured} />
+                <ColdMigrateParamsForm
+                  form={form}
+                  disabled={busy || !configured}
+                />
                 <div className='flex flex-wrap items-center gap-2'>
                   <Button type='submit' disabled={busy || !configured}>
                     {startMutation.isPending ? (
@@ -332,7 +341,9 @@ export function ColdMigrationPanel() {
                         aria-hidden='true'
                       />
                     )}
-                    {resumable ? t('Resume from checkpoint') : t('Start migration')}
+                    {resumable
+                      ? t('Resume from checkpoint')
+                      : t('Start migration')}
                   </Button>
                   <Button
                     type='button'
@@ -348,7 +359,9 @@ export function ColdMigrationPanel() {
                     {t('Re-run from start')}
                   </Button>
                   <span className='text-muted-foreground text-xs'>
-                    {t('Writes are idempotent: re-runs only fill gaps and never overwrite existing rows.')}
+                    {t(
+                      'Writes are idempotent: re-runs only fill gaps and never overwrite existing rows.'
+                    )}
                   </span>
                 </div>
               </form>
@@ -394,7 +407,9 @@ export function ColdMigrationPanel() {
       <AlertDialog open={cancelOpen} onOpenChange={setCancelOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('Cancel the migration task?')}</AlertDialogTitle>
+            <AlertDialogTitle>
+              {t('Cancel the migration task?')}
+            </AlertDialogTitle>
             <AlertDialogDescription>
               {t(
                 'The task stops after the current batch. Migrated rows stay in the external cold database and the checkpoint is kept, so you can resume later.'

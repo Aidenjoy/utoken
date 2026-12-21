@@ -183,9 +183,7 @@ export function CommonLogDetailsDialog({
       requestJson={prettyJson(requestData)}
       responseJson={prettyJson(responseSnapshot)}
       notice={
-        message && !requestData && !responseSnapshot
-          ? t(message)
-          : undefined
+        message && !requestData && !responseSnapshot ? t(message) : undefined
       }
     />
   )

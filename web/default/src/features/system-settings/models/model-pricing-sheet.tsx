@@ -698,9 +698,7 @@ export const ModelPricingEditorPanel = forwardRef<
                       {t('Expression')}
                     </TabsTrigger>
                     <TabsTrigger value='wan'>{t('Wan')}</TabsTrigger>
-                    <TabsTrigger value='happywan'>
-                      {t('HappyWan')}
-                    </TabsTrigger>
+                    <TabsTrigger value='happywan'>{t('HappyWan')}</TabsTrigger>
                     <TabsTrigger value='seedance'>{t('Seedance')}</TabsTrigger>
                     <TabsTrigger value='seedream'>{t('Seedream')}</TabsTrigger>
                   </TabsList>

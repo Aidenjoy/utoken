@@ -30,10 +30,7 @@ import {
 } from '@/components/data-table'
 import { useMediaQuery } from '@/hooks'
 import { useLogsScope } from '@/hooks/use-admin'
-import {
-  useTableUrlState,
-  type NavigateFn,
-} from '@/hooks/use-table-url-state'
+import { useTableUrlState, type NavigateFn } from '@/hooks/use-table-url-state'
 import { cn } from '@/lib/utils'
 
 import {
