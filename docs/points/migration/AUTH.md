@@ -2,6 +2,8 @@
 
 ## 当前单渠道桌面登录
 
+- 授权确认页展示本地登录名或本人绑定的原站账号名，另列不同的个人昵称。原站名称为空时展示原站账号 ID。此处只改展示，换码和身份接口保留本地用户编号和用户名。
+- 授权页 GET 使用 `Referrer-Policy: same-origin`，允许局域网 HTTP 下的同源表单保留 Origin。POST 和回环跳转继续使用 `no-referrer`。代理需保留浏览器访问的 Host 和端口。授权被拒时可按日志 `desktop authorization denied` 区分会话、来源、CSRF、账号绑定或授权码校验失败。重新从桌面应用打开授权页才能使用新策略。
 - 本地账号和原站绑定账号完成新一轮授权后，`POST /api/desktop-auth/token` 仍返回 90 天有效的 `access_token`、`token_type`、`expires_in` 和 `user`。原有 Bearer 和 Cookie 保留原权限。升级前打开的确认页或尚未兑换的授权码需要重新发起授权。
 - 仅在换码时下发本站用户专属模型 Key。已启用且已同步型号的能力分别返回 `language_api_key`、`image_api_key` 和 `video_api_keys`。数组元素包含 `video_model`、`video_api_key`、`video_4k`，同时兼容同名顶层字段。当前视频仅限 `doubao-seedance-2.0`，`video_4k` 为 `false`。无可用视频时数组为空，无可用模型时仍可登录。
 - 访问本站模型接口时使用对应能力的 `Authorization: Bearer sk-…`。同一用户重登复用有效 Key 及其令牌编号。渠道凭据留在服务端，桌面登录 Bearer 与模型 Key 不能互换。

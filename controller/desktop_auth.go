@@ -141,7 +141,7 @@ var desktopAuthorizationPage = template.Must(template.New("desktop-authorization
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.SystemName}} · 桌面应用授权</title>
+<title>{{if .SystemName}}{{.SystemName}} · {{end}}桌面应用授权</title>
 <style>
 :root{color-scheme:light dark}
 *{box-sizing:border-box}
@@ -153,7 +153,7 @@ h1{font-size:21px;font-weight:600;letter-spacing:-.01em;line-height:1.3;margin:0
 .account{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid rgba(24,24,27,.07);background:#fafafa;border-radius:12px;margin-bottom:24px}
 .avatar{width:34px;height:34px;border-radius:50%;background:#18181b;color:#fff;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
 .who{display:flex;flex-direction:column;gap:3px;min-width:0}
-.who strong{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who strong{font-size:13.5px;font-weight:600;overflow-wrap:anywhere}
 .who span{font-size:12px;line-height:1.4;color:#71717a}
 form,.actions{display:flex;flex-direction:column;gap:9px;margin:0}
 .primary,.ghost{height:44px;border-radius:11px;font-size:14px;font-family:inherit;display:flex;align-items:center;justify-content:center;text-decoration:none;transition:background .15s ease,transform .15s ease}
@@ -186,13 +186,17 @@ body{background:#09090b;color:#fafafa}
 <div class="mark">
 <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.6"/><path d="M8 10.5V7.6a4 4 0 018 0v2.9"/><path d="M12 14.6v2"/></svg>
 </div>
-{{if .Username}}
+{{if .Denied}}
+<h1>授权未完成</h1>
+<p class="lede">无法确认当前登录或请求来源。请在同一浏览器登录正确的账号，再从桌面应用重新发起授权。</p>
+{{else if .Username}}
 <h1>桌面应用授权</h1>
 <p class="lede">{{.SystemName}} 桌面应用请求使用你的账号登录</p>
 <div class="account">
 <span class="avatar">{{.Initial}}</span>
 <div class="who">
-<strong>{{.Username}}</strong>
+<strong><bdi>{{.Username}}</bdi></strong>
+{{if .DisplayName}}<span>昵称 · <bdi>{{.DisplayName}}</bdi></span>{{end}}
 <span>桌面应用将获得个人模型密钥，可使用网页创作功能、管理素材和个人资料、参与积分活动，并可在充值开放时发起支付。</span>
 </div>
 </div>
@@ -221,6 +225,13 @@ body{background:#09090b;color:#fafafa}
 </body>
 </html>`))
 
+// desktopConsentView 仅供授权页展示，不将账号名作为表单身份凭据。
+type desktopConsentView struct {
+	Username, DisplayName, Initial, SystemName, AuthorizePath, RefreshPath string
+	Authorization                                                          desktopAuthorization
+	Denied                                                                 bool
+}
+
 // DesktopAuthorize 显示原生网页登录和手动授权页。GET 不签发授权码，不改变网页会话。
 func DesktopAuthorize(c *gin.Context) {
 	a, ok := desktopRequest(c)
@@ -230,9 +241,31 @@ func DesktopAuthorize(c *gin.Context) {
 	}
 	// Chromium 会在表单提交后的 303 跳转继续检查策略，只放行本次校验过的回环地址。
 	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' "+a.RedirectURI+"; frame-ancestors 'none'; base-uri 'none'")
-	var username, initial string
+	// 局域网 HTTP 表单可能没有 Sec-Fetch-Site。保留同源 POST 的 Origin，同时禁止向回环回调披露来路。
+	c.Header("Referrer-Policy", "same-origin")
+	var username, displayName, initial string
 	if user, cookie := desktopWebUser(c); user != nil {
 		username = user.Username
+		// 原站用户的本地用户名是防重名用的内部标识，授权时应让本人核对已绑定的登录账号。
+		if !user.IsLocalAccount() {
+			binding, err := model.GetUtokenBindingByLocalUserID(user.Id)
+			if errors.Is(err, model.ErrDatabase) {
+				common.SysError(fmt.Sprintf("desktop authorization binding lookup failed user=%d", user.Id))
+				desktopOAuthError(c, http.StatusInternalServerError, "server_error")
+				return
+			}
+			if err != nil || binding.UtokenUserID <= 0 {
+				desktopAuthorizationDenied(c, user.Id, "binding")
+				return
+			}
+			username = strings.TrimSpace(binding.UtokenUsername)
+			if username == "" {
+				username = fmt.Sprintf("原站账号 ID %d", binding.UtokenUserID)
+			}
+		}
+		if name := strings.TrimSpace(user.DisplayName); name != username && name != user.Username {
+			displayName = name
+		}
 		a.CSRF = a.csrf(cookie)
 		for _, r := range username {
 			initial = strings.ToUpper(string(r))
@@ -243,11 +276,8 @@ func DesktopAuthorize(c *gin.Context) {
 	systemName := common.SystemName
 	common.OptionMapRWMutex.RUnlock()
 	var output strings.Builder
-	err := desktopAuthorizationPage.Execute(&output, struct {
-		Username, Initial, SystemName, AuthorizePath, RefreshPath string
-		Authorization                                             desktopAuthorization
-	}{
-		Username: username, Initial: initial,
+	err := desktopAuthorizationPage.Execute(&output, desktopConsentView{
+		Username: username, DisplayName: displayName, Initial: initial,
 		SystemName:    common.GetEnvOrDefaultString("CREATIVE_SITE_NAME", systemName),
 		AuthorizePath: desktopAuthPath, RefreshPath: desktopAuthPath + "?" + c.Request.Form.Encode(), Authorization: a,
 	})
@@ -267,8 +297,16 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 		return
 	}
 	user, cookie := desktopWebUser(c)
-	if user == nil || http.NewCrossOriginProtection().Check(c.Request) != nil || !hmac.Equal([]byte(a.CSRF), []byte(a.csrf(cookie))) {
-		desktopOAuthError(c, http.StatusForbidden, "access_denied")
+	if user == nil {
+		desktopAuthorizationDenied(c, 0, "session")
+		return
+	}
+	if http.NewCrossOriginProtection().Check(c.Request) != nil {
+		desktopAuthorizationDenied(c, user.Id, "origin")
+		return
+	}
+	if !hmac.Equal([]byte(a.CSRF), []byte(a.csrf(cookie))) {
+		desktopAuthorizationDenied(c, user.Id, "csrf")
 		return
 	}
 	// 步骤2。拒绝时只回传错误和原 state，授权码不进入正文或持久化日志。
@@ -283,7 +321,7 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 			Challenge: a.Challenge, ExpiresAt: now + desktopCodeTTL,
 		}, now)
 		if errors.Is(err, model.ErrInvalidCredentials) {
-			desktopOAuthError(c, http.StatusForbidden, "access_denied")
+			desktopAuthorizationDenied(c, user.Id, "code")
 			return
 		}
 		if err != nil {
@@ -358,4 +396,17 @@ func DesktopRevoke(c *gin.Context) {
 // desktopOAuthError 沿用桌面客户端的错误结构，不返回底层错误或凭证。
 func desktopOAuthError(c *gin.Context, status int, code string) {
 	c.JSON(status, gin.H{"error": code})
+}
+
+// desktopAuthorizationDenied 仅记录失败阶段。浏览器导航显示恢复指引，API 调用沿用 OAuth 错误协议。
+func desktopAuthorizationDenied(c *gin.Context, userID int, stage string) {
+	common.SysLog(fmt.Sprintf("desktop authorization denied user=%d stage=%s", userID, stage))
+	if strings.Contains(c.GetHeader("Accept"), "text/html") {
+		var output strings.Builder
+		if err := desktopAuthorizationPage.Execute(&output, desktopConsentView{Denied: true}); err == nil {
+			c.Data(http.StatusForbidden, "text/html; charset=utf-8", []byte(output.String()))
+			return
+		}
+	}
+	desktopOAuthError(c, http.StatusForbidden, "access_denied")
 }
