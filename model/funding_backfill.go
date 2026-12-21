@@ -27,6 +27,11 @@ import (
 //  ③ logs type=6 退款行：按同 task_id 已归属测试的净额对称回补；
 //  ④ quota_transfers 与余额兑换的 subscription_orders：按普通钱包扣减先扣测试池。
 //
+// 行的资金来源判定以 tasks.private_data 为权威（任务行的 other 常常不带
+// billing_source）；企业池计费行与任务行查不到任务的行既不推进钱包池也不改写——
+// 企业池的测试/充值拆分取决于企业资金各自的来源（管理员发放/用户转入/线上充值），
+// 需按企业整体重放，不能在逐用户重放里一刀切。
+//
 // 每行都从基准重算（非增量叠加），因此重复执行结果一致，天然幂等。
 //
 // 已知限制（清洗报告如实输出）：
@@ -110,6 +115,9 @@ type FundingBackfillUserResult struct {
 	LogUpdated int `json:"log_updated"`
 	LogSkipped int `json:"log_skipped"`
 	LogBlank   int `json:"log_blank"`
+	// LogNotWallet 是不碰个人钱包因而既不推进测试池也不改写的行数（企业池计费行、
+	// 任务行查不到任务）。
+	LogNotWallet int `json:"log_not_wallet"`
 }
 
 // fundingLogEvent 单条 consume/refund 日志行的重放输入。
@@ -122,8 +130,13 @@ type fundingLogEvent struct {
 	subscriptionQuota int
 	fundingSource     string
 	testQuota         int
-	// fixedSource 非空表示本行不碰钱包（coupon/subscription/organization/channel_test）。
+	balanceQuota      int
+	// fixedSource 非空表示本行不碰钱包（coupon/subscription/channel_test）。
 	fixedSource string
+	// notWallet 为 true 表示本行不碰个人钱包：企业池计费行（其测试/充值拆分由企业
+	// 资金各自来源决定，需按企业整体重放）或任务行查不到任务（无法判定归属）。
+	// 两者都既不推进钱包测试池，也不改写。
+	notWallet bool
 	// undecidable 为 true 表示 other 无法解析：既不能排除券/订阅/企业池，
 	// 也不能确认真实扣了钱包，按「无法重建」留空。
 	undecidable bool
@@ -162,6 +175,7 @@ type fundingLogRow struct {
 	SubscriptionQuota int
 	FundingSource     string
 	TestQuota         int
+	BalanceQuota      int
 	TokenName         string
 	Content           string
 	TokenId           int
@@ -180,6 +194,7 @@ type fundingLogUpdate struct {
 	logId               int
 	source              string
 	test                int
+	balance             int
 	migrateSubscription bool
 	quota               int
 	needsWrite          bool
@@ -188,7 +203,8 @@ type fundingLogUpdate struct {
 // appendFundingLogUpdate 追加写回项，并按「目标值是否与现值不同」统计更新/跳过。
 func appendFundingLogUpdate(updates *[]fundingLogUpdate, result *FundingBackfillUserResult, row *fundingLogEvent, update fundingLogUpdate) {
 	update.needsWrite = update.migrateSubscription ||
-		update.source != row.fundingSource || update.test != row.testQuota
+		update.source != row.fundingSource || update.test != row.testQuota ||
+		update.balance != row.balanceQuota
 	if !update.needsWrite {
 		result.LogSkipped++
 		return
@@ -269,6 +285,11 @@ func applyFundingLogEvent(
 	if row == nil {
 		return
 	}
+	if row.notWallet {
+		// 企业池行/无法判定归属的任务行：既不推进钱包测试池，也不改写。
+		result.LogNotWallet++
+		return
+	}
 	if !row.inScope {
 		// 游标之后的新行已由写入侧落列：只锚定其真实拆分参与池运算，绝不改写。
 		test := row.testQuota
@@ -289,25 +310,34 @@ func applyFundingLogEvent(
 	}
 	if row.undecidable {
 		// other 无法解析：无法判定资金性质，留空由读取侧兜底，且不推进测试池。
-		appendFundingLogUpdate(updates, result, row, fundingLogUpdate{logId: row.id})
+		appendFundingLogUpdate(updates, result, row, fundingLogUpdate{logId: row.id, balance: row.quota})
 		result.LogBlank++
 		return
 	}
 	if row.fixedSource != "" {
-		appendFundingLogUpdate(updates, result, row, fundingLogUpdate{
-			logId:  row.id,
-			source: row.fixedSource,
+		update := fundingLogUpdate{
+			logId:   row.id,
+			source:  row.fixedSource,
+			balance: row.quota,
 			// 历史订阅行把 quota 迁到 subscription_quota 真列（带 subscription_quota = 0
 			// 守卫，重复执行不破坏已拆分行）。
 			migrateSubscription: row.fixedSource == FundingSourceSubscription &&
 				row.subscriptionQuota == 0 && row.quota != 0,
 			quota: row.quota,
-		})
+		}
+		if update.migrateSubscription {
+			update.balance = 0
+		}
+		if row.fixedSource == FundingSourceChannelTest {
+			// 渠道测试行不扣任何用户/企业资金：两个子列恒 0。
+			update.balance = 0
+		}
+		appendFundingLogUpdate(updates, result, row, update)
 		return
 	}
 	if scope.LogsTruncated {
 		// 早期日志已清理：钱包行的测试池起点不可知，留空由读取侧兜底。
-		appendFundingLogUpdate(updates, result, row, fundingLogUpdate{logId: row.id})
+		appendFundingLogUpdate(updates, result, row, fundingLogUpdate{logId: row.id, balance: row.quota})
 		result.LogBlank++
 		return
 	}
@@ -328,9 +358,10 @@ func applyFundingLogEvent(
 		taskTestNet[row.taskId] -= test
 	}
 	appendFundingLogUpdate(updates, result, row, fundingLogUpdate{
-		logId:  row.id,
-		source: DeriveWalletFundingSource(row.quota, test),
-		test:   test,
+		logId:   row.id,
+		source:  DeriveWalletFundingSource(row.quota, test),
+		test:    test,
+		balance: row.quota - test,
 	})
 }
 
@@ -345,6 +376,7 @@ func applyFundingLogUpdates(updates []fundingLogUpdate) (int, error) {
 				values := map[string]any{
 					"funding_source": update.source,
 					"test_quota":     update.test,
+					"balance_quota":  update.balance,
 				}
 				if update.migrateSubscription {
 					values["subscription_quota"] = update.quota
@@ -469,7 +501,7 @@ func loadFundingLogEvents(userId int, scope FundingBackfillScope) ([]fundingRepl
 	for {
 		var rows []fundingLogRow
 		err := LOG_DB.Table("logs").
-			Select("id, created_at, type, quota, subscription_quota, funding_source, test_quota, token_name, content, token_id, other").
+			Select("id, created_at, type, quota, subscription_quota, funding_source, test_quota, balance_quota, token_name, content, token_id, other").
 			Where("user_id = ? AND type IN ?", userId, []int{LogTypeConsume, LogTypeRefund}).
 			Where("id > ?", lastId).
 			Order("id").
@@ -481,27 +513,92 @@ func loadFundingLogEvents(userId int, scope FundingBackfillScope) ([]fundingRepl
 		if len(rows) == 0 {
 			break
 		}
+		chunk := make([]*fundingLogEvent, 0, len(rows))
+		taskIds := make([]string, 0, len(rows))
 		for i := range rows {
 			row := &rows[i]
 			if row.Id > lastId {
 				lastId = row.Id
 			}
-			event := fundingReplayEvent{
-				kind: fundingEventConsume,
-				at:   row.CreatedAt,
-				id:   row.Id,
-				log:  parseFundingLogRow(row, scope),
+			event := parseFundingLogRow(row, scope)
+			chunk = append(chunk, event)
+			if event.taskId != "" {
+				taskIds = append(taskIds, event.taskId)
 			}
-			if row.Type == LogTypeRefund {
-				event.kind = fundingEventRefund
+		}
+		taskMetas, err := loadFundingTaskMetas(taskIds)
+		if err != nil {
+			return nil, err
+		}
+		for _, event := range chunk {
+			if event.taskId != "" {
+				applyFundingTaskSource(event, taskMetas)
 			}
-			events = append(events, event)
+			kind := fundingEventConsume
+			if event.logType == LogTypeRefund {
+				kind = fundingEventRefund
+			}
+			events = append(events, fundingReplayEvent{
+				kind: kind,
+				at:   event.at,
+				id:   event.id,
+				log:  event,
+			})
 		}
 		if len(rows) < fundingBackfillLogChunk {
 			break
 		}
 	}
 	return events, nil
+}
+
+type fundingTaskMeta struct {
+	BillingSource string
+	OrgId         int
+}
+
+func loadFundingTaskMetas(taskIds []string) (map[string]fundingTaskMeta, error) {
+	metas := make(map[string]fundingTaskMeta, len(taskIds))
+	if len(taskIds) == 0 {
+		return metas, nil
+	}
+	var tasks []struct {
+		TaskID      string
+		PrivateData TaskPrivateData
+	}
+	if err := DB.Table("tasks").Select("task_id, private_data").
+		Where("task_id IN ?", taskIds).Find(&tasks).Error; err != nil {
+		return nil, err
+	}
+	for _, task := range tasks {
+		metas[task.TaskID] = fundingTaskMeta{
+			BillingSource: task.PrivateData.BillingSource,
+			OrgId:         task.PrivateData.OrgId,
+		}
+	}
+	return metas, nil
+}
+
+// applyFundingTaskSource 用 tasks.private_data 覆盖任务行的资金来源判定：任务行以任务
+// 为权威（other 常缺 billing_source）。查不到任务的行无法判定归属，按不碰钱包处理。
+func applyFundingTaskSource(event *fundingLogEvent, metas map[string]fundingTaskMeta) {
+	meta, ok := metas[event.taskId]
+	if !ok {
+		event.notWallet = true
+		event.fixedSource = ""
+		return
+	}
+	switch meta.BillingSource {
+	case FundingSourceOrganization:
+		event.notWallet = true
+		event.fixedSource = ""
+	case FundingSourceCoupon, FundingSourceSubscription:
+		event.notWallet = false
+		event.fixedSource = meta.BillingSource
+	default:
+		event.notWallet = false
+		event.fixedSource = ""
+	}
 }
 
 func parseFundingLogRow(row *fundingLogRow, scope FundingBackfillScope) *fundingLogEvent {
@@ -513,6 +610,7 @@ func parseFundingLogRow(row *fundingLogRow, scope FundingBackfillScope) *funding
 		subscriptionQuota: row.SubscriptionQuota,
 		fundingSource:     row.FundingSource,
 		testQuota:         row.TestQuota,
+		balanceQuota:      row.BalanceQuota,
 		inScope:           row.Id <= scope.SourceMaxLogId,
 	}
 	other := fundingLogOther{}
@@ -526,8 +624,12 @@ func parseFundingLogRow(row *fundingLogRow, scope FundingBackfillScope) *funding
 	}
 	event.taskId = other.TaskId
 	switch other.BillingSource {
-	case FundingSourceCoupon, FundingSourceSubscription, FundingSourceOrganization:
+	case FundingSourceCoupon, FundingSourceSubscription:
 		event.fixedSource = other.BillingSource
+		return event
+	case FundingSourceOrganization:
+		// 企业池行：拆分取决于企业资金各自的来源，不在逐用户重放里一刀切。
+		event.notWallet = true
 		return event
 	}
 	// 渠道测试行：不扣任何用户资金。判别式与写入侧一致（token_name/content 固定、

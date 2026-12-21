@@ -69,6 +69,7 @@ type FundingBackfillState struct {
 	LogsUpdated    int                                  `json:"logs_updated"`
 	LogsSkipped    int                                  `json:"logs_skipped"`
 	LogsBlank      int                                  `json:"logs_blank"`
+	LogsNotWallet  int                                  `json:"logs_not_wallet"`
 	ClampedUsers   int                                  `json:"clamped_users"`
 	Clamped        []model.FundingBackfillUserResult    `json:"clamped"`
 	QuotaData      model.FundingBackfillQuotaDataResult `json:"quota_data"`
@@ -91,6 +92,7 @@ type FundingBackfillResult struct {
 	LogsUpdated    int                                  `json:"logs_updated"`
 	LogsSkipped    int                                  `json:"logs_skipped"`
 	LogsBlank      int                                  `json:"logs_blank"`
+	LogsNotWallet  int                                  `json:"logs_not_wallet"`
 	ClampedUsers   int                                  `json:"clamped_users"`
 	Clamped        []model.FundingBackfillUserResult    `json:"clamped"`
 	QuotaData      model.FundingBackfillQuotaDataResult `json:"quota_data"`
@@ -109,6 +111,7 @@ func fundingBackfillKnownLimits(truncated bool) []string {
 		"「日志写了但钱包扣减失败/被跳过」的路径（MJ、SettleBilling 失败、批量刷写余额不足跳过）在 logs 内不可判别，重放按日志视为已扣。",
 		"WSS 分段多扣的部分无法从日志还原。",
 		"以上两者靠收尾把测试池钳制到 [0, users.quota] 与重跑收敛，钳制用户清单见 clamped。",
+		"企业池计费行与任务行查不到任务的行既不改写也不计入钱包池（见 logs_not_wallet）：企业池的测试/充值拆分取决于企业资金各自来源（管理员发放/用户转入/线上充值），需按企业整体重放。",
 	}
 	if truncated {
 		notes = append(notes,
@@ -216,6 +219,7 @@ func runFundingBackfillTask(ctx context.Context, task *model.SystemTask, runnerI
 			state.LogsUpdated += result.LogUpdated
 			state.LogsSkipped += result.LogSkipped
 			state.LogsBlank += result.LogBlank
+			state.LogsNotWallet += result.LogNotWallet
 			if result.Clamped {
 				state.ClampedUsers++
 				if len(state.Clamped) < fundingBackfillReportLimit {
@@ -278,6 +282,7 @@ func finishFundingBackfill(ctx context.Context, task *model.SystemTask, runnerID
 		LogsUpdated:    state.LogsUpdated,
 		LogsSkipped:    state.LogsSkipped,
 		LogsBlank:      state.LogsBlank,
+		LogsNotWallet:  state.LogsNotWallet,
 		ClampedUsers:   state.ClampedUsers,
 		Clamped:        state.Clamped,
 		QuotaData:      state.QuotaData,

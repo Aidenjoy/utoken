@@ -791,6 +791,9 @@ func migrateClickHouseLogDB() error {
 	if err := LOG_DB.Exec("ALTER TABLE logs ADD COLUMN IF NOT EXISTS test_quota Int32 DEFAULT 0").Error; err != nil {
 		return err
 	}
+	if err := LOG_DB.Exec("ALTER TABLE logs ADD COLUMN IF NOT EXISTS balance_quota Int32 DEFAULT 0").Error; err != nil {
+		return err
+	}
 	return syncClickHouseLogTTL(ttlDays)
 }
 
@@ -832,6 +835,7 @@ CREATE TABLE IF NOT EXISTS logs (
 	subscription_quota Int32 DEFAULT 0,
 	funding_source String DEFAULT '',
 	test_quota Int32 DEFAULT 0,
+	balance_quota Int32 DEFAULT 0,
 	prompt_tokens Int32 DEFAULT 0,
 	completion_tokens Int32 DEFAULT 0,
 	use_time Int32 DEFAULT 0,

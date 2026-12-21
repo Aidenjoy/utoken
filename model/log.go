@@ -113,8 +113,13 @@ type Log struct {
 	FundingSource string `json:"funding_source" gorm:"type:varchar(32);not null;default:''"`
 	// TestQuota 是本行由钱包「测试额度」子池承担的金额，恒满足 0 <= TestQuota <= Quota
 	// （退款行 quota 存正数，TestQuota 同步存正数，净额 = consume − refund）。
-	// 非钱包行（券/订阅/企业池/渠道测试）恒为 0。
+	// 非钱包行（券/订阅/企业池）恒为 0。
 	TestQuota int `json:"test_quota" gorm:"not null;default:0"`
+	// BalanceQuota 是本行由测试额度以外的资金（余额池/企业池/券/订阅）承担的金额，
+	// 与 TestQuota 一起把 Quota 拆成两份，恒满足 BalanceQuota + TestQuota = Quota。
+	// 例外：渠道测试行不扣任何用户/企业资金，两个子列恒为 0（求和等式对它不成立）。
+	// 由 createLog 统一派生，任何写入路径都不必单独维护；历史行由清洗任务回填。
+	BalanceQuota int `json:"balance_quota" gorm:"not null;default:0"`
 }
 
 // UpstreamTokenUsage 返回上游对账口径的真实 token 用量：
@@ -161,6 +166,23 @@ func ensureLogRequestId(log *Log) {
 
 func createLog(log *Log) error {
 	ensureLogRequestId(log)
+	if log.Quota > 0 {
+		if log.TestQuota < 0 {
+			log.TestQuota = 0
+		}
+		if log.TestQuota > log.Quota {
+			log.TestQuota = log.Quota
+		}
+	} else {
+		// 金额为 0 或负数（管理类审计行）不涉及两个子池，测试金额恒 0。
+		log.TestQuota = 0
+	}
+	log.BalanceQuota = log.Quota - log.TestQuota
+	if log.FundingSource == FundingSourceChannelTest {
+		// 渠道测试行不扣任何用户/企业资金：两个子列恒 0，不能把名义金额记到任一池子上。
+		log.TestQuota = 0
+		log.BalanceQuota = 0
+	}
 	return LOG_DB.Create(log).Error
 }
 
