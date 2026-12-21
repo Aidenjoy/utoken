@@ -41,6 +41,7 @@ import { Route as AuthenticatedTryOnModelStudioRouteImport } from './routes/_aut
 import { Route as AuthenticatedTryOnFreeRouteImport } from './routes/_authenticated/try-on/free'
 import { Route as AuthenticatedTryOnDuoRouteImport } from './routes/_authenticated/try-on/duo'
 import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
+import { Route as AuthenticatedDirectorSourceAssetsRouteImport } from './routes/_authenticated/director/source-assets'
 import { Route as AuthenticatedDirectorSettingsRouteImport } from './routes/_authenticated/director/settings'
 import { Route as AuthenticatedDirectorAssetsRouteImport } from './routes/_authenticated/director/assets'
 import { Route as AuthenticatedDirectorCategoryRouteImport } from './routes/_authenticated/director/$category'
@@ -219,6 +220,12 @@ const AuthenticatedErrorsErrorRoute =
     path: '/errors/$error',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedDirectorSourceAssetsRoute =
+  AuthenticatedDirectorSourceAssetsRouteImport.update({
+    id: '/director/source-assets',
+    path: '/director/source-assets',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedDirectorSettingsRoute =
   AuthenticatedDirectorSettingsRouteImport.update({
     id: '/director/settings',
@@ -281,6 +288,7 @@ export interface FileRoutesByFullPath {
   '/director/$category': typeof AuthenticatedDirectorCategoryRouteWithChildren
   '/director/assets': typeof AuthenticatedDirectorAssetsRoute
   '/director/settings': typeof AuthenticatedDirectorSettingsRoute
+  '/director/source-assets': typeof AuthenticatedDirectorSourceAssetsRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/try-on/duo': typeof AuthenticatedTryOnDuoRoute
   '/try-on/free': typeof AuthenticatedTryOnFreeRoute
@@ -319,6 +327,7 @@ export interface FileRoutesByTo {
   '/setup': typeof SetupIndexRoute
   '/director/assets': typeof AuthenticatedDirectorAssetsRoute
   '/director/settings': typeof AuthenticatedDirectorSettingsRoute
+  '/director/source-assets': typeof AuthenticatedDirectorSourceAssetsRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/try-on/duo': typeof AuthenticatedTryOnDuoRoute
   '/try-on/free': typeof AuthenticatedTryOnFreeRoute
@@ -360,6 +369,7 @@ export interface FileRoutesById {
   '/_authenticated/director/$category': typeof AuthenticatedDirectorCategoryRouteWithChildren
   '/_authenticated/director/assets': typeof AuthenticatedDirectorAssetsRoute
   '/_authenticated/director/settings': typeof AuthenticatedDirectorSettingsRoute
+  '/_authenticated/director/source-assets': typeof AuthenticatedDirectorSourceAssetsRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/_authenticated/try-on/duo': typeof AuthenticatedTryOnDuoRoute
   '/_authenticated/try-on/free': typeof AuthenticatedTryOnFreeRoute
@@ -401,6 +411,7 @@ export interface FileRouteTypes {
     | '/director/$category'
     | '/director/assets'
     | '/director/settings'
+    | '/director/source-assets'
     | '/errors/$error'
     | '/try-on/duo'
     | '/try-on/free'
@@ -439,6 +450,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/director/assets'
     | '/director/settings'
+    | '/director/source-assets'
     | '/errors/$error'
     | '/try-on/duo'
     | '/try-on/free'
@@ -479,6 +491,7 @@ export interface FileRouteTypes {
     | '/_authenticated/director/$category'
     | '/_authenticated/director/assets'
     | '/_authenticated/director/settings'
+    | '/_authenticated/director/source-assets'
     | '/_authenticated/errors/$error'
     | '/_authenticated/try-on/duo'
     | '/_authenticated/try-on/free'
@@ -741,6 +754,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedErrorsErrorRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/director/source-assets': {
+      id: '/_authenticated/director/source-assets'
+      path: '/director/source-assets'
+      fullPath: '/director/source-assets'
+      preLoaderRoute: typeof AuthenticatedDirectorSourceAssetsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/director/settings': {
       id: '/_authenticated/director/settings'
       path: '/director/settings'
@@ -851,6 +871,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedDirectorCategoryRoute: typeof AuthenticatedDirectorCategoryRouteWithChildren
   AuthenticatedDirectorAssetsRoute: typeof AuthenticatedDirectorAssetsRoute
   AuthenticatedDirectorSettingsRoute: typeof AuthenticatedDirectorSettingsRoute
+  AuthenticatedDirectorSourceAssetsRoute: typeof AuthenticatedDirectorSourceAssetsRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
   AuthenticatedTryOnDuoRoute: typeof AuthenticatedTryOnDuoRoute
   AuthenticatedTryOnFreeRoute: typeof AuthenticatedTryOnFreeRoute
@@ -875,6 +896,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
     AuthenticatedDirectorCategoryRouteWithChildren,
   AuthenticatedDirectorAssetsRoute: AuthenticatedDirectorAssetsRoute,
   AuthenticatedDirectorSettingsRoute: AuthenticatedDirectorSettingsRoute,
+  AuthenticatedDirectorSourceAssetsRoute:
+    AuthenticatedDirectorSourceAssetsRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
   AuthenticatedTryOnDuoRoute: AuthenticatedTryOnDuoRoute,
   AuthenticatedTryOnFreeRoute: AuthenticatedTryOnFreeRoute,

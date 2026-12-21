@@ -14,11 +14,29 @@ import (
 	"github.com/google/uuid"
 )
 
-// 源素材库管理 API（/pg/source-assets/*，UserAuth）。
-//
-// 源素材是用户上传到自有 TOS 的原件，不绑定渠道；渠道副本由
-// service.SyncSourceAssetToChannels 按需同步（见 assets 表的 source_asset_id）。
-// 这一层把「一份原件 → N 个渠道副本」的同步关系显式暴露给用户与管理员。
+// originalAssetView 是云端原件的网页视图。管理编号按字符串传给浏览器，避免 int64 精度丢失。
+type originalAssetView struct {
+	ID        int64  `json:"id,string"`
+	RefID     string `json:"ref_id"`
+	Name      string `json:"name"`
+	AssetType string `json:"asset_type"`
+	SourceURL string `json:"source_url"`
+	FileSize  int64  `json:"file_size"`
+	Status    string `json:"status"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+// originalView 让新上传与历史原件使用相同的引用规则，不回填旧库。
+func originalView(a *model.SourceAsset) originalAssetView {
+	ref := a.RefID
+	if ref == "" {
+		ref = "yun-" + strconv.FormatInt(a.ID, 10)
+	}
+	return originalAssetView{
+		ID: a.ID, RefID: ref, Name: a.Name, AssetType: a.AssetType, SourceURL: a.SourceURL,
+		FileSize: a.FileSize, Status: a.Status, CreatedAt: a.CreatedAt,
+	}
+}
 
 // sourceAssetJSONError 统一的错误响应格式。
 func sourceAssetJSONError(c *gin.Context, status int, typ string, msg string) {
@@ -79,6 +97,10 @@ func UploadSourceAsset(c *gin.Context) {
 		return
 	}
 	common.SysLog(fmt.Sprintf("[SourceAsset] user %d uploaded source asset %d", userId, asset.ID))
+	if c.Query("view") == "originals" {
+		c.JSON(http.StatusOK, originalView(asset))
+		return
+	}
 	c.JSON(http.StatusOK, asset)
 }
 
@@ -98,13 +120,35 @@ func normalizeAssetType(assetType string, filename string) string {
 	}
 }
 
-// ListSourceAssets 列出当前用户的源素材，并附带每个素材的渠道同步状态。
-// 前端据此展示「哪些渠道已就绪 / 审核中 / 失败」。
+// ListSourceAssets 仅在网页原件视图分页筛选，其他调用保留每页 100 条及渠道同步状态。
 func ListSourceAssets(c *gin.Context) {
 	userId := c.GetInt("id")
 	startIdx, _ := strconv.Atoi(c.Query("start_idx"))
 	if startIdx < 0 {
 		startIdx = 0
+	}
+	if c.Query("view") == "originals" {
+		assetType := strings.TrimSpace(c.Query("asset_type"))
+		keyword := strings.TrimSpace(c.Query("keyword"))
+		if assetType != "" && !model.IsValidAssetType(assetType) || len([]rune(keyword)) > 191 {
+			sourceAssetJSONError(c, http.StatusBadRequest, "invalid_request", "素材类型或关键词无效")
+			return
+		}
+		rows, total, err := model.ListOriginalSourceAssets(c.Request.Context(), userId, startIdx, assetType, keyword)
+		if err != nil {
+			common.SysError(fmt.Sprintf("[SourceAsset] originals query failed user=%d error_type=%T", userId, err))
+			sourceAssetJSONError(c, http.StatusInternalServerError, "query_data_error", "查询原件失败")
+			return
+		}
+		page := make([]originalAssetView, len(rows))
+		for i := range rows {
+			page[i] = originalView(&rows[i])
+		}
+		c.JSON(http.StatusOK, struct {
+			Assets []originalAssetView `json:"assets"`
+			Total  int64               `json:"total"`
+		}{page, total})
+		return
 	}
 	assets, err := model.GetUserSourceAssets(userId, startIdx, 100)
 	if err != nil {
@@ -145,7 +189,7 @@ func GetSourceAsset(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"asset": asset, "channels": channels})
 }
 
-// DeleteSourceAsset 删除源素材登记（渠道副本与上游素材保留）。
+// DeleteSourceAsset 仅移除没有副本和衍生引用的本人原件登记，保留存储文件。
 func DeleteSourceAsset(c *gin.Context) {
 	userId := c.GetInt("id")
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)

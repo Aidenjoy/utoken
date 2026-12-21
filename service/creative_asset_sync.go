@@ -39,6 +39,19 @@ type creativeAssetEnvelope struct {
 // RegisterCreativeChannelAsset registers an owned source or explicit URL with
 // a user's configured external video service using the gateway asset protocol.
 func RegisterCreativeChannelAsset(ctx context.Context, userID int, cfg modelclient.Config, source *model.SourceAsset) (*model.Asset, error) {
+	return registerCreativeAsset(ctx, userID, cfg, source, false)
+}
+
+// SubmitCreativeAssetReview 仅站点统一视频渠道的主动送审允许重试，生成任务与旧同步协议不自动重提。
+func SubmitCreativeAssetReview(ctx context.Context, userID int, cfg modelclient.Config, source *model.SourceAsset) (*model.Asset, error) {
+	if cfg.ServiceID != model.ChannelServiceID || cfg.CredentialVersion <= 0 {
+		return nil, model.ErrChannelModel
+	}
+	return registerCreativeAsset(ctx, userID, cfg, source, true)
+}
+
+// registerCreativeAsset 复用同一原件、同一凭证的审核记录。仅明确重审时才能替换失败或失效的副本。
+func registerCreativeAsset(ctx context.Context, userID int, cfg modelclient.Config, source *model.SourceAsset, manual bool) (*model.Asset, error) {
 	if strings.HasSuffix(cfg.BaseURL, "/v1") {
 		cfg.BaseURL = strings.TrimSuffix(cfg.BaseURL, "/v1")
 	}
@@ -48,23 +61,46 @@ func RegisterCreativeChannelAsset(ctx context.Context, userID int, cfg modelclie
 	if source.ID == 0 {
 		return registerVideoAsset(ctx, cfg, source, "web")
 	}
-	// 同进程的同一用户/凭证/原件请求共享一次上游注册，写库仍通过原件锁仲裁。
+	// 步骤1。首次送审与自动登记共用同一个请求，明确的失败重试与自动查询分开合并。
 	key := fmt.Sprintf("smart/%d/%d/%d/%d", userID, cfg.ServiceID, cfg.CredentialVersion, source.ID)
-	value, err, _ := compatAssetUploads.Do(key, func() (any, error) {
+	if manual {
 		existing, err := model.GetAssetBySourceAndChannel(source.ID, cfg.ServiceID)
-		if err == nil {
-			if existing.UserID != userID || existing.CredentialVersion != cfg.CredentialVersion {
-				return nil, errors.New("素材副本对应的服务凭证已变更，请删除原副本后重新同步")
-			}
-			if existing.Status == model.AssetStatusPending {
-				return RefreshCreativeChannelAsset(ctx, cfg, existing)
-			}
-			return existing, nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err
 		}
-		return uploadCreativeAsset(ctx, userID, cfg, source, "web")
+		if err == nil {
+			if existing.UserID != userID {
+				return nil, gorm.ErrRecordNotFound
+			}
+			if existing.CredentialVersion == cfg.CredentialVersion && existing.Status != model.AssetStatusFailed {
+				return existing, nil
+			}
+			key += "/retry"
+		}
+	}
+	// 步骤2。同一用户、凭证和原件共享一次上游登记，合并后再查一次，避免重复送审。
+	value, err, _ := compatAssetUploads.Do(key, func() (any, error) {
+		existing, err := model.GetAssetBySourceAndChannel(source.ID, cfg.ServiceID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return uploadCreativeAsset(ctx, userID, cfg, source, "web", nil)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if existing.UserID != userID {
+			return nil, gorm.ErrRecordNotFound
+		}
+		changed := existing.CredentialVersion != cfg.CredentialVersion
+		if manual && (changed || existing.Status == model.AssetStatusFailed) {
+			return uploadCreativeAsset(ctx, userID, cfg, source, "web", existing)
+		}
+		if changed {
+			return nil, errors.New("素材副本对应的服务凭证已变更，请删除原副本后重新同步")
+		}
+		if !manual && existing.Status == model.AssetStatusPending {
+			return RefreshCreativeChannelAsset(ctx, cfg, existing)
+		}
+		return existing, nil
 	})
 	if err != nil {
 		return nil, err
@@ -93,7 +129,7 @@ func registerVideoAsset(ctx context.Context, cfg modelclient.Config, source *mod
 			return nil, err
 		}
 		cfg.BaseURL = strings.TrimSuffix(cfg.BaseURL, "/v1")
-		return uploadCreativeAsset(ctx, source.UserID, cfg, source, client)
+		return uploadCreativeAsset(ctx, source.UserID, cfg, source, client, nil)
 	})
 	if err != nil {
 		return nil, err
@@ -110,8 +146,8 @@ func CreativeAssetPath(cfg modelclient.Config) string {
 	return "/api/assets/"
 }
 
-// uploadCreativeAsset 使用视频凭据登记素材，按原件或直传副本分别检查重复。
-func uploadCreativeAsset(ctx context.Context, userID int, cfg modelclient.Config, source *model.SourceAsset, client string) (*model.Asset, error) {
+// uploadCreativeAsset 使用视频凭据登记素材，取得有效上游编号后才落库或替换指定的旧审核记录。
+func uploadCreativeAsset(ctx context.Context, userID int, cfg modelclient.Config, source *model.SourceAsset, client string, previous *model.Asset) (*model.Asset, error) {
 	var response creativeAssetEnvelope
 	err := modelclient.PostJSON(ctx, cfg, CreativeAssetPath(cfg)+"upload", map[string]string{
 		"url": source.SourceURL, "asset_type": source.AssetType, "name": source.Name,
@@ -130,7 +166,12 @@ func uploadCreativeAsset(ctx context.Context, userID int, cfg modelclient.Config
 	} else {
 		return model.SaveRegisteredVideoAsset(ctx, a, client)
 	}
-	if err := a.Insert(); err != nil {
+	if previous != nil {
+		err = model.RetrySourceReview(ctx, previous, a)
+	} else {
+		err = a.Insert()
+	}
+	if err != nil {
 		return nil, err
 	}
 	return a, nil
@@ -261,13 +302,19 @@ func LoadCreativeSourceRef(ref string, userID int) (*model.SourceAsset, error) {
 
 // PollCreativeAssetStatuses updates pending copies using the existing creative worker lease.
 func PollCreativeAssetStatuses() {
+	const batch = 100
+	var afterID int64
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
-		assets, err := model.GetAssetsByStatus(model.AssetStatusPending, 100)
+		assets, err := model.PendingAssetsAfter(afterID, batch)
 		if err != nil {
 			common.SysError("query pending creative assets: " + err.Error())
 			continue
+		}
+		afterID = 0
+		if len(assets) == batch {
+			afterID = assets[len(assets)-1].ID
 		}
 		for _, asset := range assets {
 			if asset.ChannelID < 0 {

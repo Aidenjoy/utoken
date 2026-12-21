@@ -17,6 +17,8 @@ func registerSourceAssetRoutes(r *gin.Engine) {
 	pg.GET("/source-assets/sync/status", controller.GetSourceAssetSyncStatus)
 	pg.POST("/source-assets/sync", controller.SyncSourceAsset)
 	pg.POST("/source-assets/ensure", controller.EnsureSourceAsset)
+	pg.GET("/virtual-assets", controller.ListVirtualAssets)
+	pg.POST("/virtual-assets", controller.SubmitVirtualAsset)
 	pg.GET("/assets/providers", controller.GetAssetProviders)
 	pg.GET("/assets", controller.ListAssets)
 	pg.POST("/assets/upload", controller.UploadAsset)

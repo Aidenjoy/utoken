@@ -1,9 +1,12 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand"
+	"strconv"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -170,10 +173,10 @@ func GetAssetBySourceAndChannel(sourceAssetId int64, channelId int) (*Asset, err
 	return &asset, err
 }
 
-// GetAssetsByStatus 查询指定状态的素材。
-func GetAssetsByStatus(status string, limit int) ([]*Asset, error) {
+// PendingAssetsAfter 按编号遍历待审记录，旧凭证或长期未决的前一批不能一直挡住新提交。
+func PendingAssetsAfter(afterID int64, limit int) ([]*Asset, error) {
 	var assets []*Asset
-	err := DB.Where("status = ?", status).Limit(limit).Find(&assets).Error
+	err := DB.Where("status = ? AND id > ?", AssetStatusPending, afterID).Order("id ASC").Limit(limit).Find(&assets).Error
 	return assets, err
 }
 
@@ -239,4 +242,39 @@ func GetUserSourceCopiesByAsset(userID int, sources []*SourceAsset) (map[int64][
 		result[id] = append(result[id], a)
 	}
 	return result, nil
+}
+
+// ListOriginalSourceAssets 按当前用户、类型和名称或引用筛选原件。仅网页视图分页，旧接口继续附带渠道副本。
+func ListOriginalSourceAssets(ctx context.Context, userID, offset int, assetType, keyword string) ([]SourceAsset, int64, error) {
+	// 步骤1。沿用两种素材库布局的归属范围，旧共享库可能没有 ref_id 列。
+	db := DB.WithContext(ctx)
+	q := smartSources(db.Model(&SourceAsset{})).Where("user_id = ?", userID)
+	if assetType != "" {
+		q = q.Where("asset_type = ?", assetType)
+	}
+	if keyword != "" {
+		pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(keyword) + "%"
+		match := db.Where("LOWER(name) LIKE LOWER(?) ESCAPE '!'", pattern)
+		if !SharedCreativeDB() || db.Migrator().HasColumn(&SourceAsset{}, "ref_id") {
+			match = match.Or("LOWER(ref_id) LIKE LOWER(?) ESCAPE '!'", pattern)
+		}
+		if raw, ok := strings.CutPrefix(keyword, "yun-"); ok {
+			if id, err := strconv.ParseInt(raw, 10, 64); err == nil && id > 0 {
+				match = match.Or("id = ?", id)
+			}
+		}
+		q = q.Where(match)
+	}
+	// 步骤2。计数和取页共用条件，保持与网页相同的每页 24 条和稳定顺序。
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var rows []SourceAsset
+	if int64(offset) < total {
+		if err := q.Order("id DESC").Offset(offset).Limit(24).Find(&rows).Error; err != nil {
+			return nil, 0, err
+		}
+	}
+	return rows, total, nil
 }

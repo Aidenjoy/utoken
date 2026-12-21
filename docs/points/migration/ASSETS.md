@@ -1,5 +1,20 @@
 # 文件、素材、云导演和提示词
 
+## 当前分支的云端源素材与方舟素材库
+
+网页入口为 `/director/source-assets`。原有 `/director/assets` 继续管理导演素材。两个素材库的管理编号不能混用。网页使用普通登录会话或新授权的桌面网页会话。
+
+| 接口 | 行为 |
+| --- | --- |
+| `POST /pg/source-assets/upload?view=originals` | 表单上传图片、视频或音频至 TOS，返回本人原件。上传成功只代表原件已保存。 |
+| `GET /pg/source-assets?view=originals` | 按 `asset_type`、`keyword` 和 `start_idx` 查询，每页 24 条，返回 `assets` 和 `total`。旧原件缺少引用时使用 `yun-编号`。不带视图参数的上传和列表保留旧响应。 |
+| `POST /pg/virtual-assets` | 传 `source_asset_id`，或传 `url`、`asset_type` 和可选的 `name`。站点使用统一渠道视频密钥向上游 `/v1/api/assets/upload` 登记，返回 `asset_id` 与 `status`。无可用视频渠道时返回 `review_unavailable`。 |
+| `GET /pg/virtual-assets` | 按 `start_idx` 每次取 100 条，或按 `source_asset_id` 查本人原件的副本和 `already_submitted`。列表读本地，浏览器仅在有当前渠道的待审项时每 15 秒刷新。 |
+| `DELETE /pg/assets/:id`、`DELETE /pg/source-assets/:id` | 分别使用副本和原件的本地管理编号。先解除引用再移除原件。不会清除 TOS 文件。 |
+
+- 新网页视图的管理编号 `id` 为十进制字符串。送审接受字符串或数字。复制方舟素材时使用 `asset://` 加上游 `asset_id`，要求 `usable=true` 且 `status=active`。独立签名的桌面方舟操作仍走原接口。
+- 后台每 30 秒按编号轮转最多 100 条待审副本，使用登记渠道和凭证版本查询。已通过或待审的同版副本重复提交直接复用。失败或换钥后可手动重审，收到有效上游编号后在事务中替换同一原件的旧渠道副本，保留原件。自动生成不会重新提交失败项。
+
 ## 源码对照
 
 仅对照 yunb 提交 2bad3fb80 和 yunb-creative-points 基线 c5686e5b0。以下 11 条均无模型计费、积分扣减或专用缓存。上游存储与方舟服务的费用仍由相应服务账户承担。

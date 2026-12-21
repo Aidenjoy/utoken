@@ -55,6 +55,13 @@ func SaveRegisteredVideoAsset(ctx context.Context, a *Asset, client string) (*As
 			if old.UserID != a.UserID || old.CredentialVersion != a.CredentialVersion || old.AssetID != a.AssetID {
 				return gorm.ErrRecordNotFound
 			}
+			// 上游重新受理同一链接时可能复用失败编号。只重置同一用户的同一条直传记录。
+			if old.Status == AssetStatusFailed && old.SourceAssetId == nil && old.SourceURL == a.SourceURL &&
+				old.Name == a.Name && old.AssetType == a.AssetType && client == "web" && a.ChannelID == ChannelServiceID {
+				a.ID, a.CreatedAt, a.UpdatedAt = old.ID, old.CreatedAt, time.Now().Unix()
+				return tx.Model(&old).Where("status = ?", AssetStatusFailed).
+					Select("status", "group_id", "project_name", "preview_url", "error_code", "error_msg", "updated_at").Updates(a).Error
+			}
 			*a = old
 			return nil
 		}
@@ -82,8 +89,41 @@ func (a *Asset) checkChannelCredential(tx *gorm.DB) error {
 	return nil
 }
 
-// CompleteAssetReview ignores stale provider responses that would overwrite a
-// completed review. A transient provider error remains pending for later polls.
+// RetrySourceReview 在新登记成功后替换本人同一原件的失败或失效副本，失败时保留原记录。
+func RetrySourceReview(ctx context.Context, previous, next *Asset) error {
+	if previous.ID <= 0 || previous.UserID != next.UserID || previous.ChannelID != ChannelServiceID || next.ChannelID != ChannelServiceID ||
+		previous.SourceAssetId == nil || next.SourceAssetId == nil || *previous.SourceAssetId != *next.SourceAssetId ||
+		(previous.CredentialVersion == next.CredentialVersion && previous.Status != AssetStatusFailed) {
+		return gorm.ErrRecordNotFound
+	}
+	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 步骤1。上游网络请求不占数据库锁。写入时再次验证渠道快照及原件仍可用。
+		if err := next.checkChannelCredential(tx); err != nil {
+			return err
+		}
+		var source SourceAsset
+		if err := smartSources(lockForUpdate(tx)).Select("id").Where("id=? AND user_id=?", *next.SourceAssetId, next.UserID).Take(&source).Error; err != nil {
+			return err
+		}
+		// 步骤2。事务内仅替换本次重审的旧副本，原件和文件不动。新管理编号隔离晚到的审核和删除请求。
+		result := tx.Where("id=? AND user_id=? AND channel_id=? AND source_asset_id=?", previous.ID, previous.UserID, previous.ChannelID, source.ID).
+			Where("COALESCE(credential_version, 0)=? AND asset_id=? AND status=?", previous.CredentialVersion, previous.AssetID, previous.Status).
+			Delete(&Asset{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return lockForUpdate(tx).Where("user_id=? AND channel_id=? AND source_asset_id=? AND credential_version=?",
+				next.UserID, next.ChannelID, source.ID, next.CredentialVersion).Take(next).Error
+		}
+		if next.ProjectName == "" {
+			next.ProjectName = AssetProjectNameDefault
+		}
+		return tx.Create(next).Error
+	})
+}
+
+// CompleteAssetReview 只更新当前编号和凭证版本的待审记录，避免重审前的旧响应覆盖新状态。
 func CompleteAssetReview(a *Asset, status, preview, code, msg string) error {
 	if status == AssetStatusPending && preview == "" {
 		return nil
@@ -93,12 +133,14 @@ func CompleteAssetReview(a *Asset, status, preview, code, msg string) error {
 	if preview != "" {
 		updates["preview_url"] = preview
 	}
-	res := DB.Model(&Asset{}).Where("id = ? AND user_id = ? AND channel_id = ? AND status = ?", a.ID, a.UserID, a.ChannelID, AssetStatusPending).Updates(updates)
+	current := DB.Model(&Asset{}).Where("id = ? AND user_id = ? AND channel_id = ? AND asset_id = ? AND COALESCE(credential_version, 0) = ?",
+		a.ID, a.UserID, a.ChannelID, a.AssetID, a.CredentialVersion).Session(&gorm.Session{})
+	res := current.Where("status = ?", AssetStatusPending).Updates(updates)
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return DB.Where("id = ? AND user_id = ? AND channel_id = ?", a.ID, a.UserID, a.ChannelID).Take(a).Error
+		return current.Take(a).Error
 	}
 	a.Status, a.ErrorCode, a.ErrorMsg = status, code, msg
 	a.UpdatedAt = now
