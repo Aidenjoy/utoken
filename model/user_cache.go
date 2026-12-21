@@ -41,6 +41,9 @@ type UserBase struct {
 	// 分发层据此走 fail-open（放行 + 记录错误）而不是把全部流量拦下。
 	AgentId       int    `json:"agent_id"`
 	AllowedModels string `json:"allowed_models"`
+	// SessionVersion 登录凭证版本：改密自增，鉴权时与会话签发时的版本比对，
+	// 不一致即视为登录失效（Cookie 会话无法服务端删除，只能靠版本比对）。
+	SessionVersion int `json:"session_version"`
 }
 
 func (user *UserBase) WriteContext(c *gin.Context) {

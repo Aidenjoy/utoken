@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
@@ -140,13 +141,21 @@ func recordLoginAudit(user *model.User, c *gin.Context) {
 // setup session & cookies and then return user info
 func setupLogin(user *model.User, c *gin.Context) {
 	model.UpdateUserLastLoginAt(user.Id)
+	// 每次登录回源读凭证版本：改密后旧会话靠版本比对失效，写错版本会让人刚登录就被踢。
+	sessionVersion, err := model.GetUserSessionVersion(user.Id)
+	if err != nil {
+		common.SysLog(fmt.Sprintf("failed to load session version for user %d: %v", user.Id, err))
+		common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+		return
+	}
 	session := sessions.Default(c)
 	session.Set("id", user.Id)
 	session.Set("username", user.Username)
 	session.Set("role", user.Role)
 	session.Set("status", user.Status)
 	session.Set("group", user.Group)
-	err := session.Save()
+	session.Set("session_version", sessionVersion)
+	err = session.Save()
 	if err != nil {
 		common.ApiErrorI18n(c, i18n.MsgUserSessionSaveFailed)
 		return
@@ -1798,6 +1807,11 @@ func EmailBind(c *gin.Context) {
 	code := req.Code
 	if !common.VerifyCodeWithKey(email, code, common.EmailVerificationPurpose) {
 		common.ApiErrorI18n(c, i18n.MsgUserVerificationCodeError)
+		return
+	}
+	// 绑定邮箱是账号接管入口：改密后失效的旧会话不得再绑定。
+	if !middleware.SessionAuthValid(c) {
+		middleware.AbortSessionExpired(c)
 		return
 	}
 	session := sessions.Default(c)

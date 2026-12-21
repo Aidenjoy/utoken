@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 
 	"github.com/gin-contrib/sessions"
@@ -156,6 +157,11 @@ func WeChatBind(c *gin.Context) {
 			"success": false,
 			"message": "该微信账号已被绑定",
 		})
+		return
+	}
+	// 绑定是账号接管入口：改密后失效的旧会话不得再绑定。
+	if !middleware.SessionAuthValid(c) {
+		middleware.AbortSessionExpired(c)
 		return
 	}
 	session := sessions.Default(c)

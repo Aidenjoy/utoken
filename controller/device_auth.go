@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -131,7 +132,8 @@ func deviceCSRF(cookie, purpose string) string {
 func deviceBrowserUser(c *gin.Context) (*model.User, string) {
 	id, ok := sessions.Default(c).Get("id").(int)
 	cookie, err := c.Cookie("session")
-	if !ok || err != nil || cookie == "" {
+	// 改密后失效的旧会话不得再授权桌面设备。
+	if !ok || err != nil || cookie == "" || !middleware.SessionAuthValid(c) {
 		return nil, ""
 	}
 	user, err := model.GetUserById(id, false)

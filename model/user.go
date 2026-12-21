@@ -22,10 +22,13 @@ const UserNameMaxLength = 20
 // User if you add sensitive fields, don't forget to clean them in setupLogin function.
 // Otherwise, the sensitive information will be saved on local storage in plain text!
 type User struct {
-	Id               int     `json:"id"`
-	Username         string  `json:"username" gorm:"unique;index" validate:"max=20"`
-	Password         string  `json:"password" gorm:"not null;" validate:"min=8,max=20"`
-	OriginalPassword string  `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
+	Id               int    `json:"id"`
+	Username         string `json:"username" gorm:"unique;index" validate:"max=20"`
+	Password         string `json:"password" gorm:"not null;" validate:"min=8,max=20"`
+	OriginalPassword string `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
+	// SessionVersion 登录凭证版本：每次改密自增，旧版本签发的网页登录会话立即失效，
+	// 必须重新登录。仅服务端读写，不下发前端，也不得由通用更新路径改写。
+	SessionVersion   int     `json:"-" gorm:"type:int;not null;default:0;column:session_version"`
 	DisplayName      string  `json:"display_name" gorm:"index" validate:"max=20"`
 	Role             int     `json:"role" gorm:"type:int;default:1"`   // admin, common
 	Status           int     `json:"status" gorm:"type:int;default:1"` // enabled, disabled
@@ -98,6 +101,7 @@ func (user *User) ToBaseUser() *UserBase {
 		Email:          user.Email,
 		OrgId:          user.OrgId,
 		AgentId:        user.AgentId,
+		SessionVersion: user.SessionVersion,
 	}
 	return cache
 }
@@ -985,10 +989,16 @@ func (user *User) Update(updatePassword bool) error {
 	if err := user.UpdateWithTx(DB, updatePassword); err != nil {
 		return err
 	}
+	cacheErr := updateUserCache(*user)
 	if updatePassword {
 		common.NotifyYunControlPasswordChanged(user.Id)
+		// 改密后旧会话必须立刻失效：缓存里的凭证版本不能等 TTL 过期，
+		// 因此在字段级刷新之后整键删掉，下次鉴权回源读到新版本。
+		if err := invalidateUserCache(user.Id); err != nil {
+			common.SysLog("failed to invalidate user cache after password change: " + err.Error())
+		}
 	}
-	return updateUserCache(*user)
+	return cacheErr
 }
 
 func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
@@ -1007,8 +1017,14 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	// model_discounts 与 agent_id 同属资金/权限相关字段：通用更新路径（管理员 PUT /api/user/）
 	// 不得覆盖，否则请求体里带上该字段就能绕过专用接口的校验与审计。
 	// coupon_quota_used 同理：只能由券消费日志累加，通用更新不得改写。
-	if err = tx.Model(&current).Omit("quota", "used_quota", "request_count", "subscription_request_count", "coupon_quota_used", "model_discounts", "agent_id").Updates(newUser).Error; err != nil {
+	// session_version 只能由改密自增，通用更新不得改写，否则能伪造一个仍然有效的旧会话版本。
+	if err = tx.Model(&current).Omit("quota", "used_quota", "request_count", "subscription_request_count", "coupon_quota_used", "model_discounts", "agent_id", "session_version").Updates(newUser).Error; err != nil {
 		return err
+	}
+	if updatePassword {
+		if err = tx.Model(&current).Update("session_version", gorm.Expr("session_version + 1")).Error; err != nil {
+			return err
+		}
 	}
 	return tx.First(user, user.Id).Error
 }
@@ -1017,10 +1033,14 @@ func (user *User) Edit(updatePassword bool) error {
 	if err := user.EditWithTx(DB, updatePassword); err != nil {
 		return err
 	}
+	cacheErr := updateUserCache(*user)
 	if updatePassword {
 		common.NotifyYunControlPasswordChanged(user.Id)
+		if err := invalidateUserCache(user.Id); err != nil {
+			common.SysLog("failed to invalidate user cache after password change: " + err.Error())
+		}
 	}
-	return updateUserCache(*user)
+	return cacheErr
 }
 
 func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
@@ -1042,6 +1062,7 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 	}
 	if updatePassword {
 		updates["password"] = newUser.Password
+		updates["session_version"] = gorm.Expr("session_version + 1")
 	}
 
 	current := User{}
@@ -1260,11 +1281,27 @@ func ResetUserPasswordByEmail(email string, password string) error {
 	if err != nil {
 		return err
 	}
-	err = DB.Model(&User{}).Where("id = ?", user.Id).Update("password", hashedPassword).Error
+	err = DB.Model(&User{}).Where("id = ?", user.Id).Updates(map[string]interface{}{
+		"password":        hashedPassword,
+		"session_version": gorm.Expr("session_version + 1"),
+	}).Error
 	if err == nil {
 		common.NotifyYunControlPasswordChanged(user.Id)
+		if cacheErr := invalidateUserCache(user.Id); cacheErr != nil {
+			common.SysLog("failed to invalidate user cache after password reset: " + cacheErr.Error())
+		}
 	}
 	return err
+}
+
+// GetUserSessionVersion 读取用户当前的登录凭证版本，登录时写进会话。
+// 每次登录都回源读一次，避免登录方传入的用户结构体只带了部分列而写入过期版本。
+func GetUserSessionVersion(userId int) (int, error) {
+	var user User
+	if err := DB.Select("session_version").First(&user, "id = ?", userId).Error; err != nil {
+		return 0, err
+	}
+	return user.SessionVersion, nil
 }
 
 func IsAdmin(userId int) bool {

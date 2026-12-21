@@ -34,6 +34,46 @@ func validUserInfo(username string, role int) bool {
 	return true
 }
 
+// sessionVersionKey 会话里保存签发时的登录凭证版本。Cookie 会话无法在服务端删除，
+// 改密只能靠自增 users.session_version 让旧会话的版本对不上，从而强制重新登录。
+const sessionVersionKey = "session_version"
+
+func sessionVersionMatches(session sessions.Session, userCache *model.UserBase) bool {
+	version, _ := session.Get(sessionVersionKey).(int)
+	return version == userCache.SessionVersion
+}
+
+// sessionIsFresh 会话签发时的凭证版本是否仍是最新。读不到用户缓存时按有效处理，
+// 与既有的状态校验一致，避免基础设施抖动把正常会话全部踢下线。
+func sessionIsFresh(session sessions.Session, userId int) bool {
+	userCache, err := model.GetUserCache(userId)
+	if err != nil {
+		common.SysLog(fmt.Sprintf("session version check GetUserCache error for user %d: %v", userId, err))
+		return true
+	}
+	return sessionVersionMatches(session, userCache)
+}
+
+// SessionAuthValid 供匿名路由里直接读会话的控制器复用（绑定邮箱/OAuth、授权桌面设备）：
+// 会话已因改密失效时返回 false，必须重新登录。
+func SessionAuthValid(c *gin.Context) bool {
+	session := sessions.Default(c)
+	userId, ok := session.Get("id").(int)
+	if !ok {
+		return false
+	}
+	return sessionIsFresh(session, userId)
+}
+
+// AbortSessionExpired 未登录或会话已因改密失效：返回 401 并终止请求。
+func AbortSessionExpired(c *gin.Context) {
+	c.JSON(http.StatusUnauthorized, gin.H{
+		"success": false,
+		"message": common.TranslateMessage(c, i18n.MsgAuthNotLoggedIn),
+	})
+	c.Abort()
+}
+
 func authHelper(c *gin.Context, minRole int) {
 	session := sessions.Default(c)
 	username := session.Get("username")
@@ -128,6 +168,15 @@ func authHelper(c *gin.Context, minRole int) {
 				common.SysLog(fmt.Sprintf("authHelper GetUserCache error for user %d: %v", userId, cacheErr))
 			} else {
 				status = userCache.Status
+				if !sessionVersionMatches(session, userCache) {
+					// 改密后旧会话失效：清掉浏览器 Cookie，要求重新登录。
+					session.Clear()
+					if saveErr := session.Save(); saveErr != nil {
+						common.SysLog("failed to clear stale session: " + saveErr.Error())
+					}
+					AbortSessionExpired(c)
+					return
+				}
 			}
 		}
 	}
@@ -192,7 +241,11 @@ func TryUserAuth() func(c *gin.Context) {
 		session := sessions.Default(c)
 		id := session.Get("id")
 		if id != nil {
-			c.Set("id", id)
+			// 改密后旧会话按未登录处理，避免失效会话继续读写可选鉴权接口。
+			userId, ok := id.(int)
+			if !ok || sessionIsFresh(session, userId) {
+				c.Set("id", id)
+			}
 		}
 		c.Next()
 	}
@@ -268,6 +321,7 @@ func TokenOrUserAuth() func(c *gin.Context) {
 		session := sessions.Default(c)
 		if id := session.Get("id"); id != nil {
 			status, statusOK := session.Get("status").(int)
+			sessionFresh := true
 			if userId, ok := id.(int); ok {
 				userCache, err := model.GetUserCache(userId)
 				if err != nil {
@@ -275,9 +329,11 @@ func TokenOrUserAuth() func(c *gin.Context) {
 				} else {
 					status = userCache.Status
 					statusOK = true
+					// 改密后旧会话失效：不再当作已登录用户，回落到令牌鉴权。
+					sessionFresh = sessionVersionMatches(session, userCache)
 				}
 			}
-			if statusOK && status == common.UserStatusEnabled {
+			if statusOK && sessionFresh && status == common.UserStatusEnabled {
 				c.Set("id", id)
 				c.Next()
 				return

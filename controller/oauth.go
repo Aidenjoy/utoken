@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
 	"github.com/gin-contrib/sessions"
@@ -170,6 +171,11 @@ func handleOAuthBind(c *gin.Context, provider oauth.Provider) {
 	}
 
 	// Get current user from session
+	// 绑定是账号接管入口：改密后失效的旧会话不得再绑定。
+	if !middleware.SessionAuthValid(c) {
+		middleware.AbortSessionExpired(c)
+		return
+	}
 	session := sessions.Default(c)
 	id := session.Get("id")
 	user := model.User{Id: id.(int)}
