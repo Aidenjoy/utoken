@@ -207,11 +207,7 @@ func GetWalletFundingSummary(user *model.User) WalletFundingSummary {
 	} else {
 		in.Requests = requests
 	}
-	if used, err := model.SumCouponQuotaByUserIds([]int{user.Id}); err != nil {
-		common.SysError("failed to sum wallet coupon quota used: " + err.Error())
-	} else {
-		in.CouponQuotaUsed = used[user.Id]
-	}
+	in.CouponQuotaUsed = user.CouponQuotaUsed
 	if used, err := model.SumUserTestQuotaUsed(user.Id); err != nil {
 		common.SysError("failed to sum wallet test quota used: " + err.Error())
 	} else {

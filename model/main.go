@@ -242,7 +242,10 @@ func InitLogDB() (err error) {
 			if err := backfillQuotaDataPaidColumns(); err != nil {
 				return err
 			}
-			return correctUserUsedQuotaOrgPaid()
+			if err := correctUserUsedQuotaOrgPaid(); err != nil {
+				return err
+			}
+			return backfillUserCouponQuotaUsed()
 		}
 		return nil
 	}
@@ -281,7 +284,10 @@ func InitLogDB() (err error) {
 		if err := backfillQuotaDataPaidColumns(); err != nil {
 			return err
 		}
-		return correctUserUsedQuotaOrgPaid()
+		if err := correctUserUsedQuotaOrgPaid(); err != nil {
+			return err
+		}
+		return backfillUserCouponQuotaUsed()
 	} else {
 		common.FatalLog(err)
 	}

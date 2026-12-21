@@ -478,9 +478,6 @@ func GetUser(c *gin.Context) {
 		return
 	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
-	if attachErr := model.AttachCouponQuotaUsed([]*model.User{user}); attachErr != nil {
-		common.SysError("failed to attach coupon quota used: " + attachErr.Error())
-	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -636,9 +633,6 @@ func GetSelf(c *gin.Context) {
 	selfModelDiscounts := model.FilterDiscountsToOnlineModels(common.ParseModelDiscounts(user.ModelDiscounts))
 
 	// 构建响应数据，包含用户信息和权限
-	if attachErr := model.AttachCouponQuotaUsed([]*model.User{user}); attachErr != nil {
-		common.SysError("failed to attach coupon quota used: " + attachErr.Error())
-	}
 	responseData := map[string]interface{}{
 		"id":                         user.Id,
 		"username":                   user.Username,

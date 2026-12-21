@@ -9,6 +9,65 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// 券消耗写入侧累加 users.coupon_quota_used：只有券消费行累加（真列与 other 派生都算），
+// 钱包行与退款行不动；列表直接读列，不再聚合 logs。
+func TestRecordTaskBillingLogAccumulatesCouponQuotaUsed(t *testing.T) {
+	truncateTables(t)
+	require.NoError(t, DB.Create(&User{Id: 1, Username: "alice"}).Error)
+
+	RecordTaskBillingLog(RecordTaskBillingLogParams{UserId: 1, LogType: LogTypeConsume, Quota: 30, FundingSource: FundingSourceCoupon})
+	RecordTaskBillingLog(RecordTaskBillingLogParams{UserId: 1, LogType: LogTypeConsume, Quota: 20,
+		Other: map[string]interface{}{"billing_source": "coupon"}})
+	RecordTaskBillingLog(RecordTaskBillingLogParams{UserId: 1, LogType: LogTypeConsume, Quota: 100, FundingSource: FundingSourceBalance})
+	RecordTaskBillingLog(RecordTaskBillingLogParams{UserId: 1, LogType: LogTypeRefund, Quota: 7, FundingSource: FundingSourceCoupon})
+
+	var user User
+	require.NoError(t, DB.Where("id = ?", 1).First(&user).Error)
+	assert.Equal(t, 50, user.CouponQuotaUsed)
+
+	users, total, err := GetAllUsers(&common.PageInfo{Page: 1, PageSize: 10})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), total)
+	require.Len(t, users, 1)
+	assert.Equal(t, 50, users[0].CouponQuotaUsed)
+}
+
+// 历史券消耗一次性回填：口径与写入侧一致（只累计消费行、真列优先、历史行回退 other），
+// option 标记 done 后重复执行不再叠加。
+func TestBackfillUserCouponQuotaUsed(t *testing.T) {
+	truncateTables(t)
+	require.NoError(t, DB.AutoMigrate(&Option{}))
+	DB.Exec("DELETE FROM options")
+	t.Cleanup(func() { DB.Exec("DELETE FROM options") })
+	require.NoError(t, DB.Create(&User{Id: 1, Username: "alice", AffCode: "alice"}).Error)
+	require.NoError(t, DB.Create(&User{Id: 2, Username: "bob", AffCode: "bob"}).Error)
+
+	now := time.Now().Unix()
+	mk := func(uid int, typ int, quota int, funding string, other string) *Log {
+		return &Log{UserId: uid, Type: typ, Quota: quota, CreatedAt: now, FundingSource: funding, Other: other}
+	}
+	require.NoError(t, DB.Create(mk(1, LogTypeConsume, 30, FundingSourceCoupon, ``)).Error)
+	require.NoError(t, DB.Create(mk(1, LogTypeConsume, 20, "", `{"billing_source": "coupon"}`)).Error)
+	require.NoError(t, DB.Create(mk(1, LogTypeConsume, 100, FundingSourceBalance, ``)).Error)
+	require.NoError(t, DB.Create(mk(1, LogTypeRefund, 7, FundingSourceCoupon, ``)).Error)
+	require.NoError(t, DB.Create(mk(2, LogTypeConsume, 10, FundingSourceCoupon, ``)).Error)
+
+	require.NoError(t, backfillUserCouponQuotaUsed())
+
+	var users []User
+	require.NoError(t, DB.Order("id ASC").Find(&users).Error)
+	require.Len(t, users, 2)
+	assert.Equal(t, 50, users[0].CouponQuotaUsed)
+	assert.Equal(t, 10, users[1].CouponQuotaUsed)
+
+	require.NoError(t, backfillUserCouponQuotaUsed())
+	var again []User
+	require.NoError(t, DB.Order("id ASC").Find(&again).Error)
+	require.Len(t, again, 2)
+	assert.Equal(t, 50, again[0].CouponQuotaUsed, "重复执行不得叠加")
+	assert.Equal(t, 10, again[1].CouponQuotaUsed)
+}
+
 // 券消耗统计口径：总额（Quota/ConsumeQuota）保持含券不变，CouponQuota 单列其中的
 // 券消耗；订阅点数、退款、充值不得混入券口径。other JSON 允许带空格（历史写入格式）。
 func TestSumUsedQuotaCouponSplit(t *testing.T) {
@@ -48,29 +107,6 @@ func TestSumUsedQuotaByUserIdsCouponSplit(t *testing.T) {
 	stat, err = SumUsedQuotaByUserIds(nil, LogTypeConsume, 0, 0, "", "", "")
 	require.NoError(t, err)
 	assert.Equal(t, Stat{}, stat, "空 ids 返回零值，不回退全量")
-}
-
-func TestSumCouponQuotaByUserIds(t *testing.T) {
-	truncateTables(t)
-
-	now := time.Now().Unix()
-	mk := func(uid int, typ int, quota int, other string) *Log {
-		return &Log{UserId: uid, Type: typ, Quota: quota, CreatedAt: now, Other: other}
-	}
-	require.NoError(t, DB.Create(mk(1, LogTypeConsume, 30, `{"billing_source": "coupon"}`)).Error)
-	require.NoError(t, DB.Create(mk(1, LogTypeConsume, 20, `{"billing_source":"coupon"}`)).Error)
-	require.NoError(t, DB.Create(mk(1, LogTypeConsume, 100, `{}`)).Error)
-	require.NoError(t, DB.Create(mk(1, LogTypeRefund, 7, `{"billing_source":"coupon"}`)).Error)
-	require.NoError(t, DB.Create(mk(2, LogTypeConsume, 10, `{"billing_source":"coupon"}`)).Error)
-	require.NoError(t, DB.Create(mk(3, LogTypeConsume, 999, `{"billing_source":"coupon"}`)).Error)
-
-	sums, err := SumCouponQuotaByUserIds([]int{1, 2})
-	require.NoError(t, err)
-	assert.Equal(t, map[int]int{1: 50, 2: 10}, sums, "只累计范围内用户的消费日志，退款与钱包消耗不计入")
-
-	sums, err = SumCouponQuotaByUserIds(nil)
-	require.NoError(t, err)
-	assert.Empty(t, sums, "空 ids 返回空 map，不回退全量")
 }
 
 // 看板小时桶（quota_data）：券消耗随 Quota 累计入总额，同时单列 coupon_quota；

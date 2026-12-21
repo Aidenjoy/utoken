@@ -544,6 +544,54 @@ func resolveLogFunding(explicit string, other map[string]interface{}, quota int,
 	return "", 0
 }
 
+// accumulateCouponQuotaUsed 券消费行落库成功后累加 users.coupon_quota_used。
+// 口径与原「按日志聚合」保持一致：只累计 consume 行的 quota，退款行不冲减。
+func accumulateCouponQuotaUsed(log *Log) {
+	if log.Type != LogTypeConsume || log.FundingSource != FundingSourceCoupon {
+		return
+	}
+	IncreaseUserCouponQuotaUsed(log.UserId, int64(log.Quota))
+}
+
+const couponQuotaUsedBackfillOption = "CouponQuotaUsedBackfillV1"
+
+// backfillUserCouponQuotaUsed 一次性把历史券消耗写进 users.coupon_quota_used，口径与
+// 写入侧一致：只累计 consume 行，退款行不冲减；funding_source 真列优先，历史行回退
+// other JSON。以回填开始时的最大日志 id 为界，之后新写入的券消费由写入侧累加，不重复计入。
+func backfillUserCouponQuotaUsed() error {
+	var opt Option
+	err := DB.Where(commonKeyCol+" = ?", couponQuotaUsedBackfillOption).First(&opt).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	if opt.Value == "done" {
+		return nil
+	}
+	var maxId int64
+	if err := LOG_DB.Table("logs").Select("COALESCE(MAX(id), 0)").Scan(&maxId).Error; err != nil {
+		return err
+	}
+	couponCond, couponArgs := logFundingSourceMatch(FundingSourceCoupon)
+	var rows []struct {
+		UserId int   `gorm:"column:user_id"`
+		Quota  int64 `gorm:"column:quota"`
+	}
+	if err := LOG_DB.Table("logs").
+		Select("user_id, COALESCE(SUM(quota), 0) AS quota").
+		Where("type = ?", LogTypeConsume).
+		Where("id <= ?", maxId).
+		Where(couponCond, couponArgs...).
+		Group("user_id").
+		Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		IncreaseUserCouponQuotaUsed(row.UserId, row.Quota)
+	}
+	opt = Option{Key: couponQuotaUsedBackfillOption, Value: "done"}
+	return DB.Save(&opt).Error
+}
+
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
 	if !common.LogConsumeEnabled {
 		return
@@ -602,6 +650,8 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	err := createLog(log)
 	if err != nil {
 		logger.LogError(c, "failed to record log: "+err.Error())
+	} else {
+		accumulateCouponQuotaUsed(log)
 	}
 	if common.DataExportEnabled {
 		// 资金性质一律以落库的 funding_source 真列为准（显式传入优先、other 兜底），
@@ -825,6 +875,8 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 	err := createLog(log)
 	if err != nil {
 		common.SysLog("failed to record task billing log: " + err.Error())
+	} else {
+		accumulateCouponQuotaUsed(log)
 	}
 	if common.DataExportEnabled {
 		nodeName := params.NodeName
@@ -1792,34 +1844,6 @@ func SumUsedQuotaByUserIds(userIds []int, logType int, startTimestamp int64, end
 	}
 
 	return stat, nil
-}
-
-// SumCouponQuotaByUserIds 按用户汇总终生优惠券消耗（仅消费日志），供用户列表与
-// 用户信息弹窗把券消耗从钱包口径中单列。userIds 为空时返回空 map（绝不回退全量）。
-func SumCouponQuotaByUserIds(userIds []int) (map[int]int, error) {
-	result := make(map[int]int, len(userIds))
-	if len(userIds) == 0 {
-		return result, nil
-	}
-	var rows []struct {
-		UserId      int `gorm:"column:user_id"`
-		CouponQuota int `gorm:"column:coupon_quota"`
-	}
-	couponCond, couponArgs := logFundingSourceMatch(FundingSourceCoupon)
-	err := LOG_DB.Table("logs").
-		Select("user_id, COALESCE(SUM(quota), 0) AS coupon_quota").
-		Where("user_id IN ?", userIds).
-		Where("type = ?", LogTypeConsume).
-		Where(couponCond, couponArgs...).
-		Group("user_id").
-		Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		result[row.UserId] = row.CouponQuota
-	}
-	return result, nil
 }
 
 func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string) (token int) {

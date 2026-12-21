@@ -45,22 +45,24 @@ type User struct {
 	TestQuota int `json:"test_quota" gorm:"type:int;not null;default:0"`
 	UsedQuota int `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
 	// SubscriptionRequestCount 仅统计真实使用订阅资金来源的调用，不包含购买、补扣或退款。
-	SubscriptionRequestCount int64          `json:"subscription_request_count" gorm:"type:bigint;not null;default:0"`
-	RequestCount             int            `json:"request_count" gorm:"type:int;default:0;"` // request number
-	Group                    string         `json:"group" gorm:"type:varchar(64);default:'default'"`
-	AffCode                  string         `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
-	AffCount                 int            `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
-	AffQuota                 int            `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
-	AffHistoryQuota          int            `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
-	InviterId                int            `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
-	OrgId                    int            `json:"org_id" gorm:"type:int;column:org_id;index;default:0"` // 所属企业（组织），0=无企业
-	OrgName                  string         `json:"org_name" gorm:"-"`                                    // 所属企业展示名（列表返回时回填，不落库）
-	OrgQuotaLimit            int            `json:"org_quota_limit" gorm:"-"`                             // 企业子额度上限（列表返回时回填，0=不限，不落库）
-	OrgQuotaUsed             int            `json:"org_quota_used" gorm:"-"`                              // 企业子额度已用（列表返回时回填，不落库）
-	CouponQuotaUsed          int            `json:"coupon_quota_used" gorm:"-"`                           // 终生优惠券消耗（列表/详情返回时按日志回填，不落库）
-	DeletedAt                gorm.DeletedAt `gorm:"index"`
-	LinuxDOId                string         `json:"linux_do_id" gorm:"column:linux_do_id;index"`
-	Setting                  string         `json:"setting" gorm:"type:text;column:setting"`
+	SubscriptionRequestCount int64  `json:"subscription_request_count" gorm:"type:bigint;not null;default:0"`
+	RequestCount             int    `json:"request_count" gorm:"type:int;default:0;"` // request number
+	Group                    string `json:"group" gorm:"type:varchar(64);default:'default'"`
+	AffCode                  string `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
+	AffCount                 int    `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
+	AffQuota                 int    `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
+	AffHistoryQuota          int    `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
+	InviterId                int    `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
+	OrgId                    int    `json:"org_id" gorm:"type:int;column:org_id;index;default:0"` // 所属企业（组织），0=无企业
+	OrgName                  string `json:"org_name" gorm:"-"`                                    // 所属企业展示名（列表返回时回填，不落库）
+	OrgQuotaLimit            int    `json:"org_quota_limit" gorm:"-"`                             // 企业子额度上限（列表返回时回填，0=不限，不落库）
+	OrgQuotaUsed             int    `json:"org_quota_used" gorm:"-"`                              // 企业子额度已用（列表返回时回填，不落库）
+	// CouponQuotaUsed 终生优惠券消耗，与 used_quota 同口径由消费日志写入时累加，
+	// 列表/详情直接读列，不再聚合 logs。
+	CouponQuotaUsed int            `json:"coupon_quota_used" gorm:"type:int;not null;default:0;column:coupon_quota_used"`
+	DeletedAt       gorm.DeletedAt `gorm:"index"`
+	LinuxDOId       string         `json:"linux_do_id" gorm:"column:linux_do_id;index"`
+	Setting         string         `json:"setting" gorm:"type:text;column:setting"`
 	// ModelDiscounts 按模型折扣（管理员或所属代理商配置，JSON：{"模型名":0.8}，值域 (0,1]）。
 	// 空字符串 = 无折扣（原价）。仅 model_discounts 专用接口可写，通用更新路径不得覆盖。
 	ModelDiscounts   string  `json:"model_discounts,omitempty" gorm:"type:text;column:model_discounts"`
@@ -426,11 +428,6 @@ func GetAllUsers(pageInfo *common.PageInfo) (users []*User, total int64, err err
 		return nil, 0, err
 	}
 
-	// 券消耗回填失败只降级为 0，不阻断用户列表（日志库可能独立部署/暂不可用）。
-	if attachErr := AttachCouponQuotaUsed(users); attachErr != nil {
-		common.SysError("failed to attach coupon quota used: " + attachErr.Error())
-	}
-
 	if err = AttachAgentOwners(users); err != nil {
 		return nil, 0, err
 	}
@@ -533,11 +530,6 @@ func SearchUsers(keyword string, group string, role *int, status *int, agentKeyw
 
 	if err = AttachOrgMemberQuotas(users); err != nil {
 		return nil, 0, err
-	}
-
-	// 券消耗回填失败只降级为 0，不阻断用户列表（日志库可能独立部署/暂不可用）。
-	if attachErr := AttachCouponQuotaUsed(users); attachErr != nil {
-		common.SysError("failed to attach coupon quota used: " + attachErr.Error())
 	}
 
 	if err = AttachAgentOwners(users); err != nil {
@@ -672,21 +664,16 @@ func AttachOrgMemberQuotas(users []*User) error {
 	return nil
 }
 
-// AttachCouponQuotaUsed 回填用户终生优惠券消耗（消费日志聚合），供列表与详情
-// 把券消耗从钱包口径中单列；总额口径不变。
-func AttachCouponQuotaUsed(users []*User) error {
-	userIds := make([]int, 0, len(users))
-	for _, u := range users {
-		userIds = append(userIds, u.Id)
+// IncreaseUserCouponQuotaUsed 累加用户终生优惠券消耗：券消费日志写入时调用一次，
+// 与 used_quota 同口径维护，列表/详情直接读列。
+func IncreaseUserCouponQuotaUsed(id int, quota int64) {
+	if id <= 0 || quota == 0 {
+		return
 	}
-	sums, err := SumCouponQuotaByUserIds(userIds)
-	if err != nil {
-		return err
+	if err := DB.Model(&User{}).Where("id = ?", id).
+		Update("coupon_quota_used", gorm.Expr("coupon_quota_used + ?", quota)).Error; err != nil {
+		common.SysLog("failed to increase user coupon quota used: " + err.Error())
 	}
-	for _, u := range users {
-		u.CouponQuotaUsed = sums[u.Id]
-	}
-	return nil
 }
 
 // GetUserNamesByIds 批量查询 用户 ID → 用户名，供管理员跨用户列表展示归属。
@@ -1019,7 +1006,8 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	}
 	// model_discounts 与 agent_id 同属资金/权限相关字段：通用更新路径（管理员 PUT /api/user/）
 	// 不得覆盖，否则请求体里带上该字段就能绕过专用接口的校验与审计。
-	if err = tx.Model(&current).Omit("quota", "used_quota", "request_count", "subscription_request_count", "model_discounts", "agent_id").Updates(newUser).Error; err != nil {
+	// coupon_quota_used 同理：只能由券消费日志累加，通用更新不得改写。
+	if err = tx.Model(&current).Omit("quota", "used_quota", "request_count", "subscription_request_count", "coupon_quota_used", "model_discounts", "agent_id").Updates(newUser).Error; err != nil {
 		return err
 	}
 	return tx.First(user, user.Id).Error

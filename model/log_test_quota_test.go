@@ -118,10 +118,6 @@ func TestSumUsedQuotaFundingSourceColumnWithLegacyFallback(t *testing.T) {
 	assert.Equal(t, 50, stat.SubscriptionQuota)
 	assert.Equal(t, 370, stat.Quota, "钱包口径 = 200 + 100 + 70，订阅点数 50 已剔除")
 	assert.Equal(t, 0, stat.TestQuota)
-
-	coupons, err := SumCouponQuotaByUserIds([]int{7})
-	require.NoError(t, err)
-	assert.Equal(t, 300, coupons[7])
 }
 
 // 授予侧汇总保留：钱包页/运营工作台展示平台发放了多少测试额度，
