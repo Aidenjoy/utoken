@@ -32,7 +32,7 @@ type ApiKeysContextType = {
   open: ApiKeysDialogType | null
   setOpen: (str: ApiKeysDialogType | null) => void
   createKeyType: ApiKeyType
-  openCreate: (keyType: Exclude<ApiKeyType, ''>) => void
+  openCreate: (keyType: ApiKeyType) => void
   currentRow: ApiKey | null
   setCurrentRow: React.Dispatch<React.SetStateAction<ApiKey | null>>
   // 指定用户视图可代管；“全部用户”仍为只读，避免批量误操作跨租户密钥。
@@ -70,7 +70,7 @@ export function ApiKeysProvider({
   const [open, setOpen] = useDialogState<ApiKeysDialogType>(null)
   const [createKeyType, setCreateKeyType] = useState<ApiKeyType>('language')
   const openCreate = useCallback(
-    (keyType: Exclude<ApiKeyType, ''>) => {
+    (keyType: ApiKeyType) => {
       setCreateKeyType(keyType)
       setOpen('create')
     },

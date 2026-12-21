@@ -167,7 +167,7 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
 export function ApiKeyTypeCell({ apiKey }: { apiKey: ApiKey }) {
   const { t } = useTranslation()
   const labels = {
-    '': t('Legacy Key'),
+    '': t('Universal Key'),
     language: t('Language Model'),
     image: t('Image Model'),
     video: t('Video Model'),
@@ -316,7 +316,10 @@ export function ChannelBindingCell({ apiKey }: { apiKey: ApiKey }) {
   const { data: videoChannelsResponse } = useQuery({
     queryKey: ['video-key-channels', apiKey.group, apiKey.user_id],
     queryFn: () =>
-      getVideoKeyChannels({ group: apiKey.group, userId: apiKey.user_id }),
+      getVideoKeyChannels({
+        group: apiKey.group ?? undefined,
+        userId: apiKey.user_id,
+      }),
     enabled: isVideo,
     staleTime: 0,
   })

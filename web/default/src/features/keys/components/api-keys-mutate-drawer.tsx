@@ -20,7 +20,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, KeyRound, Settings2, WalletCards } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useForm, type SubmitErrorHandler } from 'react-hook-form'
+import { useForm, useWatch, type SubmitErrorHandler } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -103,6 +103,10 @@ type ApiKeyMutateDrawerProps = {
   currentRow?: ApiKey
 }
 
+function randomKeyNameSuffix() {
+  return Math.random().toString(36).slice(2, 8)
+}
+
 export function ApiKeysMutateDrawer({
   open,
   onOpenChange,
@@ -118,6 +122,13 @@ export function ApiKeysMutateDrawer({
   const [videoBindMode, setVideoBindMode] = useState<'model' | 'channel'>(
     'model'
   )
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) {
+      setVideoBindMode('model')
+    }
+  }
   const defaultUseAutoGroup = status?.default_use_auto_group === true
 
   // Fetch models
@@ -158,10 +169,14 @@ export function ApiKeysMutateDrawer({
       createKeyType
     ),
   })
-  const selectedGroup = form.watch('group')
-  const selectedKeyType = form.watch('key_type')
-  const selectedVideoModel = form.watch('video_model')
-  const selectedChannelId = form.watch('channel_id') ?? 0
+  const selectedGroup = useWatch({ control: form.control, name: 'group' })
+  const selectedKeyType = useWatch({ control: form.control, name: 'key_type' })
+  const selectedVideoModel = useWatch({
+    control: form.control,
+    name: 'video_model',
+  })
+  const selectedChannelId =
+    useWatch({ control: form.control, name: 'channel_id' }) ?? 0
   const isVideoKey = selectedKeyType === 'video'
   const targetUserId = owner.kind === 'user' ? owner.id : undefined
   const { data: videoOptionsResponse, isLoading: isLoadingVideoOptions } =
@@ -196,9 +211,6 @@ export function ApiKeysMutateDrawer({
 
   // Load existing data when updating
   useEffect(() => {
-    if (open) {
-      setVideoBindMode('model')
-    }
     if (open && isUpdate && currentRow) {
       void getApiKey(currentRow.id)
         .then((result) => {
@@ -282,7 +294,7 @@ export function ApiKeysMutateDrawer({
             name:
               i === 0 && data.name
                 ? data.name
-                : `${data.name || 'default'}-${Math.random().toString(36).slice(2, 8)}`,
+                : `${data.name || 'default'}-${randomKeyNameSuffix()}`,
           })
           if (result.success) {
             successCount++
@@ -334,11 +346,16 @@ export function ApiKeysMutateDrawer({
   const quotaPlaceholder = tokensOnly
     ? t('Enter quota in tokens')
     : t('Enter quota in {{currency}}', { currency: currencyLabel })
-  const unlimitedQuota = form.watch('unlimited_quota')
+  const unlimitedQuota = useWatch({
+    control: form.control,
+    name: 'unlimited_quota',
+  })
 
-  let drawerTitle = t('Create Language Model Key')
+  let drawerTitle = t('Create API Key')
   if (isUpdate) {
     drawerTitle = t('Update API Key')
+  } else if (createKeyType === 'language') {
+    drawerTitle = t('Create Language Model Key')
   } else if (createKeyType === 'video') {
     drawerTitle = t('Create Video Model Key')
   } else if (createKeyType === 'image') {

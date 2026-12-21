@@ -35,6 +35,10 @@ export function ApiKeysPrimaryButtons() {
       )}
       {canManage && (
         <>
+          <Button size='sm' onClick={() => openCreate('')}>
+            <Plus className='h-4 w-4' />
+            {t('Create API Key')}
+          </Button>
           <Button size='sm' onClick={() => openCreate('language')}>
             <Plus className='h-4 w-4' />
             {t('Create Language Model Key')}
