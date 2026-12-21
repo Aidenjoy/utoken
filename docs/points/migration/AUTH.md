@@ -1,5 +1,14 @@
 # 存量授权与会话迁移
 
+## 当前单渠道桌面登录
+
+- 本地账号和原站绑定账号完成新一轮授权后，`POST /api/desktop-auth/token` 仍返回 90 天有效的 `access_token`、`token_type`、`expires_in` 和 `user`。原有 Bearer 和 Cookie 保留原权限。升级前打开的确认页或尚未兑换的授权码需要重新发起授权。
+- 仅在换码时下发本站用户专属模型 Key。已启用且已同步型号的能力分别返回 `language_api_key`、`image_api_key` 和 `video_api_keys`。数组元素包含 `video_model`、`video_api_key`、`video_4k`，同时兼容同名顶层字段。当前视频仅限 `doubao-seedance-2.0`，`video_4k` 为 `false`。无可用视频时数组为空，无可用模型时仍可登录。
+- 访问本站模型接口时使用对应能力的 `Authorization: Bearer sk-…`。同一用户重登复用有效 Key 及其令牌编号。渠道凭据留在服务端，桌面登录 Bearer 与模型 Key 不能互换。
+- 使用桌面登录 Bearer 调用 `POST /api/desktop-auth/session` 建立 Cookie。新授权可使用普通用户功能，`/dashboard` 打开创作首页，`/wallet` 保留积分入口。桌面会话不能获得运营管理权限或代签新的桌面授权。
+- `POST /api/desktop-auth/revoke` 撤销本次登录和派生的网页会话。个人模型 Key 独立长期有效，账号禁用后不可用。运维可通过下文的 `compat-auth revoke` 单独撤销对应摘要。再次授权时会为仍可用的能力补发新 Key。
+- 服务启动为 `compat_credential_record` 补充可空列 `encrypted_model_key`。保留稳定的加密配置以便重登时读取密文。新授权类型 `desktop_web` 和模型凭证类型 `desktop_api` 仅由本站签发，不接受离线导入。
+
 ## 源码对照
 
 基线为 yunb 2bad3fb80 和 yunb-creative-points c5686e5b0。以下对照只涉及用户指定的迁移接口。
@@ -26,7 +35,7 @@
 ## 请求链实现进度
 
 - `middleware/compat_auth.go` 实现桌面、网页/桌面、API 和视频内容凭证校验。管理令牌仅限表列四个导演接口、提示词、三个 PG 接口和本人 AK，必须携带与原站用户匹配的 New-Api-User。模型 Key 只在注册的 API 接口鉴权，不可交换 Cookie。
-- `controller/compat_session.go` 从通过校验的桌面 Bearer 保存两个签名字段，不写普通会话 id。每次重建都受原授权剩余寿命约束，不增加登录次数或领取奖励。仅允许兼容的 Cookie 入口、本人资料、余额和流水查询。桌面不能调用后台，不可用 Cookie 发起支付。
+- `controller/compat_session.go` 从通过校验的桌面 Bearer 保存两个签名字段，不写普通会话 id。每次重建都受原授权剩余寿命约束，不增加登录次数或领取奖励。历史授权仅允许兼容的 Cookie 入口、本人资料、余额和流水查询。桌面不能调用后台，不可用 Cookie 发起支付。
 - `middleware/auth.go` 在没有网页身份时检查上述受限身份。`controller/user.go` 在原生登录时清除桌面标记。`controller/creative_auth.go` 展示中间件实际授予的角色。`middleware/logger.go` 不再记录 URL 查询串。
 
 ## 阶段验证

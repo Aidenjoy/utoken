@@ -13,8 +13,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// 独立账号的桌面凭证只允许本服务签发，不能经旧站令牌导入或用于模型接口。
-const localDesktopKind = "desktop_local"
+// 只有新授权页同意的凭证可以建立创作会话。旧签发和导入的桌面凭证保持原有范围。
+const (
+	localDesktopKind    = "desktop_local"
+	creativeDesktopKind = "desktop_web"
+)
 
 // DesktopAuthCode 仅保存一次性授权码的摘要，绑定发起授权时的账号、客户端、回调与 PKCE 挑战。
 type DesktopAuthCode struct {
@@ -99,22 +102,23 @@ func CreateDesktopAuthCode(code *DesktopAuthCode, now int64) error {
 	}))
 }
 
-// ExchangeDesktopAuthCode 校验客户端和 PKCE 后原子核销，同一授权码只可换取一份桌面凭证。
-func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, now int64, tokenDigest string, expiresAt int64) (*User, error) {
+// ExchangeDesktopAuthCode 原子核销 PKCE 授权码，返回本地账号及获准的本站模型 Key。
+func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, now int64, tokenDigest string, expiresAt int64) (*User, *DesktopModelKeys, error) {
 	if !desktopDigestValid(digest) || !desktopDigestValid(tokenDigest) || digest == tokenDigest || expiresAt <= now || expiresAt > now+90*86400 {
-		return nil, ErrInvalidCredentials
+		return nil, nil, ErrInvalidCredentials
 	}
 	// 步骤1。仅按摘要定位，逐字节核对绑定值，避免依赖数据库不区分大小写的排序规则。
 	var code DesktopAuthCode
 	if err := compatDB().Where("digest = ? AND deleted = 0 AND expires_at > ?", digest, now).Take(&code).Error; err != nil {
-		return nil, desktopAuthError(err)
+		return nil, nil, desktopAuthError(err)
 	}
 	if code.Digest != digest || code.ClientID != clientID || code.RedirectURI != redirectURI ||
 		subtle.ConstantTimeCompare([]byte(code.Challenge), []byte(challenge)) != 1 {
-		return nil, ErrInvalidCredentials
+		return nil, nil, ErrInvalidCredentials
 	}
 
 	var account *User
+	var keys *DesktopModelKeys
 	err := compatDB().Transaction(func(tx *gorm.DB) error {
 		// 步骤2。条件更新是事务第一条语句。并发兑换只允许命中一次，发证失败则回滚核销。
 		actor := strconv.Itoa(code.UserID)
@@ -126,7 +130,7 @@ func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, no
 		if result.RowsAffected != 1 {
 			return ErrInvalidCredentials
 		}
-		// 步骤3。授权期间禁用、解绑或改绑都必须重新认证。客户端不获得模型、管理或支付密钥。
+		// 步骤3。授权期间禁用、解绑或改绑都必须重新认证。用户行锁也串行化同一账号的多设备签发。
 		user, upstream, err := desktopOwner(tx, code.UserID)
 		if err != nil {
 			return err
@@ -134,20 +138,22 @@ func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, no
 		if upstream != code.UtokenUserID {
 			return ErrInvalidCredentials
 		}
-		kind := "desktop"
-		if upstream == 0 {
-			kind = localDesktopKind
-		}
 		account = user
-		return tx.Create(&CompatCredential{
-			PointAudit: pointAudit(actor), Kind: kind, UserID: user.Id,
+		session := CompatCredential{
+			PointAudit: pointAudit(actor), Kind: creativeDesktopKind, UserID: user.Id,
 			UtokenUserID: upstream, Digest: tokenDigest, ExpiresAt: expiresAt,
-		}).Error
+		}
+		if err := tx.Create(&session).Error; err != nil {
+			return err
+		}
+		// 步骤4。只用本地渠道快照签发，提交事务后才能把明文交还本次登录。
+		keys, err = session.desktopModelKeys(tx, now)
+		return err
 	})
 	if err != nil {
-		return nil, desktopAuthError(err)
+		return nil, nil, desktopAuthError(err)
 	}
-	return account, nil
+	return account, keys, nil
 }
 
 // RevokeDesktopCredential 仅撤销本人桌面授权，Bearer 与派生 Cookie 均依赖该行的有效性。
@@ -156,7 +162,7 @@ func RevokeDesktopCredential(id int64, uid int) error {
 		return ErrInvalidCredentials
 	}
 	result := compatDB().Model(&CompatCredential{}).
-		Where("id = ? AND user_id = ? AND kind IN ? AND deleted = 0", id, uid, []string{"desktop", localDesktopKind}).
+		Where("id = ? AND user_id = ? AND kind IN ? AND deleted = 0", id, uid, []string{"desktop", localDesktopKind, creativeDesktopKind}).
 		Updates(map[string]any{"deleted": 1, "update_by": strconv.Itoa(uid)})
 	if result.Error != nil {
 		return ErrDatabase

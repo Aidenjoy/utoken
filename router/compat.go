@@ -37,9 +37,9 @@ func registerCompatRoutes(r *gin.Engine, api *gin.RouterGroup) {
 	api.POST("/user/epay/notify", middleware.AnonymousRequestBodyLimit(), controller.CompatEpayNotify)
 	api.POST("/token/:tokenID/access-key", middleware.CriticalRateLimit(), middleware.UserAuth(), middleware.AnonymousRequestBodyLimit(), controller.CompatTokenAccessKey)
 	api.GET("/pricing", middleware.TryUserAuth(), controller.CompatPricing)
-	// 桌面客户端建立会话后固定打开 /dashboard，沿用受限会话可读的积分明细。
-	r.GET("/dashboard", controller.CompatWalletPage)
-	r.GET("/dashboard/", controller.CompatWalletPage)
+	// 桌面会话按当前授权范围选择落地页，旧钱包入口仍保留原跳转。
+	r.GET("/dashboard", middleware.TryUserAuth(), controller.CompatDashboardPage)
+	r.GET("/dashboard/", middleware.TryUserAuth(), controller.CompatDashboardPage)
 	r.GET("/wallet", controller.CompatWalletPage)
 	r.GET("/usage-logs", controller.CompatUsagePage)
 

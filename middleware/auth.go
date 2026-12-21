@@ -12,7 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// authHelper 优先校验网页 Cookie。受限凭证只允许在迁移清单的指定普通用户入口使用。
+// authHelper 优先校验网页 Cookie，桌面会话和受限管理令牌最多获得普通用户权限。
 func authHelper(c *gin.Context, minRole int) {
 	session := sessions.Default(c)
 	id, ok := session.Get("id").(int)
@@ -69,14 +69,23 @@ func authHelper(c *gin.Context, minRole int) {
 	c.Next()
 }
 
-// TryUserAuth 仅解析会话中的用户 ID，不拦截未登录请求。
-// 用于 <img>/<video> 等无法携带自定义头的媒体请求，handler 内自行校验归属。
+// TryUserAuth 尝试解析网页或桌面 Cookie，不拦截未登录请求，媒体归属仍由处理器校验。
 func TryUserAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		session := sessions.Default(c)
 		if id, ok := session.Get("id").(int); ok && id > 0 {
 			if user, err := model.GetUserById(id, false); err == nil && user.Status == common.UserStatusEnabled {
 				c.Set("id", id)
+			}
+		} else if credentialID, ok := session.Get("compat_credential_id").(int64); ok && credentialID > 0 {
+			// 桌面授权随时可撤销。历史会话只用于选择落地页，不给媒体接口注入用户身份。
+			owner, _ := session.Get("compat_user_id").(int)
+			identity, err := model.ResolveCompatIdentity("desktop", "", credentialID, owner)
+			if err == nil && compatUserHeaderMatches(c, "desktop", identity) {
+				c.Set("compat_credential_id", identity.ID)
+				if identity.CreativeSession {
+					c.Set("id", identity.UserID)
+				}
 			}
 		}
 		c.Next()

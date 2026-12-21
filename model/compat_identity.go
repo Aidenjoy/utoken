@@ -15,24 +15,25 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// CompatCredential 记录本机签发的桌面凭证或运维核准的旧站凭证摘要和权限边界，不存明文令牌或平台 Key。
+// CompatCredential 保存桌面授权、本站模型令牌及旧站导入凭证。仅可复用的本站模型 Key 另存密文。
 type CompatCredential struct {
 	PointAudit
-	Digest          string  `gorm:"size:64;uniqueIndex:uk_compat_credential_record_digest;not null" json:"-"`
-	Kind            string  `gorm:"size:16;not null"`
-	UserID          int     `gorm:"index:idx_compat_credential_record_user_id;not null"`
-	UtokenUserID    int64   `gorm:"not null"`
-	ExpiresAt       int64   `gorm:"not null"`
-	TokenID         *int    `gorm:"uniqueIndex:uk_compat_credential_record_token_id"`
-	KeyType         string  `gorm:"size:16"`
-	ModelLimits     string  `gorm:"type:text"`
-	VideoModel      string  `gorm:"size:255"`
-	IsVideo4K       int8    `gorm:"column:is_video_4k;not null"`
-	AllowIPs        string  `gorm:"column:allow_ips;type:text"`
-	AllowPoints     bool    `gorm:"column:is_allow_points;not null"`
-	ServiceCode     string  `gorm:"size:20"`
-	AccessKey       *string `gorm:"size:24;uniqueIndex:uk_compat_credential_record_access_key" json:"-"`
-	EncryptedSecret string  `gorm:"type:text" json:"-"`
+	Digest            string  `gorm:"size:64;uniqueIndex:uk_compat_credential_record_digest;not null" json:"-"`
+	Kind              string  `gorm:"size:16;not null"`
+	UserID            int     `gorm:"index:idx_compat_credential_record_user_id;not null"`
+	UtokenUserID      int64   `gorm:"not null"`
+	ExpiresAt         int64   `gorm:"not null"`
+	TokenID           *int    `gorm:"uniqueIndex:uk_compat_credential_record_token_id"`
+	KeyType           string  `gorm:"size:16"`
+	ModelLimits       string  `gorm:"type:text"`
+	VideoModel        string  `gorm:"size:255"`
+	IsVideo4K         int8    `gorm:"column:is_video_4k;not null"`
+	AllowIPs          string  `gorm:"column:allow_ips;type:text"`
+	AllowPoints       bool    `gorm:"column:is_allow_points;not null"`
+	ServiceCode       string  `gorm:"size:20"`
+	AccessKey         *string `gorm:"size:24;uniqueIndex:uk_compat_credential_record_access_key" json:"-"`
+	EncryptedSecret   string  `gorm:"type:text" json:"-"`
+	EncryptedModelKey string  `gorm:"type:text" json:"-"`
 }
 
 // TableName 隔离迁移凭证与原站 tokens、桌面会话和本地创作模型服务。
@@ -41,8 +42,9 @@ func (CompatCredential) TableName() string { return "compat_credential_record" }
 // CompatIdentity 只在登录和请求鉴权中使用，不包含密码、账户角色或密钥。
 type CompatIdentity struct {
 	CompatCredential
-	Username    string
-	DisplayName string
+	Username        string
+	DisplayName     string
+	CreativeSession bool `gorm:"-" json:"-"`
 }
 
 // CompatDigest 对无 Bearer、无 sk- 包装的令牌原值生成与原站桌面会话相同的摘要。
@@ -121,7 +123,7 @@ func ImportCompatCredential(row CompatCredential) error {
 	}
 	// 步骤3。只新增授权，摘要唯一约束也覆盖已撤销的记录，防止旧批次重新激活凭证。
 	row.PointAudit = pointAudit("compat-import")
-	row.AccessKey, row.EncryptedSecret = nil, ""
+	row.AccessKey, row.EncryptedSecret, row.EncryptedModelKey = nil, "", ""
 	if err := compatDB().Create(&row).Error; err != nil {
 		return err
 	}
@@ -143,7 +145,7 @@ func RevokeCompatCredential(digest string) error {
 		return nil
 	}
 	res := compatDB().Model(&CompatCredential{}).Where("id = ? AND deleted = 0", row.ID).
-		Updates(map[string]any{"deleted": 1, "token_id": nil, "access_key": nil, "encrypted_secret": "", "update_by": "compat-revoke"})
+		Updates(map[string]any{"deleted": 1, "token_id": nil, "access_key": nil, "encrypted_secret": "", "encrypted_model_key": nil, "update_by": "compat-revoke"})
 	if res.Error == nil && res.RowsAffected > 0 {
 		common.SysLog(fmt.Sprintf("compat credential revocation staged id=%d user=%d kind=%s", row.ID, row.UserID, row.Kind))
 	}
@@ -183,11 +185,17 @@ func activeCompatCredentials(kind string) *gorm.DB {
 	q := compatDB().Model(&CompatCredential{}).
 		Joins("JOIN users u ON u.id = compat_credential_record.user_id AND u.deleted_at IS NULL AND u.status = ? AND u.role >= ?", common.UserStatusEnabled, common.RoleCommonUser).
 		Where("compat_credential_record.deleted = 0 AND compat_credential_record.expires_at > ?", time.Now().Unix())
-	if kind == "desktop" {
-		// 旧站桌面凭证仍须命中原有绑定。只有本机签发的独立账号凭证才接受无绑定状态。
+	if kind == "desktop" || kind == "api" {
+		// 旧站凭证仍须命中原有绑定。独立账号只能使用本站签发的对应类型，且不能同时存在绑定。
+		boundKinds := []string{"desktop", creativeDesktopKind}
+		localKinds := []string{localDesktopKind, creativeDesktopKind}
+		if kind == "api" {
+			boundKinds = []string{"api", desktopAPIKind}
+			localKinds = []string{desktopAPIKind}
+		}
 		return q.Joins("LEFT JOIN utoken_bindings b ON b.local_user_id = compat_credential_record.user_id").
-			Where("((compat_credential_record.kind = ? AND b.utoken_user_id = compat_credential_record.utoken_user_id AND b.utoken_user_id > 0) OR "+
-				"(compat_credential_record.kind = ? AND compat_credential_record.utoken_user_id = 0 AND b.id IS NULL))", "desktop", localDesktopKind)
+			Where("((compat_credential_record.kind IN ? AND b.utoken_user_id = compat_credential_record.utoken_user_id AND b.utoken_user_id > 0) OR "+
+				"(compat_credential_record.kind IN ? AND compat_credential_record.utoken_user_id = 0 AND b.id IS NULL))", boundKinds, localKinds)
 	}
 	return q.Joins("JOIN utoken_bindings b ON b.utoken_user_id = compat_credential_record.utoken_user_id AND b.local_user_id = compat_credential_record.user_id").
 		Where("compat_credential_record.kind = ? AND b.utoken_user_id > 0", kind)
@@ -200,7 +208,7 @@ func ResolveCompatIdentity(kind, digest string, credentialID int64, userID int) 
 	}
 	const fields = "compat_credential_record.id, compat_credential_record.kind, compat_credential_record.user_id, compat_credential_record.utoken_user_id, expires_at, token_id, key_type, model_limits, video_model, is_video_4k, allow_ips, is_allow_points, service_code, u.username, u.display_name"
 	q := activeCompatCredentials(kind)
-	if kind == "desktop" {
+	if kind == "desktop" || kind == "api" {
 		// 只取格式标记做精确比较，不读取或返回完整密码哈希。
 		q = q.Select(fields+", SUBSTR(u.password, 1, ?) AS password_tag", len(localPasswordPrefix))
 	} else {
@@ -226,10 +234,14 @@ func ResolveCompatIdentity(kind, digest string, credentialID int64, userID int) 
 	if row.UserID <= 0 || strings.TrimSpace(row.Username) == "" {
 		return nil, ErrInvalidCredentials
 	}
+	if (kind == "desktop" || row.Kind == desktopAPIKind) && (row.UtokenUserID == 0) != (row.PasswordTag == localPasswordPrefix) {
+		return nil, ErrInvalidCredentials
+	}
+	if row.Kind == desktopAPIKind && !row.validDesktopModelKey() {
+		return nil, ErrInvalidCredentials
+	}
 	if kind == "desktop" {
-		if (row.Kind == localDesktopKind) != (row.PasswordTag == localPasswordPrefix) {
-			return nil, ErrInvalidCredentials
-		}
+		row.CreativeSession = row.Kind == creativeDesktopKind
 		row.Kind = "desktop"
 	}
 	return &row.CompatIdentity, nil
@@ -241,7 +253,7 @@ func CompatAccessKey(userID, tokenID int, remoteIP string) (string, string, erro
 	for attempt := 0; attempt < 2; attempt++ {
 		var row CompatCredential
 		err := activeCompatCredentials("api").Select("compat_credential_record.id, access_key, encrypted_secret, allow_ips").
-			Where("compat_credential_record.user_id = ? AND token_id = ?", userID, tokenID).Take(&row).Error
+			Where("compat_credential_record.kind = ? AND compat_credential_record.user_id = ? AND token_id = ?", "api", userID, tokenID).Take(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && !row.AllowsIP(remoteIP)) {
 			return "", "", ErrInvalidCredentials
 		}

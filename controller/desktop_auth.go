@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -26,6 +27,8 @@ const (
 	desktopAuthPath = "/api/desktop-auth/authorize"
 	desktopCodeTTL  = 60
 	desktopTokenTTL = 90 * 24 * 60 * 60
+	// 授权范围升级后，旧确认表单和未兑换的旧授权码都不能用于领取模型密钥。
+	desktopGrantScope = "desktop-creative-v1"
 )
 
 var (
@@ -38,6 +41,15 @@ var (
 type desktopAuthorization struct {
 	ClientID, RedirectURI, State, Challenge string
 	CSRF, Decision                          string
+}
+
+// desktopTokenView 只在成功换码时返回桌面身份和用户专属模型密钥。
+type desktopTokenView struct {
+	AccessToken string            `json:"access_token"`
+	TokenType   string            `json:"token_type"`
+	ExpiresIn   int               `json:"expires_in"`
+	User        compatSessionView `json:"user"`
+	*model.DesktopModelKeys
 }
 
 // desktopParameters 限定请求参数数量及唯一性，禁止表单重复参数或查询串覆盖提交值。
@@ -117,7 +129,7 @@ func desktopWebUser(c *gin.Context) (*model.User, string) {
 func (a desktopAuthorization) csrf(cookie string) string {
 	mac := hmac.New(sha256.New, []byte(common.SessionSecret))
 	values := url.Values{
-		"purpose": {"desktop-auth"}, "session": {cookie}, "client_id": {a.ClientID},
+		"purpose": {desktopGrantScope}, "session": {cookie}, "client_id": {a.ClientID},
 		"redirect_uri": {a.RedirectURI}, "state": {a.State}, "challenge": {a.Challenge},
 	}
 	mac.Write([]byte(values.Encode()))
@@ -181,7 +193,7 @@ body{background:#09090b;color:#fafafa}
 <span class="avatar">{{.Initial}}</span>
 <div class="who">
 <strong>{{.Username}}</strong>
-<span>授权后可查看个人资料、积分及素材，并可在充值开放时发起支付</span>
+<span>桌面应用将获得个人模型密钥，可使用网页创作功能、管理素材和个人资料、参与积分活动，并可在充值开放时发起支付。</span>
 </div>
 </div>
 <form method="post" action="{{.AuthorizePath}}">
@@ -195,7 +207,7 @@ body{background:#09090b;color:#fafafa}
 <button class="primary" name="decision" value="approve">授权并返回客户端</button>
 <button class="ghost" name="decision" value="deny">取消</button>
 </form>
-<p class="foot">你可以随时在客户端内退出登录，撤销本次授权。</p>
+<p class="foot">退出桌面登录会结束本次会话。个人模型密钥仍然有效，需单独撤销。</p>
 {{else}}
 <h1>请先登录</h1>
 <p class="lede">{{.SystemName}} 桌面应用需要你的授权。</p>
@@ -267,7 +279,7 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 		code := desktopRandom()
 		now := time.Now().Unix()
 		err := model.CreateDesktopAuthCode(&model.DesktopAuthCode{
-			Digest: model.CompatDigest(code), UserID: user.Id, ClientID: a.ClientID, RedirectURI: a.RedirectURI,
+			Digest: model.CompatDigest(desktopGrantScope + ":" + code), UserID: user.Id, ClientID: a.ClientID, RedirectURI: a.RedirectURI,
 			Challenge: a.Challenge, ExpiresAt: now + desktopCodeTTL,
 		}, now)
 		if errors.Is(err, model.ErrInvalidCredentials) {
@@ -284,7 +296,7 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 	c.Redirect(http.StatusSeeOther, a.RedirectURI+"?"+params.Encode())
 }
 
-// DesktopExchange 根据 PKCE 验证串兑换一次性授权码，返回有效期固定的桌面 Bearer 和受限用户信息。
+// DesktopExchange 根据 PKCE 验证串兑换桌面 Bearer、普通用户身份及当前可用的本站模型密钥。
 func DesktopExchange(c *gin.Context) {
 	// 步骤1。严格限定参数及授权类型，拒绝回调地址替换或非 PKCE 请求。
 	v, ok := desktopParameters(c, 5)
@@ -298,20 +310,23 @@ func DesktopExchange(c *gin.Context) {
 	hash := sha256.Sum256([]byte(v.Get("code_verifier")))
 	token := desktopRandom()
 	now := time.Now().Unix()
-	user, err := model.ExchangeDesktopAuthCode(model.CompatDigest(v.Get("code")), desktopClientID, v.Get("redirect_uri"),
+	user, keys, err := model.ExchangeDesktopAuthCode(model.CompatDigest(desktopGrantScope+":"+v.Get("code")), desktopClientID, v.Get("redirect_uri"),
 		base64.RawURLEncoding.EncodeToString(hash[:]), now, model.CompatDigest(token), now+desktopTokenTTL)
 	if errors.Is(err, model.ErrInvalidCredentials) {
 		desktopOAuthError(c, http.StatusBadRequest, "invalid_grant")
 		return
 	}
-	if err != nil || user == nil {
+	if err != nil || user == nil || keys == nil {
 		common.SysError("desktop token exchange unavailable")
 		desktopOAuthError(c, http.StatusInternalServerError, "server_error")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"access_token": token, "token_type": "Bearer", "expires_in": desktopTokenTTL,
-		"user": desktopUserView(user.Id, user.Username, user.DisplayName),
+	// 步骤3。仅记录签发结果，不记录授权码、密钥、摘要或令牌。
+	common.SysLog(fmt.Sprintf("desktop authorization user=%d language=%t image=%t videos=%d",
+		user.Id, keys.Language != "", keys.Image != "", len(keys.Videos)))
+	c.JSON(http.StatusOK, desktopTokenView{
+		AccessToken: token, TokenType: "Bearer", ExpiresIn: desktopTokenTTL,
+		User: desktopUserView(user.Id, user.Username, user.DisplayName), DesktopModelKeys: keys,
 	})
 }
 

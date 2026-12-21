@@ -21,7 +21,7 @@ type compatSessionView struct {
 	Group       string `json:"group"`
 }
 
-// CompatDesktopSession 重建桌面受限 Cookie，不消费或续期授权，也不触发网页登录奖励。
+// CompatDesktopSession 以有效桌面凭证重建 Cookie，不消费或续期授权，也不触发网页登录奖励。
 func CompatDesktopSession(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Desktop-Theme", "default")
@@ -30,7 +30,7 @@ func CompatDesktopSession(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "invalid_request"})
 		return
 	}
-	// 仅保留签名的内部授权记录和本地用户编号。不能写入普通会话的 id，以免受限身份被其他入口复用。
+	// 权限由每次请求复核的授权记录决定。不能写入网页会话 id，否则会绕过撤销检查并允许再次授权。
 	session := sessions.Default(c)
 	session.Clear()
 	session.Set("compat_credential_id", credentialID)

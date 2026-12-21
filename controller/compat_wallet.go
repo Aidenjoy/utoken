@@ -12,15 +12,32 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/web/default/creative"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
+// CompatDashboardPage 按服务端复核后的桌面身份选择创作首页或历史钱包，失效授权需重新登录。
+func CompatDashboardPage(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	if sessions.Default(c).Get("compat_credential_id") != nil {
+		if c.GetInt64("compat_credential_id") <= 0 {
+			c.Redirect(http.StatusFound, "/sign-in")
+			return
+		}
+		if c.GetInt("id") > 0 {
+			c.Redirect(http.StatusFound, creative.Home())
+			return
+		}
+	}
+	CompatWalletPage(c)
+}
+
 // CompatWalletPage 将旧钱包页面映射到登录用户的福利中心或积分明细，忽略身份和外部跳转参数。
 func CompatWalletPage(c *gin.Context) {
 	target := "/rewards"
-	// 受限桌面 Cookie 默认打开已授权的账本，避免落入需要完整网页会话的活动标签。
+	// 钱包入口和旧授权的落地页继续默认打开账本。
 	if history := c.Query("show_history"); history == "true" || history == "1" || sessions.Default(c).Get("compat_credential_id") != nil {
 		target += "?tab=ledger"
 	}

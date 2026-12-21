@@ -84,16 +84,15 @@ func compatAuthenticate(c *gin.Context, kind string, credentialID int64, owner i
 		compatAuthError(c, kind, err)
 		return false
 	}
-	// 步骤2。旧管理接口必须核对原站用户头，桌面 Cookie 可带本地或原站 ID，均不用于选择用户。
-	headers := c.Request.Header.Values("New-Api-User")
-	if kind == "management" || (kind == "desktop" && len(headers) != 0) {
-		header := c.GetHeader("New-Api-User")
-		upstream := identity.UtokenUserID > 0 && header == strconv.FormatInt(identity.UtokenUserID, 10)
-		local := kind == "desktop" && header == strconv.Itoa(identity.UserID)
-		if len(headers) != 1 || (!upstream && !local) {
-			compatAuthError(c, kind, model.ErrInvalidCredentials)
-			return false
-		}
+	// 只有新授权派生的 Cookie 可走全部普通用户路由。历史授权和导入凭证仍按原清单放行。
+	if kind == "desktop" && credentialID > 0 && !identity.CreativeSession && !compatSessionRoute(c) {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "桌面会话不具备此权限"})
+		return false
+	}
+	// 步骤2。用户头仅用于核对身份，不允许它替换凭证的实际归属。
+	if !compatUserHeaderMatches(c, kind, identity) {
+		compatAuthError(c, kind, model.ErrInvalidCredentials)
+		return false
 	}
 	if kind == "api" {
 		if identity.TokenID == nil || *identity.TokenID <= 0 || !identity.AllowsIP(c.RemoteIP()) {
@@ -126,7 +125,7 @@ func compatUserRoute(c *gin.Context) bool {
 	return false
 }
 
-// compatSessionRoute 仅桌面 Cookie 可以额外读取本人钱包、流水、订单、基本资料和指定的桌面页面数据。
+// compatSessionRoute 保留历史桌面 Cookie 的访问清单，不扩大旧授权的使用范围。
 func compatSessionRoute(c *gin.Context) bool {
 	switch c.Request.Method + " " + c.FullPath() {
 	case "GET /api/user/self", "GET /api/points", "GET /api/points/history", "GET /api/operation/user/wallet",
@@ -137,14 +136,10 @@ func compatSessionRoute(c *gin.Context) bool {
 	return compatUserRoute(c)
 }
 
-// compatRestrictedUser 仅在没有原生登录会话时检查受限的桌面 Cookie 或管理令牌。
+// compatRestrictedUser 仅在没有原生登录会话时校验桌面 Cookie 或受限管理令牌。
 func compatRestrictedUser(c *gin.Context) bool {
 	session := sessions.Default(c)
 	if credID, ok := session.Get("compat_credential_id").(int64); ok && credID > 0 {
-		if !compatSessionRoute(c) {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": "桌面会话不具备此权限"})
-			return true
-		}
 		uid, _ := session.Get("compat_user_id").(int)
 		if compatAuthenticate(c, "desktop", credID, uid) {
 			c.Next()
@@ -195,7 +190,7 @@ func CompatTokenOrUserAuth() gin.HandlerFunc {
 	}
 }
 
-// CompatTokenAuth 校验离线导入的 API Key 并按原接口划分能力。通用任务由下游用真实任务类型复核。
+// CompatTokenAuth 校验本站签发和离线导入的模型 Key，通用任务由下游按真实任务类型复核。
 func CompatTokenAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !compatAuthenticate(c, "api", 0, 0) {
@@ -285,4 +280,17 @@ func CompatServiceID(c *gin.Context) string {
 func CompatPointsAllowed(c *gin.Context) bool {
 	row := compatScope(c)
 	return row != nil && row.AllowPoints && row.ServiceCode == ""
+}
+
+// compatUserHeaderMatches 校验管理令牌必填的原站用户头和桌面会话可选的本地或原站用户头。
+func compatUserHeaderMatches(c *gin.Context, kind string, identity *model.CompatIdentity) bool {
+	headers := c.Request.Header.Values("New-Api-User")
+	if kind != "management" && (kind != "desktop" || len(headers) == 0) {
+		return true
+	}
+	if len(headers) != 1 {
+		return false
+	}
+	upstream := identity.UtokenUserID > 0 && headers[0] == strconv.FormatInt(identity.UtokenUserID, 10)
+	return upstream || kind == "desktop" && headers[0] == strconv.Itoa(identity.UserID)
 }
