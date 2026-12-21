@@ -1956,6 +1956,25 @@
     "Download now": "Скачать",
     "Give your ideas": "Дайте идеям",
     "Windows requires a 64-bit version of Windows 10 or 11.": "Требуется 64-разрядная версия Windows 10 или 11.",
-    "On macOS, select the installer for Apple Silicon or Intel.": "В macOS выберите установщик для Apple Silicon или Intel."
+    "On macOS, select the installer for Apple Silicon or Intel.": "В macOS выберите установщик для Apple Silicon или Intel.",
+    "Changing the URL or replacing a key clears affected model lists and mappings.": "При изменении адреса или замене ключа будут удалены связанные списки моделей и сопоставления.",
+    "Channel settings": "Настройки канала",
+    "Check the highlighted fields.": "Проверьте выделенные поля.",
+    "Clear channel": "Очистить настройки канала",
+    "Configured": "Настроен",
+    "Enable channel": "Включить канал",
+    "Enter new keys for the new URL. Blank keys will be removed.": "Введите новые ключи для нового адреса. Если оставить поле пустым, соответствующий ключ будет удалён.",
+    "Fetch models": "Получить список моделей",
+    "Language model": "Языковая модель",
+    "Last synced": "Последняя синхронизация",
+    "Leave blank to keep existing keys.": "Оставьте поля пустыми, чтобы сохранить текущие ключи.",
+    "Map each local alias to a synced model ID in a JSON object.": "В объекте JSON сопоставьте каждому локальному псевдониму ID синхронизированной модели.",
+    "Model mapping": "Сопоставление моделей",
+    "No results": "Нет результатов",
+    "Not configured": "Не настроен",
+    "Only {{model}} is synced for video. Any replacement video key must be bound to this model.": "Для видео синхронизируется только {{model}}. Новый ключ для видео также должен быть привязан к этой модели.",
+    "Remark": "Примечание",
+    "Save your changes before fetching models.": "Сохраните изменения перед загрузкой списка моделей.",
+    "This clears the current keys, models and mappings. Enter the channel name to confirm.": "Текущие ключи, модели и сопоставления будут удалены. Введите название канала для подтверждения."
   }
 }

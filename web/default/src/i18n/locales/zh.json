@@ -2544,6 +2544,24 @@
     "Download now": "立即下载",
     "Give your ideas": "让创意，",
     "Windows requires a 64-bit version of Windows 10 or 11.": "Windows 请使用 64 位的 Windows 10 或 11。",
-    "On macOS, select the installer for Apple Silicon or Intel.": "macOS 请根据芯片选择 Apple Silicon 或 Intel 安装包。"
+    "On macOS, select the installer for Apple Silicon or Intel.": "macOS 请根据芯片选择 Apple Silicon 或 Intel 安装包。",
+    "Changing the URL or replacing a key clears affected model lists and mappings.": "更改地址或替换密钥会清空相关模型列表和映射。",
+    "Channel settings": "渠道配置",
+    "Check the highlighted fields.": "请检查标出的字段。",
+    "Clear channel": "清空渠道配置",
+    "Configured": "已配置",
+    "Enable channel": "启用渠道",
+    "Enter new keys for the new URL. Blank keys will be removed.": "请为新地址重新填写密钥。留空的类别将移除原密钥。",
+    "Fetch models": "获取模型",
+    "Language model": "语言模型",
+    "Last synced": "上次同步",
+    "Leave blank to keep existing keys.": "密钥留空则保留原值。",
+    "Map each local alias to a synced model ID in a JSON object.": "请用 JSON 对象配置映射，键为本地别名，值为已同步的模型 ID。",
+    "Model mapping": "模型映射",
+    "Not configured": "未配置",
+    "Only {{model}} is synced for video. Any replacement video key must be bound to this model.": "视频仅同步 {{model}}。更换视频密钥时，新密钥也须绑定该模型。",
+    "Remark": "备注",
+    "Save your changes before fetching models.": "请先保存更改，再获取模型。",
+    "This clears the current keys, models and mappings. Enter the channel name to confirm.": "将清空当前渠道的密钥、模型列表和映射。请输入渠道名称确认。"
   }
 }

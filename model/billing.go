@@ -26,6 +26,11 @@ var ErrQuote = errors.New("报价已变更，请重新确认")
 var ErrCapacity = errors.New("已达到积分消费或并发上限")
 var modelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$`)
 
+// BillingReady 标识旧订单和画布历史是否已初始化，纯渠道部署没有对应的记录表。
+func BillingReady() bool {
+	return billingReady.Load()
+}
+
 // BillingPolicy 积分消费开关、范围和限额。默认仅允许原站调用。
 type BillingPolicy struct {
 	Canvas, Text, Audio, ASR                   bool

@@ -1994,6 +1994,25 @@
     "Download now": "立即下載",
     "Give your ideas": "讓創意，",
     "Windows requires a 64-bit version of Windows 10 or 11.": "Windows 請使用 64 位元版 Windows 10 或 11。",
-    "On macOS, select the installer for Apple Silicon or Intel.": "macOS 請依晶片選擇 Apple Silicon 或 Intel 安裝程式。"
+    "On macOS, select the installer for Apple Silicon or Intel.": "macOS 請依晶片選擇 Apple Silicon 或 Intel 安裝程式。",
+    "Changing the URL or replacing a key clears affected model lists and mappings.": "變更網址或更換金鑰會清除相關模型清單與對應設定。",
+    "Channel settings": "渠道設定",
+    "Check the highlighted fields.": "請檢查標示的欄位。",
+    "Clear channel": "清除渠道設定",
+    "Configured": "已設定",
+    "Enable channel": "啟用渠道",
+    "Enter new keys for the new URL. Blank keys will be removed.": "請為新網址重新輸入金鑰。留空的類別將移除原有金鑰。",
+    "Fetch models": "取得模型",
+    "Language model": "語言模型",
+    "Last synced": "上次同步",
+    "Leave blank to keep existing keys.": "金鑰欄位留空即可保留原有金鑰。",
+    "Map each local alias to a synced model ID in a JSON object.": "請用 JSON 物件設定對應關係，以本機別名為鍵、已同步的模型 ID 為值。",
+    "Model mapping": "模型對應",
+    "No results": "查無結果",
+    "Not configured": "未設定",
+    "Only {{model}} is synced for video. Any replacement video key must be bound to this model.": "影片僅同步 {{model}}。更換影片金鑰時，新金鑰也必須綁定此模型。",
+    "Remark": "備註",
+    "Save your changes before fetching models.": "請先儲存變更，再取得模型。",
+    "This clears the current keys, models and mappings. Enter the channel name to confirm.": "將清空目前渠道的金鑰、模型清單和對應關係。請輸入渠道名稱以確認。"
   }
 }

@@ -139,6 +139,7 @@ export interface ServiceCatalogState {
 }
 
 export interface ModelCatalog {
+  channelOnly?: boolean
   models: AvailableModel[]
   services: ServiceCatalogState[]
 }

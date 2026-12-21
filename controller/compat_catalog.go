@@ -22,7 +22,7 @@ func protocolError(c *gin.Context, status int, code, msg string) {
 	c.AbortWithStatusJSON(status, gin.H{"error": gin.H{"message": msg, "type": kind, "code": code}})
 }
 
-// compatCatalog 保持目录和实际下单使用相同的授权范围、分类和服务版本。
+// compatCatalog 保持目录和实际调用使用相同的授权范围、分类和服务版本。
 func compatCatalog(c *gin.Context) ([]model.CreativeAvailableModel, bool) {
 	scope := middleware.CompatServiceID(c)
 	if id := c.GetHeader("X-Model-Service-Id"); id != "" {
@@ -142,8 +142,18 @@ func CompatModels(c *gin.Context) {
 	c.JSON(200, gin.H{"success": true, "object": "list", "data": data})
 }
 
-// 价格来自实际有效的本地报价。绝不把积分换算成未经配置的货币汇率。
+// CompatPricing 单渠道仅提供模型目录。旧部署保留本地积分价目的响应格式。
 func CompatPricing(c *gin.Context) {
+	channel, err := model.ReadChannel(c.Request.Context())
+	if err != nil {
+		c.JSON(503, gin.H{"success": false, "message": "渠道配置暂不可用"})
+		return
+	}
+	if channel.Managed() {
+		c.Header("Cache-Control", "private, no-store")
+		c.JSON(200, gin.H{"success": true, "data": []any{}, "vendors": []any{}, "group_ratio": gin.H{}, "usable_group": gin.H{}, "supported_endpoint": gin.H{}, "auto_groups": []string{}, "public_model_discounts": gin.H{}})
+		return
+	}
 	offers, err := model.BillingOffers(c.Request.Context(), c.GetInt("id"))
 	if err != nil {
 		c.JSON(503, gin.H{"success": false, "message": "价格暂不可用"})

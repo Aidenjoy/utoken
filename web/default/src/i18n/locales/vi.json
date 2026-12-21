@@ -1956,6 +1956,25 @@
     "Download now": "Tải ngay",
     "Give your ideas": "Để ý tưởng",
     "Windows requires a 64-bit version of Windows 10 or 11.": "Cần Windows 10 hoặc 11 phiên bản 64 bit.",
-    "On macOS, select the installer for Apple Silicon or Intel.": "Trên macOS, chọn bộ cài Apple Silicon hoặc Intel."
+    "On macOS, select the installer for Apple Silicon or Intel.": "Trên macOS, chọn bộ cài Apple Silicon hoặc Intel.",
+    "Changing the URL or replacing a key clears affected model lists and mappings.": "Thay đổi URL hoặc thay khóa sẽ xóa các danh sách mô hình và ánh xạ liên quan.",
+    "Channel settings": "Cấu hình kênh",
+    "Check the highlighted fields.": "Kiểm tra các trường được đánh dấu.",
+    "Clear channel": "Xóa cấu hình kênh",
+    "Configured": "Đã cấu hình",
+    "Enable channel": "Bật kênh",
+    "Enter new keys for the new URL. Blank keys will be removed.": "Nhập khóa mới cho URL mới. Khóa cũ sẽ bị xóa nếu bạn để trống trường tương ứng.",
+    "Fetch models": "Lấy danh sách mô hình",
+    "Language model": "Mô hình ngôn ngữ",
+    "Last synced": "Đồng bộ lần cuối",
+    "Leave blank to keep existing keys.": "Để trống để giữ nguyên các khóa hiện tại.",
+    "Map each local alias to a synced model ID in a JSON object.": "Dùng đối tượng JSON để ánh xạ từng bí danh cục bộ tới ID mô hình đã đồng bộ.",
+    "Model mapping": "Ánh xạ mô hình",
+    "No results": "Không có kết quả",
+    "Not configured": "Chưa cấu hình",
+    "Only {{model}} is synced for video. Any replacement video key must be bound to this model.": "Chỉ đồng bộ {{model}} cho video. Khi thay khóa video, khóa mới cũng phải được liên kết với mô hình này.",
+    "Remark": "Ghi chú",
+    "Save your changes before fetching models.": "Hãy lưu thay đổi trước khi lấy danh sách mô hình.",
+    "This clears the current keys, models and mappings. Enter the channel name to confirm.": "Thao tác này sẽ xóa các khóa, mô hình và ánh xạ hiện tại. Nhập tên kênh để xác nhận."
   }
 }

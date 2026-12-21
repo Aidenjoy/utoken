@@ -19,8 +19,9 @@ var (
 
 // LoginWithUtoken 校验原站账号并返回可建立会话的本地用户。密钥仅在本次同步内使用。
 func LoginWithUtoken(ctx context.Context, username, password string) (*model.User, error) {
-	// 步骤1：由原站适配器完成认证与按配置获取凭证，不接受原站角色。
-	identity, err := common.UtokenLogin(ctx, username, password)
+	// 步骤1：渠道托管或配置不可读时仅验证身份，不在原站申请个人模型密钥。
+	requestModelKey := common.CreativeModelBaseURL != "" && model.RequirePersonalModels(ctx) == nil
+	identity, err := common.UtokenLogin(ctx, username, password, requestModelKey)
 	if err != nil {
 		return nil, err
 	}

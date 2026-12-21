@@ -9,7 +9,7 @@ import (
 )
 
 // setCreativeRouter 注册纯创作平台的全部 HTTP 接口。
-// 平台自带身份认证，默认直连用户配置的外部服务，
+// 平台自带身份认证，模型默认通过站点渠道调用，
 // 兼容协议仅注册指定路径。创作积分使用本地用户身份。
 func setCreativeRouter(r *gin.Engine) {
 	api := r.Group("/api", middleware.RouteTag("api"), middleware.BodyStorageCleanup(), middleware.GlobalAPIRateLimit())
@@ -37,7 +37,7 @@ func setCreativeRouter(r *gin.Engine) {
 	registerCompatRoutes(r, api)
 
 	r.Use(middleware.BodyStorageCleanup())
-	// 图片工作台（模特穿搭/爆款主图/爆款设计）：原站模式直连用户配置的模型服务，积分模式使用单独的报价与提交入口
+	// 三个图片工作台共用图片模型解析和渠道调用。
 	r.POST("/pg/images/generations", middleware.UserAuth(), controller.CreativeImageGeneration)
 	if !model.SharedCreativeDB() {
 		r.POST("/pg/workbench/:module/generations", middleware.UserAuth(), controller.CreativeImageGeneration)
@@ -87,7 +87,11 @@ func registerOperationRoutes(api *gin.RouterGroup) {
 		admin.POST("/growth/"+k, middleware.OperationAuth(true), middleware.OperationWrite, middleware.AnonymousRequestBodyLimit(), controller.GrowthWrite(k))
 	}
 	admin.GET("/audit", middleware.RootOperation, controller.OperationRead("audit", false))
+	admin.GET("/channel", middleware.RootOperation, controller.GetOperationChannel)
 	admin.Use(middleware.OperationWrite, middleware.AnonymousRequestBodyLimit())
+	admin.POST("/channel", middleware.RootOperation, controller.UpdateOperationChannel("save"))
+	admin.POST("/channel/models", middleware.RootOperation, controller.UpdateOperationChannel("sync"))
+	admin.POST("/channel/clear", middleware.RootOperation, controller.UpdateOperationChannel("clear"))
 	for _, action := range []string{"create", "edit", "copy", "submit", "propose", "adjust", "pause", "resume", "enable", "disable"} {
 		admin.POST("/"+action, controller.OperationWrite(action))
 	}

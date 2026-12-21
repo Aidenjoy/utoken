@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,12 +21,7 @@ import (
 )
 
 // CreativeImageGeneration 图片工作台（模特穿搭/爆款主图/爆款设计）生成入口。
-// 请求体与 OpenAI /v1/images/generations 兼容，直接转发到用户自己配置的模型服务，
-// 平台不做任何价格计算、预扣或结算。
-//
-// 业务页面显式提交 serviceId 与 model：多个服务可能提供同名模型，
-// 只凭模型名无法确定实际使用的 Base URL 与 API Key，因此调用凭证严格按
-// 提交的 serviceId 解析，绝不跨服务匹配，也不做跨服务失败重试。
+// 按服务和图片目录解析真实型号，服务端选择图片专用密钥，不经过积分订单。
 func CreativeImageGeneration(c *gin.Context) {
 	userID := c.GetInt("id")
 	module := c.Param("module")
@@ -34,12 +30,17 @@ func CreativeImageGeneration(c *gin.Context) {
 		return
 	}
 	var body map[string]any
-	if err := common.DecodeJson(c.Request.Body, &body); err != nil {
+	if err := common.DecodeJson(c.Request.Body, &body); err != nil || body == nil {
 		creativeImageError(c, http.StatusBadRequest, "请求体不是合法的 JSON")
 		return
 	}
 	requestedModel := ""
-	if requested, ok := body["model"].(string); ok {
+	if raw, exists := body["model"]; exists {
+		requested, ok := raw.(string)
+		if !ok {
+			creativeImageError(c, http.StatusBadRequest, "图片型号无效")
+			return
+		}
 		requestedModel = strings.TrimSpace(requested)
 	}
 	serviceID := 0
@@ -68,7 +69,41 @@ func CreativeImageGeneration(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), modelclient.Timeout())
 	defer cancel()
-	resolvedBody, err := service.ResolveSourceAssetURLs(body, c.GetInt("id"))
+	var resolvedBody json.RawMessage
+	if cfg.ServiceID == model.ChannelServiceID {
+		// 只接收工作台约定的字段，禁止大小写别名、嵌套参数或回调覆盖站点选定的模型。
+		for key, value := range body {
+			switch key {
+			case "model", "n", "image":
+				continue
+			case "prompt", "size", "quality", "response_format", "style", "output_format", "background":
+				if _, ok := value.(string); ok {
+					continue
+				}
+			case "watermark":
+				if _, ok := value.(bool); ok {
+					continue
+				}
+			}
+			creativeImageError(c, http.StatusBadRequest, "不支持的图片请求参数")
+			return
+		}
+		if input, ok := body["image"]; ok {
+			refs, err := service.ResolveChannelImages(userID, input)
+			if err != nil {
+				creativeImageError(c, http.StatusBadRequest, "图片引用无效或素材不可用")
+				return
+			}
+			if len(refs) == 1 {
+				body["image"] = refs[0]
+			} else {
+				body["image"] = refs
+			}
+		}
+		resolvedBody, err = common.Marshal(body)
+	} else {
+		resolvedBody, err = service.ResolveSourceAssetURLs(body, userID)
+	}
 	if err != nil {
 		creativeImageError(c, http.StatusBadRequest, err.Error())
 		return
@@ -88,7 +123,7 @@ func CreativeImageGeneration(c *gin.Context) {
 		c.Data(http.StatusOK, "application/json; charset=utf-8", data)
 		return
 	}
-	// 已付费的上游结果必须原样返回。归档失败显式告警，不能引导客户端重新调用模型。
+	// 上游已生成结果时原样返回。归档失败显式告警，不能引导客户端重新调用模型。
 	task := uuid.NewString()
 	if key := c.GetHeader("Idempotency-Key"); key != "" {
 		task = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%s/%s", serviceID, key, resolvedBody))))

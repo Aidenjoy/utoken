@@ -9,9 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// CreativeListAvailableModels 聚合当前用户全部模型服务的可用模型并自动分类。
-// 业务页面直接用它获取模型，不再依赖导演模型设置。
-// 只使用该用户自己配置的 API Key，分类结果不扩大 Key 本身的模型权限。
+// CreativeListAvailableModels 按当前用户和能力列出可选模型，不向浏览器分发渠道凭据。
 func CreativeListAvailableModels(c *gin.Context) {
 	category := modelclient.NormalizeCategory(c.Query("category"))
 	if raw := strings.TrimSpace(c.Query("category")); raw != "" && category == "" {
@@ -28,6 +26,10 @@ func CreativeListAvailableModels(c *gin.Context) {
 
 // CreativeSetModelCategory 手动纠正某个模型的分类；category 传空串表示撤销纠正。
 func CreativeSetModelCategory(c *gin.Context) {
+	if err := model.RequirePersonalModels(c.Request.Context()); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	var req struct {
 		ServiceID int    `json:"serviceId"`
 		Model     string `json:"model"`

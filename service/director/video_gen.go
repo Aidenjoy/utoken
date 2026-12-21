@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -14,35 +15,60 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/modelclient"
+	"github.com/QuantumNous/new-api/service"
 )
 
-// VideoGenRequest 视频生成请求参数
-type VideoGenRequest struct {
-	Prompt          string   // 运动提示词
-	FirstFrameURL   string   // 首帧图 URL
-	LastFrameURL    string   // 尾帧图 URL（可选）
-	ReferenceImages []string // 参考图 URL 列表
-	ReferenceVideos []string // 参考视频 URL 列表
-	ReferenceAudio  []string // 参考音频 URL 列表
-	Duration        int      // 时长（秒）
-	AspectRatio     string   // 画幅，如 9:16
-	Resolution      string   // 分辨率，如 720p/1080p
-	GenerateAudio   *bool    // 是否生成音频（nil 默认开启，透传上游 generate_audio）
-	Model           string   // 覆盖默认模型
-}
+// VideoGenRequest 复用渠道视频字段，导演项目额外解析提示词里的本人素材引用。
+type VideoGenRequest service.ChannelVideoRequest
 
-// VideoGenerationService 视频生成服务（外部模型服务统一视频协议，异步任务模式）
+// VideoGenerationService 根据提交时的服务快照选择视频协议，负责提交、轮询和取消。
 type VideoGenerationService struct{}
 
-// SubmitVideoTask 提交视频生成任务，返回任务ID
+// 云大师任务号用于查询和取消的单个路径段，长度不能超过已存任务号列。
+var channelTaskID = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,190}$`)
+var errVideoInput = errors.New("视频参数或引用素材无效")
+
+// SubmitVideoTask 按服务版本选择协议并仅提交一次，返回可用于恢复轮询的任务号。
 func (s *VideoGenerationService) SubmitVideoTask(cfg directorCallConfig, req VideoGenRequest) (string, error) {
 	if err := req.attachPromptAssets(cfg.UserID); err != nil {
-		return "", err
+		return "", fmt.Errorf("%w（%w）", errVideoInput, err)
 	}
 
+	// 步骤1：渠道只接受服务端映射后的实际型号。旧服务继续使用原来的统一视频协议。
+	path := "/v1/video/generations"
+	var body map[string]any
+	if cfg.ServiceID == model.ChannelServiceID {
+		path = service.ChannelVideoPath
+		req.Model = cfg.Model
+		watermark := false
+		req.Watermark = &watermark
+		var err error
+		body, err = service.ChannelVideoRequest(req).Payload()
+		if err != nil {
+			return "", errVideoInput
+		}
+	} else {
+		body = req.legacyPayload(cfg.Model)
+	}
+
+	// 步骤2：不以 HTTP 成功代替受理确认，缺少有效任务号时禁止自动重提。
+	var result struct {
+		ID string `json:"id"`
+	}
+	if err := relayPost(cfg, path, body, &result); err != nil {
+		return "", err
+	}
+	if result.ID == "" || cfg.ServiceID == model.ChannelServiceID && !channelTaskID.MatchString(result.ID) {
+		return "", errors.New("接口未返回有效任务ID")
+	}
+	return result.ID, nil
+}
+
+// legacyPayload 按旧服务的帧模式生成 images 和 metadata，保留旧部署的字段语义。
+func (req VideoGenRequest) legacyPayload(defaultModel string) map[string]any {
 	modelName := req.Model
 	if modelName == "" {
-		modelName = cfg.Model
+		modelName = defaultModel
 	}
 	// 按帧输入推导生成模式，与上游 role 分配规则对应：
 	// first_last_frame→images[0]=首帧其余尾帧 / first_frame→全部首帧 / reference→全部参考图
@@ -92,23 +118,12 @@ func (s *VideoGenerationService) SubmitVideoTask(cfg directorCallConfig, req Vid
 	if len(images) > 0 {
 		body["images"] = images
 	}
-	var result struct {
-		ID string `json:"id"`
-	}
-	if err := relayPost(cfg, "/v1/video/generations", body, &result); err != nil {
-		return "", err
-	}
-	if result.ID == "" {
-		return "", errors.New("接口未返回任务ID")
-	}
-	return result.ID, nil
+	return body
 }
 
 var videoPromptAssetURI = regexp.MustCompile(`asset://[a-zA-Z0-9_-]+`)
 
-// attachPromptAssets turns references copied from the source library into the
-// structured media fields used by the video model. Channel matching and review
-// checks still run through the existing submission path.
+// attachPromptAssets 按用户归属把提示词内的素材编号转为引用，出站前再核验渠道和审核状态。
 func (r *VideoGenRequest) attachPromptAssets(userID int) error {
 	labels := make(map[string]string)
 	var assetErr error
@@ -156,12 +171,13 @@ func (r *VideoGenRequest) attachPromptAssets(userID int) error {
 		}
 		index := slices.Index(*references, uri)
 		if index < 0 {
-			if len(*references) >= 8 {
-				assetErr = errors.New("同类参考素材最多 8 个")
+			if len(*references) >= 9 {
+				assetErr = errors.New("同类参考素材最多 9 个")
 				return uri
 			}
 			index = len(*references)
-			*references = append(*references, uri)
+			// 同一批次的多个生成任务共用原引用切片，追加时不能写入其他任务的底层数组。
+			*references = append(slices.Clip(*references), uri)
 		}
 		label += strconv.Itoa(index + 1 + offset)
 		labels[uri] = label
@@ -170,13 +186,19 @@ func (r *VideoGenRequest) attachPromptAssets(userID int) error {
 	return assetErr
 }
 
-// QueryVideoTask 查询外部视频任务，返回 status（processing/success/failed）与视频地址
+// QueryVideoTask 按任务记录的原协议查询，核验渠道任务号后才允许视频地址写回分镜。
 func (s *VideoGenerationService) QueryVideoTask(cfg directorCallConfig, taskID string) (string, string, error) {
-	if strings.TrimSpace(taskID) == "" || strings.Contains(taskID, "/") {
+	channel := cfg.ServiceID == model.ChannelServiceID
+	if strings.TrimSpace(taskID) == "" || strings.Contains(taskID, "/") || channel && !channelTaskID.MatchString(taskID) {
 		return "failed", "", errors.New("外部任务 ID 无效")
+	}
+	path := "/v1/video/generations"
+	if channel {
+		path = service.ChannelVideoPath
 	}
 	// 兼容通用任务、OpenAI video 与方舟官方协议三种查询响应，以实际返回为准。
 	var result struct {
+		ID       string            `json:"id"`
 		Status   string            `json:"status"` // OpenAI：completed；方舟：succeeded
 		Metadata map[string]string `json:"metadata"`
 		Content  struct {
@@ -191,8 +213,28 @@ func (s *VideoGenerationService) QueryVideoTask(cfg directorCallConfig, taskID s
 			ResultURL  string `json:"result_url"`
 		} `json:"data"`
 	}
-	if err := relayGet(cfg, "/v1/video/generations/"+url.PathEscape(taskID), &result); err != nil {
+	if err := relayGet(cfg, path+"/"+url.PathEscape(taskID), &result); err != nil {
 		return "processing", "", err
+	}
+	if channel {
+		if result.ID != taskID {
+			return "processing", "", errors.New("渠道视频任务编号不匹配")
+		}
+		switch result.Status {
+		case "succeeded":
+			if !cfg.validMediaURL(result.Content.VideoURL) {
+				return "failed", "", errors.New("渠道未返回有效视频地址")
+			}
+			return "success", result.Content.VideoURL, nil
+		case "failed":
+			return "failed", "", errors.New("渠道视频生成失败")
+		case "cancelled", "canceled":
+			return "failed", "", errors.New("渠道视频任务已取消")
+		case "expired":
+			return "failed", "", errors.New("渠道视频任务已过期")
+		default:
+			return "processing", "", nil
+		}
 	}
 	// 后台任务格式优先
 	if result.Data != nil && result.Data.Status != "" {
@@ -234,11 +276,21 @@ func (s *VideoGenerationService) QueryVideoTask(cfg directorCallConfig, taskID s
 	}
 }
 
-// CancelVideoTask 请求外部服务取消任务。不支持取消的服务返回错误，由调用方区分本地取消。
+// CancelVideoTask 使用提交时的凭据和路径请求取消，失败时由调用方标示仅停止本地轮询。
 func (s *VideoGenerationService) CancelVideoTask(cfg directorCallConfig, taskID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), modelclient.Timeout())
 	defer cancel()
-	return modelclient.CancelVideo(ctx, cfg.external(), taskID)
+	if cfg.ServiceID != model.ChannelServiceID {
+		return modelclient.CancelVideo(ctx, cfg.external(), taskID)
+	}
+	if !channelTaskID.MatchString(taskID) {
+		return errors.New("外部任务 ID 无效")
+	}
+	resp, err := modelclient.Do(ctx, cfg.external(), http.MethodDelete, service.ChannelVideoPath+"/"+url.PathEscape(taskID), nil, "", "")
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
 }
 
 // CancelGeneration 取消一个未完成的视频任务，并明确区分上游取消与本地取消。
@@ -346,6 +398,7 @@ const MaxStoryboardVideos = 8
 // frameMode：first_last 首尾帧（默认，尾帧取下一镜头图片）/ reference 参考生成（当前镜头图与 @ 引用均作参考图，兼容旧值 first）；
 // 末镜头或下一镜头无图时首尾帧自动降级为仅首帧锚定
 func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int, customPrompt, aspectRatio, resolution string, duration, count int, frameMode string) (int, error) {
+	// 步骤1：确认分镜归属和渠道能力，规格不符时不更新提示词或新建异步任务。
 	if count < 0 || count > MaxStoryboardVideos {
 		return 0, errors.New("视频生成数量超出范围")
 	}
@@ -360,7 +413,21 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 	if err != nil {
 		return 0, err
 	}
+	if cfg.ServiceID == model.ChannelServiceID {
+		// 批量生成未指定时长时优先取有效镜头时长，旧镜头缺少有效值时沿用渠道默认值。
+		if duration == 0 && storyboard.Duration >= 4 && storyboard.Duration <= 15 {
+			duration = storyboard.Duration
+		}
+		spec := service.ChannelVideoRequest{Duration: duration, Resolution: strings.ToLower(strings.TrimSpace(resolution))}
+		if err := spec.NormalizeSpec(); err != nil {
+			return 0, errors.New("当前渠道仅支持 4–15 秒视频，分辨率可选 480p、720p 或 1080p")
+		}
+		duration, resolution = spec.Duration, spec.Resolution
+	} else if duration <= 0 {
+		duration = storyboard.Duration
+	}
 
+	// 步骤2：按帧模式准备镜头图片和本人引用，保留可追溯的分镜参数。
 	prompt := strings.TrimSpace(customPrompt)
 	if prompt == "" {
 		prompt = storyboard.VideoPrompt
@@ -370,9 +437,6 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 	}
 	if strings.TrimSpace(prompt) == "" {
 		return 0, errors.New("该分镜缺少视频运动提示词")
-	}
-	if duration <= 0 {
-		duration = storyboard.Duration
 	}
 	if count <= 0 {
 		count = 1
@@ -405,9 +469,8 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 				}
 			}
 		}
-		// 首帧/首尾帧生视频：上游约束输出画幅跟随首帧图片（ratio 只能为 adaptive），
-		// 未指定画幅时直接按 adaptive 记录，与适配器实际发送值一致
-		if aspectRatio == "" {
+		// 云大师的首帧和首尾帧模式始终跟随首帧比例，包括表单携带旧画幅的情况。
+		if cfg.ServiceID == model.ChannelServiceID || aspectRatio == "" {
 			aspectRatio = "adaptive"
 		}
 	}
@@ -439,6 +502,7 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 		}
 	}
 
+	// 步骤3：每个任务保存受理时的服务和凭证版本，重启后按原协议查询。
 	var lastGenID int
 	for i := 0; i < count; i++ {
 		gen := &model.DirectorVideoGeneration{
@@ -568,12 +632,12 @@ func markVideoGenFailed(genID int, err error) {
 	})
 }
 
-// markVideoSubmissionFailed 区分「外部明确拒绝」与「受理状态未知」。
+// markVideoSubmissionFailed 区分本地参数错误、外部明确拒绝与受理状态未知。
 // 明确拒绝（HTTP 错误响应）不会产生外部任务，直接失败；
 // 网络中断/超时等未知状态保留 unknown 记录并提示核查，禁止自动重提。
 func markVideoSubmissionFailed(genID int, err error) {
 	var upstream *modelclient.UpstreamError
-	if errors.As(err, &upstream) {
+	if errors.Is(err, errVideoInput) || errors.As(err, &upstream) {
 		markVideoGenFailed(genID, err)
 		return
 	}

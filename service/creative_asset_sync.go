@@ -102,10 +102,18 @@ func registerVideoAsset(ctx context.Context, cfg modelclient.Config, source *mod
 	return &result, nil
 }
 
-// uploadCreativeAsset 复用旧上游注册协议，按原件或直传副本分别检查重复。
+// CreativeAssetPath 统一站点渠道的素材注册和查询前缀，保留旧个人服务的原有路径。
+func CreativeAssetPath(cfg modelclient.Config) string {
+	if cfg.ServiceID == model.ChannelServiceID {
+		return "/v1/api/assets/"
+	}
+	return "/api/assets/"
+}
+
+// uploadCreativeAsset 使用视频凭据登记素材，按原件或直传副本分别检查重复。
 func uploadCreativeAsset(ctx context.Context, userID int, cfg modelclient.Config, source *model.SourceAsset, client string) (*model.Asset, error) {
 	var response creativeAssetEnvelope
-	err := modelclient.PostJSON(ctx, cfg, "/api/assets/upload", map[string]string{
+	err := modelclient.PostJSON(ctx, cfg, CreativeAssetPath(cfg)+"upload", map[string]string{
 		"url": source.SourceURL, "asset_type": source.AssetType, "name": source.Name,
 	}, &response, "")
 	if err != nil {
@@ -138,7 +146,7 @@ func RefreshCreativeChannelAsset(ctx context.Context, cfg modelclient.Config, a 
 		return nil, gorm.ErrRecordNotFound
 	}
 	var response creativeAssetEnvelope
-	if err := modelclient.GetJSON(ctx, cfg, "/api/assets/"+url.PathEscape(a.AssetID), &response); err != nil {
+	if err := modelclient.GetJSON(ctx, cfg, CreativeAssetPath(cfg)+url.PathEscape(a.AssetID), &response); err != nil {
 		return nil, err
 	}
 	if response.Code != 0 || (response.Data.ID != "" && response.Data.ID != a.AssetID) {

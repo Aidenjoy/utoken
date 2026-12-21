@@ -1,5 +1,7 @@
 .github
 .git
+.env
+.env.channel.local
 *.md
 .vscode
 .gitignore

@@ -14,8 +14,11 @@ import (
 	"github.com/QuantumNous/new-api/pkg/modelclient"
 )
 
-// StartBilling 仅恢复持久任务，新任务已冻结才可领取。限制单实例网络并发。
+// StartBilling 只在旧部署或已有历史订单表时恢复队列。新单渠道部署不初始化模型计费表。
 func StartBilling() {
+	if model.RequirePersonalModels(context.Background()) != nil && !model.DB.Migrator().HasTable(&model.ConsumeOrder{}) {
+		return
+	}
 	if err := model.InitBilling(); err != nil {
 		common.SysError("billing unavailable: " + err.Error())
 		return
@@ -38,7 +41,12 @@ func StartBilling() {
 			if !due {
 				continue
 			}
-			job, err := model.ClaimConsumption(context.Background())
+			// 接管后只恢复历史查询和过期处理，不能把未派发的旧任务提交给其他上游。
+			claim := model.ClaimConsumption
+			if model.RequirePersonalModels(context.Background()) != nil {
+				claim = model.ClaimHistoricalConsumption
+			}
+			job, err := claim(context.Background())
 			if err != nil {
 				common.SysError("billing claim failed")
 				continue

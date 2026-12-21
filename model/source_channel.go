@@ -23,6 +23,11 @@ func insertChannelOriginal(tx *gorm.DB, a *Asset, action, client string) error {
 
 // saveSmartCopy 串行校验原件和用户，防止在删除后重新挂入副本。重复同步复用已存在的渠道行。
 func saveSmartCopy(tx *gorm.DB, a *Asset) error {
+	if a.ChannelID == ChannelServiceID {
+		if err := a.checkChannelCredential(tx); err != nil {
+			return err
+		}
+	}
 	// 仅独立 SQLite 用无变化写占位。共享库不得触发原件的更新触发器。
 	if !SharedCreativeDB() && common.UsingMainDatabase(common.DatabaseTypeSQLite) {
 		if err := smartSources(tx.Model(&SourceAsset{})).Where("id=? AND user_id=?", *a.SourceAssetId, a.UserID).UpdateColumn("updated_at", gorm.Expr("updated_at")).Error; err != nil {

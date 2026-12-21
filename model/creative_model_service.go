@@ -153,7 +153,21 @@ func SaveUtokenModelService(userID int, apiKey string) error {
 	return err
 }
 
+// ListCreativeModelServices 在统一渠道下仅提供站点视频服务的脱敏标识，供素材入口使用。
 func ListCreativeModelServices(userID int) ([]CreativeModelService, error) {
+	channel, err := readChannel(DB)
+	if err != nil {
+		return nil, ErrChannelConfig
+	}
+	if channel.Managed() {
+		if channel.target(modelclient.CategoryVideo, channelVideoModel) == "" {
+			return []CreativeModelService{}, nil
+		}
+		return []CreativeModelService{{
+			ID: ChannelServiceID, UserID: userID, Name: channel.Name, VideoModel: channelVideoModel,
+			Version: channel.Catalogs[modelclient.CategoryVideo].CredentialVersion,
+		}}, nil
+	}
 	var services []CreativeModelService
 	query := DB.Where("user_id = ?", userID)
 	if common.CreativeModelBaseURL != "" {
@@ -163,7 +177,7 @@ func ListCreativeModelServices(userID int) ([]CreativeModelService, error) {
 		}
 		query = query.Where("name = ? AND base_url = ?", utokenModelServiceName, baseURL)
 	}
-	err := query.Order("id ASC").Find(&services).Error
+	err = query.Order("id ASC").Find(&services).Error
 	return services, err
 }
 
@@ -276,8 +290,15 @@ func serviceModel(service *CreativeModelService, capability string) string {
 	}
 }
 
-// ResolveCreativeModel resolves the current per-capability service binding and model.
+// ResolveCreativeModel 根据当前站点渠道与导演偏好解析能力，禁用、缺少密钥或未同步时禁止个人回退。
 func ResolveCreativeModel(userID int, capability string) (modelclient.Config, error) {
+	channel, err := readChannel(DB)
+	if err != nil {
+		return modelclient.Config{}, ErrChannelConfig
+	}
+	if channel.Managed() {
+		return channel.directorConfig(userID, capability)
+	}
 	settings, err := GetDirectorModelSettings(userID)
 	if err != nil {
 		return modelclient.Config{}, err
@@ -325,8 +346,15 @@ func ResolveCreativeModel(userID int, capability string) (modelclient.Config, er
 	return modelclient.Config{ServiceID: service.ID, CredentialVersion: service.Version, BaseURL: service.BaseURL, APIKey: key, Model: modelName}, nil
 }
 
-// CreativeModelServiceConfig returns the current credential of a user-owned service for outbound calls.
+// CreativeModelServiceConfig 为既有素材接口解析当前视频凭证，禁止在站点托管时使用个人服务编号。
 func CreativeModelServiceConfig(userID, serviceID int) (modelclient.Config, error) {
+	channel, err := readChannel(DB)
+	if err != nil {
+		return modelclient.Config{}, ErrChannelConfig
+	}
+	if channel.Managed() {
+		return channel.config(serviceID, modelclient.CategoryVideo, channelVideoModel)
+	}
 	service, err := GetCreativeModelService(userID, serviceID)
 	if err != nil {
 		return modelclient.Config{}, err
@@ -353,9 +381,14 @@ func ProbeModelService(baseURL, apiKey string) (modelclient.Config, error) {
 	return modelclient.Config{BaseURL: normalized, APIKey: apiKey}, nil
 }
 
-// ResolveCreativeModelSnapshot restores the exact credential version accepted with a task.
+// ResolveCreativeModelSnapshot 按已归属任务的服务编号和版本恢复凭证。渠道异步任务只有绑定的视频型号。
 func ResolveCreativeModelSnapshot(userID, serviceID, version int, modelName string) (modelclient.Config, error) {
-	if _, err := GetCreativeModelService(userID, serviceID); err != nil {
+	if serviceID == ChannelServiceID {
+		if userID <= 0 || version < 1 {
+			return modelclient.Config{}, ErrChannelModel
+		}
+		modelName = channelVideoModel
+	} else if _, err := GetCreativeModelService(userID, serviceID); err != nil {
 		return modelclient.Config{}, errors.New("原模型服务或凭证已删除，历史任务无法继续查询")
 	}
 	var credential CreativeModelCredential

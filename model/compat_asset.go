@@ -21,18 +21,23 @@ func FindRegisteredVideoAsset(ctx context.Context, user, channel, version int, s
 	return &a, err
 }
 
-// Serialize direct registrations on the service row only after network I/O.
-// This also rejects a credential rotated while the upload was in progress.
+// SaveRegisteredVideoAsset 在上游返回后锁定实际服务配置，拒绝把旧凭据注册的素材写到新版本。
 func SaveRegisteredVideoAsset(ctx context.Context, a *Asset, client string) (*Asset, error) {
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if !SharedCreativeDB() && common.UsingMainDatabase(common.DatabaseTypeSQLite) {
-			if err := tx.Model(&CreativeModelService{}).Where("id=? AND user_id=? AND version=?", a.ChannelID, a.UserID, a.CredentialVersion).UpdateColumn("version", gorm.Expr("version")).Error; err != nil {
+		if a.ChannelID == ChannelServiceID {
+			if err := a.checkChannelCredential(tx); err != nil {
 				return err
 			}
-		}
-		var provider CreativeModelService
-		if err := lockForUpdate(tx).Select("id").Where("id = ? AND user_id = ? AND version = ?", a.ChannelID, a.UserID, a.CredentialVersion).Take(&provider).Error; err != nil {
-			return err
+		} else {
+			if !SharedCreativeDB() && common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+				if err := tx.Model(&CreativeModelService{}).Where("id=? AND user_id=? AND version=?", a.ChannelID, a.UserID, a.CredentialVersion).UpdateColumn("version", gorm.Expr("version")).Error; err != nil {
+					return err
+				}
+			}
+			var provider CreativeModelService
+			if err := lockForUpdate(tx).Select("id").Where("id = ? AND user_id = ? AND version = ?", a.ChannelID, a.UserID, a.CredentialVersion).Take(&provider).Error; err != nil {
+				return err
+			}
 		}
 		var old Asset
 		// 同一请求虽可能得到不同的上游号，提交前在已锁定的服务行内再核一次直登身份。
@@ -62,6 +67,19 @@ func SaveRegisteredVideoAsset(ctx context.Context, a *Asset, client string) (*As
 		return insertChannelOriginal(tx, a, "video_asset_register", client)
 	})
 	return a, err
+}
+
+// checkChannelCredential 校验直登和原件副本仍属启用中的视频渠道，素材归属由写入事务单独校验。
+func (a *Asset) checkChannelCredential(tx *gorm.DB) error {
+	channel, err := readChannel(lockForUpdate(tx))
+	if err != nil {
+		return err
+	}
+	if channel.target("video", channelVideoModel) == "" || a.CredentialVersion < 1 ||
+		a.CredentialVersion != channel.Catalogs["video"].CredentialVersion {
+		return ErrChannelModel
+	}
+	return nil
 }
 
 // CompleteAssetReview ignores stale provider responses that would overwrite a

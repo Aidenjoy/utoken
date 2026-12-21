@@ -1956,6 +1956,25 @@
     "Download now": "Télécharger",
     "Give your ideas": "Laissez vos idées",
     "Windows requires a 64-bit version of Windows 10 or 11.": "Windows 10 ou 11 en version 64 bits est requis.",
-    "On macOS, select the installer for Apple Silicon or Intel.": "Sur macOS, choisissez la version Apple Silicon ou Intel."
+    "On macOS, select the installer for Apple Silicon or Intel.": "Sur macOS, choisissez la version Apple Silicon ou Intel.",
+    "Changing the URL or replacing a key clears affected model lists and mappings.": "La modification de l’URL ou le remplacement d’une clé efface les listes de modèles et les correspondances concernées.",
+    "Channel settings": "Paramètres du canal",
+    "Check the highlighted fields.": "Vérifiez les champs en surbrillance.",
+    "Clear channel": "Effacer la configuration du canal",
+    "Configured": "Configurée",
+    "Enable channel": "Activer le canal",
+    "Enter new keys for the new URL. Blank keys will be removed.": "Saisissez de nouvelles clés pour cette URL. Tout champ laissé vide entraînera la suppression de la clé correspondante.",
+    "Fetch models": "Récupérer les modèles",
+    "Language model": "Modèle de langage",
+    "Last synced": "Dernière synchronisation",
+    "Leave blank to keep existing keys.": "Laissez les champs vides pour conserver les clés actuelles.",
+    "Map each local alias to a synced model ID in a JSON object.": "Dans un objet JSON, associez chaque alias local à un identifiant de modèle synchronisé.",
+    "Model mapping": "Correspondance des modèles",
+    "No results": "Aucun résultat",
+    "Not configured": "Non configurée",
+    "Only {{model}} is synced for video. Any replacement video key must be bound to this model.": "Seul {{model}} est synchronisé pour la vidéo. Toute nouvelle clé vidéo doit être liée à ce modèle.",
+    "Remark": "Remarque",
+    "Save your changes before fetching models.": "Enregistrez vos modifications avant de récupérer les modèles.",
+    "This clears the current keys, models and mappings. Enter the channel name to confirm.": "Les clés, modèles et correspondances actuels seront effacés. Saisissez le nom du canal pour confirmer."
   }
 }

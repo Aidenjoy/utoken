@@ -20,12 +20,15 @@ import (
 
 const maxJSONResponseSize = 64 << 20
 
-// Config is an immutable, user-owned model service snapshot. APIKey must never be logged.
+// ChannelServiceID 是统一渠道的保留服务编号，历史个人服务沿用原主键。
+const ChannelServiceID = 2147483647
+
+// Config 是本次调用绑定的模型和凭证，APIKey 不写日志、不回传。
 type Config struct {
 	ServiceID         int
 	CredentialVersion int
 	BaseURL           string
-	APIKey            string
+	APIKey            string `json:"-"`
 	Model             string
 }
 
@@ -232,6 +235,10 @@ func DoProtocol(ctx context.Context, cfg Config, method, path string, body []byt
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
+		if cfg.ServiceID == ChannelServiceID {
+			// 共享凭证的上游报错可能包含认证信息，不能透传正文或写入任务记录。
+			return nil, &UpstreamError{StatusCode: resp.StatusCode, Message: "渠道请求失败，请检查模型和请求参数"}
+		}
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		message := strings.TrimSpace(string(data))
 		if message == "" {
@@ -260,7 +267,45 @@ func readModelResponse(body io.Reader, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-// PostJSON sends a JSON request and decodes a JSON response when out is non-nil.
+// ContainsAPIKey 检查原文及 JSON 中以 Unicode 转义的 ASCII 凭据，防止回显进入任务记录。
+func ContainsAPIKey(data []byte, key string) bool {
+	if key == "" {
+		return false
+	}
+	if bytes.Contains(data, []byte(key)) {
+		return true
+	}
+	if !bytes.Contains(data, []byte(`\u00`)) && !bytes.Contains(data, []byte(`\/`)) {
+		return false
+	}
+	decoded := make([]byte, 0, len(data))
+	for len(data) > 0 {
+		if len(data) >= 6 && bytes.HasPrefix(data, []byte(`\u00`)) {
+			if n, err := strconv.ParseUint(string(data[4:6]), 16, 8); err == nil {
+				decoded = append(decoded, byte(n))
+				data = data[6:]
+				continue
+			}
+		}
+		if bytes.HasPrefix(data, []byte(`\/`)) {
+			data = data[1:]
+		}
+		decoded = append(decoded, data[0])
+		data = data[1:]
+	}
+	return bytes.Contains(decoded, []byte(key))
+}
+
+// readResponse 统一限制模型返回大小并拦截渠道密钥回显。
+func (cfg Config) readResponse(body io.Reader) ([]byte, error) {
+	data, err := readModelResponse(body, maxJSONResponseSize)
+	if err == nil && cfg.ServiceID == ChannelServiceID && ContainsAPIKey(data, cfg.APIKey) {
+		return nil, errors.New("渠道响应包含敏感信息")
+	}
+	return data, err
+}
+
+// PostJSON 发送 JSON 并对经过凭据检查的响应解码。
 func PostJSON(ctx context.Context, cfg Config, path string, body, out any, idempotencyKey string) error {
 	payload, err := common.Marshal(body)
 	if err != nil {
@@ -271,7 +316,7 @@ func PostJSON(ctx context.Context, cfg Config, path string, body, out any, idemp
 		return err
 	}
 	defer resp.Body.Close()
-	data, err := readModelResponse(resp.Body, maxJSONResponseSize)
+	data, err := cfg.readResponse(resp.Body)
 	if err != nil {
 		return err
 	}
@@ -281,7 +326,7 @@ func PostJSON(ctx context.Context, cfg Config, path string, body, out any, idemp
 	return common.Unmarshal(data, out)
 }
 
-// PostBytes sends JSON and returns a bounded binary or textual response.
+// PostBytes 提交 JSON，返回经过长度和敏感信息检查的原始结果。
 func PostBytes(ctx context.Context, cfg Config, path string, body any, idempotencyKey string) ([]byte, error) {
 	payload, err := common.Marshal(body)
 	if err != nil {
@@ -292,17 +337,17 @@ func PostBytes(ctx context.Context, cfg Config, path string, body any, idempoten
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return readModelResponse(resp.Body, maxJSONResponseSize)
+	return cfg.readResponse(resp.Body)
 }
 
-// GetJSON obtains a JSON resource from the configured service.
+// GetJSON 使用当前凭据获取目录或任务，并检查返回内容。
 func GetJSON(ctx context.Context, cfg Config, path string, out any) error {
 	resp, err := Do(ctx, cfg, http.MethodGet, path, nil, "", "")
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	data, err := readModelResponse(resp.Body, maxJSONResponseSize)
+	data, err := cfg.readResponse(resp.Body)
 	if err != nil {
 		return err
 	}

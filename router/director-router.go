@@ -10,7 +10,7 @@ import (
 )
 
 // registerDirectorRoutes 云导演（Cloud Director）业务路由，所有登录用户可用。
-// 内部 AI 调用直连用户配置的外部模型服务，平台不做任何计费。
+// 模型由服务端解析，统一渠道只允许选择已同步的对应能力。
 func registerDirectorRoutes(apiRouter *gin.RouterGroup) {
 	// Browser video and download requests carry a session cookie, without an API user header.
 	apiRouter.GET("/director/edit/file/:id/:digest", middleware.TryUserAuth(), controller.DirectorGetEditFile)

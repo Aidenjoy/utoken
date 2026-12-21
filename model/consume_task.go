@@ -27,6 +27,16 @@ func ConsumptionDue(ctx context.Context) (bool, error) {
 
 // ClaimConsumption 单次领取提交权或查询租约。过期的提交租约只能进入未知，禁止重发。
 func ClaimConsumption(ctx context.Context) (ConsumeOrder, error) {
+	return claimConsumption(ctx, true)
+}
+
+// ClaimHistoricalConsumption 在渠道接管后仅处理已受理和已过期的旧任务。
+func ClaimHistoricalConsumption(ctx context.Context) (ConsumeOrder, error) {
+	return claimConsumption(ctx, false)
+}
+
+// claimConsumption 依据当前模式决定是否允许派发，未派发的旧任务仍可取消或按原规则到期。
+func claimConsumption(ctx context.Context, dispatch bool) (ConsumeOrder, error) {
 	var o ConsumeOrder
 	err := billingTx(ctx, func(tx *gorm.DB, _ *BillingConfig) error {
 		now := time.Now().Unix()
@@ -37,6 +47,10 @@ func ClaimConsumption(ctx context.Context) (ConsumeOrder, error) {
 		o.UpdateBy = "system"
 		if o.Status == "queued" {
 			if now < o.Deadline {
+				if !dispatch {
+					o.NextCheck = o.Deadline
+					return tx.Save(&o).Error
+				}
 				o.NextCheck = now + 300
 				return o.transition(tx, "submitting")
 			}

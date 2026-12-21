@@ -21,10 +21,10 @@ type ImageGenRequest struct {
 	ProjectID       int      // 转存归档项目
 }
 
-// ImageGenerationService 图片生成服务（回环 /v1/images/generations，OpenAI 兼容协议）
+// ImageGenerationService 通过已解析的图片服务生成并保存导演项目图片。
 type ImageGenerationService struct{}
 
-// generateImage 调用图片生成接口，同步返回图片可访问地址
+// generateImage 使用渠道映射后的模型生成图片，按上游要求区分单图字符串和多图数组。
 func (p *ImageGenerationService) generateImage(cfg directorCallConfig, req ImageGenRequest) (string, error) {
 	size := req.Size
 	if size == "" {
@@ -32,7 +32,7 @@ func (p *ImageGenerationService) generateImage(cfg directorCallConfig, req Image
 		size = "1440x2560"
 	}
 	modelName := req.Model
-	if modelName == "" {
+	if modelName == "" || cfg.ServiceID == model.ChannelServiceID {
 		modelName = cfg.Model
 	}
 	body := map[string]any{
@@ -44,8 +44,9 @@ func (p *ImageGenerationService) generateImage(cfg directorCallConfig, req Image
 		// 火山 Ark 默认在图片右下角盖「AI 生成」水印，显式关闭（与 Playground 图片一致）
 		"watermark": false,
 	}
-	// 参考图输入：image 数组（http URL，多图融合保证角色/场景一致性）
-	if len(req.ReferenceImages) > 0 {
+	if cfg.ServiceID == model.ChannelServiceID && len(req.ReferenceImages) == 1 {
+		body["image"] = req.ReferenceImages[0]
+	} else if len(req.ReferenceImages) > 0 {
 		body["image"] = req.ReferenceImages
 	}
 	var result struct {
@@ -63,6 +64,9 @@ func (p *ImageGenerationService) generateImage(cfg directorCallConfig, req Image
 	if result.Data[0].URL != "" {
 		// 只有外部 URL 需要下载，内联结果已由本地存储处理。
 		remote := result.Data[0].URL
+		if !cfg.validMediaURL(remote) {
+			return "", errors.New("渠道返回的图片地址无效")
+		}
 		stored, err := storeRemoteFileToTOS(remote, fmt.Sprintf("img_%d.png", time.Now().UnixNano()), req.UserID, req.ProjectID)
 		if err != nil {
 			common.SysLog(fmt.Sprintf("director image copy failed user=%d project=%d error=%T", req.UserID, req.ProjectID, err))

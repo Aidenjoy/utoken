@@ -55,8 +55,7 @@ function readErrorMessage(cause: unknown): string {
 /**
  * 业务页面共用的模型下拉数据源。
  *
- * 直接从用户已配置的模型服务聚合可用模型并按能力筛选，不依赖导演模型设置：
- * 只配置 Base URL 与 API Key、未设置任何导演模型时也能拿到模型。
+ * 渠道模式只使用服务端按能力返回的已同步目录和别名，不拼接旧服务模型。
  *
  * 选项值同时携带 serviceId 与模型名：多个服务可能提供同名模型，
  * 前端选中的服务与模型必须与后端实际使用的 Base URL 和 API Key 完全一致。
@@ -98,6 +97,7 @@ export function useAvailableModels(capability: ModelCapability) {
   const names = useMemo(() => options.map((option) => option.model), [options])
 
   return {
+    legacyModels: catalogQuery.isSuccess && !!data && !data.channelOnly,
     /** 兼容旧调用方：仅模型名列表 */
     models: names,
     options,

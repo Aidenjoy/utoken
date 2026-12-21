@@ -58,11 +58,12 @@ type CreativeServiceCatalogState struct {
 	HasTypeInfo bool   `json:"hasTypeInfo"`
 }
 
-// CreativeModelCatalog 是当前用户全部模型服务的聚合视图。
+// CreativeModelCatalog 为当前用户的可用模型。ChannelOnly 表示来源仅限站点渠道。
 type CreativeModelCatalog struct {
-	Models   []CreativeAvailableModel        `json:"models"`
-	Services []CreativeServiceCatalogState   `json:"services"`
-	Override []CreativeModelCategoryOverride `json:"overrides"`
+	ChannelOnly bool                            `json:"channelOnly,omitempty"`
+	Models      []CreativeAvailableModel        `json:"models"`
+	Services    []CreativeServiceCatalogState   `json:"services"`
+	Override    []CreativeModelCategoryOverride `json:"overrides"`
 }
 
 // ListCreativeModelOverrides 读取当前用户的全部手动分类纠正。
@@ -144,9 +145,7 @@ func fetchServiceModels(ctx context.Context, service CreativeModelService) servi
 	return result
 }
 
-// BuildCreativeModelCatalog 聚合当前用户全部模型服务的可用模型并自动分类。
-// 只使用该用户自己配置的 API Key，不使用管理员 Key、公共 Key 或其他用户的 Key。
-// category 非空时只返回该能力的模型。
+// BuildCreativeModelCatalog 按能力返回已同步的渠道模型，未接入渠道的部署保留个人目录。
 func BuildCreativeModelCatalog(userID int, category string) (*CreativeModelCatalog, error) {
 	return buildCreativeCatalog(context.Background(), userID, category, "", false)
 }
@@ -172,7 +171,15 @@ func CompatCatalog(ctx context.Context, uid int, service string) (*CreativeModel
 	}
 }
 
+// buildCreativeCatalog 先确定目录来源，渠道模式只返回同步的型号和别名，跳过个人配置和分类覆盖。
 func buildCreativeCatalog(parent context.Context, userID int, category, service string, compat bool) (*CreativeModelCatalog, error) {
+	channel, err := ReadChannel(parent)
+	if err != nil {
+		return nil, ErrChannelConfig
+	}
+	if channel.Managed() {
+		return channel.catalog(category, service), nil
+	}
 	services, err := ListCreativeModelServices(userID)
 	if err != nil {
 		return nil, err
@@ -316,8 +323,21 @@ func itoa(value int) string {
 }
 
 // ResolveCreativeModelForCall 按业务显式提交的 serviceId 与模型名解析调用凭证。
-// 配置统一模型地址后，新请求使用当前账号的 UToken 凭据；旧部署按服务绑定解析。
+// 统一渠道按类别、目录和别名选择专用密钥，未指定型号时使用当前用户的有效绑定。
 func ResolveCreativeModelForCall(userID, serviceID int, modelName, capability string) (modelclient.Config, error) {
+	channel, err := readChannel(DB)
+	if err != nil {
+		return modelclient.Config{}, ErrChannelConfig
+	}
+	if channel.Managed() {
+		if strings.TrimSpace(modelName) == "" {
+			if serviceID != 0 && serviceID != ChannelServiceID {
+				return modelclient.Config{}, ErrChannelOnly
+			}
+			return channel.directorConfig(userID, capability)
+		}
+		return channel.config(serviceID, capability, modelName)
+	}
 	if serviceID > 0 && common.CreativeModelBaseURL == "" {
 		service, err := GetCreativeModelService(userID, serviceID)
 		if err != nil {

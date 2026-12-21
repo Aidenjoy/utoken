@@ -59,6 +59,7 @@ import { deleteDirectorProject, getDirectorProjects } from './api'
 import { ProjectCard } from './components/project-card'
 import { ProjectDialog } from './components/project-dialog'
 import { DIRECTOR_CATEGORY_CONFIG } from './constants'
+import { useDirectorSettings } from './hooks/use-director-settings'
 import type { DirectorCategory, DirectorProjectWithStats } from './types'
 
 const PAGE_SIZE = 12
@@ -70,8 +71,10 @@ interface DirectorListPageProps {
   category: DirectorCategory
 }
 
+/** 单渠道项目使用导演绑定直接生成，不挂载旧平台的积分表单。 */
 export function DirectorListPage(props: DirectorListPageProps) {
   const { t } = useTranslation()
+  const { legacyModels } = useDirectorSettings()
   const queryClient = useQueryClient()
   const categoryConfig = DIRECTOR_CATEGORY_CONFIG[props.category]
 
@@ -198,7 +201,7 @@ export function DirectorListPage(props: DirectorListPageProps) {
           </Button>
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
-          <PointStudio />
+          {legacyModels && <PointStudio />}
           {renderProjects()}
 
           {totalPages > 1 && (

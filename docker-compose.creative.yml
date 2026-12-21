@@ -13,6 +13,10 @@ services:
       - "127.0.0.1:${CREATIVE_HTTP_PORT:-3001}:3000"
     volumes:
       - creative_data:/data
+    # 只在容器启动时注入初始渠道密钥。未提供文件时可在超管后台配置。
+    env_file:
+      - path: .env.channel.local
+        required: false
     environment:
       # 独立数据库：留空即使用 /data 下的 SQLite；可改为独立 MySQL/PostgreSQL DSN
       SQL_DSN: ${SQL_DSN:-}
@@ -33,7 +37,8 @@ services:
       # 首个管理员账号（仅在空库首次启动时生效）
       CREATIVE_ROOT_PASSWORD: ${CREATIVE_ROOT_PASSWORD:-}
       # 外部模型服务访问控制
-      CREATIVE_MODEL_BASE_URL: ${CREATIVE_MODEL_BASE_URL:?Set the model API base URL}
+      CREATIVE_CHANNEL_ONLY: ${CREATIVE_CHANNEL_ONLY:-true}
+      CREATIVE_MODEL_BASE_URL: ${CREATIVE_MODEL_BASE_URL:-}
       CREATIVE_MODEL_ALLOWED_HOSTS: ${CREATIVE_MODEL_ALLOWED_HOSTS:-}
       CREATIVE_MODEL_ALLOW_LOOPBACK: ${CREATIVE_MODEL_ALLOW_LOOPBACK:-false}
       CREATIVE_MODEL_TIMEOUT_SECONDS: ${CREATIVE_MODEL_TIMEOUT_SECONDS:-600}

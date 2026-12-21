@@ -128,6 +128,7 @@ func GetAsset(c *gin.Context) {
 	c.JSON(http.StatusOK, asset)
 }
 
+// DeleteAsset 使用登记时的渠道和凭证版本删除本人素材，避免使用新密钥删除旧账号的同名素材。
 func DeleteAsset(c *gin.Context) {
 	asset := ownedChannelAsset(c)
 	if asset == nil {
@@ -140,7 +141,7 @@ func DeleteAsset(c *gin.Context) {
 	if cfg, err := model.CreativeModelServiceConfig(asset.UserID, asset.ChannelID); err == nil && cfg.CredentialVersion == asset.CredentialVersion {
 		cfg.BaseURL = strings.TrimSuffix(cfg.BaseURL, "/v1")
 		ctx, cancel := context.WithTimeout(c.Request.Context(), modelclient.Timeout())
-		response, err := modelclient.Do(ctx, cfg, http.MethodDelete, "/api/assets/"+url.PathEscape(asset.AssetID), nil, "", "")
+		response, err := modelclient.Do(ctx, cfg, http.MethodDelete, service.CreativeAssetPath(cfg)+url.PathEscape(asset.AssetID), nil, "", "")
 		if response != nil {
 			_ = response.Body.Close()
 		}

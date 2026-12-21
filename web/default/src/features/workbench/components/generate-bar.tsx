@@ -50,6 +50,9 @@ interface GenerateBarProps {
 /** Bottom action bar: image model, output count and the generate button. */
 export function GenerateBar(props: GenerateBarProps) {
   const { t } = useTranslation()
+  const hasSelection = props.modelOptions.some(
+    (option) => option.value === props.imageModel
+  )
   const countOptions = TRY_ON_COUNTS.map((count) => ({
     label: String(count),
     value: String(count),
@@ -59,13 +62,19 @@ export function GenerateBar(props: GenerateBarProps) {
     <section className='border-border bg-card flex flex-wrap items-center gap-2 rounded-lg border p-3'>
       <span className='text-sm font-medium'>{t('Image model')}</span>
       <Select
-        disabled={props.loading}
+        disabled={props.loading || !props.modelOptions.length}
         items={props.modelOptions}
-        value={props.imageModel}
+        value={hasSelection ? props.imageModel : null}
         onValueChange={(value) => props.onModelChange(value ?? '')}
       >
         <SelectTrigger className='w-64 max-w-full'>
-          <SelectValue placeholder={t('Select an image model')} />
+          <SelectValue
+            placeholder={
+              props.modelOptions.length
+                ? t('Select an image model')
+                : t('No model found.')
+            }
+          />
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false}>
           <SelectGroup>
@@ -102,7 +111,7 @@ export function GenerateBar(props: GenerateBarProps) {
       )}
       <Button
         className='ml-auto'
-        disabled={props.loading || props.disabled}
+        disabled={props.loading || props.disabled || !hasSelection}
         onClick={props.onGenerate}
       >
         {props.loading ? <Loader2 className='size-4 animate-spin' /> : null}

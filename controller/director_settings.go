@@ -9,11 +9,21 @@ import (
 
 // ---------- 模型服务绑定 ----------
 
-// DirectorGetSettings 获取当前用户各能力绑定的模型服务与模型
+// DirectorGetSettings 返回当前用户在唯一渠道中的可用偏好，隐藏旧个人服务绑定。
 func DirectorGetSettings(c *gin.Context) {
+	channel, err := model.ReadChannel(c.Request.Context())
+	if err != nil {
+		common.ApiError(c, model.ErrChannelConfig)
+		return
+	}
 	settings, err := model.GetDirectorModelSettings(c.GetInt("id"))
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if channel.Managed() {
+		channel.DirectorSettings(settings)
+		common.ApiSuccess(c, gin.H{"settings": settings, "channelOnly": true})
 		return
 	}
 	common.ApiSuccess(c, gin.H{"settings": settings})

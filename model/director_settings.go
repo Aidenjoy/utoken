@@ -8,7 +8,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// DirectorModelSettings binds each creative capability to a user-owned external service and model.
+// DirectorModelSettings 保存每位用户的模型选择，不持有个人或站点密钥。
 type DirectorModelSettings struct {
 	ID             int    `json:"id" gorm:"primaryKey"`
 	CreatedAt      int64  `json:"createdAt"`
@@ -35,19 +35,38 @@ func GetDirectorModelSettings(userID int) (*DirectorModelSettings, error) {
 	return &settings, err
 }
 
-// UpsertDirectorModelSettings validates ownership of every selected service before saving.
+// UpsertDirectorModelSettings 保存前校验渠道型号及对应能力，旧部署保留个人服务归属校验。
 func UpsertDirectorModelSettings(userID int, settings *DirectorModelSettings) error {
-	for _, serviceID := range []int{settings.TextServiceID, settings.ImageServiceID, settings.VideoServiceID, settings.AudioServiceID} {
-		if serviceID <= 0 {
-			continue
-		}
-		if _, err := GetCreativeModelService(userID, serviceID); err != nil {
-			return err
+	channel, err := readChannel(DB)
+	if err != nil {
+		return ErrChannelConfig
+	}
+	for _, slot := range []struct {
+		kind string
+		id   int
+		name string
+	}{
+		{"text", settings.TextServiceID, settings.TextModel},
+		{"image", settings.ImageServiceID, settings.ImageModel},
+		{"video", settings.VideoServiceID, settings.VideoModel},
+		{"audio", settings.AudioServiceID, settings.AudioModel},
+	} {
+		if channel.Managed() {
+			if slot.id == 0 && slot.name == "" {
+				continue
+			}
+			if slot.id != ChannelServiceID || channel.target(slot.kind, slot.name) == "" {
+				return ErrChannelModel
+			}
+		} else if slot.id > 0 {
+			if _, err := GetCreativeModelService(userID, slot.id); err != nil {
+				return err
+			}
 		}
 	}
 	now := time.Now().Unix()
 	var current DirectorModelSettings
-	err := DB.Where("user_id = ?", userID).First(&current).Error
+	err = DB.Where("user_id = ?", userID).First(&current).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		settings.ID = 0
 		settings.UserID = userID

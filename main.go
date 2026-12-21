@@ -61,6 +61,7 @@ func main() {
 
 	// 热更新配置
 	go model.SyncOptions(common.SyncFrequency)
+	go model.SyncInitialChannel()
 
 	if err := startCreativeWorkers(); err != nil {
 		common.FatalLog(err)
@@ -178,9 +179,13 @@ func InjectGoogleAnalytics() {
 	indexPage = bytes.ReplaceAll(indexPage, placeholder, analyticsInject)
 }
 
+// InitResources 加载部署配置并初始化创作服务。独立渠道文件仅用于本站初始配置。
 func InitResources() error {
 	if err := godotenv.Load(".env"); err != nil && common.DebugEnabled {
 		common.SysLog("No .env file found, using default environment variables.")
+	}
+	if err := godotenv.Load(".env.channel.local"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.New("无法读取本地渠道配置")
 	}
 
 	// 启动时明确提示 TOS 上传是否启用，避免“本地 .env 配了、服务器没配”这类隐蔽问题

@@ -1956,6 +1956,25 @@
     "Download now": "今すぐダウンロード",
     "Give your ideas": "アイデアに、",
     "Windows requires a 64-bit version of Windows 10 or 11.": "Windows 10 または 11 の 64 ビット版が必要です。",
-    "On macOS, select the installer for Apple Silicon or Intel.": "macOS では Apple Silicon または Intel 用を選択してください。"
+    "On macOS, select the installer for Apple Silicon or Intel.": "macOS では Apple Silicon または Intel 用を選択してください。",
+    "Changing the URL or replacing a key clears affected model lists and mappings.": "URLの変更やキーの置き換えにより、関連するモデル一覧とマッピングが消去されます。",
+    "Channel settings": "チャネル設定",
+    "Check the highlighted fields.": "強調表示された項目を確認してください。",
+    "Clear channel": "チャネル設定を消去",
+    "Configured": "設定済み",
+    "Enable channel": "チャネルを有効にする",
+    "Enter new keys for the new URL. Blank keys will be removed.": "新しいURL用のキーを入力してください。空欄にした項目のキーは削除されます。",
+    "Fetch models": "モデル一覧を取得",
+    "Language model": "言語モデル",
+    "Last synced": "最終同期",
+    "Leave blank to keep existing keys.": "空欄にすると現在のキーが保持されます。",
+    "Map each local alias to a synced model ID in a JSON object.": "JSONオブジェクトで、ローカルの別名をキー、同期済みのモデルIDを値に指定してください。",
+    "Model mapping": "モデルのマッピング",
+    "No results": "該当する項目はありません",
+    "Not configured": "未設定",
+    "Only {{model}} is synced for video. Any replacement video key must be bound to this model.": "動画では {{model}} のみが同期されます。動画用のキーを変更する場合も、このモデルに紐付けたキーを使用してください。",
+    "Remark": "備考",
+    "Save your changes before fetching models.": "変更を保存してからモデル一覧を取得してください。",
+    "This clears the current keys, models and mappings. Enter the channel name to confirm.": "現在のキー、モデル一覧、マッピングを消去します。確認のため、チャネル名を入力してください。"
   }
 }

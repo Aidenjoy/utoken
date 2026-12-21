@@ -75,6 +75,7 @@ import {
   MENTION_KIND_LABEL,
   type MentionAsset,
 } from '../components/mention-utils'
+import { useDirectorSettings } from '../hooks/use-director-settings'
 import { useMentionAssets } from '../hooks/use-mention-assets'
 import { useStoryboardGenTracker } from '../hooks/use-storyboard-gen-tracker'
 import type {
@@ -86,7 +87,8 @@ import { sliderNumber } from './edit-utils'
 
 // adaptive=智能比例（上游按输入图片自适应画幅）；首帧/首尾帧模式上游强制 adaptive
 const RATIO_OPTIONS = ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16']
-const RESOLUTION_OPTIONS = ['480p', '720p', '1080p', '4k']
+const CHANNEL_RESOLUTIONS = ['480p', '720p', '1080p']
+const RESOLUTION_OPTIONS = [...CHANNEL_RESOLUTIONS, '4k']
 const COUNT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8]
 
 const MENTION_TEST_RE = /@\[(char|prop|scene|shot|video):\d+\]/
@@ -114,8 +116,10 @@ interface VideoGenDialogState {
   duration: number
 }
 
+/** 渠道使用非 4K 视频型号，分镜生成只展示和提交该型号支持的分辨率。 */
 export function VideosStep(props: VideosStepProps) {
   const { t } = useTranslation()
+  const { legacyModels } = useDirectorSettings()
   const queryClient = useQueryClient()
   const queryKey = ['director', 'storyboards', props.episode.id]
 
@@ -358,7 +362,11 @@ export function VideosStep(props: VideosStepProps) {
   )
   // 画幅/分辨率/数量在多次打开间保持（对齐原项目行为）
   const [aspectRatio, setAspectRatio] = React.useState('9:16')
-  const [resolution, setResolution] = React.useState('720p')
+  const [selectedResolution, setResolution] = React.useState('720p')
+  const resolutions = legacyModels ? RESOLUTION_OPTIONS : CHANNEL_RESOLUTIONS
+  const resolution = resolutions.includes(selectedResolution)
+    ? selectedResolution
+    : '720p'
   const [count, setCount] = React.useState(1)
   const [mentionConfirmOpen, setMentionConfirmOpen] = React.useState(false)
 
@@ -922,7 +930,7 @@ export function VideosStep(props: VideosStepProps) {
                       if (next) setResolution(next)
                     }}
                   >
-                    {RESOLUTION_OPTIONS.map((r) => (
+                    {resolutions.map((r) => (
                       <ToggleGroupItem key={r} value={r}>
                         {r}
                       </ToggleGroupItem>

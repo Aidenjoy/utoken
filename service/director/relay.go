@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -11,7 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 )
 
-// directorCallConfig is a user-owned external model service snapshot.
+// directorCallConfig 保存本次创作的服务、实际模型和对应版本凭证，仅限服务端使用。
 type directorCallConfig struct {
 	VideoSubmission   string
 	UserID            int
@@ -37,6 +39,7 @@ func getDirectorImageConfig(userID int) (directorCallConfig, error) {
 	return getDirectorConfig(userID, "image")
 }
 
+// getDirectorConfig 由模型层按用户选择和能力解析唯一凭证，当前调用不跨渠道重试。
 func getDirectorConfig(userID int, serviceType string) (directorCallConfig, error) {
 	resolved, err := model.ResolveCreativeModel(userID, serviceType)
 	if err != nil {
@@ -48,23 +51,25 @@ func getDirectorConfig(userID int, serviceType string) (directorCallConfig, erro
 	}, nil
 }
 
+// relayPost 发送模型请求，视频的两种协议都要先校验素材归属和当前凭证下的审核状态。
 func relayPost(cfg directorCallConfig, path string, body any, out any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), modelclient.Timeout())
 	defer cancel()
 	var resolvedBody json.RawMessage
 	var err error
-	if path == "/v1/video/generations" {
+	if path == service.ChannelVideoPath || path == "/v1/video/generations" {
 		resolvedBody, err = service.ResolveCreativeVideoAssets(ctx, cfg.UserID, cfg.external(), body)
+		if err != nil {
+			// 审核或归属校验失败发生在真正发送任务之前，不能误报为外部受理未知。
+			return fmt.Errorf("%w（%w）", errVideoInput, err)
+		}
 	} else {
 		resolvedBody, err = service.ResolveSourceAssetURLs(body, cfg.UserID)
+		if err != nil {
+			return err
+		}
 	}
-	if err != nil {
-		return err
-	}
-	if err := modelclient.PostJSON(ctx, cfg.external(), path, resolvedBody, out, cfg.VideoSubmission); err != nil {
-		return err
-	}
-	return nil
+	return modelclient.PostJSON(ctx, cfg.external(), path, resolvedBody, out, cfg.VideoSubmission)
 }
 
 func relayPostRaw(cfg directorCallConfig, path string, body any) ([]byte, error) {
@@ -89,4 +94,17 @@ func relayGet(cfg directorCallConfig, path string, out any) error {
 	}
 	common.SysLog(fmt.Sprintf("外部模型任务查询完成: service=%d, version=%d, model=%s", cfg.ServiceID, cfg.CredentialVersion, cfg.Model))
 	return nil
+}
+
+// validMediaURL 在下载或保存渠道媒体前校验地址，避免转存失败后把凭证或非 HTTP 链接回显给用户。
+func (cfg directorCallConfig) validMediaURL(raw string) bool {
+	if cfg.ServiceID != model.ChannelServiceID {
+		return raw != ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Scheme != "https" && u.Scheme != "http" {
+		return false
+	}
+	decoded, err := url.PathUnescape(raw)
+	return err == nil && (cfg.APIKey == "" || !strings.Contains(decoded, cfg.APIKey))
 }

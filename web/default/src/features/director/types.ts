@@ -294,6 +294,7 @@ export interface DirectorModelSettings {
 
 export interface DirectorSettingsResponse {
   settings: DirectorModelSettings | null
+  channelOnly?: boolean
 }
 
 export interface DirectorPipelineStep {

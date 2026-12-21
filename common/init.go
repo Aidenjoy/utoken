@@ -116,10 +116,10 @@ func InitEnv() {
 	initConstantEnv()
 }
 
-// initUtokenEnv 装配原中转站登录代理配置。
-// 未配置 UTOKEN_BASE_URL 时登录接口直接报错，不会回退本地密码认证。
+// initUtokenEnv 分开配置登录认证与模型来源。默认禁用个人模型，避免漏配密钥时走旧服务。
 func initUtokenEnv() {
 	UtokenBaseURL = strings.TrimSpace(GetEnvOrDefaultString("UTOKEN_BASE_URL", ""))
+	CreativeChannelOnly = GetEnvOrDefaultBool("CREATIVE_CHANNEL_ONLY", true)
 	CreativeModelBaseURL = strings.TrimSpace(GetEnvOrDefaultString("CREATIVE_MODEL_BASE_URL", ""))
 	seconds := GetEnvOrDefault("UTOKEN_LOGIN_TIMEOUT_SECONDS", 10)
 	if seconds <= 0 {

@@ -31,10 +31,17 @@ func billingResponse(c *gin.Context, v any, err error) {
 	common.ApiErrorMsg(c, "操作未完成，请刷新核对订单")
 }
 
-// BillingWrite 定价预览、配置变更、可信报价和人工处理均由固定路由决定权限及动作。
+// BillingWrite 在渠道接管后封闭旧模型服务和新消费入口，仍允许处理存量订单。
 func BillingWrite(action string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
+		switch action {
+		case "service", "policy", "price", "preview", "verify", "quote", "submit":
+			if err := model.RequirePersonalModels(ctx); err != nil {
+				common.ApiError(c, err)
+				return
+			}
+		}
 		actor := &model.User{Id: c.GetInt("id"), Role: c.GetInt("role")}
 		var data any
 		var err error
@@ -107,6 +114,10 @@ func BillingWrite(action string) gin.HandlerFunc {
 				}{order.ID, order.Status}
 			}
 		case "cancel", "query", "settle", "refund":
+			if !model.BillingReady() {
+				common.ApiError(c, model.ErrOperation)
+				return
+			}
 			var d model.OrderDecision
 			if common.DecodeJson(c.Request.Body, &d) != nil || d.ID <= 0 {
 				common.ApiError(c, model.ErrOperation)
@@ -132,7 +143,7 @@ type personalOrder struct {
 	Created                                              time.Time
 }
 
-// BillingRead 用户侧从 Session 固定归属，管理查询支持精确过滤与分页。
+// BillingRead 按会话确定归属。渠道直调不向旧客户端提供可下单的价目。
 func BillingRead(resource string, self bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
@@ -144,8 +155,22 @@ func BillingRead(resource string, self bool) gin.HandlerFunc {
 		}
 		var data any
 		var err error
+		if resource == "settings" || resource == "services" || resource == "prices" {
+			if err := model.RequirePersonalModels(ctx); err != nil {
+				common.ApiError(c, err)
+				return
+			}
+		}
 		switch resource {
 		case "catalog":
+			if err := model.RequirePersonalModels(ctx); err != nil {
+				if errors.Is(err, model.ErrChannelOnly) {
+					billingResponse(c, gin.H{"Offers": []model.BillingOffer{}}, nil)
+				} else {
+					billingResponse(c, nil, err)
+				}
+				return
+			}
 			var rows []model.BillingOffer
 			rows, err = model.BillingOffers(ctx, uid)
 			if rows == nil {
@@ -174,6 +199,10 @@ func BillingRead(resource string, self bool) gin.HandlerFunc {
 			err = db.Order("id DESC").Find(&rows).Error
 			data = rows
 		case "orders":
+			if !model.BillingReady() && !db.Migrator().HasTable(&model.ConsumeOrder{}) {
+				billingResponse(c, gin.H{"Rows": []any{}, "Total": 0}, nil)
+				return
+			}
 			page, x := strconv.Atoi(c.DefaultQuery("page", "1"))
 			if x != nil || page < 1 || page > 1000000 {
 				common.ApiError(c, model.ErrOperation)

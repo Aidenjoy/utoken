@@ -25,6 +25,9 @@ var UtokenBaseURL string
 // CreativeModelBaseURL is the operator-configured inference endpoint.
 var CreativeModelBaseURL string
 
+// CreativeChannelOnly 默认只使用站点渠道，漏配密钥时也不会回退到个人服务。
+var CreativeChannelOnly bool
+
 // UtokenLoginTimeout 单次登录校验超时，由环境变量 UTOKEN_LOGIN_TIMEOUT_SECONDS 覆盖。
 var UtokenLoginTimeout = 10 * time.Second
 
@@ -92,13 +95,13 @@ func UtokenLoginEndpoint() (string, error) {
 	return parsed.String(), nil
 }
 
-// UtokenLogin 把账号密码提交给原站校验，返回原站身份。
+// UtokenLogin 把账号密码提交给原站校验，仅在 requestModelKey 为真时附带个人模型凭据。
 //
 // 安全约束：
 //   - 绝不跟随重定向，避免把账号密码转发到第三方地址；
 //   - 原站 Cookie 仅用于当次登录流程内签发模型凭据；
 //   - 不在任何日志中输出密码。
-func UtokenLogin(ctx context.Context, username string, password string) (*UtokenIdentity, error) {
+func UtokenLogin(ctx context.Context, username string, password string, requestModelKey bool) (*UtokenIdentity, error) {
 	endpoint, err := UtokenLoginEndpoint()
 	if err != nil {
 		return nil, err
@@ -109,7 +112,7 @@ func UtokenLogin(ctx context.Context, username string, password string) (*Utoken
 			return http.ErrUseLastResponse
 		},
 	}
-	if CreativeModelBaseURL != "" {
+	if requestModelKey {
 		client.Jar, err = cookiejar.New(nil)
 		if err != nil {
 			return nil, ErrUtokenBadResponse
@@ -119,7 +122,7 @@ func UtokenLogin(ctx context.Context, username string, password string) (*Utoken
 	if err != nil {
 		return nil, err
 	}
-	if CreativeModelBaseURL != "" && identity.Status == UserStatusEnabled {
+	if requestModelKey && identity.Status == UserStatusEnabled {
 		identity.ModelAPIKey, err = utokenModelKey(ctx, client, endpoint, identity.UserID)
 		if err != nil {
 			return nil, err

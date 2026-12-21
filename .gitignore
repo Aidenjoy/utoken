@@ -12,6 +12,7 @@ web/default/dist
 web/node_modules
 web/dist
 .env
+.env.channel.local
 .env.server
 one-api
 new-api

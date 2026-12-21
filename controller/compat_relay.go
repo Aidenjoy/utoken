@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	arkJobs        = "/api/v3/contents/generations/tasks"
+	arkJobs        = service.ChannelVideoPath
 	wanJobs        = "/api/v1/services/aigc/video-generation/video-synthesis"
 	generationJobs = "/v1/video/generations"
 )
@@ -66,9 +66,14 @@ func compatOwned(c *gin.Context) (model.CompatRequest, bool) {
 	return row, true
 }
 
-func protocolConfig(c *gin.Context, p *service.ProtocolInput) (modelclient.Config, bool) {
+// protocolConfig 按令牌可见目录选择服务。新渠道请求必须与当前版本一致，历史查询另用受理快照。
+func protocolConfig(c *gin.Context, p *service.ProtocolInput, channel bool) (modelclient.Config, bool) {
 	var cfg modelclient.Config
 	if strings.HasSuffix(p.Path, "/remix") {
+		if channel {
+			protocolError(c, 400, "unsupported_remix", "当前渠道不支持视频重混")
+			return cfg, false
+		}
 		row, ok := compatOwned(c)
 		if !ok {
 			return cfg, false
@@ -109,15 +114,24 @@ func protocolConfig(c *gin.Context, p *service.ProtocolInput) (modelclient.Confi
 		protocolError(c, 400, "model_unavailable", "模型不可用或与接口能力不符")
 		return cfg, false
 	}
-	cfg, err := model.ResolveCreativeModelSnapshot(c.GetInt("id"), selected.ServiceID, selected.CredentialVer, p.Name)
-	if err != nil || !modelclient.CompatEndpoint(cfg.BaseURL) {
+	if channel != (selected.ServiceID == model.ChannelServiceID) {
+		protocolError(c, 409, "channel_changed", "模型服务已变更，请重新获取目录")
+		return cfg, false
+	}
+	var err error
+	if channel {
+		cfg, err = model.ResolveCreativeModelForCall(c.GetInt("id"), selected.ServiceID, p.Name, p.Kind)
+	} else {
+		cfg, err = model.ResolveCreativeModelSnapshot(c.GetInt("id"), selected.ServiceID, selected.CredentialVer, p.Name)
+	}
+	if err != nil || cfg.ServiceID != selected.ServiceID || cfg.CredentialVersion != selected.CredentialVer || !modelclient.CompatEndpoint(cfg.BaseURL) {
 		protocolError(c, 409, "credential_removed", "模型凭证不可用")
 		return cfg, false
 	}
 	return cfg, true
 }
 
-// CompatRelay 将原站调用限定到已注册的具体协议，显式积分请求只能进入已有画布账本。
+// CompatRelay 用本地令牌授权和去重，单渠道按实际模型直接请求，不受理报价或积分命令。
 func CompatRelay(c *gin.Context) {
 	for _, h := range []string{"Idempotency-Key", "X-Billing-Mode", "X-Model-Service-Id", "X-Price-Code", "X-Points-Quote", "Content-Type"} {
 		if len(c.Request.Header.Values(h)) > 1 {
@@ -125,7 +139,17 @@ func CompatRelay(c *gin.Context) {
 			return
 		}
 	}
+	// 步骤1：确认模式再读取大文件，渠道故障不得切换到个人凭证或积分。
+	channel, err := model.ReadChannel(c.Request.Context())
+	if err != nil {
+		protocolError(c, 503, "channel_unavailable", "渠道配置暂不可用")
+		return
+	}
 	mode := c.GetHeader("X-Billing-Mode")
+	if channel.Managed() && (mode != "" || c.GetHeader("X-Price-Code") != "" || c.GetHeader("X-Points-Quote") != "") {
+		protocolError(c, 400, "unsupported_billing_mode", "当前渠道直接调用，请移除计费和报价请求头")
+		return
+	}
 	points := mode == "points" || mode == "quote"
 	if !points && (mode != "" && mode != "personal" || c.GetHeader("X-Price-Code") != "" || c.GetHeader("X-Points-Quote") != "") {
 		protocolError(c, 400, "billing_mode", "计费模式或报价参数不匹配")
@@ -145,7 +169,7 @@ func CompatRelay(c *gin.Context) {
 		limit = 12 << 20
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
-	p, err := service.ReadProtocol(c.Request, c.FullPath(), points)
+	p, err := service.ReadProtocol(c.Request, c.FullPath(), points, channel.Managed())
 	if err != nil {
 		var size *http.MaxBytesError
 		status := 400
@@ -162,6 +186,7 @@ func CompatRelay(c *gin.Context) {
 		compatPointRequest(c, p, key, mode == "points")
 		return
 	}
+	// 步骤2：使用客户端原始协议和本地模型名判定重试，轮换密钥不改变已受理请求的身份。
 	async := p.Kind == "image" && strings.Contains(strings.ToLower(c.GetHeader("Prefer")), "respond-async")
 	cacheResult := key != "" || async || p.Kind == "video"
 	if key == "" {
@@ -185,7 +210,7 @@ func CompatRelay(c *gin.Context) {
 		sendProtocolResult(c, prior, false)
 		return
 	}
-	cfg, ok := protocolConfig(c, &p)
+	cfg, ok := protocolConfig(c, &p, channel.Managed())
 	if !ok {
 		return
 	}
@@ -193,7 +218,13 @@ func CompatRelay(c *gin.Context) {
 		protocolError(c, 403, "video_forbidden", "视频规格不在授权范围")
 		return
 	}
-	row, created, err := model.BeginCompatRequest(c.Request.Context(), model.CompatRequest{UserID: uid, TokenID: token, RequestHash: hash, Digest: digest, Kind: p.Kind, Model: p.Name, Spec: p.Spec, Path: p.Path, ServiceID: cfg.ServiceID, CredentialVersion: cfg.CredentialVersion})
+	// 步骤3：保存原入口以便按调用方协议查询，只改出站模型和路径。
+	clientPath := p.Path
+	if channel.Managed() && p.UseChannel(cfg.Model) != nil {
+		protocolError(c, 400, "unsupported_channel_request", "当前渠道不支持此接口、媒体组合或请求规格")
+		return
+	}
+	row, created, err := model.BeginCompatRequest(c.Request.Context(), model.CompatRequest{UserID: uid, TokenID: token, RequestHash: hash, Digest: digest, Kind: p.Kind, Model: p.Name, Spec: p.Spec, Path: clientPath, ServiceID: cfg.ServiceID, CredentialVersion: cfg.CredentialVersion})
 	if !created {
 		if errors.Is(err, model.ErrPointConflict) {
 			protocolError(c, 409, "request_conflict", "同一幂等键的参数不同")
@@ -291,7 +322,8 @@ func upstreamStatus(err error) int {
 	return 502
 }
 
-// 图片可在前置连接超时后继续完成。其余协议响应由请求上下文控制。未知受理绝不自动重发。
+// executeProtocol 按已确定的渠道和模型发送一次请求，只保存可回放的脱敏结果。
+// 图片可在前置连接超时后继续完成。其余协议响应由请求上下文控制，未知受理绝不自动重发。
 func executeProtocol(c *gin.Context, row model.CompatRequest, p service.ProtocolInput, cfg modelclient.Config, h http.Header, cacheResult bool) {
 	parent := context.Background()
 	if c != nil && p.Kind != "image" {
@@ -322,6 +354,7 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 			sendProtocolResult(c, row, false)
 		}
 	}
+	// 步骤1：核对视频素材归属并发往服务端确定的地址，不接受客户端提供的任务号或凭证。
 	if bytes.Contains(p.Body, []byte("asset://")) {
 		if p.Kind != "video" {
 			finish("failed", 400, "", "", nil)
@@ -345,6 +378,7 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		return
 	}
 	defer resp.Body.Close()
+	// 步骤2：流式逐行、普通响应整体验证凭证回显，再向客户端交付。
 	typ, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if typ == "text/event-stream" && p.Kind == "text" && c != nil {
 		c.Header("Content-Type", "text/event-stream")
@@ -354,7 +388,7 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		scan := bufio.NewScanner(resp.Body)
 		scan.Buffer(make([]byte, 4096), 4<<20)
 		for scan.Scan() {
-			if bytes.Contains(scan.Bytes(), []byte(cfg.APIKey)) {
+			if modelclient.ContainsAPIKey(scan.Bytes(), cfg.APIKey) {
 				finish("unknown", 502, "", "", nil)
 				return
 			}
@@ -373,7 +407,7 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 	}
 	const maxResult = 32 << 20
 	result, err := io.ReadAll(io.LimitReader(resp.Body, maxResult+1))
-	if err != nil || len(result) == 0 || len(result) > maxResult || bytes.Contains(result, []byte(cfg.APIKey)) {
+	if err != nil || len(result) == 0 || len(result) > maxResult || modelclient.ContainsAPIKey(result, cfg.APIKey) {
 		finish("unknown", 502, "", "", nil)
 		return
 	}
@@ -399,8 +433,15 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		}
 	}
 	if p.Kind == "video" {
-		body, task, e := service.RewriteVideoID(result, row.PublicID(), "")
-		if e != nil {
+		// 步骤3：对外只使用本地任务号，实际任务号用于后续归属和身份校验。
+		var body []byte
+		var task string
+		if row.ServiceID == model.ChannelServiceID {
+			body, task, _, err = channelVideoResult(row, result)
+		} else {
+			body, task, err = service.RewriteVideoID(result, row.PublicID(), "")
+		}
+		if err != nil {
 			finish("unknown", 502, "", "", nil)
 			return
 		}

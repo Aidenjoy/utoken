@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -34,7 +34,11 @@ import { encodeModelRef } from '@/features/model-services/api'
 import { useAvailableModels } from '@/features/model-services/use-available-models'
 import { handleServerError } from '@/lib/handle-server-error'
 
-import { getDirectorSettings, updateDirectorSettings } from './api'
+import { updateDirectorSettings } from './api'
+import {
+  DIRECTOR_SETTINGS_QUERY_KEY,
+  useDirectorSettings,
+} from './hooks/use-director-settings'
 import type { DirectorModelSettings } from './types'
 
 const CAPABILITIES = [
@@ -44,7 +48,6 @@ const CAPABILITIES = [
   ['audio', 'audioServiceId', 'audioModel', 'Audio Model'],
 ] as const
 
-const SETTINGS_QUERY_KEY = ['director', 'settings']
 const UNSELECTED = '0'
 
 /** 使用一个下拉框同时选择模型与提供该模型的服务。 */
@@ -62,8 +65,11 @@ function CapabilityBinding(props: {
   const serviceId = props.settings?.[serviceKey] ?? 0
   const model = props.settings?.[modelKey] ?? ''
   const selected = encodeModelRef(serviceId, model)
-  const hasSelection = catalog.options.some((option) => option.value === selected)
+  const hasSelection = catalog.options.some(
+    (option) => option.value === selected
+  )
   const canClear =
+    catalog.legacyModels &&
     serviceId > 0 &&
     CAPABILITIES.some(
       ([, key]) => key !== serviceKey && (props.settings?.[key] ?? 0) > 0
@@ -116,20 +122,21 @@ function CapabilityBinding(props: {
   )
 }
 
-/** 展示各创作能力的模型设定，选择后保存到当前用户配置。 */
+/** 从当前模式的模型目录选择绑定，渠道只提供语言、图片和视频。 */
 export function DirectorSettingsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const settingsQuery = useQuery({
-    queryKey: SETTINGS_QUERY_KEY,
-    queryFn: getDirectorSettings,
-  })
-  const settings = settingsQuery.data?.data?.settings
+  const { settings, isPending, legacyModels } = useDirectorSettings()
+  const capabilities = legacyModels
+    ? CAPABILITIES
+    : CAPABILITIES.filter(([kind]) => kind !== 'audio')
   const saveMutation = useMutation({
     mutationFn: updateDirectorSettings,
     onSuccess: async (response) => {
       if (response.success) {
-        await queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY })
+        await queryClient.invalidateQueries({
+          queryKey: DIRECTOR_SETTINGS_QUERY_KEY,
+        })
         toast.success(t('Settings saved'))
       }
     },
@@ -141,14 +148,14 @@ export function DirectorSettingsPage() {
       <SectionPageLayout.Title>{t('Model Settings')}</SectionPageLayout.Title>
       <SectionPageLayout.Content>
         <Card className='mx-auto mt-4 w-full max-w-2xl rounded-[30px]'>
-          <CardContent className='divide-y divide-border'>
-            {CAPABILITIES.map((capability) => (
+          <CardContent className='divide-border divide-y'>
+            {capabilities.map((capability) => (
               <CapabilityBinding
                 key={capability[0]}
                 capability={capability}
                 settings={settings}
-                settingsPending={settingsQuery.isPending}
-                settingsFailed={!settings && !settingsQuery.isPending}
+                settingsPending={isPending}
+                settingsFailed={!settings && !isPending}
                 saving={saveMutation.isPending}
                 onChange={(serviceId, model) => {
                   if (!settings) return

@@ -2544,6 +2544,24 @@
     "Download now": "Download now",
     "Give your ideas": "Give your ideas",
     "Windows requires a 64-bit version of Windows 10 or 11.": "Windows requires a 64-bit version of Windows 10 or 11.",
-    "On macOS, select the installer for Apple Silicon or Intel.": "On macOS, select the installer for Apple Silicon or Intel."
+    "On macOS, select the installer for Apple Silicon or Intel.": "On macOS, select the installer for Apple Silicon or Intel.",
+    "Changing the URL or replacing a key clears affected model lists and mappings.": "Changing the URL or replacing a key clears affected model lists and mappings.",
+    "Channel settings": "Channel settings",
+    "Check the highlighted fields.": "Check the highlighted fields.",
+    "Clear channel": "Clear channel",
+    "Configured": "Configured",
+    "Enable channel": "Enable channel",
+    "Enter new keys for the new URL. Blank keys will be removed.": "Enter new keys for the new URL. Blank keys will be removed.",
+    "Fetch models": "Fetch models",
+    "Language model": "Language model",
+    "Last synced": "Last synced",
+    "Leave blank to keep existing keys.": "Leave blank to keep existing keys.",
+    "Map each local alias to a synced model ID in a JSON object.": "Map each local alias to a synced model ID in a JSON object.",
+    "Model mapping": "Model mapping",
+    "Not configured": "Not configured",
+    "Only {{model}} is synced for video. Any replacement video key must be bound to this model.": "Only {{model}} is synced for video. Any replacement video key must be bound to this model.",
+    "Remark": "Remark",
+    "Save your changes before fetching models.": "Save your changes before fetching models.",
+    "This clears the current keys, models and mappings. Enter the channel name to confirm.": "This clears the current keys, models and mappings. Enter the channel name to confirm."
   }
 }

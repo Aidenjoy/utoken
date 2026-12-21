@@ -107,9 +107,16 @@ func ImportCompatCredential(row CompatCredential) error {
 		if err != nil || id <= 0 || strconv.Itoa(id) != row.ServiceCode {
 			return ErrInvalidCredentials
 		}
-		var service CreativeModelService
-		if err := compatDB().Select("id").Where("user_id = ? AND id = ?", user.Id, id).Take(&service).Error; err != nil {
-			return err
+		if id == ChannelServiceID {
+			channel, err := readChannel(compatDB())
+			if err != nil || !channel.Managed() {
+				return ErrInvalidCredentials
+			}
+		} else {
+			var service CreativeModelService
+			if err := compatDB().Select("id").Where("user_id = ? AND id = ?", user.Id, id).Take(&service).Error; err != nil {
+				return err
+			}
 		}
 	}
 	// 步骤3。只新增授权，摘要唯一约束也覆盖已撤销的记录，防止旧批次重新激活凭证。

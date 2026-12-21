@@ -6,9 +6,11 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useDirectorSettings } from '@/features/director/hooks/use-director-settings'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { Billing } from './Billing'
+import { Channels } from './Channels'
 import { Editor, Field, selectClass } from './Editor'
 import { Epay } from './Epay'
 import { Growth } from './Growth'
@@ -34,13 +36,14 @@ const groups = [
   ['Model billing', billingTabs],
   [
     'Controls and audit',
-    ['settings', 'epay', 'permissions', 'audit', 'risk', 'events'],
+    ['settings', 'channels', 'epay', 'permissions', 'audit', 'risk', 'events'],
   ],
 ] as const
 
-// Operations renders a role-scoped console using the existing authenticated workspace.
+// 渠道接管后，模型计费组只保留历史订单，其他业务仍沿用原角色权限。
 export function Operations({ role }: { role: number }) {
   const { t } = useTranslation()
+  const { legacyModels } = useDirectorSettings()
   const uid = useAuthStore((s) => s.auth.user?.id) ?? 0
   const [tab, open] = useState('overview')
   const [saved, markSaved] = useState(0)
@@ -73,12 +76,26 @@ export function Operations({ role }: { role: number }) {
     mutation.mutate({ action, body: { ...body, Reason: reason } })
   }
   const p = { role, uid, busy: mutation.isPending, save }
+  const tabLabels: Record<string, string> = {
+    channels: t('Channel settings'),
+    epay: t('Epay gateway'),
+  }
   const visible = groups
     .map(([label, tabs]) => ({
       label,
       items: tabs.filter((k) => {
+        if (!legacyModels && ['price', 'service', 'policy'].includes(k)) {
+          return false
+        }
         if (
-          ['settings', 'epay', 'permissions', 'audit', 'policy'].includes(k)
+          [
+            'settings',
+            'channels',
+            'epay',
+            'permissions',
+            'audit',
+            'policy',
+          ].includes(k)
         ) {
           return role === 100
         }
@@ -132,13 +149,16 @@ export function Operations({ role }: { role: number }) {
               key={k}
               onClick={() => open(k)}
             >
-              {k === 'epay' ? t('Epay gateway') : t(`Ops ${k}`)}
+              {tabLabels[k] ?? t(`Ops ${k}`)}
             </Button>
           ))}
         </nav>
-        {config.isLoading && t('Loading...')}
-        {config.error && <p role='alert'>{config.error.message}</p>}
-        {config.data && active && (
+        {tab === 'channels' && role === 100 && <Channels key={uid} uid={uid} />}
+        {tab !== 'channels' && config.isLoading && t('Loading...')}
+        {tab !== 'channels' && config.error && (
+          <p role='alert'>{config.error.message}</p>
+        )}
+        {tab !== 'channels' && config.data && active && (
           <div key={tab}>
             {tab === 'epay' && role === 100 && <Epay uid={uid} />}
             {billingTabs.includes(tab) && (

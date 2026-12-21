@@ -55,20 +55,29 @@ func validAssetURL(raw string) bool {
 		!strings.HasSuffix(host, ".localhost") && !strings.HasSuffix(host, ".local") && !strings.HasSuffix(host, ".internal")
 }
 
-// The authenticated credential selects the provider. A channel in the input
-// must never switch the service or the account used for an upstream request.
+// compatVideoAssetService 托管时只使用唯一视频服务，不扩大已有令牌的模型或服务范围。
 func compatVideoAssetService(c *gin.Context) (modelclient.Config, bool) {
 	if !middleware.CompatKindAllowed(c, "video") {
 		relayAssetJSON(c, 1, "当前密钥不能用于视频素材库，请使用视频模型 Key", nil)
 		return modelclient.Config{}, false
 	}
-	id, err := strconv.Atoi(middleware.CompatServiceID(c))
+	scope := middleware.CompatServiceID(c)
+	channel, err := model.ReadChannel(c.Request.Context())
+	if err != nil {
+		relayAssetJSON(c, 1, "video service unavailable", nil)
+		return modelclient.Config{}, false
+	}
+	if channel.Managed() && scope == "" {
+		scope = strconv.Itoa(model.ChannelServiceID)
+	}
+	id, err := strconv.Atoi(scope)
 	if err != nil || id <= 0 {
 		relayAssetJSON(c, 1, "video service binding required", nil)
 		return modelclient.Config{}, false
 	}
 	cfg, err := model.CreativeModelServiceConfig(c.GetInt("id"), id)
-	if err != nil || !modelclient.CompatEndpoint(cfg.BaseURL) {
+	if err != nil || !modelclient.CompatEndpoint(cfg.BaseURL) ||
+		cfg.ServiceID == model.ChannelServiceID && !middleware.CompatModelAllowed(c, cfg.Model) {
 		relayAssetJSON(c, 1, "video service unavailable", nil)
 		return modelclient.Config{}, false
 	}

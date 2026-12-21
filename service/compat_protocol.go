@@ -25,18 +25,21 @@ const (
 	compatMaxTokens   = math.MaxInt32 / 2
 )
 
+// ProtocolInput 保留客户端模型、请求摘要和已解析的媒体。仅在选中单渠道后重写出站负载。
 type ProtocolInput struct {
 	Path, Kind, Name, Spec, ContentType, Digest string
 	Body                                        []byte
 	Fields                                      map[string]any
 	Files                                       map[string]string
+	Images                                      []string
 	Stream                                      bool
 }
 
 var errProtocol = errors.New("模型或请求参数无效")
 var safeNativeID = regexp.MustCompile("^[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,179}$")
 
-func (p *ProtocolInput) parseForm(boundary string, points bool) error {
+// parseForm 按原文件摘要保证幂等。渠道转换时保留图片顺序，积分模式仍只接受单文件字段。
+func (p *ProtocolInput) parseForm(boundary string, points, channel bool) error {
 	reader := multipart.NewReader(bytes.NewReader(p.Body), boundary)
 	p.Files = map[string]string{}
 	hashes := []string{}
@@ -61,15 +64,20 @@ func (p *ProtocolInput) parseForm(boundary string, points bool) error {
 				return errProtocol
 			}
 			hashes = append(hashes, fmt.Sprintf("%s:%x", key, sha256.Sum256(b)))
-			if points {
-				if p.Files[key] != "" {
-					return errProtocol
-				}
+			if points || channel {
 				typ := http.DetectContentType(b)
 				if typ == "audio/wave" {
 					typ = "audio/wav"
 				}
-				p.Files[key] = "data:" + typ + ";base64," + base64.StdEncoding.EncodeToString(b)
+				data := "data:" + typ + ";base64," + base64.StdEncoding.EncodeToString(b)
+				if channel && p.Kind == "image" && (key == "image" || key == "image[]") {
+					p.Images = append(p.Images, data)
+					continue
+				}
+				if p.Files[key] != "" {
+					return errProtocol
+				}
+				p.Files[key] = data
 			}
 			continue
 		}
@@ -140,7 +148,8 @@ func (p *ProtocolInput) validate(values map[string]any, depth int) error {
 	return nil
 }
 
-func ReadProtocol(r *http.Request, path string, points bool) (ProtocolInput, error) {
+// ReadProtocol 解析受限路由及原始参数，按调用模式决定是否需要为协议转换读取表单文件。
+func ReadProtocol(r *http.Request, path string, points, channel bool) (ProtocolInput, error) {
 	p := ProtocolInput{Path: path, ContentType: r.Header.Get("Content-Type"), Fields: map[string]any{}}
 	switch {
 	case strings.HasPrefix(path, "/v1/images/"):
@@ -162,7 +171,7 @@ func ReadProtocol(r *http.Request, path string, points bool) (ProtocolInput, err
 	typ, params, _ := mime.ParseMediaType(p.ContentType)
 	switch typ {
 	case "multipart/form-data":
-		if p.Kind == "text" || p.Kind == "audio" || params["boundary"] == "" || p.parseForm(params["boundary"], points) != nil {
+		if p.Kind == "text" || p.Kind == "audio" || params["boundary"] == "" || p.parseForm(params["boundary"], points, channel) != nil {
 			return p, errProtocol
 		}
 		// 不允许在无法改写的表单中跳过素材归属检查。

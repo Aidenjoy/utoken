@@ -6,11 +6,13 @@ import {
 } from '@/features/model-services/use-available-models'
 import { useBillingCatalog } from '@/features/model-services/use-billing-catalog'
 
-// Keep the selected user model first. A platform choice always requires an explicit quote.
+// 渠道只使用当前目录，避免重新显示缓存中的旧服务报价。
 export function useWorkbenchModels() {
   const { t } = useTranslation()
-  const { options } = useAvailableModels('image')
-  const { data } = useBillingCatalog()
+  const { options, legacyModels } = useAvailableModels('image')
+  const { data } = useBillingCatalog(legacyModels)
+  const legacyDefault = options[0]?.value ?? ''
+  if (!legacyModels) return { legacyDefault, options }
   const extra: ModelOption[] = (data?.Offers ?? [])
     .filter((x) => x.Business === 'workbench')
     .map((x) => ({
@@ -25,7 +27,7 @@ export function useWorkbenchModels() {
     }))
   return {
     // Catalog responses can arrive first. Never select a points offer on the user's behalf.
-    legacyDefault: options[0]?.value ?? '',
+    legacyDefault,
     options: extra.length
       ? [
           ...options.map((x) => ({
