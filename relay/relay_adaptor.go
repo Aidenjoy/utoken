@@ -41,6 +41,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/task/kling"
 	tasksora "github.com/QuantumNous/new-api/relay/channel/task/sora"
 	"github.com/QuantumNous/new-api/relay/channel/task/suno"
+	taskturbokz "github.com/QuantumNous/new-api/relay/channel/task/turbokz"
 	taskvertex "github.com/QuantumNous/new-api/relay/channel/task/vertex"
 	taskVidu "github.com/QuantumNous/new-api/relay/channel/task/vidu"
 	taskwannative "github.com/QuantumNous/new-api/relay/channel/task/wannative"
@@ -138,6 +139,7 @@ func GetTaskPlatform(c *gin.Context) constant.TaskPlatform {
 	return constant.TaskPlatform(c.GetString("platform"))
 }
 
+// GetTaskAdaptor 根据任务保存的平台标识选择提交和轮询共用的适配器。
 func GetTaskAdaptor(platform constant.TaskPlatform) channel.TaskAdaptor {
 	switch platform {
 	//case constant.APITypeAIProxyLibrary:
@@ -161,6 +163,8 @@ func GetTaskAdaptor(platform constant.TaskPlatform) channel.TaskAdaptor {
 			return &taskdoubao.TaskAdaptor{}
 		case constant.ChannelTypeArkNative:
 			return &taskarknative.TaskAdaptor{}
+		case constant.ChannelTypeTurboKZ:
+			return &taskturbokz.TaskAdaptor{}
 		case constant.ChannelTypeBaiduDataBuilder:
 			return &taskdatabuilder.TaskAdaptor{}
 		case constant.ChannelTypeWanNative:

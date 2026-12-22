@@ -269,11 +269,7 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 		body = defaulted
 	}
 
-	logBody := string(body)
-	if len(logBody) > 2000 {
-		logBody = logBody[:2000] + "...(truncated)"
-	}
-	common.SysLog(fmt.Sprintf("[ArkNative] Submit request body: %s", logBody))
+	common.SysLog(fmt.Sprintf("[ArkNative] Submit request body: %s", a.submitLogBody(body)))
 
 	return bytes.NewReader(body), nil
 }
@@ -302,11 +298,7 @@ func (a *TaskAdaptor) buildUnifiedRequestBody(raw []byte, info *relaycommon.Rela
 		info.UpstreamModelName = req.Model
 	}
 
-	logBody := string(body)
-	if len(logBody) > 2000 {
-		logBody = logBody[:2000] + "...(truncated)"
-	}
-	common.SysLog(fmt.Sprintf("[ArkNative] Submit unified request body: %s", logBody))
+	common.SysLog(fmt.Sprintf("[ArkNative] Submit unified request body: %s", a.submitLogBody(body)))
 
 	return bytes.NewReader(body), nil
 }
@@ -326,11 +318,7 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 	}
 	_ = resp.Body.Close()
 
-	logBody := string(responseBody)
-	if len(logBody) > 2000 {
-		logBody = logBody[:2000] + "...(truncated)"
-	}
-	common.SysLog(fmt.Sprintf("[ArkNative] Submit response status=%d body=%s", resp.StatusCode, logBody))
+	common.SysLog(fmt.Sprintf("[ArkNative] Submit response status=%d body=%s", resp.StatusCode, a.submitLogBody(responseBody)))
 
 	if resp.StatusCode != http.StatusOK {
 		var errResp struct {
@@ -351,11 +339,18 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 		ID string `json:"id"`
 	}
 	if err := common.Unmarshal(responseBody, &submitResp); err != nil {
-		taskErr = service.TaskErrorWrapper(errors.Wrapf(err, "body: %s", responseBody), "unmarshal_response_body_failed", http.StatusInternalServerError)
+		if a.ChannelType != constant.ChannelTypeTurboKZ {
+			err = errors.Wrapf(err, "body: %s", responseBody)
+		}
+		taskErr = service.TaskErrorWrapper(err, "unmarshal_response_body_failed", http.StatusInternalServerError)
 		return
 	}
 	if submitResp.ID == "" {
-		common.SysError(fmt.Sprintf("[ArkNative] task_id is empty in response: %s", string(responseBody)))
+		if a.ChannelType == constant.ChannelTypeTurboKZ {
+			common.SysError("[TurboKZ] task_id is empty in response")
+		} else {
+			common.SysError(fmt.Sprintf("[ArkNative] task_id is empty in response: %s", string(responseBody)))
+		}
 		taskErr = service.TaskErrorWrapper(fmt.Errorf("task_id is empty"), "invalid_response", http.StatusInternalServerError)
 		return
 	}
@@ -428,4 +423,15 @@ func (a *TaskAdaptor) GetChannelName() string {
 // 注意：本适配器不实现 OpenAIVideoConverter，对外查询走官方格式透传分支。
 func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, error) {
 	return taskcommon.ParseVolcTaskResult(respBody, "[ArkNative]")
+}
+
+// submitLogBody 为复用方舟协议的 Turbo 任务隐藏提示词和素材地址，原方舟渠道保留截断日志。
+func (a *TaskAdaptor) submitLogBody(body []byte) string {
+	if a.ChannelType == constant.ChannelTypeTurboKZ {
+		return fmt.Sprintf("[TurboKZ] %d bytes", len(body))
+	}
+	if len(body) > 2000 {
+		return string(body[:2000]) + "...(truncated)"
+	}
+	return string(body)
 }

@@ -88,6 +88,7 @@ import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useIsMobile } from '@/hooks/use-mobile'
 
 import { updateChannel } from '../../api'
+import { CHANNEL_TYPE_TURBO_KZ } from '../../constants'
 import {
   channelsQueryKeys,
   formatResponseTime,
@@ -328,6 +329,7 @@ function ChannelTestDialogContent({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const currentChannelId = currentRow.id
+  const isTurboKz = currentRow.type === CHANNEL_TYPE_TURBO_KZ
   const batchStopRequestedRef = useRef(false)
   const batchProgressToastIdRef = useRef<ReturnType<
     typeof toast.loading
@@ -416,7 +418,7 @@ function ChannelTestDialogContent({
   }, [])
 
   const streamDisabled = STREAM_INCOMPATIBLE_ENDPOINTS.has(endpointType)
-  const effectiveStreamTest = !streamDisabled && isStreamTest
+  const effectiveStreamTest = !isTurboKz && !streamDisabled && isStreamTest
 
   const handleEndpointTypeChange = useCallback((value: string | null) => {
     if (value === null) return
@@ -560,7 +562,8 @@ function ChannelTestDialogContent({
           {
             channelName: currentRow.name,
             testModel: model,
-            endpointType: endpointType === 'auto' ? undefined : endpointType,
+            endpointType:
+              isTurboKz || endpointType === 'auto' ? undefined : endpointType,
             stream: effectiveStreamTest || undefined,
             silent,
           },
@@ -598,6 +601,7 @@ function ChannelTestDialogContent({
     },
     [
       currentRow,
+      isTurboKz,
       endpointType,
       effectiveStreamTest,
       markModelTesting,
@@ -993,7 +997,12 @@ function ChannelTestDialogContent({
         }
       >
         <div className='max-h-[78vh] space-y-4 overflow-y-auto py-4 pr-1'>
-          <div className='grid gap-4 md:grid-cols-2'>
+          {isTurboKz && (
+            <p className='text-muted-foreground text-sm'>
+              {t('This test checks model access without creating a video.')}
+            </p>
+          )}
+          <div className={isTurboKz ? 'hidden' : 'grid gap-4 md:grid-cols-2'}>
             <div className='grid gap-2'>
               <Label htmlFor='endpoint-type'>{t('Endpoint Type')}</Label>
               <Select

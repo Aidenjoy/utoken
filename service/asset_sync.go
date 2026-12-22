@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 )
@@ -62,6 +63,7 @@ func SyncSourceAssetToChannels(sourceAssetId int64, channelIds []int) []SyncResu
 	return results
 }
 
+// syncToChannel 复用可用副本，向目标渠道注册缺失的素材并返回轮询所需的上游 ID。
 func syncToChannel(source *model.SourceAsset, channelId int) SyncResult {
 	// GetAssetBySourceAndChannel 在未命中时返回非 nil 的零值 *Asset + error，
 	// 必须按 error 判定是否真的已有副本，否则新建分支永远走不到。
@@ -93,7 +95,8 @@ func syncToChannel(source *model.SourceAsset, channelId int) SyncResult {
 	}
 
 	sourceIdCopy := source.ID
-	if existing != nil {
+	// Turbo REST 重新注册会返回新的 ID 和默认组，必须用下方的 upsert 覆盖旧副本。
+	if existing != nil && channel.Type != constant.ChannelTypeTurboKZ {
 		_ = model.UpdateAssetStatus(existing.ID, model.AssetStatusPending, "", "", "")
 		return SyncResult{ChannelID: channelId, ChannelName: channel.Name, Status: "pending", AssetID: existing.AssetID}
 	}

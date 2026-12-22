@@ -21,6 +21,7 @@ import { formatTimestampToDate } from '@/lib/format'
 
 import {
   CHANNEL_STATUS_CONFIG,
+  CHANNEL_TYPE_TURBO_KZ,
   CHANNEL_TYPES,
   MULTI_KEY_STATUS_CONFIG,
   RESPONSE_TIME_CONFIG,
@@ -104,6 +105,7 @@ export function getChannelTypeIcon(type: number): string {
     54: 'Doubao', // DoubaoVideo
     59: 'Doubao', // VolcEngine Video
     61: 'Doubao', // Baidu DataBuilder (seedance)
+    [CHANNEL_TYPE_TURBO_KZ]: 'Doubao',
     62: 'Qwen', // Wan Video (Ali DashScope)
     56: 'Replicate', // Replicate
 

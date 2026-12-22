@@ -112,6 +112,12 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		}
 	}
 
+	// 手动测试和自动巡检都只检查当前密钥可见的模型，避免误走聊天接口或创建计费视频。
+	if channel.Type == constant.ChannelTypeTurboKZ {
+		c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/models", nil)
+		return testTurboKZChannel(c, channel, testModel)
+	}
+
 	endpointType = normalizeChannelTestEndpoint(channel, testModel, endpointType)
 
 	requestPath := "/v1/chat/completions"

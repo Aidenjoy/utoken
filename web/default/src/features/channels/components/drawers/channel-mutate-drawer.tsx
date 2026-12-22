@@ -136,6 +136,7 @@ import {
   ADD_MODE_OPTIONS,
   CHANNEL_STATUS_LABELS,
   CHANNEL_TYPE_OPTIONS,
+  CHANNEL_TYPE_TURBO_KZ,
   CHANNEL_TYPE_WARNINGS,
   ERROR_MESSAGES,
   FIELD_DESCRIPTIONS,
@@ -147,6 +148,8 @@ import {
   BYTEPLUS_DEFAULT_ASSET_ENDPOINT,
   CHANNEL_FORM_DEFAULT_VALUES,
   CHANNEL_TYPE_ADVANCED_CUSTOM,
+  TURBO_KZ_DEFAULT_ASSET_ENDPOINT,
+  TURBO_KZ_DEFAULT_BASE_URL,
   channelFormSchema,
   channelsQueryKeys,
   getAdvancedCustomStats,
@@ -666,6 +669,8 @@ export function ChannelMutateDrawer({
   const keyMode = form.watch('key_mode')
   const currentGroups = form.watch('group')
   const currentType = form.watch('type')
+  const isTurboKz = currentType === CHANNEL_TYPE_TURBO_KZ
+  const turboAssetEnabled = form.watch('turbo_asset_enabled')
   const currentStatus = form.watch('status')
   const currentBaseUrl = form.watch('base_url')
   const currentKey = form.watch('key')
@@ -819,13 +824,18 @@ export function ChannelMutateDrawer({
   const isChannelDetailLoading = isEditing && isChannelLoading
   const supportsMultiKeyAddMode =
     currentType !== 57 && !(currentType === 41 && vertexKeyType === 'api_key')
-  const addModeOptions = useMemo(
-    () =>
-      supportsMultiKeyAddMode
-        ? ADD_MODE_OPTIONS
-        : ADD_MODE_OPTIONS.filter((option) => option.value === 'single'),
-    [supportsMultiKeyAddMode]
-  )
+  const addModeOptions = useMemo(() => {
+    if (!supportsMultiKeyAddMode) {
+      return ADD_MODE_OPTIONS.filter((option) => option.value === 'single')
+    }
+    // Turbo assets and video tasks must stay with the same token.
+    if (isTurboKz) {
+      return ADD_MODE_OPTIONS.filter(
+        (option) => option.value !== 'multi_to_single'
+      )
+    }
+    return ADD_MODE_OPTIONS
+  }, [isTurboKz, supportsMultiKeyAddMode])
 
   const advancedCustomStats = useMemo(
     () => getAdvancedCustomStats(currentAdvancedCustom),
@@ -1257,7 +1267,7 @@ export function ChannelMutateDrawer({
     // value silently doubles the path upstream (.../api/v3/api/v3/...), so
     // rewrite any value that is empty or already a known Ark endpoint instead
     // of only filling blanks, keeping the region the user picked.
-    if ([45, 59, 60].includes(currentType)) {
+    if ([45, 59, 60, CHANNEL_TYPE_TURBO_KZ].includes(currentType)) {
       const arkRegions = [
         'https://ark.cn-beijing.volces.com',
         'https://ark.ap-southeast.bytepluses.com',
@@ -1272,7 +1282,10 @@ export function ChannelMutateDrawer({
         !currentBaseUrlValue ||
         matchedRegion !== undefined ||
         currentBaseUrlValue === 'doubao-coding-plan'
-      if (shouldResetBaseUrl) {
+      if (currentType === CHANNEL_TYPE_TURBO_KZ && shouldResetBaseUrl) {
+        // Discard an auto-filled Ark URL. An empty value uses Turbo's default.
+        form.setValue('base_url', '')
+      } else if (shouldResetBaseUrl) {
         const region = matchedRegion ?? arkRegions[0]
         form.setValue(
           'base_url',
@@ -1300,14 +1313,14 @@ export function ChannelMutateDrawer({
   }, [currentBaseUrl, currentType, form])
 
   useEffect(() => {
-    if (isEditing || supportsMultiKeyAddMode) return
-    if (multiKeyMode && multiKeyMode !== 'single') {
+    if (isEditing || !multiKeyMode) return
+    if (!addModeOptions.some((option) => option.value === multiKeyMode)) {
       form.setValue('multi_key_mode', 'single', {
         shouldDirty: true,
         shouldValidate: true,
       })
     }
-  }, [form, isEditing, multiKeyMode, supportsMultiKeyAddMode])
+  }, [addModeOptions, form, isEditing, multiKeyMode])
 
   // Validate base_url - warn if it ends with /v1
   // (Volcengine Ark Native keeps the version path as configured, skip the warning)
@@ -1434,6 +1447,17 @@ export function ChannelMutateDrawer({
       return
     }
 
+    // Editing fetches by saved channel ID, so it would use the previous adaptor.
+    if (
+      currentRow &&
+      currentRow.type !== type &&
+      (type === CHANNEL_TYPE_TURBO_KZ ||
+        currentRow.type === CHANNEL_TYPE_TURBO_KZ)
+    ) {
+      toast.info(t('Save the new channel type before fetching models.'))
+      return
+    }
+
     // For creation mode, validate key before opening dialog
     if (!isEditing) {
       const key = form.getValues('key')
@@ -1444,7 +1468,7 @@ export function ChannelMutateDrawer({
     }
 
     setFetchModelsDialogOpen(true)
-  }, [isEditing, form, t])
+  }, [currentRow, isEditing, form, t])
 
   const createModeFetcher = useCallback(async (): Promise<string[]> => {
     const response = await fetchModels({
@@ -2718,16 +2742,22 @@ export function ChannelMutateDrawer({
                                     <FormLabel>{t('Base URL')}</FormLabel>
                                     <FormControl>
                                       <Input
-                                        placeholder={t(
-                                          FIELD_PLACEHOLDERS.BASE_URL
-                                        )}
+                                        placeholder={
+                                          isTurboKz
+                                            ? TURBO_KZ_DEFAULT_BASE_URL
+                                            : t(FIELD_PLACEHOLDERS.BASE_URL)
+                                        }
                                         {...field}
                                       />
                                     </FormControl>
                                     <FormDescription>
-                                      {t(
-                                        'Custom API base URL. For official channels, New API has built-in addresses. Only fill this for third-party proxy sites or special endpoints. Do not add /v1 or trailing slash.'
-                                      )}
+                                      {isTurboKz
+                                        ? t(
+                                            'Use the Turbo API root URL. The video and model paths are added automatically.'
+                                          )
+                                        : t(
+                                            'Custom API base URL. For official channels, New API has built-in addresses. Only fill this for third-party proxy sites or special endpoints. Do not add /v1 or trailing slash.'
+                                          )}
                                     </FormDescription>
                                     <FormMessage />
                                   </FormItem>
@@ -2760,6 +2790,57 @@ export function ChannelMutateDrawer({
                                   </FormItem>
                                 )}
                               />
+                            )}
+
+                            {isTurboKz && (
+                              <>
+                                <FormField
+                                  control={form.control}
+                                  name='turbo_asset_enabled'
+                                  render={({ field }) => (
+                                    <FormItem className='flex items-center justify-between gap-4'>
+                                      <div className='space-y-0.5'>
+                                        <FormLabel>
+                                          {t('Asset Library')}
+                                        </FormLabel>
+                                        <FormDescription>
+                                          {t(
+                                            'The REST asset library uses the channel API key.'
+                                          )}
+                                        </FormDescription>
+                                      </div>
+                                      <FormControl>
+                                        <Switch
+                                          checked={field.value}
+                                          onCheckedChange={field.onChange}
+                                        />
+                                      </FormControl>
+                                    </FormItem>
+                                  )}
+                                />
+                                {turboAssetEnabled && (
+                                  <FormField
+                                    control={form.control}
+                                    name='turbo_asset_endpoint'
+                                    render={({ field }) => (
+                                      <FormItem>
+                                        <FormLabel>
+                                          {t('Asset Gateway URL')}
+                                        </FormLabel>
+                                        <FormControl>
+                                          <Input
+                                            placeholder={
+                                              TURBO_KZ_DEFAULT_ASSET_ENDPOINT
+                                            }
+                                            {...field}
+                                          />
+                                        </FormControl>
+                                        <FormMessage />
+                                      </FormItem>
+                                    )}
+                                  />
+                                )}
+                              </>
                             )}
 
                             {/* ── Asset Library (Volcengine Ark Native type 59 / Baidu DataBuilder type 61) ── */}

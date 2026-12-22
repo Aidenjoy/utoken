@@ -186,17 +186,22 @@ func (r *VolcTaskResponse) VideoDuration() float64 {
 }
 
 // ParseVolcTaskResult 解析火山方舟任务查询响应为内部 TaskInfo。
-// logPrefix 用于日志归因（如 "[DoubaoVideo]" / "[ArkNative]"）。
+// logPrefix 用于日志归因（如 "[DoubaoVideo]" / "[ArkNative]"），传空则由调用方自行记录脱敏日志。
 func ParseVolcTaskResult(respBody []byte, logPrefix string) (*relaycommon.TaskInfo, error) {
-	logBody := string(respBody)
-	if len(logBody) > 2000 {
-		logBody = logBody[:2000] + "...(truncated)"
+	var logBody string
+	if logPrefix != "" {
+		logBody = string(respBody)
+		if len(logBody) > 2000 {
+			logBody = logBody[:2000] + "...(truncated)"
+		}
+		common.SysLog(fmt.Sprintf("%s Fetch task response: %s", logPrefix, logBody))
 	}
-	common.SysLog(fmt.Sprintf("%s Fetch task response: %s", logPrefix, logBody))
 
 	resTask := VolcTaskResponse{}
 	if err := common.Unmarshal(respBody, &resTask); err != nil {
-		common.SysError(fmt.Sprintf("%s Failed to unmarshal task result: %v, body: %s", logPrefix, err, logBody))
+		if logPrefix != "" {
+			common.SysError(fmt.Sprintf("%s Failed to unmarshal task result: %v, body: %s", logPrefix, err, logBody))
+		}
 		// 兜底：仅解析推进状态所需的关键字段，避免单个异常字段把任务永久卡在进行中
 		fallback := struct {
 			ID      string `json:"id"`
@@ -213,8 +218,10 @@ func ParseVolcTaskResult(respBody []byte, logPrefix string) (*relaycommon.TaskIn
 		resTask.Content.VideoURL = fallback.Content.VideoURL
 	}
 
-	common.SysLog(fmt.Sprintf("%s Task status: id=%s status=%s error=%s",
-		logPrefix, resTask.ID, resTask.Status, resTask.Error.Message))
+	if logPrefix != "" {
+		common.SysLog(fmt.Sprintf("%s Task status: id=%s status=%s error=%s",
+			logPrefix, resTask.ID, resTask.Status, resTask.Error.Message))
+	}
 
 	taskResult := relaycommon.TaskInfo{
 		Code: 0,

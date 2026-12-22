@@ -418,6 +418,7 @@ func sunoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *dt
 	return
 }
 
+// videoFetchByIDRespBodyBuilder 按请求路径和任务来源返回对应协议的查询响应或错误。
 func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *dto.TaskError) {
 	taskId := c.Param("task_id")
 	if taskId == "" {
@@ -444,6 +445,7 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 	isOpenAIVideoAPI := strings.HasPrefix(c.Request.URL.Path, "/v1/videos/")
 	isUnifiedVideoAPI := strings.HasPrefix(c.Request.URL.Path, "/v1/video/generations/")
 	isArkNativeTask := originTask.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeArkNative)) ||
+		originTask.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeTurboKZ)) ||
 		originTask.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeBaiduDataBuilder))
 	isKlingOfficialAPI := strings.HasPrefix(c.Request.URL.Path, "/kling/v1/videos/") &&
 		originTask.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeKling))
@@ -533,17 +535,21 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 	return
 }
 
-// arkNativePassthroughFetch 对 ArkNative（火山方舟官方协议透传）、Baidu DataBuilder
+// arkNativePassthroughFetch 对 ArkNative（火山方舟官方协议透传）、Turbo API、Baidu DataBuilder
 // （同为方舟官方协议形态，仅鉴权改 BCE AK/SK 签名）、WanNative（阿里 DashScope
 // 官方协议透传）与 Ali（统一协议万相，上游同为 DashScope，官方路径提交的任务
 // platform 记为 WanNative）渠道实时查询上游，返回上游原始响应体；顺便把最新
 // 状态同步到本地任务。失败返回 nil（调用方回退本地快照）。
 func arkNativePassthroughFetch(task *model.Task) []byte {
 	channelModel, err := model.GetChannelById(task.ChannelId, true)
-	if err != nil || (channelModel.Type != constant.ChannelTypeArkNative && channelModel.Type != constant.ChannelTypeBaiduDataBuilder && channelModel.Type != constant.ChannelTypeWanNative && channelModel.Type != constant.ChannelTypeAli) {
+	if err != nil || (channelModel.Type != constant.ChannelTypeArkNative && channelModel.Type != constant.ChannelTypeTurboKZ &&
+		channelModel.Type != constant.ChannelTypeBaiduDataBuilder && channelModel.Type != constant.ChannelTypeWanNative && channelModel.Type != constant.ChannelTypeAli) {
 		return nil
 	}
 	logPrefix := "[ArkNative]"
+	if channelModel.Type == constant.ChannelTypeTurboKZ {
+		logPrefix = "[TurboKZ]"
+	}
 	if channelModel.Type == constant.ChannelTypeBaiduDataBuilder {
 		logPrefix = "[DataBuilder]"
 	}

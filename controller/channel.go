@@ -688,6 +688,12 @@ func AddChannel(c *gin.Context) {
 		}
 		localChannel := addChannelRequest.Channel
 		localChannel.Key = key
+		if localChannel.Type == constant.ChannelTypeTurboKZ {
+			if err := prepareTurboKZChannel(localChannel); err != nil {
+				common.ApiError(c, err)
+				return
+			}
+		}
 		if addChannelRequest.BatchAddSetKeyPrefix2Name && len(keys) > 1 {
 			keyPrefix := localChannel.Key
 			if len(localChannel.Key) > 8 {
@@ -970,6 +976,12 @@ func UpdateChannel(c *gin.Context) {
 
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
 	channel.ChannelInfo = originChannel.ChannelInfo
+	if channel.Type == constant.ChannelTypeTurboKZ {
+		if err := prepareTurboKZChannel(&channel.Channel); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
 
 	// If the request explicitly specifies a new MultiKeyMode, apply it on top of the original info.
 	if channel.MultiKeyMode != nil && *channel.MultiKeyMode != "" {
@@ -1189,6 +1201,17 @@ func FetchModels(c *gin.Context) {
 	// remove line breaks and extra spaces.
 	key := strings.TrimSpace(req.Key)
 	key = strings.Split(key, "\n")[0]
+
+	if req.Type == constant.ChannelTypeTurboKZ {
+		channel := &model.Channel{Type: req.Type, BaseURL: &baseURL}
+		models, err := fetchTurboKZModels(c.Request.Context(), channel, key)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": models})
+		return
+	}
 
 	if req.Type == constant.ChannelTypeOllama {
 		models, err := ollama.FetchOllamaModels(baseURL, key)

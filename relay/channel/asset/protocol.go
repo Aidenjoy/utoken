@@ -124,6 +124,8 @@ func NewProtocol(cfg ChannelConfig) (Protocol, error) {
 	case dto.AssetUploadProtocolQihoo360:
 		// 360 智脑用渠道密钥做 Bearer 鉴权（与视频任务同一把 key），无需 AK/SK
 		return newQihoo360Protocol(cfg)
+	case dto.AssetUploadProtocolTurboKZ:
+		return newTurboKZProtocol(cfg)
 	default:
 		return nil, fmt.Errorf("asset upload protocol is not enabled on this channel")
 	}

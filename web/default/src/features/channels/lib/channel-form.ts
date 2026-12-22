@@ -20,6 +20,7 @@ import { z } from 'zod'
 
 import {
   CHANNEL_STATUS,
+  CHANNEL_TYPE_TURBO_KZ,
   ERROR_MESSAGES,
   MODEL_FETCHABLE_TYPES,
 } from '../constants'
@@ -40,6 +41,8 @@ import {
 // 表单选中 BytePlus 协议时预填它，管理员可改成第三方方舟兼容网关。
 export const BYTEPLUS_DEFAULT_ASSET_ENDPOINT =
   'https://ark.ap-southeast-1.byteplusapi.com'
+export const TURBO_KZ_DEFAULT_BASE_URL = 'https://turbo-api.com'
+export const TURBO_KZ_DEFAULT_ASSET_ENDPOINT = 'https://kz.asset.turbo-api.com'
 
 function parseOptionalJson(value: string | undefined): unknown {
   if (!value?.trim()) return undefined
@@ -260,6 +263,9 @@ export const channelFormSchema = z
     asset_region: z.string().optional(),
     asset_endpoint: z.string().optional(),
     asset_auth_mode: z.enum(['', 'v4', 'bearer']).optional(),
+    // Keep the Bearer destination separate when switching to/from Ark.
+    turbo_asset_enabled: z.boolean().optional(),
+    turbo_asset_endpoint: z.string().optional(),
   })
   .superRefine((data, ctx) => {
     if ([3, 8, 36, 45, 60].includes(data.type) && !data.base_url?.trim()) {
@@ -440,6 +446,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   asset_region: '',
   asset_endpoint: '',
   asset_auth_mode: '',
+  turbo_asset_enabled: true,
+  turbo_asset_endpoint: TURBO_KZ_DEFAULT_ASSET_ENDPOINT,
 }
 
 // ============================================================================
@@ -522,6 +530,14 @@ export function transformChannelToFormDefaults(
   let assetRegion = ''
   let assetEndpoint = ''
   let assetAuthMode: '' | 'v4' | 'bearer' = ''
+  // Existing Ark channels may already use Turbo's versioned video URL.
+  // Don't enable the Turbo asset host by default for other providers' keys.
+  let turboAssetEnabled =
+    channel.type === 59 &&
+    [TURBO_KZ_DEFAULT_BASE_URL, `${TURBO_KZ_DEFAULT_BASE_URL}/api/v3`].includes(
+      normalizeBaseUrl(channel.base_url ?? '')
+    )
+  let turboAssetEndpoint = TURBO_KZ_DEFAULT_ASSET_ENDPOINT
 
   if (channel.settings) {
     try {
@@ -580,7 +596,14 @@ export function transformChannelToFormDefaults(
       assetGroupId = String(parsed.asset_group_id || '')
       assetProjectName = String(parsed.asset_project_name || '')
       assetRegion = String(parsed.asset_region || '')
-      assetEndpoint = String(parsed.asset_endpoint || '')
+      if (channel.type === CHANNEL_TYPE_TURBO_KZ) {
+        turboAssetEnabled = parsed.asset_upload_protocol === 'turbo_kz'
+        if (turboAssetEnabled && parsed.asset_endpoint) {
+          turboAssetEndpoint = String(parsed.asset_endpoint)
+        }
+      } else {
+        assetEndpoint = String(parsed.asset_endpoint || '')
+      }
       assetAuthMode =
         parsed.asset_auth_mode === 'v4' || parsed.asset_auth_mode === 'bearer'
           ? parsed.asset_auth_mode
@@ -684,6 +707,8 @@ export function transformChannelToFormDefaults(
     asset_region: assetRegion,
     asset_endpoint: assetEndpoint,
     asset_auth_mode: assetAuthMode,
+    turbo_asset_enabled: turboAssetEnabled,
+    turbo_asset_endpoint: turboAssetEndpoint,
   }
 }
 
@@ -973,6 +998,16 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
   } else {
     for (const key of assetSettingKeys) {
       if (key in settingsObj) delete settingsObj[key]
+    }
+    // Turbo REST uses the channel key. Never carry Ark credentials or paths across.
+    if (
+      formData.type === CHANNEL_TYPE_TURBO_KZ &&
+      formData.turbo_asset_enabled
+    ) {
+      settingsObj.asset_upload_protocol = 'turbo_kz'
+      settingsObj.asset_endpoint =
+        normalizeBaseUrl(formData.turbo_asset_endpoint) ||
+        TURBO_KZ_DEFAULT_ASSET_ENDPOINT
     }
   }
 

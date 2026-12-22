@@ -88,6 +88,7 @@ const (
 	AssetUploadProtocolByteplusOfficial = "byteplus_official" // BytePlus ModelArk（火山方舟海外版）：方舟兼容 V4 签名走 ark.ap-southeast-1.byteplusapi.com 网关
 	AssetUploadProtocolBaiduDataBuilder = "baidu_databuilder" // 百度 DataBuilder：BCE V1 AK/SK 签名调素材库 Action API
 	AssetUploadProtocolQihoo360         = "qihoo360"          // 360 智脑：Bearer 密钥调 /v1/images/generations（cmecloud 素材管理模型）
+	AssetUploadProtocolTurboKZ          = "turbo_kz"          // Turbo API -kz 专用素材库：Bearer 渠道密钥调 /api/v1/assets
 )
 
 const (
@@ -167,7 +168,7 @@ type ChannelOtherSettings struct {
 	UpstreamTest                          UpstreamTestSettings  `json:"upstream_test,omitempty"` // 上游测试期（额度/时间模式），见 UpstreamTestSettings
 
 	// 虚拟人像素材库（asset:// 引用）配置
-	AssetUploadProtocol string `json:"asset_upload_protocol,omitempty"` // ""/relay/ark_official/ecloud/bit_official/xswj_official/byteplus_official/baidu_databuilder/qihoo360
+	AssetUploadProtocol string `json:"asset_upload_protocol,omitempty"` // ""/relay/ark_official/ecloud/bit_official/xswj_official/byteplus_official/baidu_databuilder/qihoo360/turbo_kz
 	AssetUploadPath     string `json:"asset_upload_path,omitempty"`     // relay 协议注册路径，默认 /api/assets/upload
 	AssetQueryPath      string `json:"asset_query_path,omitempty"`      // relay 协议查询路径模板，默认 /api/assets/{id}
 	AssetAK             string `json:"asset_ak,omitempty"`              // 官方协议 AccessKey
@@ -175,8 +176,8 @@ type ChannelOtherSettings struct {
 	AssetGroupID        string `json:"asset_group_id,omitempty"`        // 官方协议素材组 GroupId
 	AssetProjectName    string `json:"asset_project_name,omitempty"`    // 官方协议 ProjectName
 	AssetRegion         string `json:"asset_region,omitempty"`          // 官方协议区域，默认 cn-beijing
-	// AssetEndpoint 方舟兼容素材网关地址（如百度智能云网关 https://aigw.bce.baidu.com/volc）。
-	// 仅 ark_official 与 byteplus_official 协议读取：留空分别走火山官方与 BytePlus 官方默认地址，
+	// AssetEndpoint 素材网关地址（如百度智能云网关 https://aigw.bce.baidu.com/volc）。
+	// ark_official、byteplus_official 与 turbo_kz 留空时分别使用各自的默认素材网关。
 	// bit_official/xswj_official 的网关是各自固定服务，仍由代码内常量决定，不受该字段影响。
 	AssetEndpoint string `json:"asset_endpoint,omitempty"`
 	// AssetAuthMode ark_official 协议的鉴权方式：""/v4 走 AK/SK V4 签名，bearer 走渠道密钥。
