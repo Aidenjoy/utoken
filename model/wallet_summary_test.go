@@ -1,7 +1,6 @@
 package model
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -25,6 +24,21 @@ func setupWalletSummary(t *testing.T) {
 	DB.Exec("DELETE FROM coupons")
 	DB.Exec("DELETE FROM top_ups")
 	DB.Exec("DELETE FROM logs")
+}
+
+func seedWalletLog(t *testing.T, userId int, logType int, quota int, subscriptionQuota int, fundingSource string, testQuota int, balanceQuota int, other string) {
+	t.Helper()
+	require.NoError(t, DB.Create(&Log{
+		UserId:            userId,
+		Type:              logType,
+		CreatedAt:         common.GetTimestamp(),
+		Quota:             quota,
+		SubscriptionQuota: subscriptionQuota,
+		FundingSource:     fundingSource,
+		TestQuota:         testQuota,
+		BalanceQuota:      balanceQuota,
+		Other:             other,
+	}).Error)
 }
 
 // 券行必须平账：发放 = 已扣减 + 可用 + 过期作废 + 撤销作废，
@@ -56,46 +70,136 @@ func TestGetUserCouponSummaryBuckets(t *testing.T) {
 	assert.Equal(t, now+3600, summary.NextExpiresAt)
 }
 
-// 调用次数按 funding_source 真列分流（历史行回退 other JSON）：订阅与优惠券
-// 都不能落进钱包次数，否则三行次数之和会超出真实调用；测试额度次数是钱包次数的子集。
+// 调用次数按「实际由哪个池扣费」分流（真列优先，历史行回退 other JSON）：
+// 只有子列 > 0 的行才计数，企业池、渠道测试与未计费行不落进任何一项，
+// 四项互不重叠，混合行归测试额度行。
 func TestCountUserConsumeRequestsBySource(t *testing.T) {
 	setupWalletSummary(t)
-	insert := func(userId int, quota int, subscriptionQuota int, fundingSource string, testQuota int, other string) {
-		t.Helper()
-		require.NoError(t, DB.Create(&Log{
-			UserId:            userId,
-			Type:              LogTypeConsume,
-			CreatedAt:         common.GetTimestamp(),
-			Quota:             quota,
-			SubscriptionQuota: subscriptionQuota,
-			FundingSource:     fundingSource,
-			TestQuota:         testQuota,
-			Other:             other,
-		}).Error)
-	}
 	// 真列：钱包三行（纯余额 / 纯测试 / 混合）。
-	insert(7, 100, 0, FundingSourceBalance, 0, ``)
-	insert(7, 100, 0, FundingSourceTestQuota, 100, ``)
-	insert(7, 100, 0, FundingSourceMixed, 40, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, FundingSourceBalance, 0, 100, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, FundingSourceTestQuota, 100, 0, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, FundingSourceMixed, 40, 60, ``)
 	// 真列：券与订阅。
-	insert(7, 100, 0, FundingSourceCoupon, 0, ``)
-	insert(7, 0, 100, FundingSourceSubscription, 0, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, FundingSourceCoupon, 0, 0, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 0, 100, FundingSourceSubscription, 0, 0, ``)
 	// 历史行：funding_source 为空，回退 other JSON（空白无关匹配）。
-	insert(7, 100, 0, "", 0, `{"billing_source":"coupon"}`)
-	insert(7, 100, 0, "", 0, `{"billing_source":"subscription"}`)
-	insert(7, 100, 0, "", 0, `{}`)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, "", 0, 0, `{"billing_source":"coupon"}`)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, "", 0, 0, `{"billing_source":"subscription"}`)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, "", 0, 100, `{}`)
+	// 不扣个人钱包的行：企业池、渠道测试、上游未返回计费信息。
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, FundingSourceOrganization, 100, 0, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, FundingSourceChannelTest, 0, 0, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 0, 0, FundingSourceBalance, 0, 0, ``)
 	// 他人行不计入。
-	insert(8, 100, 0, FundingSourceBalance, 0, ``)
+	seedWalletLog(t, 8, LogTypeConsume, 100, 0, FundingSourceBalance, 0, 100, ``)
 	require.NoError(t, DB.Create(&Log{
 		UserId: 7, Type: LogTypeTopup, CreatedAt: common.GetTimestamp(), Quota: 500,
 	}).Error)
 
 	counts, err := CountUserConsumeRequests(7)
 	require.NoError(t, err)
-	assert.Equal(t, 4, counts.Wallet)
+	assert.Equal(t, 2, counts.Recharge, "纯余额行 + 历史无来源行")
+	assert.Equal(t, 2, counts.Test, "纯测试行 + 混合行")
 	assert.Equal(t, 2, counts.Coupon)
 	assert.Equal(t, 2, counts.Subscription)
-	assert.Equal(t, 2, counts.Test)
+}
+
+// 分组次数必须与逐用户次数一致：全部用户合计就是逐人相加，
+// 两个调用方共用同一段 SELECT 与占位符顺序，错绑会让两处一起偏。
+func TestCountConsumeRequestsByUserMatchesPerUser(t *testing.T) {
+	setupWalletSummary(t)
+	// 用户 7：真列四分流 + 历史行回退 other JSON + 不落任何一项的行。
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, FundingSourceBalance, 0, 100, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, FundingSourceTestQuota, 100, 0, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, FundingSourceMixed, 40, 60, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, FundingSourceCoupon, 0, 0, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 0, 100, FundingSourceSubscription, 0, 0, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, "", 0, 0, `{"billing_source":"coupon"}`)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, FundingSourceOrganization, 100, 0, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 100, 0, FundingSourceChannelTest, 0, 0, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 0, 0, FundingSourceBalance, 0, 0, ``)
+	// 用户 8：只有一行纯余额。
+	seedWalletLog(t, 8, LogTypeConsume, 50, 0, FundingSourceBalance, 0, 50, ``)
+
+	grouped, err := CountConsumeRequestsByUser()
+	require.NoError(t, err)
+	for _, userId := range []int{7, 8} {
+		want, err := CountUserConsumeRequests(userId)
+		require.NoError(t, err)
+		assert.Equal(t, want, grouped[userId], "user %d", userId)
+	}
+	assert.Equal(t, 1, grouped[8].Recharge)
+	// 用户 9 没有消费行：分组里没有这个 key，读取侧按零值处理。
+	_, ok := grouped[9]
+	assert.False(t, ok)
+}
+
+// 分组的测试额度已消耗净额必须与逐用户带符号求和一致（consume − refund）。
+func TestSumTestQuotaUsedByUserMatchesPerUser(t *testing.T) {
+	setupWalletSummary(t)
+	seedWalletLog(t, 7, LogTypeConsume, 300, 0, FundingSourceMixed, 120, 180, ``)
+	seedWalletLog(t, 7, LogTypeConsume, 200, 0, FundingSourceTestQuota, 200, 0, ``)
+	seedWalletLog(t, 7, LogTypeRefund, 100, 0, FundingSourceMixed, 50, 50, ``)
+	seedWalletLog(t, 8, LogTypeConsume, 900, 0, FundingSourceTestQuota, 900, 0, ``)
+
+	grouped, err := SumTestQuotaUsedByUser()
+	require.NoError(t, err)
+	for _, userId := range []int{7, 8} {
+		want, err := SumUserTestQuotaUsed(userId)
+		require.NoError(t, err)
+		assert.Equal(t, want, grouped[userId], "user %d", userId)
+	}
+	assert.Equal(t, 270, grouped[7], "120 + 200 − 50")
+	_, ok := grouped[9]
+	assert.False(t, ok)
+}
+
+// 分组券汇总必须逐字段等于逐用户汇总：active 但已过期归作废、剩余额不为负、
+// 最近到期时间取最小——任一口径漂移都会让「全部用户」与逐人对不上。
+func TestGetAllUsersCouponSummariesMatchesPerUser(t *testing.T) {
+	setupWalletSummary(t)
+	now := int64(1_800_000_000)
+
+	seedCoupon(t, 7, 1000, 200, "", CouponStatusActive, now+3600)
+	seedCoupon(t, 7, 500, 0, "", CouponStatusActive, now+7200)
+	seedCoupon(t, 7, 300, 100, "", CouponStatusActive, now-10) // active 但已过期
+	seedCoupon(t, 7, 400, 50, "", CouponStatusExpired, now-500)
+	seedCoupon(t, 7, 600, 100, "", CouponStatusRevoked, now+3600)
+	seedCoupon(t, 7, 200, 200, "", CouponStatusUsedUp, now+3600)
+	seedCoupon(t, 7, 700, 900, "", CouponStatusActive, 0) // 剩余额为负，钳制为 0；无到期时间
+	seedCoupon(t, 8, 900, 0, "", CouponStatusActive, now+60)
+
+	grouped, err := GetAllUsersCouponSummaries(now)
+	require.NoError(t, err)
+	for _, userId := range []int{7, 8} {
+		want, err := GetUserCouponSummary(userId, now)
+		require.NoError(t, err)
+		assert.Equal(t, want, grouped[userId], "user %d", userId)
+	}
+	assert.Equal(t, int64(1300), grouped[7].UsableQuota, "800 + 500 + 负剩余额钳制为 0")
+	assert.Equal(t, now+3600, grouped[7].NextExpiresAt)
+}
+
+// 全部用户的钱包池快照必须包含软删除用户：logs 不能与 users join，
+// 软删除用户的消费日志仍在统计里，钱包侧漏掉他们会让合计对不上。
+func TestGetAllUserWalletPoolsIncludesSoftDeleted(t *testing.T) {
+	t.Cleanup(func() { DB.Exec("DELETE FROM users WHERE id IN (9021, 9022)") })
+	require.NoError(t, DB.Create(&User{
+		Id: 9021, Username: "wallet_pool_alive", AffCode: "wallet-pool-alive",
+		Quota: 700, TestQuota: 200, UsedQuota: 300, CouponQuotaUsed: 100,
+	}).Error)
+	gone := &User{Id: 9022, Username: "wallet_pool_gone", AffCode: "wallet-pool-gone", Quota: 50, UsedQuota: 400}
+	require.NoError(t, DB.Create(gone).Error)
+	require.NoError(t, DB.Delete(gone).Error)
+
+	pools, err := GetAllUserWalletPools()
+	require.NoError(t, err)
+	byId := make(map[int]UserWalletPool, len(pools))
+	for _, pool := range pools {
+		byId[pool.Id] = pool
+	}
+	assert.Equal(t, UserWalletPool{Id: 9021, Quota: 700, TestQuota: 200, UsedQuota: 300, CouponQuotaUsed: 100}, byId[9021])
+	assert.Equal(t, UserWalletPool{Id: 9022, Quota: 50, UsedQuota: 400}, byId[9022])
 }
 
 // 测试额度已消耗金额直接汇总 logs.test_quota：退款行存正数故按类型带符号求和，
@@ -123,115 +227,4 @@ func TestSumUserTestQuotaUsed(t *testing.T) {
 	used, err = SumUserTestQuotaUsed(0)
 	require.NoError(t, err)
 	assert.Equal(t, 0, used)
-}
-
-// 调额时当场选择的资金性质随审计日志落库，无需 quota_adjust_marks 行即可分流；
-// 该表只作为事后更正的覆盖层，空标记行表示显式改回测试额度。
-func TestGetUserQuotaAdjustmentReadsAuditClassification(t *testing.T) {
-	setupWalletSummary(t)
-	seedAdjust := func(action string, params string) int {
-		t.Helper()
-		log := &Log{
-			UserId:    1,
-			Username:  "root",
-			Type:      LogTypeManage,
-			CreatedAt: common.GetTimestamp(),
-			Other:     `{"op":{"action":"` + action + `","params":` + params + `}}`,
-		}
-		require.NoError(t, DB.Create(log).Error)
-		return log.Id
-	}
-
-	seedAdjust("user.quota_add", `{"target_user_id":7,"quota_value":500,"mark":"offline_recharge"}`)
-	seedAdjust("user.quota_add", `{"target_user_id":7,"quota_value":200}`)
-	seedAdjust("user.quota_subtract", `{"target_user_id":7,"quota_value":100,"mark":"offline_refund"}`)
-	revertedId := seedAdjust("user.quota_add", `{"target_user_id":7,"quota_value":300,"mark":"offline_recharge"}`)
-	require.NoError(t, DB.Create(&QuotaAdjustMark{LogId: revertedId, Mark: ""}).Error)
-
-	adjust, err := GetUserQuotaAdjustment(7)
-	require.NoError(t, err)
-	assert.Equal(t, 500, adjust.OfflineQuota)
-	assert.Equal(t, 100, adjust.RefundQuota)
-	assert.Equal(t, 500, adjust.TestQuota)
-	assert.Equal(t, 1, adjust.OfflineCount)
-	assert.Equal(t, 2, adjust.TestCount)
-}
-
-// 管理员调额按线下标记分流：已标记算真实充值/退款，未标记算测试额度。
-// target_user_id 的 LIKE 粗过滤是超集，解析后必须精确校验，不能让 1 命中 12。
-func TestGetUserQuotaAdjustmentSplitsByMark(t *testing.T) {
-	setupWalletSummary(t)
-	seedAdjust := func(target int, action string, params string) int {
-		t.Helper()
-		log := &Log{
-			UserId:    1,
-			Username:  "root",
-			Type:      LogTypeManage,
-			CreatedAt: common.GetTimestamp(),
-			Other:     `{"op":{"action":"` + action + `","params":` + params + `}}`,
-		}
-		require.NoError(t, DB.Create(log).Error)
-		return log.Id
-	}
-
-	offlineId := seedAdjust(7, "user.quota_add", `{"target_user_id":7,"quota_value":500}`)
-	seedAdjust(7, "user.quota_add", `{"target_user_id":7,"quota_value":200}`)
-	seedAdjust(7, "user.quota_subtract", `{"target_user_id":7,"quota_value":50}`)
-	refundId := seedAdjust(7, "user.quota_subtract", `{"target_user_id":7,"quota_value":100}`)
-	seedAdjust(12, "user.quota_add", `{"target_user_id":12,"quota_value":900}`)
-	seedAdjust(70, "user.quota_add", `{"target_user_id":70,"quota_value":900}`)
-
-	require.NoError(t, DB.Create(&QuotaAdjustMark{LogId: offlineId, Mark: QuotaAdjustMarkOfflineRecharge}).Error)
-	require.NoError(t, DB.Create(&QuotaAdjustMark{LogId: refundId, Mark: QuotaAdjustMarkOfflineRefund}).Error)
-
-	adjust, err := GetUserQuotaAdjustment(7)
-	require.NoError(t, err)
-	assert.Equal(t, 500, adjust.OfflineQuota)
-	assert.Equal(t, 100, adjust.RefundQuota)
-	assert.Equal(t, 150, adjust.TestQuota)
-	assert.Equal(t, 1, adjust.OfflineCount)
-	assert.Equal(t, 2, adjust.TestCount)
-}
-
-// 真实入账只认成功订单、个人钱包（企业池入账另计）与已使用的兑换码，
-// 到账额度按支付渠道还原，与对账口径一致。
-func TestGetUserRechargeInflow(t *testing.T) {
-	setupWalletSummary(t)
-	quotaPerUnit := common.QuotaPerUnit
-	topUpSeq := 0
-	seedTopUp := func(userId int, status string, provider string, amount int64, money float64, orgId int) {
-		t.Helper()
-		topUpSeq++
-		require.NoError(t, DB.Create(&TopUp{
-			TradeNo:         fmt.Sprintf("wallet-summary-%d", topUpSeq),
-			UserId:          userId,
-			Amount:          amount,
-			Money:           money,
-			PaymentProvider: provider,
-			Status:          status,
-			OrgId:           orgId,
-			CreateTime:      common.GetTimestamp(),
-		}).Error)
-	}
-	seedTopUp(7, common.TopUpStatusSuccess, PaymentProviderCreem, 300, 0, 0)
-	seedTopUp(7, common.TopUpStatusSuccess, "epay", 2, 0, 0)
-	seedTopUp(7, common.TopUpStatusPending, "epay", 5, 0, 0)
-	seedTopUp(7, common.TopUpStatusSuccess, "epay", 5, 0, 9)
-	seedTopUp(8, common.TopUpStatusSuccess, "epay", 5, 0, 0)
-
-	require.NoError(t, DB.Create(&Redemption{
-		UserId: 1, UsedUserId: 7, Quota: 400, Status: common.RedemptionCodeStatusUsed,
-		Key: "wallet-summary-used", RedeemedTime: common.GetTimestamp(),
-	}).Error)
-	require.NoError(t, DB.Create(&Redemption{
-		UserId: 1, UsedUserId: 0, Quota: 900, Status: common.RedemptionCodeStatusEnabled,
-		Key: "wallet-summary-unused",
-	}).Error)
-
-	inflow, err := GetUserRechargeInflow(7)
-	require.NoError(t, err)
-	assert.Equal(t, 300+int(2*quotaPerUnit), inflow.OnlineQuota)
-	assert.Equal(t, 2, inflow.OnlineCount)
-	assert.Equal(t, 400, inflow.RedemptionQuota)
-	assert.Equal(t, 1, inflow.RedemptionCount)
 }

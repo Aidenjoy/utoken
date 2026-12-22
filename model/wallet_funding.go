@@ -16,7 +16,7 @@ import (
 // users.quota 是钱包总额，users.test_quota 是其中的「测试额度」子池余额，
 // 恒满足 0 <= test_quota <= quota；余额池 = quota - test_quota。
 //
-// 测试额度只来自「管理员未标记线下性质的调额」（与 GetUserQuotaAdjustment 口径一致），
+// 测试额度只来自「管理员未标记线下性质的调额」，
 // 充值/兑换码/签到/已标记线下调额一律进余额池。扣减一律先扣测试额度、不足再扣余额池，
 // 退款按原扣减拆分对称回补，因此每条消费/退款日志在写入时就能确定资金来源
 // （logs.funding_source + logs.test_quota），统计与账单直接读原始列而不必现场推算。

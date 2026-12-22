@@ -16,13 +16,15 @@ import (
 
 // userReadPermissions 用户列表/搜索/单查的共享读授权：用户管理、费率、
 // 用户账单、代理商四页共用；运营工作台只读用户菜单（operations_users）
-// 仅加入读列表，写接口仍由 MenuUsers 独占。
+// 与运营工作台本身（资金看板需要按用户名搜索用户）仅加入读列表，
+// 写接口仍由 MenuUsers 独占。
 var userReadPermissions = []authz.Permission{
 	authz.MenuUsers,
 	authz.MenuTokenRates,
 	authz.MenuUserBilling,
 	authz.MenuAgents,
 	authz.MenuOperationsUsers,
+	authz.MenuOperationsWorkbench,
 }
 
 func SetApiRouter(router *gin.Engine) {
@@ -565,6 +567,8 @@ func SetApiRouter(router *gin.Engine) {
 			operationsRoute.GET("/workbench/breakdown", controller.GetOperationsWorkbenchBreakdown)
 			operationsRoute.GET("/workbench/promotion", controller.GetOperationsWorkbenchPromotion)
 			operationsRoute.GET("/workbench/detail", controller.GetOperationsWorkbenchDetail)
+			// 资金看板：选中用户=该用户钱包页同口径，未选中=全部用户合计。
+			operationsRoute.GET("/wallet-funding", controller.GetOperationsWalletFunding)
 			// 渠道看板：用户实收 / 上游实付 / 利润（口径唯一出口 model/channel_dashboard.go）。
 			operationsRoute.GET("/channel-dashboard/overview", controller.GetChannelDashboardOverview)
 			operationsRoute.GET("/channel-dashboard/channels", controller.GetChannelDashboardChannels)

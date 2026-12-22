@@ -1,32 +1,5 @@
 package model
 
-import (
-	"fmt"
-
-	"github.com/QuantumNous/new-api/common"
-)
-
-// UserRechargeInflow 用户真实资金入账：线上支付、已标记线下充值的调增、兑换码，
-// 以及已标记线下退款的调减（负值）。企业池入账不计入个人钱包。
-type UserRechargeInflow struct {
-	OnlineQuota     int
-	OfflineQuota    int
-	RedemptionQuota int
-	RefundQuota     int
-	OnlineCount     int
-	RedemptionCount int
-}
-
-// UserQuotaAdjustment 管理员调额按线下标记分流后的净额。
-// TestQuota 为未标记调额的带符号净额，即平台发放的测试额度。
-type UserQuotaAdjustment struct {
-	OfflineQuota int
-	RefundQuota  int
-	TestQuota    int
-	OfflineCount int
-	TestCount    int
-}
-
 // UserCouponSummary 用户优惠券汇总。金额均为 quota 整数，
 // 恒满足 GrantedQuota = UsedQuota + UsableQuota + ExpiredQuota + RevokedQuota。
 type UserCouponSummary struct {
@@ -41,112 +14,14 @@ type UserCouponSummary struct {
 	NextExpiresAt int64
 }
 
-// UserConsumeRequests 按资金来源统计的消费日志条数。
+// UserConsumeRequests 按「实际由哪个资金池扣费」统计消费日志条数，四项互不重叠。
+// 只有真正从该池扣了钱（子列 > 0）的行才计数：企业池、渠道测试与未计费（金额为 0）
+// 的行不落进任何一项，总请求数即四项之和。
 type UserConsumeRequests struct {
-	Wallet       int
+	Recharge     int
+	Test         int
 	Coupon       int
 	Subscription int
-	// Test 是钱包行中由测试额度子池承担（logs.test_quota > 0）的条数，是 Wallet 的子集。
-	Test int
-}
-
-const walletSummaryRowCap = 20000
-
-// GetUserRechargeInflow 汇总用户真实资金入账。订单到账额度按支付渠道还原，
-// 与补单/对账口径 (topUpGrantedQuota) 保持一致。
-func GetUserRechargeInflow(userId int) (UserRechargeInflow, error) {
-	var inflow UserRechargeInflow
-	if userId <= 0 {
-		return inflow, nil
-	}
-	var topUps []*TopUp
-	err := DB.Model(&TopUp{}).
-		Select("id, amount, money, payment_provider").
-		Where("user_id = ? AND status = ? AND org_id = 0", userId, common.TopUpStatusSuccess).
-		Limit(walletSummaryRowCap).
-		Find(&topUps).Error
-	if err != nil {
-		return inflow, err
-	}
-	for _, topUp := range topUps {
-		inflow.OnlineQuota += topUpGrantedQuota(topUp)
-	}
-	inflow.OnlineCount = len(topUps)
-
-	type redemptionStat struct {
-		Quota int64 `gorm:"column:quota"`
-		Count int   `gorm:"column:count"`
-	}
-	var redeemed redemptionStat
-	err = DB.Model(&Redemption{}).
-		Select("COALESCE(SUM(quota), 0) AS quota, COUNT(*) AS count").
-		Where("used_user_id = ? AND status = ?", userId, common.RedemptionCodeStatusUsed).
-		Scan(&redeemed).Error
-	if err != nil {
-		return inflow, err
-	}
-	inflow.RedemptionQuota = int(redeemed.Quota)
-	inflow.RedemptionCount = redeemed.Count
-	return inflow, nil
-}
-
-// GetUserQuotaAdjustment 汇总管理员对该用户的调额。性质在调额时随审计日志落库，
-// quota_adjust_marks 是事后更正的覆盖层：线下充值/退款算真实资金，其余算测试额度。
-// 先按 action + target_user_id 做 SQL 粗过滤（超集），解析后再精确校验用户 ID，
-// 避免 "target_user_id":1 命中 12/123 这类前缀。
-func GetUserQuotaAdjustment(userId int) (UserQuotaAdjustment, error) {
-	var result UserQuotaAdjustment
-	if userId <= 0 {
-		return result, nil
-	}
-	condition, args := quotaAdjustActionCondition()
-	var rows []manageAuditRow
-	err := LOG_DB.Model(&Log{}).
-		Select("id, created_at, username, other").
-		Where("type = ?", LogTypeManage).
-		Where("("+condition+")", args...).
-		Where("other LIKE ?", fmt.Sprintf(`%%"target_user_id":%d%%`, userId)).
-		Limit(walletSummaryRowCap).
-		Find(&rows).Error
-	if err != nil {
-		return result, err
-	}
-
-	records := make([]*BillingRechargeRecord, 0, len(rows))
-	logIds := make([]int, 0, len(rows))
-	for i := range rows {
-		record := parseManageAuditRow(&rows[i])
-		if record == nil || record.Source != BillingSourceUserAdjust || record.UserId != userId {
-			continue
-		}
-		records = append(records, record)
-		logIds = append(logIds, record.LogId)
-	}
-	marks, err := GetQuotaAdjustMarks(logIds)
-	if err != nil {
-		return result, err
-	}
-	for _, record := range records {
-		mark := record.Mark
-		if item, ok := marks[record.LogId]; ok && item != nil {
-			mark = item.Mark
-		}
-		switch mark {
-		case QuotaAdjustMarkOfflineRecharge:
-			if record.Quota > 0 {
-				result.OfflineQuota += record.Quota
-				result.OfflineCount++
-			}
-		case QuotaAdjustMarkOfflineRefund:
-			if record.Quota < 0 {
-				result.RefundQuota += -record.Quota
-			}
-		default:
-			result.TestQuota += record.Quota
-			result.TestCount++
-		}
-	}
-	return result, nil
 }
 
 // GetUserCouponSummary 汇总用户全部优惠券：发放、扣减、当前可用，以及过期/撤销作废。
@@ -187,44 +62,88 @@ func GetUserCouponSummary(userId int, now int64) (UserCouponSummary, error) {
 	return summary, nil
 }
 
-// CountUserConsumeRequests 按 funding_source 统计消费日志条数（真列优先，
+// consumeRequestsSelect 四分流次数的唯一 SELECT 口径（真列优先，历史行回退 other JSON）。
+// 占位符顺序必须与片段出现顺序一致：subscription×2 → coupon → notWallet×2，
+// 调整任何一个 append 都会让三种数据库一起错绑来源。
+func consumeRequestsSelect() (string, []interface{}) {
+	subscriptionCond, subscriptionArgs := logFundingSourceMatch(FundingSourceSubscription)
+	couponCond, couponArgs := logFundingSourceMatch(FundingSourceCoupon)
+	organizationCond, organizationArgs := logFundingSourceMatch(FundingSourceOrganization)
+	// 非个人钱包行：订阅、优惠券与企业池承担的行不参与钱包两行的次数。
+	notWallet := "subscription_quota > 0 OR " + subscriptionCond + " OR " + couponCond + " OR " + organizationCond
+	notWalletArgs := make([]interface{}, 0, len(subscriptionArgs)+len(couponArgs)+len(organizationArgs))
+	notWalletArgs = append(notWalletArgs, subscriptionArgs...)
+	notWalletArgs = append(notWalletArgs, couponArgs...)
+	notWalletArgs = append(notWalletArgs, organizationArgs...)
+
+	selectSQL := `COALESCE(SUM(CASE WHEN subscription_quota > 0 OR ` + subscriptionCond + ` THEN 1 ELSE 0 END), 0) AS subscription,
+		COALESCE(SUM(CASE WHEN subscription_quota > 0 OR ` + subscriptionCond + ` THEN 0 WHEN ` + couponCond + ` THEN 1 ELSE 0 END), 0) AS coupon,
+		COALESCE(SUM(CASE WHEN ` + notWallet + ` THEN 0 WHEN COALESCE(test_quota, 0) > 0 THEN 1 ELSE 0 END), 0) AS test,
+		COALESCE(SUM(CASE WHEN ` + notWallet + ` THEN 0 WHEN COALESCE(test_quota, 0) = 0 AND COALESCE(balance_quota, 0) > 0 THEN 1 ELSE 0 END), 0) AS recharge`
+	selectArgs := make([]interface{}, 0, len(subscriptionArgs)*2+len(couponArgs)+len(notWalletArgs)*2)
+	selectArgs = append(selectArgs, subscriptionArgs...)
+	selectArgs = append(selectArgs, subscriptionArgs...)
+	selectArgs = append(selectArgs, couponArgs...)
+	selectArgs = append(selectArgs, notWalletArgs...)
+	selectArgs = append(selectArgs, notWalletArgs...)
+	return selectSQL, selectArgs
+}
+
+// consumeRequestsRow 四分流次数的扫描行；按用户分组时带 user_id，单用户查询时恒为 0。
+type consumeRequestsRow struct {
+	UserId       int `gorm:"column:user_id"`
+	Subscription int `gorm:"column:subscription"`
+	Coupon       int `gorm:"column:coupon"`
+	Test         int `gorm:"column:test"`
+	Recharge     int `gorm:"column:recharge"`
+}
+
+// CountUserConsumeRequests 按「实际由哪个资金池扣费」统计消费日志条数（真列优先，
 // 历史行回退 other JSON 空白无关匹配，兼容 SQLite/MySQL/PostgreSQL/ClickHouse）。
+// 钱包两行只认子列 > 0 的行：混合行归测试额度行（先扣测试额度），因此四项互不重叠。
 func CountUserConsumeRequests(userId int) (UserConsumeRequests, error) {
 	var counts UserConsumeRequests
 	if userId <= 0 {
 		return counts, nil
 	}
-	subscriptionCond, subscriptionArgs := logFundingSourceMatch(FundingSourceSubscription)
-	couponCond, couponArgs := logFundingSourceMatch(FundingSourceCoupon)
-	type sourceCounts struct {
-		Wallet       int `gorm:"column:wallet"`
-		Coupon       int `gorm:"column:coupon"`
-		Subscription int `gorm:"column:subscription"`
-		Test         int `gorm:"column:test"`
-	}
-	var row sourceCounts
-	selectArgs := make([]interface{}, 0, len(subscriptionArgs)*3+len(couponArgs)*3)
-	selectArgs = append(selectArgs, subscriptionArgs...)
-	selectArgs = append(selectArgs, couponArgs...)
-	selectArgs = append(selectArgs, couponArgs...)
-	selectArgs = append(selectArgs, subscriptionArgs...)
-	selectArgs = append(selectArgs, subscriptionArgs...)
-	selectArgs = append(selectArgs, couponArgs...)
+	selectSQL, selectArgs := consumeRequestsSelect()
+	var row consumeRequestsRow
 	err := LOG_DB.Table("logs").
-		Select(`COALESCE(SUM(CASE WHEN subscription_quota > 0 OR `+subscriptionCond+` THEN 0 WHEN `+couponCond+` THEN 0 ELSE 1 END), 0) AS wallet,
-			COALESCE(SUM(CASE WHEN `+couponCond+` THEN 1 ELSE 0 END), 0) AS coupon,
-			COALESCE(SUM(CASE WHEN subscription_quota > 0 OR `+subscriptionCond+` THEN 1 ELSE 0 END), 0) AS subscription,
-			COALESCE(SUM(CASE WHEN subscription_quota > 0 OR `+subscriptionCond+` OR `+couponCond+` THEN 0 WHEN COALESCE(test_quota, 0) > 0 THEN 1 ELSE 0 END), 0) AS test`,
-			selectArgs...).
+		Select(selectSQL, selectArgs...).
 		Where("user_id = ? AND type = ?", userId, LogTypeConsume).
 		Scan(&row).Error
 	if err != nil {
 		return counts, err
 	}
-	counts.Wallet = row.Wallet
-	counts.Coupon = row.Coupon
 	counts.Subscription = row.Subscription
+	counts.Coupon = row.Coupon
 	counts.Test = row.Test
+	counts.Recharge = row.Recharge
+	return counts, nil
+}
+
+// CountConsumeRequestsByUser 全站消费行按用户分组的四分流次数，口径与
+// CountUserConsumeRequests 完全一致（共用同一段 SELECT），用于全部用户汇总。
+func CountConsumeRequestsByUser() (map[int]UserConsumeRequests, error) {
+	selectSQL, selectArgs := consumeRequestsSelect()
+	var rows []consumeRequestsRow
+	err := LOG_DB.Table("logs").
+		Select("user_id, "+selectSQL, selectArgs...).
+		Where("type = ?", LogTypeConsume).
+		Group("user_id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[int]UserConsumeRequests, len(rows))
+	for _, row := range rows {
+		counts[row.UserId] = UserConsumeRequests{
+			Subscription: row.Subscription,
+			Coupon:       row.Coupon,
+			Test:         row.Test,
+			Recharge:     row.Recharge,
+		}
+	}
 	return counts, nil
 }
 
@@ -244,4 +163,102 @@ func SumUserTestQuotaUsed(userId int) (int, error) {
 		return 0, err
 	}
 	return int(total), nil
+}
+
+// SumTestQuotaUsedByUser 全站按用户分组的测试额度已消耗净额，口径与 SumUserTestQuotaUsed 一致。
+func SumTestQuotaUsedByUser() (map[int]int, error) {
+	type userUsedRow struct {
+		UserId int   `gorm:"column:user_id"`
+		Used   int64 `gorm:"column:used"`
+	}
+	var rows []userUsedRow
+	err := LOG_DB.Table("logs").
+		Select("user_id, COALESCE(SUM(CASE WHEN type = ? THEN COALESCE(test_quota, 0) ELSE -COALESCE(test_quota, 0) END), 0) AS used", LogTypeConsume).
+		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
+		Group("user_id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	used := make(map[int]int, len(rows))
+	for _, row := range rows {
+		used[row.UserId] = int(row.Used)
+	}
+	return used, nil
+}
+
+// GetAllUsersCouponSummaries 全站按用户分组的优惠券汇总，口径与 GetUserCouponSummary 逐字段一致：
+// used_up 只进发放/已扣减，active 但已过期的券按过期作废处理。
+// 全部用 SUM(CASE ...) + COALESCE 表达，不用 GREATEST / FILTER，SQLite 同样可跑。
+func GetAllUsersCouponSummaries(now int64) (map[int]UserCouponSummary, error) {
+	remaining := "CASE WHEN amount_total - amount_used < 0 THEN 0 ELSE amount_total - amount_used END"
+	type couponSummaryRow struct {
+		UserId        int   `gorm:"column:user_id"`
+		Granted       int64 `gorm:"column:granted"`
+		Used          int64 `gorm:"column:used"`
+		Usable        int64 `gorm:"column:usable"`
+		UsableCount   int   `gorm:"column:usable_count"`
+		Expired       int64 `gorm:"column:expired"`
+		ExpiredCount  int   `gorm:"column:expired_count"`
+		Revoked       int64 `gorm:"column:revoked"`
+		TotalCount    int   `gorm:"column:total_count"`
+		NextExpiresAt int64 `gorm:"column:next_expires_at"`
+	}
+	var rows []couponSummaryRow
+	err := DB.Model(&Coupon{}).
+		Select(`user_id,
+			COALESCE(SUM(amount_total), 0) AS granted,
+			COALESCE(SUM(amount_used), 0) AS used,
+			COALESCE(SUM(CASE WHEN status = ? AND (expires_at <= 0 OR expires_at > ?) THEN `+remaining+` ELSE 0 END), 0) AS usable,
+			COALESCE(SUM(CASE WHEN status = ? AND (expires_at <= 0 OR expires_at > ?) THEN 1 ELSE 0 END), 0) AS usable_count,
+			COALESCE(SUM(CASE WHEN status = ? OR (status = ? AND expires_at > 0 AND expires_at <= ?) THEN `+remaining+` ELSE 0 END), 0) AS expired,
+			COALESCE(SUM(CASE WHEN status = ? OR (status = ? AND expires_at > 0 AND expires_at <= ?) THEN 1 ELSE 0 END), 0) AS expired_count,
+			COALESCE(SUM(CASE WHEN status = ? THEN `+remaining+` ELSE 0 END), 0) AS revoked,
+			COUNT(*) AS total_count,
+			COALESCE(MIN(CASE WHEN status = ? AND expires_at > 0 AND expires_at > ? THEN expires_at END), 0) AS next_expires_at`,
+			CouponStatusActive, now,
+			CouponStatusActive, now,
+			CouponStatusExpired, CouponStatusActive, now,
+			CouponStatusExpired, CouponStatusActive, now,
+			CouponStatusRevoked,
+			CouponStatusActive, now).
+		Group("user_id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	summaries := make(map[int]UserCouponSummary, len(rows))
+	for _, row := range rows {
+		summaries[row.UserId] = UserCouponSummary{
+			GrantedQuota:  row.Granted,
+			UsedQuota:     row.Used,
+			UsableQuota:   row.Usable,
+			UsableCount:   row.UsableCount,
+			ExpiredQuota:  row.Expired,
+			ExpiredCount:  row.ExpiredCount,
+			RevokedQuota:  row.Revoked,
+			TotalCount:    row.TotalCount,
+			NextExpiresAt: row.NextExpiresAt,
+		}
+	}
+	return summaries, nil
+}
+
+// UserWalletPool 单个用户的钱包池快照，全部用户汇总按行遍历的输入。
+type UserWalletPool struct {
+	Id              int `gorm:"column:id"`
+	Quota           int `gorm:"column:quota"`
+	TestQuota       int `gorm:"column:test_quota"`
+	UsedQuota       int `gorm:"column:used_quota"`
+	CouponQuotaUsed int `gorm:"column:coupon_quota_used"`
+}
+
+// GetAllUserWalletPools 读取全部用户的钱包池快照，含软删除用户：
+// logs 不能与 users join，软删除用户的消费日志仍在统计里，钱包侧必须同口径纳入。
+func GetAllUserWalletPools() ([]UserWalletPool, error) {
+	var pools []UserWalletPool
+	err := DB.Unscoped().Model(&User{}).
+		Select("id, COALESCE(quota, 0) AS quota, COALESCE(test_quota, 0) AS test_quota, COALESCE(used_quota, 0) AS used_quota, COALESCE(coupon_quota_used, 0) AS coupon_quota_used").
+		Find(&pools).Error
+	return pools, err
 }

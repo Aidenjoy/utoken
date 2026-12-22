@@ -298,22 +298,6 @@ export interface WalletFundingBucket {
   requests: number
 }
 
-/** Real money row: online payments + marked offline recharge + redemption codes. */
-export interface WalletRechargeBucket extends WalletFundingBucket {
-  online_quota: number
-  offline_quota: number
-  redemption_quota: number
-  refund_quota: number
-  online_count: number
-  redemption_count: number
-}
-
-/** Admin-granted trial quota row (unmarked quota adjustments). */
-export interface WalletTestBucket extends WalletFundingBucket {
-  adjust_count: number
-  net_quota: number
-}
-
 /** Coupon row, additionally carrying validity information. */
 export interface WalletCouponBucket extends WalletFundingBucket {
   usable_count: number
@@ -325,21 +309,18 @@ export interface WalletCouponBucket extends WalletFundingBucket {
 }
 
 /**
- * Three-way split of the wallet. `recharge.remaining + test.remaining +
- * other_delta` always equals `wallet_balance`.
+ * Three-way split of the wallet. Every row is self-consistent (`granted` =
+ * `used` + `remaining`), and `recharge.remaining + test.remaining` always
+ * equals `wallet_balance`. `request_count` is the sum of the three rows plus
+ * `subscription_request_count`.
  */
 export interface WalletFundingSummary {
-  recharge: WalletRechargeBucket
-  test: WalletTestBucket
+  recharge: WalletFundingBucket
+  test: WalletFundingBucket
   coupon: WalletCouponBucket
   wallet_balance: number
-  other_delta: number
-  wallet_used: number
   request_count: number
   subscription_request_count: number
-  wallet_requests: number
-  coupon_requests: number
-  subscription_requests: number
 }
 
 export interface WalletFundingSummaryResponse {

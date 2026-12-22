@@ -30,15 +30,16 @@ func TestOperationsUsersPermissionGrantsReadOnlyUserAccess(t *testing.T) {
 		c.Status(http.StatusNoContent)
 	})
 
-	// 仅授予 operations_users：其余共享读菜单（用户/费率/用户账单/代理商）
+	// 仅授予 operations_users：其余共享读菜单（用户/费率/用户账单/代理商/运营工作台）
 	// 全部显式撤销，证明放行确实来自 operations_users 而非默认基线；写拒绝。
 	require.NoError(t, authz.SetUserPermissions(42, authz.PermissionsMap{
 		authz.ResourceMenu: {
-			authz.ActionMenuUsers:           false,
-			authz.ActionMenuTokenRates:      false,
-			authz.ActionMenuUserBilling:     false,
-			authz.ActionMenuAgents:          false,
-			authz.ActionMenuOperationsUsers: true,
+			authz.ActionMenuUsers:               false,
+			authz.ActionMenuTokenRates:          false,
+			authz.ActionMenuUserBilling:         false,
+			authz.ActionMenuAgents:              false,
+			authz.ActionMenuOperationsWorkbench: false,
+			authz.ActionMenuOperationsUsers:     true,
 		},
 	}))
 	recorder := httptest.NewRecorder()
@@ -52,11 +53,12 @@ func TestOperationsUsersPermissionGrantsReadOnlyUserAccess(t *testing.T) {
 	// 撤销 operations_users 后读接口也拒绝。
 	require.NoError(t, authz.SetUserPermissions(42, authz.PermissionsMap{
 		authz.ResourceMenu: {
-			authz.ActionMenuUsers:           false,
-			authz.ActionMenuTokenRates:      false,
-			authz.ActionMenuUserBilling:     false,
-			authz.ActionMenuAgents:          false,
-			authz.ActionMenuOperationsUsers: false,
+			authz.ActionMenuUsers:               false,
+			authz.ActionMenuTokenRates:          false,
+			authz.ActionMenuUserBilling:         false,
+			authz.ActionMenuAgents:              false,
+			authz.ActionMenuOperationsWorkbench: false,
+			authz.ActionMenuOperationsUsers:     false,
 		},
 	}))
 	recorder = httptest.NewRecorder()

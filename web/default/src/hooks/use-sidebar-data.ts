@@ -61,6 +61,7 @@ import {
   Users,
   Utensils,
   Wallet,
+  WalletCards,
   Workflow,
   ZoomIn,
 } from 'lucide-react'
@@ -540,6 +541,14 @@ export function useSidebarData(): SidebarData {
           url: '/operations-workbench',
           icon: Gauge,
           requiredRole: ROLE.ADMIN,
+        },
+        {
+          // 与个人钱包同一口径，可按人查看；不选人时看全部用户合计。
+          title: t('Funding Dashboard'),
+          url: '/operations-funding',
+          icon: WalletCards,
+          requiredRole: ROLE.ADMIN,
+          menuPermission: ADMIN_MENU_ACTIONS.OPERATIONS_WORKBENCH,
         },
         {
           // 索引管理员-用户同页；仅授予 operations_users 时页面只读（无操作列）。

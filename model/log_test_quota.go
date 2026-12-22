@@ -11,8 +11,7 @@ import (
 // 历史上的「测试额度优先累计推算」（sumTestQuotaUsed / sumWalletQuotaByUser）已退役。
 //
 // 这里只保留授予侧净额汇总，供钱包页与运营工作台展示平台发放了多少测试额度。
-// 口径与 GetUserQuotaAdjustment 完全一致：管理员未标记线下性质的调额，
-// quota_adjust_marks 为事后更正的覆盖层。
+// 口径：管理员未标记线下性质的调额，quota_adjust_marks 为事后更正的覆盖层。
 
 const (
 	// testQuotaAdjustRowCap 单次扫描调额审计日志的行数上限，防止无界扫描拖垮数据库。
