@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -116,27 +117,38 @@ func GetChannel(group string, model string, retry int, requestPath string, requi
 	}
 	abilities = filterAbilitiesByRequestPath(abilities, requestPath)
 	abilities = filterAbilitiesByResolution(abilities, model, requiredResolution)
+	id, err := pickAbilityChannelID(abilities, retry)
+	if err != nil || id == 0 {
+		return nil, err
+	}
+	channel := Channel{Id: id}
+	err = DB.First(&channel, "id = ?", channel.Id).Error
+	return &channel, err
+}
+
+// pickAbilityChannelID 供正式请求与只读预查共用优先级分层和加权抽取。
+func pickAbilityChannelID(abilities []Ability, retry int) (int, error) {
 	abilities = filterAbilitiesByPriorityTier(abilities, retry)
 	if len(abilities) == 0 {
-		return nil, nil
+		return 0, nil
 	}
 
 	// 同层内按权重加权随机，+10 保底使权重为 0 的渠道仍可被选中。
 	weightSum := uint(0)
 	for _, ability := range abilities {
+		if weightSum > math.MaxInt-10 || ability.Weight > math.MaxInt-10-weightSum {
+			return 0, errors.New("invalid channel weight")
+		}
 		weightSum += ability.Weight + 10
 	}
 	weight := common.GetRandomInt(int(weightSum))
-	channel := Channel{}
 	for _, ability := range abilities {
 		weight -= int(ability.Weight) + 10
 		if weight <= 0 {
-			channel.Id = ability.ChannelId
-			break
+			return ability.ChannelId, nil
 		}
 	}
-	err = DB.First(&channel, "id = ?", channel.Id).Error
-	return &channel, err
+	return 0, nil
 }
 
 // filterAbilitiesByRequestPath restricts candidates by request path for the DB

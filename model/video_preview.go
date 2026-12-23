@@ -6,14 +6,14 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 )
 
-// VideoPreviewChannels 从数据库读取分组内可用的视频渠道，绑定 Key 时只查该渠道。
+// PreviewVideoChannel 从数据库读取分组内可用的视频渠道，绑定 Key 时只查该渠道。
 // 仅选路需要的列，配置解析失败时不能调用会清空并保存配置的 GetSetting/GetOtherSettings。
-func VideoPreviewChannels(group, modelName, resolution, requestPath string, boundID int) ([]*Channel, error) {
+func PreviewVideoChannel(groups []string, boundID int, modelName, requestPath, resolution string) (*Channel, error) {
 	query := DB.Table("channels").
 		Select("channels.id, channels.type, channels.name, channels.status, channels.setting, channels.settings, abilities.priority, abilities.weight").
 		Joins("JOIN abilities ON abilities.channel_id = channels.id").
 		Where("channels.status = ? AND abilities.enabled = ?", common.ChannelStatusEnabled, true).
-		Where("abilities."+commonGroupCol+" = ? AND abilities.model = ?", group, modelName)
+		Where("abilities."+commonGroupCol+" IN ? AND abilities.model = ?", groups, modelName)
 	if boundID > 0 {
 		query = query.Where("channels.id = ?", boundID)
 	}
@@ -23,7 +23,8 @@ func VideoPreviewChannels(group, modelName, resolution, requestPath string, boun
 	}
 
 	// 和正式选路一样，先过滤路径、分辨率，再取最高优先级。不可用时不改派绑定渠道。
-	var tier []*Channel
+	var candidates []Ability
+	byID := make(map[int]*Channel, len(channels))
 	for _, channel := range channels {
 		if channel.Type == constant.ChannelTypeAdvancedCustom {
 			var other dto.ChannelOtherSettings
@@ -37,11 +38,12 @@ func VideoPreviewChannels(group, modelName, resolution, requestPath string, boun
 				continue
 			}
 		}
-		if len(tier) == 0 || channel.GetPriority() > tier[0].GetPriority() {
-			tier = []*Channel{channel}
-		} else if channel.GetPriority() == tier[0].GetPriority() {
-			tier = append(tier, channel)
+		if boundID > 0 {
+			return channel, nil
 		}
+		byID[channel.Id] = channel
+		candidates = append(candidates, Ability{ChannelId: channel.Id, Priority: channel.Priority, Weight: uint(channel.GetWeight())})
 	}
-	return tier, nil
+	id, err := pickAbilityChannelID(candidates, 0)
+	return byID[id], err
 }

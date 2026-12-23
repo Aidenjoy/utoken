@@ -21,6 +21,8 @@ type RetryParam struct {
 	RequiredResolution string
 	Retry              *int
 	resetNextTry       bool
+	// previewFromDB 仅在未开启内存缓存的视频预查中使用只读查询。
+	previewFromDB bool
 }
 
 func (p *RetryParam) GetRetry() int {
@@ -119,7 +121,10 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			}
 			logger.LogDebug(param.Ctx, "Auto selecting group: %s, priorityRetry: %d", autoGroup, priorityRetry)
 
-			channel, _ = pickChannelSkippingOpenCircuits(autoGroup, param.ModelName, priorityRetry, param.RequestPath, param.RequiredResolution)
+			channel, err = param.pickChannelSkippingOpenCircuits(autoGroup, priorityRetry)
+			if err != nil && param.previewFromDB {
+				return nil, autoGroup, err
+			}
 			if channel == nil {
 				// Current group has no available channel for this model, try next group
 				// 当前分组没有该模型的可用渠道，尝试下一个分组
@@ -157,7 +162,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			break
 		}
 	} else {
-		channel, err = pickChannelSkippingOpenCircuits(param.TokenGroup, param.ModelName, param.GetRetry(), param.RequestPath, param.RequiredResolution)
+		channel, err = param.pickChannelSkippingOpenCircuits(param.TokenGroup, param.GetRetry())
 		if err != nil {
 			return nil, param.TokenGroup, err
 		}
@@ -171,11 +176,17 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 // 因此对熔断渠道做有限次重抽即可。全部候选都熔断时返回最后一次的结果，
 // 而不是直接失败——熔断是保护而非绝对禁止，让请求继续尝试比直接拒绝
 // 更符合可用性预期，上游可能已经恢复。
-func pickChannelSkippingOpenCircuits(group, modelName string, retry int, requestPath string, requiredResolution string) (*model.Channel, error) {
+func (p *RetryParam) pickChannelSkippingOpenCircuits(group string, retry int) (*model.Channel, error) {
 	const maxPicks = 3
 	var lastChannel *model.Channel
 	for i := 0; i < maxPicks; i++ {
-		channel, err := model.GetRandomSatisfiedChannel(group, modelName, retry, requestPath, requiredResolution)
+		var channel *model.Channel
+		var err error
+		if p.previewFromDB {
+			channel, err = model.PreviewVideoChannel([]string{group}, 0, p.ModelName, p.RequestPath, p.RequiredResolution)
+		} else {
+			channel, err = model.GetRandomSatisfiedChannel(group, p.ModelName, retry, p.RequestPath, p.RequiredResolution)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -188,4 +199,25 @@ func pickChannelSkippingOpenCircuits(group, modelName string, retry int, request
 		}
 	}
 	return lastChannel, nil
+}
+
+// PreviewVideoChannel 预查视频使用的渠道。绑定渠道不会参与随机选路或熔断重抽。
+func PreviewVideoChannel(c *gin.Context, modelName, resolution string) (*model.Channel, error) {
+	const path = "/api/v3/contents/generations/tasks"
+	group := model.DefaultUserGroup
+	if c.GetInt("token_id") > 0 {
+		group = common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+		if id := c.GetInt("token_channel_id"); id > 0 {
+			groups := []string{group}
+			if group == "auto" {
+				groups = GetUserAutoGroup(common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+			}
+			return model.PreviewVideoChannel(groups, id, modelName, path, resolution)
+		}
+	}
+	channel, _, err := CacheGetRandomSatisfiedChannel(&RetryParam{
+		Ctx: c, TokenGroup: group, ModelName: modelName, RequestPath: path,
+		RequiredResolution: resolution, previewFromDB: !common.MemoryCacheEnabled,
+	})
+	return channel, err
 }
