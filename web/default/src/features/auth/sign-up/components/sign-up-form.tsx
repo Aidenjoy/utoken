@@ -229,11 +229,22 @@ export function SignUpForm({
       } else {
         toast.error(res?.message || t('Failed to create account'))
       }
-    } catch (_error) {
+    } catch {
       // Errors are handled by global interceptor
     } finally {
       setIsLoading(false)
     }
+  }
+
+  // 邮件和短信按钮均优先显示剩余秒数，倒计时结束后恢复发送状态。
+  function verificationLabel(
+    active: boolean,
+    seconds: number,
+    sending: boolean
+  ) {
+    if (active) return t('Resend ({{seconds}}s)', { seconds })
+    if (sending) return <Loader2 className='h-4 w-4 animate-spin' />
+    return t('Send code')
   }
 
   async function handleSendVerificationCode() {
@@ -281,7 +292,7 @@ export function SignUpForm({
       } else {
         toast.error(res?.message || t('Login failed'))
       }
-    } catch (_error) {
+    } catch {
       toast.error(t('Login failed'))
     } finally {
       setIsWeChatSubmitting(false)
@@ -407,13 +418,7 @@ export function SignUpForm({
                 }
                 onClick={handleSendVerificationCode}
               >
-                {isActive ? (
-                  t('Resend ({{seconds}}s)', { seconds: secondsLeft })
-                ) : isSendingCode ? (
-                  <Loader2 className='h-4 w-4 animate-spin' />
-                ) : (
-                  t('Send code')
-                )}
+                {verificationLabel(isActive, secondsLeft, isSendingCode)}
               </Button>
             </div>
           </>
@@ -455,12 +460,10 @@ export function SignUpForm({
                 }
                 onClick={handleSendPhoneCode}
               >
-                {phoneCountdownActive ? (
-                  t('Resend ({{seconds}}s)', { seconds: phoneSecondsLeft })
-                ) : isSendingPhoneCode ? (
-                  <Loader2 className='h-4 w-4 animate-spin' />
-                ) : (
-                  t('Send code')
+                {verificationLabel(
+                  phoneCountdownActive,
+                  phoneSecondsLeft,
+                  isSendingPhoneCode
                 )}
               </Button>
             </div>

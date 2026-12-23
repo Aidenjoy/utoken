@@ -154,6 +154,8 @@ function ChatRouteComponent() {
   }
 
   return (
+    // Admin-configured chat clients require their own origin for storage and media permissions.
+    // oxlint-disable-next-line react/iframe-missing-sandbox
     <iframe
       src={iframeSrc}
       key={iframeSrc}

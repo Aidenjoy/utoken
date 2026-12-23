@@ -99,7 +99,7 @@ function generateUUID(): string {
   ) {
     return crypto.randomUUID()
   }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replaceAll(/[xy]/g, (c) => {
     const r = (Math.random() * 16) | 0
     const v = c === 'x' ? r : (r & 0x3) | 0x8
     return v.toString(16)
@@ -119,10 +119,8 @@ function buildSubmitPayload(
     // First/last frame and first frame modes: images are TOS URLs or base64 strings
     config.images.forEach((url, index) => {
       const role =
-        config.mode === 'first_last_frame'
-          ? index === 0
-            ? 'first_frame'
-            : 'last_frame'
+        config.mode === 'first_last_frame' && index > 0
+          ? 'last_frame'
           : 'first_frame'
       content.push({ type: 'image_url', image_url: { url }, role })
     })
@@ -361,7 +359,7 @@ export function useVideoHandler(config: VideoConfig) {
         }, delay)
       }
     },
-    [updateTask]
+    [t, updateTask]
   )
 
   /**
@@ -482,7 +480,7 @@ export function useVideoHandler(config: VideoConfig) {
             const media = truncated[key]
             if (media && media.url.length > 100) {
               truncated[key] = {
-                url: media.url.substring(0, 80) + '...(truncated)',
+                url: `${media.url.substring(0, 80)}...(truncated)`,
               }
             }
           }
@@ -550,7 +548,7 @@ export function useVideoHandler(config: VideoConfig) {
         return false
       }
     },
-    [config, t, pollTask, persistTasks]
+    [config, t, pollTask, persistTasks, uploadProgress]
   )
 
   // 取消必须是服务端动作：只清本地计时器时，网关后台轮询仍会在上游成功后结算预扣，
@@ -676,27 +674,34 @@ export function useVideoHandler(config: VideoConfig) {
 
       // Upload to backend proxy
       setUploadProgress((prev) => ({ ...prev, [localUrl]: 0 }))
-      const { url: remoteUrl } = await uploadFile(
-        file,
-        config.model,
-        config.group,
-        batchIdRef.current,
-        (progress) => {
-          setUploadProgress((prev) => ({ ...prev, [localUrl]: progress }))
-        }
-      )
-      setUploadProgress((prev) => {
-        const next = { ...prev }
-        delete next[localUrl]
-        return next
-      })
+      try {
+        const { url: remoteUrl } = await uploadFile(
+          file,
+          config.model,
+          config.group,
+          batchIdRef.current,
+          (progress) => {
+            setUploadProgress((prev) => ({ ...prev, [localUrl]: progress }))
+          }
+        )
 
-      return {
-        url: localUrl,
-        remoteUrl,
-        duration,
-        type,
-        name: file.name,
+        return {
+          url: localUrl,
+          remoteUrl,
+          duration,
+          type,
+          name: file.name,
+        }
+      } catch (error) {
+        URL.revokeObjectURL(localUrl)
+        throw error
+      } finally {
+        // 失败也要移除在途标记，否则下一次提交仍会被上传检查拦截。
+        setUploadProgress((prev) => {
+          const next = { ...prev }
+          delete next[localUrl]
+          return next
+        })
       }
     },
     [config.model, config.group, t]

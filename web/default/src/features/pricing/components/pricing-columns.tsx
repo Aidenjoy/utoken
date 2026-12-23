@@ -222,15 +222,12 @@ export function usePricingColumns(
         let variant: 'orange' | 'info' | 'neutral' = 'neutral'
         if (isWan || isHappyWan) variant = 'orange'
         else if (isTokenBased || seedMode) variant = 'info'
+        let label = seedMode || (isTokenBased ? t('Token') : t('Request'))
+        if (isHappyWan) label = t('HappyWan')
+        else if (isWan) label = t('Wan')
         return (
           <StatusBadge
-            label={
-              isHappyWan
-                ? t('HappyWan')
-                : isWan
-                  ? t('Wan')
-                  : seedMode || (isTokenBased ? t('Token') : t('Request'))
-            }
+            label={label}
             variant={variant}
             copyable={false}
             className='-ml-1.5'

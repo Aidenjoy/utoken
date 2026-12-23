@@ -476,16 +476,16 @@ function ModelBackendProviderSection(props: { model: PricingModel }) {
       </CatalogInfoCell>
     )
   }
-
+  let billingLabel =
+    model.quota_type === QUOTA_TYPE_VALUES.TOKEN
+      ? t('Token-based')
+      : t('Per Request')
+  if (isWanBillingModel(model) || isHappyWanBillingModel(model)) {
+    billingLabel = t('Per-second pricing')
+  }
   cells.push(
     <CatalogInfoCell key='type' label={t('Type')}>
-      <CatalogTextValue>
-        {isWanBillingModel(model) || isHappyWanBillingModel(model)
-          ? t('Per-second pricing')
-          : model.quota_type === QUOTA_TYPE_VALUES.TOKEN
-            ? t('Token-based')
-            : t('Per Request')}
-      </CatalogTextValue>
+      <CatalogTextValue>{billingLabel}</CatalogTextValue>
     </CatalogInfoCell>
   )
 
@@ -557,6 +557,17 @@ function ModelHeader(props: { model: PricingModel; discount: number }) {
     model.billing_mode === 'tiered_expr' &&
     Boolean(model.billing_expr) &&
     getDynamicPricingTiers(model).length === 0
+  let billingLabel =
+    model.quota_type === QUOTA_TYPE_VALUES.TOKEN
+      ? t('Token-based')
+      : t('Per Request')
+  if (isHappyWanBillingModel(model)) {
+    billingLabel = t('Per-second input/output pricing')
+  } else if (isWanBillingModel(model)) {
+    billingLabel = t('Per-second pricing')
+  } else if (isSeedreamBillingModel(model)) {
+    billingLabel = t('Per-image pricing')
+  }
 
   return (
     <header className='pb-4'>
@@ -585,17 +596,7 @@ function ModelHeader(props: { model: PricingModel; discount: number }) {
           <span className='text-muted-foreground'>{model.vendor_name}</span>
         )}
         <span className='text-muted-foreground/30'>·</span>
-        <span className='text-muted-foreground/70'>
-          {isHappyWanBillingModel(model)
-            ? t('Per-second input/output pricing')
-            : isWanBillingModel(model)
-              ? t('Per-second pricing')
-              : isSeedreamBillingModel(model)
-                ? t('Per-image pricing')
-                : model.quota_type === QUOTA_TYPE_VALUES.TOKEN
-                  ? t('Token-based')
-                  : t('Per Request')}
-        </span>
+        <span className='text-muted-foreground/70'>{billingLabel}</span>
         {isWanBillingModel(model) && (
           <>
             <span className='text-muted-foreground/30'>·</span>
@@ -1119,13 +1120,13 @@ function getDynamicPriceFields(
   tiers: DynamicPricingTier[],
   options: DynamicPriceOptions
 ) {
-  return Array.from(
-    new Map(
+  return [
+    ...new Map(
       tiers
         .flatMap((tier) => getDynamicPriceEntries(tier, options))
         .map((entry) => [entry.field, entry])
-    ).values()
-  )
+    ).values(),
+  ]
 }
 
 function getDynamicFormattedPricesByTier(
@@ -1187,19 +1188,24 @@ function GroupPricingSection(props: {
 
   const extraPriceTypes = useMemo(() => {
     const types: { label: string; type: PriceType }[] = []
-    if (props.model.cache_ratio != null)
+    if (props.model.cache_ratio != null) {
       types.push({ label: t('Cache'), type: 'cache' })
-    if (props.model.create_cache_ratio != null)
+    }
+    if (props.model.create_cache_ratio != null) {
       types.push({ label: t('Cache Write'), type: 'create_cache' })
-    if (props.model.image_ratio != null)
+    }
+    if (props.model.image_ratio != null) {
       types.push({ label: t('Image'), type: 'image' })
-    if (props.model.audio_ratio != null)
+    }
+    if (props.model.audio_ratio != null) {
       types.push({ label: t('Audio In'), type: 'audio_input' })
+    }
     if (
       props.model.audio_ratio != null &&
       props.model.audio_completion_ratio != null
-    )
+    ) {
       types.push({ label: t('Audio Out'), type: 'audio_output' })
+    }
     return types
   }, [props.model, t])
 
@@ -1964,13 +1970,13 @@ export function ModelDetails() {
             <Skeleton className='h-4 w-full max-w-md' />
           </div>
           <div className='mt-6 grid grid-cols-2 gap-2 sm:grid-cols-4'>
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className='h-16 w-full' />
+            {[1, 2, 3, 4].map((slot) => (
+              <Skeleton key={slot} className='h-16 w-full' />
             ))}
           </div>
           <div className='mt-6 space-y-3'>
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className='h-24 w-full' />
+            {[1, 2, 3, 4].map((slot) => (
+              <Skeleton key={slot} className='h-24 w-full' />
             ))}
           </div>
         </div>

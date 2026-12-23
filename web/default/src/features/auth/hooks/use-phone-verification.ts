@@ -65,7 +65,7 @@ export function usePhoneVerification(options?: UsePhoneVerificationOptions) {
       }
       toast.error(res?.message || i18next.t('Failed to send verification SMS'))
       return false
-    } catch (_error) {
+    } catch {
       // Errors are handled by global interceptor
       return false
     } finally {

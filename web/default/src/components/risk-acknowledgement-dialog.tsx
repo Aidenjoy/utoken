@@ -42,6 +42,7 @@ type RequiredTextPart = {
 
 type NormalizedRequiredTextPart = RequiredTextPart & {
   inputIndex?: number
+  staticIndex?: number
 }
 
 type RiskAcknowledgementDialogProps = {
@@ -65,7 +66,7 @@ type RiskAcknowledgementDialogProps = {
 }
 
 function getRequiredTextRows(text: string) {
-  return Math.max(1, Math.ceil(Array.from(text).length / 42))
+  return Math.max(1, Math.ceil([...text].length / 42))
 }
 
 export function RiskAcknowledgementDialog({
@@ -101,7 +102,9 @@ export function RiskAcknowledgementDialog({
     }>(
       (acc, part) => {
         if (part.type !== 'input') {
-          return { ...acc, parts: [...acc.parts, part] }
+          // Separators can have identical text in the same confirmation.
+          const staticIndex = acc.parts.length - acc.inputIndex
+          return { ...acc, parts: [...acc.parts, { ...part, staticIndex }] }
         }
         return {
           parts: [...acc.parts, { ...part, inputIndex: acc.inputIndex }],
@@ -244,17 +247,17 @@ export function RiskAcknowledgementDialog({
               </div>
               {hasSegmentedRequiredText ? (
                 <div className='flex flex-col gap-2'>
-                  {normalizedRequiredTextParts.map((part, index) =>
+                  {normalizedRequiredTextParts.map((part) =>
                     part.type === 'static' ? (
                       <span
-                        key={`static-${index}`}
+                        key={`static-${part.staticIndex}`}
                         className='text-muted-foreground bg-background/70 border-border w-fit rounded-md border px-2 py-1.5 font-mono text-sm select-none'
                       >
                         {part.text}
                       </span>
                     ) : (
                       <Textarea
-                        key={`input-${index}`}
+                        key={`input-${part.inputIndex}`}
                         value={typedTextParts[part.inputIndex ?? 0] ?? ''}
                         onChange={(event) =>
                           handleTextPartChange(

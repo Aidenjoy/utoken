@@ -83,7 +83,7 @@ export function ChannelOfflineGuardDialog({
     setTokens([])
     setCandidates([])
     setTargetId(null)
-    getChannelBoundTokens(ids)
+    void getChannelBoundTokens(ids)
       .then((res) => {
         if (cancelled) return
         if (!res.success || !res.data) {
@@ -153,14 +153,12 @@ export function ChannelOfflineGuardDialog({
   }
 
   const multi = channelIds.length > 1
-  const title =
-    action === 'delete'
-      ? multi
-        ? t('Delete Channels?')
-        : t('Delete Channel')
-      : multi
-        ? t('Disable Channels')
-        : t('Disable Channel')
+  let title: string
+  if (action === 'delete') {
+    title = multi ? t('Delete Channels?') : t('Delete Channel')
+  } else {
+    title = multi ? t('Disable Channels') : t('Disable Channel')
+  }
 
   return (
     <Dialog

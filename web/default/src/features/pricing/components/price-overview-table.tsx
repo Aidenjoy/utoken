@@ -428,7 +428,7 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
                 {tier && !fallbackPrice && (
                   <>
                     <td className={cellClass}>{tier.resolution ?? '—'}</td>
-                    {tier.perSecond ? (
+                    {tier.perSecond && (
                       <td colSpan={2} className={cn(cellClass, 'text-right')}>
                         <PriceValue
                           value={tier.perSecond.value}
@@ -437,7 +437,8 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
                           discount={tier.perSecond.discount}
                         />
                       </td>
-                    ) : tier.input || tier.output ? (
+                    )}
+                    {!tier.perSecond && (tier.input || tier.output) && (
                       <>
                         <VideoPriceCell
                           className={cellClass}
@@ -452,7 +453,8 @@ export function PriceOverviewTable(props: PriceOverviewTableProps) {
                           }
                         />
                       </>
-                    ) : (
+                    )}
+                    {!tier.perSecond && !tier.input && !tier.output && (
                       <>
                         <VideoPriceCell
                           className={cellClass}

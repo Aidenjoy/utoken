@@ -30,22 +30,7 @@ import {
 import dayjs from '@/lib/dayjs'
 import { cn } from '@/lib/utils'
 
-export interface OrgDateRange {
-  start: Date
-  end: Date
-}
-
-// 企业报表与计费以自然月/自然日为口径，选择器只到天粒度：
-// 起始取所选日 00:00:00，结束取所选日 23:59:59。后端 SQL 为
-// created_at >= start AND created_at <= end 的双闭区间，因此结束日
-// 必须落到当日 23:59:59（而不是次日 0 点），否则结束日整天会漏算。
-export function defaultOrgDateRange(): OrgDateRange {
-  const now = dayjs()
-  return {
-    start: now.startOf('month').toDate(),
-    end: now.endOf('day').toDate(),
-  }
-}
+import type { OrgDateRange } from '../types'
 
 function toInputValue(date: Date): string {
   return dayjs(date).format('YYYY-MM-DD')

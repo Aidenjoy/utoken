@@ -108,7 +108,7 @@ function VideoTaskCard({ task }: { task: VideoTask }) {
           <div className='mt-2 flex gap-1.5'>
             {task.images.map((img, i) => (
               <img
-                key={i}
+                key={i === 0 ? 'first_frame' : 'last_frame'}
                 src={img}
                 alt={`ref-${i}`}
                 className='size-12 rounded border object-cover'
@@ -138,6 +138,7 @@ function VideoTaskCard({ task }: { task: VideoTask }) {
               {t('Download')}
             </a>
             <button
+              type='button'
               className='text-muted-foreground hover:text-foreground text-xs'
               onClick={handleCopyUrl}
             >

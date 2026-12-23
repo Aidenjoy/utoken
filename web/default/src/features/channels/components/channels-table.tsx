@@ -60,8 +60,8 @@ import {
   getChannelTypeIcon,
   getChannelTypeLabel,
   getChannelModelKinds,
+  type ChannelModelKind,
 } from '../lib'
-import type { ChannelModelKind } from '../lib'
 import type { Channel, ChannelSortBy } from '../types'
 import { ChannelCard } from './channel-card'
 import { useChannelsColumns } from './channels-columns'

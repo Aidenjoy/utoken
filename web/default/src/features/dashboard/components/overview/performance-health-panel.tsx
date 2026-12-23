@@ -128,8 +128,8 @@ export function PerformanceHealthPanel() {
 
         {loading ? (
           <div className='space-y-1'>
-            {Array.from({ length: 3 }).map((_, i) => (
-              <Skeleton key={i} className='h-5 w-full rounded' />
+            {['first', 'second', 'third'].map((slot) => (
+              <Skeleton key={slot} className='h-5 w-full rounded' />
             ))}
           </div>
         ) : (

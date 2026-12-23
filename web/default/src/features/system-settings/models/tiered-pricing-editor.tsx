@@ -313,6 +313,19 @@ const PRESET_GROUPS: PresetGroup[] = [
   },
 ]
 
+// 编辑器的行只在末尾新增；删除任意行时保留其余行的标识，避免输入草稿错位。
+// 标识仅供 React 使用，不写入定价表达式或请求规则。
+function useEditorRowKeys(count: number) {
+  const [retained, setRetained] = useState<number[]>([])
+  const keys = retained.slice(0, count)
+  while (keys.length < count) {
+    keys.push((keys.at(-1) ?? 0) + 1)
+  }
+  const remove = (index: number) =>
+    setRetained(keys.filter((_, i) => i !== index))
+  return { keys, remove }
+}
+
 function unitCostToPrice(uc: number | string): number {
   return Number(uc) || 0
 }
@@ -332,8 +345,9 @@ function formatTokenHint(n: number | string | null | undefined): string {
 
 function formatNumberDraft(value: number | string): string {
   if (value === '') return ''
-  if (typeof value === 'number')
+  if (typeof value === 'number') {
     return Number.isFinite(value) ? String(value) : '0'
+  }
   return value
 }
 
@@ -436,12 +450,10 @@ function ConditionRow({ condition, onChange, onRemove }: ConditionRowProps) {
   return (
     <div className='flex items-center gap-2'>
       <Select
-        items={[
-          ...CONDITION_INPUT_OPTIONS.map((option) => ({
-            value: option.value,
-            label: t(option.labelKey),
-          })),
-        ]}
+        items={CONDITION_INPUT_OPTIONS.map((option) => ({
+          value: option.value,
+          label: t(option.labelKey),
+        }))}
         value={condition.var}
         onValueChange={(value) =>
           onChange({ ...condition, var: value as TierConditionInput['var'] })
@@ -557,6 +569,7 @@ function VisualTierCard({
 }: VisualTierCardProps) {
   const { t } = useTranslation()
   const cacheMode = getTierCacheMode(tier)
+  const conditionRows = useEditorRowKeys(tier.conditions.length)
 
   const handleConditionChange = (
     conditionIndex: number,
@@ -568,6 +581,7 @@ function VisualTierCard({
   }
 
   const handleConditionRemove = (conditionIndex: number) => {
+    conditionRows.remove(conditionIndex)
     onChange({
       ...tier,
       conditions: tier.conditions.filter((_, i) => i !== conditionIndex),
@@ -667,7 +681,7 @@ function VisualTierCard({
         ) : (
           tier.conditions.map((condition, conditionIndex) => (
             <ConditionRow
-              key={conditionIndex}
+              key={conditionRows.keys[conditionIndex]}
               condition={condition}
               onChange={(next) => handleConditionChange(conditionIndex, next)}
               onRemove={() => handleConditionRemove(conditionIndex)}
@@ -781,6 +795,8 @@ function VisualEditor({ visualConfig, onChange }: VisualEditorProps) {
     [visualConfig]
   )
 
+  const tierRows = useEditorRowKeys(config.tiers.length)
+
   const handleTierChange = (index: number, next: VisualTier) => {
     const tiers = [...config.tiers]
     tiers[index] = normalizeVisualTier(next)
@@ -812,6 +828,7 @@ function VisualEditor({ visualConfig, onChange }: VisualEditorProps) {
 
   const handleRemoveTier = (index: number) => {
     const tiers = config.tiers.filter((_, i) => i !== index)
+    if (tiers.length > 0) tierRows.remove(index)
     onChange({ ...config, tiers: tiers.length > 0 ? tiers : config.tiers })
   }
 
@@ -849,7 +866,7 @@ function VisualEditor({ visualConfig, onChange }: VisualEditorProps) {
       </p>
       {config.tiers.map((tier, index) => (
         <VisualTierCard
-          key={index}
+          key={tierRows.keys[index]}
           tier={tier}
           index={index}
           total={config.tiers.length}
@@ -967,12 +984,11 @@ function RuleConditionRow({
         return timeFunc
     }
   }
-  const sourceLabel =
-    condition.source === SOURCE_PARAM
-      ? t('Body param')
-      : condition.source === SOURCE_HEADER
-        ? t('Header')
-        : t('Time')
+  const sourceLabel = {
+    [SOURCE_PARAM]: t('Body param'),
+    [SOURCE_HEADER]: t('Header'),
+    [SOURCE_TIME]: t('Time'),
+  }[condition.source]
 
   const handleSourceChange = (source: string) => {
     if (source === SOURCE_TIME) {
@@ -992,12 +1008,10 @@ function RuleConditionRow({
   const renderTimeCondition = (timeCond: TimeCondition) => (
     <>
       <Select
-        items={[
-          ...TIME_FUNCS.map((fn) => ({
-            value: fn,
-            label: getTimeFuncLabel(fn),
-          })),
-        ]}
+        items={TIME_FUNCS.map((fn) => ({
+          value: fn,
+          label: getTimeFuncLabel(fn),
+        }))}
         value={timeCond.timeFunc}
         onValueChange={(value) =>
           onChange({ ...timeCond, timeFunc: value as TimeFunc })
@@ -1017,12 +1031,10 @@ function RuleConditionRow({
         </SelectContent>
       </Select>
       <Select
-        items={[
-          ...COMMON_TIMEZONES.map((tz) => ({
-            value: tz.value,
-            label: tz.label,
-          })),
-        ]}
+        items={COMMON_TIMEZONES.map((tz) => ({
+          value: tz.value,
+          label: tz.label,
+        }))}
         value={timeCond.timezone}
         onValueChange={(value) =>
           value !== null && onChange({ ...timeCond, timezone: value })
@@ -1045,12 +1057,10 @@ function RuleConditionRow({
         </SelectContent>
       </Select>
       <Select
-        items={[
-          ...matchOptions.map((option) => ({
-            value: option.value,
-            label: getMatchLabel(option.value),
-          })),
-        ]}
+        items={matchOptions.map((option) => ({
+          value: option.value,
+          label: getMatchLabel(option.value),
+        }))}
         value={timeCond.mode}
         onValueChange={(v) => v !== null && handleModeChange(v)}
       >
@@ -1111,12 +1121,10 @@ function RuleConditionRow({
         className='w-44'
       />
       <Select
-        items={[
-          ...matchOptions.map((option) => ({
-            value: option.value,
-            label: getMatchLabel(option.value),
-          })),
-        ]}
+        items={matchOptions.map((option) => ({
+          value: option.value,
+          label: getMatchLabel(option.value),
+        }))}
         value={phCond.mode}
         onValueChange={(v) => v !== null && handleModeChange(v)}
       >
@@ -1202,6 +1210,7 @@ function RuleGroupCard({
   onRemove,
 }: RuleGroupCardProps) {
   const { t } = useTranslation()
+  const conditionRows = useEditorRowKeys(group.conditions.length)
 
   const handleConditionChange = (
     conditionIndex: number,
@@ -1241,17 +1250,18 @@ function RuleGroupCard({
       <div className='space-y-2'>
         {group.conditions.map((condition, conditionIndex) => (
           <RuleConditionRow
-            key={conditionIndex}
+            key={conditionRows.keys[conditionIndex]}
             condition={condition}
             onChange={(next) => handleConditionChange(conditionIndex, next)}
-            onRemove={() =>
+            onRemove={() => {
+              conditionRows.remove(conditionIndex)
               onChange({
                 ...group,
                 conditions: group.conditions.filter(
                   (_, i) => i !== conditionIndex
                 ),
               })
-            }
+            }}
           />
         ))}
         <div className='flex flex-wrap gap-2'>
@@ -1649,6 +1659,7 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
   const [requestRuleGroups, setRequestRuleGroups] = useState<
     RequestRuleGroup[]
   >(() => tryParseRequestRuleExpr(currentRequestRuleExpr) || [])
+  const groupRows = useEditorRowKeys(requestRuleGroups.length)
   const initRef = useRef(false)
 
   useEffect(() => {
@@ -1837,7 +1848,7 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
               <>
                 {requestRuleGroups.map((group, groupIndex) => (
                   <RuleGroupCard
-                    key={groupIndex}
+                    key={groupRows.keys[groupIndex]}
                     group={group}
                     index={groupIndex}
                     onChange={(next) => {
@@ -1845,11 +1856,12 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
                       updated[groupIndex] = next
                       handleRuleGroupsChange(updated)
                     }}
-                    onRemove={() =>
+                    onRemove={() => {
+                      groupRows.remove(groupIndex)
                       handleRuleGroupsChange(
                         requestRuleGroups.filter((_, i) => i !== groupIndex)
                       )
-                    }
+                    }}
                   />
                 ))}
                 <Button

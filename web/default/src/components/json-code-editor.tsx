@@ -108,15 +108,7 @@ export function JsonCodeEditor({
         const selectedBlock = value.slice(selectionLineStart, end)
         const lines = selectedBlock.split('\n')
         const nextBlock = event.shiftKey
-          ? lines
-              .map((line) =>
-                line.startsWith('  ')
-                  ? line.slice(2)
-                  : line.startsWith('\t')
-                    ? line.slice(1)
-                    : line
-              )
-              .join('\n')
+          ? lines.map((line) => line.replace(/^(?: {2}|\t)/, '')).join('\n')
           : lines.map((line) => `  ${line}`).join('\n')
         const nextValue =
           value.slice(0, selectionLineStart) + nextBlock + value.slice(end)

@@ -21,8 +21,9 @@ export function parseTemplateDiscounts(raw: string): Record<string, number> {
   if (!raw) return {}
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return {}
+    }
     const result: Record<string, number> = {}
     for (const [key, value] of Object.entries(parsed)) {
       if (typeof value === 'number' && value > 0 && value <= 1) {

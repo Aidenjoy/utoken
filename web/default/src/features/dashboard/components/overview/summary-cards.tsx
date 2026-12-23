@@ -211,6 +211,18 @@ export function SummaryCards() {
   const healthCfg = HEALTH_CONFIG[healthLevel]
   const runwayDays = getRunwayDays(remainQuota, recentUsage)
 
+  let runwayLabel: string
+  if (runwayDays === null) {
+    runwayLabel =
+      remainQuota <= 0 ? t('Balance depleted') : t('No recent usage')
+  } else if (runwayDays < 1) {
+    runwayLabel = t('Less than 1 day left')
+  } else if (runwayDays > 999) {
+    runwayLabel = `999+ ${t('days')}`
+  } else {
+    runwayLabel = `~${formatNumber(Math.floor(runwayDays))} ${t('days')}`
+  }
+
   const todayUsageDisplay = formatQuota(recentUsage)
 
   const items = useSummaryCardsConfig({
@@ -328,15 +340,7 @@ export function SummaryCards() {
                     healthLevel === 'caution' && 'text-warning'
                   )}
                 >
-                  {runwayDays !== null
-                    ? runwayDays < 1
-                      ? t('Less than 1 day left')
-                      : runwayDays > 999
-                        ? `999+ ${t('days')}`
-                        : `~${formatNumber(Math.floor(runwayDays))} ${t('days')}`
-                    : remainQuota <= 0
-                      ? t('Balance depleted')
-                      : t('No recent usage')}
+                  {runwayLabel}
                 </div>
               </div>
             </div>

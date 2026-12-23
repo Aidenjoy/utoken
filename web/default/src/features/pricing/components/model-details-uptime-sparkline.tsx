@@ -149,37 +149,39 @@ export function UptimeStatusRow(props: {
 }) {
   const { t } = useTranslation()
   const summary = useMemo(() => aggregateUptime(props.series), [props.series])
-  const status = useMemo(() => {
-    if (summary.uptime_pct >= 99.9) return 'operational'
-    if (summary.uptime_pct >= 99.0) return 'minor'
-    if (summary.uptime_pct >= 95.0) return 'degraded'
-    return 'major'
-  }, [summary.uptime_pct])
-
-  const StatusIcon =
-    status === 'operational'
-      ? CheckCircle2
-      : status === 'minor'
-        ? Activity
-        : AlertCircle
-
-  const statusColour =
-    status === 'operational'
-      ? 'text-emerald-600 dark:text-emerald-400'
-      : status === 'minor'
-        ? 'text-emerald-600 dark:text-emerald-400'
-        : status === 'degraded'
-          ? 'text-amber-600 dark:text-amber-400'
-          : 'text-rose-600 dark:text-rose-400'
-
-  const statusLabel =
-    status === 'operational'
-      ? t('All systems operational')
-      : status === 'minor'
-        ? t('Minor blips in the last 30 days')
-        : status === 'degraded'
-          ? t('Degraded performance recently')
-          : t('Significant outages detected')
+  const {
+    icon: StatusIcon,
+    colour: statusColour,
+    label: statusLabel,
+  } = useMemo(() => {
+    const green = 'text-emerald-600 dark:text-emerald-400'
+    if (summary.uptime_pct >= 99.9) {
+      return {
+        icon: CheckCircle2,
+        colour: green,
+        label: t('All systems operational'),
+      }
+    }
+    if (summary.uptime_pct >= 99.0) {
+      return {
+        icon: Activity,
+        colour: green,
+        label: t('Minor blips in the last 30 days'),
+      }
+    }
+    if (summary.uptime_pct >= 95.0) {
+      return {
+        icon: AlertCircle,
+        colour: 'text-amber-600 dark:text-amber-400',
+        label: t('Degraded performance recently'),
+      }
+    }
+    return {
+      icon: AlertCircle,
+      colour: 'text-rose-600 dark:text-rose-400',
+      label: t('Significant outages detected'),
+    }
+  }, [summary.uptime_pct, t])
 
   return (
     <div

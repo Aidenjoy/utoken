@@ -226,13 +226,10 @@ export function SetAgentDialog({ open, agent, onOpenChange }: Props) {
 
   // 逐个开/关代理商可见菜单；menuKeys 为空时全部隐藏（默认）。
   const setMenuKey = (key: string, visible: boolean) => {
-    setMenuKeys((prev) =>
-      visible
-        ? prev.includes(key)
-          ? prev
-          : [...prev, key]
-        : prev.filter((item) => item !== key)
-    )
+    setMenuKeys((prev) => {
+      if (!visible) return prev.filter((item) => item !== key)
+      return prev.includes(key) ? prev : [...prev, key]
+    })
   }
 
   // 校验与后端 common.NormalizeAgentModelFloors 对齐，但错误就地提示而不是等 400。
@@ -485,7 +482,7 @@ export function SetAgentDialog({ open, agent, onOpenChange }: Props) {
               </>
             )}
 
-            {servable.isError ? (
+            {servable.isError && (
               <p className='text-destructive flex items-center gap-2 text-xs'>
                 {t('Failed to load models')}
                 <Button
@@ -498,11 +495,12 @@ export function SetAgentDialog({ open, agent, onOpenChange }: Props) {
                   {t('Retry')}
                 </Button>
               </p>
-            ) : servable.data?.data?.length === 0 ? (
+            )}
+            {!servable.isError && servable.data?.data?.length === 0 && (
               <p className='text-muted-foreground text-xs'>
                 {t('No enabled models')}
               </p>
-            ) : null}
+            )}
 
             <p className='text-muted-foreground text-xs'>
               {t(

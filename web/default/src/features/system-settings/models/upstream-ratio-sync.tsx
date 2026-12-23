@@ -103,8 +103,9 @@ function getBillingCategory(ratioType: string): 'price' | 'ratio' | 'tiered' {
     ratioType === 'happywan_config' ||
     ratioType === 'seedance_config' ||
     ratioType === 'seedream_config'
-  )
+  ) {
     return 'tiered'
+  }
   return 'ratio'
 }
 
@@ -397,8 +398,9 @@ export function UpstreamRatioSync({ modelRatios }: UpstreamRatioSyncProps) {
       currentRatios.ImageRatio[model] !== undefined ||
       currentRatios.AudioRatio[model] !== undefined ||
       currentRatios.AudioCompletionRatio[model] !== undefined
-    )
+    ) {
       return 'ratio'
+    }
     return null
   }
 

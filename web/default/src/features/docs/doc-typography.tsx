@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Fragment, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 
 export function P(props: { children: ReactNode }) {
   return (
@@ -44,17 +44,22 @@ export function Note(props: { children: ReactNode }) {
 
 /** 渲染 i18n 译文：反引号包裹的片段渲染为行内代码，避免译文与 InlineCode 碎片拼接 */
 export function DocText(props: { text: string }) {
+  let offset = 0
+  return props.text.split('`').map((part, i) => {
+    const start = offset
+    offset += part.length + 1
+    if (i % 2 === 0) return part
+    return <InlineCode key={start}>{part}</InlineCode>
+  })
+}
+
+export function FaqItem(props: { q: string; a: ReactNode }) {
   return (
-    <>
-      {props.text
-        .split('`')
-        .map((part, i) =>
-          i % 2 === 1 ? (
-            <InlineCode key={i}>{part}</InlineCode>
-          ) : (
-            <Fragment key={i}>{part}</Fragment>
-          )
-        )}
-    </>
+    <div className='border-border/60 bg-card/40 rounded-xl border px-4 py-3'>
+      <p className='mb-1.5 text-sm font-medium'>{props.q}</p>
+      <div className='text-muted-foreground space-y-2 text-sm leading-relaxed'>
+        {props.a}
+      </div>
+    </div>
   )
 }

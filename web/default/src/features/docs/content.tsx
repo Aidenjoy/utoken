@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { ReactNode } from 'react'
 
 import { CodeBlock } from './code-block'
-import { DocText, Note, P } from './doc-typography'
+import { DocText, FaqItem, Note, P } from './doc-typography'
 import { buildWanVideoSections } from './wan-video-sections'
 
 export type DocsTabId = 'language' | 'image' | 'video' | 'video-wan' | 'faq'
@@ -1315,17 +1315,6 @@ curl -X GET ${tasksUrl}/{task_id} \\
       ],
     },
   ]
-}
-
-function FaqItem(props: { q: string; a: ReactNode }) {
-  return (
-    <div className='border-border/60 bg-card/40 rounded-xl border px-4 py-3'>
-      <p className='mb-1.5 text-sm font-medium'>{props.q}</p>
-      <div className='text-muted-foreground space-y-2 text-sm leading-relaxed'>
-        {props.a}
-      </div>
-    </div>
-  )
 }
 
 function buildFaqSections(siteUrl: string, t: DocsTranslate): DocSection[] {

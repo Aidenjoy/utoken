@@ -67,9 +67,22 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
   const statusRates =
     recentRates.length > 0 ? recentRates.slice(-3) : [success_rate]
   const statusBars = [
-    ...Array(Math.max(0, 3 - statusRates.length)).fill(null),
-    ...statusRates,
-  ].slice(-3)
+    {
+      height: 'h-2',
+      rate: statusRates.at(-3),
+      empty: 'bg-muted-foreground/10',
+    },
+    {
+      height: 'h-2.5',
+      rate: statusRates.at(-2),
+      empty: 'bg-muted-foreground/15',
+    },
+    {
+      height: 'h-3',
+      rate: statusRates.at(-1),
+      empty: 'bg-muted-foreground/15',
+    },
+  ]
 
   return (
     <div
@@ -102,19 +115,13 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
           {t('Status short')}
         </div>
         <div className='flex h-4 items-center justify-end gap-0.5'>
-          {statusBars.map((rate, index) => (
+          {statusBars.map(({ height, rate, empty }) => (
             <span
-              key={`${index}-${rate ?? 'empty'}`}
+              key={height}
               className={cn(
                 'w-1 rounded-full',
-                index === 0 && 'h-2',
-                index === 1 && 'h-2.5',
-                index === 2 && 'h-3',
-                rate == null
-                  ? index === 0
-                    ? 'bg-muted-foreground/10'
-                    : 'bg-muted-foreground/15'
-                  : getSuccessRateDotClass(rate)
+                height,
+                rate == null ? empty : getSuccessRateDotClass(rate)
               )}
             />
           ))}

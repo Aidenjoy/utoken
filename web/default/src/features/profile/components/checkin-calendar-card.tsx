@@ -162,7 +162,7 @@ export function CheckinCalendarCard({
           }
           toast.error(res.message || t('Check-in failed'))
         }
-      } catch (_error) {
+      } catch {
         toast.error(t('Check-in failed'))
       } finally {
         setCheckinLoading(false)
@@ -240,7 +240,7 @@ export function CheckinCalendarCard({
       </Card>
     )
   }
-
+  const checkinLabel = checkedToday ? t('Checked in') : t('Check in now')
   return (
     <TooltipProvider delay={100}>
       <Dialog
@@ -320,11 +320,7 @@ export function CheckinCalendarCard({
               size='sm'
               className='w-full shrink-0 sm:w-auto'
             >
-              {checkinLoading
-                ? t('Loading...')
-                : checkedToday
-                  ? t('Checked in')
-                  : t('Check in now')}
+              {checkinLoading ? t('Loading...') : checkinLabel}
             </Button>
           </div>
         </div>
@@ -405,7 +401,7 @@ export function CheckinCalendarCard({
                   ))}
 
                   {/* Calendar days */}
-                  {calendarDays.map((dayObj, idx) => {
+                  {calendarDays.map((dayObj) => {
                     const dateStr = `${dayObj.date.getFullYear()}-${String(
                       dayObj.date.getMonth() + 1
                     ).padStart(2, '0')}-${String(
@@ -418,7 +414,7 @@ export function CheckinCalendarCard({
 
                     const dayButton = (
                       <Button
-                        key={idx}
+                        key={dateStr}
                         variant={isToday ? 'default' : 'ghost'}
                         disabled={!dayObj.isCurrentMonth}
                         className={cn(
@@ -437,7 +433,7 @@ export function CheckinCalendarCard({
 
                     if (isCheckedIn && dayObj.isCurrentMonth) {
                       return (
-                        <Tooltip key={idx}>
+                        <Tooltip key={dateStr}>
                           <TooltipTrigger render={dayButton}></TooltipTrigger>
                           <TooltipContent>
                             <div className='text-xs'>

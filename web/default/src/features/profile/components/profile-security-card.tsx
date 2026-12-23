@@ -55,8 +55,8 @@ export function ProfileSecurityCard({
           <Skeleton className='mt-2 h-4 w-48' />
         </CardHeader>
         <CardContent className='space-y-3 p-3 sm:p-5'>
-          {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className='h-16 w-full' />
+          {[1, 2, 3].map((slot) => (
+            <Skeleton key={slot} className='h-16 w-full' />
           ))}
         </CardContent>
       </Card>

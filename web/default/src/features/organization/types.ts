@@ -57,6 +57,11 @@ export const ORG_MEMBER_STATUS = {
   DISABLED: 2,
 } as const
 
+export interface OrgDateRange {
+  start: Date
+  end: Date
+}
+
 export interface Organization {
   id: number
   name: string

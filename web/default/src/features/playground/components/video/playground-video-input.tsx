@@ -83,6 +83,12 @@ interface PlaygroundVideoInputProps {
   onChannelChange?: (value: number) => void
 }
 
+const assetMediaTypes: Record<Asset['asset_type'], MediaItem['type']> = {
+  Image: 'image',
+  Video: 'video',
+  Audio: 'audio',
+}
+
 function getMediaDisplayName(
   item: MediaItem,
   items: MediaItem[],
@@ -90,12 +96,10 @@ function getMediaDisplayName(
 ): string {
   // Asset library items keep their registered name
   if (item.assetId) return item.name || item.assetId
-  const typeLabel =
-    item.type === 'video'
-      ? t('视频')
-      : item.type === 'audio'
-        ? t('音频')
-        : t('图片')
+  let typeLabel: string
+  if (item.type === 'video') typeLabel = t('视频')
+  else if (item.type === 'audio') typeLabel = t('音频')
+  else typeLabel = t('图片')
   const sameTypeItems = items.filter((i) => i.type === item.type)
   const index = sameTypeItems.indexOf(item) + 1
   return `${typeLabel}${index}`
@@ -262,17 +266,17 @@ export function PlaygroundVideoInput({
 
     const remaining = maxImages - config.images.length
     if (remaining <= 0) {
-      toast.error(
-        config.mode === 'first_last_frame'
-          ? t('最多上传2张图片（首帧和尾帧）')
-          : config.mode === 'first_frame'
-            ? t('最多上传1张图片（首帧）')
-            : t('最多上传1张参考图片')
-      )
+      if (config.mode === 'first_last_frame') {
+        toast.error(t('最多上传2张图片（首帧和尾帧）'))
+      } else if (config.mode === 'first_frame') {
+        toast.error(t('最多上传1张图片（首帧）'))
+      } else {
+        toast.error(t('最多上传1张参考图片'))
+      }
       return
     }
 
-    for (const file of Array.from(files).slice(0, remaining)) {
+    for (const file of [...files].slice(0, remaining)) {
       if (file.size > 10 * 1024 * 1024) {
         toast.error(t('Image size must be less than 10MB'))
         continue
@@ -374,7 +378,7 @@ export function PlaygroundVideoInput({
       return
     }
 
-    for (const file of Array.from(files).slice(0, remaining)) {
+    for (const file of [...files].slice(0, remaining)) {
       if (file.size > 10 * 1024 * 1024) {
         toast.error(t('Image size must be less than 10MB'))
         continue
@@ -446,7 +450,7 @@ export function PlaygroundVideoInput({
       return
     }
 
-    for (const file of Array.from(files).slice(0, remaining)) {
+    for (const file of [...files].slice(0, remaining)) {
       if (file.size > 100 * 1024 * 1024) {
         toast.error(t('Video size must be less than 100MB'))
         continue
@@ -491,7 +495,7 @@ export function PlaygroundVideoInput({
       return
     }
 
-    for (const file of Array.from(files).slice(0, remaining)) {
+    for (const file of [...files].slice(0, remaining)) {
       if (file.size > 50 * 1024 * 1024) {
         toast.error(t('Audio size must be less than 50MB'))
         continue
@@ -591,12 +595,14 @@ export function PlaygroundVideoInput({
 
   // Build the HTML for a mention chip element
   const buildChipHtml = (item: MediaItem, displayName: string): string => {
-    const thumb =
-      item.type === 'image'
-        ? `<img src="${item.url}" class="mention-chip-thumb" />`
-        : item.type === 'video'
-          ? `<video src="${item.url}" class="mention-chip-thumb" muted></video>`
-          : `<span class="mention-chip-icon">🎵</span>`
+    let thumb: string
+    if (item.type === 'image') {
+      thumb = `<img src="${item.url}" class="mention-chip-thumb" />`
+    } else if (item.type === 'video') {
+      thumb = `<video src="${item.url}" class="mention-chip-thumb" muted></video>`
+    } else {
+      thumb = '<span class="mention-chip-icon">🎵</span>'
+    }
     return `<span contenteditable="false" class="mention-chip">${thumb}@${displayName}</span>`
   }
 
@@ -613,7 +619,7 @@ export function PlaygroundVideoInput({
       document.execCommand('delete', false)
     }
     const chipHtml = buildChipHtml(item, displayName)
-    document.execCommand('insertHTML', false, chipHtml + '\u00A0')
+    document.execCommand('insertHTML', false, `${chipHtml}\u00A0`)
 
     // Sync state
     const newText = editor.innerText
@@ -673,11 +679,7 @@ export function PlaygroundVideoInput({
     (asset) =>
       !config.mediaItems.some((item) => item.assetId === asset.asset_id) &&
       (mentionFilter === 'all' ||
-        (mentionFilter === 'video'
-          ? asset.asset_type === 'Video'
-          : mentionFilter === 'audio'
-            ? asset.asset_type === 'Audio'
-            : asset.asset_type === 'Image'))
+        assetMediaTypes[asset.asset_type] === mentionFilter)
   )
 
   // Add an asset-library asset as a media item; remoteUrl carries asset://
@@ -686,12 +688,7 @@ export function PlaygroundVideoInput({
     const item: MediaItem = {
       url: asset.preview_url || asset.source_url,
       remoteUrl: `asset://${asset.asset_id}`,
-      type:
-        asset.asset_type === 'Video'
-          ? 'video'
-          : asset.asset_type === 'Audio'
-            ? 'audio'
-            : 'image',
+      type: assetMediaTypes[asset.asset_type] ?? 'image',
       name: asset.name || asset.asset_id,
       assetId: asset.asset_id,
       assetChannelId: asset.channel_id,
@@ -745,7 +742,7 @@ export function PlaygroundVideoInput({
               <div className='border-border/60 flex flex-wrap gap-2 border-b p-3'>
                 {config.images.map((img, i) => (
                   <div
-                    key={i}
+                    key={i === 0 ? 'first_frame' : 'last_frame'}
                     className='group relative size-16 overflow-hidden rounded-lg border'
                   >
                     <img
@@ -757,6 +754,7 @@ export function PlaygroundVideoInput({
                       {i === 0 ? t('First Frame') : t('Last Frame')}
                     </span>
                     <button
+                      type='button'
                       onClick={() => removeImage(i)}
                       className='bg-background/80 absolute top-0.5 right-0.5 hidden size-5 items-center justify-center rounded-full text-xs opacity-0 transition-opacity group-hover:flex group-hover:opacity-100'
                     >
@@ -786,6 +784,7 @@ export function PlaygroundVideoInput({
                   uploadingItems.filter((u) => u.type === 'image').length <
                   maxImages && (
                   <button
+                    type='button'
                     onClick={() => fileInputRef.current?.click()}
                     disabled={disabled}
                     className='border-border/60 text-muted-foreground hover:border-primary hover:text-primary flex size-16 items-center justify-center rounded-lg border-2 border-dashed text-[10px] transition-colors'
@@ -809,7 +808,7 @@ export function PlaygroundVideoInput({
                     {config.mediaItems.map((item, i) =>
                       item.type === 'image' ? (
                         <div
-                          key={i}
+                          key={item.assetId || item.url}
                           className='group relative size-16 overflow-hidden rounded-lg border'
                         >
                           <img
@@ -821,6 +820,7 @@ export function PlaygroundVideoInput({
                             {t('Image')}
                           </span>
                           <button
+                            type='button'
                             onClick={() => removeMediaItem(i)}
                             className='bg-background/80 absolute top-0.5 right-0.5 hidden size-5 items-center justify-center rounded-full text-xs opacity-0 transition-opacity group-hover:flex group-hover:opacity-100'
                           >
@@ -855,7 +855,7 @@ export function PlaygroundVideoInput({
                     {config.mediaItems.map((item, i) =>
                       item.type === 'video' ? (
                         <div
-                          key={i}
+                          key={item.assetId || item.url}
                           className='group relative size-16 overflow-hidden rounded-lg border'
                         >
                           <video
@@ -876,6 +876,7 @@ export function PlaygroundVideoInput({
                               </div>
                             )}
                           <button
+                            type='button'
                             onClick={() => removeMediaItem(i)}
                             className='bg-background/80 absolute top-0.5 right-0.5 hidden size-5 items-center justify-center rounded-full text-xs opacity-0 transition-opacity group-hover:flex group-hover:opacity-100'
                           >
@@ -909,7 +910,7 @@ export function PlaygroundVideoInput({
                     {config.mediaItems.map((item, i) =>
                       item.type === 'audio' ? (
                         <div
-                          key={i}
+                          key={item.assetId || item.url}
                           className='group relative flex h-8 items-center gap-1.5 rounded-lg border px-2'
                         >
                           <MusicIcon
@@ -931,6 +932,7 @@ export function PlaygroundVideoInput({
                               </span>
                             )}
                           <button
+                            type='button'
                             onClick={() => removeMediaItem(i)}
                             className='text-muted-foreground hover:text-destructive shrink-0'
                           >
@@ -999,9 +1001,10 @@ export function PlaygroundVideoInput({
             />
 
             {/* Upload buttons */}
-            {config.mode === 'reference' ? (
+            {config.mode === 'reference' && (
               <>
                 <button
+                  type='button'
                   className={cn(
                     'flex size-8 items-center justify-center rounded-lg transition-colors',
                     imageMediaItems.length >= MAX_REFERENCE_IMAGES
@@ -1017,6 +1020,7 @@ export function PlaygroundVideoInput({
                   <ImageIcon size={16} />
                 </button>
                 <button
+                  type='button'
                   className={cn(
                     'flex size-8 items-center justify-center rounded-lg transition-colors',
                     videoMediaItems.length >= MAX_VIDEOS
@@ -1030,6 +1034,7 @@ export function PlaygroundVideoInput({
                   <FilmIcon size={16} />
                 </button>
                 <button
+                  type='button'
                   className={cn(
                     'flex size-8 items-center justify-center rounded-lg transition-colors',
                     audioMediaItems.length >= MAX_AUDIOS
@@ -1043,9 +1048,11 @@ export function PlaygroundVideoInput({
                   <MusicIcon size={16} />
                 </button>
               </>
-            ) : config.mode === 'first_last_frame' ||
-              config.mode === 'first_frame' ? (
+            )}
+            {(config.mode === 'first_last_frame' ||
+              config.mode === 'first_frame') && (
               <button
+                type='button'
                 className='text-muted-foreground hover:text-foreground hover:bg-muted/70 flex size-8 items-center justify-center rounded-lg transition-colors'
                 disabled={disabled || config.images.length >= maxImages}
                 onClick={() => fileInputRef.current?.click()}
@@ -1053,7 +1060,7 @@ export function PlaygroundVideoInput({
               >
                 <ImageIcon size={16} />
               </button>
-            ) : null}
+            )}
 
             {/* Ratio selector */}
             <ConfigDropdown
@@ -1089,11 +1096,12 @@ export function PlaygroundVideoInput({
                 (_, i) => i + 1
               ).map((n) => ({ value: String(n), label: String(n) }))}
               value={String(config.count)}
-              onChange={(v) => updateField('count', parseInt(v))}
+              onChange={(v) => updateField('count', Number.parseInt(v))}
             />
 
             {/* Audio toggle */}
             <button
+              type='button'
               className={cn(
                 'flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-colors',
                 config.audio
@@ -1119,6 +1127,7 @@ export function PlaygroundVideoInput({
                 <TooltipTrigger
                   render={
                     <button
+                      type='button'
                       className='text-muted-foreground hover:text-destructive hover:bg-destructive/10 flex size-8 items-center justify-center rounded-lg transition-colors'
                       disabled={disabled}
                       onClick={onClearTasks}
@@ -1195,6 +1204,7 @@ export function PlaygroundVideoInput({
                 ] as const
               ).map((tab) => (
                 <button
+                  type='button'
                   key={tab.value}
                   className={cn(
                     'rounded px-2 py-0.5 text-xs font-medium transition-colors',
@@ -1215,7 +1225,7 @@ export function PlaygroundVideoInput({
                   (item) =>
                     mentionFilter === 'all' || item.type === mentionFilter
                 )
-                .map((item, i) => {
+                .map((item) => {
                   const displayName = getMediaDisplayName(
                     item,
                     config.mediaItems,
@@ -1223,7 +1233,8 @@ export function PlaygroundVideoInput({
                   )
                   return (
                     <button
-                      key={i}
+                      type='button'
+                      key={item.assetId || item.url}
                       className='hover:bg-muted/60 flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors'
                       onClick={() => handleMentionSelect(item)}
                     >
@@ -1279,24 +1290,27 @@ export function PlaygroundVideoInput({
                   </div>
                   {mentionLibraryAssets.map((asset) => (
                     <button
+                      type='button'
                       key={asset.asset_id}
                       className='hover:bg-muted/60 flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors'
                       onClick={() => handleLibraryAssetSelect(asset)}
                     >
                       <div className='size-8 shrink-0 overflow-hidden rounded border'>
-                        {asset.asset_type === 'Image' ? (
+                        {asset.asset_type === 'Image' && (
                           <img
                             src={asset.preview_url || asset.source_url}
                             alt={asset.name}
                             className='size-full object-cover'
                             referrerPolicy='no-referrer'
                           />
-                        ) : asset.asset_type === 'Video' ? (
+                        )}
+                        {asset.asset_type === 'Video' && (
                           <video
                             src={asset.preview_url || asset.source_url}
                             className='size-full object-cover'
                           />
-                        ) : (
+                        )}
+                        {asset.asset_type === 'Audio' && (
                           <div className='bg-muted flex size-full items-center justify-center'>
                             <MusicIcon
                               size={14}
@@ -1379,7 +1393,10 @@ function ConfigButtonGroup({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <button className='bg-muted hover:bg-muted/70 text-foreground flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-colors'>
+          <button
+            type='button'
+            className='bg-muted hover:bg-muted/70 text-foreground flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-colors'
+          >
             {label}
             <span className='text-muted-foreground'>▾</span>
           </button>
@@ -1389,6 +1406,7 @@ function ConfigButtonGroup({
         <div className='flex flex-wrap gap-1'>
           {options.map((opt) => (
             <button
+              type='button'
               key={opt.value}
               className={cn(
                 'flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors',
@@ -1429,7 +1447,10 @@ function ConfigDropdown({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <button className='bg-muted hover:bg-muted/70 text-foreground flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-colors'>
+          <button
+            type='button'
+            className='bg-muted hover:bg-muted/70 text-foreground flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-colors'
+          >
             {label}
             <span className='text-muted-foreground'>▾</span>
           </button>
@@ -1443,6 +1464,7 @@ function ConfigDropdown({
         <div className='flex max-h-48 flex-col gap-0.5 overflow-y-auto'>
           {options.map((opt) => (
             <button
+              type='button'
               key={opt.value}
               className={cn(
                 'flex h-7 items-center rounded-md px-3 text-xs font-medium transition-colors',
@@ -1483,6 +1505,7 @@ function ConfigDurationGrid({
       <PopoverTrigger
         render={
           <button
+            type='button'
             className='bg-muted hover:bg-muted/70 text-foreground flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-colors'
             title={t('Video duration')}
             aria-label={t('Video duration')}
@@ -1500,6 +1523,7 @@ function ConfigDurationGrid({
         <div className='grid grid-cols-6 gap-1'>
           {/* 智能时长：duration=-1，输出时长跟随输入视频（Ark 视频编辑任务） */}
           <button
+            type='button'
             className={cn(
               'col-span-6 h-7 rounded-md text-xs font-medium transition-colors',
               isSmart
@@ -1515,6 +1539,7 @@ function ConfigDurationGrid({
           </button>
           {options.map((d) => (
             <button
+              type='button'
               key={d}
               className={cn(
                 'h-7 w-10 rounded-md text-xs font-medium tabular-nums transition-colors',

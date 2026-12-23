@@ -464,8 +464,8 @@ function ChannelAssetsPanel({
       </div>
       <div className='grid min-h-0 flex-1 auto-rows-min grid-cols-3 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-4 lg:grid-cols-5'>
         {loading &&
-          Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className='space-y-1.5'>
+          [1, 2, 3, 4, 5, 6, 7, 8].map((slot) => (
+            <div key={slot} className='space-y-1.5'>
               <Skeleton className='aspect-square w-full' />
               <Skeleton className='h-3 w-3/4' />
             </div>

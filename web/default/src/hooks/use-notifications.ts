@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useState, useMemo } from 'react'
+import { useState } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
 import { getNotice } from '@/lib/api'
@@ -82,7 +82,6 @@ export function useNotifications() {
   // Fetch Announcements from status
   const { status, loading: statusLoading } = useStatus()
   const announcementsEnabled = status?.announcements_enabled ?? false
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   const announcements: Record<string, unknown>[] = announcementsEnabled
     ? ((status?.announcements || []) as Record<string, unknown>[]).slice(0, 20)
     : []
@@ -101,23 +100,10 @@ export function useNotifications() {
     : ''
 
   // Calculate unread counts
-  const unreadCounts = useMemo(() => {
-    const noticeUnread =
-      noticeContent && noticeContent !== lastReadNotice ? 1 : 0
-
-    const announcementsUnread = announcements.filter(
-      (item: Record<string, unknown>) => {
-        const key = getAnnouncementKey(item)
-        return !isAnnouncementRead(key)
-      }
-    ).length
-
-    return {
-      notice: noticeUnread,
-      announcements: announcementsUnread,
-      total: noticeUnread + announcementsUnread,
-    }
-  }, [noticeContent, lastReadNotice, announcements, isAnnouncementRead])
+  const noticeUnread = noticeContent && noticeContent !== lastReadNotice ? 1 : 0
+  const announcementsUnread = announcements.filter(
+    (item) => !isAnnouncementRead(getAnnouncementKey(item))
+  ).length
 
   const markAnnouncementsAsRead = () => {
     if (announcements.length > 0) {
@@ -169,9 +155,9 @@ export function useNotifications() {
     loading: noticeLoading || statusLoading,
 
     // Unread counts
-    unreadCount: unreadCounts.total,
-    unreadNoticeCount: unreadCounts.notice,
-    unreadAnnouncementsCount: unreadCounts.announcements,
+    unreadCount: noticeUnread + announcementsUnread,
+    unreadNoticeCount: noticeUnread,
+    unreadAnnouncementsCount: announcementsUnread,
 
     // Popover state
     popoverOpen,

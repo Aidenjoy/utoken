@@ -19,8 +19,14 @@ For commercial licensing, please contact support@quantumnous.com
 import type { TFunction } from 'i18next'
 
 import type { StatusBadgeProps } from '@/components/status-badge'
+import dayjs from '@/lib/dayjs'
 
-import { ORG_MEMBER_STATUS, ORG_ROLE, ORG_STATUS } from './types'
+import {
+  ORG_MEMBER_STATUS,
+  ORG_ROLE,
+  ORG_STATUS,
+  type OrgDateRange,
+} from './types'
 
 // ============================================================================
 // Section navigation
@@ -38,6 +44,18 @@ export const ORG_SECTION_IDS = [
 export type OrgSectionId = (typeof ORG_SECTION_IDS)[number]
 
 export const ORG_DEFAULT_SECTION: OrgSectionId = 'overview'
+
+// 企业报表与计费以自然月/自然日为口径，选择器只到天粒度：
+// 起始取所选日 00:00:00，结束取所选日 23:59:59。后端 SQL 为
+// created_at >= start AND created_at <= end 的双闭区间，因此结束日
+// 必须落到当日 23:59:59（而不是次日 0 点），否则结束日整天会漏算。
+export function defaultOrgDateRange(): OrgDateRange {
+  const now = dayjs()
+  return {
+    start: now.startOf('month').toDate(),
+    end: now.endOf('day').toDate(),
+  }
+}
 
 export function isOrgSectionId(value: string): value is OrgSectionId {
   return (ORG_SECTION_IDS as readonly string[]).includes(value)
