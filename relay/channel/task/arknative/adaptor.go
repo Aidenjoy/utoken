@@ -109,7 +109,7 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 				"invalid_request", http.StatusBadRequest)
 		}
 	}
-	// 统一视频协议兼容：云导演/Playground 同源客户端向 /v1/video/generations 发送
+	// 统一视频协议兼容：Playground 等客户端向 /v1/video/generations 发送
 	// {prompt, images, metadata}，而官方协议要求 content 数组；缺 content 时按
 	// doubao 规则转换（见 buildUnifiedRequestBody）
 	if len(req.Content) == 0 && (strings.TrimSpace(req.Prompt) != "" || len(req.Images) > 0 || strings.TrimSpace(req.Image) != "") {
@@ -155,7 +155,7 @@ type submitProbe struct {
 	Content    []struct {
 		Type string `json:"type"`
 	} `json:"content"`
-	// 统一视频协议字段（云导演/Playground 同源客户端）
+	// 统一视频协议字段（Playground 等客户端）
 	Prompt   string         `json:"prompt"`
 	Image    string         `json:"image"`
 	Images   []string       `json:"images"`

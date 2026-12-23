@@ -31,7 +31,7 @@ import heroSpace1280 from '@/assets/home/hero-space-1280.webp'
 import heroSpace2560 from '@/assets/home/hero-space-2560.webp'
 import { Button } from '@/components/ui/button'
 
-// 轮播画面对应平台可生成的多种视频风格，仅作氛围背景。
+// 首页轮播仅作氛围背景。
 // 1280w 供移动端等小屏，2560w 供桌面大屏，浏览器按 srcset 自动选择。
 const heroFrames = [
   { w1280: heroNeonCity1280, w2560: heroNeonCity2560 },
@@ -62,16 +62,11 @@ export function Hero() {
       <div className='home-hero-overlay' aria-hidden='true' />
       <div className='home-hero-content home-container'>
         <h1 id='home-title' className='home-title'>
-          <span className='home-title-line'>
-            {t('Create infinite possibilities')}
-          </span>
-          <span className='home-title-line home-title-gradient'>
-            {t('Create like a Hollywood director')}
-          </span>
+          {t('Many models. One familiar interface.')}
         </h1>
         <p className='home-sub'>
           {t(
-            'One-stop AI creation — cinematic workflow, e-commerce model styling, and viral design in one place'
+            'Keep your OpenAI SDK. Change the base URL, API key and model to get started.'
           )}
         </p>
         <div className='home-actions'>
@@ -79,7 +74,7 @@ export function Hero() {
             className='home-button-primary h-12 rounded-full px-7 text-[15px]'
             render={<Link to='/dashboard' />}
           >
-            {t('Start exploring')}
+            {t('Get started')}
           </Button>
         </div>
       </div>

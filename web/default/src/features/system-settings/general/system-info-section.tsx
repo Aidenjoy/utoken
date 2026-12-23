@@ -43,7 +43,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { uploadDirectorFile } from '@/features/director/api'
+import { uploadFile } from '@/features/playground/api'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
@@ -154,17 +154,13 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
   const qrInputRef = useRef<HTMLInputElement>(null)
   const [qrUploading, setQrUploading] = useState(false)
 
-  // 二维码上传复用云导演的纯文件上传：存 TOS 返回 URL，不登记素材库。
+  // 将客服二维码上传到项目存储，表单保存后才更新站点配置。
   async function handleQrFileChange(file: File | undefined) {
     if (!file) return
     setQrUploading(true)
     try {
-      const res = await uploadDirectorFile({ file })
-      if (res.success && res.data?.url) {
-        form.setValue('SupportQRCode', res.data.url, { shouldDirty: true })
-      } else {
-        toast.error(res.message || t('Failed to upload image'))
-      }
+      const { url } = await uploadFile(file)
+      form.setValue('SupportQRCode', url, { shouldDirty: true })
     } catch {
       toast.error(t('Failed to upload image'))
     } finally {

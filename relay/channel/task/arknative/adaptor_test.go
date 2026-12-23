@@ -180,7 +180,7 @@ func TestBuildRequestBodyWatermarkDefaultAndPassthrough(t *testing.T) {
 	}
 }
 
-// 统一视频协议（云导演/Playground 同源客户端）缺 content 数组，必须转换为
+// 统一视频协议（Playground 等客户端）缺 content 数组，必须转换为
 // 官方格式：images 按 mode 分配 role、metadata 参数提升到顶层、补 text 条目。
 func TestUnifiedProtocolConvertedToNative(t *testing.T) {
 	body := `{

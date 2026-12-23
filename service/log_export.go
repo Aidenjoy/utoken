@@ -50,7 +50,7 @@ const (
 	LogExportPhaseCompleted = "completed"
 )
 
-// LogExportDir 导出文件落盘目录（相对进程工作目录，同 upload/local 先例）。
+// LogExportDir 导出文件落盘目录（相对进程工作目录）。
 const LogExportDir = "upload/exports"
 
 // LogExportFilePath 导出文件磁盘路径。taskID 由系统生成（systask_+随机串），

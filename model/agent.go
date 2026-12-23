@@ -87,11 +87,6 @@ func (a *Agent) syncResponseFields() {
 // NormalizeAgentMenuVisibility 里会被拒绝，防止脏数据写入。
 var AgentMenuKeys = []string{
 	"experience",     // 体验 / Test Models
-	"video_factory",  // 视频工厂 / Video Factory
-	"model_styling",  // 模特穿搭 / Model Styling
-	"viral_hero",     // 爆款主图 / Viral Hero Image
-	"viral_design",   // 爆款设计 / Viral Design
-	"asset_library",  // 素材库 / Asset Library
 	"prompt_library", // 提示词库 / Prompt Library
 	"enterprises",    // 我的企业 / My Enterprises（代理商发展企业客户）
 }

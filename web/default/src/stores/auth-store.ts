@@ -65,9 +65,7 @@ export interface AuthUser {
   /**
    * Member sub-quota inside the organization (`org_members.quota_limit` /
    * `quota_used`). `org_quota_limit <= 0` means the organization did not cap
-   * the member. The creation-page quota gate treats an active membership with
-   * an unlimited or non-exhausted sub-quota as a valid funding source even
-   * when the personal wallet is empty.
+   * the member.
    */
   org_quota_limit?: number
   org_quota_used?: number
@@ -83,8 +81,7 @@ export interface AuthUser {
   agent_model_discounts?: Record<string, number>
   /**
    * Sidebar feature menus this agent is allowed to see (keys such as
-   * `experience`, `video_factory`, `model_styling`, `viral_hero`,
-   * `viral_design`, `asset_library`, `prompt_library`). Empty/undefined means
+   * `experience`, `prompt_library`, `enterprises`). Empty/undefined means
    * every gated menu is hidden — the default for agents, who only develop
    * customers. Admins toggle it per agent in Agent Management; non-agents
    * ignore it entirely (no menu is ever hidden for them).

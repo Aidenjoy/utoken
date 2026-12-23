@@ -25,7 +25,7 @@ import { RichContent } from '@/components/rich-content'
 import { useTheme } from '@/context/theme-provider'
 import { isLikelyHtml } from '@/lib/content-format'
 
-import { Capabilities } from './components/sections/capabilities'
+import { Ecosystem } from './components/sections/ecosystem'
 import { Hero } from './components/sections/hero'
 import { useHomePageContent } from './hooks/use-home-page-content'
 
@@ -114,7 +114,7 @@ export function Home() {
     <PublicLayout showMainContainer={false} headerProps={{ overHero: true }}>
       <main className='home-page'>
         <Hero />
-        <Capabilities />
+        <Ecosystem />
       </main>
       <Footer slim className='home-footer' hideProjectAttribution />
     </PublicLayout>

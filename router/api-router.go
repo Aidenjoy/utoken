@@ -438,8 +438,6 @@ func SetApiRouter(router *gin.Engine) {
 		registerAuthzRoutes(apiRouter)
 		registerOrgRoutes(apiRouter)
 		registerPromptRoutes(apiRouter)
-		registerDirectorRoutes(apiRouter)
-		registerCanvasRoutes(apiRouter)
 		tokenRoute := apiRouter.Group("/token")
 		tokenRoute.Use(middleware.UserAuth())
 		{

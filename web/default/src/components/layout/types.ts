@@ -105,8 +105,6 @@ export type TopNavLink = {
   requiresAuth?: boolean
   external?: boolean
   sameTab?: boolean
-  icon?: React.ElementType
-  children?: TopNavLink[]
 }
 
 /**

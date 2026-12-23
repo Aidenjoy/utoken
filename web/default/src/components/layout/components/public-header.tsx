@@ -17,10 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { ChevronDown } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { LanguageSwitcher } from '@/components/language-switcher'
@@ -292,74 +290,6 @@ export function PublicHeader(props: PublicHeaderProps) {
             <div className='hidden items-center gap-0.5 sm:flex'>
               {links.map((link) => {
                 const isActive = pathname === link.href
-                if (link.children?.length) {
-                  const childActive = link.children.some(
-                    (child) => pathname === child.href
-                  )
-                  return (
-                    <div key={link.title} className='group relative'>
-                      <button
-                        type='button'
-                        className={cn(
-                          'flex items-center gap-1 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors duration-200',
-                          childActive ? navLinkActiveClass : navLinkIdleClass
-                        )}
-                      >
-                        {t(link.title)}
-                        <ChevronDown className='size-3.5 opacity-60 transition-transform duration-200 group-hover:rotate-180' />
-                      </button>
-                      <div className='invisible absolute top-full left-1/2 -translate-x-1/2 translate-y-2 scale-[0.97] pt-3 opacity-0 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:visible group-hover:translate-y-0 group-hover:scale-100 group-hover:opacity-100'>
-                        <div className='bg-popover/90 text-popover-foreground border-border/40 ring-foreground/5 w-max min-w-44 rounded-2xl border p-1.5 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.5)] ring-1 backdrop-blur-2xl'>
-                          {link.children.map((child) => {
-                            const ChildIcon = child.icon
-                            if (child.disabled) {
-                              return (
-                                <button
-                                  key={child.title}
-                                  type='button'
-                                  onClick={() =>
-                                    toast(
-                                      t('This feature is under development')
-                                    )
-                                  }
-                                  className='group/item hover:bg-accent/80 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors'
-                                >
-                                  {ChildIcon && (
-                                    <span className='bg-muted/70 text-muted-foreground group-hover/item:bg-background group-hover/item:text-foreground flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors'>
-                                      <ChildIcon className='size-4' />
-                                    </span>
-                                  )}
-                                  <span className='text-[13px] font-medium'>
-                                    {t(child.title)}
-                                  </span>
-                                </button>
-                              )
-                            }
-                            return (
-                              <Link
-                                key={`${child.title}-${child.href}`}
-                                to={child.href}
-                                onClick={(event) =>
-                                  handleNavLinkClick(event, child)
-                                }
-                                className='group/item hover:bg-accent/80 flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors'
-                              >
-                                {ChildIcon && (
-                                  <span className='bg-muted/70 text-muted-foreground group-hover/item:bg-background group-hover/item:text-foreground flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors'>
-                                    <ChildIcon className='size-4' />
-                                  </span>
-                                )}
-                                <span className='text-[13px] font-medium'>
-                                  {t(child.title)}
-                                </span>
-                              </Link>
-                            )
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  )
-                }
                 if (link.external) {
                   return (
                     <a
@@ -497,66 +427,6 @@ export function PublicHeader(props: PublicHeaderProps) {
               )
               const transitionStyle = {
                 transitionDelay: mobileOpen ? `${100 + i * 50}ms` : '0ms',
-              }
-              if (link.children?.length) {
-                return (
-                  <div
-                    key={link.title}
-                    className={cn(
-                      'flex flex-col transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)]',
-                      mobileOpen
-                        ? 'translate-y-0 opacity-100'
-                        : 'translate-y-4 opacity-0'
-                    )}
-                    style={transitionStyle}
-                  >
-                    <span className='text-foreground flex items-center py-3 text-base font-medium tracking-tight'>
-                      {t(link.title)}
-                    </span>
-                    <div className='flex flex-col pl-4'>
-                      {link.children.map((child) => {
-                        const ChildIcon = child.icon
-                        if (child.disabled) {
-                          return (
-                            <button
-                              key={child.title}
-                              type='button'
-                              onClick={() =>
-                                toast(t('This feature is under development'))
-                              }
-                              className='text-muted-foreground flex items-center gap-3 py-2.5 text-left text-[15px]'
-                            >
-                              {ChildIcon && (
-                                <ChildIcon className='size-4 opacity-60' />
-                              )}
-                              {t(child.title)}
-                            </button>
-                          )
-                        }
-                        return (
-                          <Link
-                            key={`${child.title}-${child.href}`}
-                            to={child.href}
-                            onClick={(event) =>
-                              handleNavLinkClick(event, child, true)
-                            }
-                            className={cn(
-                              'flex items-center gap-3 py-2.5 text-[15px]',
-                              pathname === child.href
-                                ? 'text-foreground'
-                                : 'text-muted-foreground'
-                            )}
-                          >
-                            {ChildIcon && (
-                              <ChildIcon className='size-4 opacity-60' />
-                            )}
-                            {t(child.title)}
-                          </Link>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )
               }
               if (link.external) {
                 return (
