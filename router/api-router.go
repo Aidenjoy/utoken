@@ -48,6 +48,10 @@ func SetApiRouter(router *gin.Engine) {
 		//apiRouter.GET("/midjourney", controller.GetMidjourney)
 		apiRouter.GET("/home_page_content", controller.GetHomePageContent)
 		publicReadCORS := middleware.PublicReadCORS()
+		apiRouter.GET("/video/channel", publicReadCORS, middleware.DisableCache(), middleware.VideoPreviewRateLimit(), middleware.VideoPreviewAuth, controller.PreviewVideoChannel)
+		apiRouter.OPTIONS("/video/channel", publicReadCORS, func(c *gin.Context) {
+			c.Status(http.StatusNoContent)
+		})
 		apiRouter.GET("/pricing", publicReadCORS, middleware.HeaderNavModuleAuth("pricing"), controller.GetPricing)
 		apiRouter.OPTIONS("/pricing", publicReadCORS, func(c *gin.Context) {
 			c.Status(http.StatusNoContent)
