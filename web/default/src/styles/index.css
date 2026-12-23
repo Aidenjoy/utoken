@@ -1026,6 +1026,27 @@ For commercial licensing, please contact support@quantumnous.com
   color: #f5f5f7;
 }
 
+/* 仅覆盖公安备案图标的默认块级样式，保留其他页脚图片的排版。 */
+.home-footer
+  .custom-footer
+  img[src='https://beian.mps.gov.cn/web/assets/logo01.6189a29f.png'] {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+}
+.home-footer
+  .custom-footer
+  a:has(
+    > img[src='https://beian.mps.gov.cn/web/assets/logo01.6189a29f.png']:only-child
+  ) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 @media (max-width: 639px) {
   .home-page .home-hero {
     padding-block: 104px 64px;
