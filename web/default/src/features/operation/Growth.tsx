@@ -1,3 +1,4 @@
+import { Search, Settings2, Download } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -12,7 +13,10 @@ import {
   useOperation,
   write,
 } from './lib/api'
+import { fieldValue } from './lib/review'
+import { selectClass } from './lib/schema'
 import type { OperationRow } from './OperationDialog'
+import { OperationTable } from './Records'
 import { useOperationConfirm } from './use-operation-confirm'
 
 // Keep reporting separate from the versioned campaign editor.
@@ -128,25 +132,50 @@ export function Growth({
         maximumFractionDigits: 2,
       }).format(used / attempts)
     }
+    const groups = [
+      [t('Ops invitation'), 'Invited', 'Valid', 'Conversion', 'Paid'],
+      [t('Voucher redemption'), 'Generated', 'Used', 'Rejected', 'SuccessRate'],
+      [t('Budget usage'), 'Budget', 'Reserved', 'Granted'],
+    ]
     return (
-      <div className='grid gap-4 sm:grid-cols-3'>
-        {Object.entries(values).map(([k, v]) => (
-          <div key={k} className='bg-card rounded-xl border p-5'>
-            <p>{t(`Growth ${k}`)}</p>
-            <strong className='text-2xl'>{String(v ?? t('Unknown'))}</strong>
-          </div>
+      <div className='bg-card @container divide-y rounded-xl border'>
+        {groups.map(([title, ...keys]) => (
+          <section key={title} className='space-y-3 p-4 sm:p-5'>
+            <h2 className='font-semibold'>{title}</h2>
+            <dl className='grid grid-cols-2 gap-4 @2xl:grid-cols-4'>
+              {keys.map((k) => (
+                <div
+                  key={k}
+                  className='flex min-w-0 flex-col justify-between gap-1'
+                >
+                  <dt className='text-muted-foreground text-sm wrap-anywhere'>
+                    {t(`Growth ${k}`)}
+                  </dt>
+                  <dd className='text-xl font-semibold wrap-anywhere tabular-nums'>
+                    {values[k]?.toLocaleString() ?? '—'}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
         ))}
       </div>
     )
   }
+  const rows = query.data.Rows ?? []
+  const fields = [...new Set(rows.flatMap((row) => Object.keys(row)))].filter(
+    (k) =>
+      !['Deleted', 'UpdateBy', 'CreateBy', 'NextCheck', 'UpdateTime'].includes(
+        k
+      )
+  )
   return (
-    <div className='space-y-4'>
+    <div className='bg-card @container min-w-0 overflow-hidden rounded-xl border'>
       {dialog}
-      <div className='flex flex-wrap gap-3'>
-        <Button onClick={edit}>{t('Configure campaign rules')}</Button>
+      <div className='flex flex-wrap items-center gap-2 p-4'>
         <select
           aria-label={t('Campaign filter')}
-          className='bg-card max-w-full rounded-md border p-2'
+          className={`${selectClass} min-w-0 max-sm:h-10 @2xl:w-52`}
           value={activity}
           onChange={(e) => {
             choose(e.target.value)
@@ -161,7 +190,7 @@ export function Growth({
           ))}
         </select>
         <form
-          className='flex min-w-0 flex-wrap gap-2'
+          className='flex w-full min-w-0 flex-wrap items-center gap-2 @2xl:w-auto'
           onSubmit={(e) => {
             e.preventDefault()
             const params = new URLSearchParams()
@@ -178,25 +207,51 @@ export function Growth({
               type='number'
               aria-label={t('Growth UserID')}
               placeholder={t('Growth UserID')}
-              className='w-36'
+              className='h-9 min-w-24 flex-1 max-sm:h-10 @2xl:w-32'
             />
           )}
           {tab !== 'redeemed' && (
-            <Input
-              name='status'
-              aria-label={t('Growth Status')}
-              placeholder={t('Growth Status')}
-              className='w-40'
-            />
+            <>
+              <Input
+                name='status'
+                list='growth-filter-status'
+                aria-label={t('Growth Status')}
+                placeholder={t('Growth Status')}
+                className='h-9 min-w-24 flex-1 max-sm:h-10 @2xl:w-32'
+              />
+              <datalist id='growth-filter-status'>
+                {tab === 'invites' ? (
+                  ['pending', 'valid', 'expired'].map((status) => (
+                    <option key={status} value={status}>
+                      {t(`Growth ${status}`)}
+                    </option>
+                  ))
+                ) : (
+                  <>
+                    <option value='enabled'>{t('On')}</option>
+                    <option value='disabled'>{t('Off')}</option>
+                  </>
+                )}
+              </datalist>
+            </>
           )}
-          <Button type='submit' variant='outline'>
+          <Button type='submit' className='h-9 max-sm:h-10'>
+            <Search aria-hidden />
             {t('Search')}
           </Button>
         </form>
+        <Button
+          variant='outline'
+          className='ms-auto h-auto min-h-9 max-w-full whitespace-normal max-sm:min-h-10'
+          onClick={edit}
+        >
+          <Settings2 aria-hidden />
+          {t('Configure campaign rules')}
+        </Button>
       </div>
       {current?.Status === 'published' && role >= 10 && tab === 'vouchers' && (
         <form
-          className='bg-card grid items-end gap-3 rounded-xl border p-4 text-sm sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]'
+          className='grid items-end gap-3 border-t p-4 text-sm @md:grid-cols-2 @2xl:grid-cols-[1fr_1fr_auto] [&_input]:h-9 max-sm:[&_input]:h-10'
           onSubmit={(e) => {
             e.preventDefault()
             const f = new FormData(e.currentTarget)
@@ -217,63 +272,47 @@ export function Growth({
           <Button
             type='submit'
             disabled={busy}
-            className='h-auto min-h-8 max-w-full whitespace-normal'
+            className='h-auto min-h-9 max-w-full whitespace-normal max-sm:min-h-10'
           >
+            <Download aria-hidden />
             {t('Generate and download once')}
           </Button>
         </form>
       )}
-      <p>
-        {query.data.Total} · {page}{' '}
-        <Button
-          variant='outline'
-          disabled={page <= 1}
-          onClick={() => go(page - 1)}
-        >
-          {t('Previous')}
-        </Button>{' '}
-        <Button
-          variant='outline'
-          disabled={page * 50 >= query.data.Total}
-          onClick={() => go(page + 1)}
-        >
-          {t('Next')}
-        </Button>
-      </p>
-      {query.data.Rows?.map((row) => (
-        <article
-          key={String(row.ID)}
-          className='bg-card flex flex-wrap gap-4 rounded-xl border p-4 wrap-anywhere'
-        >
-          {Object.entries(row)
-            .filter(
-              ([k]) =>
-                ![
-                  'Deleted',
-                  'UpdateBy',
-                  'CreateBy',
-                  'NextCheck',
-                  'UpdateTime',
-                ].includes(k)
-            )
-            .map(([k, v]) => (
-              <div key={k}>
-                <small>{t(`Growth ${k}`)}</small>
-                <p>{String(v ?? '—')}</p>
-              </div>
-            ))}
-          {role >= 10 && tab === 'vouchers' && (
-            <Button
-              disabled={busy}
-              onClick={() =>
-                void act(row.Status === 'enabled' ? 'block' : 'allow', row)
-              }
-            >
-              {t(row.Status === 'enabled' ? 'Ops disable' : 'Ops enable')}
-            </Button>
-          )}
-        </article>
-      ))}
+      <OperationTable
+        rows={rows}
+        fields={fields}
+        heading={(key) => t(`Growth ${key}`, { defaultValue: key })}
+        cell={(key, row) => {
+          const value = row[key]
+          if (key === 'Status' && tab === 'invites') {
+            return t(`Growth ${value}`, { defaultValue: String(value) })
+          }
+          if (key === 'Status' && tab === 'vouchers') {
+            return t(value === 'enabled' ? 'On' : 'Off')
+          }
+          return fieldValue(key === 'RewardStatus' ? 'Status' : key, value)
+        }}
+        page={page}
+        turn={go}
+        total={query.data.Total}
+        actions={
+          role >= 10 && tab === 'vouchers'
+            ? (row) => (
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={busy}
+                  onClick={() =>
+                    void act(row.Status === 'enabled' ? 'block' : 'allow', row)
+                  }
+                >
+                  {t(row.Status === 'enabled' ? 'Ops disable' : 'Ops enable')}
+                </Button>
+              )
+            : undefined
+        }
+      />
     </div>
   )
 }

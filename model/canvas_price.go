@@ -68,11 +68,12 @@ type CanvasEstimateRequest struct {
 // CanvasEstimate 返回按版本锁定的金额、积分及余额是否充足。
 type CanvasEstimate struct {
 	CanvasEstimateRequest
-	Revision   int64  `json:"revision"`
-	Multiplier string `json:"multiplier"`
-	Amount     string `json:"amount"`
-	Points     int64  `json:"points,string"`
-	Sufficient bool   `json:"sufficient"`
+	Revision    int64  `json:"revision"`
+	Multiplier  string `json:"multiplier"`
+	Amount      string `json:"amount"`
+	ExactAmount string `json:"exact_amount,omitempty"`
+	Points      int64  `json:"points,string"`
+	Sufficient  bool   `json:"sufficient"`
 }
 
 const maxCanvasPriceRatio = 2048
@@ -84,11 +85,23 @@ var (
 
 // canvasMoney 仅解析非负十进制配置。限制输入长度，拒绝指数、分数、NaN。
 func canvasMoney(value string, positive bool) (*big.Rat, error) {
-	if len(value) > 40 || !canvasDecimal.MatchString(value) {
+	if len(value) > 40 {
+		return nil, ErrPointInput
+	}
+	v, err := canvasComputedAmount(value)
+	if err != nil || positive && v.Sign() == 0 {
+		return nil, ErrPointInput
+	}
+	return v, nil
+}
+
+// canvasComputedAmount 两项最多 40 字符的配置相乘，另含用量及百万分母，内部计算结果可比单项更长。
+func canvasComputedAmount(value string) (*big.Rat, error) {
+	if len(value) > 100 || !canvasDecimal.MatchString(value) {
 		return nil, ErrPointInput
 	}
 	v, ok := new(big.Rat).SetString(value)
-	if !ok || positive && v.Sign() == 0 {
+	if !ok {
 		return nil, ErrPointInput
 	}
 	return v, nil
@@ -255,10 +268,10 @@ func (p CanvasPricing) rate(model, spec string) (CanvasPrice, error) {
 	return generic, nil
 }
 
-// amount 先合计基准乘用量，再乘倍率，最后一次性舍入到八位小数。
-func (p CanvasPrice) amount(u CanvasUsage) (string, error) {
+// amount 按精确十进制计算基准、用量和倍率，中间步骤不截断。
+func (p CanvasPrice) amount(u CanvasUsage) (*big.Rat, error) {
 	if p.validate() != nil || u == (CanvasUsage{}) || u.VideoWithInput != 0 && u.VideoWithoutInput != 0 {
-		return "", ErrPointInput
+		return nil, ErrPointInput
 	}
 	limit := int64(math.MaxInt32 / 2)
 	switch p.Unit {
@@ -271,17 +284,17 @@ func (p CanvasPrice) amount(u CanvasUsage) (string, error) {
 	prices := p.columns()
 	for i, n := range []int64{u.Input, u.Output, u.CacheRead, u.CacheWrite, u.VideoWithInput, u.VideoWithoutInput} {
 		if n < 0 || n > limit {
-			return "", ErrPointInput
+			return nil, ErrPointInput
 		}
 		if n == 0 {
 			continue
 		}
 		if prices[i] == nil {
-			return "", ErrCanvasPrice
+			return nil, ErrCanvasPrice
 		}
 		rate, err := canvasMoney(*prices[i], false)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		total.Add(total, rate.Mul(rate, big.NewRat(n, 1)))
 	}
@@ -290,15 +303,34 @@ func (p CanvasPrice) amount(u CanvasUsage) (string, error) {
 	}
 	multiplier, err := canvasMoney(p.Multiplier, true)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return total.Mul(total, multiplier).FloatString(8), nil
+	return total.Mul(total, multiplier), nil
 }
 
-// canvasUnitPrice 仅会员升档可用精确元价。普通付费批次按整笔实付和含赠总分换算。
+// setAmount 新预扣及其结算用完整十进制金额，旧客户端继续读取八位 amount。
+// 历史冻结没有 exact_amount，必须按原规则结算，避免实扣超出已冻结积分。
+func (e *CanvasEstimate) setAmount(value *big.Rat, exact bool) {
+	e.Amount = value.FloatString(8)
+	e.ExactAmount = ""
+	if exact {
+		precision, _ := value.FloatPrec()
+		e.ExactAmount = value.FloatString(precision)
+	}
+}
+
+// billingAmount 返回与该笔任务预扣版本一致的元价。
+func (e CanvasEstimate) billingAmount() string {
+	if e.ExactAmount != "" {
+		return e.ExactAmount
+	}
+	return e.Amount
+}
+
+// canvasUnitPrice 高精度商品与升档使用原始分数单价，历史批次沿用收款分与含赠总分。
 func canvasUnitPrice(batch PointBatch, freePrice string) (*big.Rat, error) {
 	if batch.PriceRatio != "" {
-		if batch.Source != "member" || batch.PriceCents != 0 || batch.PricePoints != 0 ||
+		if (batch.Source != "member" && batch.Source != "recharge") || batch.PriceCents != 0 || batch.PricePoints != 0 ||
 			len(batch.PriceRatio) > maxCanvasPriceRatio || !canvasRatio.MatchString(batch.PriceRatio) {
 			return nil, ErrCanvasPending
 		}
@@ -330,7 +362,7 @@ type canvasBatchPrice struct {
 
 // canvasCost 顺序抵扣人民币金额，仅最后一批舍入。返回总积分、实际参与批次数和是否足够。
 func canvasCost(amount string, batches []canvasBatchPrice) (int64, int, bool, error) {
-	left, err := canvasMoney(amount, false)
+	left, err := canvasComputedAmount(amount)
 	if err != nil {
 		return 0, 0, false, err
 	}
@@ -364,7 +396,7 @@ func canvasCost(amount string, batches []canvasBatchPrice) (int64, int, bool, er
 // estimate 固定报价版本及覆盖本次任务的原始批次单价，实际用量按同一快照结算。
 func (p CanvasPricing) estimate(in CanvasEstimateRequest, batches []PointBatch) (canvasTerms, error) {
 	var terms canvasTerms
-	// 步骤1：固定本次用量与价格版本，金额以元保留八位。
+	// 步骤1：固定本次用量与价格版本，新单按原始十进制金额计费。
 	if !validChannelModel(in.Model, nil) || len(in.Spec) > 64 || in.Spec != "" && !validChannelModel(in.Spec, nil) {
 		return terms, ErrPointInput
 	}
@@ -387,7 +419,9 @@ func (p CanvasPricing) estimate(in CanvasEstimateRequest, batches []PointBatch) 
 			rates[i] = canvasBatchPrice{BatchID: batch.ID, Source: batch.Source, Points: batch.Remaining, UnitPrice: price.RatString()}
 		}
 	}
-	points, n, enough, err := canvasCost(amount, rates)
+	terms.Estimate = CanvasEstimate{CanvasEstimateRequest: in, Revision: p.Revision, Multiplier: item.Multiplier}
+	terms.Estimate.setAmount(amount, true)
+	points, n, enough, err := canvasCost(terms.Estimate.billingAmount(), rates)
 	if err != nil {
 		return terms, err
 	}
@@ -398,7 +432,7 @@ func (p CanvasPricing) estimate(in CanvasEstimateRequest, batches []PointBatch) 
 		terms.Batches[i].Points = min(left, rates[i].Points)
 		left -= terms.Batches[i].Points
 	}
-	terms.Estimate = CanvasEstimate{CanvasEstimateRequest: in, Revision: p.Revision, Multiplier: item.Multiplier, Amount: amount, Points: points, Sufficient: enough}
+	terms.Estimate.Points, terms.Estimate.Sufficient = points, enough
 	return terms, nil
 }
 

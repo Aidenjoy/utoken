@@ -54,12 +54,20 @@ export const benefits = z.object({
 })
 
 export const cycles = ['year', 'quarter', 'month'] as const
+// 商品金额最多 14 位整数、8 位小数；旧版仅返回整数分。
+export const productAmount = /^\d{1,14}(?:\.\d{1,8})?$/
+const rawPrice = z.string().regex(productAmount).optional()
 const product = z.object({
   id: z.string().regex(/^[a-z0-9_-]{1,64}$/),
   name: z.string().min(1),
   tag: z.string(),
+  description: z.string().optional(),
+  off_sale: z.boolean().optional(),
   kind: z.enum(['pack', 'plan']),
   cycle: z.enum(['once', ...cycles]),
+  price_yuan: rawPrice,
+  original_yuan: rawPrice,
+  renew_yuan: rawPrice,
   price_cents: safeInteger.positive(),
   original_cents: safeInteger.positive(),
   renew_cents: safeInteger.positive().nullable(),
@@ -77,6 +85,7 @@ const product = z.object({
 const products = z
   .object({
     revision: safeInteger,
+    format_version: z.literal(2).default(2),
     items: z.array(product),
   })
   .refine(({ items }) => {

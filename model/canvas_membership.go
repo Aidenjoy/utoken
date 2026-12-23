@@ -22,7 +22,7 @@ func (o canvasOrder) membershipTerm() (CanvasOffer, int64, error) {
 	if o.Kind != "plan" || p.Kind != o.Kind || periods == 0 || p.Periods != periods || p.Days != days ||
 		p.PeriodPoints < 1 || !validLimits(p.PeriodPoints) || p.TotalPoints != periods*p.PeriodPoints ||
 		!validLimits(p.TotalPoints, p.PriceCents) || p.PriceCents < 1 || (!p.Upgrade && p.PriceCents != view.Quote.PayableCents) ||
-		(p.Upgrade && (o.UpgradeSettlement == nil || o.UpgradeFromID <= 0 || o.LockedPrices == nil || o.LockedPrices.Data[p.ID] != p.PriceCents)) ||
+		(p.Upgrade && (o.UpgradeSettlement == nil || o.UpgradeFromID <= 0 || o.LockedPrices == nil || o.LockedPrices.Data[p.ID] != p.salePrice())) ||
 		o.MembershipEnd <= int64(days)*86400 {
 		return CanvasOffer{}, 0, ErrPointConflict
 	}
@@ -107,12 +107,13 @@ func recoverCanvasPeriods(db *gorm.DB, id, now int64) error {
 			due := tx.Session(&gorm.Session{NowFunc: func() time.Time { return at }})
 			cmd := PointCommand{
 				Canvas: true, Action: "grant", Source: "member", RequestKey: fmt.Sprintf("canvas_period_%d_%d", order.ID, period),
-				PriceCents: p.PriceCents, PricePoints: p.TotalPoints, Amount: p.PeriodPoints, CanvasModels: p.Models,
+				Amount: p.PeriodPoints, CanvasModels: p.Models,
 				ExpiresAt: next + canvasPeriodSeconds, Detail: fmt.Sprintf("%s，第%d期", p.Name, period),
 			}
 			if order.UpgradeSettlement != nil && order.UpgradeSettlement.Data.FutureUnitPrice != "" {
-				cmd.PriceCents, cmd.PricePoints = 0, 0
 				cmd.PriceRatio = order.UpgradeSettlement.Data.FutureUnitPrice
+			} else if err := p.setBatchPrice(&cmd); err != nil {
+				return err
 			}
 			result, err := ledgerOn(due).Apply(order.UserID, order.UserID, cmd)
 			if err != nil {

@@ -32,7 +32,7 @@ type canvasOrder struct {
 	NextGrantAt     int64   `gorm:"index:idx_canvas_order_record_next_grant_at"`
 	IsAutoRenew     uint8   `gorm:"not null"`
 	// 开通时一次锁定同周期各档现价。每次升档独立保留收款单、前后关系和实际分配。
-	LockedPrices      *ConfigJSON[map[string]int64] `gorm:"type:text"`
+	LockedPrices      *ConfigJSON[map[string]canvasSalePrice] `gorm:"type:text"`
 	UpgradeFromID     int64
 	ReplacedByID      int64
 	UpgradeSettlement *ConfigJSON[canvasUpgradeSettlement] `gorm:"type:text"`
@@ -71,15 +71,16 @@ func initCanvasShop() error {
 
 // CanvasOrder 只向本人展示订单。托管表单按渠道要求包含商户号，不返回密钥、收款流水或内部发放指令。
 type CanvasOrder struct {
-	OrderID       string               `json:"order_id"`
-	Status        string               `json:"status"`
-	Quote         CanvasPurchaseQuote  `json:"quote"`
-	Method        string               `json:"method"`
-	QRCode        *string              `json:"qr_code"`
-	PaymentForm   *CanvasPaymentForm   `json:"payment_form,omitempty"`
-	UpgradeResult *CanvasUpgradeDetail `json:"upgrade_result,omitempty"`
-	ExpiresAt     int64                `json:"expires_at"`
-	ServerTime    int64                `json:"server_time"`
+	OrderID          string               `json:"order_id"`
+	Status           string               `json:"status"`
+	Quote            CanvasPurchaseQuote  `json:"quote"`
+	Method           string               `json:"method"`
+	QRCode           *string              `json:"qr_code"`
+	PaymentForm      *CanvasPaymentForm   `json:"payment_form,omitempty"`
+	UpgradeUnitRatio string               `json:"upgrade_unit_ratio,omitempty"`
+	UpgradeResult    *CanvasUpgradeDetail `json:"upgrade_result,omitempty"`
+	ExpiresAt        int64                `json:"expires_at"`
+	ServerTime       int64                `json:"server_time"`
 }
 
 // CanvasPaymentForm 沿用桌面易支付 POST 表单。签名仅随本人有效下单请求返回，不持久化。
@@ -167,6 +168,7 @@ func (o canvasOrder) view() (CanvasOrder, error) {
 	out := CanvasOrder{OrderID: strconv.FormatInt(o.ID, 10), Status: o.Status, Method: o.Method, ExpiresAt: o.ExpiresAt, ServerTime: DB.NowFunc().Unix()}
 	if o.UpgradeSettlement != nil {
 		out.UpgradeResult = &o.UpgradeSettlement.Data.Detail
+		out.UpgradeUnitRatio = o.UpgradeSettlement.Data.CurrentUnitPrice
 	}
 	if err := common.UnmarshalJsonStr(o.QuoteSnapshot, &out.Quote); err != nil {
 		return CanvasOrder{}, err
@@ -203,7 +205,10 @@ func canvasMembership(tx *gorm.DB, uid int, now int64) (CanvasMembership, canvas
 		out.Status = "expired"
 		return out, order, nil
 	}
-	out.Status, out.rank, out.AutoRenew = "active", p.Rank, order.IsAutoRenew == 1
+	out.Status, out.Rank, out.AutoRenew = "active", p.Rank, order.IsAutoRenew == 1
+	// 目录与报价用同一会员时钟，剩余差价不足半分的档位直接禁用。
+	start := order.MembershipEnd - int64(p.Days)*86400
+	out.remainingPeriods = p.Periods - (now-start)/canvasPeriodSeconds
 	if order.LockedPrices != nil {
 		out.lockedPrices = order.LockedPrices.Data
 	}

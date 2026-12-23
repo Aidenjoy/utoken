@@ -1,3 +1,4 @@
+import { Calculator, Pencil, Plug, Save } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -6,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { TRY_ON_RATIOS, TRY_ON_SIZES } from '@/features/workbench/constants'
 import { buildImageSize } from '@/lib/image-size'
+import { cn } from '@/lib/utils'
 
 import { BillingOrders } from './BillingOrders'
 import { type Row, useOperation, write } from './lib/api'
@@ -334,9 +336,13 @@ function Configuration({ tab, role, uid, refresh }: Props) {
     }
   }
   return (
-    <section className='space-y-4 wrap-anywhere'>
+    <section className='@container space-y-4 wrap-anywhere'>
       {dialog}
-      {services && <p>{t('Only verified platform accounts are permitted.')}</p>}
+      {services && (
+        <p className='text-muted-foreground text-sm'>
+          {t('Only verified platform accounts are permitted.')}
+        </p>
+      )}
       {canvas && unit === 'token' && (
         <p className='text-sm'>
           {t(
@@ -347,12 +353,25 @@ function Configuration({ tab, role, uid, refresh }: Props) {
       {canEdit && (
         <form
           key={settings?.Revision ?? edit?.ID ?? 'new'}
-          className='bg-card grid gap-4 rounded-xl border p-5 sm:grid-cols-2 lg:grid-cols-3'
+          className='bg-card grid items-end gap-4 rounded-xl border p-4 sm:p-5 @xl:grid-cols-2 @3xl:grid-cols-3'
           onSubmit={(e) => {
             e.preventDefault()
             void submit(e.currentTarget, false)
           }}
         >
+          <h2 className='col-span-full flex flex-wrap items-baseline gap-2 border-b pb-3 font-semibold'>
+            {t(`Ops ${tab}`)}
+            {edit && (
+              <span className='text-muted-foreground text-sm font-normal'>
+                {t('Edit')} · {edit.Code} · v{edit.Revision}
+              </span>
+            )}
+            {settings && (
+              <span className='text-muted-foreground text-xs font-normal'>
+                v{settings.Revision}
+              </span>
+            )}
+          </h2>
           {fields.map((k) => {
             let value = values[k]
             if (k === 'Models') value = edit?.Models?.Data
@@ -361,8 +380,12 @@ function Configuration({ tab, role, uid, refresh }: Props) {
             if (single && k === 'Maximum') value = 1
             if (switches.has(k)) {
               return (
-                <label key={k} className='flex items-center gap-2'>
+                <label
+                  key={k}
+                  className='flex min-h-9 cursor-pointer items-center gap-2 text-sm font-medium'
+                >
                   <input
+                    className='accent-primary size-4 shrink-0'
                     name={k}
                     type='checkbox'
                     defaultChecked={Boolean(value)}
@@ -383,7 +406,13 @@ function Configuration({ tab, role, uid, refresh }: Props) {
             if (numbers.has(k)) type = 'number'
             if (k === 'Key') type = 'password'
             return (
-              <label key={k} className='min-w-0 space-y-1 text-sm'>
+              <label
+                key={k}
+                className={cn(
+                  'grid min-w-0 gap-1.5 text-sm font-medium',
+                  k === 'BlockedModels' && '@3xl:col-span-2'
+                )}
+              >
                 {label}
                 {options[k] ? (
                   <select
@@ -432,6 +461,7 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                   </select>
                 ) : (
                   <Input
+                    className='read-only:bg-muted/50 h-9 font-normal tabular-nums'
                     key={
                       k === 'Spec' || k === 'Maximum'
                         ? business + capability
@@ -460,18 +490,24 @@ function Configuration({ tab, role, uid, refresh }: Props) {
             )
           })}
           {tab === 'price' && (
-            <label className='min-w-0 space-y-1 text-sm'>
+            <label className='grid min-w-0 gap-1.5 text-sm font-medium'>
               {canvas
                 ? t('Preview units or maximum output tokens')
                 : t('Billing Quantity')}
-              <Input name='Quantity' type='number' defaultValue={1} min={1} />
+              <Input
+                className='h-9 font-normal'
+                name='Quantity'
+                type='number'
+                defaultValue={1}
+                min={1}
+              />
             </label>
           )}
-          <label className='min-w-0 space-y-1 text-sm'>
+          <label className='col-span-full grid min-w-0 gap-1.5 border-t pt-4 text-sm font-medium'>
             {t('Reason')}
-            <Input name='Reason' required />
+            <Input className='h-9 font-normal' name='Reason' required />
           </label>
-          <div className='flex flex-wrap items-end gap-2'>
+          <div className='col-span-full flex flex-wrap items-center justify-end gap-2'>
             {tab === 'price' && (
               <Button
                 disabled={busy}
@@ -483,12 +519,10 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                   }
                 }}
               >
+                <Calculator aria-hidden />
                 {t('Preview price')}
               </Button>
             )}
-            <Button type='submit' disabled={busy}>
-              {t('Save configuration')}
-            </Button>
             {edit && (
               <Button
                 type='button'
@@ -506,101 +540,140 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                 {t('Cancel')}
               </Button>
             )}
+            <Button type='submit' disabled={busy}>
+              <Save aria-hidden />
+              {t('Save configuration')}
+            </Button>
           </div>
         </form>
       )}
-      <p aria-live='polite'>{info}</p>
-      {rows.map((r, i) => (
-        <article
-          key={r.ID}
-          className='bg-card flex flex-wrap items-center gap-3 rounded-xl border p-4 text-sm'
-        >
-          <strong>
-            {r.Code} · v{r.Revision}
-          </strong>
-          <span>{t(`Billing ${r.Status}`)}</span>
-          <span>
-            {services
-              ? `${String(r.Name)} ${String(r.Hint)}`
-              : `${t(`Billing ${r.Business}`)} · ${String(r.CanvasMode || r.Capability)} · ${String(r.Model)} · ${String(r.Spec)} · ${String(
-                  r.Price
-                )} / ${t(`Billing ${r.Unit}`)}`}
-          </span>
-          <details>
-            <summary>{t('Details')}</summary>
-            <dl>
-              {(services
-                ? serviceFields
-                : pricingFields(r.Business, r.Capability, r.Unit)
-              )
-                .filter((k) => k !== 'Key')
-                .map((k) => {
-                  let text = String(r[k])
-                  if (k === 'Models') text = r.Models?.Data.join(', ') ?? ''
-                  return (
-                    <div key={k}>
-                      {t(`Billing ${k}`)} · {text}
-                    </div>
-                  )
-                })}
-            </dl>
-            {String(r.CreateTime)} · {String(r.CreateBy)}
-          </details>
-          {canEdit && !rows.slice(0, i).some((x) => x.Code === r.Code) && (
-            <Button
-              variant='outline'
-              onClick={() => {
-                setEdit(r)
-                setPricing({
-                  business: r.Business ?? 'director',
-                  capability: r.Capability ?? 'image',
-                  unit: r.Unit ?? 'call',
-                })
-                pick(r.Service ?? '')
-              }}
-            >
-              {t('Edit')}
-            </Button>
+      <p role='status' className='bg-muted rounded-lg p-3 text-sm empty:hidden'>
+        {info}
+      </p>
+      {!policy && (
+        <div className='bg-card divide-y rounded-xl border'>
+          {!rows.length && (
+            <p className='text-muted-foreground py-12 text-center text-sm'>
+              {t('No records')}
+            </p>
           )}
-          {services && role === 100 && (
-            <Button
-              variant='outline'
-              disabled={busy}
-              onClick={async () => {
-                const confirmed = await confirm({
-                  title: t('Verify connection'),
-                  description: t(
-                    'Contact the upstream catalog? Charges may apply.'
-                  ),
-                  confirmLabel: t('Verify connection'),
-                  rows: [
-                    { label: t('Billing Name'), value: String(r.Name) },
-                    {
-                      label: t('Billing Code'),
-                      value: `${r.Code} · v${r.Revision}`,
-                    },
-                  ],
-                })
-                if (!confirmed) return
-                setBusy(true)
-                try {
-                  const ids = await write(`${base}verify`, {
-                    ID: r.ID,
-                    Confirm: true,
-                  })
-                  show(`${t('Verified models')} ${ids.join(', ')}`)
-                } catch {
-                  toast.error(t('Verification failed'))
-                } finally {
-                  setBusy(false)
-                }
-              }}
+          {rows.map((r, i) => (
+            <article
+              key={r.ID}
+              className={cn(
+                'grid min-w-0 items-center gap-3 p-4 text-sm sm:px-5 @2xl:grid-cols-[minmax(0,1fr)_auto]',
+                edit?.ID === r.ID && 'bg-muted/60'
+              )}
             >
-              {t('Verify connection')}
-            </Button>
-          )}
-        </article>
-      ))}
+              <div className='min-w-0 space-y-1'>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <strong className='font-semibold'>{r.Code}</strong>
+                  <span className='text-muted-foreground text-xs'>
+                    v{r.Revision}
+                  </span>
+                  <span className='bg-muted rounded-md px-2 py-0.5 text-xs'>
+                    {t(`Billing ${r.Status}`)}
+                  </span>
+                </div>
+                <p className='text-muted-foreground'>
+                  {services
+                    ? `${String(r.Name)} ${String(r.Hint)}`
+                    : `${t(`Billing ${r.Business}`)} · ${String(r.CanvasMode || r.Capability)} · ${String(r.Model)} · ${String(r.Spec)} · ${String(
+                        r.Price
+                      )} / ${t(`Billing ${r.Unit}`)}`}
+                </p>
+                <details>
+                  <summary className='w-fit cursor-pointer py-1 font-medium'>
+                    {t('Details')}
+                  </summary>
+                  <dl className='grid gap-3 py-3 @2xl:grid-cols-2 @4xl:grid-cols-3'>
+                    {(services
+                      ? serviceFields
+                      : pricingFields(r.Business, r.Capability, r.Unit)
+                    )
+                      .filter((k) => k !== 'Key')
+                      .map((k) => {
+                        let text = String(r[k] ?? '')
+                        if (k === 'Models') {
+                          text = r.Models?.Data?.join(', ') ?? ''
+                        }
+                        return (
+                          <div key={k}>
+                            <dt className='text-muted-foreground text-xs'>
+                              {t(`Billing ${k}`)}
+                            </dt>
+                            <dd className='mt-1'>{text || '—'}</dd>
+                          </div>
+                        )
+                      })}
+                  </dl>
+                  <p className='text-muted-foreground text-xs'>
+                    {String(r.CreateTime)} · {String(r.CreateBy)}
+                  </p>
+                </details>
+              </div>
+              <div className='flex flex-wrap justify-end gap-2 empty:hidden'>
+                {canEdit &&
+                  !rows.slice(0, i).some((x) => x.Code === r.Code) && (
+                    <Button
+                      variant='outline'
+                      onClick={() => {
+                        setEdit(r)
+                        setPricing({
+                          business: r.Business ?? 'director',
+                          capability: r.Capability ?? 'image',
+                          unit: r.Unit ?? 'call',
+                        })
+                        pick(r.Service ?? '')
+                      }}
+                    >
+                      <Pencil aria-hidden />
+                      {t('Edit')}
+                    </Button>
+                  )}
+                {services && role === 100 && (
+                  <Button
+                    variant='outline'
+                    disabled={busy}
+                    onClick={async () => {
+                      const confirmed = await confirm({
+                        title: t('Verify connection'),
+                        description: t(
+                          'Contact the upstream catalog? Charges may apply.'
+                        ),
+                        confirmLabel: t('Verify connection'),
+                        rows: [
+                          { label: t('Billing Name'), value: String(r.Name) },
+                          {
+                            label: t('Billing Code'),
+                            value: `${r.Code} · v${r.Revision}`,
+                          },
+                        ],
+                      })
+                      if (!confirmed) return
+                      setBusy(true)
+                      try {
+                        const ids = await write(`${base}verify`, {
+                          ID: r.ID,
+                          Confirm: true,
+                        })
+                        show(`${t('Verified models')} ${ids.join(', ')}`)
+                      } catch {
+                        toast.error(t('Verification failed'))
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                  >
+                    <Plug aria-hidden />
+                    {t('Verify connection')}
+                  </Button>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
     </section>
   )
 }

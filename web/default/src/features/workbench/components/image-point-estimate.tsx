@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/popover'
 import { formatPoints } from '@/features/rewards/canvas-api'
 import { api } from '@/lib/api'
+import { formatCanvasYuan } from '@/lib/canvas-money'
 import type { BusinessResponse } from '@/lib/operation-client'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -26,6 +27,7 @@ type Rate = {
 export type RateSheet = { billing_enabled: boolean; items: Rate[] }
 type Quote = {
   amount: string
+  exact_amount?: string
   points: string
   sufficient: boolean
   multiplier: string
@@ -100,7 +102,8 @@ export function ImagePointEstimate({ rates }: { rates: Rate[] }) {
     estimate = (
       <>
         <strong className='break-all tabular-nums'>
-          {formatPoints(query.data.points)} {t('Points')} · ¥{query.data.amount}
+          {formatPoints(query.data.points)} {t('Points')} ·{' '}
+          {formatCanvasYuan(query.data.exact_amount ?? query.data.amount)}
         </strong>
         {!query.data.sufficient && (
           <p className='text-destructive'>{t('Insufficient points')}</p>

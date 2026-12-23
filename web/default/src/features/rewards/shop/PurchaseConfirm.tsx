@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { formatCanvasYuan } from '@/lib/canvas-money'
 
 import { canvasTime, formatPoints, type CanvasMembership } from '../canvas-api'
 import {
@@ -18,6 +19,7 @@ import {
   type Quote,
   type Selection,
   type Upgrade,
+  monthlyPrice,
   shopPost,
   yuan,
 } from './api'
@@ -46,6 +48,7 @@ export function MethodLabel({ method }: { method: string }) {
 // 已履约订单只使用 upgrade_result，避免付款期间追加消费使预计补发量失真。
 export function UpgradeSummary(props: {
   detail: Upgrade
+  unitRatio?: string
   offer: Offer
   member?: CanvasMembership
   previousName?: string
@@ -110,8 +113,10 @@ export function UpgradeSummary(props: {
           {d.bonus_points !== '0' && (
             <p>
               {t('New batch {{amount}} · {{unit}} per point', {
-                amount: `¥${d.batch_amount}`,
-                unit: `¥${d.unit_price}`,
+                amount: props.unitRatio
+                  ? formatCanvasYuan(props.unitRatio, 1, d.bonus_points)
+                  : formatCanvasYuan(d.batch_amount),
+                unit: formatCanvasYuan(props.unitRatio ?? d.unit_price),
               })}
             </p>
           )}
@@ -156,7 +161,7 @@ function QuoteDetails(props: { quote: Quote; member?: CanvasMembership }) {
           <>
             <p>
               {t('Monthly equivalent {{price}}', {
-                price: yuan(o.monthly_cents),
+                price: monthlyPrice(o),
               })}{' '}
               ·{' '}
               {t('{{points}} points every 31 days', {
@@ -195,6 +200,7 @@ function QuoteDetails(props: { quote: Quote; member?: CanvasMembership }) {
       {q.upgrade_detail && (
         <UpgradeSummary
           detail={q.upgrade_detail}
+          unitRatio={q.upgrade_unit_ratio}
           offer={o}
           member={props.member}
         />

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
+import { AlertCircle, RotateCcw } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -126,11 +127,30 @@ function Section<K extends keyof Settings>(
   }, [forbidden, onDenied])
   if (forbidden) return null
   if (!query.data || query.error) {
-    if (query.isFetching) return <p role='status'>{t('Loading...')}</p>
+    if (query.isFetching) {
+      return (
+        <div role='status' className='bg-card space-y-5 rounded-xl border p-5'>
+          <span className='sr-only'>{t('Loading...')}</span>
+          {[0, 1, 2, 3].map((row) => (
+            <div
+              key={row}
+              className='bg-muted h-10 rounded-lg first-of-type:w-1/3 motion-safe:animate-pulse'
+            />
+          ))}
+        </div>
+      )
+    }
     return (
-      <div role='alert' className='flex flex-wrap items-center gap-3'>
-        {t('Unable to load the complete settings. Editing is disabled.')}
+      <div
+        role='alert'
+        className='bg-card flex flex-wrap items-center gap-3 rounded-xl border p-5 text-sm'
+      >
+        <AlertCircle aria-hidden className='text-destructive size-5' />
+        <span className='flex-[1_1_14rem]'>
+          {t('Unable to load the complete settings. Editing is disabled.')}
+        </span>
         <Button variant='outline' onClick={() => void query.refetch()}>
+          <RotateCcw aria-hidden />
           {t('Retry')}
         </Button>
       </div>
@@ -150,7 +170,7 @@ function Section<K extends keyof Settings>(
         )
   }
   return (
-    <section className='bg-card rounded-xl border'>
+    <section className='bg-card @container min-w-0 rounded-xl border'>
       <div key={query.data.revision}>
         {props.editor({
           data: query.data,

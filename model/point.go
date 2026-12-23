@@ -43,7 +43,7 @@ type PointBatch struct {
 	// 购买时的人民币分和覆盖的总积分，保留分子分母，不能用卡面近似单价计费。
 	PriceCents  int64 `json:"-"`
 	PricePoints int64 `json:"-"`
-	// 仅升档批次保存每积分的精确元价（RatString），与整笔金额、积分二选一。
+	// 升档和高精度商品批次保存每积分的精确元价（RatString），与整笔金额、积分二选一。
 	PriceRatio string `json:"-" gorm:"type:text"`
 	// 会员批次独立保留发放时的适用型号，跨期、改价、下架后不再查询当前套餐。
 	CanvasModels *ConfigJSON[[]string] `json:"-" gorm:"type:text"`

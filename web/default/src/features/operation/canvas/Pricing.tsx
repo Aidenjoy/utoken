@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Plus } from 'lucide-react'
+import { Plus, Search } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -7,6 +7,7 @@ import { z } from 'zod'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { formatCanvasYuan } from '@/lib/canvas-money'
 
 import { selectClass } from '../lib/schema'
 import { Field } from './Fields'
@@ -17,6 +18,9 @@ import {
   positiveDecimal,
   type Price,
 } from './schema'
+
+const pricingRow =
+  'grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 @xl:px-5 @3xl:grid-cols-[minmax(0,1.4fr)_minmax(0,.7fr)_minmax(0,2.4fr)_5rem]'
 
 const freePrice = z.object({ free_unit_price: positiveDecimal })
 
@@ -34,7 +38,7 @@ function FreePrice(props: EditorProps<'pricing'>) {
   return (
     <form
       noValidate
-      className='flex flex-wrap items-start gap-3 border-b px-4 py-4 md:px-6'
+      className='flex flex-wrap items-center gap-4 border-b p-4 @xl:p-5'
       onSubmit={handleSubmit((value) =>
         props.confirm(
           { ...props.data, ...value },
@@ -45,15 +49,16 @@ function FreePrice(props: EditorProps<'pricing'>) {
             rows: [
               {
                 label: t('Free point value (CNY per point)'),
-                before: `¥${props.data.free_unit_price}`,
-                value: `¥${value.free_unit_price}`,
+                currency: 'CNY',
+                before: props.data.free_unit_price,
+                value: value.free_unit_price,
               },
             ],
           }
         )
       )}
     >
-      <div className='mr-auto max-w-xl space-y-1'>
+      <div className='min-w-0 flex-[1_1_20rem] space-y-1'>
         <h2 className='font-semibold'>
           {t('Model pricing')}{' '}
           <span className='text-muted-foreground text-xs font-normal'>
@@ -64,18 +69,26 @@ function FreePrice(props: EditorProps<'pricing'>) {
           {t('New pricing only applies to tasks started after publishing.')}
         </p>
       </div>
-      <Field
-        label={t('Free point value (CNY per point)')}
-        inputMode='decimal'
-        error={
-          errors.free_unit_price &&
-          t('Enter a positive decimal of up to 40 characters.')
-        }
-        {...register('free_unit_price')}
-      />
-      <Button className='mt-6' type='submit' disabled={!isDirty}>
-        {t('Save changes')}
-      </Button>
+      <div className='grid w-full min-w-0 items-end gap-2 @xs:grid-cols-[minmax(0,1fr)_auto] @3xl:w-auto'>
+        <Field
+          label={t('Free point value (CNY per point)')}
+          inputMode='decimal'
+          error={
+            errors.free_unit_price &&
+            t('Enter a positive decimal of up to 40 characters.')
+          }
+          {...register('free_unit_price')}
+        />
+        <Button
+          variant='outline'
+          size='lg'
+          className='max-sm:min-h-11'
+          type='submit'
+          disabled={!isDirty}
+        >
+          {t('Save changes')}
+        </Button>
+      </div>
     </form>
   )
 }
@@ -114,17 +127,23 @@ export function Pricing(props: EditorProps<'pricing'>) {
   return (
     <>
       <FreePrice {...props} />
-      <div className='flex flex-wrap items-center gap-3 border-b px-4 py-4 md:px-6'>
-        <Input
-          type='search'
-          className='max-w-sm'
-          aria-label={t('Search models or specifications')}
-          placeholder={t('Search models or specifications')}
-          value={search}
-          onChange={(e) => find(e.target.value)}
-        />
+      <div className='flex flex-wrap items-center gap-3 border-b px-4 py-3 @xl:px-5'>
+        <div className='relative min-w-0 basis-full @2xl:max-w-sm @2xl:flex-[1_1_12rem]'>
+          <Search
+            aria-hidden
+            className='text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2'
+          />
+          <Input
+            type='search'
+            className='h-9 ps-9 max-sm:h-11'
+            aria-label={t('Search models or specifications')}
+            placeholder={t('Search models or specifications')}
+            value={search}
+            onChange={(e) => find(e.target.value)}
+          />
+        </div>
         <select
-          className={`${selectClass} max-w-48`}
+          className={`${selectClass} max-w-48 flex-[1_1_9rem] max-sm:h-11`}
           aria-label={t('Filter by pricing unit')}
           value={unit}
           onChange={(e) => filter(e.target.value)}
@@ -143,7 +162,11 @@ export function Pricing(props: EditorProps<'pricing'>) {
         >
           {visible.length} / {items.length}
         </span>
-        <Button className='ml-auto' onClick={() => edit({})}>
+        <Button
+          className='ms-auto max-w-full whitespace-normal max-sm:min-h-11 @max-md:w-full'
+          size='lg'
+          onClick={() => edit({})}
+        >
           <Plus aria-hidden />
           {t('Add pricing rule')}
         </Button>
@@ -153,32 +176,48 @@ export function Pricing(props: EditorProps<'pricing'>) {
           {t('No results')}
         </p>
       )}
+      {!!visible.length && (
+        <div
+          aria-hidden
+          className={`${pricingRow} bg-muted/60 text-muted-foreground hidden py-2.5 text-xs font-medium @3xl:grid`}
+        >
+          <span>
+            {t('Model ID')} / {t('Specification')}
+          </span>
+          <span>{t('Pricing unit')}</span>
+          <span>{t('Base prices (CNY)')}</span>
+          <span className='text-end'>{t('Actions')}</span>
+        </div>
+      )}
       <ul className='divide-y'>
         {visible.map((row) => {
           const columns = components.filter((key) => row[key] !== null)
           return (
             <li
-              className='hover:bg-muted/40 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 text-sm tabular-nums md:px-6 lg:grid-cols-[minmax(15rem,1.5fr)_minmax(8rem,.6fr)_3fr_auto]'
+              className={`${pricingRow} hover:bg-muted/40 grid py-3 text-sm wrap-anywhere tabular-nums transition-colors`}
               key={JSON.stringify([row.model, row.spec])}
             >
-              <div className='min-w-0 break-words'>
+              <div className='min-w-0'>
                 <h3 className='font-medium'>
                   {row.model}{' '}
-                  <span className='text-primary ml-1'>{row.multiplier}×</span>
+                  <span className='bg-muted ms-1 inline-block max-w-full rounded px-1.5 py-0.5 text-xs'>
+                    <span className='sr-only'>{t('Price multiplier')} </span>
+                    {row.multiplier}×
+                  </span>
                 </h3>
-                <div className='text-muted-foreground text-xs'>
+                <div className='text-muted-foreground mt-0.5 text-xs'>
                   {row.spec || t('Generic')}
-                  <span className='lg:hidden'> · {units[row.unit]}</span>
+                  <span className='@3xl:hidden'> · {units[row.unit]}</span>
                 </div>
               </div>
-              <span className='text-muted-foreground max-lg:hidden'>
+              <span className='text-muted-foreground @max-3xl:hidden'>
                 {units[row.unit]}
               </span>
-              <dl className='grid grid-cols-2 gap-3 [overflow-wrap:anywhere] max-lg:col-span-2 xl:grid-cols-4'>
+              <dl className='grid grid-cols-2 gap-x-3 gap-y-2 @max-3xl:col-span-2 @md:@max-3xl:grid-cols-4 @5xl:grid-cols-4'>
                 {!columns.length && (
                   <div>
                     <dt className='sr-only'>{t('Base prices (CNY)')}</dt>
-                    <dd>{t('Unpriced')}</dd>
+                    <dd className='text-muted-foreground'>{t('Unpriced')}</dd>
                   </div>
                 )}
                 {columns.map((column) => (
@@ -186,13 +225,19 @@ export function Pricing(props: EditorProps<'pricing'>) {
                     <dt className='text-muted-foreground text-xs'>
                       {labels[column]}
                     </dt>
-                    <dd>¥{row[column]}</dd>
+                    <dd
+                      className='wrap-anywhere tabular-nums'
+                      title={row[column] ?? undefined}
+                    >
+                      {formatCanvasYuan(row[column] ?? '')}
+                    </dd>
                   </div>
                 ))}
               </dl>
               <Button
                 variant='outline'
-                className='justify-self-start max-lg:col-start-2 max-lg:row-start-1'
+                className='max-w-full justify-self-end max-sm:min-h-11 @max-3xl:col-start-2 @max-3xl:row-start-1'
+                aria-label={`${t('Edit')} ${row.model} · ${row.spec || t('Generic')}`}
                 onClick={() => edit({ row })}
               >
                 {t('Edit')}

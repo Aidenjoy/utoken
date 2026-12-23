@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
+import { KeyRound, Plus, Save, Trash2 } from 'lucide-react'
 import { useRef } from 'react'
 import { useFieldArray, useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -190,22 +191,38 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
 
   const form = (
     <form
-      className='bg-card rounded-xl border p-5'
+      className='bg-card @container rounded-xl border p-4 wrap-anywhere sm:p-5'
       onSubmit={handleSubmit(submit)}
       autoComplete='off'
     >
       <fieldset className='min-w-0 space-y-5' disabled={isSubmitting}>
-        <legend className='font-semibold'>
-          {t('Epay gateway')} · v{current.Revision}
-        </legend>
-        <p className='text-muted-foreground text-sm'>
-          {t(
-            'Use only test credentials in test environments. Enter HTTPS base URLs without credentials, query strings or fragments.'
-          )}
-        </p>
-        <FieldGroup className='grid gap-4 md:grid-cols-2'>
+        <legend className='sr-only'>{t('Epay gateway')}</legend>
+        <div className='space-y-1'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <h2 className='flex items-center gap-2 text-base font-semibold'>
+              {t('Basic information')}
+              <span className='text-muted-foreground text-xs font-normal tabular-nums'>
+                v{current.Revision}
+              </span>
+            </h2>
+            <label className='flex min-h-8 cursor-pointer items-center gap-2 text-sm font-medium'>
+              <input
+                type='checkbox'
+                className='accent-primary size-4'
+                {...register('Enabled')}
+              />
+              {t('Enable Epay payments')}
+            </label>
+          </div>
+          <p className='text-muted-foreground text-sm'>
+            {t(
+              'Use only test credentials in test environments. Enter HTTPS base URLs without credentials, query strings or fragments.'
+            )}
+          </p>
+        </div>
+        <FieldGroup className='grid gap-4 @xl:grid-cols-2'>
           {fields.map(([name, label]) => (
-            <Field key={name} data-invalid={!!errors[name]}>
+            <Field key={name} className='min-w-0' data-invalid={!!errors[name]}>
               <FieldLabel htmlFor={name}>{label}</FieldLabel>
               <Input
                 id={name}
@@ -215,10 +232,16 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
               />
             </Field>
           ))}
-          <Field>
-            <FieldLabel htmlFor='epay-key'>
-              {t('Epay secret key')} ·{' '}
-              {current.HasKey ? t('Key configured') : t('No key set')}
+          <Field className='min-w-0'>
+            <FieldLabel
+              htmlFor='epay-key'
+              className='flex flex-wrap items-center gap-1.5'
+            >
+              <KeyRound aria-hidden className='text-muted-foreground size-4' />
+              {t('Epay secret key')}
+              <span className='bg-muted rounded-md px-2 text-xs leading-5 font-normal'>
+                {current.HasKey ? t('Key configured') : t('No key set')}
+              </span>
             </FieldLabel>
             <Input
               id='epay-key'
@@ -234,62 +257,77 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
             </p>
           </Field>
         </FieldGroup>
-        <div className='bg-muted/50 space-y-1 rounded-lg p-3 text-sm break-all'>
-          <p>
-            notify_url · {notifyURL ? `${notifyURL}/api/user/epay/notify` : '—'}
-          </p>
-          <p>
-            return_url ·{' '}
+        <dl className='bg-muted/50 grid gap-x-4 gap-y-1 rounded-lg p-3 font-mono text-xs leading-5 @sm:grid-cols-[auto_1fr]'>
+          <dt className='text-muted-foreground'>notify_url</dt>
+          <dd className='select-all'>
+            {notifyURL ? `${notifyURL}/api/user/epay/notify` : '—'}
+          </dd>
+          <dt className='text-muted-foreground'>return_url</dt>
+          <dd className='select-all'>
             {publicURL ? `${publicURL}/wallet?show_history=true` : '—'}
-          </p>
-        </div>
-        <FieldGroup className='gap-3'>
-          {prices.fields.map((tier, index) => (
-            <div
-              key={tier.id}
-              className='grid grid-cols-[1fr_1fr_auto] items-end gap-3'
+          </dd>
+        </dl>
+        <section className='space-y-3 border-y py-5'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <h2 className='flex items-baseline gap-2 font-semibold'>
+              {t('Price tiers')}
+              <span className='text-muted-foreground text-xs font-normal'>
+                {t('{{count}} items', { count: prices.fields.length })}
+              </span>
+            </h2>
+            <Button
+              type='button'
+              variant='outline'
+              onClick={() => prices.append({ points: '', fen: '' })}
             >
-              <Field>
-                <FieldLabel htmlFor={`points-${tier.id}`}>
-                  {t('Points')}
-                </FieldLabel>
-                <Input
-                  id={`points-${tier.id}`}
-                  inputMode='numeric'
-                  required
-                  {...register(`Prices.${index}.points`)}
-                  aria-invalid={!!errors.Prices?.[index]?.points}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor={`fen-${tier.id}`}>
-                  {t('Price (CNY fen)')}
-                </FieldLabel>
-                <Input
-                  id={`fen-${tier.id}`}
-                  inputMode='numeric'
-                  required
-                  {...register(`Prices.${index}.fen`)}
-                  aria-invalid={!!errors.Prices?.[index]?.fen}
-                />
-              </Field>
-              <Button
-                variant='outline'
-                type='button'
-                onClick={() => prices.remove(index)}
+              <Plus aria-hidden />
+              {t('Add price tier')}
+            </Button>
+          </div>
+          <FieldGroup className='grid gap-x-8 gap-y-3 @3xl:grid-cols-2'>
+            {prices.fields.map((tier, index) => (
+              <div
+                key={tier.id}
+                className='grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2 tabular-nums'
               >
-                {t('Remove')}
-              </Button>
-            </div>
-          ))}
-          <Button
-            className='w-fit'
-            type='button'
-            variant='outline'
-            onClick={() => prices.append({ points: '', fen: '' })}
-          >
-            {t('Add price tier')}
-          </Button>
+                <Field>
+                  <FieldLabel htmlFor={`points-${tier.id}`}>
+                    {t('Points')}
+                  </FieldLabel>
+                  <Input
+                    id={`points-${tier.id}`}
+                    inputMode='numeric'
+                    required
+                    {...register(`Prices.${index}.points`)}
+                    aria-invalid={!!errors.Prices?.[index]?.points}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor={`fen-${tier.id}`}>
+                    {t('Price (CNY fen)')}
+                  </FieldLabel>
+                  <Input
+                    id={`fen-${tier.id}`}
+                    inputMode='numeric'
+                    required
+                    {...register(`Prices.${index}.fen`)}
+                    aria-invalid={!!errors.Prices?.[index]?.fen}
+                  />
+                </Field>
+                <Button
+                  variant='ghost'
+                  className='text-muted-foreground hover:text-destructive'
+                  type='button'
+                  size='icon'
+                  title={t('Remove')}
+                  aria-label={`${t('Remove')} · ${t('Price tiers')} ${index + 1}`}
+                  onClick={() => prices.remove(index)}
+                >
+                  <Trash2 aria-hidden />
+                </Button>
+              </div>
+            ))}
+          </FieldGroup>
           {errors.Prices && (
             <p role='alert' className='text-destructive text-sm'>
               {t(
@@ -297,23 +335,18 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
               )}
             </p>
           )}
-        </FieldGroup>
-        <div className='flex flex-wrap gap-4 text-sm'>
-          <label className='flex items-center gap-2'>
-            <input type='checkbox' {...register('Enabled')} />
-            {t('Enable Epay payments')}
-          </label>
-          <label className='flex items-center gap-2'>
-            <input
-              type='checkbox'
-              required={enabled}
-              {...register('Compliance')}
-            />
-            {t(
-              'I confirm that this payment setup meets the compliance requirements (v1).'
-            )}
-          </label>
-        </div>
+        </section>
+        <label className='flex min-h-8 cursor-pointer items-center gap-2 text-sm'>
+          <input
+            className='accent-primary size-4 shrink-0'
+            type='checkbox'
+            required={enabled}
+            {...register('Compliance')}
+          />
+          {t(
+            'I confirm that this payment setup meets the compliance requirements (v1).'
+          )}
+        </label>
         <Field>
           <FieldLabel htmlFor='epay-reason'>{t('Reason')}</FieldLabel>
           <Input
@@ -331,9 +364,12 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
               )}
           </p>
         )}
-        <Button type='submit' disabled={isSubmitting}>
-          {t('Save changes')}
-        </Button>
+        <div className='flex justify-end'>
+          <Button type='submit' disabled={isSubmitting}>
+            <Save aria-hidden />
+            {t('Save changes')}
+          </Button>
+        </div>
       </fieldset>
     </form>
   )

@@ -34,6 +34,7 @@ import {
 import useDialogState from '@/hooks/use-dialog'
 import { useUserDisplay } from '@/hooks/use-user-display'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
+import { canAccessOperations } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 const avatarFallbackClassName = 'font-semibold text-white'
@@ -86,18 +87,26 @@ export function ProfileDropdown() {
 
           <DropdownMenuSeparator />
 
-          <DropdownMenuItem onClick={() => navigate({ to: '/rewards', search: { tab: 'points' } })}>
+          <DropdownMenuItem
+            onClick={() =>
+              navigate({ to: '/rewards', search: { tab: 'points' } })
+            }
+          >
             {t('Points details')}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => navigate({ to: '/rewards' })}>
             {t('Rewards center')}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => navigate({ to: '/rewards', search: { tab: 'history' } })}>
+          <DropdownMenuItem
+            onClick={() =>
+              navigate({ to: '/rewards', search: { tab: 'history' } })
+            }
+          >
             {t('Reward updates')}
           </DropdownMenuItem>
-          {user && [5, 10, 100].includes(user.role) && (
-            <DropdownMenuItem onClick={() => navigate({ to: "/operation" })}>
-              {t("Operations")}
+          {canAccessOperations(user?.role) && (
+            <DropdownMenuItem onClick={() => navigate({ to: '/operation' })}>
+              {t('Operations')}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem onClick={() => navigate({ to: '/profile' })}>
