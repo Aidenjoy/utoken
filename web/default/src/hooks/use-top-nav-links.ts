@@ -90,12 +90,12 @@ export function useTopNavLinks(): TopNavLink[] {
     links.push({ title: t('Models'), href: '/pricing', requiresAuth })
   }
 
-  // 文档 — 原「教程」一级菜单提升为直链，统一命名为「文档」。
+  // 站内 API 文档与可选的外部文档分开标注。
   // 联系客服不在此列，改由各页头/页脚独立渲染的 SupportPopover 弹窗承载。
-  links.push({ title: t('Docs'), href: '/docs' })
+  links.push({ title: t('footer.columns.docs.links.apiDocs'), href: '/docs' })
 
   // 外部文档链接 — 仅在后台配置了外部 docsLink 时追加，避免出现重复的 /docs 菜单。
-  if (modules?.docs === true && docsLink) {
+  if (modules?.docs === true && docsLink && docsLink !== '/docs') {
     links.push({ title: t('Docs'), href: docsLink, external: true })
   }
 

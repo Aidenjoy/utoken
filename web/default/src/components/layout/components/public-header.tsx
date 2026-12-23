@@ -145,9 +145,21 @@ export function PublicHeader(props: PublicHeaderProps) {
   }, [])
 
   useEffect(() => {
-    document.body.style.overflow = mobileOpen ? 'hidden' : ''
+    if (!mobileOpen) return
+
+    const desktop = window.matchMedia('(min-width: 64rem)')
+    const close = () => setMobileOpen(false)
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close()
+    }
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    desktop.addEventListener('change', close)
+    document.addEventListener('keydown', onKeyDown)
     return () => {
-      document.body.style.overflow = ''
+      document.body.style.overflow = overflow
+      desktop.removeEventListener('change', close)
+      document.removeEventListener('keydown', onKeyDown)
     }
   }, [mobileOpen])
 
@@ -287,7 +299,7 @@ export function PublicHeader(props: PublicHeaderProps) {
             )}
 
             {/* Desktop nav */}
-            <div className='hidden items-center gap-0.5 sm:flex'>
+            <div className='ms-auto hidden items-center gap-0.5 lg:flex'>
               {links.map((link) => {
                 const isActive = pathname === link.href
                 if (link.external) {
@@ -340,7 +352,8 @@ export function PublicHeader(props: PublicHeaderProps) {
                 showNotifications) && (
                 <div className={cn('mx-2 h-4 w-px', navDividerClass)} />
               )}
-
+            </div>
+            <div className='flex items-center gap-2 sm:gap-0.5'>
               {showLanguageSwitcher && <LanguageSwitcher />}
               {showThemeSwitch && <ThemeSwitch />}
               {showNotifications && (
@@ -357,24 +370,29 @@ export function PublicHeader(props: PublicHeaderProps) {
               )}
 
               {showAuthButtons && (
-                <>
-                  <div className={cn('mx-1 h-4 w-px', navDividerClass)} />
+                <div
+                  className={cn(
+                    'items-center',
+                    isAuthenticated ? 'flex' : 'hidden sm:flex'
+                  )}
+                >
+                  <div
+                    className={cn(
+                      'mx-1 hidden h-4 w-px sm:block',
+                      navDividerClass
+                    )}
+                  />
                   {authControl}
-                </>
+                </div>
               )}
-            </div>
 
-            {/* Mobile: compact actions + hamburger */}
-            <div className='flex items-center gap-2 sm:hidden'>
-              {showThemeSwitch && <ThemeSwitch />}
-              {showAuthButtons && !loading && isAuthenticated && (
-                <ProfileDropdown />
-              )}
               <Button
                 type='button'
                 variant='ghost'
                 size='icon'
-                className='size-9'
+                className='size-9 lg:hidden'
+                aria-expanded={mobileOpen}
+                aria-controls='public-mobile-menu'
                 onClick={() => setMobileOpen((v) => !v)}
                 aria-label={t('Toggle navigation menu')}
               >
@@ -406,8 +424,10 @@ export function PublicHeader(props: PublicHeaderProps) {
 
       {/* Mobile full-screen overlay */}
       <div
+        id='public-mobile-menu'
+        inert={!mobileOpen}
         className={cn(
-          'bg-background/98 fixed inset-0 z-40 backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] sm:pointer-events-none sm:hidden',
+          'bg-background/98 fixed inset-0 z-40 backdrop-blur-2xl transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] lg:hidden',
           mobileOpen
             ? 'pointer-events-auto opacity-100'
             : 'pointer-events-none opacity-0'
