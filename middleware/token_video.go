@@ -12,7 +12,7 @@ import (
 )
 
 // validateVideoTokenRequest 保证视频 Key 的模型和 4K 档位不能在调用时被绕过。
-// 存量空类型 Key 返回 nil，继续沿用原有锁渠道行为。
+// 通用 Key 不额外限制视频模型和档位，分发层根据渠道绑定情况决定是否自动选路。
 func validateVideoTokenRequest(c *gin.Context, modelName, resolution string) error {
 	keyType := c.GetString("token_key_type")
 	if keyType == "" {

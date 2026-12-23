@@ -371,9 +371,7 @@ func ChannelSupportsResolution(channelId int, modelName string, resolution strin
 	return dto.ResolutionSupported(channel.GetSetting().ResolutionBlacklist, modelName, res)
 }
 
-// filterChannelsByRequestPath restricts candidates by request path. Only Advanced
-// Custom (type 58) channels are path-checked: they are kept only when one of their
-// configured routes matches requestPath. All other channel types always pass.
+// filterChannelsByRequestPath 在缓存选路时按万相官方协议或自定义渠道路径过滤候选。
 // When requestPath is empty (non-relay callers) filtering is skipped.
 // Caller must hold channelSyncLock (read lock). The cached slice is never mutated.
 func filterChannelsByRequestPath(channels []int, requestPath string) []int {
@@ -383,6 +381,12 @@ func filterChannelsByRequestPath(channels []int, requestPath string) []int {
 	filtered := make([]int, 0, len(channels))
 	for _, channelId := range channels {
 		channel, ok := channelsIDM[channelId]
+		if requestPath == constant.WanVideoSubmitPath {
+			if channel.SupportsWanVideoSubmit() {
+				filtered = append(filtered, channelId)
+			}
+			continue
+		}
 		if !ok {
 			// keep it so the downstream consistency error is raised as before
 			filtered = append(filtered, channelId)

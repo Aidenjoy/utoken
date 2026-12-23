@@ -62,6 +62,7 @@ func agentModelForbidden(c *gin.Context, modelName string) bool {
 	return true
 }
 
+// Distribute 根据请求模型、分组和密钥权限选择渠道，写入转发上下文；校验失败时中止请求。
 func Distribute() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		var channel *model.Channel
@@ -172,21 +173,25 @@ func Distribute() func(c *gin.Context) {
 					requiredResolution = ExtractRequestedResolution(c)
 				}
 
-				// asset:// 素材引用：素材 ID 只在注册它的渠道上游有效，
-				// 命中时强制锁定到素材所属渠道，跳过亲和性与随机选择。
-				// 智能素材（yun- 引用）在此处解析、同步并改写为真实上游 ID。
+				autoRouteVideoKey := false
 				if isVideoSubmitPath(c.Request.URL.Path) && c.Request.Method == http.MethodPost {
+					// 步骤1：仅未绑定的通用 Key 可自动选路，视频专用 Key 仍须通过模型、档位和绑定校验。
+					boundChannelId := 0
 					if c.GetInt("token_id") > 0 {
-						// B端视频 Key 使用创建时保存的渠道快照，并严格校验模型和 4K 档位。
 						if validationErr := validateVideoTokenRequest(c, modelRequest.Model, requiredResolution); validationErr != nil {
 							abortWithOpenAiMessage(c, http.StatusBadRequest, validationErr.Error())
 							return
 						}
-						boundChannelId := c.GetInt("token_channel_id")
-						if boundChannelId <= 0 {
+						boundChannelId = c.GetInt("token_channel_id")
+						autoRouteVideoKey = c.GetString("token_key_type") == "" && boundChannelId == 0
+						if boundChannelId <= 0 && !autoRouteVideoKey {
 							abortWithOpenAiMessage(c, http.StatusBadRequest, service.ErrTokenChannelBindingRequired.Error())
 							return
 						}
+					}
+
+					// 步骤2：已绑定的 Key 始终锁定原渠道，渠道不可用时不能自动改派。
+					if boundChannelId > 0 {
 						boundChannel, boundGroup, lockErr := selectAssetLockedChannel(c, boundChannelId, modelRequest.Model, usingGroup)
 						if lockErr != nil {
 							abortWithOpenAiMessage(c, http.StatusBadRequest, lockErr.Error())
@@ -201,8 +206,7 @@ func Distribute() func(c *gin.Context) {
 						common.SysLog(fmt.Sprintf("[TokenChannel] request bound to channel %d (group=%s, model=%s, user=%d, token=%d)",
 							channel.Id, selectGroup, modelRequest.Model, c.GetInt("id"), c.GetInt("token_id")))
 					} else {
-						// C端 playground（会话，无 Key）：沿用素材锁定 / 智能素材路由；
-						// 无素材锁定时尊重用户显式指定的渠道（渠道选择器）。
+						// 未绑定通用 Key 和体验页都先校验素材归属，引用的素材锁定本次请求及重试。
 						lockedChannelId, lockErr := ResolveAssetLockedChannelId(c, c.GetInt("id"), modelRequest.Model, usingGroup, requiredResolution, playgroundChannelId)
 						if lockErr != nil {
 							abortWithOpenAiMessage(c, http.StatusBadRequest, lockErr.Error())
@@ -212,6 +216,15 @@ func Distribute() func(c *gin.Context) {
 							channel, selectGroup, lockErr = selectAssetLockedChannel(c, lockedChannelId, modelRequest.Model, usingGroup)
 							if lockErr != nil {
 								abortWithOpenAiMessage(c, http.StatusBadRequest, lockErr.Error())
+								return
+							}
+							// 素材已锁定渠道，不再经过自动选路的协议和分辨率过滤。
+							if autoRouteVideoKey && c.Request.URL.Path == constant.WanVideoSubmitPath && !channel.SupportsWanVideoSubmit() {
+								abortWithOpenAiMessage(c, http.StatusBadRequest, "引用素材所属渠道不支持万相官方视频接口")
+								return
+							}
+							if autoRouteVideoKey && !model.ChannelSupportsResolution(lockedChannelId, modelRequest.Model, requiredResolution) {
+								abortWithOpenAiMessage(c, http.StatusBadRequest, fmt.Sprintf("引用素材所属渠道不支持模型 %s 的 %s 分辨率", modelRequest.Model, requiredResolution))
 								return
 							}
 							common.SetContextKey(c, constant.ContextKeyRequestPinnedChannelId, channel.Id)
@@ -255,7 +268,8 @@ func Distribute() func(c *gin.Context) {
 						channel.Id, selectGroup, modelRequest.Model, c.GetInt("id")))
 				}
 
-				if channel == nil {
+				// 步骤3：未锁定素材的通用 Key 直接按分辨率、优先级和权重选路，避免亲和缓存跳过能力过滤。
+				if channel == nil && !autoRouteVideoKey {
 					if preferredChannelID, found := service.GetPreferredChannelByAffinity(c, modelRequest.Model, usingGroup); found {
 						affinityUsable := false
 						preferred, err := model.CacheGetChannel(preferredChannelID)
@@ -317,6 +331,10 @@ func Distribute() func(c *gin.Context) {
 						}
 						abortWithOpenAiMessage(c, http.StatusServiceUnavailable, i18n.T(c, i18n.MsgDistributorNoAvailableChannel, map[string]any{"Group": usingGroup, "Model": modelRequest.Model}), types.ErrorCodeModelNotFound)
 						return
+					}
+					if autoRouteVideoKey {
+						common.SysLog(fmt.Sprintf("[TokenChannel] auto-selected video channel %d (group=%s, model=%q, resolution=%q, user=%d, token=%d)",
+							channel.Id, selectGroup, modelRequest.Model, requiredResolution, c.GetInt("id"), c.GetInt("token_id")))
 					}
 				}
 			}
@@ -559,7 +577,7 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 			modelRequest.Model = getTaskOriginModelName(c)
 		}
 		c.Set("relay_mode", relayMode)
-	} else if strings.HasPrefix(c.Request.URL.Path, "/api/v1/services/aigc/video-generation/video-synthesis") ||
+	} else if strings.HasPrefix(c.Request.URL.Path, constant.WanVideoSubmitPath) ||
 		strings.HasPrefix(c.Request.URL.Path, "/api/v1/tasks/") {
 		// 阿里 DashScope 万相官方协议透传路径：提交从请求体提取模型；
 		// 单任务查询从当前用户任务回填模型，不重新选路。

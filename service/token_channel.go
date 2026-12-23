@@ -8,8 +8,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 )
 
-// ErrTokenChannelBindingRequired 是 B 端密钥未绑定渠道时，视频生成与素材上传统一返回的错误。
-// 产品约定：B 端 Key 必须锁定一个渠道（可控路由），未绑定的 Key 直接报错而非回落平台默认路由。
+// ErrTokenChannelBindingRequired 用于视频专用 Key 缺少绑定渠道，或未绑定的 Key 请求注册素材。
+// 通用 Key 提交视频时可以自动选路，素材注册仍须绑定渠道。
 var ErrTokenChannelBindingRequired = errors.New("当前密钥未绑定渠道，请联系管理员绑定渠道后再使用")
 
 // ValidateTokenBindChannel 在超管为密钥绑定/解绑渠道时校验目标渠道是否可用。

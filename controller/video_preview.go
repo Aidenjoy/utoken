@@ -76,7 +76,7 @@ func PreviewVideoChannel(c *gin.Context) {
 	if hasKey && c.GetInt("token_channel_id") > 0 {
 		result.Source = "bound"
 	} else if hasKey {
-		// 通用 Key 可以预估渠道，但未绑定前不能用它注册素材或提交方舟视频。
+		// binding_required 提示注册素材前仍须绑定渠道，通用 Key 提交视频时可自动选路。
 		result.BindingRequired = true
 	}
 	var other dto.ChannelOtherSettings

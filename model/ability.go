@@ -151,10 +151,14 @@ func pickAbilityChannelID(abilities []Ability, retry int) (int, error) {
 	return 0, nil
 }
 
-// filterAbilitiesByRequestPath restricts candidates by request path for the DB
-// (non-memory-cache) selection path. Only Advanced Custom (type 58) channels are
-// path-checked: kept only when one of their routes matches requestPath; all other
-// channel types always pass. When requestPath is empty, filtering is skipped.
+// SupportsWanVideoSubmit 判断启用渠道能否接收 DashScope 官方视频请求。
+// 与 relay.resolveTaskPlatform 一致，Ali 渠道在该入口也使用 WanNative 适配器。
+func (channel *Channel) SupportsWanVideoSubmit() bool {
+	return channel != nil && channel.Status == common.ChannelStatusEnabled &&
+		(channel.Type == constant.ChannelTypeAli || channel.Type == constant.ChannelTypeWanNative)
+}
+
+// filterAbilitiesByRequestPath 在数据库选路时按万相官方协议或自定义渠道路径过滤候选。
 func filterAbilitiesByRequestPath(abilities []Ability, requestPath string) []Ability {
 	if requestPath == "" || len(abilities) == 0 {
 		return abilities
@@ -172,8 +176,22 @@ func filterAbilitiesByRequestPath(abilities []Ability, requestPath string) []Abi
 
 	var channels []*Channel
 	if err := DB.Where("id IN ?", channelIds).Find(&channels).Error; err != nil {
+		if requestPath == constant.WanVideoSubmitPath {
+			common.SysError("failed to check Wan video channels: " + err.Error())
+			return nil
+		}
 		// On error, fall back to unfiltered candidates to avoid blocking selection
 		return abilities
+	}
+
+	if requestPath == constant.WanVideoSubmitPath {
+		eligible := make(map[int]bool, len(channels))
+		for _, channel := range channels {
+			eligible[channel.Id] = channel.SupportsWanVideoSubmit()
+		}
+		return lo.Filter(abilities, func(ability Ability, _ int) bool {
+			return eligible[ability.ChannelId]
+		})
 	}
 
 	advancedConfigs := make(map[int]*dto.AdvancedCustomConfig)

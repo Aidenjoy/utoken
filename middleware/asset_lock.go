@@ -91,7 +91,8 @@ func (e *AssetLockError) Error() string {
 // ResolveAssetLockedChannelId 读取原始请求体并解析 asset:// 引用：
 // 返回应锁定的渠道 ID；无引用返回 0, nil；校验失败返回已 i18n 的错误。
 //
-// 引用分两类：
+// 未绑定通用 Key 只能引用本人已注册的渠道素材，提交视频不能触发素材上传。
+// 体验页引用分两类：
 //   - 智能素材（asset-<时间戳>-sm<三位数字>，兼容旧版 yun- 前缀）：按 modelName ×
 //     候选分组解析源素材，挑选渠道、必要时现场同步，并把 body 中的智能引用改写为
 //     真实上游素材 ID；
@@ -115,9 +116,10 @@ func ResolveAssetLockedChannelId(c *gin.Context, userId int, modelName string, u
 		return 0, nil
 	}
 
+	allowSmartSync := c.GetInt("token_id") <= 0
 	var smartRefs, upstreamRefs []string
 	for _, id := range assetIDs {
-		if service.IsSmartAssetRef(id) {
+		if allowSmartSync && service.IsSmartAssetRef(id) {
 			smartRefs = append(smartRefs, id)
 		} else {
 			upstreamRefs = append(upstreamRefs, id)
@@ -141,7 +143,10 @@ func ResolveAssetLockedChannelId(c *gin.Context, userId int, modelName string, u
 			}
 			return 0, validateErr
 		}
-		if requiredResolution != "" && !model.ChannelSupportsResolution(channelId, modelName, requiredResolution) {
+		if !allowSmartSync && channelId <= 0 {
+			return 0, translateAssetLockError(c, &AssetLockError{Kind: AssetLockNotFound, Asset: upstreamRefs[0]})
+		}
+		if allowSmartSync && requiredResolution != "" && !model.ChannelSupportsResolution(channelId, modelName, requiredResolution) {
 			fallbackChannelId, fallbackErr := fallbackToResolutionCapableChannel(
 				c, userId, upstreamRefs, modelName, usingGroup, requiredResolution, channelId, preferredChannelId)
 			if fallbackErr != nil {
@@ -327,7 +332,7 @@ func isVideoSubmitPath(path string) bool {
 	return strings.HasPrefix(path, "/pg/video/generations") ||
 		strings.HasPrefix(path, "/v1/video/generations") ||
 		strings.HasPrefix(path, "/api/v3/contents/generations/tasks") ||
-		strings.HasPrefix(path, "/api/v1/services/aigc/video-generation/video-synthesis")
+		strings.HasPrefix(path, constant.WanVideoSubmitPath)
 }
 
 // preflightAssetRefsForChannel 在转发前确认请求体引用的素材在目标渠道已就绪。

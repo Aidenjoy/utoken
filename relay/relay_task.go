@@ -150,7 +150,7 @@ func resolveTaskPlatform(c *gin.Context) constant.TaskPlatform {
 		platform = GetTaskPlatform(c)
 	}
 	if platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeAli)) &&
-		strings.HasPrefix(c.Request.URL.Path, "/api/v1/services/aigc/video-generation/video-synthesis") {
+		strings.HasPrefix(c.Request.URL.Path, constant.WanVideoSubmitPath) {
 		return constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeWanNative))
 	}
 	return platform
