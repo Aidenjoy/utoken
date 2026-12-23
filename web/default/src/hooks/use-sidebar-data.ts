@@ -43,9 +43,10 @@ import type { SidebarData } from '@/components/layout/types'
 import { canAccessOperations } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
-/** 主菜单与命令搜索共用入口，普通创作账号沿用原菜单。 */
+/** 主菜单与命令搜索共用账户分组，只有运营角色可见末尾的工作台入口。 */
 export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
+  const role = useAuthStore((s) => s.auth.user?.role)
 
   const navGroups: SidebarData['navGroups'] = [
     {
@@ -171,19 +172,18 @@ export function useSidebarData(): SidebarData {
           url: '/director/source-assets',
           icon: FolderOpen,
         },
+        ...(canAccessOperations(role)
+          ? [
+              {
+                title: t('Operations'),
+                url: '/operation',
+                icon: LayoutDashboard,
+              },
+            ]
+          : []),
       ],
     },
   ]
 
-  const role = useAuthStore((s) => s.auth.user?.role)
-  if (canAccessOperations(role)) {
-    navGroups.unshift({
-      id: 'operations',
-      title: t('Management'),
-      items: [
-        { title: t('Operations'), url: '/operation', icon: LayoutDashboard },
-      ],
-    })
-  }
   return { navGroups }
 }

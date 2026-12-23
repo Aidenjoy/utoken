@@ -34,11 +34,11 @@ import {
 import useDialogState from '@/hooks/use-dialog'
 import { useUserDisplay } from '@/hooks/use-user-display'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
-import { canAccessOperations } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 const avatarFallbackClassName = 'font-semibold text-white'
 
+/** 头像菜单只保留个人账户相关操作，运营入口由左侧主菜单提供。 */
 export function ProfileDropdown() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -104,11 +104,6 @@ export function ProfileDropdown() {
           >
             {t('Reward updates')}
           </DropdownMenuItem>
-          {canAccessOperations(user?.role) && (
-            <DropdownMenuItem onClick={() => navigate({ to: '/operation' })}>
-              {t('Operations')}
-            </DropdownMenuItem>
-          )}
           <DropdownMenuItem onClick={() => navigate({ to: '/profile' })}>
             <User className='size-4' />
             {t('Profile')}
