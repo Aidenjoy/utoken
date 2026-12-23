@@ -174,8 +174,8 @@ func ReadProtocol(r *http.Request, path string, points, channel bool) (ProtocolI
 		if p.Kind == "text" || p.Kind == "audio" || params["boundary"] == "" || p.parseForm(params["boundary"], points, channel) != nil {
 			return p, errProtocol
 		}
-		// 不允许在无法改写的表单中跳过素材归属检查。
-		if bytes.Contains(p.Body, []byte("asset://")) {
+		// 受管视频会把表单转换为可逐项校验的方舟 JSON。原样转发的表单仍禁止携带素材引用。
+		if (!channel || p.Kind != "video") && bytes.Contains(p.Body, []byte("asset://")) {
 			return p, errProtocol
 		}
 	case "application/json", "":

@@ -299,11 +299,15 @@ func reserveConsumptionOn(tx *gorm.DB, c *BillingConfig, uid int, in ConsumeRequ
 		return offer, o, err
 	}
 	if !submit && !canvas {
-		result, err := ledgerOn(tx).Apply(uid, uid, PointCommand{Action: "balance"})
-		if err != nil {
+		if _, err := ledgerOn(tx).Apply(uid, uid, PointCommand{Action: "balance"}); err != nil {
 			return offer, o, err
 		}
-		if result.Balance < amount {
+		// 旧报价与实际冻结只可使用旧来源，画布礼赠和购买余额不能掩盖不足。
+		var available int64
+		if err := legacyPointBatches(tx, uid).Select("COALESCE(SUM(remaining),0)").Scan(&available).Error; err != nil {
+			return offer, o, err
+		}
+		if available < amount {
 			return offer, o, ErrPointBalance
 		}
 		return offer, o, nil

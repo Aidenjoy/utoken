@@ -22,6 +22,7 @@ import (
 
 // ChannelServiceID 是站点唯一渠道的保留编号，兼容已有正整数服务选择器和任务记录。
 const (
+	defaultChannelURL = "https://token.yundashi.com"
 	channelOption     = "CreativeUpstreamChannelV1"
 	ChannelServiceID  = modelclient.ChannelServiceID
 	channelVideoModel = "doubao-seedance-2.0"
@@ -29,8 +30,9 @@ const (
 
 var (
 	channelAlias      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$`)
+	channelVideo4K    = regexp.MustCompile(`(?i)(^|[-_./:])(4k|2160p|3840x2160|2160x3840)([-_./:]|$)`)
 	channelKinds      = []string{modelclient.CategoryText, modelclient.CategoryImage, modelclient.CategoryVideo}
-	ErrChannelConfig  = errors.New("请检查渠道名称、地址和密钥。不同类别须使用不同密钥，更换地址请重新配置密钥")
+	ErrChannelConfig  = errors.New("请检查渠道名称、地址和统一密钥，更换地址请重新配置密钥")
 	ErrChannelMapping = errors.New("模型映射须从本地别名指向已获取的上游模型，请检查别名或已下架的目标")
 	ErrChannelCatalog = errors.New("未能获取该类模型，请检查上游地址、密钥及 /v1/models 接口，原清单已保留")
 	ErrChannelSize    = errors.New("渠道配置或模型清单过大，未覆盖原配置")
@@ -45,9 +47,8 @@ type ChannelFields struct {
 	ModelMapping          map[string]string
 }
 
-// ChannelCatalog 记录对应凭据下获取的模型，不代表生成授权。
+// ChannelCatalog 只记录能力目录及版本，密钥状态由渠道统一维护。
 type ChannelCatalog struct {
-	HasKey            bool
 	Models            []string
 	SyncedAt          int64
 	CredentialVersion int
@@ -57,14 +58,17 @@ type ChannelCatalog struct {
 type ChannelView struct {
 	ChannelFields
 	Revision int64
+	HasKey   bool
+	NeedsKey bool
 	Catalogs map[string]ChannelCatalog
 }
 
-// ChannelChange 使用单一修订号保护整套配置，客户端只提交要替换的密钥。
+// ChannelChange 使用单一修订号保护整套配置，Key 留空表示同地址继续使用统一密钥。
 type ChannelChange struct {
 	ChannelFields
 	Revision                    int64
-	Keys                        map[string]string
+	Key                         string
+	LegacyKeys                  json.RawMessage `json:"Keys,omitempty"` // 识别旧版表单，避免误报换钥成功
 	Category, Reason, RequestID string
 	Confirm                     bool
 }
@@ -72,28 +76,39 @@ type ChannelChange struct {
 // channelRecord 只用于加密存储，不得直接返回给客户端或传入审计。
 type channelRecord struct {
 	ChannelView
-	Keys map[string]string
+	Key        string
+	LegacyKeys map[string]string `json:"Keys,omitempty"` // 仅解码旧配置，禁止作为新请求的凭据
 }
 
-// initialChannel 仅在数据库从未保存配置时读取启动环境。初始密钥只能发往云大师。
+// initialChannel 仅从本机配置读取统一密钥，固定发往默认云大师地址。
 func initialChannel() (channelRecord, error) {
-	record := channelRecord{Keys: make(map[string]string)}
-	record.Name, record.BaseURL = "云大师", "https://token.yundashi.com"
-	record.Catalogs = make(map[string]ChannelCatalog)
-	for _, kind := range channelKinds {
-		key := os.Getenv("YUNDASHI_" + strings.ToUpper(kind) + "_KEY")
-		if key == "" {
-			record.Catalogs[kind] = ChannelCatalog{}
-			continue
-		}
-		if !validChannelKey(key) || slices.Contains(slices.Collect(maps.Values(record.Keys)), key) {
-			return channelRecord{}, ErrChannelConfig
-		}
-		record.Keys[kind] = key
-		record.Catalogs[kind] = ChannelCatalog{HasKey: true}
-		record.Enabled = true
+	var record channelRecord
+	record.Name, record.BaseURL = "云大师", defaultChannelURL
+	key := os.Getenv("YUNDASHI_API_KEY")
+	if key != "" && !validChannelKey(key) {
+		return channelRecord{}, ErrChannelConfig
 	}
+	record.Enabled = key != ""
+	record.setKey(key)
 	return record, nil
+}
+
+// setKey 更换统一凭据后所有类别都须重新获取。旧视频若确实沿用同一凭据，保留其素材与任务版本。
+func (r *channelRecord) setKey(key string) {
+	var videoVersion int
+	if key != "" && key == r.LegacyKeys[modelclient.CategoryVideo] {
+		videoVersion = r.Catalogs[modelclient.CategoryVideo].CredentialVersion
+	}
+	r.Key, r.LegacyKeys = key, nil
+	r.HasKey, r.NeedsKey = key != "", false
+	r.Catalogs = make(map[string]ChannelCatalog, len(channelKinds))
+	for _, kind := range channelKinds {
+		catalog := ChannelCatalog{}
+		if kind == modelclient.CategoryVideo {
+			catalog.CredentialVersion = videoVersion
+		}
+		r.Catalogs[kind] = catalog
+	}
 }
 
 // readChannel 在同步前读取快照，写事务中加锁复核。清空、解密失败时都不回退到初始密钥。
@@ -108,17 +123,25 @@ func readChannel(db *gorm.DB) (channelRecord, error) {
 	return decodeChannel(row.Value)
 }
 
-// decodeChannel 校验已保存的渠道配置，任何类别的密钥状态不一致都停止解析。
+// decodeChannel 校验统一凭据状态与目录完整性。旧格式在迁移前禁止使用。
 func decodeChannel(sealed string) (channelRecord, error) {
 	raw, err := decryptModelKey(sealed)
 	var record channelRecord
 	if err != nil || common.UnmarshalJsonStr(raw, &record) != nil || record.Revision < 1 {
 		return channelRecord{}, ErrOperation
 	}
+	// 旧库配置仅供迁移，清除旧密钥后保留待配置标志，区分主动清空的渠道。
+	record.NeedsKey = record.NeedsKey || len(record.LegacyKeys) > 0
+	if record.HasKey != (record.Key != "") || record.HasKey && (!validChannelKey(record.Key) || record.NeedsKey) {
+		return channelRecord{}, ErrOperation
+	}
 	for _, kind := range channelKinds {
 		catalog, ok := record.Catalogs[kind]
-		if !ok || catalog.HasKey != (record.Keys[kind] != "") {
+		if !ok {
 			return channelRecord{}, ErrOperation
+		}
+		if record.NeedsKey {
+			record.Catalogs[kind] = ChannelCatalog{CredentialVersion: catalog.CredentialVersion}
 		}
 	}
 	return record, nil
@@ -155,7 +178,7 @@ func validChannelKey(key string) bool {
 	return len(key) >= 12 && len(key) <= 4096 && strings.IndexFunc(key, func(c rune) bool { return c < 33 || c > 126 }) < 0
 }
 
-// applySettings 同一地址留空沿用原密钥，换地址不带走任何旧密钥。仅重置受影响的目录及别名。
+// applySettings 同一地址留空沿用统一密钥。换地址不带走任何旧密钥。
 func (r *channelRecord) applySettings(in ChannelChange) error {
 	base, err := modelclient.NormalizeBaseURL(in.BaseURL)
 	in.Name, in.Remark = strings.TrimSpace(in.Name), strings.TrimSpace(in.Remark)
@@ -165,48 +188,24 @@ func (r *channelRecord) applySettings(in ChannelChange) error {
 		utf8.RuneCountInString(in.Name) > 128 || utf8.RuneCountInString(in.Remark) > 255 {
 		return ErrChannelConfig
 	}
-	for kind := range in.Keys {
-		if !slices.Contains(channelKinds, kind) {
-			return ErrChannelConfig
-		}
+	key := in.Key
+	if key == "" && base == r.BaseURL {
+		key = r.Key
 	}
-	keys := make(map[string]string)
-	for _, kind := range channelKinds {
-		key := in.Keys[kind]
-		if key == "" && base == r.BaseURL {
-			key = r.Keys[kind]
-		}
-		if key != "" {
-			if !validChannelKey(key) ||
-				base != r.BaseURL && slices.Contains(slices.Collect(maps.Values(r.Keys)), key) {
-				return ErrChannelConfig
-			}
-			for _, used := range keys {
-				if used == key {
-					return ErrChannelConfig
-				}
-			}
-			keys[kind] = key
-		}
-		if key != r.Keys[kind] {
-			for alias, target := range in.ModelMapping {
-				if slices.Contains(r.Catalogs[kind].Models, target) {
-					delete(in.ModelMapping, alias)
-				}
-			}
-			r.Catalogs[kind] = ChannelCatalog{HasKey: key != ""}
-		}
-	}
-	if len(keys) == 0 {
+	if !validChannelKey(key) || base != r.BaseURL && (key == r.Key || slices.Contains(slices.Collect(maps.Values(r.LegacyKeys)), key)) {
 		return ErrChannelConfig
 	}
+	if key != r.Key {
+		r.setKey(key)
+		in.ModelMapping = nil
+	}
 	in.BaseURL = base
-	r.ChannelFields, r.Keys = in.ChannelFields, keys
+	r.ChannelFields = in.ChannelFields
 	return nil
 }
 
 // validChannelModel 禁止把凭据回显、控制字符或超长模型名写入目录。
-func validChannelModel(id string, keys map[string]string) bool {
+func validChannelModel(id string, keys []string) bool {
 	if id == "" || utf8.RuneCountInString(id) > 191 || strings.TrimSpace(id) != id || strings.IndexFunc(id, unicode.IsControl) >= 0 {
 		return false
 	}
@@ -218,10 +217,9 @@ func validChannelModel(id string, keys map[string]string) bool {
 	return true
 }
 
-// fetchModels 只向当前快照中的渠道发送本类密钥。额外类型信息不能扩大目录权限。
-func (record channelRecord) fetchModels(ctx context.Context, category string) ([]string, error) {
-	key := record.Keys[category]
-	if !record.Enabled || !slices.Contains(channelKinds, category) || key == "" {
+// fetchCatalogs 使用同一把密钥一次获取目录，按实际协议分类，不向客户端暴露上游凭据。
+func (record channelRecord) fetchCatalogs(ctx context.Context) (map[string][]string, error) {
+	if !record.Enabled || !record.HasKey || !validChannelKey(record.Key) {
 		return nil, ErrOperation
 	}
 	timeout, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -237,14 +235,14 @@ func (record channelRecord) fetchModels(ctx context.Context, category string) ([
 		Error   json.RawMessage `json:"error"`
 		Data    []catalogModel  `json:"data"`
 	}
-	cfg := modelclient.Config{ServiceID: ChannelServiceID, BaseURL: record.BaseURL, APIKey: key}
+	cfg := modelclient.Config{ServiceID: ChannelServiceID, BaseURL: record.BaseURL, APIKey: record.Key}
 	err := modelclient.GetJSON(timeout, cfg, "/v1/models", &response)
 	if err != nil || response.Success != nil && !*response.Success || len(response.Error) != 0 && string(response.Error) != "null" {
 		return nil, ErrChannelCatalog
 	}
 	// 步骤1：分组目录可能不含类型。仅在缺少类型时补充查询，失败仍可按端点和名称分类。
 	types := make(map[string]string)
-	if category != modelclient.CategoryVideo && slices.ContainsFunc(response.Data, func(row catalogModel) bool { return row.Type == "" && len(row.Endpoints) == 0 }) {
+	if slices.ContainsFunc(response.Data, func(row catalogModel) bool { return row.Type == "" && len(row.Endpoints) == 0 }) {
 		infoCtx, stop := context.WithTimeout(timeout, 3*time.Second)
 		infos, _ := modelclient.ListModelsInfo(infoCtx, cfg)
 		stop()
@@ -252,69 +250,74 @@ func (record channelRecord) fetchModels(ctx context.Context, category string) ([
 			types[info.ID] = info.Type
 		}
 	}
-	// 步骤2：只保留可由本类协议执行的型号，视频密钥严格按已确认的绑定过滤。
-	var ids []string
+	// 步骤2：保留原视频型号的识别规则，其他视频须在上游授权清单中且属于支持的 Seedance 系列。
+	models := make(map[string][]string, len(channelKinds))
 	for _, row := range response.Data {
 		id := strings.TrimSpace(row.ID)
-		// 导演图片生成记录的模型名上限是 128 个字符。跳过无法保存的单项，避免其阻断其他型号。
-		if !validChannelModel(id, record.Keys) || category == modelclient.CategoryImage && utf8.RuneCountInString(id) > 128 {
+		if !validChannelModel(id, []string{record.Key}) || strings.EqualFold(id, "happywan") {
 			continue
 		}
-		// /v1/models 可能列出整个分组，视频密钥只授权已确认的精确型号。
-		if category == modelclient.CategoryVideo {
-			if id == channelVideoModel {
-				ids = append(ids, id)
-			}
-			continue
-		}
-		if id == channelVideoModel || strings.EqualFold(id, "happywan") {
+		if id == channelVideoModel {
+			models[modelclient.CategoryVideo] = append(models[modelclient.CategoryVideo], id)
 			continue
 		}
 		if row.Type == "" && len(row.Endpoints) == 0 {
 			row.Type = types[id]
 		}
 		kind, _ := modelclient.Categorize(id, &modelclient.ModelInfo{Type: row.Type}, row.Endpoints...)
-		if kind == modelclient.CategoryText && len(row.Endpoints) != 0 &&
-			!slices.Contains(row.Endpoints, "openai") && !slices.Contains(row.Endpoints, "/v1/chat/completions") {
-			continue
-		}
-		if kind == category {
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) == 0 {
-		return nil, ErrChannelCatalog
-	}
-	slices.Sort(ids)
-	return slices.Compact(ids), nil
-}
-
-// validate 拒绝会泄露密钥的可读字段，以及缺失目标或覆盖真实模型名的别名。
-func (r channelRecord) validate(in ChannelChange, oldKeys map[string]string) error {
-	address, _ := url.PathUnescape(r.BaseURL)
-	for _, keys := range []map[string]string{oldKeys, r.Keys} {
-		for _, key := range keys {
-			if key == "" {
+		switch kind {
+		case modelclient.CategoryText:
+			if len(row.Endpoints) != 0 && !slices.Contains(row.Endpoints, "openai") && !slices.Contains(row.Endpoints, "/v1/chat/completions") {
 				continue
 			}
-			for _, value := range []string{r.Name, r.BaseURL, address, r.Remark, in.Reason, in.RequestID} {
-				if strings.Contains(value, key) {
-					return ErrChannelConfig
-				}
+		case modelclient.CategoryImage:
+			if utf8.RuneCountInString(id) > 128 {
+				continue
+			}
+		case modelclient.CategoryVideo:
+			if !supportedChannelVideoModel(id) {
+				continue
+			}
+		default:
+			continue
+		}
+		models[kind] = append(models[kind], id)
+	}
+	if len(models) == 0 {
+		return nil, ErrChannelCatalog
+	}
+	for kind, ids := range models {
+		slices.Sort(ids)
+		models[kind] = slices.Compact(ids)
+	}
+	return models, nil
+}
+
+// validate 拒绝会泄露新旧密钥的可读字段，以及缺失目标或覆盖真实模型名的别名。
+func (r channelRecord) validate(in ChannelChange, before channelRecord) error {
+	address, _ := url.PathUnescape(r.BaseURL)
+	keys := append(slices.Collect(maps.Values(before.LegacyKeys)), before.Key, r.Key)
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		for _, value := range []string{r.Name, r.BaseURL, address, r.Remark, in.Reason, in.RequestID} {
+			if strings.Contains(value, key) {
+				return ErrChannelConfig
 			}
 		}
 	}
 	ids := make(map[string]bool)
 	for _, catalog := range r.Catalogs {
 		for _, id := range catalog.Models {
-			if !validChannelModel(id, r.Keys) || ids[id] {
+			if !validChannelModel(id, keys) || ids[id] {
 				return ErrChannelConfig
 			}
 			ids[id] = true
 		}
 	}
 	for alias, target := range r.ModelMapping {
-		if alias == channelVideoModel || !channelAlias.MatchString(alias) || !validChannelModel(alias, r.Keys) || !validChannelModel(alias, oldKeys) || !ids[target] || ids[alias] {
+		if alias == channelVideoModel || !channelAlias.MatchString(alias) || !validChannelModel(alias, keys) || !ids[target] || ids[alias] {
 			return ErrChannelMapping
 		}
 	}
@@ -327,6 +330,9 @@ func ChangeChannel(ctx context.Context, actor *User, action string, in ChannelCh
 		strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 500 || common.CryptoSecret == "" ||
 		(os.Getenv("CRYPTO_SECRET") == "" && os.Getenv("SESSION_SECRET") == "") {
 		return ChannelView{}, ErrOperation
+	}
+	if len(in.LegacyKeys) != 0 || action != "save" && in.Key != "" || action == "sync" && !slices.Contains(channelKinds, in.Category) {
+		return ChannelView{}, ErrChannelConfig
 	}
 	// 步骤1：先取模型，避免在等待上游期间持有本站的配置锁。
 	var source channelRecord
@@ -341,7 +347,11 @@ func ChangeChannel(ctx context.Context, actor *User, action string, in ChannelCh
 		if source.Revision != in.Revision {
 			return ChannelView{}, ErrRevision
 		}
-		models, err = source.fetchModels(ctx, in.Category)
+		catalogs, err := source.fetchCatalogs(ctx)
+		models = catalogs[in.Category]
+		if err == nil && len(models) == 0 {
+			err = ErrChannelCatalog
+		}
 		if err != nil {
 			if errors.Is(err, ErrChannelCatalog) {
 				common.SysError(fmt.Sprintf("channel sync failed actor=%d category=%s revision=%d", actor.Id, in.Category, in.Revision))
@@ -371,7 +381,7 @@ func ChangeChannel(ctx context.Context, actor *User, action string, in ChannelCh
 				return err
 			}
 		case "sync":
-			if source.BaseURL != before.BaseURL || source.Keys[in.Category] != before.Keys[in.Category] {
+			if source.BaseURL != before.BaseURL || source.Key != before.Key {
 				return ErrRevision
 			}
 			// 下架型号的别名同步失效，不能因为遗留映射使整个旧目录继续生效。
@@ -385,18 +395,16 @@ func ChangeChannel(ctx context.Context, actor *User, action string, in ChannelCh
 			catalog.Models, catalog.SyncedAt = models, time.Now().Unix()
 			next.Catalogs[in.Category] = catalog
 		case "clear":
-			next = channelRecord{ChannelView: ChannelView{Catalogs: make(map[string]ChannelCatalog)}}
-			for _, kind := range channelKinds {
-				next.Catalogs[kind] = ChannelCatalog{}
-			}
+			next = channelRecord{}
+			next.setKey("")
 		default:
 			return ErrOperation
 		}
 		next.Revision = before.Revision + 1
-		if err := next.validate(in, before.Keys); err != nil {
+		if err := next.validate(in, before); err != nil {
 			return err
 		}
-		// 步骤3：密文、任务凭据和脱敏审计原子发布。
+		// 步骤3：配置密文、任务版本和脱敏审计原子发布。
 		if err := next.publish(tx); err != nil {
 			return err
 		}
@@ -411,10 +419,16 @@ func ChangeChannel(ctx context.Context, actor *User, action string, in ChannelCh
 
 // publish 将已校验的新版本写入调用方事务。首次只能插入，不能覆盖其他实例或管理员刚写入的配置。
 func (next *channelRecord) publish(tx *gorm.DB) error {
-	// 仅在更换凭据时更新版本。目录同步或换其他类别的密钥不影响视频任务和素材。
+	if len(next.LegacyKeys) != 0 {
+		return ErrChannelConfig
+	}
+	if err := clearChannelKeyCopies(tx); err != nil {
+		return err
+	}
+	// 仅在更换凭据时更新版本。目录同步不影响已提交视频和素材。
 	for _, kind := range channelKinds {
 		catalog := next.Catalogs[kind]
-		if !catalog.HasKey || catalog.CredentialVersion > 0 {
+		if !next.HasKey || catalog.CredentialVersion > 0 {
 			continue
 		}
 		catalog.CredentialVersion = int(next.Revision)
@@ -422,12 +436,9 @@ func (next *channelRecord) publish(tx *gorm.DB) error {
 		if kind != modelclient.CategoryVideo {
 			continue
 		}
-		cipher, err := encryptModelKey(next.Keys[kind])
-		if err != nil {
-			return err
-		}
+		// 历史视频只需验证提交时的地址，密钥仅随当前渠道配置保存。
 		credential := CreativeModelCredential{ServiceID: ChannelServiceID, Version: catalog.CredentialVersion,
-			BaseURL: next.BaseURL, EncryptedKey: cipher, CreatedAt: time.Now().Unix()}
+			BaseURL: next.BaseURL, CreatedAt: time.Now().Unix()}
 		if err := tx.Create(&credential).Error; err != nil {
 			return err
 		}
@@ -451,62 +462,120 @@ func (next *channelRecord) publish(tx *gorm.DB) error {
 	return tx.Model(&row).Update("value", sealed).Error
 }
 
-// SyncInitialChannel 首次启动时按环境中已配置的类别拉取清单。已有配置（包括清空和停用）永远由后台维护。
+// SyncInitialChannel 在恢复任务前移除受管渠道旧密文。只有首次配置或已启用的旧默认地址可导入本机统一密钥。
 func SyncInitialChannel() {
-	before, err := readChannel(DB)
+	// 步骤1：锁定渠道后只清理保留服务编号的历史密文。清空、停用或已经换钥的站点也执行清理。
+	var source channelRecord
+	var upgraded bool
+	persistent := common.CryptoSecret != "" && (os.Getenv("CRYPTO_SECRET") != "" || os.Getenv("SESSION_SECRET") != "")
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		before, err := readChannel(lockForUpdate(tx))
+		if err != nil {
+			return err
+		}
+		if len(before.LegacyKeys) == 0 {
+			source = before
+			return clearChannelKeyCopies(tx)
+		}
+		if !persistent {
+			return ErrChannelConfig
+		}
+
+		// 步骤2：不可信地址、停用或缺少新密钥时保留基本设置并停用，等待超管显式配置。
+		var key string
+		if before.Enabled && before.BaseURL == defaultChannelURL {
+			if env := os.Getenv("YUNDASHI_API_KEY"); validChannelKey(env) {
+				key = env
+			}
+		}
+		next := before
+		next.setKey(key)
+		next.Enabled, next.NeedsKey = next.HasKey, !next.HasKey
+		next.ModelMapping = nil
+		next.Revision++
+		if err := next.validate(ChannelChange{}, before); err != nil {
+			return err
+		}
+		if err := next.publish(tx); err != nil {
+			return err
+		}
+		if err := auditOperation(tx, &User{}, "channel.upgrade", channelOption, "清除旧版分类密钥和历史密钥副本",
+			fmt.Sprintf("channel-upgrade-v%d", next.Revision), before.ChannelView, next.ChannelView); err != nil {
+			return err
+		}
+		source, upgraded = next, true
+		// 旧映射仅在新目录验证通过后恢复，不在等待上游期间开放旧目录。
+		source.ModelMapping = before.ModelMapping
+		return nil
+	})
 	if err != nil {
-		common.SysError("channel initialization skipped: configuration unavailable")
+		common.SysError("channel initialization failed: unable to prepare shared credentials")
 		return
 	}
-	if before.Revision != 0 || !before.Enabled {
+	if upgraded {
+		common.SysLog(fmt.Sprintf("channel upgraded revision=%d enabled=%t needs_key=%t", source.Revision, source.Enabled, source.NeedsKey))
+	}
+	if !source.Enabled || source.BaseURL != defaultChannelURL || source.Revision != 0 && !upgraded {
 		return
 	}
-	if common.CryptoSecret == "" || (os.Getenv("CRYPTO_SECRET") == "" && os.Getenv("SESSION_SECRET") == "") {
+	if !persistent {
 		common.SysError("channel initialization requires a persistent CRYPTO_SECRET or SESSION_SECRET")
 		return
 	}
-	// 步骤1：在事务外按类别获取，失败的类别留空，可在后台单独重试。
+	go syncInitialChannelCatalogs(source)
+}
+
+// clearChannelKeyCopies 只清空受管服务的历史密钥列。启动迁移和后台发布均在锁定渠道的事务中执行。
+func clearChannelKeyCopies(tx *gorm.DB) error {
+	return tx.Model(&CreativeModelCredential{}).Where("service_id = ? AND encrypted_key <> ?", ChannelServiceID, "").
+		UpdateColumn("encrypted_key", "").Error
+}
+
+// syncInitialChannelCatalogs 在事务外获取初始目录，失败不恢复任何旧凭据，后台仍可手动同步。
+func syncInitialChannelCatalogs(before channelRecord) {
+	// 步骤1：只向默认云大师地址发送已确定的统一密钥。
 	next := before
 	next.Catalogs = maps.Clone(before.Catalogs)
-	synced := 0
-	for _, kind := range channelKinds {
-		catalog := before.Catalogs[kind]
-		if !catalog.HasKey {
-			continue
-		}
-		models, err := before.fetchModels(context.Background(), kind)
-		if err != nil {
-			common.SysError("channel initialization failed category=" + kind)
-			continue
-		}
-		catalog.Models, catalog.SyncedAt = models, time.Now().Unix()
-		next.Catalogs[kind] = catalog
-		synced++
-	}
-	if synced == 0 {
+	catalogs, err := next.fetchCatalogs(context.Background())
+	if err != nil {
+		common.SysError("channel initialization failed: model catalog unavailable")
 		return
 	}
-	// 步骤2：仅在数据库仍未配置时发布首版，避免启动同步覆盖并发的人工变更。
-	next.Revision = 1
-	if err := next.validate(ChannelChange{}, before.Keys); err != nil {
+	now := time.Now().Unix()
+	for kind, models := range catalogs {
+		catalog := next.Catalogs[kind]
+		catalog.Models, catalog.SyncedAt = models, now
+		next.Catalogs[kind] = catalog
+	}
+	// 迁移时仅沿用新目录仍可访问的别名，过期映射不能阻断其余模型。
+	next.ModelMapping = maps.Clone(before.ModelMapping)
+	for alias, target := range next.ModelMapping {
+		if !slices.ContainsFunc(channelKinds, func(kind string) bool { return slices.Contains(catalogs[kind], target) }) {
+			delete(next.ModelMapping, alias)
+		}
+	}
+	next.Revision = before.Revision + 1
+	if err := next.validate(ChannelChange{}, before); err != nil {
 		common.SysError("channel initialization failed: invalid model catalog")
 		return
 	}
+
+	// 步骤2：事务内重新核对源版本，避免覆盖其他实例或后台的并发操作。
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		current, err := readChannel(lockForUpdate(tx))
 		if err != nil {
 			return err
 		}
-		if current.Revision != 0 || current.BaseURL != before.BaseURL || !maps.Equal(current.Keys, before.Keys) {
+		if current.Revision != before.Revision || current.BaseURL != before.BaseURL || current.Key != before.Key {
 			return ErrRevision
 		}
 		if err := next.publish(tx); err != nil {
 			return err
 		}
-		return auditOperation(tx, &User{}, "channel.init", channelOption, "首次同步环境配置的渠道模型", "channel-init-v1", before.ChannelView, next.ChannelView)
+		return auditOperation(tx, &User{}, "channel.init", channelOption, "首次同步统一渠道模型", fmt.Sprintf("channel-shared-v%d", next.Revision), current.ChannelView, next.ChannelView)
 	})
 	if err == nil {
-		common.SysLog(fmt.Sprintf("channel initialized revision=1 categories=%d", synced))
+		common.SysLog(fmt.Sprintf("channel initialized revision=%d categories=%d", next.Revision, len(catalogs)))
 	} else if !errors.Is(err, ErrRevision) {
 		common.SysError("channel initialization failed: unable to save configuration")
 	}

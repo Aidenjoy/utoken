@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "concurrency_limit",
+    "message": "画布任务达到并发上限，请等待已有任务完成",
+    "type": "invalid_request_error"
+  }
+}

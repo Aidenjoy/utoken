@@ -1,0 +1,5 @@
+{
+  "success": false,
+  "message": "可用积分不足",
+  "code": "INSUFFICIENT_POINTS"
+}

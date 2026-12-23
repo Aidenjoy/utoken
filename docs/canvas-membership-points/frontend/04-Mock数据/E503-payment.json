@@ -1,0 +1,5 @@
+{
+  "success": false,
+  "message": "支付渠道未开通",
+  "code": "PAYMENT_UNAVAILABLE"
+}

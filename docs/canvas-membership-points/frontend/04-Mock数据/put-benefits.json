@@ -1,0 +1,12 @@
+{
+  "revision": 0,
+  "register_enabled": true,
+  "register_points": "80",
+  "register_days": 31,
+  "login_enabled": true,
+  "login_points": "20",
+  "support": {
+    "qr_url": "",
+    "email": ""
+  }
+}

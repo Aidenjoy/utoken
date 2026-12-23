@@ -1,3 +1,6 @@
+import { isAxiosError } from 'axios'
+import { t } from 'i18next'
+
 import { api, type ApiRequestConfig } from '@/lib/api'
 
 export type Row = Record<string, unknown>
@@ -19,12 +22,33 @@ export function operationRequestId() {
 }
 
 // Every mutation carries a request identifier. The caller supplies the stable ledger key.
-export async function write(action: string, payload: Row) {
-  const { data } = await api.post(
-    action,
-    { RequestID: operationRequestId(), ...payload },
-    { headers: { 'X-Operation': '1' } }
-  )
-  if (!data.success) throw new Error(data.message)
+export async function write(action: string, payload: Row, inlineError = false) {
+  const { data } = await api
+    .post(
+      action,
+      { RequestID: operationRequestId(), ...payload },
+      {
+        headers: { 'X-Operation': '1' },
+        skipBusinessError: inlineError,
+        skipErrorHandler: inlineError,
+      }
+    )
+    .catch((err: unknown) => {
+      if (!inlineError || !isAxiosError(err)) throw err
+      throw new Error(operationMessage(err.response?.data?.message))
+    })
+  if (!data.success) throw new Error(operationMessage(data.message))
   return data.data
+}
+
+// 网关可能返回结构化错误，确认框只呈现可读的业务提示。
+function operationMessage(message: unknown) {
+  if (
+    typeof message !== 'string' ||
+    !message.trim() ||
+    /^\s*[[{<]/.test(message)
+  ) {
+    return t('Request failed')
+  }
+  return message
 }

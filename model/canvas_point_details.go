@@ -1,0 +1,136 @@
+package model
+
+import (
+	"context"
+	"math"
+	"slices"
+	"strconv"
+	"time"
+)
+
+// CanvasDetailQuery 限定本人流水，左闭右开 Unix 秒区间，PageSize 为 0 时导出全量。
+type CanvasDetailQuery struct {
+	Tab, TaskType, Model, Source string
+	From, Until                  int64
+	Page, PageSize               int
+}
+
+// CanvasDetail 按实际分录给出到账或消费、冲正明细，所有标识和积分均为字符串。
+type CanvasDetail struct {
+	ID             string `json:"id"`
+	Time           int64  `json:"time"`
+	BatchID        string `json:"batch_id"`
+	ExpiresAt      int64  `json:"expires_at,omitempty"`
+	OriginalPoints string `json:"original_points,omitempty"`
+	Points         string `json:"points"`
+	Detail         string `json:"detail"`
+	Source         string `json:"source,omitempty"`
+	EffectiveAt    int64  `json:"effective_at,omitempty"`
+	Action         string `json:"action,omitempty"`
+	TaskType       string `json:"task_type,omitempty"`
+	TaskID         string `json:"task_id,omitempty"`
+	Project        string `json:"project"`
+	Model          string `json:"model,omitempty"`
+	RecordID       string `json:"record_id,omitempty"`
+	OriginalID     string `json:"original_id"`
+}
+
+// CanvasDetails 查询同一用户的凭证、原批和分录，下载与分页共用全部筛选条件。
+func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasDetail, int64, error) {
+	if uid <= 0 || q.From < 0 || q.Until < 0 || q.Until != 0 && q.Until <= q.From ||
+		q.PageSize < 0 || q.PageSize > 100 || q.PageSize > 0 && (q.Page < 1 || q.Page-1 > math.MaxInt/q.PageSize) ||
+		q.Tab != "earned" && q.Tab != "spent" && q.Tab != "expired" || q.Tab != "spent" && (q.TaskType != "" || q.Model != "") ||
+		q.Source != "" && (q.Tab != "expired" || !slices.Contains(canvasSources, q.Source)) ||
+		q.TaskType != "" && !slices.Contains(canvasTaskTypes, q.TaskType) || len(q.Model) > 256 {
+		return nil, 0, ErrPointInput
+	}
+	// 步骤1：从凭证和批次双重限制归属。冻结在可用额中已经扣减，释放和结算差额为正向冲正。
+	query := DB.WithContext(ctx).Table("point_record AS r").
+		Joins("JOIN point_flow AS f ON f.point_record_id = r.id").
+		Joins("JOIN point_batch_info AS b ON b.id = f.point_batch_id AND b.user_id = r.user_id").
+		Where("r.user_id = ? AND r.deleted = 0 AND b.deleted = 0 AND f.deleted = 0 AND b.source IN ?", uid, canvasSources)
+	columns := "f.id, f.point_batch_id, f.point_record_id, f.delta, f.expired_return, b.expires_at, b.source, r.create_time, r.action, r.debit_record_id, r.task_id, r.task_type, r.project, r.model, r.detail"
+	switch q.Tab {
+	case "earned":
+		query = query.Where("r.action = ?", "grant")
+	case "spent":
+		query = query.Where("r.action IN ? AND r.task_type IN ?", []string{"debit", "freeze", "release", "settle", "refund"}, canvasTaskTypes)
+	case "expired":
+		// 直接进入过期页也要先按账本清零。用原批到期日筛选，不用后台清算或退回的处理时间。
+		if _, err := ApplyPoints(ctx, uid, uid, PointCommand{Action: "balance"}); err != nil {
+			return nil, 0, err
+		}
+		columns = "f.id, f.point_batch_id, f.delta, f.expired_return, b.expires_at, b.source, g.create_time, g.detail, g.amount"
+		query = query.Joins("JOIN point_record AS g ON g.id = b.point_record_id AND g.user_id = b.user_id").
+			Where("g.action = ? AND g.deleted = 0 AND b.expires_at > 0 AND (r.action = ? OR f.expired_return > 0)", "grant", "expire")
+		if q.Source != "" {
+			query = query.Where("b.source = ?", q.Source)
+		}
+		if q.From > 0 {
+			query = query.Where("b.expires_at >= ?", q.From)
+		}
+		if q.Until > 0 {
+			query = query.Where("b.expires_at < ?", q.Until)
+		}
+		query = query.Order("b.expires_at DESC, f.id DESC")
+	}
+	if q.TaskType != "" {
+		query = query.Where("r.task_type = ?", q.TaskType)
+	}
+	if q.Model != "" {
+		query = query.Where("r.model = ?", q.Model)
+	}
+	if q.Tab != "expired" && q.From > 0 {
+		query = query.Where("r.create_time >= ?", time.Unix(q.From, 0).UTC())
+	}
+	if q.Tab != "expired" && q.Until > 0 {
+		query = query.Where("r.create_time < ?", time.Unix(q.Until, 0).UTC())
+	}
+	var count int64
+	if err := query.Count(&count).Error; err != nil {
+		return nil, 0, err
+	}
+	if q.PageSize > 0 {
+		query = query.Limit(q.PageSize).Offset((q.Page - 1) * q.PageSize)
+	}
+	// 步骤2：按分录分页，已过期的冲正仍显示退回量和原到期时间，净可用量不增加。
+	var rows []struct {
+		ID, PointBatchID, PointRecordID, DebitRecordID, Delta, ExpiredReturn, ExpiresAt, Amount int64
+		Source, Action, TaskID, TaskType, Project, Model, Detail                                string
+		CreateTime                                                                              time.Time
+	}
+	if q.Tab != "expired" {
+		query = query.Order("r.create_time DESC, r.id DESC, f.id")
+	}
+	err := query.Select(columns).Scan(&rows).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	items := make([]CanvasDetail, 0, len(rows))
+	for _, row := range rows {
+		d := CanvasDetail{ID: strconv.FormatInt(row.ID, 10), Time: row.CreateTime.Unix(), BatchID: strconv.FormatInt(row.PointBatchID, 10), ExpiresAt: row.ExpiresAt, Detail: row.Detail}
+		points := row.Delta
+		switch q.Tab {
+		case "earned":
+			d.Source, d.EffectiveAt = row.Source, d.Time
+		case "expired":
+			// 本次到期清零和已过期的原批退回各占一条分录，不能重复统计整笔到账。
+			d.Source, d.EffectiveAt, d.Time, d.ExpiresAt = row.Source, d.Time, row.ExpiresAt, 0
+			d.OriginalPoints = strconv.FormatInt(row.Amount, 10)
+			points = row.ExpiredReturn - row.Delta
+		case "spent":
+			d.RecordID = strconv.FormatInt(row.PointRecordID, 10)
+			d.TaskType, d.TaskID, d.Project, d.Model = row.TaskType, row.TaskID, row.Project, row.Model
+			if row.DebitRecordID != 0 {
+				d.Action, d.OriginalID = "refund", strconv.FormatInt(row.DebitRecordID, 10)
+				points += row.ExpiredReturn
+			} else {
+				d.Action = "debit"
+				points = -points
+			}
+		}
+		d.Points = strconv.FormatInt(points, 10)
+		items = append(items, d)
+	}
+	return items, count, nil
+}

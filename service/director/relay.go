@@ -60,7 +60,13 @@ func relayPost(cfg directorCallConfig, path string, body any, out any) error {
 	if path == service.ChannelVideoPath || path == "/v1/video/generations" {
 		resolvedBody, err = service.ResolveCreativeVideoAssets(ctx, cfg.UserID, cfg.external(), body)
 		if err != nil {
-			// 审核或归属校验失败发生在真正发送任务之前，不能误报为外部受理未知。
+			// 预查或审批失败时尚未发送生成任务。受管渠道只允许本站审核提示写入可见的任务记录。
+			if cfg.ServiceID == model.ChannelServiceID {
+				if message := service.AssetReviewMessage(err); message != "" {
+					return fmt.Errorf("%w（%s）", errVideoInput, message)
+				}
+				return errVideoInput
+			}
 			return fmt.Errorf("%w（%w）", errVideoInput, err)
 		}
 	} else {

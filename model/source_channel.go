@@ -21,13 +21,8 @@ func insertChannelOriginal(tx *gorm.DB, a *Asset, action, client string) error {
 	return RegisterSourceAsset(tx, &s, AssetOrigin{Module: "virtual-portrait", Type: "external_import", Action: action, Client: client, ObjectID: strconv.FormatInt(a.ID, 10), Key: fmt.Sprintf("%d:%d:%d", a.ChannelID, a.CredentialVersion, a.ID)})
 }
 
-// saveSmartCopy 串行校验原件和用户，防止在删除后重新挂入副本。重复同步复用已存在的渠道行。
-func saveSmartCopy(tx *gorm.DB, a *Asset) error {
-	if a.ChannelID == ChannelServiceID {
-		if err := a.checkChannelCredential(tx); err != nil {
-			return err
-		}
-	}
+// lockSmartSource 在首次登记和重审落库前锁定本人原件，避免把上传期间已失效或变更的素材关联到托管副本。
+func (a *Asset) lockSmartSource(tx *gorm.DB) error {
 	// 仅独立 SQLite 用无变化写占位。共享库不得触发原件的更新触发器。
 	if !SharedCreativeDB() && common.UsingMainDatabase(common.DatabaseTypeSQLite) {
 		if err := smartSources(tx.Model(&SourceAsset{})).Where("id=? AND user_id=?", *a.SourceAssetId, a.UserID).UpdateColumn("updated_at", gorm.Expr("updated_at")).Error; err != nil {
@@ -38,13 +33,30 @@ func saveSmartCopy(tx *gorm.DB, a *Asset) error {
 	if err := smartSources(lockForUpdate(tx)).Where("id=? AND user_id=?", *a.SourceAssetId, a.UserID).Take(&s).Error; err != nil {
 		return err
 	}
+	if a.VideoChannelID() > 0 && (s.Status != AssetStatusActive || s.SourceURL != a.SourceURL || s.AssetType != a.AssetType) {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// saveSmartCopy 锁定原件后只复用同用户、服务、渠道和凭据的副本，避免同号个人服务与托管渠道互相覆盖。
+func saveSmartCopy(tx *gorm.DB, a *Asset) error {
+	if a.ServiceID() == ChannelServiceID {
+		if err := a.checkChannelCredential(tx); err != nil {
+			return err
+		}
+	}
+	if err := a.lockSmartSource(tx); err != nil {
+		return err
+	}
+	// 现有唯一索引只含原件与渠道。同号个人服务占用该位置时拒绝写入，不得覆盖。
 	var old Asset
-	q := lockForUpdate(tx).Where("source_asset_id=? AND channel_id=?", s.ID, a.ChannelID).Limit(1).Find(&old)
+	q := lockForUpdate(tx).Where("source_asset_id=? AND channel_id=?", *a.SourceAssetId, a.ChannelID).Limit(1).Find(&old)
 	if q.Error != nil {
 		return q.Error
 	}
 	if old.ID != 0 {
-		if old.UserID != a.UserID || old.CredentialVersion != a.CredentialVersion {
+		if old.UserID != a.UserID || old.ModelServiceID != a.ModelServiceID || old.CredentialVersion != a.CredentialVersion {
 			return gorm.ErrRecordNotFound
 		}
 		*a = old

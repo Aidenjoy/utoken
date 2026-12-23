@@ -103,22 +103,22 @@ func CreateDesktopAuthCode(code *DesktopAuthCode, now int64) error {
 }
 
 // ExchangeDesktopAuthCode 原子核销 PKCE 授权码，返回本地账号及获准的本站模型 Key。
-func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, now int64, tokenDigest string, expiresAt int64) (*User, *DesktopModelKeys, error) {
+func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, now int64, tokenDigest string, expiresAt int64) (*User, string, error) {
 	if !desktopDigestValid(digest) || !desktopDigestValid(tokenDigest) || digest == tokenDigest || expiresAt <= now || expiresAt > now+90*86400 {
-		return nil, nil, ErrInvalidCredentials
+		return nil, "", ErrInvalidCredentials
 	}
 	// 步骤1。仅按摘要定位，逐字节核对绑定值，避免依赖数据库不区分大小写的排序规则。
 	var code DesktopAuthCode
 	if err := compatDB().Where("digest = ? AND deleted = 0 AND expires_at > ?", digest, now).Take(&code).Error; err != nil {
-		return nil, nil, desktopAuthError(err)
+		return nil, "", desktopAuthError(err)
 	}
 	if code.Digest != digest || code.ClientID != clientID || code.RedirectURI != redirectURI ||
 		subtle.ConstantTimeCompare([]byte(code.Challenge), []byte(challenge)) != 1 {
-		return nil, nil, ErrInvalidCredentials
+		return nil, "", ErrInvalidCredentials
 	}
 
 	var account *User
-	var keys *DesktopModelKeys
+	var key string
 	err := compatDB().Transaction(func(tx *gorm.DB) error {
 		// 步骤2。条件更新是事务第一条语句。并发兑换只允许命中一次，发证失败则回滚核销。
 		actor := strconv.Itoa(code.UserID)
@@ -141,19 +141,19 @@ func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, no
 		account = user
 		session := CompatCredential{
 			PointAudit: pointAudit(actor), Kind: creativeDesktopKind, UserID: user.Id,
-			UtokenUserID: upstream, Digest: tokenDigest, ExpiresAt: expiresAt,
+			UtokenUserID: upstream, Digest: tokenDigest, ExpiresAt: expiresAt, AllowPoints: CanvasBillingEnabled(),
 		}
 		if err := tx.Create(&session).Error; err != nil {
 			return err
 		}
 		// 步骤4。只用本地渠道快照签发，提交事务后才能把明文交还本次登录。
-		keys, err = session.desktopModelKeys(tx, now)
+		key, err = session.desktopModelKey(tx, now)
 		return err
 	})
 	if err != nil {
-		return nil, nil, desktopAuthError(err)
+		return nil, "", desktopAuthError(err)
 	}
-	return account, keys, nil
+	return account, key, nil
 }
 
 // RevokeDesktopCredential 仅撤销本人桌面授权，Bearer 与派生 Cookie 均依赖该行的有效性。

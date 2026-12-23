@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "insufficient_points",
+    "type": "invalid_request_error",
+    "message": "insufficient_points"
+  }
+}

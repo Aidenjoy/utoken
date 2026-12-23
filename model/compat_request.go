@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/modelclient"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -28,9 +29,16 @@ type CompatRequest struct {
 	StatusCode                   int
 	ContentType                  string `gorm:"size:96"`
 	Result                       []byte `json:"-"`
+	// 非空仅代表受管渠道的新积分任务。旧请求及原独立积分订单不参加二次计费。
+	CanvasTerms  *ConfigJSON[canvasTerms] `gorm:"type:text" json:"-"`
+	MeterModel   string                   `gorm:"-" json:"-"`
+	MeterProject string                   `gorm:"-" json:"-"`
+	Meter        *CanvasUsage             `gorm:"-" json:"-"`
 }
 
 func (CompatRequest) TableName() string { return "compat_request_record" }
+
+var ErrCanvasConcurrency = errors.New("画布任务达到并发上限")
 
 func (r CompatRequest) PublicID() string { return "yh_" + strconv.FormatInt(r.ID, 10) }
 
@@ -42,12 +50,47 @@ func (r CompatRequest) Config() (modelclient.Config, error) {
 	return cfg, nil
 }
 
-// 先写入唯一受理记录再发起一次外部调用。重复提交只能获取原来的处理状态。
+// CompatRequestHash 为新请求和历史重试沿用同一套账号、令牌与幂等键边界。
+func CompatRequestHash(uid, token int, key string) string {
+	return CompatDigest(strconv.Itoa(uid) + "/" + strconv.Itoa(token) + "/" + key)
+}
+
+// BeginCompatRequest 在同一事务登记受理和可选冻结。重复提交只能获取原来的处理状态。
 func BeginCompatRequest(ctx context.Context, r CompatRequest) (CompatRequest, bool, error) {
 	db := DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard})
 	r.PointAudit = pointAudit(strconv.Itoa(r.UserID))
 	r.State = "running"
-	if err := db.Create(&r).Error; err != nil {
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if e := tx.Create(&r).Error; e != nil {
+			return e
+		}
+		if r.Meter != nil {
+			// 步骤1：只对新计费请求按用户串行准入。已登记的重试直接复用原任务，不再占名额。
+			var owner User
+			if e := lockForUpdate(tx).Select("id").First(&owner, r.UserID).Error; e != nil {
+				return e
+			}
+			now := tx.NowFunc()
+			member, _, e := canvasMembership(tx, r.UserID, now.Unix())
+			if e != nil {
+				return e
+			}
+			var active int64
+			// 步骤2：当前行尚未冻结。超出原协议受理时限的 running 已是待核对态。
+			e = tx.Model(&CompatRequest{}).Where("user_id=? AND deleted=0 AND canvas_terms IS NOT NULL", r.UserID).
+				Where("state = ? OR (state = ? AND create_time >= ?)", "accepted", "running", now.Add(-modelclient.Timeout()-time.Minute)).
+				Count(&active).Error
+			if e != nil {
+				return e
+			}
+			if member.Concurrency > 0 && active >= member.Concurrency {
+				return ErrCanvasConcurrency
+			}
+			return r.freezeCanvasCharge(tx, *r.Meter)
+		}
+		return nil
+	})
+	if err != nil {
 		var prior CompatRequest
 		if e := db.Where("request_hash=? AND user_id=? AND token_id=?", r.RequestHash, r.UserID, r.TokenID).First(&prior).Error; e != nil {
 			return prior, false, err
@@ -60,14 +103,30 @@ func BeginCompatRequest(ctx context.Context, r CompatRequest) (CompatRequest, bo
 	return r, true, nil
 }
 
-func (r *CompatRequest) Finish(state string, status int, contentType, taskID string, body []byte) error {
+// Finish 同步保存受理结果和明确的扣退凭证。accepted 等待视频终态，unknown 留待核对。
+func (r *CompatRequest) Finish(state string, status int, contentType, taskID string, body []byte, actual ...*CanvasUsage) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	result := DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).Model(&CompatRequest{}).
-		Where("id=? AND user_id=? AND state=?", r.ID, r.UserID, "running").
-		Updates(map[string]any{"state": state, "status_code": status, "content_type": contentType, "task_id": taskID, "result": body})
-	if result.Error != nil || result.RowsAffected != 1 {
-		return errors.New("任务状态保存失败")
+	err := DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&CompatRequest{}).
+			Where("id=? AND user_id=? AND state=?", r.ID, r.UserID, "running").
+			Updates(map[string]any{"state": state, "status_code": status, "content_type": contentType, "task_id": taskID, "result": body})
+		if result.Error != nil || result.RowsAffected != 1 {
+			return errors.New("任务状态保存失败")
+		}
+		if state == "success" || state == "streamed" || state == "failed" {
+			return r.finishCanvasCharge(tx, state != "failed", actual...)
+		}
+		return nil
+	})
+	// 结算事务必须完全回滚后才能标记待核对，绝不提交半笔扣费。请求不再占并发或重新派发。
+	if r.CanvasTerms != nil && r.CanvasTerms.Data.Price.Unit == "million_tokens" && (state == "success" || state == "streamed") &&
+		(errors.Is(err, ErrCanvasPending) || errors.Is(err, ErrPointConflict) || errors.Is(err, ErrCanvasPrice) || errors.Is(err, ErrPointInput)) {
+		common.SysError("画布任务计量待核对 " + r.PublicID())
+		return r.Finish("review", 503, "", "", nil)
+	}
+	if err != nil {
+		return err
 	}
 	r.State, r.StatusCode, r.ContentType, r.TaskID, r.Result = state, status, contentType, taskID, body
 	return nil
@@ -92,18 +151,68 @@ func LookupCompatRequest(ctx context.Context, uid, tokenID int, hash string) (Co
 	return r, q.RowsAffected == 1, q.Error
 }
 
-// CompleteVideo 并行查询时以最先保存的明确终态为准，不能回退成排队中。
-func (r CompatRequest) CompleteVideo(ctx context.Context, body []byte) ([]byte, error) {
-	res := DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).Model(&CompatRequest{}).
-		Where("id=? AND user_id=? AND state=? AND task_id=?", r.ID, r.UserID, "accepted", r.TaskID).
-		Updates(map[string]any{"state": "terminal", "result": body, "status_code": 200})
-	if res.Error != nil {
-		return nil, res.Error
+// CompleteVideo 并行查询只接受最先保存的终态，与锁价结算同事务，禁止重复退回。
+func (r CompatRequest) CompleteVideo(ctx context.Context, body []byte, actual ...*CanvasUsage) ([]byte, error) {
+	eligible := []string{"accepted"}
+	changes := map[string]any{"state": "terminal", "result": body, "status_code": 200}
+	var reviewErr error
+	success := false
+	if r.CanvasTerms != nil {
+		// 仅接受受管渠道已校验并改写为本地任务号的终态。
+		var out struct{ ID, Status string }
+		if common.Unmarshal(body, &out) != nil || out.ID != r.PublicID() {
+			return nil, ErrOperation
+		}
+		switch out.Status {
+		case "succeeded", "completed":
+			success = true
+			if r.CanvasTerms.Data.Price.Unit == "million_tokens" {
+				// 生成已结束，缺可信用量时保留冻结、不占并发。只接受同一任务补齐成功计量，拒绝乱序失败退款。
+				eligible = append(eligible, "review")
+				upper := r.CanvasTerms.Data.Estimate.Usage
+				if len(actual) != 1 || actual[0] == nil {
+					reviewErr = ErrCanvasPending
+				} else if u := *actual[0]; u.Input != 0 || u.Output != 0 || u.CacheRead != 0 || u.CacheWrite != 0 ||
+					u.VideoWithInput < 0 || u.VideoWithoutInput < 0 || u == (CanvasUsage{}) ||
+					u.VideoWithInput > upper.VideoWithInput || u.VideoWithoutInput > upper.VideoWithoutInput {
+					reviewErr = ErrPointConflict
+				}
+				if reviewErr != nil {
+					changes = map[string]any{"state": "review", "result": nil, "status_code": 503}
+				}
+			}
+		case "failed", "canceled", "cancelled", "expired":
+		default:
+			return nil, ErrOperation
+		}
 	}
-	if res.RowsAffected == 1 {
+	won := false
+	err := DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&CompatRequest{}).
+			Where("id=? AND user_id=? AND state IN ? AND task_id=?", r.ID, r.UserID, eligible, r.TaskID).
+			Updates(changes)
+		won = res.RowsAffected == 1
+		if res.Error != nil || !won || r.CanvasTerms == nil || reviewErr != nil {
+			return res.Error
+		}
+		return r.finishCanvasCharge(tx, success, actual...)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if won && reviewErr != nil {
+		return nil, reviewErr
+	}
+	if won {
 		return body, nil
 	}
 	prior, err := ReadCompatRequest(ctx, r.UserID, r.TokenID, r.ID)
+	if err == nil && prior.State == "review" {
+		if reviewErr != nil {
+			return nil, reviewErr
+		}
+		return nil, ErrCanvasPending
+	}
 	if err != nil || prior.State != "terminal" {
 		return nil, ErrOperation
 	}

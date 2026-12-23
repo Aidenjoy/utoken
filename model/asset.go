@@ -21,11 +21,11 @@ const (
 	AssetStatusFailed  = "failed"
 )
 
-// Asset 虚拟人像素材库记录。素材 ID 只在上传它的渠道上游有效，
-// 因此素材与「用户 × 渠道」绑定；视频任务引用 asset://<AssetID> 时
-// 由 Distribute 中间件强制锁定到 ChannelID 对应渠道转发。
+// Asset 保存一份渠道审核记录。新托管记录把本地模型服务和上游渠道分开，
+// 旧记录、个人服务和独立方舟仍由 ChannelID 标识原服务。
 type Asset struct {
 	CredentialVersion int    `json:"-" gorm:"default:0"`
+	ModelServiceID    int    `json:"-"` // 仅新托管记录填写，旧行允许 NULL，不推断历史渠道。
 	ID                int64  `json:"id" gorm:"primaryKey"`
 	CreatedAt         int64  `json:"created_at" gorm:"index"`
 	UpdatedAt         int64  `json:"updated_at"`
@@ -81,10 +81,10 @@ func GetAssetById(id int64) (*Asset, error) {
 	return &asset, err
 }
 
-// GetAssetByChannelAndAssetID 用于 asset:// 引用解析：上游 ID + 渠道唯一定位素材。
+// GetAssetByChannelAndAssetID 按原服务编号查个人服务或方舟素材，排除同号托管渠道。
 func GetAssetByChannelAndAssetID(channelId int, assetID string) (*Asset, error) {
 	var asset Asset
-	err := DB.Where("channel_id = ? AND asset_id = ?", channelId, assetID).First(&asset).Error
+	err := DB.Where("channel_id = ? AND asset_id = ? AND COALESCE(model_service_id, 0) = 0", channelId, assetID).First(&asset).Error
 	return &asset, err
 }
 
@@ -98,6 +98,7 @@ func GetUserAssetsByAssetIDs(userId int, assetIDs []string) ([]*Asset, error) {
 	return assets, err
 }
 
+// GetUserAssets 按本人和指定渠道列出历史记录，旧统一服务选择器同时匹配新托管渠道。
 func GetUserAssets(userId int, channelId int, startIdx int, num int) ([]*Asset, error) {
 	var assets []*Asset
 	var err error
@@ -105,7 +106,9 @@ func GetUserAssets(userId int, channelId int, startIdx int, num int) ([]*Asset, 
 		num = 50
 	}
 	query := DB.Where("user_id = ? AND channel_id >= 0", userId)
-	if channelId > 0 {
+	if channelId == ChannelServiceID {
+		query = query.Where("(channel_id = ? OR model_service_id = ?)", channelId, channelId)
+	} else if channelId > 0 {
 		query = query.Where("channel_id = ?", channelId)
 	}
 	if startIdx == 0 {
@@ -320,12 +323,18 @@ func UpdateAssetName(id int64, userId int, name string) error {
 		Updates(map[string]any{"name": name, "updated_at": time.Now().Unix()}).Error
 }
 
-// UpsertChannelAssetBySourceURL 幂等写入无 SourceAssetId 的渠道副本，键为 (channel_id, source_url)。
-// 与 UpsertChannelAsset 行为一致：命中则复用旧行并清空 error_msg，否则新建。
+// UpsertChannelAssetBySourceURL 仅允许原直传协议更新本人同服务的直传记录，托管登记走带凭据锁的入口。
 func UpsertChannelAssetBySourceURL(a *Asset) error {
+	if a.ServiceID() == ChannelServiceID || a.SourceAssetId != nil {
+		return gorm.ErrRecordNotFound
+	}
 	var existing Asset
-	err := DB.Where("channel_id = ? AND source_url = ?", a.ChannelID, a.SourceURL).First(&existing).Error
+	err := DB.Where("user_id = ? AND channel_id = ? AND source_url = ? AND source_asset_id IS NULL", a.UserID, a.ChannelID, a.SourceURL).
+		Where("COALESCE(model_service_id, 0) = ? AND COALESCE(credential_version, 0) = ?", a.ModelServiceID, a.CredentialVersion).First(&existing).Error
 	if err == nil {
+		if existing.SourceURL != a.SourceURL {
+			return gorm.ErrRecordNotFound
+		}
 		a.ID = existing.ID
 		a.CreatedAt = existing.CreatedAt
 		return DB.Model(&Asset{}).Where("id = ?", existing.ID).Updates(map[string]any{
@@ -338,6 +347,9 @@ func UpsertChannelAssetBySourceURL(a *Asset) error {
 			"updated_at":   time.Now().Unix(),
 		}).Error
 	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
 	return a.Insert()
 }
 
@@ -347,4 +359,20 @@ const AssetURIScheme = "asset://"
 // RefURI 生成 content 中使用的引用串。
 func (a *Asset) RefURI() string {
 	return fmt.Sprintf("%s%s", AssetURIScheme, a.AssetID)
+}
+
+// ServiceID 返回登记时使用的本地服务编号，用于选取对应凭据。
+func (a Asset) ServiceID() int {
+	if a.ModelServiceID > 0 {
+		return a.ModelServiceID
+	}
+	return a.ChannelID
+}
+
+// VideoChannelID 仅对有明确托管标记的记录返回上游渠道，旧编号无法证明归属时返回零。
+func (a Asset) VideoChannelID() int {
+	if a.ModelServiceID == ChannelServiceID && a.ChannelID > 0 && a.ChannelID != ChannelServiceID {
+		return a.ChannelID
+	}
+	return 0
 }

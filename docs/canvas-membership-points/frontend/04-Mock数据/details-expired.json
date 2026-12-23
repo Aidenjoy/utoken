@@ -1,0 +1,21 @@
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "page": 1,
+    "page_size": 20,
+    "total": 1,
+    "items": [
+      {
+        "id": "1006",
+        "batch_id": "902",
+        "time": 1797868800,
+        "source": "login",
+        "detail": "每日登录",
+        "effective_at": 1797811200,
+        "original_points": "20",
+        "points": "8"
+      }
+    ]
+  }
+}

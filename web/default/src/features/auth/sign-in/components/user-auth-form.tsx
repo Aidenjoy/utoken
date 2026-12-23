@@ -18,7 +18,14 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useNavigate } from '@tanstack/react-router'
-import { Loader2, LogIn } from 'lucide-react'
+import {
+  ArrowRight,
+  Cloud,
+  Loader2,
+  LockKeyhole,
+  Monitor,
+  UserRound,
+} from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -131,12 +138,12 @@ export function UserAuthForm({
     <Form {...form}>
       <form
         onSubmit={form.handleSubmit(onSubmit)}
-        className={cn('grid gap-4', className)}
+        className={cn('grid min-w-0 gap-5', className)}
         {...props}
       >
         {(localEnabled || local) && (
           <fieldset
-            className='bg-muted grid grid-cols-2 gap-1 rounded-lg p-1'
+            className='grid min-w-0 grid-cols-2 gap-1 rounded-xl border border-white/8 bg-black/20 p-1 sm:mb-1'
             disabled={isLoading}
           >
             <legend className='sr-only'>{t('Sign in')}</legend>
@@ -159,7 +166,12 @@ export function UserAuthForm({
                     })
                   }
                 />
-                <span className='text-muted-foreground peer-checked:bg-background peer-checked:text-foreground peer-focus-visible:ring-ring block cursor-pointer rounded-md px-2 py-1.5 text-center text-sm font-medium peer-checked:shadow-xs peer-focus-visible:ring-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50'>
+                <span className='text-muted-foreground peer-focus-visible:ring-ring flex h-full min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-transparent px-2 py-1 text-center text-sm font-medium wrap-anywhere transition-colors peer-checked:border-white/10 peer-checked:bg-[#282f49] peer-checked:text-white peer-focus-visible:ring-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 hover:text-white'>
+                  {method.local ? (
+                    <Monitor aria-hidden className='size-4 shrink-0' />
+                  ) : (
+                    <Cloud aria-hidden className='size-4 shrink-0' />
+                  )}
                   {method.label}
                 </span>
               </label>
@@ -182,13 +194,21 @@ export function UserAuthForm({
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>{t('Username')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      autoComplete={`${section} username`}
-                      placeholder={t('Enter your username')}
-                      {...field}
+                  <div className='yh-sign-in__field'>
+                    <UserRound
+                      className='pointer-events-none absolute start-4 top-1/2 z-10 size-[18px] -translate-y-1/2'
+                      aria-hidden
                     />
-                  </FormControl>
+                    <FormControl>
+                      <Input
+                        autoComplete={`${section} username`}
+                        autoCapitalize='none'
+                        spellCheck={false}
+                        placeholder={t('Enter your username')}
+                        {...field}
+                      />
+                    </FormControl>
+                  </div>
                   <FormMessage />
                 </FormItem>
               )}
@@ -200,26 +220,23 @@ export function UserAuthForm({
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>{t('Password')}</FormLabel>
-                  <FormControl>
-                    <PasswordInput
-                      autoComplete={`${section} current-password`}
-                      placeholder={t('Enter password')}
-                      {...field}
+                  <div className='yh-sign-in__field'>
+                    <LockKeyhole
+                      className='pointer-events-none absolute start-4 top-1/2 z-10 size-[18px] -translate-y-1/2'
+                      aria-hidden
                     />
-                  </FormControl>
+                    <FormControl>
+                      <PasswordInput
+                        autoComplete={`${section} current-password`}
+                        placeholder={t('Enter password')}
+                        {...field}
+                      />
+                    </FormControl>
+                  </div>
                   <FormMessage />
                 </FormItem>
               )}
             />
-
-            <Button
-              type='submit'
-              className='mt-2 w-full justify-center gap-2'
-              disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
-            >
-              {isLoading ? <Loader2 className='animate-spin' /> : <LogIn />}
-              {t('Sign in')}
-            </Button>
 
             {isTurnstileEnabled && (
               <div className='mt-2'>
@@ -238,8 +255,26 @@ export function UserAuthForm({
           status={status}
           checked={agreedToLegal}
           onCheckedChange={setAgreedToLegal}
-          className='mt-1'
+          className='border-0 bg-transparent p-0'
         />
+        {passwordLoginEnabled && (
+          <Button
+            type='submit'
+            className='yh-sign-in__submit group mt-1 w-full gap-2.5'
+            disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
+            aria-busy={isLoading}
+          >
+            {t('Sign in')}
+            {isLoading ? (
+              <Loader2 aria-hidden className='animate-spin' />
+            ) : (
+              <ArrowRight
+                aria-hidden
+                className='size-[18px] motion-safe:transition-transform motion-safe:group-hover:translate-x-1 rtl:rotate-180'
+              />
+            )}
+          </Button>
+        )}
       </form>
     </Form>
   )

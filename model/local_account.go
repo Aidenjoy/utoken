@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -28,8 +29,20 @@ func CreateLocalAccount(ctx context.Context, username, password string) (*User, 
 	}
 	user := &User{Username: strings.ToLower(username), DisplayName: username, Password: localPasswordPrefix + hash,
 		Status: common.UserStatusEnabled, Role: common.RoleCommonUser}
-	// 即使打开 SQL 调试，也不输出密码摘要。
-	if err := DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).Create(user).Error; err != nil {
+	// 步骤1：沿用建号事务，即使打开 SQL 调试也不输出密码摘要。
+	err = DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(user).Error; err != nil {
+			return err
+		}
+		// 步骤2：仅本次新注册可领注册礼。赠分在保存点内失败时回滚该笔，不拒绝用户注册。
+		if CanvasMembershipReady() {
+			if err := grantCanvasGift(tx, user.Id, true, tx.NowFunc()); err != nil {
+				common.SysError(fmt.Sprintf("canvas registration gift failed user=%d error=%T", user.Id, err))
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, ErrLocalUsernameUnavailable
 		}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -32,6 +33,13 @@ type PointCommand struct {
 	ExpiresAt     int64
 	DebitRecordID int64
 	Before        int64
+	// 仅由受信画布业务设置，不能用客户端可填的请求键判断资产范围。
+	Canvas                                   bool
+	CanvasModels                             []string
+	PricedBatches                            []PointBatch
+	PriceCents, PricePoints                  int64
+	PriceRatio                               string `json:"-"`
+	Detail, TaskType, TaskID, Project, Model string
 }
 
 // PointEntry 是按操作汇总的流水，雪花 ID 按字符串输出以避免浏览器精度损失。
@@ -90,6 +98,32 @@ func (l localLedger) Apply(userID, actorID int, cmd PointCommand) (PointResult, 
 	if userID <= 0 || actorID <= 0 || cmd.Before < 0 || (!read && !pointKey.MatchString(cmd.RequestKey)) {
 		return result, ErrPointInput
 	}
+	if cmd.PriceRatio != "" && cmd.Action != "grant" {
+		return result, ErrPointInput
+	}
+	if cmd.Action == "grant" {
+		if cmd.Canvas != slices.Contains(canvasSources, cmd.Source) || cmd.Canvas && cmd.ExpiresAt <= 0 {
+			return result, ErrPointInput
+		}
+		if len(cmd.CanvasModels) != 0 && cmd.Source != "member" {
+			return result, ErrPointInput
+		}
+		if cmd.PriceRatio != "" {
+			price := PointBatch{Source: cmd.Source, PriceRatio: cmd.PriceRatio, PriceCents: cmd.PriceCents, PricePoints: cmd.PricePoints}
+			if _, err := canvasUnitPrice(price, ""); err != nil {
+				return result, ErrPointInput
+			}
+		} else if cmd.Source == "member" || cmd.Source == "recharge" {
+			if cmd.PriceCents <= 0 || cmd.PricePoints < cmd.Amount {
+				return result, ErrPointInput
+			}
+		}
+	}
+	if cmd.Action == "debit" || cmd.Action == "freeze" {
+		if cmd.Canvas != (cmd.TaskType != "") || cmd.Canvas && (!slices.Contains(canvasTaskTypes, cmd.TaskType) || cmd.TaskID == "" || cmd.Model == "") {
+			return result, ErrPointInput
+		}
+	}
 	switch cmd.Action {
 	case "grant", "debit", "freeze":
 		if cmd.Amount <= 0 || cmd.DebitRecordID != 0 || cmd.ExpiresAt < 0 || (cmd.Action != "grant" && cmd.ExpiresAt != 0) {
@@ -124,9 +158,9 @@ func (l localLedger) Apply(userID, actorID int, cmd PointCommand) (PointResult, 
 			return err
 		}
 		// 步骤2：持锁后确定时点，先清理到期批次，所有读写共用该规则。
-		now := time.Now().Unix()
+		now := tx.NowFunc().Unix()
 		var expired []PointBatch
-		if err := lockForUpdate(tx).Where("user_id = ? AND remaining > 0 AND expires_at > 0 AND expires_at <= ?", userID, now).Order("id").Find(&expired).Error; err != nil {
+		if err := lockForUpdate(tx).Where("user_id = ? AND deleted = 0 AND remaining > 0 AND expires_at > 0 AND expires_at <= ?", userID, now).Order("id").Find(&expired).Error; err != nil {
 			return err
 		}
 		for _, b := range expired {
@@ -155,7 +189,12 @@ func (l localLedger) Apply(userID, actorID int, cmd PointCommand) (PointResult, 
 		}
 		replayed = lookup.RowsAffected != 0
 		if !replayed {
-			rec = PointRecord{PointAudit: pointAudit(actor), UserID: userID, RequestKey: cmd.RequestKey, Action: cmd.Action, Amount: cmd.Amount, ExpiresAt: cmd.ExpiresAt}
+			rec = PointRecord{PointAudit: pointAudit(actor), UserID: userID, RequestKey: cmd.RequestKey, Action: cmd.Action, Amount: cmd.Amount, ExpiresAt: cmd.ExpiresAt,
+				Detail: cmd.Detail, TaskType: cmd.TaskType, TaskID: cmd.TaskID, Project: cmd.Project, Model: cmd.Model}
+			// 明细筛选使用 UTC，SQLite 日期按文本比较，写入必须使用相同偏移。
+			if cmd.Canvas {
+				rec.CreateTime = tx.NowFunc().UTC()
+			}
 			flows, err := account.allocate(tx, &rec, cmd, now)
 			if err != nil {
 				return err
@@ -166,9 +205,15 @@ func (l localLedger) Apply(userID, actorID int, cmd PointCommand) (PointResult, 
 		} else if rec.Action != cmd.Action || rec.Amount != cmd.Amount || rec.ExpiresAt != cmd.ExpiresAt || (cmd.DebitRecordID != 0 && (rec.DebitRecordID == nil || *rec.DebitRecordID != cmd.DebitRecordID)) {
 			return ErrPointConflict
 		}
+		if replayed && cmd.DebitRecordID == 0 && (rec.TaskType != cmd.TaskType || rec.TaskID != cmd.TaskID || rec.Project != cmd.Project || rec.Model != cmd.Model || rec.Detail != cmd.Detail) {
+			return ErrPointConflict
+		}
+		if replayed && cmd.DebitRecordID != 0 && cmd.Canvas != (rec.TaskType != "") {
+			return ErrPointConflict
+		}
 		if replayed && cmd.Action == "grant" {
 			var b PointBatch
-			if err := lockForUpdate(tx).Where("user_id=? AND point_record_id=?", userID, rec.ID).First(&b).Error; err != nil {
+			if err := lockForUpdate(tx).Where("user_id=? AND deleted=0 AND point_record_id=?", userID, rec.ID).First(&b).Error; err != nil {
 				return err
 			}
 			if cmd.Source == "manual" {
@@ -177,7 +222,12 @@ func (l localLedger) Apply(userID, actorID int, cmd PointCommand) (PointResult, 
 			if b.Source == "manual" {
 				b.Source = ""
 			}
-			if b.Source != cmd.Source {
+			var models []string
+			if b.CanvasModels != nil {
+				models = b.CanvasModels.Data
+			}
+			if b.Source != cmd.Source || b.PriceCents != cmd.PriceCents || b.PricePoints != cmd.PricePoints ||
+				b.PriceRatio != cmd.PriceRatio || !slices.Equal(models, cmd.CanvasModels) {
 				return ErrPointConflict
 			}
 		}
@@ -205,7 +255,11 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 		if cmd.Source == "" {
 			cmd.Source = "manual"
 		}
-		batch := PointBatch{Source: cmd.Source, PointAudit: pointAudit(r.CreateBy), UserID: a.UserID, PointRecordID: r.ID, ExpiresAt: r.ExpiresAt}
+		batch := PointBatch{Source: cmd.Source, PointAudit: pointAudit(r.CreateBy), UserID: a.UserID, PointRecordID: r.ID, ExpiresAt: r.ExpiresAt,
+			PriceCents: cmd.PriceCents, PricePoints: cmd.PricePoints, PriceRatio: cmd.PriceRatio}
+		if len(cmd.CanvasModels) != 0 {
+			batch.CanvasModels = &ConfigJSON[[]string]{Data: cmd.CanvasModels}
+		}
 		if err := tx.Create(&batch).Error; err != nil {
 			return nil, err
 		}
@@ -216,8 +270,26 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 			return nil, ErrPointBalance
 		}
 		var batches []PointBatch
-		if err := lockForUpdate(tx).Where("user_id = ? AND remaining > 0", a.UserID).Order("CASE WHEN expires_at = 0 THEN 1 ELSE 0 END, expires_at, id").Find(&batches).Error; err != nil {
+		var err error
+		if cmd.Canvas {
+			batches, err = a.canvasBatches(tx, now)
+			batches = canvasModelBatches(batches, cmd.Model)
+		} else {
+			err = legacyPointBatches(lockForUpdate(tx), a.UserID).Order("CASE WHEN expires_at = 0 THEN 1 ELSE 0 END, expires_at, id").Find(&batches).Error
+		}
+		if err != nil {
 			return nil, err
+		}
+		if cmd.Canvas && cmd.PricedBatches != nil {
+			// 末批舍入为零时仍参与单价计算，冻结前一并复核，避免跨过到期时点后套用旧价。
+			for i, priced := range cmd.PricedBatches {
+				if i >= len(batches) || batches[i].ID != priced.ID || batches[i].Remaining != priced.Remaining ||
+					batches[i].PriceCents != priced.PriceCents || batches[i].PricePoints != priced.PricePoints ||
+					batches[i].PriceRatio != priced.PriceRatio || batches[i].Source != priced.Source {
+					return nil, ErrPointConflict
+				}
+			}
+			batches = batches[:len(cmd.PricedBatches)]
 		}
 		left := r.Amount
 		for _, b := range batches {
@@ -251,6 +323,24 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 			}
 			return nil, err
 		}
+		// 人工调账和旧消费订单均不能冲正画布的冻结或扣减。
+		if cmd.Canvas != (debit.TaskType != "") {
+			return nil, ErrPointInput
+		}
+		if cmd.Canvas && r.Action == "refund" {
+			// 升档后旧批不能恢复。跨批扣减拒绝整笔冲正，已过原截止时刻仍按过期退回留痕。
+			var upgraded PointRecord
+			q := canvasUpgradeRecords(tx, a.UserID).
+				Joins("JOIN point_flow AS d ON d.point_batch_id = f.point_batch_id").
+				Where("d.point_record_id = ? AND r.expires_at > ?", debitID, now).Limit(1).Find(&upgraded)
+			if q.Error != nil {
+				return nil, q.Error
+			}
+			if q.RowsAffected != 0 {
+				return nil, ErrPointConflict
+			}
+		}
+		r.TaskID, r.TaskType, r.Model, r.Project, r.Detail = debit.TaskID, debit.TaskType, debit.Model, debit.Project, debit.Detail
 		var count int64
 		if err := tx.Model(&PointRecord{}).Where("debit_record_id = ?", debitID).Count(&count).Error; err != nil {
 			return nil, err
@@ -274,7 +364,7 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 		if err := tx.Model(&PointFlow{}).
 			Select("point_flow.point_batch_id, point_flow.delta, b.expires_at").
 			Joins("JOIN point_batch_info b ON b.id = point_flow.point_batch_id").
-			Where("point_flow.point_record_id = ? AND b.user_id = ?", debitID, a.UserID).Order("point_flow.id").Scan(&held).Error; err != nil {
+			Where("point_flow.point_record_id = ? AND b.user_id = ? AND b.deleted = 0", debitID, a.UserID).Order("point_flow.id").Scan(&held).Error; err != nil {
 			return nil, err
 		}
 		left, retain := debit.Amount, cmd.Amount
@@ -285,9 +375,15 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 			left += f.Delta
 			used := min(retain, -f.Delta)
 			retain -= used
-			if delta := -f.Delta - used; delta > 0 && (f.ExpiresAt == 0 || f.ExpiresAt > now) {
+			delta := -f.Delta - used
+			if delta <= 0 {
+				continue
+			}
+			if f.ExpiresAt == 0 || f.ExpiresAt > now {
 				flows = append(flows, PointFlow{PointBatchID: f.PointBatchID, Delta: delta})
 				r.Delta += delta
+			} else if cmd.Canvas {
+				flows = append(flows, PointFlow{PointBatchID: f.PointBatchID, ExpiredReturn: delta})
 			}
 		}
 		if left != 0 {
@@ -314,7 +410,11 @@ func (a *PointAccount) post(tx *gorm.DB, r *PointRecord, flows []PointFlow) erro
 		f := &flows[i]
 		f.PointAudit = pointAudit(r.CreateBy)
 		f.PointRecordID = r.ID
-		q := tx.Model(&PointBatch{}).Where("id = ? AND user_id = ? AND remaining >= ?", f.PointBatchID, a.UserID, -f.Delta).
+		// 过期退回和零余额升档只保留分录，避免无变化更新被 MySQL 判为未命中。
+		if f.Delta == 0 && (f.ExpiredReturn > 0 || r.Action == "upgrade") {
+			continue
+		}
+		q := tx.Model(&PointBatch{}).Where("id = ? AND user_id = ? AND deleted = 0 AND remaining >= ?", f.PointBatchID, a.UserID, -f.Delta).
 			Updates(map[string]any{"remaining": gorm.Expr("remaining + ?", f.Delta), "update_by": r.CreateBy})
 		if q.Error != nil {
 			return q.Error

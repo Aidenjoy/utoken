@@ -1,0 +1,179 @@
+package model
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net/mail"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+var (
+	ErrCanvasPending   = errors.New("业务规则待确认")
+	ErrCanvasPayment   = errors.New("支付渠道未开通")
+	ErrCanvasPurchase  = errors.New("当前档位不可购买")
+	ErrCanvasPrice     = errors.New("模型价格未配置")
+	ErrCanvasNotFound  = errors.New("记录不存在")
+	ErrCanvasForbidden = errors.New("需要管理员权限")
+	canvasDatabase     *gorm.DB
+)
+
+// CanvasConfig 以作用域和版本唯一标识一份只追加的配置，保留操作者和完整历史。
+type CanvasConfig struct {
+	PointAudit
+	Scope    string `gorm:"size:24;not null;uniqueIndex:uk_canvas_config_scope_revision"`
+	Revision int64  `gorm:"not null;uniqueIndex:uk_canvas_config_scope_revision"`
+	Content  string `gorm:"type:text;not null"`
+}
+
+// TableName 画布价格、礼品、商品配置与旧运营活动隔离。
+func (CanvasConfig) TableName() string { return "canvas_config" }
+
+// InitCanvasMembership 在账本初始化后单独补齐画布表。失败不影响历史订单和用户登录。
+func InitCanvasMembership() error {
+	canvasDatabase = nil
+	if !pointsReady || DB == nil {
+		return ErrDatabase
+	}
+	if err := prepareTables(&CanvasConfig{}); err != nil {
+		return err
+	}
+	if err := initCanvasShop(); err != nil {
+		return err
+	}
+	// MySQL 5.7 的库默认字符集可能是 latin1，连接的 charset 不会改变列字符集。
+	// 启用前检查实际列，避免账户已创建但中文赠送明细或付款快照无法落库。禁止自动转换旧表。
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		var incompatible int64
+		err := DB.Table("information_schema.columns").
+			Where("table_schema = DATABASE() AND character_set_name NOT IN ?", []string{"utf8", "utf8mb3", "utf8mb4"}).
+			Where("(table_name = ? AND column_name IN ?) OR (table_name = ? AND column_name = ?) OR (table_name = ? AND column_name = ?) OR (table_name = ? AND column_name = ?) OR (table_name = ? AND column_name = ?)",
+				"point_record", []string{"detail", "project", "model"}, "point_batch_info", "canvas_models",
+				"canvas_config", "content", "canvas_order_record", "quote_snapshot", "compat_request_record", "canvas_terms").
+			Count(&incompatible).Error
+		if err != nil {
+			return err
+		}
+		if incompatible != 0 {
+			return errors.New("画布积分相关文本列需支持中文，请核对 MySQL utf8mb4 字符集")
+		}
+	}
+	canvasDatabase = DB
+	return nil
+}
+
+// CanvasMembershipReady 限制新业务只能使用已完成迁移的连接。
+func CanvasMembershipReady() bool { return pointsReady && DB != nil && canvasDatabase == DB }
+
+// readCanvasConfig 按最新版本覆盖调用方的类型化配置；无记录时保留内置默认值。
+func readCanvasConfig(tx *gorm.DB, scope string, out any) (int64, error) {
+	var row CanvasConfig
+	q := tx.Where("scope = ?", scope).Order("revision DESC").Limit(1).Find(&row)
+	if q.Error != nil || q.RowsAffected == 0 {
+		return 0, q.Error
+	}
+	return row.Revision, common.UnmarshalJsonStr(row.Content, out)
+}
+
+// saveCanvasConfig 保存已通过业务校验的整组配置。唯一键防止多个管理员同时覆盖同一版。
+func saveCanvasConfig(ctx context.Context, uid int, scope string, revision int64, value any) error {
+	if uid <= 0 || revision < 0 || revision == math.MaxInt64 {
+		return ErrPointInput
+	}
+	raw, err := common.Marshal(value)
+	if err != nil {
+		return err
+	}
+	// MySQL TEXT 的字节上限在三个方言保持一致，防止配置内容被截断。
+	if len(raw) > 65535 {
+		return ErrPointInput
+	}
+	row := CanvasConfig{PointAudit: pointAudit(strconv.Itoa(uid)), Scope: scope, Revision: revision + 1, Content: string(raw)}
+	// 并发保存导致唯一键冲突时，避免 SQL 日志带出客服地址或整份价目。
+	err = DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).Transaction(func(tx *gorm.DB) error {
+		// 步骤1：先竞争目标版本。SQLite 不支持行锁，首条语句写入避免读事务升级。
+		if e := tx.Create(&row).Error; e != nil {
+			if isUniqueViolation(e) {
+				return ErrPointConflict
+			}
+			return e
+		}
+		// 步骤2：提交前复核实时权限及前一版本。跳号、撤权均回滚，版本 0 代表出厂值。
+		var user User
+		if e := lockForUpdate(tx).Select("id", "status", "role").First(&user, uid).Error; e != nil {
+			return e
+		}
+		if user.Status != common.UserStatusEnabled || (user.Role != common.RoleAdminUser && user.Role != common.RoleRootUser) {
+			return ErrCanvasForbidden
+		}
+		if revision == 0 {
+			return nil
+		}
+		var previous CanvasConfig
+		result := tx.Select("id").Where("scope = ? AND revision = ?", scope, revision).Limit(1).Find(&previous)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrPointConflict
+		}
+		return nil
+	})
+	if err == nil {
+		common.SysLog(fmt.Sprintf("canvas config scope=%s revision=%d actor=%d", scope, row.Revision, uid))
+	}
+	return err
+}
+
+// CanvasSupport 只保存管理员确认的联系方式，空值表示暂未提供。
+type CanvasSupport struct {
+	QRURL string `json:"qr_url"`
+	Email string `json:"email"`
+}
+
+// CanvasBenefits 是注册、每日赠送与客服的整组配置，不承载用户领取状态。
+type CanvasBenefits struct {
+	NonMemberConcurrency int64         `json:"non_member_concurrency"`
+	Revision             int64         `json:"revision"`
+	RegisterEnabled      bool          `json:"register_enabled"`
+	RegisterPoints       int64         `json:"register_points,string"`
+	RegisterDays         int           `json:"register_days"`
+	LoginEnabled         bool          `json:"login_enabled"`
+	LoginPoints          int64         `json:"login_points,string"`
+	Support              CanvasSupport `json:"support"`
+}
+
+// ReadCanvasBenefits 支持在赠送事务内读取；读取失败不得以默认策略继续发放。
+func ReadCanvasBenefits(tx *gorm.DB) (CanvasBenefits, error) {
+	cfg := CanvasBenefits{NonMemberConcurrency: 4, RegisterEnabled: true, RegisterDays: 31, RegisterPoints: 80, LoginEnabled: true, LoginPoints: 20}
+	revision, err := readCanvasConfig(tx, "benefits", &cfg)
+	cfg.Revision = revision
+	return cfg, err
+}
+
+// SaveCanvasBenefits 校验数量、日期及展示地址，禁止配置携带登录凭据的二维码链接。
+func SaveCanvasBenefits(ctx context.Context, uid int, cfg CanvasBenefits) error {
+	if cfg.NonMemberConcurrency < 1 || cfg.NonMemberConcurrency > 4 || cfg.RegisterDays < 1 || cfg.RegisterDays > 36500 || cfg.RegisterPoints < 1 || cfg.LoginPoints < 1 || !validLimits(cfg.RegisterPoints, cfg.LoginPoints) {
+		return ErrPointInput
+	}
+	if raw := cfg.Support.QRURL; raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, " \t\r\n") {
+			return ErrPointInput
+		}
+	}
+	if raw := cfg.Support.Email; raw != "" {
+		addr, err := mail.ParseAddress(raw)
+		if err != nil || addr.Address != raw || len(raw) > 254 {
+			return ErrPointInput
+		}
+	}
+	return saveCanvasConfig(ctx, uid, "benefits", cfg.Revision, cfg)
+}

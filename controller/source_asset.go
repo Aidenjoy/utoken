@@ -87,6 +87,10 @@ func UploadSourceAsset(c *gin.Context) {
 		publicURL, _, err := common.UploadReaderToTOS(file, fileHeader.Filename, userId, "source_assets_"+uuid.NewString())
 		return publicURL, err
 	})
+	if errors.Is(err, model.ErrCanvasStorageFull) {
+		sourceAssetJSONError(c, http.StatusConflict, "storage_limit", err.Error())
+		return
+	}
 	if errors.Is(err, service.ErrAssetStorage) {
 		common.SysError(fmt.Sprintf("[SourceAsset] TOS upload failed (user=%d, error=%T)", userId, err))
 		sourceAssetJSONError(c, http.StatusInternalServerError, "internal_error", "上传到 TOS 失败")

@@ -106,6 +106,7 @@ func setupLogin(user *model.User, c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserSessionSaveFailed)
 		return
 	}
+	model.GrantCanvasLoginGift(user.Id)
 	model.UpdateUserLastLoginAt(user.Id)
 	service.RecordLogin(user)
 	c.JSON(http.StatusOK, gin.H{

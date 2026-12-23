@@ -6,11 +6,21 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
-import type { Campaign, Config, Fields, Row } from './lib/api'
-import { defaults, identitySchema, options, sections } from './lib/schema'
-
-export const selectClass =
-  'rounded-lg border bg-background px-2 h-9 text-sm w-full'
+import type { Campaign, Config, Fields } from './lib/api'
+import {
+  changeRows,
+  changedKeys,
+  fieldValue,
+  type ReviewAction,
+} from './lib/review'
+import {
+  defaults,
+  identitySchema,
+  options,
+  sections,
+  selectClass,
+} from './lib/schema'
+import { OperationRows } from './OperationDialog'
 
 // Dates are entered as ISO instants in the browser timezone and converted to Unix seconds.
 function dateInput(value: number) {
@@ -78,7 +88,7 @@ export function Field({
       : t(`Ops ${name}`)
   if (typeof v === 'boolean') {
     return (
-      <label className='flex items-center gap-2 text-sm'>
+      <label className='flex min-h-9 items-center gap-2 self-end text-sm font-medium'>
         <input
           type='checkbox'
           className='accent-primary size-4'
@@ -101,7 +111,7 @@ export function Field({
       >
         {options[name].map((o) => (
           <option key={o} value={o}>
-            {t(`Ops ${o || 'any'}`)}
+            {fieldValue(name, o)}
           </option>
         ))}
       </select>
@@ -154,7 +164,7 @@ export function Field({
     )
   }
   return (
-    <label className='grid gap-1.5 text-xs font-medium'>
+    <label className='grid min-w-0 gap-1.5 text-sm font-medium'>
       {label}
       {control}
     </label>
@@ -173,7 +183,7 @@ export function Editor({
   propose: boolean
   item?: Campaign
   config: Config
-  save: (action: string, body: Row) => void
+  save: ReviewAction
   close: () => void
   busy: boolean
 }) {
@@ -198,16 +208,15 @@ export function Editor({
       Reason: '',
     },
   })
-  const changed = Object.keys(rule).filter(
-    (k) => item && JSON.stringify(rule[k]) !== JSON.stringify(item.Rule.Data[k])
-  )
+  const changed = item ? changedKeys(item.Rule.Data, rule) : []
+  const name = watch('Name')
   const rewardOnly =
     propose &&
     changed.length > 0 &&
     changed.every((k) =>
       ['Amount', 'FriendPoints', 'Days', 'ExpireAt', 'Expiry'].includes(k)
     ) &&
-    watch('Name') === item?.Rule.Data.Name
+    name === item?.Rule.Data.Name
   let saveAction = item ? 'edit' : 'create'
   if (propose) saveAction = rewardOnly ? 'adjust' : 'propose'
 
@@ -249,43 +258,19 @@ export function Editor({
     <form
       className='space-y-4'
       onSubmit={handleSubmit(({ Name, Code, Reason }) =>
-        save(saveAction, {
-          ID: item?.ID,
-          Revision: item?.Revision,
-          Code,
-          Reason,
-          Rule: { ...rule, Name },
-        })
+        save(
+          saveAction,
+          {
+            ID: item?.ID,
+            Revision: item?.Revision,
+            Code,
+            Reason,
+            Rule: { ...rule, Name },
+          },
+          { previous: item?.Rule.Data }
+        )
       )}
     >
-      {(rule.Kind === 'checkin' || rule.Kind === 'streak') && (
-        <p>
-          {t(
-            'Higher priority check-ins run first. Ties favor the lower activity ID. Both activities must allow stacking to combine rewards.'
-          )}
-        </p>
-      )}
-      {rule.Kind === 'streak' && (
-        <p>
-          {t(
-            'Enter intermediate rewards as day:points, separated by commas. Set the final reward under Amount.'
-          )}
-        </p>
-      )}
-      {rule.Kind === 'invitation' && (
-        <p>
-          {t(
-            'Set a binding window, daily and total invitation limits, and a points cap per user.'
-          )}
-        </p>
-      )}
-      {rule.Kind === 'voucher' && (
-        <p>
-          {t(
-            'Set an end time, uses per code, total redemptions, and a points cap per user.'
-          )}
-        </p>
-      )}
       <div className='flex items-center justify-between'>
         <h2 className='text-xl font-semibold'>
           {item ? t('Edit campaign') : t('New campaign')}
@@ -294,6 +279,34 @@ export function Editor({
           {t('Back')}
         </Button>
       </div>
+      {(rule.Kind === 'checkin' || rule.Kind === 'streak') && (
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Higher priority check-ins run first. Ties favor the lower activity ID. Both activities must allow stacking to combine rewards.'
+          )}
+        </p>
+      )}
+      {rule.Kind === 'streak' && (
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Enter intermediate rewards as day:points, separated by commas. Set the final reward under Amount.'
+          )}
+        </p>
+      )}
+      {rule.Kind === 'invitation' && (
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Set a binding window, daily and total invitation limits, and a points cap per user.'
+          )}
+        </p>
+      )}
+      {rule.Kind === 'voucher' && (
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Set an end time, uses per code, total redemptions, and a points cap per user.'
+          )}
+        </p>
+      )}
       {rule.Category === 'creation' && (
         <p className='text-muted-foreground text-sm'>
           {t(
@@ -301,27 +314,36 @@ export function Editor({
           )}
         </p>
       )}
-      <div className='grid gap-4 xl:grid-cols-[1fr_280px]'>
+      <div className='grid gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]'>
         <div className='space-y-4'>
           {sections.map(([title, ...keys], i) => (
-            <fieldset key={title} className='bg-card rounded-xl border p-5'>
+            <fieldset
+              key={title}
+              className='bg-card min-w-0 rounded-xl border p-4 sm:p-5'
+            >
               <h3 className='mb-4 font-semibold'>
                 {i + 1}. {t(title)}
               </h3>
-              <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
+              <div className='grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-3'>
                 {i === 0 &&
                   (['Name', 'Code'] as const).map((k) => (
-                    <label key={k} className='grid gap-1.5 text-xs font-medium'>
+                    <label
+                      key={k}
+                      className='grid min-w-0 gap-1.5 text-sm font-medium'
+                    >
                       {t(`Ops ${k}`)}
                       <Input
                         {...register(k)}
+                        aria-invalid={!!errors[k]}
                         readOnly={!!item && k === 'Code'}
                       />
                       {errors[k] && (
                         <span className='text-destructive'>
-                          {t(
-                            'Required. Use letters, numbers, _ or - for the code.'
-                          )}
+                          {k === 'Name'
+                            ? t('This field is required.')
+                            : t(
+                                'Use 1–60 letters, digits, underscores or hyphens.'
+                              )}
                         </span>
                       )}
                     </label>
@@ -345,10 +367,10 @@ export function Editor({
             </fieldset>
           ))}
         </div>
-        <aside className='bg-card sticky top-0 h-fit space-y-4 rounded-xl border p-5 text-sm'>
+        <aside className='bg-card h-fit min-w-0 space-y-4 rounded-xl border p-5 text-sm wrap-anywhere xl:sticky xl:top-4'>
           <h3 className='font-semibold'>{t('Rule preview')}</h3>
           <strong>
-            {watch('Name')} · {t(`Ops ${rule.Kind}`)}
+            {name || t('New campaign')} · {t(`Ops ${rule.Kind}`)}
           </strong>
           <div className='text-3xl font-semibold'>
             {String(rule.Amount)}{' '}
@@ -368,26 +390,43 @@ export function Editor({
               'Blank dates are open ended. Dates use browser time. Zero limits mean unlimited except total budget.'
             )}
           </p>
-          {item && watch('Name') !== rule.Name && (
-            <p>
-              {String(rule.Name)} → {watch('Name')}
-            </p>
+          {item && (!!changed.length || name !== rule.Name) && (
+            <div className='max-h-48 overflow-auto'>
+              <OperationRows
+                rows={changeRows(item.Rule.Data, { ...rule, Name: name })}
+              />
+            </div>
           )}
-          {changed.map((k) => (
-            <p key={k} className='break-words'>
-              {t(`Ops ${k}`)} · {String(item?.Rule.Data[k])} → {String(rule[k])}
-            </p>
-          ))}
-          <label>
+          <label className='grid gap-1.5 font-medium'>
             {t('Reason')}
-            <Input {...register('Reason')} required />
+            <Input
+              {...register('Reason')}
+              required
+              maxLength={500}
+              aria-invalid={!!errors.Reason}
+            />
+            {errors.Reason && (
+              <span role='alert' className='text-destructive text-xs'>
+                {t(
+                  'Check the highlighted fields. Use a reason of up to 500 bytes.'
+                )}
+              </span>
+            )}
           </label>
           {invalid && (
             <p className='text-destructive'>
               {t('Check amount, target, validity and budget.')}
             </p>
           )}
-          <Button className='w-full' disabled={busy || invalid} type='submit'>
+          <Button
+            className='w-full'
+            disabled={
+              busy ||
+              invalid ||
+              (!!item && !changed.length && name.trim() === item.Rule.Data.Name)
+            }
+            type='submit'
+          >
             {propose ? t(`Ops ${saveAction}`) : label}
           </Button>
         </aside>

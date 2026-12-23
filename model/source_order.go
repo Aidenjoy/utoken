@@ -77,19 +77,25 @@ func workbenchTitle(scene string) string {
 	return "图片工作台"
 }
 
+// WorkbenchImage 归档时只记录本服务实际写入的图片字节，远端结果保留链接。
+type WorkbenchImage struct {
+	URL      string
+	FileSize int64
+}
+
 // RegisterWorkbenchResults 原站图片服务的每个成功结果按请求及位置登记，返回与旧素材接口一致的公开编号。
-func RegisterWorkbenchResults(userID int, module, task, modelName string, urls []string) ([]int, error) {
+func RegisterWorkbenchResults(userID int, module, task, modelName string, images []WorkbenchImage) ([]int, error) {
 	if SharedCreativeDB() || !WorkbenchModule(module) {
 		return nil, nil
 	}
-	ids := make([]int, 0, len(urls))
+	ids := make([]int, 0, len(images))
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		for i, raw := range urls {
+		for i, image := range images {
 			origin := WorkbenchOrigin(module, "generate")
 			origin.Model = modelName
 			origin.TaskID = task
 			origin.Key = fmt.Sprintf("%s:%d", task, i)
-			a := DirectorAsset{UserID: userID, Name: workbenchTitle(module), Type: "image", Scene: module, Category: "generated", URL: raw}
+			a := DirectorAsset{UserID: userID, Name: workbenchTitle(module), Type: "image", Scene: module, Category: "generated", URL: image.URL, FileSize: image.FileSize}
 			if err := RegisterDirectorAsset(tx, &a, origin); err != nil {
 				return err
 			}

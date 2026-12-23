@@ -1,0 +1,15 @@
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "status": "active",
+    "plan_id": "standard",
+    "name": "标准版",
+    "cycle": "month",
+    "expires_at": 1800579600,
+    "auto_renew": false,
+    "concurrency": 5,
+    "storage_gb": 10,
+    "models": []
+  }
+}

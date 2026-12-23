@@ -19,6 +19,9 @@ func StoreAssetUpload(s model.SourceAsset, o model.AssetOrigin, store func() (st
 		if old, err := model.RegisteredSource(s.UserID, s.Library, o); old != nil || err != nil {
 			return old, err
 		}
+		if err := model.CheckCanvasStorage(s.UserID, s.FileSize); err != nil {
+			return nil, err
+		}
 		link, err := store()
 		if err != nil {
 			return nil, errors.Join(ErrAssetStorage, err)

@@ -4,8 +4,8 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -40,7 +40,7 @@ func CompatTask(c *gin.Context) {
 		sendPointTask(c, r)
 		return
 	}
-	if (r.State != "accepted" && !(content && r.State == "terminal")) || r.TaskID == "" {
+	if (r.State != "accepted" && r.State != "review" && !(content && r.State == "terminal")) || r.TaskID == "" {
 		sendProtocolResult(c, r, true)
 		return
 	}
@@ -71,6 +71,11 @@ func CompatTask(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), modelclient.Timeout())
 	defer cancel()
+	if r.CanvasTerms != nil {
+		if _, err := r.ClaimCanvasPoll(ctx, 30*time.Second); err != nil {
+			common.SysError("画布任务回查时间未保存 " + r.PublicID())
+		}
+	}
 	resp, err := modelclient.DoProtocol(ctx, cfg, http.MethodGet, target, nil, "", "", headers)
 	if err != nil {
 		protocolError(c, upstreamStatus(err), "task_query_failed", "上游任务查询失败")
@@ -103,7 +108,7 @@ func CompatTask(c *gin.Context) {
 	var out []byte
 	var terminal bool
 	if channel {
-		out, _, terminal, e = channelVideoResult(r, b)
+		out, _, terminal, e = service.ChannelVideoResult(r, b)
 	} else {
 		out, _, e = service.RewriteVideoID(b, r.PublicID(), r.TaskID)
 		terminal = service.TerminalVideoResult(out)
@@ -113,71 +118,11 @@ func CompatTask(c *gin.Context) {
 		return
 	}
 	if terminal {
-		out, e = r.CompleteVideo(ctx, out)
+		out, e = r.CompleteVideo(ctx, out, service.CanvasVideoUsage(r, b))
 		if e != nil {
 			protocolError(c, 503, "task_pending", "任务终态暂未保存，请重新查询")
 			return
 		}
 	}
 	c.Data(resp.StatusCode, "application/json", out)
-}
-
-// channelVideoResult 校验方舟任务号并按原入口返回本地任务号、公开状态和结果链接。
-// 上游原始任务号仅供内部轮询，无需向客户端暴露共享账号、错误正文或渠道信息。
-func channelVideoResult(r model.CompatRequest, raw []byte) ([]byte, string, bool, error) {
-	var task struct {
-		ID, Status string
-		Content    struct {
-			URL string `json:"video_url"`
-		}
-	}
-	if common.Unmarshal(raw, &task) != nil || task.ID == "" {
-		return nil, "", false, model.ErrOperation
-	}
-	if _, id, err := service.RewriteVideoID(raw, r.PublicID(), r.TaskID); err != nil || task.ID != id {
-		return nil, "", false, model.ErrOperation
-	}
-	out := gin.H{"id": r.PublicID()}
-	terminal := false
-	if r.TaskID == "" {
-		task.Status = "queued"
-	} else {
-		switch task.Status {
-		case "succeeded":
-			u, err := url.Parse(task.Content.URL)
-			if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
-				return nil, "", false, model.ErrOperation
-			}
-			terminal = true
-			out["content"] = gin.H{"video_url": task.Content.URL}
-		case "failed", "cancelled", "canceled", "expired":
-			if task.Content.URL != "" {
-				return nil, "", false, model.ErrOperation
-			}
-			terminal = true
-		case "queued", "running":
-		default:
-			return nil, "", false, model.ErrOperation
-		}
-		out["model"], out["status"] = r.Model, task.Status
-	}
-	switch r.Path {
-	case "/v1/videos":
-		out["object"], out["model"] = "video", r.Model
-		switch task.Status {
-		case "succeeded":
-			out["status"] = "completed"
-			out["metadata"] = gin.H{"url": task.Content.URL}
-		case "running":
-			out["status"] = "in_progress"
-		case "failed", "cancelled", "canceled", "expired":
-			out["status"] = "failed"
-		default:
-			out["status"] = "queued"
-		}
-	case generationJobs:
-		out["task_id"] = r.PublicID()
-	}
-	body, err := common.Marshal(out)
-	return body, task.ID, terminal, err
 }

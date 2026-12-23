@@ -106,6 +106,15 @@ export const Route = createRootRouteWithContext<{
       throw redirect({ to: '/', search: true, replace: true })
     }
     // 桌面开发模式可能直达前端服务，保持与 Go 入口相同的受限会话落点。
+    if (pathname === '/wallet') {
+      const history = new URLSearchParams(location.searchStr).get('show_history')
+      const returning = history === 'true' || history === '1'
+      throw redirect({
+        to: '/rewards',
+        search: returning ? { tab: 'ledger', from: 'wallet' } : {},
+        replace: true,
+      })
+    }
     if (pathname === '/dashboard') {
       throw redirect({ to: '/rewards', search: { tab: 'ledger' }, replace: true })
     }

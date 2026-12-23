@@ -4,27 +4,35 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"gorm.io/gorm"
 )
 
-// Wallet 在本地用户余额上附加业务日统计、未来七日到期金额与活动入口状态。
+// Wallet 保留全账户 Balance 与 Frozen，LegacyBalance 只计旧工作台可扣的批次余量。
 type Wallet struct {
 	PointSummary
-	Today, Soon  string
-	Next         int64
-	Open         bool
-	Unconfigured bool `json:"Unconfigured,omitempty"`
-	Claims       int64
+	LegacyBalance int64 `json:",string"`
+	Today, Soon   string
+	Next          int64
+	Open          bool
+	Unconfigured  bool `json:"Unconfigured,omitempty"`
+	Claims        int64
 }
 
-// UserWallet 先通过现有账本清算到期，运营开关只影响活动入口。
+// UserWallet 先清算到期，再从同一快照读取全账本和旧工作台余额，运营开关只影响活动入口。
 func UserWallet(ctx context.Context, uid int) (Wallet, error) {
 	db := DB.WithContext(ctx)
 	summary, err := AccountSummary(ctx, uid, uid)
 	w := Wallet{PointSummary: summary}
 	if err != nil {
+		return w, err
+	}
+	// 汇总流水期间可能有新入账或冻结，按同一条查询取两种余额，避免跨时点显示。
+	legacy := legacyPointBatches(db, uid).Select("COALESCE(SUM(remaining),0)")
+	if err = db.Model(&PointAccount{}).Select("balance, frozen, (?) AS legacy_balance", legacy).
+		Where("user_id=?", uid).Take(&w).Error; err != nil {
 		return w, err
 	}
 	var cfg OperationConfig
@@ -42,7 +50,7 @@ func UserWallet(ctx context.Context, uid int) (Wallet, error) {
 	if err != nil {
 		return w, err
 	}
-	now := time.Now().In(loc)
+	now := db.NowFunc().In(loc)
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 	if err = db.Model(&PointRecord{}).Select("COALESCE(SUM(delta),0)").Where("user_id=? AND action=? AND create_time>=?", uid, "grant", start.UTC()).Scan(&w.Today).Error; err != nil {
 		return w, err
@@ -51,7 +59,7 @@ func UserWallet(ctx context.Context, uid int) (Wallet, error) {
 		Soon string
 		Next int64
 	}
-	if err = db.Model(&PointBatch{}).Where("user_id=? AND expires_at>? AND remaining>0", uid, now.Unix()).Select("COALESCE(SUM(CASE WHEN expires_at<=? THEN remaining ELSE 0 END),0) AS soon, COALESCE(MIN(expires_at),0) AS next", now.AddDate(0, 0, 7).Unix()).Scan(&expiry).Error; err != nil {
+	if err = db.Model(&PointBatch{}).Where("user_id=? AND deleted=0 AND expires_at>? AND remaining>0", uid, now.Unix()).Select("COALESCE(SUM(CASE WHEN expires_at<=? THEN remaining ELSE 0 END),0) AS soon, COALESCE(MIN(expires_at),0) AS next", now.AddDate(0, 0, 7).Unix()).Scan(&expiry).Error; err != nil {
 		return w, err
 	}
 	w.Soon, w.Next = expiry.Soon, expiry.Next
@@ -252,9 +260,10 @@ func benefitsAt(db *gorm.DB, uid int, activityID int64, now time.Time) ([]Benefi
 	return out, nil
 }
 
-// StatementLine 用原始版本名称标识来源，不返回配置名单、请求键或审计字段。
+// StatementLine 展示批次原来源和已核对的旧充值实付分，不返回商户、请求键或审计字段。
 type StatementLine struct {
 	Source                              string
+	PaidFen                             int64 `json:",string,omitempty"`
 	ID                                  int64 `json:",string"`
 	CreateTime                          time.Time
 	Rule                                ConfigJSON[ActivityRule] `json:"-"`
@@ -277,7 +286,7 @@ type Statement struct {
 // UserStatement 在会话用户范围内筛选，from 含起点，until 不含终点。
 func UserStatement(ctx context.Context, uid, page int, history, batches bool, action string, from, until int64) (Statement, error) {
 	var result Statement
-	if uid <= 0 || page < 1 || from < 0 || until < 0 || until != 0 && until <= from || !slices.Contains([]string{"", "grant", "debit", "refund", "expire", "freeze", "settle", "release"}, action) {
+	if uid <= 0 || page < 1 || from < 0 || until < 0 || until != 0 && until <= from || !slices.Contains([]string{"", "grant", "debit", "refund", "expire", "freeze", "settle", "release", "upgrade"}, action) {
 		return result, ErrOperation
 	}
 	db := DB.WithContext(ctx)
@@ -293,11 +302,12 @@ func UserStatement(ctx context.Context, uid, page int, history, batches bool, ac
 		q = db.Table("point_record AS p").Where("p.user_id=?", uid)
 		if batches {
 			action = "grant"
+			q = q.Where("b.id IS NOT NULL")
 		}
 		if action != "" {
 			q = q.Where("p.action=?", action)
 		}
-		q = q.Joins("LEFT JOIN point_batch_info b ON b.point_record_id=p.id AND b.user_id=p.user_id").Joins("LEFT JOIN activity_reward_record w ON w.point_record_id=p.id AND w.user_id=p.user_id").Joins("LEFT JOIN activity_snapshot v ON v.activity_id=w.activity_id AND v.revision=w.revision")
+		q = q.Joins("LEFT JOIN point_batch_info b ON b.point_record_id=p.id AND b.user_id=p.user_id AND b.deleted=0").Joins("LEFT JOIN activity_reward_record w ON w.point_record_id=p.id AND w.user_id=p.user_id").Joins("LEFT JOIN activity_snapshot v ON v.activity_id=w.activity_id AND v.revision=w.revision")
 		columns = "p.id,p.create_time,p.action,p.delta,p.balance,p.amount AS quantity,p.expires_at,b.remaining,b.source,v.rule"
 	}
 	if from > 0 {
@@ -313,11 +323,39 @@ func UserStatement(ctx context.Context, uid, page int, history, batches bool, ac
 	if err := q.Select(columns).Order("p.id DESC").Limit(20).Offset((page - 1) * 20).Find(&result.Rows).Error; err != nil {
 		return result, err
 	}
-	now := time.Now().Unix()
+	now := db.NowFunc().Unix()
+	topup := make(map[int64]*StatementLine)
+	var grants []int64
 	for i := range result.Rows {
 		line := &result.Rows[i]
 		line.Name = line.Rule.Data.Name
 		line.Reward = receipt(Reward{PointAudit: PointAudit{ID: line.RewardID}, Amount: line.Amount, Deadline: line.Deadline, ExpiresAt: line.ExpiresAt, Status: line.Status}, now)
+		if line.Action == "grant" && line.Source == "topup" && line.ExpiresAt == 0 {
+			topup[line.ID] = line
+			grants = append(grants, line.ID)
+		}
+	}
+	// 步骤3：仅按本页旧充值发放凭证批量对账。没有充值表或凭证不完整时不推算实付。
+	if len(grants) == 0 || !db.Migrator().HasTable(&CompatWalletReceipt{}) || !db.Migrator().HasTable(&CompatWalletOrder{}) {
+		return result, nil
+	}
+	var payments []struct {
+		PointRecordID, OrderID, PaidFen     int64
+		Merchant, OrderMerchant, RequestKey string
+	}
+	err := db.Table("point_topup_receipt_record AS r").
+		Select("r.point_record_id,r.order_id,r.paid_fen,r.merchant,o.merchant AS order_merchant,p.request_key").
+		Joins("JOIN point_topup_record o ON o.id=r.order_id AND o.deleted=0 AND o.money_fen=r.paid_fen").
+		Joins("JOIN point_record p ON p.id=r.point_record_id AND p.user_id=o.user_id AND p.amount=o.amount AND p.delta=o.amount AND p.deleted=0").
+		Where("o.user_id=? AND r.point_record_id IN ? AND r.deleted=0 AND r.paid_fen>0 AND r.provider_trade_no<>''", uid, grants).
+		Scan(&payments).Error
+	if err != nil {
+		return result, err
+	}
+	for _, p := range payments {
+		if p.Merchant != "" && p.Merchant == p.OrderMerchant && p.RequestKey == "epay_"+strconv.FormatInt(p.OrderID, 10) {
+			topup[p.PointRecordID].PaidFen = p.PaidFen
+		}
 	}
 	return result, nil
 }

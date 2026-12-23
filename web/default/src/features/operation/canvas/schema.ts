@@ -1,0 +1,146 @@
+import { z } from 'zod'
+
+import type { OperationRow } from '../OperationDialog'
+
+// 金额与积分保留接口的原始类型，避免把缺失字段当作零提交。
+export const safeInteger = z.number().int().nonnegative()
+const points = z
+  .string()
+  .regex(/^\d+$/)
+  .refine((value) => Number.isSafeInteger(Number(value)))
+export const decimal = z
+  .string()
+  .max(40)
+  .regex(/^\d+(\.\d+)?$/)
+export const positiveDecimal = decimal.refine((value) => /[1-9]/.test(value))
+export const positivePoints = points.refine((value) => /^[1-9]/.test(value))
+export const validModel = z
+  .string()
+  .min(1)
+  .refine(
+    (value) =>
+      value.trim() === value &&
+      [...value].length <= 191 &&
+      !/\p{Cc}/u.test(value)
+  )
+
+// 客服预览与保存使用同一地址校验，避免加载无效链接或用户名、密码。
+export const qrLink = z.string().refine((raw) => {
+  if (!raw) return true
+  if (
+    !raw.startsWith('https://') ||
+    /\s/.test(raw) ||
+    new TextEncoder().encode(raw).length > 2048 ||
+    !URL.canParse(raw)
+  ) {
+    return false
+  }
+  const url = new URL(raw)
+  return !url.username && !url.password && !!url.host
+})
+
+export const benefits = z.object({
+  revision: safeInteger,
+  register_enabled: z.boolean(),
+  register_points: positivePoints,
+  register_days: safeInteger.min(1).max(36500),
+  login_enabled: z.boolean(),
+  login_points: positivePoints,
+  non_member_concurrency: safeInteger.min(1).max(4),
+  support: z.object({
+    qr_url: qrLink,
+    email: z.union([z.literal(''), z.email().max(254)]),
+  }),
+})
+
+export const cycles = ['year', 'quarter', 'month'] as const
+const product = z.object({
+  id: z.string().regex(/^[a-z0-9_-]{1,64}$/),
+  name: z.string().min(1),
+  tag: z.string(),
+  kind: z.enum(['pack', 'plan']),
+  cycle: z.enum(['once', ...cycles]),
+  price_cents: safeInteger.positive(),
+  original_cents: safeInteger.positive(),
+  renew_cents: safeInteger.positive().nullable(),
+  paid_points: points,
+  bonus_points: points,
+  valid_years: safeInteger,
+  period_points: points,
+  rank: safeInteger,
+  concurrency: safeInteger,
+  storage_gb: safeInteger,
+  models: z.array(validModel),
+})
+
+// 商品整组替换前保障每个会员档位年、季、月三行齐全。
+const products = z
+  .object({
+    revision: safeInteger,
+    items: z.array(product),
+  })
+  .refine(({ items }) => {
+    const ids = new Set(items.map((item) => item.id))
+    return [...ids].every((id) => {
+      const rows = items.filter((item) => item.id === id)
+      if (rows[0].kind === 'pack') {
+        return rows.length === 1 && rows[0].cycle === 'once'
+      }
+      return (
+        rows.length === 3 &&
+        cycles.every((cycle) =>
+          rows.some((row) => row.kind === 'plan' && row.cycle === cycle)
+        )
+      )
+    })
+  })
+
+export const components = [
+  'input',
+  'output',
+  'cache_read',
+  'cache_write',
+  'video_with_input',
+  'video_without_input',
+] as const
+const price = z.object({
+  model: validModel,
+  spec: z.string(),
+  unit: z.enum(['image', 'second', 'million_tokens']),
+  multiplier: positiveDecimal,
+  input: decimal.nullable(),
+  output: decimal.nullable(),
+  cache_read: decimal.nullable(),
+  cache_write: decimal.nullable(),
+  video_with_input: decimal.nullable(),
+  video_without_input: decimal.nullable(),
+})
+
+const pricing = z.object({
+  revision: safeInteger,
+  free_unit_price: positiveDecimal,
+  items: z.array(price),
+})
+export const schemas = { benefits, products, pricing }
+export type Product = z.infer<typeof product>
+export type Cycle = (typeof cycles)[number]
+export type Price = z.infer<typeof price>
+export type Settings = {
+  [K in keyof typeof schemas]: z.infer<(typeof schemas)[K]>
+}
+export type SettingsReview = {
+  rows: OperationRow[]
+  description?: string
+  remove?: boolean
+}
+export type EditorProps<K extends keyof Settings> = {
+  data: Settings[K]
+  confirm: (next: Settings[K], summary: SettingsReview) => void
+}
+
+export const canvasTabs = ['benefits', 'packs', 'plans', 'pricing'] as const
+export type Tab = (typeof canvasTabs)[number]
+// 复用运营页菜单，用独立角色判断保护新增入口。
+export function isCanvasTab(tab: string): tab is Tab {
+  return canvasTabs.some((item) => item === tab)
+}

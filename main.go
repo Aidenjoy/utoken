@@ -61,7 +61,8 @@ func main() {
 
 	// 热更新配置
 	go model.SyncOptions(common.SyncFrequency)
-	go model.SyncInitialChannel()
+	// 恢复视频任务前完成本地凭据迁移，首次上游目录同步仍在后台执行。
+	model.SyncInitialChannel()
 
 	if err := startCreativeWorkers(); err != nil {
 		common.FatalLog(err)
@@ -218,6 +219,9 @@ func InitResources() error {
 	if err := model.InitPoints(); err != nil {
 		common.SysError("points unavailable: " + err.Error())
 	} else {
+		if err := model.InitCanvasMembership(); err != nil {
+			common.SysError("canvas membership unavailable: " + err.Error())
+		}
 		service.StartOperations()
 		service.StartBilling()
 	}

@@ -95,13 +95,19 @@ func (g *CompatEpay) Purchase(ctx context.Context, uid int, amount int64, method
 		return "", nil, err
 	}
 	// 步骤2：持久化成功后才返回支付材料。URL 仅取服务端配置，不信任请求 Host。
+	fields := g.paymentFields(order.TradeNo, order.Method, fmt.Sprintf("充值%d积分", order.Amount), order.MoneyFen)
+	return g.address + "/submit.php", fields, nil
+}
+
+// paymentFields 只接受已落库的订单快照。跳转、回调地址和签名均来自当前易支付配置。
+func (g *CompatEpay) paymentFields(tradeNo, method, name string, fen int64) map[string]string {
 	fields := map[string]string{
-		"pid": order.Merchant, "type": order.Method, "out_trade_no": order.TradeNo, "name": fmt.Sprintf("充值%d积分", order.Amount),
-		"money": CompatYuan(order.MoneyFen), "device": "pc", "sign_type": "MD5",
+		"pid": g.merchant, "type": method, "out_trade_no": tradeNo, "name": name,
+		"money": CompatYuan(fen), "device": "pc", "sign_type": "MD5",
 		"notify_url": g.callbackURL + "/api/user/epay/notify", "return_url": g.publicURL + "/wallet?show_history=true",
 	}
 	fields["sign"] = epaySign(fields, g.key)
-	return g.address + "/submit.php", fields, nil
+	return fields
 }
 
 // ConfirmCompatEpay 校验网关通知的唯一参数、签名、商户和交易状态，再按订单快照原子入账。
@@ -134,9 +140,24 @@ func ConfirmCompatEpay(ctx context.Context, values url.Values) error {
 	if err != nil || paidFen <= 0 {
 		return model.ErrPointInput
 	}
+	orderID, canvas := strings.CutPrefix(params["out_trade_no"], model.CanvasEpayTradePrefix)
+	if canvas && params["currency"] != "" && params["currency"] != "CNY" {
+		return model.ErrPointInput
+	}
 	// 步骤3：同一进程合并同时到达的相同付款事实，减少 SQLite 写冲突。跨进程仍靠事务和唯一键。
 	id := strings.Join([]string{pid, params["out_trade_no"], params["type"], params["trade_no"], strconv.FormatInt(paidFen, 10)}, ":")
 	_, err, _ = epayNotifications.Do(id, func() (any, error) {
+		// 步骤4：按验签后的商户单号分流。画布只履约新订单，任何错误均不得回退到桌面充值。
+		if canvas {
+			if !model.CanvasMembershipReady() {
+				return nil, model.ErrCanvasPayment
+			}
+			store := model.CanvasStore{Channel: canvasEpay{gateway: &CompatEpay{merchant: pid}}}
+			return nil, store.ConfirmPayment(ctx, model.CanvasPaymentFact{
+				OrderID: orderID, Merchant: pid, Method: params["type"], TradeNo: params["trade_no"],
+				Currency: "CNY", PaidCents: paidFen, Success: true,
+			})
+		}
 		return nil, model.CreditCompatWallet(ctx, params["out_trade_no"], pid, params["type"], params["trade_no"], paidFen)
 	})
 	return err

@@ -64,7 +64,7 @@ export function AppHeader({
 }: AppHeaderProps) {
   return (
     <Header>
-      <div className='min-w-0 [&>a]:max-w-full [&>a>div]:shrink-0'>
+      <div className='min-w-0 max-[480px]:w-8 max-[480px]:overflow-hidden [&>a]:max-w-full [&>a>div]:shrink-0'>
         <SystemBrand variant='inline' />
       </div>
 
@@ -73,8 +73,8 @@ export function AppHeader({
       ) : null}
 
       {rightContent ?? (
-        <div className='ms-auto flex items-center gap-2 sm:gap-3'>
-          {showSearch && <Search className='max-sm:w-8 max-sm:flex-none max-sm:px-0 max-sm:[&>span]:hidden' />}
+        <div className='ms-auto flex shrink-0 items-center gap-1 sm:gap-3'>
+          {showSearch && <Search className='max-[375px]:hidden max-sm:w-8 max-sm:flex-none max-sm:px-0 max-sm:[&>span]:hidden' />}
           <WalletLink />
           <LanguageSwitcher />
           {showConfigDrawer && <ConfigDrawer />}

@@ -20,7 +20,7 @@ type Quote = {
   Unit: string
 }
 
-// Explicit platform mode lives beside original projects. No failed quote falls through to a user key.
+// 旧积分创作只展示原报价能使用的余额，冻结额沿用全账户口径。
 export function PointStudio() {
   const { t } = useTranslation()
   const client = useQueryClient()
@@ -112,9 +112,9 @@ export function PointStudio() {
         >
           {t('Billing points')}
         </Button>
-        <span>
-          {t('Available points')} {wallet?.Balance ?? '—'} ·{' '}
-          {t('Frozen points')} {wallet?.Frozen ?? '—'}
+        <span className='break-words tabular-nums'>
+          {t('Previous account points')} {wallet?.LegacyBalance ?? '—'} ·{' '}
+          {t('Total frozen points')} {wallet?.Frozen ?? '—'}
         </span>
         <Link
           className='ms-auto underline'

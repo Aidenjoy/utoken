@@ -1,0 +1,34 @@
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "balance": {
+      "total": "44150",
+      "free": "100",
+      "member": "32800",
+      "recharge": "11250"
+    },
+    "membership": {
+      "status": "active",
+      "plan_id": "deluxe",
+      "name": "豪华版",
+      "cycle": "month",
+      "expires_at": 1800579600,
+      "auto_renew": false,
+      "concurrency": 20,
+      "storage_gb": 50,
+      "models": []
+    },
+    "support": {
+      "qr_url": "https://example.invalid/code.png",
+      "email": "help@example.invalid"
+    },
+    "order": [
+      "free",
+      "member",
+      "recharge"
+    ],
+    "zone": "Asia/Shanghai",
+    "server_time": 1797901200
+  }
+}

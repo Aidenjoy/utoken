@@ -5,12 +5,13 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { TRY_ON_RATIOS, TRY_ON_SIZES } from '@/features/workbench/constants'
-import { api } from '@/lib/api'
 import { buildImageSize } from '@/lib/image-size'
 
 import { BillingOrders } from './BillingOrders'
-import { selectClass } from './Editor'
 import { type Row, useOperation, write } from './lib/api'
+import { selectClass } from './lib/schema'
+import type { OperationRow } from './OperationDialog'
+import { useOperationConfirm } from './use-operation-confirm'
 
 const base = '/api/operation/billing/'
 type Props = {
@@ -58,6 +59,17 @@ const priceFields = [
   'Status',
 ]
 const tokenFields = ['InputLimit', 'InputPrice']
+const summaryFields = new Set([
+  'Code',
+  'Name',
+  'Enabled',
+  'Model',
+  'Business',
+  'Spec',
+  'Unit',
+  'Price',
+  'Status',
+])
 const canvasUnits: Record<string, string[]> = {
   image: ['image', 'call', 'package'],
   video: ['second', 'call', 'package'],
@@ -144,6 +156,7 @@ export function Billing(p: Props) {
 // Configuration never stores the secret in component state, mutation cache or confirmation text.
 function Configuration({ tab, role, uid, refresh }: Props) {
   const { t } = useTranslation()
+  const { confirm, dialog } = useOperationConfirm()
   const policy = tab === 'policy'
   const services = tab === 'service'
   const list = useOperation<
@@ -200,8 +213,42 @@ function Configuration({ tab, role, uid, refresh }: Props) {
   if (policy) fields = policyFields
   if (services) fields = serviceFields
   const canEdit = role === 100 || (tab === 'price' && role >= 10)
-  // Price preview and publication use the same server validator.
+
+  // 编辑与确认共用字段名称，避免把画布的输出 Token、语音或调用数当作图片数量。
+  function fieldLabel(k: string) {
+    if (canvas && k === 'Spec' && capability === 'image') {
+      return t('Image size in pixels, e.g. 1024x1024')
+    }
+    if (canvas && k === 'Spec' && capability === 'audio') {
+      return t('Voice ID for MP3 output')
+    }
+    if (canvas && k === 'Maximum' && capability === 'text') {
+      return t('Maximum output tokens')
+    }
+    if (canvas && k === 'Maximum' && single) return t('Calls')
+    return t(`Billing ${k}`)
+  }
+
+  // 将已提交版本和待保存配置按相同口径展示，保留空名单和立即生效的业务含义。
+  function displayValue(k: string, value: unknown): string {
+    if (k === 'Models') {
+      return (value as Entry['Models'])?.Data?.join(', ') || t('None')
+    }
+    if (k === 'Users' || k === 'BlockedModels') {
+      if (Array.isArray(value) && value.length) return value.join(', ')
+      return k === 'Users' ? t('All users') : t('None')
+    }
+    if (switches.has(k)) return value ? t('On') : t('Off')
+    if (k === 'Effective' && !value) return t('Immediately')
+    if (choices[k] && k !== 'Spec') {
+      return value ? t(`Billing ${value}`) : t('Text prompt only')
+    }
+    return String(value ?? '—')
+  }
+
+  // 预览和保存使用同一份价格参数，确认摘要仅接收可展示字段，密钥只在保存时发送。
   async function submit(form: HTMLFormElement, preview: boolean) {
+    if (busy) return
     const fd = new FormData(form)
     const row: Row = {}
     for (const k of fields) {
@@ -228,35 +275,47 @@ function Configuration({ tab, role, uid, refresh }: Props) {
         show(`${t('Estimated points')} ${data.Points}`)
         return
       }
-      const confirmation: string[] = [t('Confirm this operation?')]
-      if (tab === 'price') {
-        confirmation.push(
-          `${t('Billing Business')} · ${t(`Billing ${row.Business}`)}`,
-          `${row.Code} · ${row.Model} · ${row.Spec}`,
-          `${t('Billing Price')} · ${row.Price} / ${t(`Billing ${row.Unit}`)}`
-        )
+      const summary: OperationRow[] = []
+      for (const k of fields) {
+        // 尚未通过服务端检查的地址可能夹带凭证，不回显到确认弹窗。
+        if (k === 'BaseURL') continue
+        if (k === 'Key') {
+          summary.push({
+            label: t('API Key'),
+            value: fd.get(k) ? t('Set new key') : t('Keep existing key'),
+          })
+          continue
+        }
+        const value = displayValue(k, row[k])
+        const before = k in values ? displayValue(k, values[k]) : undefined
+        if (before === value && !summaryFields.has(k)) continue
+        summary.push({ label: fieldLabel(k), value, before })
       }
-      if (!window.confirm(confirmation.join('\n'))) return
+      summary.push({ label: t('Reason'), value: String(fd.get('Reason')) })
+      let title = t('Save model pricing?')
+      if (policy) title = t('Save billing policy?')
+      if (services) title = t('Save model service?')
+      const confirmed = await confirm({
+        title,
+        confirmLabel: t('Save configuration'),
+        rows: summary,
+      })
+      if (!confirmed) return
       const key = String(fd.get('Key') ?? '')
       if (services) {
         ;(form.elements.namedItem('Key') as HTMLInputElement).value = ''
       }
-      const { data } = await api.post(
+      await write(
         base + tab,
         {
           [tab.charAt(0).toUpperCase() + tab.slice(1)]: row,
           Key: key,
           Reason: fd.get('Reason'),
           Confirm: true,
-          RequestID: crypto.randomUUID(),
           Revision: settings?.Revision ?? edit?.Revision ?? 0,
         },
-        { headers: { 'X-Operation': '1' } }
+        true
       )
-      if (!data.success) {
-        toast.error(data.message)
-        return
-      }
       form.reset()
       setEdit(undefined)
       setPricing({ business: 'director', capability: 'image', unit: 'call' })
@@ -264,14 +323,19 @@ function Configuration({ tab, role, uid, refresh }: Props) {
       show('')
       await refresh()
       toast.success(t('Saved'))
-    } catch {
-      toast.error(t('Check the latest status before retrying.'))
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : t('Check the latest status before retrying.')
+      )
     } finally {
       setBusy(false)
     }
   }
   return (
-    <section className='space-y-4'>
+    <section className='space-y-4 wrap-anywhere'>
+      {dialog}
       {services && <p>{t('Only verified platform accounts are permitted.')}</p>}
       {canvas && unit === 'token' && (
         <p className='text-sm'>
@@ -293,20 +357,8 @@ function Configuration({ tab, role, uid, refresh }: Props) {
             let value = values[k]
             if (k === 'Models') value = edit?.Models?.Data
             if (Array.isArray(value)) value = value.join(',')
-            let label = t(`Billing ${k}`)
-            if (canvas && k === 'Spec' && capability === 'image') {
-              label = t('Image size in pixels, e.g. 1024x1024')
-            }
-            if (canvas && k === 'Spec' && capability === 'audio') {
-              label = t('Voice ID for MP3 output')
-            }
-            if (canvas && k === 'Maximum' && capability === 'text') {
-              label = t('Maximum output tokens')
-            }
-            if (single && k === 'Maximum') {
-              if (canvas) label = t('Calls')
-              value = 1
-            }
+            const label = fieldLabel(k)
+            if (single && k === 'Maximum') value = 1
             if (switches.has(k)) {
               return (
                 <label key={k} className='flex items-center gap-2'>
@@ -331,7 +383,7 @@ function Configuration({ tab, role, uid, refresh }: Props) {
             if (numbers.has(k)) type = 'number'
             if (k === 'Key') type = 'password'
             return (
-              <label key={k} className='space-y-1 text-sm'>
+              <label key={k} className='min-w-0 space-y-1 text-sm'>
                 {label}
                 {options[k] ? (
                   <select
@@ -408,14 +460,14 @@ function Configuration({ tab, role, uid, refresh }: Props) {
             )
           })}
           {tab === 'price' && (
-            <label>
+            <label className='min-w-0 space-y-1 text-sm'>
               {canvas
                 ? t('Preview units or maximum output tokens')
                 : t('Billing Quantity')}
               <Input name='Quantity' type='number' defaultValue={1} min={1} />
             </label>
           )}
-          <label>
+          <label className='min-w-0 space-y-1 text-sm'>
             {t('Reason')}
             <Input name='Reason' required />
           </label>
@@ -513,14 +565,24 @@ function Configuration({ tab, role, uid, refresh }: Props) {
           {services && role === 100 && (
             <Button
               variant='outline'
+              disabled={busy}
               onClick={async () => {
-                if (
-                  !window.confirm(
-                    t('Contact the upstream catalog? Charges may apply.')
-                  )
-                ) {
-                  return
-                }
+                const confirmed = await confirm({
+                  title: t('Verify connection'),
+                  description: t(
+                    'Contact the upstream catalog? Charges may apply.'
+                  ),
+                  confirmLabel: t('Verify connection'),
+                  rows: [
+                    { label: t('Billing Name'), value: String(r.Name) },
+                    {
+                      label: t('Billing Code'),
+                      value: `${r.Code} · v${r.Revision}`,
+                    },
+                  ],
+                })
+                if (!confirmed) return
+                setBusy(true)
                 try {
                   const ids = await write(`${base}verify`, {
                     ID: r.ID,
@@ -529,6 +591,8 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                   show(`${t('Verified models')} ${ids.join(', ')}`)
                 } catch {
                   toast.error(t('Verification failed'))
+                } finally {
+                  setBusy(false)
                 }
               }}
             >

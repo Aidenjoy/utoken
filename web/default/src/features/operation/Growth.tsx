@@ -12,6 +12,8 @@ import {
   useOperation,
   write,
 } from './lib/api'
+import type { OperationRow } from './OperationDialog'
+import { useOperationConfirm } from './use-operation-confirm'
 
 // Keep reporting separate from the versioned campaign editor.
 export function Growth({
@@ -28,6 +30,7 @@ export function Growth({
   edit: () => void
 }) {
   const { t } = useTranslation()
+  const { confirm, dialog } = useOperationConfirm()
   const [activity, choose] = useState('')
   const [page, go] = useState(1)
   const [filters, filter] = useState('')
@@ -41,27 +44,53 @@ export function Growth({
     stats ? 'growth' : `${tab}?page=${page}&activity=${activity}&${filters}`,
     uid
   )
-  async function act(action: string, body: Row = {}) {
+  // 生成前核对活动和数量，启停时只展示编号与尾号，完整兑换码仅供一次性下载。
+  async function act(action: 'issue' | 'block' | 'allow', data: Row) {
     if (busy) return
-    const reason = window.prompt(t('Reason'))?.trim()
-    if (
-      !reason ||
-      !window.confirm(
-        `${t('Confirm this operation?')} ${current?.Code ?? body.ID} ${reason}`
+    const issuing = action === 'issue'
+    const blocking = action === 'block'
+    const campaign =
+      current ?? items.find((item) => item.ID === data.ActivityID)
+    const rows: OperationRow[] = []
+    if (campaign) {
+      rows.push(
+        { label: t('Ops Name'), value: String(campaign.Rule.Data.Name ?? '—') },
+        { label: t('Ops Code'), value: campaign.Code }
       )
-    ) {
-      return
     }
+    if (issuing) {
+      rows.push(
+        { label: t('Code count'), value: Number(data.Count) },
+        { label: t('Code prefix'), value: String(data.Prefix || t('None')) }
+      )
+    } else {
+      rows.push(
+        { label: t('Growth VoucherID'), value: String(data.ID) },
+        { label: t('Growth Hint'), value: String(data.Hint || '—') }
+      )
+    }
+    const toggleLabel = blocking ? t('Disable voucher') : t('Enable voucher')
+    const form = await confirm({
+      title: issuing ? t('Generate vouchers') : toggleLabel,
+      description: issuing
+        ? t('You can only download these codes once. Keep the file safe.')
+        : undefined,
+      confirmLabel: issuing ? t('Generate and download once') : toggleLabel,
+      destructive: blocking,
+      rows,
+      fields: [{ name: 'Reason', label: t('Reason'), type: 'textarea' }],
+    })
+    if (!form) return
     lock(true)
     try {
       const result = await write(`growth/${action}`, {
-        ID: activity,
+        ID: issuing ? activity : data.ID,
         Revision: current?.Revision,
-        Reason: reason,
+        Reason: form.get('Reason'),
         Confirm: true,
-        ...body,
+        ...(issuing && { Count: data.Count, Prefix: data.Prefix }),
       })
-      if (action === 'issue') {
+      if (issuing) {
         const link = document.createElement('a')
         link.href = URL.createObjectURL(
           new Blob([result.join('\n')], { type: 'text/plain' })
@@ -112,6 +141,7 @@ export function Growth({
   }
   return (
     <div className='space-y-4'>
+      {dialog}
       <div className='flex flex-wrap gap-3'>
         <Button onClick={edit}>{t('Configure campaign rules')}</Button>
         <select
@@ -131,7 +161,7 @@ export function Growth({
           ))}
         </select>
         <form
-          className='flex flex-wrap gap-2'
+          className='flex min-w-0 flex-wrap gap-2'
           onSubmit={(e) => {
             e.preventDefault()
             const params = new URLSearchParams()
@@ -146,6 +176,7 @@ export function Growth({
             <Input
               name='user'
               type='number'
+              aria-label={t('Growth UserID')}
               placeholder={t('Growth UserID')}
               className='w-36'
             />
@@ -153,6 +184,7 @@ export function Growth({
           {tab !== 'redeemed' && (
             <Input
               name='status'
+              aria-label={t('Growth Status')}
               placeholder={t('Growth Status')}
               className='w-40'
             />
@@ -164,7 +196,7 @@ export function Growth({
       </div>
       {current?.Status === 'published' && role >= 10 && tab === 'vouchers' && (
         <form
-          className='bg-card flex flex-wrap items-center gap-3 rounded-xl border p-4'
+          className='bg-card grid items-end gap-3 rounded-xl border p-4 text-sm sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]'
           onSubmit={(e) => {
             e.preventDefault()
             const f = new FormData(e.currentTarget)
@@ -174,15 +206,19 @@ export function Growth({
             })
           }}
         >
-          <label>
+          <label className='grid min-w-0 gap-1'>
             {t('Code prefix')}
             <Input name='Prefix' maxLength={12} />
           </label>
-          <label>
+          <label className='grid min-w-0 gap-1'>
             {t('Code count')}
             <Input name='Count' type='number' min={1} max={1000} required />
           </label>
-          <Button type='submit' disabled={busy}>
+          <Button
+            type='submit'
+            disabled={busy}
+            className='h-auto min-h-8 max-w-full whitespace-normal'
+          >
             {t('Generate and download once')}
           </Button>
         </form>
@@ -207,7 +243,7 @@ export function Growth({
       {query.data.Rows?.map((row) => (
         <article
           key={String(row.ID)}
-          className='bg-card flex flex-wrap gap-4 rounded-xl border p-4'
+          className='bg-card flex flex-wrap gap-4 rounded-xl border p-4 wrap-anywhere'
         >
           {Object.entries(row)
             .filter(
@@ -230,9 +266,7 @@ export function Growth({
             <Button
               disabled={busy}
               onClick={() =>
-                void act(row.Status === 'enabled' ? 'block' : 'allow', {
-                  ID: row.ID,
-                })
+                void act(row.Status === 'enabled' ? 'block' : 'allow', row)
               }
             >
               {t(row.Status === 'enabled' ? 'Ops disable' : 'Ops enable')}

@@ -1,0 +1,41 @@
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "page": 1,
+    "page_size": 20,
+    "total": 2,
+    "items": [
+      {
+        "id": "1003",
+        "time": 1797901200,
+        "batch_id": "901",
+        "expires_at": 1800579600,
+        "points": "80",
+        "action": "refund",
+        "task_type": "video",
+        "task_id": "yh_701",
+        "project": "短片",
+        "model": "wan3.0-video",
+        "detail": "720p · 5秒",
+        "record_id": "803",
+        "original_id": "802"
+      },
+      {
+        "id": "1002",
+        "time": 1797901200,
+        "batch_id": "901",
+        "expires_at": 1800579600,
+        "points": "80",
+        "action": "debit",
+        "task_type": "video",
+        "task_id": "yh_701",
+        "project": "短片",
+        "model": "wan3.0-video",
+        "detail": "720p · 5秒",
+        "record_id": "802",
+        "original_id": ""
+      }
+    ]
+  }
+}

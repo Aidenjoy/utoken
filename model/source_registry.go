@@ -177,6 +177,9 @@ func RegisterSourceAsset(tx *gorm.DB, s *SourceAsset, o AssetOrigin) error {
 	if s.UpdatedAt == 0 {
 		s.UpdatedAt = s.CreatedAt
 	}
+	if err := admitCanvasSource(tx, s, o); err != nil {
+		return err
+	}
 	if SharedCreativeDB() {
 		return registerSharedAsset(tx, s)
 	}

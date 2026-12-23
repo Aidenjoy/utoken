@@ -21,9 +21,12 @@ type PointAudit struct {
 // PointAccount 为本地用户保存唯一的可用和冻结余额，作为全部变动的锁定对象。
 type PointAccount struct {
 	PointAudit
-	UserID  int   `gorm:"uniqueIndex:uk_point_account_info_user_id;not null"`
-	Frozen  int64 `json:",string" gorm:"not null;default:0"`
-	Balance int64 `json:",string" gorm:"not null"`
+	UserID         int                      `gorm:"uniqueIndex:uk_point_account_info_user_id;not null"`
+	Frozen         int64                    `json:",string" gorm:"not null;default:0"`
+	Balance        int64                    `json:",string" gorm:"not null"`
+	CanvasOrder    string                   `json:"-" gorm:"size:32"`
+	CanvasLoginDay int64                    `json:"-"`
+	CanvasGifts    *ConfigJSON[canvasGifts] `gorm:"type:text" json:"-"`
 }
 
 // TableName 使用独立积分账户表。
@@ -37,6 +40,13 @@ type PointBatch struct {
 	ExpiresAt     int64 `gorm:"index:idx_point_batch_info_user_id_expires_at;not null"`
 	PointRecordID int64 `json:",string" gorm:"uniqueIndex:uk_point_batch_info_point_record_id;not null"`
 	Remaining     int64 `json:",string" gorm:"not null"`
+	// 购买时的人民币分和覆盖的总积分，保留分子分母，不能用卡面近似单价计费。
+	PriceCents  int64 `json:"-"`
+	PricePoints int64 `json:"-"`
+	// 仅升档批次保存每积分的精确元价（RatString），与整笔金额、积分二选一。
+	PriceRatio string `json:"-" gorm:"type:text"`
+	// 会员批次独立保留发放时的适用型号，跨期、改价、下架后不再查询当前套餐。
+	CanvasModels *ConfigJSON[[]string] `json:"-" gorm:"type:text"`
 }
 
 // TableName 使用独立积分批次表。
@@ -53,6 +63,11 @@ type PointRecord struct {
 	DebitRecordID *int64 `json:",string" gorm:"uniqueIndex:uk_point_record_debit_record_id"`
 	Delta         int64  `json:",string" gorm:"not null"`
 	Balance       int64  `json:",string" gorm:"not null"`
+	Detail        string `json:"-" gorm:"size:512"`
+	TaskType      string `json:"-" gorm:"size:16"`
+	TaskID        string `json:"-" gorm:"size:180"`
+	Project       string `json:"-" gorm:"size:256"`
+	Model         string `json:"-" gorm:"size:256"`
 }
 
 // TableName 使用统一操作记录表。
@@ -64,6 +79,8 @@ type PointFlow struct {
 	PointRecordID int64 `json:",string" gorm:"index:idx_point_flow_point_record_id;not null"`
 	PointBatchID  int64 `gorm:"index:idx_point_flow_point_batch_id;not null"`
 	Delta         int64 `json:",string" gorm:"not null"`
+	// 已过期的退回量只留痕，净变动 Delta 为零。
+	ExpiredReturn int64 `json:"-"`
 }
 
 // TableName 使用不可覆盖的积分流水表。

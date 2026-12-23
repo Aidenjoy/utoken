@@ -19,10 +19,24 @@ export interface SourceAsset extends MediaAsset {
   file_size: number
 }
 
-// 历史记录仍可管理，只有当前凭证下已审核通过的 asset_id 可用于视频。
+// 同一原件在各渠道分别审核。channel_id 为 0 表示旧记录没有可确认的渠道。
 export interface VirtualAsset extends MediaAsset {
   asset_id: string
+  channel_id: number
   usable: boolean
+}
+
+// 只展示审核接口提供的纯文本提示，不把异常响应体或序列化的上游错误带到页面。
+function reviewMessage(value: unknown): string {
+  const message = typeof value === 'string' ? value.trim() : ''
+  return /^[{[<]/.test(message) ? '' : message
+}
+
+// 读取站内审核接口的错误提示。无有效文案时由调用方按操作提供本地化提示。
+export function reviewErrorMessage(error: unknown): string {
+  if (!isAxiosError(error)) return ''
+  const data = error.response?.data
+  return reviewMessage(data?.message) || reviewMessage(data?.error?.message)
 }
 
 // 历史桌面授权只能读写原件，查不到审核权限时不展示缓存副本或继续轮询。
@@ -56,7 +70,7 @@ export async function uploadSourceAsset(
   throw new Error(t('Upload failed'))
 }
 
-// 按原件查看审核记录或分页浏览方舟素材库，两处使用同一份展示字段。
+// 保留每个渠道的审核记录，手动送审资格由服务端按当前渠道独立判定。
 export async function listVirtualAssets(
   params: { source_asset_id: string } | { start_idx: number },
   signal: AbortSignal
@@ -64,6 +78,7 @@ export async function listVirtualAssets(
   const { data } = await api.get<{
     assets: VirtualAsset[]
     already_submitted?: boolean
+    review_message?: string
   }>('/pg/virtual-assets', {
     params,
     signal,
@@ -74,10 +89,15 @@ export async function listVirtualAssets(
   if (!Array.isArray(data?.assets)) {
     throw new Error(t('Failed to load assets'))
   }
+  if (data.review_message) {
+    data.review_message =
+      reviewMessage(data.review_message) ||
+      t('Review is unavailable. Please contact an administrator.')
+  }
   return data
 }
 
-// 同一接口负责原件与链接送审。只显示本地翻译的错误，不透传服务端内部信息。
+// 原件与链接共用送审接口，渠道由后端预查确定。
 export async function submitForReview(
   input:
     | { source_asset_id: string }
@@ -100,6 +120,8 @@ export async function submitForReview(
       return
     }
   } catch (error) {
+    const message = reviewErrorMessage(error)
+    if (message) throw new Error(message)
     if (
       isAxiosError(error) &&
       error.response?.data?.error?.type === 'review_unavailable'

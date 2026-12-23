@@ -1,136 +1,175 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/modelclient"
 	"gorm.io/gorm"
 )
 
-// desktopAPIKind 仅由本站换码流程签发，和离线导入的 api、桌面登录 Bearer 分开鉴权。
-const desktopAPIKind = "desktop_api"
+// 本站模型 Key 与登录会话、导入凭证分开鉴权。历史归属行不能参与登录或发起新任务。
+const (
+	desktopAPIKind     = "desktop_api"
+	desktopHistoryKind = "desktop_history"
+	desktopUniversal   = "universal"
+)
 
-// DesktopVideoKey 保留桌面协议的型号和规格，单模型字段与列表使用同一份凭证。
-type DesktopVideoKey struct {
-	Model   string `json:"video_model"`
-	APIKey  string `json:"video_api_key"`
-	Video4K bool   `json:"video_4k"`
-}
-
-// DesktopModelKeys 只用于本次成功换码的响应，不包含上游密钥、地址或内部令牌编号。
-type DesktopModelKeys struct {
-	Language string            `json:"language_api_key,omitempty"`
-	Image    string            `json:"image_api_key,omitempty"`
-	Videos   []DesktopVideoKey `json:"video_api_keys"`
-	*DesktopVideoKey
-}
-
-// validDesktopModelKey 在复用与鉴权时校验本站授权范围，避免空类型被视为全能力旧令牌。
-func (row CompatCredential) validDesktopModelKey() bool {
-	if row.Kind != desktopAPIKind || row.ID <= 0 || row.TokenID == nil || int64(*row.TokenID) != row.ID ||
-		row.ServiceCode != strconv.Itoa(ChannelServiceID) || row.AllowPoints || row.IsVideo4K != 0 {
-		return false
+// retireDesktopModelKeys 清除旧分项密文，保留原令牌编号、授权和不可逆摘要供在途任务与防重放核对。
+func retireDesktopModelKeys() error {
+	result := compatDB().Model(&CompatCredential{}).
+		Where("kind = ? AND key_type IN ?", desktopAPIKind, []string{"language", "image", "video"}).
+		Updates(map[string]any{"kind": desktopHistoryKind, "encrypted_model_key": nil, "update_by": "desktop-unify"})
+	if result.Error != nil {
+		return ErrDatabase
 	}
-	switch row.KeyType {
-	case "language", "image":
-		return row.VideoModel == ""
-	case "video":
-		return row.VideoModel == channelVideoModel
-	default:
-		return false
+	if result.RowsAffected > 0 {
+		common.SysLog(fmt.Sprintf("desktop scoped credentials retired count=%d", result.RowsAffected))
 	}
+	return nil
 }
 
-// desktopModelKeys 在持有用户行锁的换码事务内，按当前渠道可用能力复用或新建个人密钥。
-func (session *CompatCredential) desktopModelKeys(tx *gorm.DB, now int64) (*DesktopModelKeys, error) {
-	keys := &DesktopModelKeys{Videos: []DesktopVideoKey{}}
-	// 步骤1。没有可用渠道时仍允许登录。密钥签发不触发同步或上游调用。
+// IsDesktopModelKey 仅接受本站签发的通用 Key，旧分项令牌与空类型不得升级权限。
+func (row CompatCredential) IsDesktopModelKey() bool {
+	return row.Kind == desktopAPIKind && row.KeyType == desktopUniversal && row.ID > 0 &&
+		row.TokenID != nil && int64(*row.TokenID) == row.ID && row.ServiceCode == strconv.Itoa(ChannelServiceID) &&
+		row.VideoModel == "" && row.IsVideo4K == 0
+}
+
+// CanvasAccess 供实时准入和后台复核共用，返回是否获准扣分、是否需要按桌面授权规则处理。
+func (row CompatCredential) CanvasAccess() (authorized, desktop bool) {
+	if row.Kind == desktopAPIKind {
+		return row.AllowPoints && row.IsDesktopModelKey(), true
+	}
+	return row.Kind == "api" && row.AllowPoints && row.ServiceCode == "", false
+}
+
+// desktopModelKey 在账号行锁内按账号、绑定、扣分授权签发一把本站通用 Key，渠道不可用时仍允许登录。
+func (session *CompatCredential) desktopModelKey(tx *gorm.DB, now int64) (string, error) {
+	// 步骤1。只读本地目录，至少有一种可调用能力才签发，不在登录事务中访问上游。
 	channel, err := readChannel(tx)
 	if err != nil {
-		// 配置无效只影响模型调用，数据库语句失败则统一回滚，避免不同数据库提交结果不一致。
 		if !errors.Is(err, ErrChannelConfig) && !errors.Is(err, ErrOperation) {
-			return nil, err
+			return "", err
 		}
-		common.SysError(fmt.Sprintf("desktop model keys unavailable user=%d stage=channel", session.UserID))
-		return keys, nil
+		common.SysError(fmt.Sprintf("desktop model key unavailable user=%d stage=channel", session.UserID))
+		return "", nil
 	}
-	if !channel.Enabled || !modelclient.CompatEndpoint(channel.BaseURL) {
-		return keys, nil
+	if !channel.Enabled || !channel.HasKey || !modelclient.CompatEndpoint(channel.BaseURL) {
+		return "", nil
 	}
-	for _, kind := range channelKinds {
-		models := channel.Catalogs[kind].Models
-		if len(models) == 0 {
-			continue
-		}
-		if _, err := channel.config(ChannelServiceID, kind, models[0]); err != nil {
-			continue
-		}
-		var keyType, videoModel string
-		switch kind {
-		case modelclient.CategoryText:
-			keyType = "language"
-		case modelclient.CategoryImage:
-			keyType = "image"
-		case modelclient.CategoryVideo:
-			keyType, videoModel = "video", channelVideoModel
-		default:
-			continue
-		}
+	available := slices.ContainsFunc(channelKinds, func(kind string) bool {
+		catalog := channel.Catalogs[kind]
+		return catalog.CredentialVersion > 0 && len(catalog.Models) > 0 && channel.target(kind, catalog.Models[0]) != ""
+	})
+	if !available {
+		return "", nil
+	}
 
-		// 步骤2。按账号、绑定和能力读取当前有效令牌。重登和渠道换钥均保留原任务的 token_id。
-		var row CompatCredential
-		result := lockForUpdate(tx).Where("user_id = ? AND utoken_user_id = ? AND kind = ? AND key_type = ? AND video_model = ?",
-			session.UserID, session.UtokenUserID, desktopAPIKind, keyType, videoModel).
-			Where("deleted = 0 AND expires_at > ?", now).Order("id").Limit(1).Find(&row)
-		if result.Error != nil {
-			return nil, result.Error
+	// 步骤2。重登和上游换钥复用相同授权范围的用户 Key，不把旧授权升级成可扣费授权。
+	var row CompatCredential
+	result := lockForUpdate(tx).Where("user_id = ? AND utoken_user_id = ? AND kind = ? AND key_type = ?",
+		session.UserID, session.UtokenUserID, desktopAPIKind, desktopUniversal).
+		Where("deleted = 0 AND expires_at > ? AND is_allow_points = ?", now, session.AllowPoints).Order("id").Limit(1).Find(&row)
+	if result.Error != nil {
+		return "", result.Error
+	}
+	if result.RowsAffected == 1 {
+		raw, err := decryptModelKey(row.EncryptedModelKey)
+		if err != nil || !row.IsDesktopModelKey() || raw == "" || CompatDigest(raw) != row.Digest {
+			common.SysError(fmt.Sprintf("desktop model key unavailable user=%d stage=reuse", session.UserID))
+			return "", nil
 		}
-		var raw string
-		if result.RowsAffected == 1 {
-			raw, err = decryptModelKey(row.EncryptedModelKey)
-			if err != nil || !row.validDesktopModelKey() || raw == "" || CompatDigest(raw) != row.Digest {
-				common.SysError(fmt.Sprintf("desktop model key unavailable user=%d type=%s stage=reuse", session.UserID, keyType))
-				continue
-			}
+		return "sk-" + raw, nil
+	}
+
+	// 步骤3。凭证独立于 90 天登录会话，密文只供重登复用，日常鉴权只查摘要。
+	raw, err := common.GenerateKey()
+	if err != nil {
+		return "", err
+	}
+	sealed, err := encryptModelKey(raw)
+	if err != nil {
+		return "", err
+	}
+	audit := pointAudit(session.CreateBy)
+	tokenID := int(audit.ID)
+	if int64(tokenID) != audit.ID {
+		return "", ErrDatabase
+	}
+	row = CompatCredential{
+		PointAudit: audit, UserID: session.UserID, UtokenUserID: session.UtokenUserID,
+		Kind: desktopAPIKind, TokenID: &tokenID, KeyType: desktopUniversal,
+		Digest: CompatDigest(raw), EncryptedModelKey: sealed, ExpiresAt: math.MaxInt64,
+		ServiceCode: strconv.Itoa(ChannelServiceID), AllowPoints: session.AllowPoints,
+	}
+	if err := tx.Create(&row).Error; err != nil {
+		return "", err
+	}
+	return "sk-" + raw, nil
+}
+
+// historicalTaskKind 只识别旧版本站签发的原始权限，限制历史任务的查询、去重和后台结算。
+func (row CompatCredential) historicalTaskKind() string {
+	if row.Kind != desktopHistoryKind || row.ID <= 0 || row.TokenID == nil || int64(*row.TokenID) != row.ID ||
+		row.ServiceCode != strconv.Itoa(ChannelServiceID) || row.IsVideo4K != 0 || row.AllowIPs != "" || row.ModelLimits != "" {
+		return ""
+	}
+	switch {
+	case row.KeyType == "language" && row.VideoModel == "":
+		return modelclient.CategoryText
+	case row.KeyType == "image" && row.VideoModel == "":
+		return modelclient.CategoryImage
+	case row.KeyType == "video" && row.VideoModel == channelVideoModel:
+		return modelclient.CategoryVideo
+	}
+	return ""
+}
+
+// DesktopHistoryRequest 仅在通用 Key 未命中时查同一授权范围的旧任务。按任务号查询或按原令牌重算幂等摘要，绝不改写归属。
+func (row CompatCredential) DesktopHistoryRequest(ctx context.Context, id int64, kind, key string) (CompatRequest, bool, error) {
+	var empty CompatRequest
+	if !row.IsDesktopModelKey() || id <= 0 && key == "" {
+		return empty, false, nil
+	}
+	// 步骤1。新授权可只读复用计费开启前的本人任务，反向不放宽。优先匹配同一授权范围。
+	var history []CompatCredential
+	query := compatDB().WithContext(ctx).Select("id, token_id, kind, service_code, model_limits, video_model, key_type, is_video_4k, allow_ips, create_time").
+		Where("user_id = ? AND utoken_user_id = ? AND kind = ? AND service_code = ?", row.UserID, row.UtokenUserID, desktopHistoryKind, row.ServiceCode).
+		Where("deleted = 0 AND expires_at > ?", time.Now().Unix())
+	if !row.AllowPoints {
+		query = query.Where("is_allow_points = ?", false)
+	}
+	if err := query.Order("is_allow_points DESC, id DESC").Find(&history).Error; err != nil {
+		return empty, false, err
+	}
+	// 步骤2。旧密钥已销毁，保留的编号只可定位其签发后的原能力任务，不能用于新派发。
+	for _, old := range history {
+		category := old.historicalTaskKind()
+		if category == "" || kind != "" && category != kind {
+			continue
+		}
+		q := compatDB().WithContext(ctx).Where("user_id = ? AND token_id = ? AND service_id = ? AND kind = ? AND deleted = 0",
+			row.UserID, *old.TokenID, ChannelServiceID, category).Where("create_time >= ?", old.CreateTime)
+		if id > 0 {
+			q = q.Where("id = ?", id)
 		} else {
-			// 步骤3。凭证独立于 90 天桌面会话，直至单独撤销。密文只供重登复用，日常鉴权只查摘要。
-			raw, err = common.GenerateKey()
-			if err != nil {
-				return nil, err
-			}
-			sealed, err := encryptModelKey(raw)
-			if err != nil {
-				return nil, err
-			}
-			audit := pointAudit(session.CreateBy)
-			tokenID := int(audit.ID)
-			if int64(tokenID) != audit.ID {
-				return nil, ErrDatabase
-			}
-			row = CompatCredential{
-				PointAudit: audit, UserID: session.UserID, UtokenUserID: session.UtokenUserID,
-				Kind: desktopAPIKind, TokenID: &tokenID, KeyType: keyType, VideoModel: videoModel,
-				Digest: CompatDigest(raw), EncryptedModelKey: sealed, ExpiresAt: math.MaxInt64,
-				ServiceCode: strconv.Itoa(ChannelServiceID),
-			}
-			if err := tx.Create(&row).Error; err != nil {
-				return nil, err
-			}
+			q = q.Where("request_hash = ?", CompatRequestHash(row.UserID, *old.TokenID, key))
 		}
-		key := "sk-" + raw
-		switch kind {
-		case modelclient.CategoryText:
-			keys.Language = key
-		case modelclient.CategoryImage:
-			keys.Image = key
-		case modelclient.CategoryVideo:
-			keys.Videos = append(keys.Videos, DesktopVideoKey{Model: videoModel, APIKey: key})
-			keys.DesktopVideoKey = &keys.Videos[0]
+		if old.VideoModel != "" {
+			q = q.Where("model = ?", old.VideoModel)
+		}
+		var request CompatRequest
+		result := q.Limit(1).Find(&request)
+		if result.Error != nil || result.RowsAffected == 1 {
+			return request, result.RowsAffected == 1, result.Error
 		}
 	}
-	return keys, nil
+	return empty, false, nil
 }

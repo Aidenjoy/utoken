@@ -1,0 +1,182 @@
+/* 登录页沿用官网固定配色，变量仅作用于登录表单。 */
+.yh-sign-in {
+  --foreground: var(--yh-text);
+  --muted-foreground: #abb4cf;
+  --primary: #ff9c5c;
+  --primary-foreground: #1d100c;
+  --ring: var(--primary);
+  --destructive: #ff9999;
+  --input: #48526d;
+  color-scheme: dark;
+  display: grid;
+  grid-template-rows: clamp(9rem, 29svh, 22rem) 1fr;
+  background-image: none;
+}
+
+.yh-sign-in .yh-brand {
+  max-width: 65%;
+  gap: clamp(8px, 1vw, 14px);
+}
+
+.yh-sign-in .yh-brand__name {
+  font-size: clamp(1rem, 1.4vw, 1.25rem);
+}
+
+.yh-sign-in a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 5px;
+}
+
+.yh-sign-in__art {
+  position: relative;
+  overflow: hidden;
+  background: var(--yh-bg-soft);
+}
+
+.yh-sign-in__art > img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 56% 52%;
+}
+
+.yh-sign-in__art::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(
+    to bottom,
+    rgba(8, 12, 36, 0.94),
+    rgba(8, 12, 36, 0.56) 22%,
+    transparent 48%,
+    transparent 61%,
+    var(--yh-bg)
+  );
+  pointer-events: none;
+}
+
+.yh-sign-in__main {
+  display: flex;
+  align-items: start;
+  min-width: 0;
+  padding: 1.25rem clamp(1.25rem, 6vw, 4.5rem) 2.5rem;
+}
+
+.yh-sign-in__field {
+  position: relative;
+  color: var(--muted-foreground);
+}
+
+.yh-sign-in__field:focus-within {
+  color: var(--primary);
+}
+
+.yh-sign-in__field input {
+  height: 3rem;
+  padding-inline-start: 2.85rem;
+  border-radius: 12px;
+  background-color: var(--yh-panel);
+  border-color: var(--input);
+  color: var(--yh-text);
+}
+
+.yh-sign-in__field input::placeholder {
+  color: #919bb7;
+}
+
+.yh-sign-in__field input:focus {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px rgb(255 138 63 / 12%);
+}
+
+.yh-sign-in__field input[aria-invalid='true'] {
+  border-color: var(--destructive);
+}
+
+.yh-sign-in__field input:-webkit-autofill {
+  -webkit-text-fill-color: var(--yh-text);
+  box-shadow: inset 0 0 0 60px var(--yh-panel-2);
+}
+
+.yh-sign-in__field button {
+  width: 2.75rem;
+  color: var(--muted-foreground);
+}
+
+.yh-sign-in__field button:hover {
+  color: var(--yh-text);
+  background: rgb(255 255 255 / 6%);
+}
+
+.yh-sign-in__submit[type='submit'] {
+  height: 3.1rem;
+  border: 0;
+  border-radius: 12px;
+  color: var(--primary-foreground);
+  font-weight: 650;
+  font-size: 1rem;
+  background: linear-gradient(102deg, #ff9f43, var(--yh-orange) 75%, #ff7027);
+  box-shadow: 0 8px 26px -12px rgb(255 112 39 / 56%);
+}
+
+.yh-sign-in__submit[type='submit']:enabled:hover {
+  filter: brightness(1.08);
+}
+
+@media (min-width: 64rem) {
+  .yh-sign-in {
+    grid-template-columns: minmax(0, 56fr) minmax(29rem, 44fr);
+    grid-template-rows: 1fr;
+  }
+
+  .yh-sign-in__art::before {
+    background: linear-gradient(180deg, rgb(6 9 31 / 42%), transparent 49%);
+  }
+
+  .yh-sign-in__art > div {
+    z-index: 2;
+  }
+
+  .yh-sign-in__main {
+    align-items: center;
+    padding: 7.25rem clamp(2.5rem, 4vw, 6rem) 5rem;
+    background: radial-gradient(
+      90% 78% at 0% 0%,
+      rgb(105 88 186 / 12%),
+      transparent
+    );
+  }
+}
+
+@media (max-width: 40rem) and (max-height: 43rem) {
+  .yh-sign-in {
+    grid-template-rows: 23svh 1fr;
+  }
+
+  .yh-sign-in__art::before {
+    background: linear-gradient(
+      to bottom,
+      rgba(8, 12, 36, 0.96),
+      rgba(8, 12, 36, 0.65) 31%,
+      transparent 56%,
+      var(--yh-bg)
+    );
+  }
+
+  .yh-sign-in__main {
+    padding-block: 0.75rem 1rem;
+  }
+
+  .yh-sign-in__main form {
+    gap: 1rem;
+    margin-top: 1rem;
+  }
+}
+
+@media (max-height: 30rem) and (max-width: 63.99rem) {
+  .yh-sign-in {
+    grid-template-rows: 5rem 1fr;
+  }
+}

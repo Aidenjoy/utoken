@@ -1,0 +1,174 @@
+import { useTranslation } from 'react-i18next'
+
+import type { Row } from './lib/api'
+import {
+  changeRows,
+  fieldLabel,
+  fieldValue,
+  type OperationReview,
+} from './lib/review'
+import {
+  OperationDialog,
+  type OperationRow,
+  type ReviewOptions,
+} from './OperationDialog'
+
+// 确认前按动作展示生效对象及规则，展示用的原值和提案不随表单提交。
+export function OperationReviewDialog({
+  review,
+  busy,
+  error,
+  onCancel,
+  onSubmit,
+}: {
+  review: OperationReview
+  busy: boolean
+  error?: string
+  onCancel: () => void
+  onSubmit: (body: Row) => void
+}) {
+  const { t } = useTranslation()
+  const { action, body, previous, code, proposal } = review
+  const points = /^\/api\/operation\/points\/(\d+)\/(grant|debit|refund)$/.exec(
+    action
+  )
+  const verb = points?.[2] ?? (action === 'event' ? 'retry' : action)
+  const labels: Record<string, string> = {
+    grant: t('Grant points'),
+    debit: t('Deduct points'),
+    refund: t('Return points'),
+    settings: t('Save system settings'),
+    risk: t('Save risk controls'),
+    create: t('Save draft'),
+    edit: t('Save changes'),
+    copy: t('Copy campaign'),
+  }
+  const label = labels[verb] ?? t(`Ops ${verb}`)
+  const rows: OperationRow[] = []
+  const fields: ReviewOptions['fields'] = []
+  const reason = String(body.Reason ?? body.reason ?? '').trim()
+  const add = (key: string, value: unknown, kind?: unknown) =>
+    rows.push({
+      label: fieldLabel(key, kind),
+      value: fieldValue(key, value, kind),
+    })
+
+  if (points) {
+    add('UserID', points[1])
+    if (verb === 'refund') {
+      add('DebitRecordID', body.debit_record_id)
+    } else {
+      rows.push({
+        label: t('Points'),
+        value: `${verb === 'grant' ? '+' : '−'}${body.amount}`,
+      })
+      if (verb === 'grant') add('ExpiresAt', body.expires_at ?? 0)
+    }
+  } else if (body.Settings) {
+    rows.push(...changeRows(previous ?? {}, body.Settings as Row))
+  } else if (action === 'role') {
+    add('UserID', body.UserID)
+    add('Username', previous?.Username)
+    rows.push(...changeRows({ Role: previous?.Role }, { Role: body.Role }))
+  } else if (['event', 'retry', 'approve', 'cancel'].includes(action)) {
+    rows.push({
+      label: t(action === 'event' ? 'Ops events' : 'Ops rewards'),
+      value: `#${body.ID}`,
+    })
+    for (const key of ['UserID', 'ActivityID', 'Amount', 'Status']) {
+      if (previous?.[key] != null) add(key, previous[key])
+    }
+  } else {
+    const rule = (body.Rule ?? previous ?? {}) as Row
+    add('Code', code ?? body.Code)
+    const next =
+      proposal && ['accept', 'decline'].includes(action) ? proposal : rule
+    if (action !== 'copy' && (previous || next !== rule)) {
+      const current = previous ?? rule
+      if (current.Name === next.Name) add('Name', current.Name)
+      rows.push(...changeRows(current, next))
+    } else {
+      const keys = ['Name', 'Kind', 'Audience']
+      if (rule.Kind === 'targeted' || rule.Audience === 'users') {
+        keys.push('Users')
+      }
+      if (rule.Audience === 'roles') keys.push('Roles')
+      keys.push('Amount')
+      if (rule.Kind === 'invitation') keys.push('FriendPoints')
+      if (rule.Kind === 'streak') keys.push('Target')
+      if (rule.Tiers) keys.push('Tiers')
+      for (const key of keys) add(key, rule[key], rule.Kind)
+      if (action === 'copy') {
+        add('Status', 'draft')
+        fields.push({
+          name: 'Code',
+          label: t('New campaign code'),
+          pattern: '^[a-zA-Z0-9_-]{1,60}$',
+          patternMessage: t(
+            'Use 1–60 letters, digits, underscores or hyphens.'
+          ),
+        })
+      } else {
+        add('Budget', rule.Budget)
+        add('Mode', rule.Mode)
+        add('Expiry', rule.Expiry)
+        if (rule.Expiry === 'days') add('Days', rule.Days)
+        if (rule.Expiry === 'date') add('ExpireAt', rule.ExpireAt)
+        if (rule.Start) add('Start', rule.Start)
+        if (rule.End) add('End', rule.End)
+        // 启停由动作决定，随请求发送的 Rule 仍是当前快照。
+        if (action === 'enable' || action === 'disable') {
+          rows.push(
+            ...changeRows(
+              { Enabled: rule.Enabled },
+              { Enabled: action === 'enable' }
+            )
+          )
+        } else {
+          add('Enabled', rule.Enabled)
+        }
+        add('Visible', rule.Visible)
+      }
+    }
+  }
+  if (reason) rows.push({ label: t('Reason'), value: reason })
+  else {
+    fields.push({
+      name: 'Reason',
+      type: 'textarea',
+      label: t('Reason'),
+      placeholder: t('Explain why this change is needed'),
+    })
+  }
+
+  return (
+    <OperationDialog
+      title={t('Confirm {{action}}', { action: label })}
+      description={
+        points ? t('Point adjustments take effect immediately.') : undefined
+      }
+      confirmLabel={label}
+      destructive={[
+        'debit',
+        'cancel',
+        'disable',
+        'end',
+        'archive',
+        'decline',
+        'reject',
+      ].includes(verb)}
+      busy={busy}
+      error={error}
+      rows={rows}
+      fields={fields}
+      onCancel={onCancel}
+      onConfirm={(data) =>
+        onSubmit({
+          ...body,
+          ...(points ? {} : { Reason: reason || data.get('Reason') }),
+          ...(action === 'copy' ? { Code: data.get('Code') } : {}),
+        })
+      }
+    />
+  )
+}

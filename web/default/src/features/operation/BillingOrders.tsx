@@ -4,8 +4,10 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { cn } from '@/lib/utils'
 
 import { type Row, useOperation, write } from './lib/api'
+import { useOperationConfirm } from './use-operation-confirm'
 
 const base = '/api/operation/billing/'
 type Order = {
@@ -46,61 +48,86 @@ export function BillingOrders(p: {
   refresh: () => Promise<void>
 }) {
   const { t } = useTranslation()
+  const { confirm, dialog } = useOperationConfirm()
+  const [busy, setBusy] = useState(false)
   const [filters, search] = useState('')
   const [page, go] = useState(1)
   const q = useOperation<Orders>(`${base}orders?page=${page}&${filters}`, p.uid)
   if (q.error) return <p role='alert'>{t('Records unavailable')}</p>
   if (!q.data) return <p>{t('Loading...')}</p>
   const data = q.data
+  // 核对订单和上游凭证后提交。按 Token 结算时，用该订单的冻结上限校验实际用量。
   async function decide(order: Order, action: string) {
-    const id = order.ID
-    let input: number | undefined
-    let output: number | undefined
-    if (action === 'settle' && order.Terms.Data.Unit === 'token') {
-      input = Number(window.prompt(t('Verified input tokens')))
-      output = Number(window.prompt(t('Verified output tokens')))
-      if (
-        !Number.isSafeInteger(input) ||
-        !Number.isSafeInteger(output) ||
-        input < 1 ||
-        output < 1 ||
-        input > order.Terms.Data.InputLimit ||
-        output > order.Quantity
-      ) {
-        toast.error(t('Check the verified token counts.'))
-        return
-      }
-    }
-    const evidence = window.prompt(t('Evidence reference'))
-    const reason = window.prompt(t('Reason'))
-    if (
-      !evidence ||
-      !reason ||
-      !window.confirm(
-        `${t(`Billing ${action}`)} #${id} ${reason} ${input ?? ''} ${output ?? ''}`
-      )
-    ) {
-      return
-    }
+    if (busy) return
+    const tokens = action === 'settle' && order.Terms.Data.Unit === 'token'
+    const tokenFields = tokens
+      ? [
+          {
+            name: 'InputTokens',
+            label: `${t('Verified input tokens')} (1–${order.Terms.Data.InputLimit})`,
+            type: 'number' as const,
+            min: 1,
+            max: order.Terms.Data.InputLimit,
+          },
+          {
+            name: 'OutputTokens',
+            label: `${t('Verified output tokens')} (1–${order.Quantity})`,
+            type: 'number' as const,
+            min: 1,
+            max: order.Quantity,
+          },
+        ]
+      : []
+    let title = t('Resume order tracking')
+    if (action === 'refund') title = t('Refund order')
+    if (action === 'settle') title = t('Settle order')
+    const form = await confirm({
+      title,
+      confirmLabel: t(`Billing ${action}`),
+      destructive: action !== 'query',
+      rows: [
+        { label: t('Order number'), value: order.ID },
+        { label: t('Billing user'), value: order.UserID },
+        { label: t('Model'), value: order.Model },
+        { label: t('Billing Points'), value: order.Points },
+      ],
+      fields: [
+        ...tokenFields,
+        {
+          name: 'Evidence',
+          label: t('Evidence reference'),
+          pattern: '^[a-zA-Z0-9_-]{1,60}$',
+          patternMessage: t(
+            'Use 1–60 letters, digits, underscores or hyphens.'
+          ),
+        },
+        { name: 'Reason', label: t('Reason'), type: 'textarea' },
+      ],
+    })
+    if (!form) return
+    setBusy(true)
     try {
       await write(base + action, {
-        ID: id,
-        Reason: reason,
+        ID: order.ID,
+        Reason: form.get('Reason'),
         Confirm: true,
-        Evidence: evidence,
-        InputTokens: input,
-        OutputTokens: output,
+        Evidence: form.get('Evidence'),
+        InputTokens: tokens ? Number(form.get('InputTokens')) : undefined,
+        OutputTokens: tokens ? Number(form.get('OutputTokens')) : undefined,
       })
       await p.refresh()
       toast.success(t('Saved'))
     } catch {
       toast.error(t('Check the latest status before retrying.'))
+    } finally {
+      setBusy(false)
     }
   }
   return (
-    <div className='space-y-3'>
+    <div className='space-y-3 wrap-anywhere'>
+      {dialog}
       <form
-        className='grid grid-cols-2 gap-2 md:grid-cols-4'
+        className='grid grid-cols-2 items-end gap-3 md:grid-cols-4'
         onSubmit={(e) => {
           e.preventDefault()
           const params = new URLSearchParams()
@@ -129,12 +156,18 @@ export function BillingOrders(p: {
           'from',
           'until',
         ].map((k) => (
-          <label key={k} className='text-xs'>
+          <label
+            key={k}
+            className={cn(
+              'min-w-0 space-y-1 text-sm',
+              ['from', 'until'].includes(k) && 'col-span-2 xl:col-span-1'
+            )}
+          >
             {k === 'business' ? t('Billing Business') : t(`Billing ${k}`)}
             {k === 'business' ? (
               <select
                 name={k}
-                className='bg-background h-9 w-full rounded-md border px-3'
+                className='bg-background h-8 w-full rounded-lg border px-2.5'
               >
                 <option value=''>{t('All')}</option>
                 {['director', 'workbench', 'canvas'].map((v) => (
@@ -202,7 +235,12 @@ export function BillingOrders(p: {
                 'settle',
                 ...(o.Status === 'review' && o.Upstream ? ['query'] : []),
               ].map((a) => (
-                <Button key={a} onClick={() => void decide(o, a)}>
+                <Button
+                  key={a}
+                  disabled={busy}
+                  variant={a === 'refund' ? 'destructive' : 'outline'}
+                  onClick={() => void decide(o, a)}
+                >
                   {t(`Billing ${a}`)}
                 </Button>
               ))}

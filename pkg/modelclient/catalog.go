@@ -100,6 +100,12 @@ func NormalizeCategory(raw string) string {
 }
 
 var videoTaskName = regexp.MustCompile(`(^|[-_./])(t2v|i2v|s2v|r2v|v2v|kf2v)([-_./]|$)`)
+var seedanceName = regexp.MustCompile(`(^|[-_./:])seedance([-_./:]|$)`)
+
+// IsSeedanceModel 按真实型号的独立名称段识别 Seedance 系列，避免将包含相似子串的型号误判为视频模型。
+func IsSeedanceModel(name string) bool {
+	return seedanceName.MatchString(strings.ToLower(strings.TrimSpace(name)))
+}
 
 // CategorizeByName 按模型名称线索分类，作为上游未提供明确类型时的回退。
 func CategorizeByName(modelName string) string {

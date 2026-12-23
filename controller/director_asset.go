@@ -33,6 +33,8 @@ func DirectorCreateAsset(c *gin.Context) {
 	a.CreatedAt, a.UpdatedAt = 0, 0
 	a.ID = 0
 	a.UserID = userId
+	// 这是地址引用，不是上传。字节数由服务端已登记的原件提供。
+	a.FileSize = 0
 	a.Scene = model.NormalizeAssetScene(a.Scene)
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {
 		return model.RegisterDirectorAsset(tx, &a, model.AssetOrigin{Module: "asset-library", Type: "external_import", Action: "library_import", Client: "web", Key: c.GetHeader("Idempotency-Key")})

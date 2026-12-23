@@ -1,0 +1,570 @@
+import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import {
+  ArrowLeft,
+  ArrowRight,
+  Download,
+  Headset,
+  ListOrdered,
+  Zap,
+} from 'lucide-react'
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { api } from '@/lib/api'
+import { readBusiness } from '@/lib/operation-client'
+import { useAuthStore } from '@/stores/auth-store'
+
+import { useRewards, type Wallet } from './api'
+import {
+  canvasTime,
+  defaultOrder,
+  formatPoints,
+  useCanvasPanel,
+  usePointLabels,
+} from './canvas-api'
+import { OrderDialog, SupportDialog } from './PointDialogs'
+
+type Tab = 'earned' | 'spent' | 'expired'
+type Detail = {
+  id: string
+  time: number
+  batch_id: string
+  points: string
+  detail: string
+  expires_at?: number
+  effective_at?: number
+  original_points?: string
+  source?: string
+  action?: 'debit' | 'refund'
+  task_id?: string
+  task_type?: string
+  model?: string
+  project?: string
+  record_id?: string
+  original_id?: string
+}
+type Charge = {
+  status: 'frozen' | 'settled' | 'partial' | 'refunded' | 'review'
+  charged_points: string
+  returned_points: string
+  estimate: { points: string; multiplier: string; amount: string }
+  actual?: { amount: string }
+}
+const pageSize = 20
+
+// 明细中一次生成可拆成多批，在任务层核对冻结、实扣和退回。
+function ChargeDialog({
+  task,
+  onClose,
+}: {
+  task: string
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const uid = useAuthStore((s) => s.auth.user?.id)
+  const query = useQuery({
+    queryKey: ['canvas', uid, 'charge', task],
+    queryFn: ({ signal }) =>
+      readBusiness<Charge>(
+        `/api/canvas/points/charges/${encodeURIComponent(task)}`,
+        { signal, skipErrorHandler: true }
+      ),
+    retry: false,
+    refetchInterval: (q) => (q.state.data?.status === 'frozen' ? 5000 : false),
+  })
+  const charge = query.data
+  let amount = '—'
+  if (charge?.actual) amount = `¥${charge.actual.amount}`
+  else if (charge?.status === 'settled') amount = `¥${charge.estimate.amount}`
+  else if (charge?.status === 'refunded') amount = '¥0.00000000'
+  const state = {
+    frozen: t('Frozen'),
+    settled: t('Settled'),
+    partial: t('Partially returned'),
+    refunded: t('Refunded'),
+    review: t('Under review'),
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t('Task settlement')}</DialogTitle>
+        </DialogHeader>
+        <p className='text-muted-foreground break-all'>{task}</p>
+        {charge && (
+          <dl className='space-y-3 text-sm'>
+            {[
+              [t('Status'), state[charge.status]],
+              [t('Frozen points'), formatPoints(charge.estimate.points)],
+              [t('Multiplier'), `${charge.estimate.multiplier}×`],
+              [t('Charged points'), formatPoints(charge.charged_points)],
+              [t('Returned points'), formatPoints(charge.returned_points)],
+              [t('Actual amount'), amount],
+            ].map(([label, value]) => (
+              <div key={label} className='flex justify-between gap-2'>
+                <dt>{label}</dt>
+                <dd className='break-all tabular-nums'>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {!charge && query.isError && (
+          <Button variant='outline' onClick={() => void query.refetch()}>
+            {t('Retry')}
+          </Button>
+        )}
+        {!charge && !query.isError && t('Loading...')}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// 日期控件按北京时间自然日解释。后端上界为开区间，导出与列表使用同一份筛选。
+function Records({ tab }: { tab: Tab }) {
+  const { t } = useTranslation()
+  const uid = useAuthStore((s) => s.auth.user?.id)
+  const [page, setPage] = useState(1)
+  const [from, setFrom] = useState('')
+  const [end, setEnd] = useState('')
+  const [kind, setKind] = useState('')
+  const [model, setModel] = useState('')
+  const [downloading, setDownloading] = useState(false)
+  const [task, setTask] = useState('')
+  const invalid = !!from && !!end && from > end
+  const spent = tab === 'spent'
+  const expired = tab === 'expired'
+  const filters = {
+    tab,
+    from: from ? Date.parse(`${from}T00:00:00+08:00`) / 1000 : undefined,
+    until: end ? Date.parse(end + 'T00:00:00+08:00') / 1000 + 86400 : undefined,
+    model: spent && model.trim() ? model.trim() : undefined,
+    task_type: spent && kind ? kind : undefined,
+    source: expired && kind ? kind : undefined,
+  }
+  const query = useQuery({
+    queryKey: ['canvas', uid, 'details', filters, page],
+    enabled: !!uid && !invalid,
+    retry: false,
+    queryFn: ({ signal }) =>
+      readBusiness<{ items: Detail[]; total: number }>(
+        '/api/canvas/points/details',
+        {
+          signal,
+          params: { ...filters, page, page_size: pageSize },
+          skipErrorHandler: true,
+        }
+      ),
+  })
+  async function download() {
+    setDownloading(true)
+    try {
+      const { data } = await api.get<Blob>('/api/canvas/points/export', {
+        params: filters,
+        responseType: 'blob',
+        skipErrorHandler: true,
+      })
+      if (!data.type.includes('csv')) throw new Error()
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(data)
+      a.download = `canvas-${tab}.csv`
+      a.click()
+      window.setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+    } catch {
+      toast.error(t('Export failed'))
+    } finally {
+      setDownloading(false)
+    }
+  }
+  const sources: Record<string, string> = {
+    login: t('Daily login'),
+    register: t('Registration gift'),
+    member: t('Membership'),
+    recharge: t('Points top-up'),
+  }
+  const tasks: Record<string, string> = {
+    image: t('Image generation'),
+    video: t('Video generation'),
+    text: t('Text'),
+    audio: t('Audio'),
+    batch: t('Batch task'),
+  }
+  const headings = spent
+    ? [
+        t('Spent at'),
+        t('Task type'),
+        t('Project name'),
+        t('Task details'),
+        t('Task ID'),
+        t('Points spent'),
+      ]
+    : [
+        expired ? t('Expired at') : t('Received at'),
+        t('Source'),
+        t('Grant details'),
+        t('Effective at'),
+        expired ? t('Original points') : t('Expires at'),
+        expired ? t('Expired points') : t('Points received'),
+      ]
+  const data = query.data
+  const total = data?.total ?? 0
+  const pages = Math.max(1, Math.ceil(total / pageSize))
+  return (
+    <section className='space-y-4 pt-4'>
+      <div className='flex flex-wrap items-center gap-2'>
+        <Input
+          type='date'
+          aria-label={t('Start date')}
+          min='1970-01-02'
+          max={end || '9999-12-31'}
+          className='w-39 min-w-0 max-sm:basis-[calc(50%-1rem)]'
+          value={from}
+          onChange={(e) => {
+            setFrom(e.target.value)
+            setPage(1)
+          }}
+        />
+        <span className='text-muted-foreground'>–</span>
+        <Input
+          type='date'
+          aria-label={t('End date')}
+          min={from || '1970-01-02'}
+          max='9999-12-31'
+          className='w-39 min-w-0 max-sm:basis-[calc(50%-1rem)]'
+          value={end}
+          onChange={(e) => {
+            setEnd(e.target.value)
+            setPage(1)
+          }}
+        />
+        {tab !== 'earned' && (
+          <select
+            aria-label={spent ? t('Task type') : t('Source')}
+            className='bg-background h-9 rounded-md border px-2 text-sm'
+            value={kind}
+            onChange={(e) => {
+              setKind(e.target.value)
+              setPage(1)
+            }}
+          >
+            <option value=''>
+              {spent ? t('All task types') : t('All sources')}
+            </option>
+            {Object.entries(spent ? tasks : sources).map(([value, name]) => (
+              <option key={value} value={value}>
+                {name}
+              </option>
+            ))}
+          </select>
+        )}
+        {spent && (
+          <Input
+            type='search'
+            placeholder={t('Exact model name')}
+            aria-label={t('Model')}
+            value={model}
+            maxLength={256}
+            className='w-44'
+            onChange={(e) => {
+              setModel(e.target.value)
+              setPage(1)
+            }}
+          />
+        )}
+        <Button
+          variant='ghost'
+          onClick={() => {
+            setPage(1)
+            setFrom('')
+            setEnd('')
+            setModel('')
+            setKind('')
+          }}
+        >
+          {t('Reset')}
+        </Button>
+        <Button
+          className='ms-auto'
+          variant='outline'
+          disabled={invalid || downloading || !total}
+          onClick={() => void download()}
+        >
+          <Download />
+          {t('Download details')}
+        </Button>
+      </div>
+      {invalid && (
+        <p role='alert'>{t('End date must be on or after start date')}</p>
+      )}
+      {!invalid && query.isError && (
+        <div role='alert' className='py-10 text-center'>
+          {t('Points unavailable')}{' '}
+          <Button variant='outline' onClick={() => void query.refetch()}>
+            {t('Retry')}
+          </Button>
+        </div>
+      )}
+      {!invalid && !query.isError && !data && (
+        <p role='status'>{t('Loading...')}</p>
+      )}
+      {!invalid && !query.isError && data && (
+        <>
+          <table className='w-full table-fixed text-start text-sm max-lg:block'>
+            <thead className='bg-muted/50 text-muted-foreground max-lg:sr-only'>
+              <tr>
+                {headings.map((h, i) => (
+                  <th
+                    key={h}
+                    scope='col'
+                    className={`px-3 py-3 text-start font-medium ${
+                      { 5: 'w-[13%] text-end', 2: 'w-[20%]' }[i] ?? ''
+                    }`}
+                  >
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className='divide-y max-lg:block'>
+              {data.items?.map((d) => {
+                const id = d.task_id ?? ''
+                const cells = spent
+                  ? [
+                      canvasTime(d.time),
+                      tasks[d.task_type ?? ''] || d.task_type,
+                      d.project,
+                      <div key='spec'>
+                        {d.model}
+                        <p>{d.detail}</p>
+                      </div>,
+                      /^yh_[0-9]+$/.test(id) ? (
+                        <button
+                          type='button'
+                          key='task'
+                          className='text-primary break-all underline underline-offset-4'
+                          onClick={() => setTask(id)}
+                        >
+                          {id}
+                        </button>
+                      ) : (
+                        id
+                      ),
+                      (d.action === 'refund' ? t('Refunded') + ' +' : '') +
+                        formatPoints(d.points),
+                    ]
+                  : [
+                      canvasTime(d.time),
+                      sources[d.source ?? ''] || d.source,
+                      d.detail,
+                      canvasTime(d.effective_at),
+                      expired
+                        ? formatPoints(d.original_points)
+                        : canvasTime(
+                            d.source === 'login' && d.expires_at
+                              ? d.expires_at - 1
+                              : d.expires_at
+                          ),
+                      formatPoints(d.points),
+                    ]
+                return (
+                  <tr key={d.id} className='align-top max-lg:block max-lg:py-3'>
+                    {cells.map((value, i) => (
+                      <td
+                        key={headings[i]}
+                        className={`px-3 py-4 wrap-anywhere tabular-nums max-lg:flex max-lg:justify-between max-lg:gap-4 max-lg:px-0 max-lg:py-1 max-lg:text-end ${
+                          i === 5 ? 'text-end font-semibold' : ''
+                        }`}
+                      >
+                        <span className='text-muted-foreground shrink-0 lg:hidden'>
+                          {headings[i]}
+                        </span>
+                        <div className='min-w-0'>
+                          {value || '—'}
+                          {i === 2 && (
+                            <p className='text-muted-foreground mt-1 text-xs'>
+                              {t('Batch ID')} · {d.batch_id}
+                            </p>
+                          )}
+                          {spent && i === 3 && (
+                            <p className='text-muted-foreground mt-1 text-xs'>
+                              {t('Expires at')} · {canvasTime(d.expires_at)}
+                            </p>
+                          )}
+                          {spent && i === 4 && (
+                            <p className='text-muted-foreground mt-1 text-xs'>
+                              {t('Record ID')} · {d.record_id}
+                              {d.original_id && (
+                                <>
+                                  <br />
+                                  {t('Original record')} · {d.original_id}
+                                </>
+                              )}
+                            </p>
+                          )}
+                        </div>
+                      </td>
+                    ))}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+          {!data.items?.length && (
+            <p className='text-muted-foreground py-12 text-center text-sm'>
+              {t('No data')}
+            </p>
+          )}
+          <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs tabular-nums'>
+            <span>
+              {t('Beijing time')} · {t('Total')} {total}
+            </span>
+            <div className='flex items-center gap-3'>
+              <Button
+                variant='outline'
+                size='icon'
+                aria-label={t('Previous page')}
+                disabled={page <= 1}
+                onClick={() => setPage(page - 1)}
+              >
+                <ArrowLeft />
+              </Button>
+              {page} / {pages}
+              <Button
+                variant='outline'
+                size='icon'
+                aria-label={t('Next page')}
+                disabled={page >= pages}
+                onClick={() => setPage(page + 1)}
+              >
+                <ArrowRight />
+              </Button>
+            </div>
+          </div>
+        </>
+      )}
+      {task && <ChargeDialog task={task} onClose={() => setTask('')} />}
+    </section>
+  )
+}
+
+// 三类金额来自同一次快照，原活动及尚未归类的账户记录继续走原账本。
+export function CanvasDetails() {
+  const { t } = useTranslation()
+  const [tab, setTab] = useState<Tab>('earned')
+  const [dialog, setDialog] = useState<'support' | 'order'>()
+  const { data: panel, isError, refetch } = useCanvasPanel()
+  const names = usePointLabels()
+  const { data: wallet } = useRewards<Wallet>('wallet')
+  const titles = {
+    earned: t('Received'),
+    spent: t('Spent'),
+    expired: t('Expired'),
+  }
+  return (
+    <main className='h-full w-full overflow-y-auto'>
+      <div className='mx-auto max-w-7xl space-y-6 p-4 sm:p-7 lg:p-9'>
+        <div className='flex flex-wrap items-center justify-between gap-3'>
+          <h1 className='text-2xl font-semibold'>{t('Points details')}</h1>
+          <Link
+            className='text-muted-foreground hover:text-foreground text-sm underline-offset-4 hover:underline'
+            to='/rewards'
+            search={{ tab: 'ledger' }}
+          >
+            {wallet?.LegacyBalance && wallet.LegacyBalance !== '0' && (
+              <>
+                {t('Previous account points')}{' '}
+                {formatPoints(wallet.LegacyBalance)} ·{' '}
+              </>
+            )}
+            {t('All balances and account history')} →
+          </Link>
+        </div>
+        {panel && (
+          <section className='bg-card rounded-xl border p-4 sm:p-6'>
+            <div className='flex flex-wrap items-center justify-between gap-2 border-b pb-4'>
+              <h2 className='text-sm font-medium'>{t('Personal account')}</h2>
+              <div className='flex flex-wrap gap-1'>
+                <Button
+                  size='sm'
+                  variant='ghost'
+                  onClick={() => setDialog('order')}
+                >
+                  <ListOrdered />
+                  {t('Point usage order')}
+                </Button>
+                <Button
+                  size='sm'
+                  variant='ghost'
+                  onClick={() => setDialog('support')}
+                >
+                  <Headset />
+                  {t('Contact support')}
+                </Button>
+              </div>
+            </div>
+            <dl className='grid grid-cols-2 gap-5 pt-5 sm:grid-cols-4'>
+              {(['total', ...defaultOrder] as const).map((k) => (
+                <div key={k}>
+                  <dt className='text-muted-foreground text-sm'>
+                    {k === 'total' ? t('Available points') : names[k]}
+                  </dt>
+                  <dd className='mt-1 flex items-center gap-2 text-xl font-semibold break-all tabular-nums sm:text-2xl'>
+                    {k === 'total' && (
+                      <Zap className='size-5 shrink-0 fill-amber-400 text-amber-400' />
+                    )}
+                    {formatPoints(panel.balance[k])}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+        {!panel && isError && (
+          <Button onClick={() => void refetch()}>
+            {t('Points unavailable')} · {t('Retry')}
+          </Button>
+        )}
+        {!panel && !isError && t('Loading...')}
+        <div>
+          <div className='flex gap-6 border-b text-sm font-medium'>
+            {(['earned', 'spent', 'expired'] as const).map((k) => (
+              <button
+                type='button'
+                key={k}
+                aria-pressed={tab === k}
+                className='text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-foreground min-h-10 border-b-2 border-transparent px-1'
+                onClick={() => setTab(k)}
+              >
+                {titles[k]}
+              </button>
+            ))}
+          </div>
+          <Records key={tab} tab={tab} />
+        </div>
+      </div>
+      {panel && dialog === 'order' && (
+        <OrderDialog panel={panel} onClose={() => setDialog(undefined)} />
+      )}
+      {panel && dialog === 'support' && (
+        <SupportDialog
+          support={panel.support}
+          onClose={() => setDialog(undefined)}
+        />
+      )}
+    </main>
+  )
+}

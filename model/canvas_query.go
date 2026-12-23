@@ -12,14 +12,14 @@ type CanvasCatalog struct {
 	Frozen  int64 `json:",string"`
 }
 
-// ReadCanvasCatalog 只返回本地用户的积分和可选规格。
+// ReadCanvasCatalog 旧目录的可用积分与旧订单冻结范围一致，冻结额仍按原接口展示全账户汇总。
 func ReadCanvasCatalog(ctx context.Context, uid int) (CanvasCatalog, error) {
 	out := CanvasCatalog{UserID: uid, Offers: []BillingOffer{}}
 	wallet, err := UserWallet(ctx, uid)
 	if err != nil {
 		return out, err
 	}
-	out.Balance, out.Frozen = wallet.Balance, wallet.Frozen
+	out.Balance, out.Frozen = wallet.LegacyBalance, wallet.Frozen
 	offers, err := BillingOffers(ctx, uid)
 	for _, offer := range offers {
 		if offer.Business == "canvas" {

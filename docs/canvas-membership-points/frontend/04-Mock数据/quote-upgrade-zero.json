@@ -1,0 +1,57 @@
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "revision": 1,
+    "offer": {
+      "id": "advanced",
+      "kind": "plan",
+      "cycle": "month",
+      "name": "进阶版",
+      "tag": "日常使用",
+      "rank": 2,
+      "price_cents": 19900,
+      "original_cents": 19900,
+      "renew_cents": 19900,
+      "paid_points": "0",
+      "bonus_points": "0",
+      "valid_years": 0,
+      "period_points": "300",
+      "concurrency": 8,
+      "storage_gb": 20,
+      "models": [],
+      "saving_cents": 0,
+      "total_points": "300",
+      "periods": 1,
+      "days": 31,
+      "unit_price": "0.663",
+      "monthly_cents": 19900,
+      "purchasable": true,
+      "reason": "",
+      "upgrade": true
+    },
+    "payable_cents": 13300,
+    "currency": "CNY",
+    "methods": [
+      "demo_pay"
+    ],
+    "upgrade_detail": {
+      "from_plan_id": "standard",
+      "from_price_cents": 6600,
+      "expires_at": 1799240400,
+      "period_end": 1799240400,
+      "remaining_periods": 1,
+      "remaining_seconds": 1339200,
+      "used_points": "1500",
+      "clear_points": "0",
+      "bonus_points": "0",
+      "batch_amount": "0.00000000",
+      "unit_price": "0.00000000",
+      "allocation_cents": [
+        0
+      ],
+      "subscription_cents": 13300
+    },
+    "auto_renew": false
+  }
+}

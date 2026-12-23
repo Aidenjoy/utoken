@@ -1,0 +1,5 @@
+{
+  "success": false,
+  "message": "业务规则待确认",
+  "code": "RULE_PENDING"
+}

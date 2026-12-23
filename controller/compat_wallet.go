@@ -38,7 +38,9 @@ func CompatDashboardPage(c *gin.Context) {
 func CompatWalletPage(c *gin.Context) {
 	target := "/rewards"
 	// 钱包入口和旧授权的落地页继续默认打开账本。
-	if history := c.Query("show_history"); history == "true" || history == "1" || sessions.Default(c).Get("compat_credential_id") != nil {
+	if history := c.Query("show_history"); history == "true" || history == "1" {
+		target += "?tab=ledger&from=wallet"
+	} else if sessions.Default(c).Get("compat_credential_id") != nil {
 		target += "?tab=ledger"
 	}
 	c.Redirect(http.StatusFound, target)
@@ -192,9 +194,9 @@ func CompatEpayNotify(c *gin.Context) {
 	}
 	if err != nil {
 		if errors.Is(err, model.ErrPointConflict) || errors.Is(err, gorm.ErrRecordNotFound) {
-			common.SysError("desktop topup notification conflicts with order or receipt")
+			common.SysError("epay notification conflicts with order or receipt")
 		} else if !errors.Is(err, model.ErrPointInput) {
-			common.SysError("desktop topup notification failed")
+			common.SysError("epay notification failed")
 		}
 		c.String(http.StatusOK, "fail")
 		return

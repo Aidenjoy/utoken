@@ -120,5 +120,6 @@ func startCreativeWorkers() error {
 	// 未拿到外部任务 ID 的提交记录在此标记为待核查，绝不自动重提。
 	(&director.VideoGenerationService{}).ResumeDirectorPolling()
 	go service.PollCreativeAssetStatuses()
+	go service.RecoverCanvasTransactions()
 	return nil
 }

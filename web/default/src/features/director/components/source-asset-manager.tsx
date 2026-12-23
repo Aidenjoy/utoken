@@ -4,7 +4,6 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { CopyButton } from '@/components/copy-button'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -19,13 +18,14 @@ import {
   type SourceAsset,
   type VirtualAsset,
   deleteLibraryAsset,
+  reviewErrorMessage,
   reviewForbidden,
   submitForReview,
   listVirtualAssets,
 } from '../source-asset-api'
-import { ReviewStatus } from './source-asset-card'
+import { ReviewDetails } from './source-asset-card'
 
-// 查看原件的审核记录，主动提交审核或分别删除原件与虚拟素材。
+// 逐条展示各渠道的审核记录，只按当前渠道的查询结果开放手动送审。
 export function SourceAssetManager(props: {
   asset: SourceAsset
   userId: number
@@ -43,7 +43,8 @@ export function SourceAssetManager(props: {
     refetchInterval: (query) =>
       !reviewForbidden(query.state.error) &&
       query.state.data?.assets.some(
-        (copy) => copy.usable && copy.status === 'pending'
+        (copy) =>
+          copy.channel_id > 0 && copy.usable && copy.status === 'pending'
       )
         ? 15000
         : false,
@@ -72,7 +73,9 @@ export function SourceAssetManager(props: {
       })
     },
   })
-  const canSubmit = copies.isSuccess && !copies.data.already_submitted
+  const reviewMessage = copies.data?.review_message
+  const canSubmit =
+    copies.isSuccess && !reviewMessage && !copies.data.already_submitted
   const forbidden = reviewForbidden(copies.error)
   const busy = sync.isPending || remove.isPending
 
@@ -129,18 +132,30 @@ export function SourceAssetManager(props: {
           <>
             {copies.isPending && <p role='status'>{t('Loading...')}</p>}
             {copies.isError && (
-              <div role='alert' className='flex items-center justify-between'>
-                {forbidden ? t('Access Forbidden') : t('Failed to load assets')}
+              <div
+                role='alert'
+                className='flex items-center justify-between gap-2 wrap-anywhere'
+              >
+                {reviewErrorMessage(copies.error) ||
+                  (forbidden
+                    ? t('Access Forbidden')
+                    : t('Failed to load assets'))}
                 <Button variant='outline' onClick={() => void copies.refetch()}>
                   {t('Retry')}
                 </Button>
               </div>
             )}
+            {copies.isSuccess && reviewMessage && (
+              <p
+                role='status'
+                className='text-muted-foreground text-sm wrap-anywhere'
+              >
+                {reviewMessage}
+              </p>
+            )}
             {canSubmit && (
               <p className='text-muted-foreground text-sm'>
-                {t(
-                  'Submit this original for review to use it as a virtual asset.'
-                )}
+                {t('Submit this original for review on the current channel.')}
               </p>
             )}
             {!forbidden &&
@@ -149,26 +164,7 @@ export function SourceAssetManager(props: {
                   key={copy.id}
                   className='flex items-center gap-2 border-t pt-2'
                 >
-                  <div className='min-w-0 flex-1'>
-                    <div className='truncate'>
-                      {copy.name || t('Ark Asset Library')}
-                    </div>
-                    <p
-                      className='text-muted-foreground truncate text-xs'
-                      title={copy.asset_id}
-                    >
-                      {copy.asset_id}
-                    </p>
-                  </div>
-                  <span className='max-w-1/2 text-end text-sm'>
-                    <ReviewStatus asset={copy} />
-                  </span>
-                  {copy.usable && copy.status === 'active' && copy.asset_id && (
-                    <CopyButton
-                      value={`asset://${copy.asset_id}`}
-                      tooltip={t('Copy asset reference')}
-                    />
-                  )}
+                  <ReviewDetails asset={copy} />
                   <Button
                     variant='ghost'
                     size='icon'
@@ -189,7 +185,10 @@ export function SourceAssetManager(props: {
                 {t('Delete original')}
               </Button>
               {canSubmit ? (
-                <Button disabled={busy} onClick={() => sync.mutate()}>
+                <Button
+                  disabled={busy || copies.isFetching}
+                  onClick={() => sync.mutate()}
+                >
                   {sync.isPending ? t('Submitting...') : t('Submit for review')}
                 </Button>
               ) : (

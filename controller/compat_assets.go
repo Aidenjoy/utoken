@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"net"
@@ -58,7 +59,7 @@ func validAssetURL(raw string) bool {
 // compatVideoAssetService 托管时只使用唯一视频服务，不扩大已有令牌的模型或服务范围。
 func compatVideoAssetService(c *gin.Context) (modelclient.Config, bool) {
 	if !middleware.CompatKindAllowed(c, "video") {
-		relayAssetJSON(c, 1, "当前密钥不能用于视频素材库，请使用视频模型 Key", nil)
+		relayAssetJSON(c, 1, "当前密钥没有视频素材库访问权限", nil)
 		return modelclient.Config{}, false
 	}
 	scope := middleware.CompatServiceID(c)
@@ -114,14 +115,19 @@ func CompatUploadAsset(c *gin.Context) {
 	owner := c.GetInt("id")
 	a, err := service.RegisterCompatAsset(ctx, cfg, &model.SourceAsset{UserID: owner, Name: req.Name, SourceURL: req.URL, AssetType: req.AssetType})
 	if err != nil {
-		relayAssetJSON(c, 1, "asset registration failed", nil)
+		relayAssetJSON(c, 1, cmp.Or(service.AssetReviewMessage(err), "asset registration failed"), nil)
 		return
 	}
-	relayAssetJSON(c, 0, "ok", gin.H{"Id": a.AssetID, "GroupId": a.GroupID, "ProjectName": a.ProjectName})
+	data := gin.H{"Id": a.AssetID, "GroupId": a.GroupID, "ProjectName": a.ProjectName}
+	if id := a.VideoChannelID(); id > 0 {
+		data["ChannelId"] = id
+	}
+	relayAssetJSON(c, 0, "ok", data)
 }
 
 // CompatGetAsset 返回令牌授权范围内的原件或指定服务副本。
 func CompatGetAsset(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 	cfg, ok := compatVideoAssetService(c)
 	if !ok {
 		return
@@ -131,27 +137,49 @@ func CompatGetAsset(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), modelclient.Timeout())
 	defer cancel()
 	if service.IsCreativeSourceRef(ref) {
+		// 步骤1。先验证原件归属，托管服务只查本人当前凭据下明确记录过上游渠道的副本。
 		source, err := service.LoadCreativeSourceRef(ref, owner)
 		if err != nil {
 			relayAssetJSON(c, 1, "asset not found", nil)
 			return
 		}
-		copies, err := model.GetUserSourceAssetCopies(owner, source.ID)
+		var copies []*model.Asset
+		if cfg.ServiceID == model.ChannelServiceID {
+			copies, err = model.ManagedSourceCopies(ctx, owner, cfg.CredentialVersion, source)
+		} else {
+			copies, err = model.GetUserSourceAssetCopies(owner, source.ID)
+		}
 		if err != nil {
 			relayAssetJSON(c, 1, "asset query failed", nil)
 			return
 		}
+		// 步骤2。绑定渠道只展示匹配的审核结果，未绑定时允许按已有素材归属查询，不能按预估值筛掉其他副本。
+		var channel *modelclient.VideoChannel
+		if cfg.ServiceID == model.ChannelServiceID && len(copies) > 0 {
+			channel, err = service.PreflightAssetReview(ctx, cfg)
+			if channel == nil {
+				relayAssetJSON(c, 1, cmp.Or(service.AssetReviewMessage(err), "asset query failed"), nil)
+				return
+			}
+		}
+		// 步骤3。多渠道按已通过、待审、失败的顺序汇总，避免数据库返回顺序决定原件状态。
 		status := "Pending"
 		channels := make([]gin.H, 0, len(copies))
 		for _, a := range copies {
-			if a.ChannelID != cfg.ServiceID || a.CredentialVersion != cfg.CredentialVersion {
+			if a.ServiceID() != cfg.ServiceID || a.CredentialVersion != cfg.CredentialVersion {
+				continue
+			}
+			if cfg.ServiceID == model.ChannelServiceID && !matchesVideoChannel(a, channel) {
 				continue
 			}
 			if a.Status == model.AssetStatusPending {
 				_, _ = service.RefreshCreativeChannelAsset(ctx, cfg, a)
 			}
-			status = relayAssetStatus(a.Status)
-			channels = append(channels, gin.H{"ChannelId": a.ChannelID, "AssetId": a.AssetID, "Status": status})
+			current := relayAssetStatus(a.Status)
+			if len(channels) == 0 || current == "Active" || status == "Failed" {
+				status = current
+			}
+			channels = append(channels, gin.H{"ChannelId": a.ChannelID, "AssetId": a.AssetID, "Status": current})
 		}
 		// 原件可能来自未设置 ref_id 的旧库。仅在响应中复用已鉴权的旧编号。
 		publicRef := source.RefID
@@ -165,13 +193,17 @@ func CompatGetAsset(c *gin.Context) {
 		return
 	}
 	a, err := service.OwnedVideoAsset(ctx, owner, cfg, ref)
-	if err != nil && a == nil {
-		relayAssetJSON(c, 1, "asset not found", nil)
+	if a == nil {
+		relayAssetJSON(c, 1, cmp.Or(service.AssetReviewMessage(err), "asset not found"), nil)
 		return
 	}
-	relayAssetJSON(c, 0, "ok", gin.H{
+	data := gin.H{
 		"Id": a.AssetID, "Name": a.Name, "GroupId": a.GroupID, "ProjectName": a.ProjectName,
 		"AssetType": a.AssetType, "Status": relayAssetStatus(a.Status), "URL": a.PreviewURL,
 		"CreateTime": relayAssetTime(a.CreatedAt), "UpdateTime": relayAssetTime(a.UpdatedAt),
-	})
+	}
+	if id := a.VideoChannelID(); id > 0 {
+		data["ChannelId"] = id
+	}
+	relayAssetJSON(c, 0, "ok", data)
 }

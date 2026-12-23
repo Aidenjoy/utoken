@@ -8,33 +8,18 @@ export type Channel = {
   Name: string
   BaseURL: string
   Enabled: boolean
+  HasKey: boolean
+  NeedsKey: boolean
   Remark: string
   Revision: number
   ModelMapping: Record<string, string> | null
   Catalogs: Record<
     Category,
     {
-      HasKey: boolean
       SyncedAt: number
       Models: string[] | null
     }
   >
-}
-
-// Check the release editor's alias-to-model format. The server checks catalog membership.
-function validMapping(raw: string) {
-  if (!raw) return true
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return false
-    }
-    return Object.entries(parsed).every(
-      ([from, to]) => from.trim() && typeof to === 'string' && to.trim()
-    )
-  } catch {
-    return false
-  }
 }
 
 export const channelSchema = z.object({
@@ -47,7 +32,23 @@ export const channelSchema = z.object({
     .refine((raw) => /^https?:\/\//i.test(raw) && !/[?#@\\\s]/.test(raw)),
   Enabled: z.boolean(),
   Remark: z.string().trim().max(255),
-  ModelMapping: z.string().trim().refine(validMapping),
+  ModelMapping: z
+    .array(
+      z.object({
+        alias: z.string().trim().min(1),
+        target: z.string().trim().min(1),
+      })
+    )
+    .superRefine((rows, ctx) => {
+      // 转回别名映射前拒绝重复项，避免后面的行覆盖前面的选择。
+      const aliases = new Set<string>()
+      rows.forEach(({ alias }, index) => {
+        if (aliases.has(alias)) {
+          ctx.addIssue({ code: 'custom', path: [index, 'alias'] })
+        }
+        aliases.add(alias)
+      })
+    }),
   Reason: z
     .string()
     .trim()

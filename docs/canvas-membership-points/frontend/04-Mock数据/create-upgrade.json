@@ -1,0 +1,81 @@
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "order_id": "301000000000000002",
+    "status": "pending",
+    "quote": {
+      "revision": 0,
+      "offer": {
+        "id": "advanced",
+        "kind": "plan",
+        "cycle": "month",
+        "name": "进阶版",
+        "tag": "日常使用",
+        "rank": 2,
+        "price_cents": 19900,
+        "original_cents": 19900,
+        "renew_cents": 19900,
+        "paid_points": "0",
+        "bonus_points": "0",
+        "valid_years": 0,
+        "period_points": "4600",
+        "concurrency": 8,
+        "storage_gb": 20,
+        "models": [],
+        "saving_cents": 0,
+        "total_points": "4600",
+        "periods": 1,
+        "days": 31,
+        "unit_price": "0.043",
+        "monthly_cents": 19900,
+        "purchasable": true,
+        "reason": "",
+        "upgrade": true
+      },
+      "payable_cents": 13300,
+      "currency": "CNY",
+      "methods": [
+        "demo_pay"
+      ],
+      "upgrade_detail": {
+        "from_plan_id": "standard",
+        "from_price_cents": 6600,
+        "expires_at": 1799240400,
+        "period_end": 1799240400,
+        "remaining_periods": 1,
+        "remaining_seconds": 1339200,
+        "used_points": "500",
+        "clear_points": "1000",
+        "bonus_points": "4100",
+        "batch_amount": "177.00000000",
+        "unit_price": "0.04317073",
+        "allocation_cents": [
+          13300
+        ],
+        "subscription_cents": 0
+      },
+      "auto_renew": false
+    },
+    "method": "demo_pay",
+    "qr_code": null,
+    "expires_at": 1797902100,
+    "server_time": 1797901200,
+    "payment_form": {
+      "message": "success",
+      "url": "https://pay.example.invalid/submit.php",
+      "data": {
+        "pid": "10000",
+        "type": "demo_pay",
+        "out_trade_no": "CV301000000000000002",
+        "name": "进阶版",
+        "money": "133.00",
+        "device": "pc",
+        "sign_type": "MD5",
+        "notify_url": "https://example.invalid/api/user/epay/notify",
+        "return_url": "https://example.invalid/wallet?show_history=true",
+        "sign": "EXAMPLE_ONLY"
+      }
+    }
+  }
+}

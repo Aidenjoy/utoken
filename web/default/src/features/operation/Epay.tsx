@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 
+import { yuan } from './canvas/product-form'
 import { useOperation, write } from './lib/api'
 import {
   baseAddress,
@@ -16,6 +17,7 @@ import {
   type EpayForm,
   type EpaySettings,
 } from './lib/epay'
+import { useOperationConfirm } from './use-operation-confirm'
 
 const endpoint = '/api/operation/billing/epay'
 
@@ -37,6 +39,7 @@ export function Epay(props: { uid: number }) {
 // A new revision resets the draft. The write-only key stays out of query and mutation caches.
 function EpayEditor(props: { uid: number; config: EpaySettings }) {
   const { t } = useTranslation()
+  const { confirm, dialog } = useOperationConfirm()
   const client = useQueryClient()
   const key = useRef<HTMLInputElement>(null)
   const current = props.config
@@ -78,7 +81,7 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
     ['Methods', t('Payment methods (comma-separated)')],
   ] as const
 
-  // Validate against the loaded merchant before confirming. Never stringify a secret in the prompt.
+  // 核对商户、密钥和档位后展示支付摘要，密码框的值仅在确认后写入请求。
   async function submit(values: EpayForm) {
     const input = key.current
     if (!input) return
@@ -107,13 +110,61 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
       })
       return
     }
-    if (
-      !window.confirm(
-        `${t('Confirm this operation?')}\n${t('Epay gateway')} · ${values.Enabled ? t('On') : t('Off')}\n${values.Reason}`
-      )
-    ) {
-      return
+    const methods = [
+      ...new Set(
+        values.Methods.split(',')
+          .map((method) => method.trim())
+          .filter(Boolean)
+      ),
+    ]
+    // 摘要和提交共用校验后的分值，按积分数比对新增、调价与移除的档位。
+    const pricesByPoints = new Map(
+      values.Prices.map((item) => [item.points, Number(item.fen)])
+    )
+    const tiers = new Set([
+      ...Object.keys(current.Prices ?? {}),
+      ...pricesByPoints.keys(),
+    ])
+    const changes = []
+    for (const points of tiers) {
+      const before = current.Prices?.[points]
+      const after = pricesByPoints.get(points)
+      if (before === after) continue
+      changes.push({
+        label: `${points} ${t('Points')}`,
+        before: before === undefined ? '—' : `¥${yuan(before)}`,
+        value: after === undefined ? t('Remove') : `¥${yuan(after)}`,
+      })
     }
+    const accepted = await confirm({
+      title: t('Save Epay settings?'),
+      confirmLabel: t('Save changes'),
+      rows: [
+        {
+          label: t('Status'),
+          value: values.Enabled ? t('On') : t('Off'),
+          before: current.Enabled ? t('On') : t('Off'),
+        },
+        {
+          label: t('Payment methods'),
+          value: methods.join(', ') || '—',
+          before: current.Methods?.join(', ') || '—',
+        },
+        {
+          label: t('Price tiers'),
+          value: t('{{count}} items', { count: values.Prices.length }),
+          before: t('{{count}} items', {
+            count: Object.keys(current.Prices ?? {}).length,
+          }),
+        },
+        ...changes,
+        { label: t('Reason'), value: values.Reason },
+        ...(input.value
+          ? [{ label: t('Epay secret key'), value: t('Set new key') }]
+          : []),
+      ],
+    })
+    if (!accepted) return
     try {
       const saved: EpaySettings = await write(endpoint, {
         ...values,
@@ -123,16 +174,8 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
         Address: baseAddress(values.Address),
         PublicURL: baseAddress(values.PublicURL),
         CallbackURL: baseAddress(values.CallbackURL),
-        Methods: [
-          ...new Set(
-            values.Methods.split(',')
-              .map((method) => method.trim())
-              .filter(Boolean)
-          ),
-        ],
-        Prices: Object.fromEntries(
-          values.Prices.map((tier) => [tier.points, Number(tier.fen)])
-        ),
+        Methods: methods,
+        Prices: Object.fromEntries(pricesByPoints),
       })
       client.setQueryData(['operation', props.uid, endpoint], saved)
       void client.invalidateQueries({ queryKey: ['operation', props.uid] })
@@ -145,7 +188,7 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
     }
   }
 
-  return (
+  const form = (
     <form
       className='bg-card rounded-xl border p-5'
       onSubmit={handleSubmit(submit)}
@@ -293,5 +336,11 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
         </Button>
       </fieldset>
     </form>
+  )
+  return (
+    <>
+      {form}
+      {dialog}
+    </>
   )
 }

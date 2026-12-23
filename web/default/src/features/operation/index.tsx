@@ -1,5 +1,15 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Activity, ArrowLeft, RefreshCw } from 'lucide-react'
+import {
+  Activity,
+  ArrowLeft,
+  RefreshCw,
+  ChartNoAxesCombined,
+  Gem,
+  Wallet,
+  Gift,
+  ReceiptText,
+  ShieldCheck,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -7,11 +17,14 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useDirectorSettings } from '@/features/director/hooks/use-director-settings'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { Billing } from './Billing'
+import { CanvasSettings } from './canvas'
+import { canvasTabs, isCanvasTab } from './canvas/schema'
 import { Channels } from './Channels'
-import { Editor, Field, selectClass } from './Editor'
+import { Editor, Field } from './Editor'
 import { Epay } from './Epay'
 import { Growth } from './Growth'
 import {
@@ -21,20 +34,33 @@ import {
   useOperation,
   write,
 } from './lib/api'
-import { categories } from './lib/schema'
+import {
+  changeRows,
+  changedKeys,
+  fieldLabel,
+  fieldValue,
+  type OperationReview,
+  type ReviewAction,
+} from './lib/review'
+import { categories, selectClass } from './lib/schema'
+import { OperationRows } from './OperationDialog'
+import { OperationReviewDialog } from './OperationReviewDialog'
 import { type Actions, Points, Records } from './Records'
 
 const billingTabs = ['orders', 'price', 'service', 'policy']
 const growthTabs = ['invites', 'vouchers', 'redeemed', 'growth']
 const groups = [
-  ['Points overview', ['overview', 'statistics']],
-  ['Point accounts', ['users', 'points', 'sweeps']],
+  [ChartNoAxesCombined, 'Points overview', ['overview', 'statistics']],
+  [Gem, 'Canvas membership and points', canvasTabs],
+  [Wallet, 'Point accounts', ['users', 'points', 'sweeps']],
   [
+    Gift,
     'Reward campaigns',
     ['activities', 'tasks', 'rewards', 'progress', ...growthTabs],
   ],
-  ['Model billing', billingTabs],
+  [ReceiptText, 'Model billing', billingTabs],
   [
+    ShieldCheck,
     'Controls and audit',
     ['settings', 'channels', 'epay', 'permissions', 'audit', 'risk', 'events'],
   ],
@@ -46,44 +72,47 @@ export function Operations({ role }: { role: number }) {
   const { legacyModels } = useDirectorSettings()
   const uid = useAuthStore((s) => s.auth.user?.id) ?? 0
   const [tab, open] = useState('overview')
+  const [denied, setDenied] = useState(false)
+  const canConfigureCanvas = !denied && (role === 10 || role === 100)
+  const canvas = isCanvasTab(tab)
   const [saved, markSaved] = useState(0)
   const [selected, pick] = useState('')
   const client = useQueryClient()
   const refresh = () => client.invalidateQueries({ queryKey: ['operation'] })
   const config = useOperation<Config>('settings', uid)
+  const [review, setReview] = useState<OperationReview>()
   const mutation = useMutation({
     mutationFn: ({ action, body }: { action: string; body: Row }) =>
-      write(action, body),
+      write(action, body, true),
+    // 失败信息固定显示在确认按钮上方，避免全局错误提示重复遮挡表单。
+    onError: () => undefined,
     onSuccess: async () => {
       await refresh()
+      setReview(undefined)
       markSaved((v) => v + 1)
       toast.success(t('Saved'))
     },
-    onError: (err) => toast.error(err.message),
   })
-  const save = (action: string, body: Row) => {
-    const reason = body.Reason || body.reason || window.prompt(t('Reason'))
-    if (!String(reason ?? '').trim() || mutation.isPending) return
-    if (
-      !window.confirm(
-        `${t('Confirm this operation?')}\n${t(`Ops ${action}`, {
-          defaultValue: action,
-        })} · ${reason}\n${JSON.stringify(body).slice(0, 600)}`
-      )
-    ) {
-      return
-    }
-    mutation.mutate({ action, body: { ...body, Reason: reason } })
+  const save: ReviewAction = (action, body, context) => {
+    if (mutation.isPending || review) return
+    mutation.reset()
+    setReview({ action, body, ...context })
   }
   const p = { role, uid, busy: mutation.isPending, save }
   const tabLabels: Record<string, string> = {
+    benefits: t('Gifts and support'),
+    packs: t('Point packs'),
+    plans: t('Membership tiers'),
+    pricing: t('Model pricing'),
     channels: t('Channel settings'),
     epay: t('Epay gateway'),
   }
   const visible = groups
-    .map(([label, tabs]) => ({
+    .map(([Icon, label, tabs]) => ({
+      Icon,
       label,
       items: tabs.filter((k) => {
+        if (isCanvasTab(k)) return canConfigureCanvas
         if (!legacyModels && ['price', 'service', 'policy'].includes(k)) {
           return false
         }
@@ -114,7 +143,7 @@ export function Operations({ role }: { role: number }) {
           <span className='bg-card rounded-full border px-3 py-1 text-xs'>
             {t(`Ops role${role}`)}
           </span>
-          {config.data && (
+          {!canvas && config.data && (
             <span className='text-muted-foreground text-sm'>
               {t('Global switch')} ·{' '}
               {config.data.Settings.Data.Enabled ? t('On') : t('Off')}
@@ -129,36 +158,73 @@ export function Operations({ role }: { role: number }) {
             {t('Refresh')}
           </Button>
         </header>
-        <nav className='bg-card flex flex-wrap gap-1 rounded-xl border p-2'>
-          <div className='flex w-full flex-wrap gap-1 border-b pb-2'>
-            {visible.map((group) => (
-              <Button
-                key={group.label}
-                variant={active === group ? 'secondary' : 'ghost'}
-                aria-pressed={active === group}
-                onClick={() => open(group.items[0])}
+
+        <nav aria-label={t('Operations')} className='space-y-3'>
+          <div className='grid grid-cols-3 gap-1 border-b pb-2 sm:flex sm:flex-wrap sm:gap-2 sm:pb-0'>
+            {visible.map(({ Icon, label, items }) => (
+              <button
+                key={label}
+                type='button'
+                aria-pressed={active?.label === label}
+                className={cn(
+                  'focus-visible:ring-ring flex min-h-11 min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-xs font-medium wrap-anywhere outline-none focus-visible:ring-2 sm:-mb-px sm:flex-row sm:gap-2 sm:rounded-none sm:px-3 sm:text-sm',
+                  active?.label === label
+                    ? 'bg-primary text-primary-foreground sm:text-foreground sm:bg-transparent sm:shadow-[inset_0_-2px_currentColor]'
+                    : 'text-muted-foreground hover:text-foreground hover:bg-muted'
+                )}
+                onClick={() => open(items[0])}
               >
-                {t(group.label)}
+                <Icon aria-hidden className='size-4 shrink-0' />
+                {t(label)}
+              </button>
+            ))}
+          </div>
+          <div className='flex flex-wrap gap-1.5'>
+            {active?.items.map((k) => (
+              <Button
+                size='sm'
+                variant={tab === k ? 'default' : 'ghost'}
+                key={k}
+                className='h-auto min-h-8 max-w-full px-3 whitespace-normal'
+                aria-pressed={tab === k}
+                onClick={() => open(k)}
+              >
+                {tabLabels[k] ?? t(`Ops ${k}`)}
               </Button>
             ))}
           </div>
-          {active?.items.map((k) => (
-            <Button
-              size='sm'
-              variant={tab === k ? 'default' : 'ghost'}
-              key={k}
-              onClick={() => open(k)}
-            >
-              {tabLabels[k] ?? t(`Ops ${k}`)}
-            </Button>
-          ))}
         </nav>
+        {review && (
+          <OperationReviewDialog
+            review={review}
+            busy={mutation.isPending}
+            error={mutation.error?.message}
+            onCancel={() => setReview(undefined)}
+            onSubmit={(body) =>
+              mutation.mutate({ action: review.action, body })
+            }
+          />
+        )}
         {tab === 'channels' && role === 100 && <Channels key={uid} uid={uid} />}
-        {tab !== 'channels' && config.isLoading && t('Loading...')}
-        {tab !== 'channels' && config.error && (
+        {canvas && canConfigureCanvas && (
+          <CanvasSettings
+            key={`${uid}:${tab}`}
+            uid={uid}
+            tab={tab}
+            onDenied={() => {
+              setDenied(true)
+              open('overview')
+              toast.error(
+                t('You no longer have permission to manage canvas settings.')
+              )
+            }}
+          />
+        )}
+        {!canvas && tab !== 'channels' && config.isLoading && t('Loading...')}
+        {!canvas && tab !== 'channels' && config.error && (
           <p role='alert'>{config.error.message}</p>
         )}
-        {tab !== 'channels' && config.data && active && (
+        {!canvas && tab !== 'channels' && config.data && active && (
           <div key={tab}>
             {tab === 'epay' && role === 100 && <Epay uid={uid} />}
             {billingTabs.includes(tab) && (
@@ -184,7 +250,9 @@ export function Operations({ role }: { role: number }) {
                 saved={saved}
               />
             )}
-            {tab === 'points' && <Points {...p} user={selected} />}
+            {tab === 'points' && (
+              <Points {...p} saved={saved} user={selected} />
+            )}
             {['users', 'permissions'].includes(tab) && (
               <Records
                 {...p}
@@ -364,7 +432,11 @@ function Campaigns(
       {rows.slice(page * 12, page * 12 + 12).map((a) => {
         const r = a.Rule.Data
         const buttons: string[] = []
-        const proposal = a.Proposal?.Data
+        // 审批沿用活动当前开关。待审期间的独立启停不属于提案差异。
+        const proposal = a.Proposal?.Data && {
+          ...a.Proposal.Data,
+          Enabled: r.Enabled,
+        }
         if (proposal && p.role >= 10) buttons.push('accept', 'decline')
         if (a.Status === 'draft') buttons.push('submit')
         if (a.Status === 'published') buttons.push('pause')
@@ -423,16 +495,7 @@ function Campaigns(
               {proposal && (
                 <div className='bg-muted w-full rounded-lg p-3 text-sm'>
                   <strong>{t('Pending changes')}</strong>
-                  {Object.keys(proposal)
-                    .filter(
-                      (k) =>
-                        JSON.stringify(proposal[k]) !== JSON.stringify(r[k])
-                    )
-                    .map((k) => (
-                      <p className='break-all' key={k}>
-                        {t(`Ops ${k}`)} · {String(r[k])} → {String(proposal[k])}
-                      </p>
-                    ))}
+                  <OperationRows rows={changeRows(r, proposal)} />
                 </div>
               )}
               {!proposal &&
@@ -442,20 +505,20 @@ function Campaigns(
                     variant='outline'
                     onClick={() => set({ a, stamp: p.saved })}
                   >
-                    {p.role === 5 && a.Status !== 'draft'
-                      ? t('Edit')
-                      : t('Edit')}
+                    {t('Edit')}
                   </Button>
                 )}
               <Button
                 size='sm'
                 variant='outline'
-                onClick={() => {
-                  const Code = window.prompt(t('Ops Code'))
-                  if (Code) {
-                    p.save('copy', { ID: a.ID, Revision: a.Revision, Code })
-                  }
-                }}
+                disabled={p.busy}
+                onClick={() =>
+                  p.save(
+                    'copy',
+                    { ID: a.ID, Revision: a.Revision },
+                    { code: a.Code, previous: r }
+                  )
+                }
               >
                 {t('Copy')}
               </Button>
@@ -466,7 +529,11 @@ function Campaigns(
                   disabled={p.busy}
                   variant={b === 'publish' ? 'default' : 'outline'}
                   onClick={() =>
-                    p.save(b, { ID: a.ID, Revision: a.Revision, Rule: r })
+                    p.save(
+                      b,
+                      { ID: a.ID, Revision: a.Revision, Rule: r },
+                      { code: a.Code, proposal }
+                    )
                   }
                 >
                   {t(`Ops ${b}`)}
@@ -490,8 +557,12 @@ function Campaigns(
               <dl className='mt-3 grid gap-2 sm:grid-cols-3'>
                 {Object.entries(r).map(([k, v]) => (
                   <div key={k} className='text-sm break-words'>
-                    <dt className='text-muted-foreground'>{t(`Ops ${k}`)}</dt>
-                    <dd>{String(v ?? '—')}</dd>
+                    <dt className='text-muted-foreground'>
+                      {fieldLabel(k, r.Kind)}
+                    </dt>
+                    <dd className='wrap-anywhere'>
+                      {fieldValue(k, v, r.Kind)}
+                    </dd>
                   </div>
                 ))}
               </dl>
@@ -545,10 +616,14 @@ function Settings(p: Actions & { risk: boolean; config: Config }) {
       className='bg-card mb-5 space-y-5 rounded-xl border p-6'
       onSubmit={(e) => {
         e.preventDefault()
-        p.save(p.risk ? 'risk' : 'settings', {
-          Revision: p.config.Revision,
-          Settings: v,
-        })
+        p.save(
+          p.risk ? 'risk' : 'settings',
+          {
+            Revision: p.config.Revision,
+            Settings: v,
+          },
+          { previous: p.config.Settings.Data }
+        )
       }}
     >
       <h2 className='font-semibold'>
@@ -588,7 +663,10 @@ function Settings(p: Actions & { risk: boolean; config: Config }) {
           </div>
         </fieldset>
       )}
-      <Button disabled={p.busy} type='submit'>
+      <Button
+        disabled={p.busy || !changedKeys(p.config.Settings.Data, v).length}
+        type='submit'
+      >
         {t('Save changes')}
       </Button>
     </form>

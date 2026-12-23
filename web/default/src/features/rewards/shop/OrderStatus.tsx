@@ -1,0 +1,314 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { CircleCheck, RefreshCw } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { readBusiness } from '@/lib/operation-client'
+
+import { type CanvasPanel, formatPoints } from '../canvas-api'
+import { SupportDialog } from '../PointDialogs'
+import { type Offer, type Order, yuan } from './api'
+import { clearPending, type Pending, type Review, syncReview } from './pending'
+import { UpgradeSummary, MethodLabel } from './PurchaseConfirm'
+
+type OrderProps = {
+  uid: number
+  reference: Pending | Review
+  panel?: CanvasPanel
+  offers?: Offer[]
+  busy: boolean
+  error: string
+  onRetry: () => void
+  onClose: () => void
+}
+
+// 本地时钟只驱动显示及截止复查。最终状态始终以本人查单结果为准。
+function useCountdown(
+  order: Order | undefined,
+  updatedAt: number,
+  refresh: () => void
+): number {
+  const [now, setNow] = useState(Date.now)
+  const end =
+    order?.status === 'pending'
+      ? updatedAt + 1000 * (order.expires_at - order.server_time)
+      : 0
+  const remaining = Math.max(
+    0,
+    Math.ceil((end - Math.max(now, updatedAt)) / 1000)
+  )
+  const ticking = remaining > 0
+  useEffect(() => {
+    if (!ticking) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [ticking])
+  useEffect(() => {
+    if (end > updatedAt && !ticking) refresh()
+  }, [end, ticking, updatedAt, refresh])
+  return remaining
+}
+
+function timerText(seconds: number): string {
+  return [
+    Math.floor(seconds / 3600),
+    Math.floor((seconds % 3600) / 60),
+    seconds % 60,
+  ]
+    .map((value) => String(value).padStart(2, '0'))
+    .join(':')
+}
+
+// 弹窗卸载即取消查单与轮询。已收款等待履约不显示再次支付入口。
+export function OrderStatus(props: OrderProps) {
+  const { t } = useTranslation()
+  const client = useQueryClient()
+  const [support, setSupport] = useState(false)
+
+  const { uid, reference } = props
+  const orderId = reference.orderId
+  const pending = 'key' in reference ? reference : undefined
+  const query = useQuery({
+    queryKey: ['canvas-order', uid, orderId],
+    enabled: !!orderId,
+    queryFn: ({ signal }) =>
+      readBusiness<Order>(`/api/canvas/orders/${orderId}`, {
+        signal,
+        timeout: 8000,
+        skipErrorHandler: true,
+        skipBusinessError: true,
+      }),
+    retry: false,
+    gcTime: 0,
+    refetchInterval: ({ state }) => {
+      if (state.fetchStatus !== 'idle' || state.error) return false
+      if (
+        state.data?.status === 'pending' &&
+        state.data.server_time < state.data.expires_at
+      ) {
+        return 3000
+      }
+      if (state.data?.status === 'paid' && state.dataUpdateCount < 20) {
+        return 3000
+      }
+      return false
+    },
+  })
+  const order = query.data
+  const status = order?.status
+  const { refetch } = query
+  const remaining = useCountdown(order, query.dataUpdatedAt, refetch)
+  const done =
+    status === 'fulfilled' ||
+    status === 'cancelled' ||
+    status === 'expired' ||
+    status === 'failed'
+  const refreshed = useRef(false)
+  useEffect(() => {
+    if (!order || order.order_id !== orderId) return
+    if (status === 'review') {
+      if (syncReview(uid, order) && pending) clearPending(uid, pending.key)
+      return
+    }
+    if (!done || status === 'expired') return
+    if (pending) clearPending(uid, pending.key)
+    else syncReview(uid, order)
+    if (status === 'fulfilled' && !refreshed.current) {
+      refreshed.current = true
+      void client.invalidateQueries({ queryKey: ['canvas', uid] })
+      void client.invalidateQueries({ queryKey: ['rewards', uid] })
+    }
+  }, [client, uid, pending, order, orderId, status, done])
+
+  const titles = {
+    pending: t('Awaiting payment'),
+    paid: t('Payment received, processing order'),
+    fulfilled: t('Payment successful'),
+    review: t('Payment under review'),
+    expired: t('Payment window expired'),
+    failed: t('Payment failed'),
+    cancelled: t('Order cancelled'),
+  }
+  const close = () => {
+    if (props.busy) return
+    if (status === 'expired' && order) {
+      if (pending) clearPending(uid, pending.key)
+      else syncReview(uid, order)
+    }
+    props.onClose()
+  }
+  const canPay =
+    pending &&
+    (!orderId || (status === 'pending' && remaining > 0)) &&
+    !query.isError
+  const offer = order?.quote.offer
+  const method = order?.method ?? pending?.checkout.method
+  const amount = order?.quote.payable_cents ?? pending?.checkout.payable_cents
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close()
+      }}
+    >
+      <DialogContent
+        showCloseButton={!props.busy}
+        className='max-h-[90dvh] overflow-y-auto sm:max-w-md'
+      >
+        <DialogHeader>
+          <DialogTitle
+            className='flex items-center gap-2 pe-6 leading-snug'
+            aria-live='polite'
+          >
+            {status === 'fulfilled' && (
+              <CircleCheck className='size-5 shrink-0 text-emerald-600' />
+            )}
+            {status ? titles[status] : t('Order status')}
+          </DialogTitle>
+          <DialogDescription className='break-all'>
+            {orderId
+              ? `${t('Order number')} · ${orderId}`
+              : t(
+                  'Order not confirmed. Retry only this request to avoid duplicate orders.'
+                )}
+          </DialogDescription>
+        </DialogHeader>
+        {orderId && query.isPending && (
+          <p role='status'>{t('Checking order…')}</p>
+        )}
+        {orderId && query.isError && (
+          <p role='alert' className='text-destructive'>
+            {t('Could not check the order. Refresh before paying again.')}
+          </p>
+        )}
+        {method && amount !== undefined && (
+          <p className='flex flex-wrap items-baseline justify-between gap-2 [overflow-wrap:anywhere]'>
+            <span>
+              {offer?.name ?? pending?.checkout.id} ·{' '}
+              <MethodLabel method={method} />
+            </span>
+            <strong className='text-xl tabular-nums'>{yuan(amount)}</strong>
+          </p>
+        )}
+        {status === 'pending' && (
+          <>
+            <p className='flex flex-wrap items-center justify-between gap-2 border-y py-3'>
+              {t('Time left to pay')}{' '}
+              <strong className='text-lg tabular-nums'>
+                {timerText(remaining)}
+              </strong>
+            </p>
+            <p className='text-muted-foreground'>
+              {t(
+                'Complete payment at the cashier. Closing this window does not cancel the order. If already paid, refresh the status instead.'
+              )}
+            </p>
+          </>
+        )}
+        {(status === 'review' || status === 'expired') && (
+          <p>
+            {t(
+              'If charged, do not pay again. Contact support with the order number.'
+            )}
+          </p>
+        )}
+        {status === 'paid' && (
+          <p>
+            {t(
+              'Your payment has been received. Please check the result later. Do not pay again.'
+            )}
+          </p>
+        )}
+        {status === 'fulfilled' && offer && (
+          <>
+            {order.upgrade_result && (
+              <UpgradeSummary
+                final
+                previousName={
+                  props.offers?.find(
+                    (item) =>
+                      item.id === order.upgrade_result?.from_plan_id &&
+                      item.cycle === offer.cycle
+                  )?.name
+                }
+                detail={order.upgrade_result}
+                offer={offer}
+              />
+            )}
+            {!offer.upgrade && (
+              <p>
+                {t('{{points}} points credited', {
+                  points: formatPoints(
+                    offer.kind === 'pack'
+                      ? offer.total_points
+                      : offer.period_points
+                  ),
+                })}
+              </p>
+            )}
+            <Link
+              to='/rewards'
+              search={{ tab: 'points' }}
+              className='text-primary underline underline-offset-4'
+            >
+              {t('Points details')}
+            </Link>
+          </>
+        )}
+        {props.error && !done && (
+          <p role='alert' className='text-destructive'>
+            {props.error}
+          </p>
+        )}
+        {props.panel && (!done || status === 'expired') && (
+          <Button
+            variant='link'
+            className='w-fit px-0'
+            onClick={() => setSupport(true)}
+          >
+            {t('Contact support')}
+          </Button>
+        )}
+        {support && props.panel && (
+          <SupportDialog
+            support={props.panel.support}
+            onClose={() => setSupport(false)}
+          />
+        )}
+        <DialogFooter className='sm:flex-wrap'>
+          <Button variant='outline' onClick={close} disabled={props.busy}>
+            {t('Close')}
+          </Button>
+          {orderId && status !== 'fulfilled' && (
+            <Button
+              variant='outline'
+              disabled={props.busy || query.isFetching}
+              onClick={() => void refetch({ cancelRefetch: false })}
+            >
+              <RefreshCw className={query.isFetching ? 'animate-spin' : ''} />
+              {t('Refresh status')}
+            </Button>
+          )}
+          {canPay && (
+            <Button
+              disabled={props.busy || query.isFetching}
+              onClick={props.onRetry}
+            >
+              {orderId ? t('Reopen cashier') : t('Retry original order')}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

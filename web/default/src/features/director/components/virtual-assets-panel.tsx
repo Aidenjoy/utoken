@@ -18,6 +18,7 @@ import {
   type VirtualAsset,
   deleteLibraryAsset,
   listVirtualAssets,
+  reviewErrorMessage,
   reviewForbidden,
 } from '../source-asset-api'
 import { ASSET_GRID, SourceAssetCard } from './source-asset-card'
@@ -26,7 +27,7 @@ import { VirtualAssetDialog } from './virtual-asset-dialog'
 // /pg/virtual-assets 固定每批返回至多 100 条，不提供总数。
 const PAGE_SIZE = 100
 
-// 查询当前账号的全部虚拟素材，包含未关联原件的历史记录。
+// 按记录分页保留同一原件在不同渠道的审核结果，无法送审时仍可浏览和管理。
 export function VirtualAssetsPanel(props: {
   userId: number
   onSubmitted: () => void
@@ -39,17 +40,18 @@ export function VirtualAssetsPanel(props: {
   const query = useInfiniteQuery({
     queryKey: listKey,
     initialPageParam: 0,
-    queryFn: async ({ pageParam, signal }) => {
-      const result = await listVirtualAssets({ start_idx: pageParam }, signal)
-      return result.assets
-    },
+    queryFn: ({ pageParam, signal }) =>
+      listVirtualAssets({ start_idx: pageParam }, signal),
     getNextPageParam: (last, _, offset) =>
-      last.length === PAGE_SIZE ? offset + PAGE_SIZE : undefined,
+      last.assets.length === PAGE_SIZE ? offset + PAGE_SIZE : undefined,
     // 只刷新当前凭证下的待审素材，历史渠道的记录不再轮询。
     refetchInterval: (query) =>
       !reviewForbidden(query.state.error) &&
       query.state.data?.pages.some((page) =>
-        page.some((item) => item.usable && item.status === 'pending')
+        page.assets.some(
+          (item) =>
+            item.channel_id > 0 && item.usable && item.status === 'pending'
+        )
       )
         ? 15000
         : false,
@@ -71,7 +73,9 @@ export function VirtualAssetsPanel(props: {
   if (reviewForbidden(query.error)) {
     return (
       <Empty role='alert'>
-        <EmptyTitle>{t('Access Forbidden')}</EmptyTitle>
+        <EmptyTitle>
+          {reviewErrorMessage(query.error) || t('Access Forbidden')}
+        </EmptyTitle>
         <Button variant='outline' onClick={() => void query.refetch()}>
           {t('Retry')}
         </Button>
@@ -82,14 +86,23 @@ export function VirtualAssetsPanel(props: {
   // 偏移分页期间可能有新记录插入，按本地主键合并重叠页。
   const assets = new Map<string, VirtualAsset>()
   for (const page of query.data?.pages ?? []) {
-    for (const item of page) assets.set(item.id, item)
+    for (const item of page.assets) assets.set(item.id, item)
   }
+  const reviewMessage = query.data?.pages.find(
+    (page) => page.review_message
+  )?.review_message
 
   return (
     <>
       <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
-        <p className='text-muted-foreground text-sm'>
-          {t('Copy the asset reference once the review is approved.')}
+        <p
+          role='status'
+          className='text-muted-foreground text-sm wrap-anywhere'
+        >
+          {reviewMessage ||
+            t(
+              'Each channel reviews assets separately. Copy the approved reference for your channel.'
+            )}
         </p>
         <div className='flex items-center gap-2'>
           <Button
@@ -107,7 +120,10 @@ export function VirtualAssetsPanel(props: {
               className={cn(query.isFetching && 'motion-safe:animate-spin')}
             />
           </Button>
-          <Button disabled={query.isPending} onClick={() => setAdding(true)}>
+          <Button
+            disabled={query.isPending || !!reviewMessage}
+            onClick={() => setAdding(true)}
+          >
             <Plus aria-hidden data-icon='inline-start' />
             {t('Add virtual asset')}
           </Button>
@@ -122,7 +138,9 @@ export function VirtualAssetsPanel(props: {
       )}
       {query.isError && (
         <Empty role='alert'>
-          <EmptyTitle>{t('Failed to load assets')}</EmptyTitle>
+          <EmptyTitle>
+            {reviewErrorMessage(query.error) || t('Failed to load assets')}
+          </EmptyTitle>
           <Button variant='outline' onClick={() => void query.refetch()}>
             {t('Retry')}
           </Button>
@@ -161,6 +179,7 @@ export function VirtualAssetsPanel(props: {
       {adding && (
         <VirtualAssetDialog
           userId={props.userId}
+          reviewMessage={reviewMessage}
           onClose={() => setAdding(false)}
           onSubmitted={() => {
             setAdding(false)

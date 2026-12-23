@@ -1,0 +1,249 @@
+import { zodResolver } from '@hookform/resolvers/zod'
+import { useState } from 'react'
+import { Controller, useForm, useWatch } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
+
+import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
+
+import type { OperationRow } from '../OperationDialog'
+import { Field } from './Fields'
+import { benefits, type EditorProps, qrLink } from './schema'
+
+// 二维码只加载合法的 HTTPS 地址，失效时保留邮箱和地址输入。
+function Preview(props: { url: string }) {
+  const { t } = useTranslation()
+  const [failed, setFailed] = useState(false)
+  if (!props.url || !qrLink.safeParse(props.url).success) return null
+  if (failed) {
+    return (
+      <p role='alert' className='text-destructive text-sm'>
+        {t('QR image unavailable')}
+      </p>
+    )
+  }
+  return (
+    <img
+      className='size-28 rounded-md border object-contain'
+      alt={t('Support QR code')}
+      src={props.url}
+      referrerPolicy='no-referrer'
+      onError={() => setFailed(true)}
+    />
+  )
+}
+
+// 注册礼、每日首登和客服同组发布，关闭开关仍保留金额和期限。
+export function Benefits(props: EditorProps<'benefits'>) {
+  const { t } = useTranslation()
+  const {
+    register,
+    control,
+    handleSubmit,
+    formState: { errors, isDirty },
+  } = useForm({
+    defaultValues: props.data,
+    resolver: zodResolver(benefits),
+  })
+  const [url, setUrl] = useState(props.data.support.qr_url)
+  const email = useWatch({ control, name: 'support.email' })
+  const pointsHint = t('Enter a positive whole number up to 9007199254740991.')
+  const row =
+    'grid gap-4 px-4 py-5 md:grid-cols-[minmax(14rem,1fr)_2fr] md:px-6'
+  const grid = 'grid items-start gap-4 sm:grid-cols-2'
+  const gifts = [
+    {
+      kind: 'register',
+      title: t('Registration gift'),
+      points: t('Registration points'),
+    },
+    {
+      kind: 'login',
+      title: t('Daily sign-in gift'),
+      points: t('Daily points'),
+    },
+  ] as const
+  // 只核对改动的配置组。赠分同时显示开关，避免把停发期间保留的金额当作实际发放量。
+  const submit = handleSubmit((next) => {
+    const current = props.data
+    const rows: OperationRow[] = []
+    const notes: string[] = []
+    for (const { kind, title, points } of gifts) {
+      const enabled = `${kind}_enabled` as const
+      const key = `${kind}_points` as const
+      const daysChanged =
+        kind === 'register' && current.register_days !== next.register_days
+      if (
+        !daysChanged &&
+        current[enabled] === next[enabled] &&
+        current[key] === next[key]
+      ) {
+        continue
+      }
+      rows.push(
+        {
+          label: title,
+          before: current[enabled] ? t('On') : t('Off'),
+          value: next[enabled] ? t('On') : t('Off'),
+        },
+        { label: points, before: current[key], value: next[key] }
+      )
+      if (kind === 'register') {
+        rows.push({
+          label: t('Validity in days'),
+          before: current.register_days,
+          value: next.register_days,
+        })
+      }
+    }
+    if (rows.length) {
+      notes.push(
+        t(
+          'New gift rules apply to future registrations and sign-ins. Existing points keep their original expiry.'
+        )
+      )
+    }
+    if (current.non_member_concurrency !== next.non_member_concurrency) {
+      rows.push({
+        label: t('Concurrent tasks for non-members and expired members'),
+        before: current.non_member_concurrency,
+        value: next.non_member_concurrency,
+      })
+    }
+    const contacts = (
+      [
+        { key: 'email', label: t('Support email') },
+        { key: 'qr_url', label: t('QR image URL') },
+      ] as const
+    ).filter(({ key }) => current.support[key] !== next.support[key])
+    for (const { key, label } of contacts) {
+      rows.push({
+        label,
+        before: current.support[key] || t('Hidden'),
+        value: next.support[key] || t('Hidden'),
+      })
+    }
+    if (contacts.length) {
+      notes.push(
+        t('Users will see the updated contact details after refreshing.')
+      )
+    }
+    props.confirm(next, { rows, description: notes.join(' ') })
+  })
+  return (
+    <form className='divide-y' noValidate onSubmit={submit}>
+      <header className='flex flex-wrap items-center gap-2 px-4 py-4 md:px-6'>
+        <h2 className='font-semibold'>{t('Gifts and support')}</h2>
+        <span className='text-muted-foreground text-xs'>
+          v{props.data.revision}
+        </span>
+        <Button className='ml-auto' type='submit' disabled={!isDirty}>
+          {t('Save changes')}
+        </Button>
+      </header>
+      {gifts.map(({ kind, title, points }) => {
+        const key = `${kind}_points` as const
+        return (
+          <div className={row} key={kind}>
+            <div className='space-y-1.5'>
+              <div className='flex items-center gap-3'>
+                <h3 className='text-sm font-medium'>{title}</h3>
+                <Controller
+                  control={control}
+                  name={`${kind}_enabled`}
+                  render={({ field }) => (
+                    <Switch
+                      aria-label={title}
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                  )}
+                />
+              </div>
+              <p className='text-muted-foreground text-sm'>
+                {kind === 'register'
+                  ? t('Granted once per new account.')
+                  : t(
+                      'Granted on first sign-in each day. Expires at midnight Beijing time.'
+                    )}
+              </p>
+            </div>
+            <div className={grid}>
+              <Field
+                label={points}
+                inputMode='numeric'
+                error={errors[key] && pointsHint}
+                {...register(key)}
+              />
+              {kind === 'register' && (
+                <Field
+                  label={t('Validity in days')}
+                  type='number'
+                  min={1}
+                  max={36500}
+                  error={errors.register_days && t('Enter 1 to 36500 days.')}
+                  {...register('register_days', { valueAsNumber: true })}
+                />
+              )}
+            </div>
+          </div>
+        )
+      })}
+      <div className={row}>
+        <div>
+          <h3 className='text-sm font-medium'>{t('Non-member limits')}</h3>
+          <p className='text-muted-foreground mt-1.5 text-sm'>
+            {t('Keep concurrency below the standard membership limit.')}
+          </p>
+        </div>
+        <div className={grid}>
+          <Field
+            label={t('Concurrent tasks')}
+            type='number'
+            min={1}
+            max={4}
+            error={
+              errors.non_member_concurrency &&
+              t('Enter an integer from 1 to 4.')
+            }
+            {...register('non_member_concurrency', { valueAsNumber: true })}
+          />
+        </div>
+      </div>
+      <div className={row}>
+        <div>
+          <h3 className='text-sm font-medium'>{t('Contact support')}</h3>
+          <p className='text-muted-foreground mt-1.5 text-sm'>
+            {t('Leave a contact method blank to hide it.')}
+          </p>
+        </div>
+        <div className={grid}>
+          <Field
+            label={t('QR image URL')}
+            type='url'
+            placeholder='https://'
+            error={
+              errors.support?.qr_url &&
+              t('Use an HTTPS URL without credentials or spaces.')
+            }
+            {...register('support.qr_url', {
+              onBlur: (event) => setUrl(event.target.value),
+            })}
+          />
+          <Field
+            label={t('Support email')}
+            type='email'
+            error={errors.support?.email && t('Enter one valid email address.')}
+            {...register('support.email')}
+          />
+          <Preview key={url} url={url} />
+          {email && !errors.support?.email && (
+            <span className='text-muted-foreground text-sm break-all'>
+              {email}
+            </span>
+          )}
+        </div>
+      </div>
+    </form>
+  )
+}

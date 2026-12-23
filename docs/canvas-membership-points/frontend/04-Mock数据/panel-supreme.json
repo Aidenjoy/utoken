@@ -1,0 +1,34 @@
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "balance": {
+      "total": "103350",
+      "free": "100",
+      "member": "92000",
+      "recharge": "11250"
+    },
+    "membership": {
+      "status": "active",
+      "plan_id": "supreme",
+      "name": "至尊版",
+      "cycle": "month",
+      "expires_at": 1800579600,
+      "auto_renew": false,
+      "concurrency": 30,
+      "storage_gb": 60,
+      "models": []
+    },
+    "support": {
+      "qr_url": "https://example.invalid/code.png",
+      "email": "help@example.invalid"
+    },
+    "order": [
+      "free",
+      "member",
+      "recharge"
+    ],
+    "zone": "Asia/Shanghai",
+    "server_time": 1797901200
+  }
+}

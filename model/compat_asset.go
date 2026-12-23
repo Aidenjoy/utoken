@@ -9,22 +9,49 @@ import (
 	"gorm.io/gorm"
 )
 
-// FindRegisteredVideoAsset only reuses direct URL registrations from the same
-// owner and credential. A smart source has a separate copy lifecycle.
-func FindRegisteredVideoAsset(ctx context.Context, user, channel, version int, source *SourceAsset) (*Asset, error) {
-	var a Asset
-	err := DB.WithContext(ctx).Where("user_id = ? AND channel_id = ? AND credential_version = ? AND source_asset_id IS NULL", user, channel, version).
-		Where("source_url = ? AND asset_type = ? AND name = ? AND status <> ?", source.SourceURL, source.AssetType, source.Name, AssetStatusFailed).Order("id desc").First(&a).Error
-	if err == nil && (a.SourceURL != source.SourceURL || a.Name != source.Name) {
+// FindRegisteredVideoAsset 只复用本人同服务、渠道和凭据版本下的直传记录，智能原件另行查重。
+func FindRegisteredVideoAsset(ctx context.Context, user, serviceID, channel, version int, source *SourceAsset) (*Asset, error) {
+	if user <= 0 || source == nil || source.UserID != user || source.ID != 0 || channel <= 0 || channel == ChannelServiceID ||
+		serviceID == ChannelServiceID && version <= 0 ||
+		serviceID != ChannelServiceID && channel != serviceID {
 		return nil, gorm.ErrRecordNotFound
 	}
-	return &a, err
+	a := Asset{UserID: user, ChannelID: channel, CredentialVersion: version, SourceURL: source.SourceURL, AssetType: source.AssetType, Name: source.Name}
+	if serviceID == ChannelServiceID {
+		a.ModelServiceID = serviceID
+	}
+	return a.registeredVideoAsset(DB.WithContext(ctx))
+}
+
+// registeredVideoAsset 在上传前和提交事务内共用直传查重条件。托管素材改名不改变审核身份。
+func (a *Asset) registeredVideoAsset(db *gorm.DB) (*Asset, error) {
+	query := db.Where("user_id = ? AND channel_id = ? AND COALESCE(model_service_id, 0) = ? AND credential_version = ?",
+		a.UserID, a.ChannelID, a.ModelServiceID, a.CredentialVersion).
+		Where("source_asset_id IS NULL AND source_url = ? AND asset_type = ? AND status <> ?", a.SourceURL, a.AssetType, AssetStatusFailed)
+	if a.VideoChannelID() == 0 {
+		query = query.Where("name = ?", a.Name)
+	}
+	var matches []*Asset
+	if err := query.Order("id DESC").Find(&matches).Error; err != nil {
+		return nil, err
+	}
+	// 部分数据库排序规则忽略大小写或尾空格，链接和类型必须精确一致。
+	for _, old := range matches {
+		if old.SourceURL == a.SourceURL && old.AssetType == a.AssetType && (a.VideoChannelID() > 0 || old.Name == a.Name) {
+			return old, nil
+		}
+	}
+	return nil, gorm.ErrRecordNotFound
 }
 
 // SaveRegisteredVideoAsset 在上游返回后锁定实际服务配置，拒绝把旧凭据注册的素材写到新版本。
 func SaveRegisteredVideoAsset(ctx context.Context, a *Asset, client string) (*Asset, error) {
+	if a == nil || a.UserID <= 0 || a.SourceAssetId != nil || a.ModelServiceID != 0 && a.ModelServiceID != ChannelServiceID {
+		return nil, gorm.ErrRecordNotFound
+	}
 	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if a.ChannelID == ChannelServiceID {
+		// 步骤1。按本地模型服务锁定凭据，托管渠道编号可能与某个个人服务同号。
+		if a.ServiceID() == ChannelServiceID {
 			if err := a.checkChannelCredential(tx); err != nil {
 				return err
 			}
@@ -39,26 +66,28 @@ func SaveRegisteredVideoAsset(ctx context.Context, a *Asset, client string) (*As
 				return err
 			}
 		}
-		var old Asset
-		// 同一请求虽可能得到不同的上游号，提交前在已锁定的服务行内再核一次直登身份。
-		match := tx.Where("user_id=? AND channel_id=? AND credential_version=? AND source_asset_id IS NULL AND source_url=? AND asset_type=? AND name=? AND status<>?", a.UserID, a.ChannelID, a.CredentialVersion, a.SourceURL, a.AssetType, a.Name, AssetStatusFailed).Limit(1).Find(&old)
-		if match.Error != nil {
-			return match.Error
-		}
-		if old.ID != 0 && old.SourceURL == a.SourceURL && old.Name == a.Name {
-			*a = old
+		// 步骤2。同一请求可能得到不同的上游编号，在锁内按直传身份再查一次。
+		match, err := a.registeredVideoAsset(tx)
+		if err == nil {
+			*a = *match
 			return nil
 		}
-		old = Asset{}
-		err := tx.Where("channel_id = ? AND asset_id = ?", a.ChannelID, a.AssetID).First(&old).Error
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		// 步骤3。上游编号仅在相同服务与渠道内有效，同号记录不能跨用户或跨素材复用。
+		var old Asset
+		err = lockForUpdate(tx).Where("channel_id = ? AND asset_id = ? AND COALESCE(model_service_id, 0) = ?", a.ChannelID, a.AssetID, a.ModelServiceID).First(&old).Error
 		if err == nil {
 			if old.UserID != a.UserID || old.CredentialVersion != a.CredentialVersion || old.AssetID != a.AssetID {
 				return gorm.ErrRecordNotFound
 			}
-			// 上游重新受理同一链接时可能复用失败编号。只重置同一用户的同一条直传记录。
-			if old.Status == AssetStatusFailed && old.SourceAssetId == nil && old.SourceURL == a.SourceURL &&
-				old.Name == a.Name && old.AssetType == a.AssetType && client == "web" && a.ChannelID == ChannelServiceID {
-				a.ID, a.CreatedAt, a.UpdatedAt = old.ID, old.CreatedAt, time.Now().Unix()
+			if a.VideoChannelID() > 0 && (old.SourceAssetId != nil || old.SourceURL != a.SourceURL || old.AssetType != a.AssetType) {
+				return gorm.ErrRecordNotFound
+			}
+			// 上游重新受理同一链接时可能复用失败编号。只重置本人同渠道的同一条直传记录。
+			if old.Status == AssetStatusFailed && client == "web" && a.VideoChannelID() > 0 {
+				a.ID, a.Name, a.CreatedAt, a.UpdatedAt = old.ID, old.Name, old.CreatedAt, time.Now().Unix()
 				return tx.Model(&old).Where("status = ?", AssetStatusFailed).
 					Select("status", "group_id", "project_name", "preview_url", "error_code", "error_msg", "updated_at").Updates(a).Error
 			}
@@ -76,22 +105,26 @@ func SaveRegisteredVideoAsset(ctx context.Context, a *Asset, client string) (*As
 	return a, err
 }
 
-// checkChannelCredential 校验直登和原件副本仍属启用中的视频渠道，素材归属由写入事务单独校验。
+// checkChannelCredential 校验新登记包含有效渠道并锁定启用中的视频凭据，不依赖某个固定视频型号。
 func (a *Asset) checkChannelCredential(tx *gorm.DB) error {
+	if a.VideoChannelID() == 0 {
+		return ErrChannelModel
+	}
 	channel, err := readChannel(lockForUpdate(tx))
 	if err != nil {
 		return err
 	}
-	if channel.target("video", channelVideoModel) == "" || a.CredentialVersion < 1 ||
+	if channel.defaultVideoModel() == "" || a.CredentialVersion < 1 ||
 		a.CredentialVersion != channel.Catalogs["video"].CredentialVersion {
 		return ErrChannelModel
 	}
 	return nil
 }
 
-// RetrySourceReview 在新登记成功后替换本人同一原件的失败或失效副本，失败时保留原记录。
+// RetrySourceReview 只替换本人同一原件在同一托管渠道的失败或失效副本，失败时保留原记录。
 func RetrySourceReview(ctx context.Context, previous, next *Asset) error {
-	if previous.ID <= 0 || previous.UserID != next.UserID || previous.ChannelID != ChannelServiceID || next.ChannelID != ChannelServiceID ||
+	if previous == nil || next == nil || previous.ID <= 0 || previous.UserID != next.UserID ||
+		previous.VideoChannelID() == 0 || previous.VideoChannelID() != next.VideoChannelID() ||
 		previous.SourceAssetId == nil || next.SourceAssetId == nil || *previous.SourceAssetId != *next.SourceAssetId ||
 		(previous.CredentialVersion == next.CredentialVersion && previous.Status != AssetStatusFailed) {
 		return gorm.ErrRecordNotFound
@@ -101,20 +134,19 @@ func RetrySourceReview(ctx context.Context, previous, next *Asset) error {
 		if err := next.checkChannelCredential(tx); err != nil {
 			return err
 		}
-		var source SourceAsset
-		if err := smartSources(lockForUpdate(tx)).Select("id").Where("id=? AND user_id=?", *next.SourceAssetId, next.UserID).Take(&source).Error; err != nil {
+		if err := next.lockSmartSource(tx); err != nil {
 			return err
 		}
 		// 步骤2。事务内仅替换本次重审的旧副本，原件和文件不动。新管理编号隔离晚到的审核和删除请求。
-		result := tx.Where("id=? AND user_id=? AND channel_id=? AND source_asset_id=?", previous.ID, previous.UserID, previous.ChannelID, source.ID).
+		result := tx.Where("id=? AND user_id=? AND channel_id=? AND model_service_id=? AND source_asset_id=?", previous.ID, previous.UserID, previous.ChannelID, previous.ModelServiceID, *next.SourceAssetId).
 			Where("COALESCE(credential_version, 0)=? AND asset_id=? AND status=?", previous.CredentialVersion, previous.AssetID, previous.Status).
 			Delete(&Asset{})
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			return lockForUpdate(tx).Where("user_id=? AND channel_id=? AND source_asset_id=? AND credential_version=?",
-				next.UserID, next.ChannelID, source.ID, next.CredentialVersion).Take(next).Error
+			return lockForUpdate(tx).Where("user_id=? AND channel_id=? AND model_service_id=? AND source_asset_id=? AND credential_version=?",
+				next.UserID, next.ChannelID, next.ModelServiceID, *next.SourceAssetId, next.CredentialVersion).Take(next).Error
 		}
 		if next.ProjectName == "" {
 			next.ProjectName = AssetProjectNameDefault
@@ -123,7 +155,7 @@ func RetrySourceReview(ctx context.Context, previous, next *Asset) error {
 	})
 }
 
-// CompleteAssetReview 只更新当前编号和凭证版本的待审记录，避免重审前的旧响应覆盖新状态。
+// CompleteAssetReview 仅更新本人同服务、渠道、审批编号和凭据版本的待审记录，避免旧响应覆盖新状态。
 func CompleteAssetReview(a *Asset, status, preview, code, msg string) error {
 	if status == AssetStatusPending && preview == "" {
 		return nil
@@ -133,8 +165,8 @@ func CompleteAssetReview(a *Asset, status, preview, code, msg string) error {
 	if preview != "" {
 		updates["preview_url"] = preview
 	}
-	current := DB.Model(&Asset{}).Where("id = ? AND user_id = ? AND channel_id = ? AND asset_id = ? AND COALESCE(credential_version, 0) = ?",
-		a.ID, a.UserID, a.ChannelID, a.AssetID, a.CredentialVersion).Session(&gorm.Session{})
+	current := DB.Model(&Asset{}).Where("id = ? AND user_id = ? AND channel_id = ? AND asset_id = ?", a.ID, a.UserID, a.ChannelID, a.AssetID).
+		Where("COALESCE(model_service_id, 0) = ? AND COALESCE(credential_version, 0) = ?", a.ModelServiceID, a.CredentialVersion).Session(&gorm.Session{})
 	res := current.Where("status = ?", AssetStatusPending).Updates(updates)
 	if res.Error != nil {
 		return res.Error
@@ -238,4 +270,55 @@ func InsertOwnedArkGroup(g *AssetGroup) error {
 		return gorm.ErrRecordNotFound
 	}
 	return nil
+}
+
+// OwnedManagedAssets 按本人、凭据版本和审批编号查全部托管登记，保留未记录真实渠道的历史行。
+func OwnedManagedAssets(ctx context.Context, user, version int, ref string) ([]*Asset, error) {
+	if user <= 0 || version <= 0 || ref == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var assets []*Asset
+	err := DB.WithContext(ctx).Where("user_id = ? AND credential_version = ? AND asset_id = ? AND channel_id > 0", user, version, ref).
+		Where("((model_service_id = ? AND channel_id <> ?) OR (COALESCE(model_service_id, 0) = 0 AND channel_id = ?))",
+			ChannelServiceID, ChannelServiceID, ChannelServiceID).
+		Order("id DESC").Find(&assets).Error
+	if err != nil {
+		return nil, err
+	}
+	// 上游编号区分大小写，不能依赖数据库默认排序规则。
+	exact := assets[:0]
+	for _, a := range assets {
+		if a.AssetID == ref {
+			exact = append(exact, a)
+		}
+	}
+	return exact, nil
+}
+
+// ManagedSourceCopies 按智能原件 ID 或直传链接和类型查本人当前凭据下的各渠道副本，含失败记录。
+func ManagedSourceCopies(ctx context.Context, user, version int, source *SourceAsset) ([]*Asset, error) {
+	if user <= 0 || version <= 0 || source == nil || source.UserID != user || source.ID < 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	query := DB.WithContext(ctx).Where("user_id = ? AND credential_version = ? AND model_service_id = ?", user, version, ChannelServiceID).
+		Where("channel_id > 0 AND channel_id <> ?", ChannelServiceID).Order("id DESC")
+	var assets []*Asset
+	if source.ID > 0 {
+		err := query.Where("source_asset_id = ?", source.ID).Find(&assets).Error
+		return assets, err
+	}
+	if source.SourceURL == "" || source.AssetType == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	err := query.Where("source_asset_id IS NULL AND source_url = ? AND asset_type = ?", source.SourceURL, source.AssetType).Find(&assets).Error
+	if err != nil {
+		return nil, err
+	}
+	exact := assets[:0]
+	for _, a := range assets {
+		if a.SourceURL == source.SourceURL && a.AssetType == source.AssetType {
+			exact = append(exact, a)
+		}
+	}
+	return exact, nil
 }

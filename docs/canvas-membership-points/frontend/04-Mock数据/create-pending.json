@@ -1,0 +1,48 @@
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "order_id": "301000000000000001",
+    "status": "pending",
+    "quote": {
+      "revision": 0,
+      "offer": {
+        "id": "light",
+        "kind": "pack",
+        "cycle": "once",
+        "name": "轻量尝鲜",
+        "tag": "",
+        "rank": 0,
+        "price_cents": 49900,
+        "original_cents": 74900,
+        "renew_cents": null,
+        "paid_points": "7500",
+        "bonus_points": "3750",
+        "valid_years": 2,
+        "period_points": "0",
+        "concurrency": 0,
+        "storage_gb": 0,
+        "models": [],
+        "saving_cents": 25000,
+        "total_points": "11250",
+        "periods": 0,
+        "days": 0,
+        "unit_price": "0.04435556",
+        "monthly_cents": 0,
+        "purchasable": true,
+        "reason": "",
+        "upgrade": false
+      },
+      "payable_cents": 49900,
+      "currency": "CNY",
+      "methods": [
+        "demo_scan"
+      ],
+      "auto_renew": false
+    },
+    "method": "demo_scan",
+    "qr_code": "https://example.invalid/pay/sample",
+    "expires_at": 1797902100,
+    "server_time": 1797901200
+  }
+}

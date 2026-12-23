@@ -122,7 +122,10 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 // AdjustPoints 人工调账必须经管理员确认，审计失败则撤销本次记账。
 func AdjustPoints(ctx context.Context, actor *User, userID int, cmd PointCommand, reason string, confirm bool) (PointResult, error) {
 	var result PointResult
-	if !confirm || !slices.Contains([]string{"grant", "debit", "refund"}, cmd.Action) || cmd.Source != "" || strings.TrimSpace(reason) == "" || len(reason) > 500 || strings.HasPrefix(cmd.RequestKey, "reward_") || strings.HasPrefix(cmd.RequestKey, "bill_") {
+	// 手工调账不得抢占活动、消费和支付履约的幂等键，尤其是尚未回调的旧充值单。
+	if !confirm || !slices.Contains([]string{"grant", "debit", "refund"}, cmd.Action) || cmd.Canvas || cmd.Source != "" ||
+		strings.TrimSpace(reason) == "" || len(reason) > 500 || strings.HasPrefix(cmd.RequestKey, "reward_") ||
+		strings.HasPrefix(cmd.RequestKey, "bill_") || strings.HasPrefix(cmd.RequestKey, "canvas_") || strings.HasPrefix(cmd.RequestKey, "epay_") {
 		return result, ErrOperation
 	}
 	err := operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {
@@ -160,7 +163,7 @@ func SweepPoints(ctx context.Context) error {
 			return nil
 		}
 		var users []int
-		if err := tx.Model(&PointBatch{}).Where("remaining>0 AND expires_at>0 AND expires_at<=?", now).Distinct("user_id").Order("user_id").Limit(s.BatchSize).Pluck("user_id", &users).Error; err != nil {
+		if err := tx.Model(&PointBatch{}).Where("deleted=0 AND remaining>0 AND expires_at>0 AND expires_at<=?", now).Distinct("user_id").Order("user_id").Limit(s.BatchSize).Pluck("user_id", &users).Error; err != nil {
 			return err
 		}
 		log := OperationSweep{PointAudit: pointAudit("system"), Status: "done"}

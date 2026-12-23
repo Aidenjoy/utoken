@@ -1,0 +1,44 @@
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "task_id": "yh_702",
+    "status": "partial",
+    "charged_points": "4",
+    "returned_points": "10",
+    "estimate": {
+      "model": "doubao-seedance-2.0",
+      "spec": "720p",
+      "usage": {
+        "input": 0,
+        "output": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "video_with_input": 0,
+        "video_without_input": 10000
+      },
+      "revision": 0,
+      "multiplier": "1",
+      "amount": "0.46000000",
+      "points": "14",
+      "sufficient": true
+    },
+    "actual": {
+      "model": "doubao-seedance-2.0",
+      "spec": "720p",
+      "usage": {
+        "input": 0,
+        "output": 0,
+        "cache_read": 0,
+        "cache_write": 0,
+        "video_with_input": 0,
+        "video_without_input": 3000
+      },
+      "revision": 0,
+      "multiplier": "1",
+      "amount": "0.13800000",
+      "points": "4",
+      "sufficient": true
+    }
+  }
+}

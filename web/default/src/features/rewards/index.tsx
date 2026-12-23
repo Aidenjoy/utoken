@@ -17,7 +17,7 @@ export function Rewards({ tab }: { tab?: 'ledger' | 'history' | 'orders' }) {
   const client = useQueryClient()
   const { data: w, isError } = useRewards<Wallet>('wallet')
   return (
-    <main className='h-full overflow-y-auto'>
+    <main className='h-full w-full overflow-y-auto'>
       <div className='mx-auto max-w-6xl space-y-6 px-4 py-6 md:p-9'>
         <div className='flex items-center justify-between'>
           <h1 className='flex items-center gap-2 text-2xl font-bold'>
@@ -36,24 +36,24 @@ export function Rewards({ tab }: { tab?: 'ledger' | 'history' | 'orders' }) {
         </div>
         {isError && <p role='alert'>{t('Points unavailable')}</p>}
         {w ? (
-          <section className='relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-950 via-indigo-900 to-violet-800 p-6 text-white shadow-sm'>
-            <p className='text-sm text-indigo-100'>{t('Available points')}</p>
+          <section className='bg-card rounded-lg border p-5'>
+            <p className='text-sm text-muted-foreground'>{t('Account balance including historical points')}</p>
             <div className='my-2 flex items-center gap-4'>
-              <strong className='text-4xl break-all tabular-nums'>
+              <strong className='text-2xl break-all tabular-nums'>
                 {w.Balance}
               </strong>
               <Link
                 to='/rewards'
-                search={{ tab: 'ledger' }}
-                className='shrink-0 rounded-full bg-white/15 px-3 py-1 text-xs'
+                search={{ tab: 'points' }}
+                className='text-primary shrink-0 text-sm hover:underline'
               >
                 {t('Points details')} →
               </Link>
             </div>
-            <p className='text-xs text-indigo-100'>
+            <p className='text-xs text-muted-foreground'>
               {t('Frozen points')} · {w.Frozen}
             </p>
-            <dl className='mt-6 grid grid-cols-2 gap-4 border-t border-white/20 pt-4 sm:grid-cols-5'>
+            <dl className='mt-6 grid grid-cols-2 gap-4 border-t pt-4 sm:grid-cols-5'>
               {[
                 [t('Earned today'), w.Today],
                 [t('Total earned'), w.Granted],
@@ -65,7 +65,7 @@ export function Rewards({ tab }: { tab?: 'ledger' | 'history' | 'orders' }) {
                 ],
               ].map(([label, value]) => (
                 <div key={label}>
-                  <dt className='text-xs text-indigo-100'>{label}</dt>
+                  <dt className='text-xs text-muted-foreground'>{label}</dt>
                   <dd className='mt-1 text-sm font-semibold break-words'>
                     {value}
                   </dd>
@@ -93,7 +93,7 @@ export function Rewards({ tab }: { tab?: 'ledger' | 'history' | 'orders' }) {
                 {
                   [
                     t('Activities'),
-                    t('Points details'),
+                    t('Account ledger'),
                     t('Reward updates'),
                     t('Consumption and refunds'),
                   ][i]

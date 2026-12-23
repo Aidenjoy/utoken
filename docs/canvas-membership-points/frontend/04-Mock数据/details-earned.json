@@ -1,0 +1,21 @@
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "page": 1,
+    "page_size": 20,
+    "total": 1,
+    "items": [
+      {
+        "id": "1001",
+        "time": 1797901200,
+        "batch_id": "901",
+        "expires_at": 1800579600,
+        "points": "80",
+        "source": "register",
+        "detail": "注册礼",
+        "effective_at": 1797901200
+      }
+    ]
+  }
+}

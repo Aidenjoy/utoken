@@ -181,7 +181,7 @@ func (row CompatCredential) allowsIP(remote string, validateOnly bool) bool {
 }
 
 // activeCompatCredentials 每次使用均核对用户状态、有效期与当前绑定，不缓存撤销结果。
-func activeCompatCredentials(kind string) *gorm.DB {
+func activeCompatCredentials(kind string, includeTaskHistory bool) *gorm.DB {
 	q := compatDB().Model(&CompatCredential{}).
 		Joins("JOIN users u ON u.id = compat_credential_record.user_id AND u.deleted_at IS NULL AND u.status = ? AND u.role >= ?", common.UserStatusEnabled, common.RoleCommonUser).
 		Where("compat_credential_record.deleted = 0 AND compat_credential_record.expires_at > ?", time.Now().Unix())
@@ -192,6 +192,11 @@ func activeCompatCredentials(kind string) *gorm.DB {
 		if kind == "api" {
 			boundKinds = []string{"api", desktopAPIKind}
 			localKinds = []string{desktopAPIKind}
+			// 历史归属仅供后台复核已受理的视频，永远不加入在线鉴权。
+			if includeTaskHistory {
+				boundKinds = append(boundKinds, desktopHistoryKind)
+				localKinds = append(localKinds, desktopHistoryKind)
+			}
 		}
 		return q.Joins("LEFT JOIN utoken_bindings b ON b.local_user_id = compat_credential_record.user_id").
 			Where("((compat_credential_record.kind IN ? AND b.utoken_user_id = compat_credential_record.utoken_user_id AND b.utoken_user_id > 0) OR "+
@@ -207,7 +212,7 @@ func ResolveCompatIdentity(kind, digest string, credentialID int64, userID int) 
 		return nil, ErrInvalidCredentials
 	}
 	const fields = "compat_credential_record.id, compat_credential_record.kind, compat_credential_record.user_id, compat_credential_record.utoken_user_id, expires_at, token_id, key_type, model_limits, video_model, is_video_4k, allow_ips, is_allow_points, service_code, u.username, u.display_name"
-	q := activeCompatCredentials(kind)
+	q := activeCompatCredentials(kind, false)
 	if kind == "desktop" || kind == "api" {
 		// 只取格式标记做精确比较，不读取或返回完整密码哈希。
 		q = q.Select(fields+", SUBSTR(u.password, 1, ?) AS password_tag", len(localPasswordPrefix))
@@ -237,7 +242,7 @@ func ResolveCompatIdentity(kind, digest string, credentialID int64, userID int) 
 	if (kind == "desktop" || row.Kind == desktopAPIKind) && (row.UtokenUserID == 0) != (row.PasswordTag == localPasswordPrefix) {
 		return nil, ErrInvalidCredentials
 	}
-	if row.Kind == desktopAPIKind && !row.validDesktopModelKey() {
+	if row.Kind == desktopAPIKind && !row.IsDesktopModelKey() {
 		return nil, ErrInvalidCredentials
 	}
 	if kind == "desktop" {
@@ -252,7 +257,7 @@ func CompatAccessKey(userID, tokenID int, remoteIP string) (string, string, erro
 	// 步骤1。每次读取都限定归属，同时校验本地账户、绑定和有效期。
 	for attempt := 0; attempt < 2; attempt++ {
 		var row CompatCredential
-		err := activeCompatCredentials("api").Select("compat_credential_record.id, access_key, encrypted_secret, allow_ips").
+		err := activeCompatCredentials("api", false).Select("compat_credential_record.id, access_key, encrypted_secret, allow_ips").
 			Where("compat_credential_record.kind = ? AND compat_credential_record.user_id = ? AND token_id = ?", "api", userID, tokenID).Take(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && !row.AllowsIP(remoteIP)) {
 			return "", "", ErrInvalidCredentials

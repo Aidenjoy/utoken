@@ -1,0 +1,5 @@
+{
+  "success": false,
+  "message": "版本已变更或幂等键冲突",
+  "code": "CONFLICT"
+}

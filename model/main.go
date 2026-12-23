@@ -119,7 +119,7 @@ func InitDB() error {
 	return nil
 }
 
-// MigrateCreativeTables 补齐当前创作平台的表结构，不在两种素材布局之间搬运数据。
+// MigrateCreativeTables 补齐创作平台表结构并清除已废弃的桌面分项密钥，不搬运素材。
 func MigrateCreativeTables() error {
 	if DB == nil {
 		return errors.New("数据库尚未初始化")
@@ -153,7 +153,10 @@ func MigrateCreativeTables() error {
 	} else {
 		tables = append(tables, &SourceAsset{})
 	}
-	return prepareTables(tables...)
+	if err := prepareTables(tables...); err != nil {
+		return err
+	}
+	return retireDesktopModelKeys()
 }
 
 // CheckSetup 只读检查已有安装状态，缺少 setup 行时沿用原有 root 判断，不补行。

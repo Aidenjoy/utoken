@@ -1,8 +1,10 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +22,7 @@ import (
 type virtualAssetView struct {
 	ID        int64  `json:"id,string"`
 	AssetID   string `json:"asset_id"`
+	ChannelID int    `json:"channel_id"`
 	Name      string `json:"name"`
 	AssetType string `json:"asset_type"`
 	SourceURL string `json:"source_url"`
@@ -28,10 +31,11 @@ type virtualAssetView struct {
 	Usable    bool   `json:"usable"`
 }
 
-// virtualAssetList 仅当前凭据下的待审或已通过记录阻止重复提交。
+// virtualAssetList 保留所有审核记录，仅当前绑定渠道的有效副本阻止重复提交。
 type virtualAssetList struct {
 	Assets           []virtualAssetView `json:"assets"`
 	AlreadySubmitted bool               `json:"already_submitted"`
+	ReviewMessage    string             `json:"review_message,omitempty"`
 }
 
 // virtualAssetRequest 仅接受原件编号或公网链接，兼容数字和字符串编号。渠道由站点确定。
@@ -44,18 +48,26 @@ type virtualAssetRequest struct {
 
 // virtualReviewResult 返回本次登记的上游引用和当前审核状态。
 type virtualReviewResult struct {
-	AssetID string `json:"asset_id"`
-	Status  string `json:"status"`
+	AssetID   string `json:"asset_id"`
+	ChannelID int    `json:"channel_id"`
+	Status    string `json:"status"`
 }
 
 // virtualReviewChannel 浏览和送审共用站点视频渠道的可用性条件，不回退到个人服务或旧业务入口。
 func virtualReviewChannel(userID int) (modelclient.Config, bool) {
-	cfg, err := model.CreativeModelServiceConfig(userID, model.ChannelServiceID)
+	cfg, err := model.ResolveCreativeModelForCall(userID, model.ChannelServiceID, "", modelclient.CategoryVideo)
 	return cfg, err == nil && cfg.ServiceID == model.ChannelServiceID && cfg.Model != "" && modelclient.CompatEndpoint(cfg.BaseURL)
+}
+
+// matchesVideoChannel 判断托管副本能否按原渠道使用。预估渠道不限制已有素材，未知归属不自动认领。
+func matchesVideoChannel(asset *model.Asset, channel *modelclient.VideoChannel) bool {
+	id := asset.VideoChannelID()
+	return id > 0 && channel != nil && (channel.Source == "preview" || channel.Source == "bound" && id == channel.ChannelID)
 }
 
 // ListVirtualAssets 按本人原件查询审核记录，或分页浏览本人方舟素材库。状态由后台任务刷新。
 func ListVirtualAssets(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 	userID := c.GetInt("id")
 	var assets []*model.Asset
 	var err error
@@ -80,16 +92,24 @@ func ListVirtualAssets(c *gin.Context) {
 		sourceAssetJSONError(c, http.StatusInternalServerError, "query_data_error", "加载审核记录失败")
 		return
 	}
-	// 步骤2。历史记录仍可浏览，渠道停用或换钥后不允许复制旧引用。独立签名通道保留原管理入口。
+	// 步骤2。每页只预查一次。上传受限时仍可查看历史记录和使用已有的有效副本。
 	cfg, available := virtualReviewChannel(userID)
 	result := virtualAssetList{Assets: make([]virtualAssetView, 0, len(assets))}
+	var channel *modelclient.VideoChannel
+	if available {
+		channel, err = service.PreflightAssetReview(c.Request.Context(), cfg)
+	}
+	if !available || err != nil {
+		result.ReviewMessage = cmp.Or(service.AssetReviewMessage(err), "暂时无法提交审核，请联系管理员")
+	}
+	// 步骤3。不同渠道的同一原件分别展示，旧凭据和无法确认渠道的记录仅保留管理能力。
 	for _, a := range assets {
 		if a.ChannelID < 0 {
 			continue
 		}
-		usable := available && a.ChannelID == cfg.ServiceID &&
-			a.CredentialVersion == cfg.CredentialVersion && a.AssetID != ""
-		if bySource && usable && (a.Status == model.AssetStatusPending || a.Status == model.AssetStatusActive) {
+		usable := matchesVideoChannel(a, channel) && a.CredentialVersion == cfg.CredentialVersion && a.AssetID != "" &&
+			(a.Status == model.AssetStatusPending || a.Status == model.AssetStatusActive)
+		if bySource && usable && channel.Source == "bound" {
 			result.AlreadySubmitted = true
 		}
 		preview := a.SourceURL
@@ -97,7 +117,7 @@ func ListVirtualAssets(c *gin.Context) {
 			preview = a.PreviewURL
 		}
 		result.Assets = append(result.Assets, virtualAssetView{
-			ID: a.ID, AssetID: a.AssetID, Name: a.Name, AssetType: a.AssetType,
+			ID: a.ID, AssetID: a.AssetID, ChannelID: a.VideoChannelID(), Name: a.Name, AssetType: a.AssetType,
 			SourceURL: preview, Status: a.Status, CreatedAt: a.CreatedAt, Usable: usable,
 		})
 	}
@@ -156,11 +176,17 @@ func SubmitVirtualAsset(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), modelclient.Timeout())
 	defer cancel()
 	a, err := service.SubmitCreativeAssetReview(ctx, userID, cfg, source)
-	if err != nil || a == nil || a.AssetID == "" || (a.Status != model.AssetStatusPending && a.Status != model.AssetStatusActive) {
+	if err != nil || a == nil || a.VideoChannelID() == 0 || a.AssetID == "" || (a.Status != model.AssetStatusPending && a.Status != model.AssetStatusActive) {
 		common.SysError(fmt.Sprintf("[VirtualAsset] review failed user=%d source=%d error_type=%T", userID, source.ID, err))
-		sourceAssetJSONError(c, http.StatusBadGateway, "review_failed", "提交审核失败，请稍后重试")
+		status, kind := http.StatusBadGateway, "review_failed"
+		if errors.Is(err, modelclient.ErrVideoChannelRateLimited) {
+			status, kind = http.StatusTooManyRequests, "review_unavailable"
+		} else if errors.Is(err, modelclient.ErrVideoChannelUnavailable) {
+			status, kind = http.StatusServiceUnavailable, "review_unavailable"
+		}
+		sourceAssetJSONError(c, status, kind, cmp.Or(service.AssetReviewMessage(err), "提交审核失败，请稍后重试"))
 		return
 	}
-	common.SysLog(fmt.Sprintf("[VirtualAsset] submitted user=%d source=%d record=%d status=%s", userID, source.ID, a.ID, a.Status))
-	c.JSON(http.StatusOK, virtualReviewResult{AssetID: a.AssetID, Status: a.Status})
+	common.SysLog(fmt.Sprintf("[VirtualAsset] submitted user=%d source=%d record=%d channel=%d status=%s", userID, source.ID, a.ID, a.VideoChannelID(), a.Status))
+	c.JSON(http.StatusOK, virtualReviewResult{AssetID: a.AssetID, ChannelID: a.VideoChannelID(), Status: a.Status})
 }

@@ -11,6 +11,8 @@ import { useParticipation } from './use-participation'
 type Line = {
   ID: string
   Name: string
+  Source?: string
+  PaidFen?: string
   CreateTime: string
   Action: string
   Delta: string
@@ -30,6 +32,43 @@ function boundary(date: string, next = false) {
   const d = new Date(`${date}T00:00:00`)
   if (next) d.setDate(d.getDate() + 1)
   return d.getTime() / 1000
+}
+
+// 账单按服务端批次来源展示，保留未知来源，缺少核验凭据时不推算实付金额。
+function GrantDetails({ row }: { row: Line }) {
+  const { t } = useTranslation()
+  const sources = new Map([
+    ['login', t('Daily login')],
+    ['register', t('Registration gift')],
+    ['member', t('Membership')],
+    ['recharge', t('Points top-up')],
+    ['topup', t('Legacy top-up')],
+    ['activity', t('Activity reward')],
+    ['manual', t('Manual adjustment')],
+    ['voucher', t('Voucher redemption')],
+  ])
+  const source = row.Source || t('Unknown')
+  const paid = row.PaidFen?.padStart(3, '0')
+  return (
+    <>
+      <p className='break-words'>
+        {t('Source')} {sources.get(source) ?? source}
+        {paid && (
+          <span className='tabular-nums'>
+            {' · '}
+            {t('Amount paid')} ¥{paid.slice(0, -2)}.{paid.slice(-2)}
+          </span>
+        )}
+      </p>
+      <p>
+        {t('Ops Remaining')} {row.Remaining} ·{' '}
+        {row.ExpiresAt ? instant(row.ExpiresAt) : t('Ops permanent')}{' '}
+        {row.ExpiresAt > 0 &&
+          row.ExpiresAt * 1000 <= Date.now() &&
+          t('Ops expired')}
+      </p>
+    </>
+  )
 }
 
 // History and batches share server-side filters, with no user identifier in the request.
@@ -75,6 +114,7 @@ export function Statement({ history }: { history: boolean }) {
               'freeze',
               'settle',
               'release',
+              'upgrade',
             ].map((x) => (
               <option key={x} value={x}>
                 {t(`Ops ${x}`)}
@@ -120,22 +160,14 @@ export function Statement({ history }: { history: boolean }) {
             key={row.ID}
             className='flex flex-wrap items-center justify-between gap-2 py-4 text-sm'
           >
-            <div className='space-y-1'>
+            <div className='min-w-0 space-y-1'>
               <h3 className='font-semibold break-all'>
                 {row.Name || t(`Ops ${row.Action}`)}
               </h3>
               <p className='text-muted-foreground text-xs'>
                 {new Date(row.CreateTime).toLocaleString()} · #{row.ID}
               </p>
-              {row.Action === 'grant' && (
-                <p>
-                  {t('Ops Remaining')} {row.Remaining} ·{' '}
-                  {row.ExpiresAt ? instant(row.ExpiresAt) : t('Ops permanent')}{' '}
-                  {row.ExpiresAt > 0 &&
-                    row.ExpiresAt * 1000 <= Date.now() &&
-                    t('Ops expired')}
-                </p>
-              )}
+              {row.Action === 'grant' && <GrantDetails row={row} />}
               {history && (
                 <p>
                   {t('Task progress')} {row.Progress} / {row.Target}

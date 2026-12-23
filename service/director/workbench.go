@@ -45,7 +45,10 @@ func archiveWorkbenchResults(uid int, module, task, modelName string, raw []byte
 	if len(result.Data) == 0 {
 		return nil, nil
 	}
-	urls := make([]string, 0, len(result.Data))
+	// 步骤1。先验证整组图片并确定本次实际新增字节，避免超限时只写入前半组。
+	images := make([]model.WorkbenchImage, len(result.Data))
+	payloads := make([][]byte, len(images))
+	var incoming int64
 	for i, item := range result.Data {
 		link := item.URL
 		if item.Base64 != "" && link == "" || strings.HasPrefix(link, "data:image/") {
@@ -56,7 +59,7 @@ func archiveWorkbenchResults(uid int, module, task, modelName string, raw []byte
 				return nil, err
 			}
 			if saved != nil {
-				urls = append(urls, saved.SourceURL)
+				images[i] = model.WorkbenchImage{URL: saved.SourceURL, FileSize: saved.FileSize}
 				continue
 			}
 			encoded := item.Base64
@@ -71,14 +74,28 @@ func archiveWorkbenchResults(uid int, module, task, modelName string, raw []byte
 			if ext == "" {
 				return nil, errors.New("不支持的图片格式")
 			}
-			link, err = storeBytesToTOS(b, fmt.Sprintf("workbench-%s-%d%s", uuid.NewString(), i, ext), uid, 0)
-			if err != nil {
-				return nil, err
-			}
+			images[i].FileSize = int64(len(b))
+			incoming += images[i].FileSize
+			payloads[i] = b
+			link = fmt.Sprintf("workbench-%s-%d%s", uuid.NewString(), i, ext)
 		} else if u, err := url.Parse(link); err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
 			return nil, errors.New("图片地址无效")
 		}
-		urls = append(urls, link)
+		images[i].URL = link
 	}
-	return model.RegisterWorkbenchResults(uid, module, task, modelName, urls)
+	// 步骤2。预检后落盘，不跨文件 I/O 持有数据库锁。登记事务复查剩余空间。
+	if err := model.CheckCanvasStorage(uid, incoming); err != nil {
+		return nil, err
+	}
+	for i, b := range payloads {
+		if b == nil {
+			continue
+		}
+		link, err := storeBytesToTOS(b, images[i].URL, uid, 0)
+		if err != nil {
+			return nil, err
+		}
+		images[i].URL = link
+	}
+	return model.RegisterWorkbenchResults(uid, module, task, modelName, images)
 }

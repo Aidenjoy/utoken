@@ -1,0 +1,5 @@
+{
+  "success": false,
+  "message": "当前档位不可购买",
+  "code": "PURCHASE_FORBIDDEN"
+}

@@ -1,0 +1,21 @@
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "model": "wan3.0-video",
+    "spec": "720p",
+    "usage": {
+      "input": 0,
+      "output": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "video_with_input": 0,
+      "video_without_input": 0
+    },
+    "revision": 0,
+    "multiplier": "1",
+    "amount": "3.00000000",
+    "points": "94",
+    "sufficient": false
+  }
+}

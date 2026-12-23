@@ -10,9 +10,12 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
@@ -29,6 +32,9 @@ const (
 )
 
 var imageSlots = make(chan struct{}, 4)
+
+// 受管任务按用户权益在入账时限流。单独限制进程资源，避免旧通道的四个名额截断会员权益。
+var canvasImageSlots = make(chan struct{}, 30)
 
 func taskNumber(raw string) int64 {
 	s, ok := strings.CutPrefix(raw, "yh_")
@@ -55,10 +61,16 @@ func allowedProtocolTask(c *gin.Context, row model.CompatRequest) bool {
 	return middleware.CompatKindAllowed(c, row.Kind) && middleware.CompatModelAllowed(c, row.Model)
 }
 
+// compatOwned 优先按当前用户与令牌查询，只对已迁移的桌面任务复核原令牌归属。
 func compatOwned(c *gin.Context) (model.CompatRequest, bool) {
 	id := taskNumber(c.Param("id"))
 	token := c.GetInt("token_id")
 	row, err := model.ReadCompatRequest(c.Request.Context(), c.GetInt("id"), token, id)
+	if err != nil && id > 0 {
+		if prior, found, e := middleware.CompatDesktopHistory(c, id, "", ""); e == nil && found {
+			row, err = prior, nil
+		}
+	}
 	if id == 0 || err != nil || !allowedProtocolTask(c, row) {
 		protocolError(c, 404, "task_not_found", "任务不存在")
 		return row, false
@@ -131,7 +143,7 @@ func protocolConfig(c *gin.Context, p *service.ProtocolInput, channel bool) (mod
 	return cfg, true
 }
 
-// CompatRelay 用本地令牌授权和去重，单渠道按实际模型直接请求，不受理报价或积分命令。
+// CompatRelay 用本地令牌授权和去重，受管渠道不接受客户端切换计费模式或指定价格。
 func CompatRelay(c *gin.Context) {
 	for _, h := range []string{"Idempotency-Key", "X-Billing-Mode", "X-Model-Service-Id", "X-Price-Code", "X-Points-Quote", "Content-Type"} {
 		if len(c.Request.Header.Values(h)) > 1 {
@@ -186,6 +198,17 @@ func CompatRelay(c *gin.Context) {
 		compatPointRequest(c, p, key, mode == "points")
 		return
 	}
+	// 历史导入方原先只接入图、视频；可信文本上限启用后，不能再以省略幂等键逃避计费。
+	authorized, desktop := middleware.CompatCanvasAccess(c)
+	billing := channel.Managed() && model.CanvasBillingEnabled()
+	projectHeader := c.Request.Header.Values("X-Canvas-Project")
+	text := p.Kind == "text" && (desktop || len(projectHeader) != 0 || common.GetEnvOrDefaultString("CANVAS_TEXT_MAX_INPUT_TOKENS", "") != "" ||
+		common.GetEnvOrDefaultString("CANVAS_TEXT_MAX_OUTPUT_TOKENS", "") != "")
+	metered := billing && authorized && (p.Kind == "image" || p.Kind == "video" || text)
+	if metered && key == "" {
+		protocolError(c, 400, "invalid_key", "请求幂等键无效")
+		return
+	}
 	// 步骤2：使用客户端原始协议和本地模型名判定重试，轮换密钥不改变已受理请求的身份。
 	async := p.Kind == "image" && strings.Contains(strings.ToLower(c.GetHeader("Prefer")), "respond-async")
 	cacheResult := key != "" || async || p.Kind == "video"
@@ -193,12 +216,28 @@ func CompatRelay(c *gin.Context) {
 		key = rand.Text()
 	}
 	uid, token := c.GetInt("id"), c.GetInt("token_id")
-	hash := model.CompatDigest(fmt.Sprintf("%d/%d/%s", uid, token, key))
+	hash := model.CompatRequestHash(uid, token, key)
 	digest := model.CompatDigest(strings.Join([]string{p.Path, c.Param("id"), p.Digest, c.GetHeader("X-Model-Service-Id"), c.GetHeader("Anthropic-Version"), c.GetHeader("Anthropic-Beta"), c.GetHeader("OpenAI-Beta")}, "\x00"))
-	if prior, found, e := model.LookupCompatRequest(c.Request.Context(), uid, token, hash); e != nil {
+	// 项目名只作本人流水的展示快照，不参与定价、授权或上游请求。未传时沿用旧幂等摘要。
+	var project string
+	if authorized && len(projectHeader) != 0 {
+		project, err = url.PathUnescape(projectHeader[0])
+		if len(projectHeader) != 1 || err != nil || len(project) > 256 || !utf8.ValidString(project) ||
+			strings.TrimSpace(project) == "" || strings.IndexFunc(project, unicode.IsControl) >= 0 {
+			protocolError(c, 400, "invalid_project", "画布项目名称无效")
+			return
+		}
+		digest = model.CompatDigest(digest + "\x00" + project)
+	}
+	prior, found, lookupErr := model.LookupCompatRequest(c.Request.Context(), uid, token, hash)
+	if lookupErr == nil && !found && desktop && c.GetHeader("Idempotency-Key") != "" {
+		prior, found, lookupErr = middleware.CompatDesktopHistory(c, 0, p.Kind, key)
+	}
+	if lookupErr != nil {
 		protocolError(c, 503, "request_lookup", "暂时无法查询请求")
 		return
-	} else if found {
+	}
+	if found {
 		if prior.Digest != digest {
 			protocolError(c, 409, "request_conflict", "同一幂等键的参数不同")
 			return
@@ -208,6 +247,15 @@ func CompatRelay(c *gin.Context) {
 			return
 		}
 		sendProtocolResult(c, prior, false)
+		return
+	}
+	// 只拦截旧授权的新派发。已受理任务仍允许用原凭证重查，防止切换权限时丢失在途结果。
+	if billing && desktop && !authorized {
+		protocolError(c, 403, "points_consent_required", "画布积分计费已开启，请重新授权桌面应用")
+		return
+	}
+	if billing && !authorized && len(projectHeader) != 0 {
+		protocolError(c, 403, "points_forbidden", "此令牌未授权画布积分消费")
 		return
 	}
 	cfg, ok := protocolConfig(c, &p, channel.Managed())
@@ -224,22 +272,37 @@ func CompatRelay(c *gin.Context) {
 		protocolError(c, 400, "unsupported_channel_request", "当前渠道不支持此接口、媒体组合或请求规格")
 		return
 	}
-	row, created, err := model.BeginCompatRequest(c.Request.Context(), model.CompatRequest{UserID: uid, TokenID: token, RequestHash: hash, Digest: digest, Kind: p.Kind, Model: p.Name, Spec: p.Spec, Path: clientPath, ServiceID: cfg.ServiceID, CredentialVersion: cfg.CredentialVersion})
+	// 步骤4：只有服务器开启且令牌明确获准的受管渠道请求参与新计费。冻结失败不派发。
+	request := model.CompatRequest{UserID: uid, TokenID: token, RequestHash: hash, Digest: digest, Kind: p.Kind, Model: p.Name, Spec: p.Spec, Path: clientPath, ServiceID: cfg.ServiceID, CredentialVersion: cfg.CredentialVersion}
+	if metered {
+		request.MeterModel = cfg.Model
+		request.MeterProject = project
+		request.Meter, err = p.CanvasMeter()
+		if err != nil {
+			canvasProtocolError(c, err)
+			return
+		}
+	}
+	row, created, err := model.BeginCompatRequest(c.Request.Context(), request)
 	if !created {
 		if errors.Is(err, model.ErrPointConflict) {
 			protocolError(c, 409, "request_conflict", "同一幂等键的参数不同")
 			return
 		}
 		if err != nil {
-			protocolError(c, 503, "request_unavailable", "无法保存请求")
+			canvasProtocolError(c, err)
 			return
 		}
 		sendProtocolResult(c, row, false)
 		return
 	}
+	slots := imageSlots
+	if row.CanvasTerms != nil {
+		slots = canvasImageSlots
+	}
 	if async {
 		select {
-		case imageSlots <- struct{}{}:
+		case slots <- struct{}{}:
 		default:
 			if err := row.Finish("failed", 429, "", "", nil); err != nil {
 				common.SysError("图片拒绝记录保存失败 " + row.PublicID())
@@ -260,7 +323,7 @@ func CompatRelay(c *gin.Context) {
 	if async {
 		go func(job model.CompatRequest) {
 			defer func() {
-				<-imageSlots
+				<-slots
 				if recover() != nil {
 					common.SysError("异步图片任务异常 " + job.PublicID())
 					_ = job.Finish("unknown", 502, "", "", nil)
@@ -274,11 +337,14 @@ func CompatRelay(c *gin.Context) {
 	executeProtocol(c, row, p, cfg, headers, cacheResult)
 }
 
+// sendProtocolResult 为首次发送、同键重试和本地任务查询返回一致的结果，只回放本站生成的审核提示。
 func sendProtocolResult(c *gin.Context, r model.CompatRequest, poll bool) {
 	c.Header("X-Task-Id", r.PublicID())
 	c.Header("Cache-Control", "private, no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
 	switch r.State {
+	case "review":
+		protocolError(c, 503, "task_pending", "任务计量待核对，请稍后查询原任务")
 	case "success", "accepted", "terminal":
 		if len(r.Result) == 0 {
 			protocolError(c, 410, "result_unavailable", "任务已处理，未保留响应正文")
@@ -288,9 +354,16 @@ func sendProtocolResult(c *gin.Context, r model.CompatRequest, poll bool) {
 			c.JSON(200, gin.H{"id": r.PublicID(), "status": "succeeded", "result": protocolJSON(r.Result)})
 			return
 		}
+		if r.State == "success" && r.Kind == "image" && r.CanvasTerms != nil && c.FullPath() == "/pg/workbench/:module/generations" {
+			archiveWorkbenchResult(c, r.UserID, c.Param("module"), r.PublicID(), r.Model, r.Result)
+		}
 		c.Data(r.StatusCode, r.ContentType, r.Result)
 	case "failed":
-		protocolError(c, r.StatusCode, "request_failed", "模型请求被拒绝")
+		message := "模型请求被拒绝"
+		if r.Kind == "video" && r.ServiceID == model.ChannelServiceID && r.ContentType == "text/plain" && len(r.Result) > 0 {
+			message = string(r.Result)
+		}
+		protocolError(c, r.StatusCode, "request_failed", message)
 	case "streamed":
 		protocolError(c, 409, "already_streamed", "原流已处理，不能重复执行")
 	default:
@@ -326,17 +399,18 @@ func upstreamStatus(err error) int {
 // 图片可在前置连接超时后继续完成。其余协议响应由请求上下文控制，未知受理绝不自动重发。
 func executeProtocol(c *gin.Context, row model.CompatRequest, p service.ProtocolInput, cfg modelclient.Config, h http.Header, cacheResult bool) {
 	parent := context.Background()
-	if c != nil && p.Kind != "image" {
+	if c != nil && p.Kind != "image" && row.CanvasTerms == nil {
 		parent = c.Request.Context()
 	}
 	ctx, cancel := context.WithTimeout(parent, modelclient.Timeout())
 	defer cancel()
+	var actual *model.CanvasUsage
 	finish := func(state string, status int, typ, id string, result []byte) {
 		stored := result
 		if !cacheResult {
 			stored = nil
 		}
-		if e := row.Finish(state, status, typ, id, stored); e != nil {
+		if e := row.Finish(state, status, typ, id, stored, actual); e != nil {
 			common.SysError("模型结果待核对 " + row.PublicID())
 			if c != nil && !c.Writer.Written() {
 				c.Header("X-Task-Id", row.PublicID())
@@ -354,15 +428,31 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 			sendProtocolResult(c, row, false)
 		}
 	}
-	// 步骤1：核对视频素材归属并发往服务端确定的地址，不接受客户端提供的任务号或凭证。
-	if bytes.Contains(p.Body, []byte("asset://")) {
+	// 步骤1。受管 Seedance 即使只有文字或 URL 也按实际型号和最终分辨率预查。旧协议仍只解析显式引用。
+	seedance := p.Kind == "video" && cfg.ServiceID == model.ChannelServiceID && modelclient.IsSeedanceModel(cfg.Model)
+	if seedance || bytes.Contains(p.Body, []byte("asset://")) {
 		if p.Kind != "video" {
 			finish("failed", 400, "", "", nil)
 			return
 		}
 		body, err := service.ResolveCreativeVideoAssets(ctx, row.UserID, cfg, p.Fields)
 		if err != nil {
-			finish("failed", 409, "", "", nil)
+			// 尚未派发视频。明确失败与解冻同事务保存，重试只回放脱敏提示，不重新送审或扣分。
+			status := http.StatusConflict
+			switch {
+			case errors.Is(err, modelclient.ErrVideoChannelRateLimited):
+				status = http.StatusTooManyRequests
+			case errors.Is(err, modelclient.ErrVideoChannelUnavailable):
+				status = http.StatusServiceUnavailable
+			case errors.Is(err, modelclient.ErrVideoChannelPreflight):
+				status = http.StatusBadGateway
+			}
+			common.SysLog(fmt.Sprintf("视频派发前校验失败 task=%s service=%d status=%d error_type=%T", row.PublicID(), cfg.ServiceID, status, err))
+			if message := service.AssetReviewMessage(err); seedance && message != "" {
+				finish("failed", status, "text/plain", "", []byte(message))
+			} else {
+				finish("failed", status, "", "", nil)
+			}
 			return
 		}
 		p.Body = body
@@ -387,12 +477,25 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		c.Header("X-Task-Id", row.PublicID())
 		scan := bufio.NewScanner(resp.Body)
 		scan.Buffer(make([]byte, 4096), 4<<20)
+		var stream service.CanvasStreamUsage
+		disconnected := false
 		for scan.Scan() {
 			if modelclient.ContainsAPIKey(scan.Bytes(), cfg.APIKey) {
 				finish("unknown", 502, "", "", nil)
 				return
 			}
+			if row.CanvasTerms != nil {
+				stream.Observe(scan.Bytes())
+			}
+			if disconnected {
+				continue
+			}
 			if _, err = fmt.Fprintln(c.Writer, scan.Text()); err != nil {
+				// 已受理的计费任务仍读完上游终态，避免客户端断开造成漏结算。
+				if row.CanvasTerms != nil {
+					disconnected = true
+					continue
+				}
 				finish("unknown", 502, "", "", nil)
 				return
 			}
@@ -402,6 +505,7 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 			finish("unknown", 502, "", "", nil)
 			return
 		}
+		actual = stream.Actual()
 		finish("streamed", 200, "", "", nil)
 		return
 	}
@@ -419,15 +523,31 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		Error   any   `json:"error"`
 		Success *bool `json:"success"`
 	}
-	if common.Unmarshal(result, &envelope) != nil || bytes.Equal(bytes.TrimSpace(result), []byte("null")) || envelope.Error != nil || envelope.Success != nil && !*envelope.Success {
+	err = common.Unmarshal(result, &envelope)
+	if err == nil && row.CanvasTerms != nil && envelope.Success != nil && !*envelope.Success {
+		finish("failed", 502, "", "", nil)
+		return
+	}
+	if err != nil || bytes.Equal(bytes.TrimSpace(result), []byte("null")) || envelope.Error != nil || envelope.Success != nil && !*envelope.Success {
 		finish("unknown", 502, "", "", nil)
 		return
 	}
-	if p.Kind == "image" {
+	if p.Kind == "image" && row.CanvasTerms == nil {
 		var image struct {
 			Data []struct{} `json:"data"`
 		}
 		if common.Unmarshal(result, &image) != nil || len(image.Data) == 0 {
+			finish("unknown", 502, "", "", nil)
+			return
+		}
+	} else if p.Kind == "image" {
+		var output struct {
+			Data []struct {
+				URL    string `json:"url"`
+				Base64 string `json:"b64_json"`
+			} `json:"data"`
+		}
+		if common.Unmarshal(result, &output) != nil || len(output.Data) != 1 || strings.TrimSpace(output.Data[0].URL) == "" && strings.TrimSpace(output.Data[0].Base64) == "" {
 			finish("unknown", 502, "", "", nil)
 			return
 		}
@@ -437,7 +557,7 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		var body []byte
 		var task string
 		if row.ServiceID == model.ChannelServiceID {
-			body, task, _, err = channelVideoResult(row, result)
+			body, task, _, err = service.ChannelVideoResult(row, result)
 		} else {
 			body, task, err = service.RewriteVideoID(result, row.PublicID(), "")
 		}
@@ -447,6 +567,9 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		}
 		finish("accepted", resp.StatusCode, "application/json", task, body)
 		return
+	}
+	if row.CanvasTerms != nil && row.CanvasTerms.Data.Price.Unit == "million_tokens" {
+		actual = service.CanvasTokenUsage(result, p.Kind)
 	}
 	finish("success", resp.StatusCode, "application/json", "", result)
 }

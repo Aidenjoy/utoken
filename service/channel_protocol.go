@@ -12,6 +12,8 @@ import (
 // ChannelVideoPath 供导演和兼容接口共用，查询只能在该路径后附加已保存的上游任务号。
 const ChannelVideoPath = "/api/v3/contents/generations/tasks"
 
+const maxChannelVideoContent = 16
+
 // ChannelVideoRequest 是单渠道支持的文生、首尾帧和多模态参考视频参数。
 type ChannelVideoRequest struct {
 	Model, Prompt, FirstFrameURL, LastFrameURL, AspectRatio, Resolution string
@@ -387,7 +389,7 @@ func (p ProtocolInput) channelVideo(model string) (map[string]any, error) {
 // readContent 从原生 content 提取受支持的媒体角色，拒绝混淆首帧和参考图的请求。
 func (r *ChannelVideoRequest) readContent(content any) error {
 	items, ok := content.([]any)
-	if !ok || len(items) == 0 || len(items) > 16 {
+	if !ok || len(items) == 0 || len(items) > maxChannelVideoContent {
 		return errProtocol
 	}
 	for _, item := range items {

@@ -27,9 +27,15 @@ const (
 	desktopAuthPath = "/api/desktop-auth/authorize"
 	desktopCodeTTL  = 60
 	desktopTokenTTL = 90 * 24 * 60 * 60
-	// 授权范围升级后，旧确认表单和未兑换的旧授权码都不能用于领取模型密钥。
-	desktopGrantScope = "desktop-creative-v1"
 )
+
+// desktopGrantScope 在确认页、提交与换码之间绑定扣费授权。开关变化后旧同意不能扩大权限。
+func desktopGrantScope() string {
+	if model.CanvasBillingEnabled() {
+		return "desktop-creative-canvas-points-v1"
+	}
+	return "desktop-creative-v1"
+}
 
 var (
 	desktopRedirectPattern = regexp.MustCompile(`^http://127\.0\.0\.1:([1-9][0-9]{0,4})/desktop-auth/callback$`)
@@ -49,7 +55,7 @@ type desktopTokenView struct {
 	TokenType   string            `json:"token_type"`
 	ExpiresIn   int               `json:"expires_in"`
 	User        compatSessionView `json:"user"`
-	*model.DesktopModelKeys
+	APIKey      string            `json:"api_key,omitempty"`
 }
 
 // desktopParameters 限定请求参数数量及唯一性，禁止表单重复参数或查询串覆盖提交值。
@@ -129,7 +135,7 @@ func desktopWebUser(c *gin.Context) (*model.User, string) {
 func (a desktopAuthorization) csrf(cookie string) string {
 	mac := hmac.New(sha256.New, []byte(common.SessionSecret))
 	values := url.Values{
-		"purpose": {desktopGrantScope}, "session": {cookie}, "client_id": {a.ClientID},
+		"purpose": {desktopGrantScope()}, "session": {cookie}, "client_id": {a.ClientID},
 		"redirect_uri": {a.RedirectURI}, "state": {a.State}, "challenge": {a.Challenge},
 	}
 	mac.Write([]byte(values.Encode()))
@@ -149,12 +155,13 @@ body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:c
 .card{width:100%;max-width:400px;background:#fff;border:1px solid rgba(24,24,27,.08);border-radius:18px;padding:36px 32px 28px;box-shadow:0 1px 2px rgba(24,24,27,.04),0 16px 40px -16px rgba(24,24,27,.16)}
 .mark{width:52px;height:52px;border-radius:15px;display:flex;align-items:center;justify-content:center;background:#f4f4f5;color:#18181b;margin-bottom:22px}
 h1{font-size:21px;font-weight:600;letter-spacing:-.01em;line-height:1.3;margin:0 0 8px}
-.lede{font-size:13.5px;line-height:1.6;color:#71717a;margin:0 0 22px}
+.lede{font-size:13.5px;line-height:1.6;color:#71717a;margin:0 0 22px;text-wrap:balance;overflow-wrap:anywhere}
 .account{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid rgba(24,24,27,.07);background:#fafafa;border-radius:12px;margin-bottom:24px}
 .avatar{width:34px;height:34px;border-radius:50%;background:#18181b;color:#fff;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
 .who{display:flex;flex-direction:column;gap:3px;min-width:0}
 .who strong{font-size:13.5px;font-weight:600;overflow-wrap:anywhere}
-.who span{font-size:12px;line-height:1.4;color:#71717a}
+.who span{font-size:12px;line-height:1.5;color:#62626b;overflow-wrap:anywhere}
+.consent{font-size:13px;line-height:1.6;margin:-8px 0 18px;text-wrap:pretty}
 form,.actions{display:flex;flex-direction:column;gap:9px;margin:0}
 .primary,.ghost{height:44px;border-radius:11px;font-size:14px;font-family:inherit;display:flex;align-items:center;justify-content:center;text-decoration:none;transition:background .15s ease,transform .15s ease}
 .primary{border:0;background:#18181b;color:#fff;font-weight:500;cursor:pointer}
@@ -162,8 +169,9 @@ form,.actions{display:flex;flex-direction:column;gap:9px;margin:0}
 .primary:active{transform:translateY(1px)}
 .ghost{border:1px solid rgba(24,24,27,.12);background:transparent;color:#3f3f46;cursor:pointer}
 .ghost:hover{background:#f4f4f5}
-.foot{font-size:11.5px;line-height:1.6;color:#a1a1aa;text-align:center;margin:22px 0 0}
+.foot{font-size:12px;line-height:1.6;color:#71717a;text-align:center;margin:22px 0 0;text-wrap:balance}
 .primary:focus-visible,.ghost:focus-visible{outline:2px solid #18181b;outline-offset:2px}
+@media(max-width:440px){body{padding:16px}.card{padding:24px 20px}.mark{margin-bottom:16px}}
 @media (prefers-color-scheme: dark){
 body{background:#09090b;color:#fafafa}
 .card{background:#141416;border-color:rgba(250,250,250,.09);box-shadow:none}
@@ -176,7 +184,7 @@ body{background:#09090b;color:#fafafa}
 .primary:hover{background:#e4e4e7}
 .ghost{border-color:rgba(250,250,250,.16);color:#d4d4d8}
 .ghost:hover{background:#1f1f23}
-.foot{color:#71717a}
+.foot{color:#a1a1aa}
 .primary:focus-visible,.ghost:focus-visible{outline-color:#fafafa}
 }
 </style>
@@ -200,6 +208,7 @@ body{background:#09090b;color:#fafafa}
 <span>桌面应用将获得个人模型密钥，可使用网页创作功能、管理素材和个人资料、参与积分活动，并可在充值开放时发起支付。</span>
 </div>
 </div>
+{{if .CanvasBilling}}<p class="consent">授权后，桌面应用生成图片、视频和文本时可<strong>冻结并扣除你的画布积分</strong>。生成失败时，积分按原有效期退回。</p>{{end}}
 <form method="post" action="{{.AuthorizePath}}">
 <input type="hidden" name="response_type" value="code">
 <input type="hidden" name="client_id" value="{{.Authorization.ClientID}}">
@@ -229,7 +238,7 @@ body{background:#09090b;color:#fafafa}
 type desktopConsentView struct {
 	Username, DisplayName, Initial, SystemName, AuthorizePath, RefreshPath string
 	Authorization                                                          desktopAuthorization
-	Denied                                                                 bool
+	Denied, CanvasBilling                                                  bool
 }
 
 // DesktopAuthorize 显示原生网页登录和手动授权页。GET 不签发授权码，不改变网页会话。
@@ -277,7 +286,7 @@ func DesktopAuthorize(c *gin.Context) {
 	common.OptionMapRWMutex.RUnlock()
 	var output strings.Builder
 	err := desktopAuthorizationPage.Execute(&output, desktopConsentView{
-		Username: username, DisplayName: displayName, Initial: initial,
+		Username: username, DisplayName: displayName, Initial: initial, CanvasBilling: model.CanvasBillingEnabled(),
 		SystemName:    common.GetEnvOrDefaultString("CREATIVE_SITE_NAME", systemName),
 		AuthorizePath: desktopAuthPath, RefreshPath: desktopAuthPath + "?" + c.Request.Form.Encode(), Authorization: a,
 	})
@@ -317,7 +326,7 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 		code := desktopRandom()
 		now := time.Now().Unix()
 		err := model.CreateDesktopAuthCode(&model.DesktopAuthCode{
-			Digest: model.CompatDigest(desktopGrantScope + ":" + code), UserID: user.Id, ClientID: a.ClientID, RedirectURI: a.RedirectURI,
+			Digest: model.CompatDigest(desktopGrantScope() + ":" + code), UserID: user.Id, ClientID: a.ClientID, RedirectURI: a.RedirectURI,
 			Challenge: a.Challenge, ExpiresAt: now + desktopCodeTTL,
 		}, now)
 		if errors.Is(err, model.ErrInvalidCredentials) {
@@ -348,23 +357,22 @@ func DesktopExchange(c *gin.Context) {
 	hash := sha256.Sum256([]byte(v.Get("code_verifier")))
 	token := desktopRandom()
 	now := time.Now().Unix()
-	user, keys, err := model.ExchangeDesktopAuthCode(model.CompatDigest(desktopGrantScope+":"+v.Get("code")), desktopClientID, v.Get("redirect_uri"),
+	user, key, err := model.ExchangeDesktopAuthCode(model.CompatDigest(desktopGrantScope()+":"+v.Get("code")), desktopClientID, v.Get("redirect_uri"),
 		base64.RawURLEncoding.EncodeToString(hash[:]), now, model.CompatDigest(token), now+desktopTokenTTL)
 	if errors.Is(err, model.ErrInvalidCredentials) {
 		desktopOAuthError(c, http.StatusBadRequest, "invalid_grant")
 		return
 	}
-	if err != nil || user == nil || keys == nil {
+	if err != nil || user == nil {
 		common.SysError("desktop token exchange unavailable")
 		desktopOAuthError(c, http.StatusInternalServerError, "server_error")
 		return
 	}
 	// 步骤3。仅记录签发结果，不记录授权码、密钥、摘要或令牌。
-	common.SysLog(fmt.Sprintf("desktop authorization user=%d language=%t image=%t videos=%d",
-		user.Id, keys.Language != "", keys.Image != "", len(keys.Videos)))
+	common.SysLog(fmt.Sprintf("desktop authorization user=%d model_key=%t", user.Id, key != ""))
 	c.JSON(http.StatusOK, desktopTokenView{
 		AccessToken: token, TokenType: "Bearer", ExpiresIn: desktopTokenTTL,
-		User: desktopUserView(user.Id, user.Username, user.DisplayName), DesktopModelKeys: keys,
+		User: desktopUserView(user.Id, user.Username, user.DisplayName), APIKey: key,
 	})
 }
 

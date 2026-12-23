@@ -7,10 +7,10 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { DIRECTOR_SETTINGS_QUERY_KEY } from '@/features/director/hooks/use-director-settings'
 import { AVAILABLE_MODELS_QUERY_KEY } from '@/features/model-services/use-available-models'
 
+import { ChannelModelMappings } from './ChannelModelMappings'
 import { useOperation, write } from './lib/api'
 import {
   categories,
@@ -19,6 +19,8 @@ import {
   type ChannelForm,
   channelSchema,
 } from './lib/channel'
+import type { OperationRow } from './OperationDialog'
+import { useOperationConfirm } from './use-operation-confirm'
 
 // The editor resets only after the server acknowledges a new revision.
 export function Channels(props: { uid: number }) {
@@ -35,12 +37,13 @@ export function Channels(props: { uid: number }) {
   )
 }
 
-// Key values stay in password inputs, outside form state, confirmations and cache.
+// 三类模型共用渠道密钥。只在密码框中保留输入，不写入表单状态、确认框或缓存。
 function ChannelEditor(props: { uid: number; config: Channel }) {
   const { t } = useTranslation()
+  const { confirm, dialog } = useOperationConfirm()
   const config = props.config
   const client = useQueryClient()
-  const keys = useRef<Partial<Record<Category, HTMLInputElement | null>>>({})
+  const key = useRef<HTMLInputElement>(null)
   const [hasInput, setHasInput] = useState(false)
   const [busy, setBusy] = useState(false)
   const [filter, setFilter] = useState('')
@@ -56,21 +59,36 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
       BaseURL: config.BaseURL,
       Enabled: config.Enabled,
       Remark: config.Remark,
-      ModelMapping: JSON.stringify(config.ModelMapping ?? {}, null, 2),
+      ModelMapping: Object.entries(config.ModelMapping ?? {}).map(
+        ([alias, target]) => ({ alias, target })
+      ),
       Reason: '',
     },
   })
   const url = useWatch({ control, name: 'BaseURL' })
   const changedURL =
     url.trim().replace(/\/+$/, '').replace(/\/v1$/, '') !== config.BaseURL
-  const configured = categories.some((kind) => config.Catalogs[kind].HasKey)
+  const configured = config.HasKey || config.NeedsKey
+  const keyRequired = !config.HasKey || changedURL
+  const resetWarning = t(
+    'Changing the URL or replacing the key clears all model lists and mappings. Fetch models again for each category.'
+  )
+  let keyHint = t('Enter one key for text, image and video models.')
+  if (configured && changedURL) {
+    keyHint = t('Enter a new key for the new URL.')
+  } else if (config.NeedsKey) {
+    keyHint = t(
+      'Legacy keys have been removed. Enter one key for all model types.'
+    )
+  } else if (config.HasKey) {
+    keyHint = t('Leave blank to keep the current key.')
+  }
   const labels = {
     text: t('Language model'),
     image: t('Image model'),
     video: t('Video Model'),
   }
   const pending = isDirty || hasInput
-  const changedKeys = () => categories.some((kind) => keys.current[kind]?.value)
 
   // Never pass credentials to React Query mutations or retain Axios errors.
   async function change(path: string, payload: Record<string, unknown>) {
@@ -92,42 +110,76 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
     } catch {
       // The shared HTTP client already reports the safe business error.
     } finally {
-      for (const input of Object.values(keys.current)) {
-        if (input) input.value = ''
-      }
+      if (key.current) key.current.value = ''
       setHasInput(false)
       setBusy(false)
     }
   }
 
-  function save(values: ChannelForm) {
-    const replaces = categories.some(
-      (kind) => config.Catalogs[kind].HasKey && keys.current[kind]?.value
-    )
-    const warning =
-      (configured && changedURL) || replaces
-        ? t(
-            'Changing the URL or replacing a key clears affected model lists and mappings.'
-          )
-        : ''
+  // 只预览密钥变更动作，确认后才将统一密钥加入渠道保存请求。
+  async function save(values: ChannelForm) {
+    const input = key.current
+    if (!input || (keyRequired && !input.value)) return
+    // 防止误粘贴的密钥出现在确认摘要或审计原因中。
     if (
-      !window.confirm(
-        [t('Confirm this operation?'), warning].filter(Boolean).join('\n')
+      input.value &&
+      [values.Name, values.BaseURL, values.Remark, values.Reason].some(
+        (value) => value.includes(input.value)
       )
     ) {
+      toast.error(t('Do not include the API key in other fields.'))
       return
     }
+    const resets = configured && (changedURL || !!input.value)
+    const rows: OperationRow[] = [
+      { label: t('Channel name'), value: values.Name, before: config.Name },
+      {
+        label: t('Status'),
+        value: values.Enabled ? t('On') : t('Off'),
+        before: config.Enabled ? t('On') : t('Off'),
+      },
+    ]
+    if (changedURL) {
+      rows.push({
+        label: t('Base URL'),
+        value: values.BaseURL,
+        before: config.BaseURL,
+      })
+    }
+    if (input.value) {
+      rows.push({ label: t('Shared API key'), value: t('Set new key') })
+    }
+    // 服务端按实际密钥变化决定是否重置映射，不能在换密钥时预告旧行数。
+    if (!resets) {
+      rows.push({
+        label: t('Model mapping'),
+        value: t('{{count}} items', { count: values.ModelMapping.length }),
+        before: t('{{count}} items', {
+          count: Object.keys(config.ModelMapping ?? {}).length,
+        }),
+      })
+    }
+    rows.push({ label: t('Reason'), value: values.Reason })
+    const accepted = await confirm({
+      title: t('Save channel settings?'),
+      confirmLabel: t('Save changes'),
+      destructive: resets,
+      description: resets ? resetWarning : undefined,
+      rows,
+    })
+    if (!accepted) return
     return change('channel', {
       ...values,
-      ModelMapping: JSON.parse(values.ModelMapping || '{}'),
-      Keys: Object.fromEntries(
-        categories.map((kind) => [kind, keys.current[kind]?.value ?? ''])
+      ModelMapping: Object.fromEntries(
+        values.ModelMapping.map(({ alias, target }) => [alias, target])
       ),
+      Key: input.value,
     })
   }
 
+  // 仅按指定类别同步已保存的渠道，避免覆盖未提交的修改。
   function sync(kind: Category) {
-    if (pending || changedKeys()) {
+    if (pending || key.current?.value) {
       toast.error(t('Save your changes before fetching models.'))
       return
     }
@@ -135,20 +187,29 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
   }
 
   // Confirm the channel name before clearing the current configuration.
-  function clear() {
-    const prompt = t(
-      'This clears the current keys, models and mappings. Enter the channel name to confirm.'
-    )
-    if (
-      !config.Name ||
-      window.prompt(`${prompt}\n${config.Name}`) !== config.Name
-    ) {
-      return
-    }
-    void change('channel/clear', { Reason: 'Clear channel' })
+  async function clear() {
+    if (!config.Name) return
+    const accepted = await confirm({
+      title: t('Clear channel'),
+      description: t(
+        'This clears the channel credentials, model lists and mappings. Enter the channel name to confirm.'
+      ),
+      confirmLabel: t('Clear channel'),
+      destructive: true,
+      rows: [{ label: t('Channel name'), value: config.Name }],
+      fields: [
+        {
+          name: 'channel',
+          label: t('Enter the channel name'),
+          match: config.Name,
+        },
+      ],
+    })
+    if (!accepted) return
+    return change('channel/clear', { Reason: 'Clear channel' })
   }
 
-  return (
+  const form = (
     <form
       autoComplete='off'
       className='bg-card rounded-xl border p-5 text-sm'
@@ -176,20 +237,43 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
             </label>
           ))}
         </div>
-        <label className='flex items-center gap-2'>
-          <input type='checkbox' {...register('Enabled')} />
-          {t('Enable channel')}
-        </label>
+        <div className='space-y-2'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <label htmlFor='channel-key' className='font-semibold'>
+              {t('Shared API key')}
+            </label>
+            <span
+              id='channel-key-status'
+              className='bg-muted rounded-full px-2 py-1 text-xs'
+            >
+              {config.HasKey ? t('Configured') : t('Not configured')}
+            </span>
+            <label className='ms-auto flex items-center gap-2'>
+              <input type='checkbox' {...register('Enabled')} />
+              {t('Enable channel')}
+            </label>
+          </div>
+          <Input
+            id='channel-key'
+            type='password'
+            autoComplete='new-password'
+            required={keyRequired}
+            minLength={12}
+            maxLength={4096}
+            pattern='[!-~]+'
+            ref={key}
+            aria-describedby='channel-key-status channel-key-hint'
+            onInput={(event) => setHasInput(!!event.currentTarget.value)}
+          />
+          <div id='channel-key-hint' aria-live='polite' className='space-y-1'>
+            <p className='text-muted-foreground'>{keyHint}</p>
+            {configured && (changedURL || hasInput || config.NeedsKey) && (
+              <p className='text-destructive'>{resetWarning}</p>
+            )}
+          </div>
+        </div>
         <div className='flex flex-wrap items-center gap-2'>
-          <span
-            className={
-              changedURL ? 'text-destructive' : 'text-muted-foreground'
-            }
-          >
-            {changedURL && configured
-              ? t('Enter new keys for the new URL. Blank keys will be removed.')
-              : t('Leave blank to keep existing keys.')}
-          </span>
+          <h3 className='font-semibold'>{t('Model catalogs')}</h3>
           <Input
             type='search'
             aria-label={t('Search')}
@@ -214,51 +298,39 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
                 className='min-w-0 space-y-3 rounded-lg border p-4'
               >
                 <div className='flex flex-wrap items-center justify-between gap-2'>
-                  <label htmlFor={`channel-${kind}`} className='font-semibold'>
-                    {labels[kind]} · {t('API Key')}
-                  </label>
-                  <span className='bg-muted rounded-full px-2 py-1 text-xs'>
-                    {item.HasKey ? t('Configured') : t('Not configured')}
+                  <h4 id={`channel-${kind}`} className='font-semibold'>
+                    {labels[kind]}
+                  </h4>
+                  <span className='text-muted-foreground text-xs'>
+                    {t('{{count}} items', { count: models.length })}
                   </span>
                 </div>
-                <Input
-                  id={`channel-${kind}`}
-                  type='password'
-                  autoComplete='new-password'
-                  minLength={12}
-                  maxLength={4096}
-                  ref={(input) => {
-                    keys.current[kind] = input
-                  }}
-                  onInput={() => setHasInput(changedKeys())}
-                />
                 <div className='flex flex-wrap items-center justify-between gap-2'>
                   <Button
+                    id={`fetch-${kind}`}
+                    aria-labelledby={`fetch-${kind} channel-${kind}`}
                     type='button'
                     variant='outline'
                     size='sm'
-                    disabled={pending || !config.Enabled || !item.HasKey}
+                    disabled={pending || keyRequired || !config.Enabled}
                     onClick={() => sync(kind)}
                   >
                     {t('Fetch models')}
                   </Button>
                   <span className='text-muted-foreground text-xs'>
-                    {t('{{count}} items', { count: models.length })}
+                    {item.SyncedAt
+                      ? `${t('Last synced')} · ${new Date(item.SyncedAt * 1000).toLocaleString()}`
+                      : t('Not synced')}
                   </span>
                 </div>
-                <p className='text-muted-foreground text-xs'>
-                  {t('Last synced')} ·{' '}
-                  {item.SyncedAt
-                    ? new Date(item.SyncedAt * 1000).toLocaleString()
-                    : '—'}
-                </p>
-                {models.length ? (
+                {models.length > 0 && (
                   <ul className='max-h-48 space-y-1 overflow-auto font-mono text-xs break-all'>
                     {models.map((id) => (
                       <li key={id}>{id}</li>
                     ))}
                   </ul>
-                ) : (
+                )}
+                {!models.length && !!item.SyncedAt && (
                   <p className='text-muted-foreground text-xs'>
                     {t('No results')}
                   </p>
@@ -269,22 +341,13 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
         </div>
         {pending && <p>{t('Save your changes before fetching models.')}</p>}
         <p className='text-muted-foreground'>
-          {t(
-            'Only {{model}} is synced for video. Any replacement video key must be bound to this model.',
-            { model: 'doubao-seedance-2.0' }
-          )}
+          {t('Only {{model}} is synced for video.', { model: 'Seedance' })}
         </p>
-        <details open={errors.ModelMapping ? true : undefined}>
-          <summary className='cursor-pointer'>{t('Model mapping')}</summary>
-          <label className='mt-2 grid gap-2'>
-            {t('Map each local alias to a synced model ID in a JSON object.')}
-            <Textarea
-              className='font-mono'
-              {...register('ModelMapping')}
-              aria-invalid={!!errors.ModelMapping}
-            />
-          </label>
-        </details>
+        <ChannelModelMappings
+          control={control}
+          register={register}
+          catalogs={config.Catalogs}
+        />
         <label className='grid gap-2'>
           {t('Reason')}
           <Input
@@ -302,7 +365,7 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
           <Button
             type='button'
             variant='destructive'
-            disabled={!configured || pending}
+            disabled={!configured || !config.Name || pending}
             onClick={clear}
           >
             {t('Clear channel')}
@@ -311,5 +374,11 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
         </div>
       </fieldset>
     </form>
+  )
+  return (
+    <>
+      {form}
+      {dialog}
+    </>
   )
 }

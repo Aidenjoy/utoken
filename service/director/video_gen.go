@@ -28,7 +28,7 @@ type VideoGenerationService struct{}
 var channelTaskID = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,190}$`)
 var errVideoInput = errors.New("视频参数或引用素材无效")
 
-// SubmitVideoTask 按服务版本选择协议并仅提交一次，返回可用于恢复轮询的任务号。
+// SubmitVideoTask 按服务版本选择协议并仅提交一次。排队期间渠道发生换钥时拒绝过期的新提交。
 func (s *VideoGenerationService) SubmitVideoTask(cfg directorCallConfig, req VideoGenRequest) (string, error) {
 	if err := req.attachPromptAssets(cfg.UserID); err != nil {
 		return "", fmt.Errorf("%w（%w）", errVideoInput, err)
@@ -38,11 +38,15 @@ func (s *VideoGenerationService) SubmitVideoTask(cfg directorCallConfig, req Vid
 	path := "/v1/video/generations"
 	var body map[string]any
 	if cfg.ServiceID == model.ChannelServiceID {
+		current, err := model.CreativeModelServiceConfig(cfg.UserID, cfg.ServiceID)
+		if err != nil || current.CredentialVersion != cfg.CredentialVersion || current.BaseURL != cfg.BaseURL {
+			return "", fmt.Errorf("%w（渠道配置已变更，请重新提交）", errVideoInput)
+		}
+		cfg.APIKey = current.APIKey
 		path = service.ChannelVideoPath
 		req.Model = cfg.Model
 		watermark := false
 		req.Watermark = &watermark
-		var err error
 		body, err = service.ChannelVideoRequest(req).Payload()
 		if err != nil {
 			return "", errVideoInput
@@ -186,7 +190,7 @@ func (r *VideoGenRequest) attachPromptAssets(userID int) error {
 	return assetErr
 }
 
-// QueryVideoTask 按任务记录的原协议查询，核验渠道任务号后才允许视频地址写回分镜。
+// QueryVideoTask 按原协议查询。受管渠道每次重新校验版本、地址和当前密钥，临时不可用时等待下一轮。
 func (s *VideoGenerationService) QueryVideoTask(cfg directorCallConfig, taskID string) (string, string, error) {
 	channel := cfg.ServiceID == model.ChannelServiceID
 	if strings.TrimSpace(taskID) == "" || strings.Contains(taskID, "/") || channel && !channelTaskID.MatchString(taskID) {
@@ -194,6 +198,11 @@ func (s *VideoGenerationService) QueryVideoTask(cfg directorCallConfig, taskID s
 	}
 	path := "/v1/video/generations"
 	if channel {
+		var err error
+		cfg, err = resumeVideoConfig(cfg.UserID, cfg.ServiceID, cfg.CredentialVersion, cfg.Model)
+		if err != nil {
+			return "processing", "", err
+		}
 		path = service.ChannelVideoPath
 	}
 	// 兼容通用任务、OpenAI video 与方舟官方协议三种查询响应，以实际返回为准。
@@ -276,7 +285,7 @@ func (s *VideoGenerationService) QueryVideoTask(cfg directorCallConfig, taskID s
 	}
 }
 
-// CancelVideoTask 使用提交时的凭据和路径请求取消，失败时由调用方标示仅停止本地轮询。
+// CancelVideoTask 使用按原任务版本解析的渠道当前密钥或个人服务凭据请求取消，失败时仅停止本地轮询。
 func (s *VideoGenerationService) CancelVideoTask(cfg directorCallConfig, taskID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), modelclient.Timeout())
 	defer cancel()
@@ -346,7 +355,7 @@ func (s *VideoGenerationService) CancelGeneration(userID, genID int) (upstreamCa
 
 // ResumeDirectorPolling 恢复中断的视频任务轮询（进程重启后由启动流程调用）：
 // 轮询 goroutine 存于内存，重启即丢失，任务会永久停留在 processing。
-// 按任务落库的服务与凭证版本重建调用上下文续轮询；凭证失效的任务标记为无法继续查询。
+// 个人服务恢复原凭据，受管渠道只恢复任务标识，在实际轮询时读取统一密钥。
 func (s *VideoGenerationService) ResumeDirectorPolling() {
 	tasks, err := model.ListPendingDirectorVideoGenerations()
 	if err != nil || len(tasks) == 0 {
@@ -362,10 +371,13 @@ func (s *VideoGenerationService) ResumeDirectorPolling() {
 			markVideoSubmissionUnresolved(t.ID, "视频提交在服务重启时中断，外部受理状态未知，请核查后重新提交")
 			continue
 		}
-		cfg, err := resumeVideoConfig(t.UserID, t.ModelServiceID, t.CredentialVersion, t.Model)
-		if err != nil {
-			markVideoGenFailed(t.ID, err)
-			continue
+		cfg := directorCallConfig{UserID: t.UserID, ServiceID: t.ModelServiceID, CredentialVersion: t.CredentialVersion, Model: t.Model}
+		if t.ModelServiceID != model.ChannelServiceID {
+			cfg, err = resumeVideoConfig(t.UserID, t.ModelServiceID, t.CredentialVersion, t.Model)
+			if err != nil {
+				markVideoGenFailed(t.ID, err)
+				continue
+			}
 		}
 		common.SysLog(fmt.Sprintf("云导演恢复视频任务轮询: genId=%d", t.ID))
 		projectID := 0
@@ -376,7 +388,7 @@ func (s *VideoGenerationService) ResumeDirectorPolling() {
 	}
 }
 
-// resumeVideoConfig 按任务落库的服务与凭证版本恢复调用上下文，历史任务不跟随当前配置变化。
+// resumeVideoConfig 按任务落库的服务与版本恢复调用上下文，渠道换钥后仍须匹配提交时的完整地址。
 func resumeVideoConfig(userID, serviceID, version int, modelName string) (directorCallConfig, error) {
 	resolved, err := model.ResolveCreativeModelSnapshot(userID, serviceID, version, modelName)
 	if err != nil {
@@ -414,6 +426,8 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 		return 0, err
 	}
 	if cfg.ServiceID == model.ChannelServiceID {
+		// 排队和轮询协程只保留受理时的版本和地址，避免长期持有已撤销的密钥。
+		cfg.APIKey = ""
 		// 批量生成未指定时长时优先取有效镜头时长，旧镜头缺少有效值时沿用渠道默认值。
 		if duration == 0 && storyboard.Duration >= 4 && storyboard.Duration <= 15 {
 			duration = storyboard.Duration

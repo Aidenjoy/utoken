@@ -1,0 +1,5 @@
+{
+  "success": false,
+  "message": "缺少模型基准价",
+  "code": "PRICE_UNAVAILABLE"
+}

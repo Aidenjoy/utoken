@@ -109,7 +109,7 @@ func compatPointRequest(c *gin.Context, p service.ProtocolInput, key string, sub
 		p.Spec, _ = p.Fields["voice"].(string)
 	}
 	uid, token := c.GetInt("id"), c.GetInt("token_id")
-	hash := model.CompatDigest(fmt.Sprintf("%d/%d/%s", uid, token, key))
+	hash := model.CompatRequestHash(uid, token, key)
 	r := model.CompatRequest{UserID: uid, TokenID: token, RequestHash: hash, Digest: model.CompatDigest("points/" + p.Path + "/" + p.Digest + "/" + n.Code + "/" + n.Quote), Kind: p.Kind, Model: p.Name, Spec: p.Spec, Path: p.Path}
 	n.Key = "r_" + model.CompatDigest(p.Path + p.Digest)[:48]
 	input := model.CanvasRequest{RequestID: "rp_" + hash[:56], Mode: "points", Nodes: []model.CanvasTask{n}}

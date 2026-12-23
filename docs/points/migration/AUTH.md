@@ -5,11 +5,14 @@
 - 授权确认页展示本地登录名或本人绑定的原站账号名，另列不同的个人昵称。原站名称为空时展示原站账号 ID。此处只改展示，换码和身份接口保留本地用户编号和用户名。
 - 授权页 GET 使用 `Referrer-Policy: same-origin`，允许局域网 HTTP 下的同源表单保留 Origin。POST 和回环跳转继续使用 `no-referrer`。代理需保留浏览器访问的 Host 和端口。授权被拒时可按日志 `desktop authorization denied` 区分会话、来源、CSRF、账号绑定或授权码校验失败。重新从桌面应用打开授权页才能使用新策略。
 - 本地账号和原站绑定账号完成新一轮授权后，`POST /api/desktop-auth/token` 仍返回 90 天有效的 `access_token`、`token_type`、`expires_in` 和 `user`。原有 Bearer 和 Cookie 保留原权限。升级前打开的确认页或尚未兑换的授权码需要重新发起授权。
-- 仅在换码时下发本站用户专属模型 Key。已启用且已同步型号的能力分别返回 `language_api_key`、`image_api_key` 和 `video_api_keys`。数组元素包含 `video_model`、`video_api_key`、`video_4k`，同时兼容同名顶层字段。当前视频仅限 `doubao-seedance-2.0`，`video_4k` 为 `false`。无可用视频时数组为空，无可用模型时仍可登录。
-- 访问本站模型接口时使用对应能力的 `Authorization: Bearer sk-…`。同一用户重登复用有效 Key 及其令牌编号。渠道凭据留在服务端，桌面登录 Bearer 与模型 Key 不能互换。
+- 渠道已启用且有可用模型时，仅换码响应附带一把本站用户专属的 `api_key`。无可用渠道、未同步模型或凭据不可用时仍可登录，响应省略该字段。桌面端重新授权后使用通用 Key，原分项 Key 不能登录或调用模型。
+- 访问 `GET /v1/models`、文本、图片、视频及任务查询时，统一使用 `Authorization: Bearer <api_key>`。型号与能力按当前目录核对，视频仍限非 4K 的 `doubao-seedance-2.0`。实际渠道密钥仅供服务端调用。账号、绑定和扣费授权相同的重登复用有效 Key。
+- 每次新生成使用独立的 `Idempotency-Key`，不同能力也不要共用同一请求号。原任务重试必须沿用原参数和请求号。服务升级会清除旧桌面分项密文，只保留历史归属、授权与防重放摘要。同一账号、绑定和有效授权下可查询或复用原任务，已撤销凭证不能恢复。
 - 使用桌面登录 Bearer 调用 `POST /api/desktop-auth/session` 建立 Cookie。新授权可使用普通用户功能，`/dashboard` 打开创作首页，`/wallet` 保留积分入口。桌面会话不能获得运营管理权限或代签新的桌面授权。
-- `POST /api/desktop-auth/revoke` 撤销本次登录和派生的网页会话。个人模型 Key 独立长期有效，账号禁用后不可用。运维可通过下文的 `compat-auth revoke` 单独撤销对应摘要。再次授权时会为仍可用的能力补发新 Key。
+- `POST /api/desktop-auth/revoke` 撤销本次登录和派生的网页会话。个人模型 Key 独立长期有效，账号禁用后不可用。运维可通过下文的 `compat-auth revoke` 单独撤销对应摘要。独立撤销后，再次授权时为可用的渠道签发新的通用 Key。
 - 服务启动为 `compat_credential_record` 补充可空列 `encrypted_model_key`。保留稳定的加密配置以便重登时读取密文。新授权类型 `desktop_web` 和模型凭证类型 `desktop_api` 仅由本站签发，不接受离线导入。
+
+请求字段、响应示例和错误处理见[桌面换码接口](../../canvas-membership-points/前端接口文档.md#desktop-token)。
 
 ## 源码对照
 

@@ -159,6 +159,34 @@ func GetSourceAssetByUserAndURL(userId int, sourceURL string) (*SourceAsset, err
 	return &asset, err
 }
 
+// FindOwnedSourceByURL 只将本人唯一、有效且类型相同的智能原件识别为视频输入，外链及歧义链接均不关联原件。
+func FindOwnedSourceByURL(ctx context.Context, user int, rawURL, assetType string) (*SourceAsset, error) {
+	if !IsValidAssetType(assetType) || ValidateAssetOwnerURL(user, rawURL) != nil {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var candidates []*SourceAsset
+	err := smartSources(DB.WithContext(ctx)).Where("user_id = ? AND source_url = ? AND asset_type = ? AND status = ?",
+		user, rawURL, assetType, AssetStatusActive).Find(&candidates).Error
+	if err != nil {
+		return nil, err
+	}
+	// 某些数据库排序规则忽略大小写或尾空格，不能在逐字核对前取首行或截断候选。
+	var match *SourceAsset
+	for _, source := range candidates {
+		if source.ID <= 0 || source.SourceURL != rawURL || source.AssetType != assetType || source.Status != AssetStatusActive {
+			continue
+		}
+		if match != nil {
+			return nil, gorm.ErrRecordNotFound
+		}
+		match = source
+	}
+	if match == nil {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return match, nil
+}
+
 // GetAssetsBySourceAssetId 查询指定源素材在所有渠道的副本。
 func GetAssetsBySourceAssetId(sourceAssetId int64) ([]*Asset, error) {
 	var assets []*Asset
@@ -166,11 +194,29 @@ func GetAssetsBySourceAssetId(sourceAssetId int64) ([]*Asset, error) {
 	return assets, err
 }
 
-// GetAssetBySourceAndChannel 查询指定源素材在指定渠道的副本。
+// GetAssetBySourceAndChannel 查询原服务的智能原件副本，排除与服务编号相同的托管渠道。
 func GetAssetBySourceAndChannel(sourceAssetId int64, channelId int) (*Asset, error) {
 	var asset Asset
-	err := DB.Where("source_asset_id = ? AND channel_id = ?", sourceAssetId, channelId).First(&asset).Error
+	err := DB.Where("source_asset_id = ? AND channel_id = ? AND COALESCE(model_service_id, 0) = 0", sourceAssetId, channelId).First(&asset).Error
 	return &asset, err
+}
+
+// GetManagedSourceCopy 只查本人智能原件在指定真实渠道的托管副本，保留旧凭据版本供主动重审判断。
+func GetManagedSourceCopy(ctx context.Context, user int, sourceID int64, channel int) (*Asset, error) {
+	if user <= 0 || sourceID <= 0 || channel <= 0 || channel == ChannelServiceID {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var asset Asset
+	err := DB.WithContext(ctx).Where("user_id = ? AND source_asset_id = ? AND channel_id = ?",
+		user, sourceID, channel).Take(&asset).Error
+	if err != nil {
+		return nil, err
+	}
+	// 原唯一索引不区分服务。旧个人服务已占用该位置时，在上传前终止，避免在上游留下孤立登记。
+	if asset.ModelServiceID != ChannelServiceID {
+		return nil, ErrChannelModel
+	}
+	return &asset, nil
 }
 
 // PendingAssetsAfter 按编号遍历待审记录，旧凭证或长期未决的前一批不能一直挡住新提交。
@@ -191,13 +237,20 @@ func HasPendingAssets() bool {
 	return err == nil && id != 0
 }
 
-// UpsertChannelAsset 幂等地写入「源素材 × 渠道」副本记录。
-// 依赖 (source_asset_id, channel_id) 唯一索引：并发下由数据库保证唯一，
-// 冲突时复用已存在的行，避免多节点同时同步产生重复副本。
+// UpsertChannelAsset 按原件和渠道写入副本。托管记录需在登记事务内校验凭据，不走旧协议覆盖。
 func UpsertChannelAsset(a *Asset) error {
+	if a.SourceAssetId == nil {
+		return gorm.ErrRecordNotFound
+	}
+	if a.ServiceID() == ChannelServiceID {
+		return a.Insert()
+	}
 	var existing Asset
 	err := DB.Where("source_asset_id = ? AND channel_id = ?", *a.SourceAssetId, a.ChannelID).First(&existing).Error
 	if err == nil {
+		if existing.UserID != a.UserID || existing.ModelServiceID != a.ModelServiceID || existing.CredentialVersion != a.CredentialVersion {
+			return gorm.ErrRecordNotFound
+		}
 		a.ID = existing.ID
 		a.CreatedAt = existing.CreatedAt
 		return DB.Model(&Asset{}).Where("id = ?", existing.ID).Updates(map[string]any{
@@ -210,6 +263,9 @@ func UpsertChannelAsset(a *Asset) error {
 			"error_msg":    "",
 			"updated_at":   time.Now().Unix(),
 		}).Error
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
 	}
 	return a.Insert()
 }

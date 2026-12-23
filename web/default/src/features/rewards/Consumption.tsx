@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
+import { useOperationConfirm } from '@/features/operation/use-operation-confirm'
 import { api } from '@/lib/api'
 import { operationRequestId } from '@/lib/operation-client'
 import { useAuthStore } from '@/stores/auth-store'
@@ -31,6 +32,7 @@ type Order = {
 // Personal order history is scoped by the server session and never exposes the platform credential.
 export function Consumption({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation()
+  const { confirm, dialog } = useOperationConfirm()
   const client = useQueryClient()
   const uid = useAuthStore((s) => s.auth.user?.id)
   const [page, go] = useState(1)
@@ -81,6 +83,7 @@ export function Consumption({ compact = false }: { compact?: boolean }) {
   if (!q.data.Rows.length) return <p>{t('No records')}</p>
   return (
     <section className='space-y-3'>
+      {dialog}
       {q.data.Rows.slice(0, compact ? 3 : 30).map((o) => (
         <article
           key={o.ID}
@@ -119,8 +122,22 @@ export function Consumption({ compact = false }: { compact?: boolean }) {
             <Button
               disabled={cancel.isPending}
               variant='outline'
-              onClick={() => {
-                if (window.confirm(t('Confirm this operation?'))) {
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: t('Cancel queued order'),
+                    confirmLabel: t('Cancel order'),
+                    destructive: true,
+                    rows: [
+                      { label: t('Order number'), value: o.ID },
+                      {
+                        label: t('Ops Model'),
+                        value: `${o.Model} · ${o.Spec}`,
+                      },
+                      { label: t('Billing Points'), value: o.Points },
+                    ],
+                  })
+                ) {
                   cancel.mutate(o.ID)
                 }
               }}

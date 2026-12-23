@@ -23,6 +23,7 @@ import { toast } from 'sonner'
 import type { WorkbenchScene } from '@/features/director/types'
 import { decodeModelRef } from '@/features/model-services/api'
 import { api } from '@/lib/api'
+import { operationRequestId } from '@/lib/operation-client'
 import { useAuthStore } from '@/stores/auth-store'
 import { useUnifiedAssets } from '@/stores/system-config-store'
 
@@ -50,9 +51,92 @@ export interface TryOnGenerationResultItem {
 export interface TryOnGenerationResponse {
   assetId?: number
   orderId?: string
+  taskId?: string
   created?: number
   data?: TryOnGenerationResultItem[]
-  error?: { message?: string }
+  error?: { message?: string; code?: string }
+}
+
+type SetMode = 'model' | 'product' | 'detail' | 'food' | 'packaging'
+type PendingImageBatch = {
+  userId: number
+  slot: string
+  key: string
+  index: number
+  count: number
+}
+
+// 对应 modelclient.ChannelServiceID。个人服务和旧积分订单不走受管渠道的任务回放。
+const CHANNEL_SERVICE_ID = 2147483647
+const pendingBatches = new Map<string, string>()
+
+/** 按本人、入口及完整计划找回未确认批次。逐项摘要，避免一次拼接多组大图。 */
+async function pendingImageBatch(
+  requests: TryOnGenerationBody[],
+  scene?: WorkbenchScene,
+  setMode?: SetMode
+): Promise<PendingImageBatch | undefined> {
+  const userId = useAuthStore.getState().auth.user?.id
+  if (
+    !userId ||
+    !requests.every(
+      (item) => decodeModelRef(item.model)?.serviceId === CHANNEL_SERVICE_ID
+    )
+  ) {
+    return
+  }
+
+  let digest = JSON.stringify([userId, scene, setMode])
+  for (const request of requests) {
+    const input = JSON.stringify([digest, request])
+    if (crypto.subtle) {
+      const bytes = new TextEncoder().encode(input)
+      const hash = await crypto.subtle.digest('SHA-256', bytes)
+      digest = [...new Uint8Array(hash)].join('.')
+    } else {
+      // 局域网 HTTP 无 Web Crypto 时，仅用指纹定位本页重试。服务端仍校验完整请求。
+      let a = 0
+      let b = 0
+      for (let i = 0; i < input.length; i++) {
+        a = Math.imul(a ^ input.charCodeAt(i), 16777619)
+        b = Math.imul(b ^ input.charCodeAt(i), 1597334677)
+      }
+      digest = `${input.length}.${a}.${b}`
+    }
+  }
+  const slot = `workbench:pending:${digest}`
+  let key = pendingBatches.get(slot)
+  try {
+    key ||= sessionStorage.getItem(slot) || operationRequestId()
+    sessionStorage.setItem(slot, key)
+  } catch {
+    // 禁用存储时仍允许在当前页面重试，绝不保存图片或提示词。
+    key ||= operationRequestId()
+  }
+  pendingBatches.set(slot, key)
+  const count = requests.reduce((sum, item) => sum + item.n, 0)
+  return { userId, slot, key, index: 0, count }
+}
+
+/** 整批成功或明确拒绝才释放，迟到的响应不能清掉下一批的任务号。 */
+function finishImageBatch(batch: PendingImageBatch): void {
+  if (pendingBatches.get(batch.slot) !== batch.key) return
+  pendingBatches.delete(batch.slot)
+  try {
+    if (sessionStorage.getItem(batch.slot) === batch.key) {
+      sessionStorage.removeItem(batch.slot)
+    }
+  } catch {
+    // 浏览器存储不可用时只清理内存。
+  }
+}
+
+/** 网络中断或受理结果待核对时，引导用户用原参数找回任务。 */
+function unconfirmedImage(taskId?: string): Error {
+  const message = t(
+    'Result unconfirmed. Retry with the same settings in this tab to recover the original task.'
+  )
+  return new Error(taskId ? `${message} #${taskId}` : message)
 }
 
 /**
@@ -67,7 +151,8 @@ export interface TryOnGenerationResponse {
 export async function generateTryOnImages(
   body: TryOnGenerationBody,
   signal?: AbortSignal,
-  scene?: WorkbenchScene
+  scene?: WorkbenchScene,
+  batch?: PendingImageBatch
 ): Promise<TryOnGenerationResponse> {
   if (body.model.startsWith('points:')) return pointImage(body, signal, scene)
   const ref = decodeModelRef(body.model)
@@ -77,31 +162,93 @@ export async function generateTryOnImages(
   const path = scene
     ? `/pg/workbench/${scene}/generations`
     : TRY_ON_GENERATIONS_ENDPOINT
-  const res = await api.post<TryOnGenerationResponse>(path, payload, {
-    signal,
-    skipErrorHandler: true,
-  } as Record<string, unknown>)
+  // 断线后从首张回放，序号确保同一批次内的同款图片仍是不同任务。
+  batch ??= await pendingImageBatch([body], scene)
+  if (batch && batch.userId !== useAuthStore.getState().auth.user?.id) {
+    throw new Error(t('Session expired!'))
+  }
+  const key = batch ? `${batch.key}-${++batch.index}` : operationRequestId()
+  const res = await api
+    .post<TryOnGenerationResponse>(path, payload, {
+      signal,
+      headers: { 'X-Operation': '1', 'Idempotency-Key': key },
+      skipErrorHandler: true,
+    })
+    .catch((error: unknown) => {
+      if (batch && isAxiosError<TryOnGenerationResponse>(error)) {
+        const response = error.response
+        const code = response?.data?.error?.code
+        // request_failed 包含已明确退费的 502。超时、受理未知及待核对必须保留原键。
+        if (code === 'request_failed') {
+          finishImageBatch(batch)
+        } else if (
+          !response ||
+          response.status === 408 ||
+          response.status >= 500 ||
+          code === 'acceptance_unknown' ||
+          code === 'pending_review' ||
+          code === 'task_pending'
+        ) {
+          throw unconfirmedImage(response?.headers['x-task-id'])
+        } else if ([400, 402, 409, 422, 429].includes(response.status)) {
+          finishImageBatch(batch)
+        }
+      }
+      throw error
+    })
+    .finally(() => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('canvas-balance-changed'))
+      }
+    })
+  if (res.status === 202 && batch) {
+    throw unconfirmedImage(res.headers['x-task-id'])
+  }
+  if (res.status === 202 && res.headers['x-task-id']) {
+    throw new Error(
+      `${t('Check your orders before submitting again.')} #${res.headers['x-task-id']}`
+    )
+  }
+  if (batch) {
+    const images = res.data?.data
+    if (
+      !Array.isArray(images) ||
+      images.length !== 1 ||
+      !(images[0]?.url || images[0]?.b64_json)
+    ) {
+      throw unconfirmedImage(res.headers['x-task-id'])
+    }
+    if (batch.index === batch.count) finishImageBatch(batch)
+  }
   if (scene && res.headers['x-asset-archive'] === 'failed') {
+    const storageFull =
+      res.headers['x-asset-archive-reason'] === 'storage_limit'
     toast.warning(
-      t(
-        'Generation completed, but archiving failed. Save your result and do not generate again.'
-      ),
+      storageFull
+        ? t(
+            'Your image is ready, but cloud storage is full. Save it locally to avoid paying for another generation.'
+          )
+        : t(
+            'Generation completed, but archiving failed. Save your result and do not generate again.'
+          ),
       { id: 'workbench-archive-failed', duration: 10000 }
     )
   }
   // 仅接受本站归档响应头，模型返回的同名字段不能作为本人素材编号。
   const id = Number(res.headers['x-asset-ids'])
   const assetId = scene && Number.isSafeInteger(id) && id > 0 ? id : undefined
-  return { ...res.data, assetId, orderId: undefined }
+  // 共享库回放只认本站响应头上的任务号，禁止上游正文冒充原任务。
+  const taskId = batch ? res.headers['x-task-id'] : undefined
+  return { ...res.data, assetId, taskId, orderId: undefined }
 }
 
 type ImageReady = (
   url: string,
   request: TryOnGenerationBody,
   orderId?: string,
-  assetId?: number
+  assetId?: number,
+  taskId?: string
 ) => void
-type SetMode = 'model' | 'product' | 'detail' | 'food' | 'packaging'
 
 /** 整批固定归档方式，避免状态刷新导致报价与提交使用不同路径，或同一成片两端重复登记。 */
 export async function generateWorkbenchBatch(
@@ -116,12 +263,12 @@ export async function generateWorkbenchBatch(
   const userId = useAuthStore.getState().auth.user?.id
   const unified = useUnifiedAssets.getState()
   const inputs = new Set<string>()
-  const results: string[] = []
+  const results: { url: string; taskId?: string }[] = []
   try {
     await generateImageBatch(
       requests,
-      (url, request, orderId, assetId) => {
-        if (!unified) results.push(url)
+      (url, request, orderId, assetId, taskId) => {
+        if (!unified) results.push({ url, taskId })
         // 仅保存新上传原图。历史素材和套图追加的生成参考无需再次登记。
         if (request.image) {
           for (const src of [request.image].flat()) {
@@ -181,6 +328,7 @@ export async function generateImageBatch(
   }
 
   // 首张成片作为本次套图固定的视觉锚点，不逐张替换，以免累积偏差。
+  const batch = await pendingImageBatch(requests, scene, setMode)
   let setReference: string | undefined
   for (const request of requests) {
     for (let index = 0; index < request.n; index++) {
@@ -221,7 +369,7 @@ export async function generateImageBatch(
       }
       let response: TryOnGenerationResponse
       try {
-        response = await generateTryOnImages(body, signal, scene)
+        response = await generateTryOnImages(body, signal, scene, batch)
       } catch (error) {
         if (
           isAxiosError<TryOnGenerationResponse & { message?: string }>(error)
@@ -262,7 +410,8 @@ export async function generateImageBatch(
         urls[0],
         request,
         request.model.startsWith('points:') ? response.orderId : undefined,
-        response.assetId
+        response.assetId,
+        response.taskId
       )
     }
   }

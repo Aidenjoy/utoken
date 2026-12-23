@@ -31,9 +31,10 @@ import {
   uploadSourceAsset,
 } from '../source-asset-api'
 
-// 仅在用户确认送审时上传文件或登记公网地址，普通原件上传不经过此弹窗。
+// 仅在用户确认送审后上传文件或登记公网地址，打开期间渠道受限则保留表单并停用送审。
 export function VirtualAssetDialog(props: {
   userId: number
+  reviewMessage?: string
   onClose: () => void
   onSubmitted: () => void
 }) {
@@ -64,7 +65,7 @@ export function VirtualAssetDialog(props: {
   const { isSubmitting, errors } = form.formState
 
   const submit = form.handleSubmit(async ({ name, url }) => {
-    if (isSubmitting) return
+    if (isSubmitting || props.reviewMessage) return
     try {
       if (local) {
         if (!file) return
@@ -187,8 +188,13 @@ export function VirtualAssetDialog(props: {
                 {...form.register('name')}
               />
             </Field>
-            {errors.root && (
-              <FieldError>
+            {props.reviewMessage && (
+              <FieldError className='wrap-anywhere'>
+                {props.reviewMessage}
+              </FieldError>
+            )}
+            {!props.reviewMessage && errors.root && (
+              <FieldError className='wrap-anywhere'>
                 {errors.root.message}
                 {savedId && (
                   <span className='block'>
@@ -212,7 +218,7 @@ export function VirtualAssetDialog(props: {
           <Button
             type='submit'
             form={id}
-            disabled={isSubmitting || (local && !file)}
+            disabled={isSubmitting || !!props.reviewMessage || (local && !file)}
           >
             {isSubmitting ? t('Submitting...') : t('Submit for review')}
           </Button>

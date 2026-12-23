@@ -41,6 +41,10 @@ export function useOperation<T>(resource: string, uid: number) {
 }
 
 // Preserve relative admin paths for the existing console.
-export function write(action: string, payload: Row) {
-  return send(action.startsWith('/') ? action : base + action, payload)
+export function write(action: string, payload: Row, inlineError = false) {
+  return send(
+    action.startsWith('/') ? action : base + action,
+    payload,
+    inlineError
+  )
 }

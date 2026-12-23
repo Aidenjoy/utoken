@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "invalid_project",
+    "type": "invalid_request_error",
+    "message": "画布项目名称无效"
+  }
+}

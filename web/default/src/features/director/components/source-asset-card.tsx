@@ -21,10 +21,9 @@ function formatSize(bytes: number) {
   return `${(bytes / 1024 ** 2).toFixed(1)} MB`
 }
 
-// 审核状态与凭据可用性独立，已换渠道的通过记录也不能直接用于生成。
-export function ReviewStatus(props: { asset: VirtualAsset }) {
+// 历史记录保留原审核结果，渠道是否可用另行展示。
+function ReviewStatus(props: { asset: VirtualAsset }) {
   const { t } = useTranslation()
-  if (!props.asset.usable) return t('Unavailable on the current channel')
   switch (props.asset.status) {
     case 'active':
       return t('Approved')
@@ -37,7 +36,48 @@ export function ReviewStatus(props: { asset: VirtualAsset }) {
   }
 }
 
-// 原件复制本地引用，虚拟素材仅在当前凭证下审核通过后允许复制引用。
+// 卡片与原件管理共用同一组渠道、审核状态和引用，未知渠道的旧记录仅供查看。
+export function ReviewDetails(props: { asset: VirtualAsset }) {
+  const { t } = useTranslation()
+  const asset = props.asset
+  const usable = asset.channel_id > 0 && asset.usable
+  return (
+    <div className='min-w-0 flex-1 space-y-1'>
+      <div className='flex flex-wrap items-center gap-x-2 gap-y-1 text-sm'>
+        <span className='font-medium tabular-nums'>
+          {asset.channel_id > 0
+            ? t('Channel {{id}}', { id: asset.channel_id })
+            : t('Legacy record (channel unknown)')}
+        </span>
+        <Badge
+          variant={asset.status === 'failed' ? 'destructive' : 'secondary'}
+        >
+          <ReviewStatus asset={asset} />
+        </Badge>
+      </div>
+      <div className='text-muted-foreground flex items-center gap-1 text-xs'>
+        <span className='min-w-0 wrap-anywhere'>
+          {t('Review ID')} <code>{asset.asset_id || '—'}</code>
+        </span>
+        {usable && asset.status === 'active' && asset.asset_id && (
+          <CopyButton
+            value={`asset://${asset.asset_id}`}
+            tooltip={t('Copy asset reference')}
+            className='size-6'
+            iconClassName='size-3.5'
+          />
+        )}
+      </div>
+      {!usable && (
+        <p className='text-muted-foreground text-xs'>
+          {t('Unavailable on the current channel')}
+        </p>
+      )}
+    </div>
+  )
+}
+
+// 原件复制本地引用，虚拟素材按各自的渠道展示审核详情。
 export function SourceAssetCard(props: {
   asset: SourceAsset | VirtualAsset
   onAction: () => void
@@ -48,7 +88,6 @@ export function SourceAssetCard(props: {
   const virtual = 'asset_id' in asset
   const url = isHttpUrl(asset.source_url) ? asset.source_url : ''
   const ref = virtual ? asset.asset_id : asset.ref_id || `yun-${asset.id}`
-  const canCopy = !virtual || (asset.usable && asset.status === 'active')
 
   return (
     <li className='bg-card text-card-foreground flex min-w-0 flex-col overflow-hidden rounded-xl border transition-shadow hover:shadow-md'>
@@ -92,14 +131,6 @@ export function SourceAssetCard(props: {
         <Badge className='pointer-events-none absolute start-2 top-2'>
           {labels[asset.asset_type] ?? t('File')}
         </Badge>
-        {virtual && (
-          <Badge
-            className='pointer-events-none absolute end-2 top-2 h-auto max-w-2/3 text-end whitespace-normal'
-            variant={asset.status === 'failed' ? 'destructive' : 'secondary'}
-          >
-            <ReviewStatus asset={asset} />
-          </Badge>
-        )}
       </div>
       <div className='flex flex-1 flex-col gap-1.5 px-3 pt-3 pb-2'>
         <div className='truncate text-sm font-medium' title={asset.name}>
@@ -109,19 +140,24 @@ export function SourceAssetCard(props: {
           <span>{dayjs.unix(asset.created_at).format('YYYY-MM-DD HH:mm')}</span>
           {!virtual && <span>{formatSize(asset.file_size)}</span>}
         </div>
-        <div className='flex items-center gap-1'>
-          <code className='text-muted-foreground truncate text-xs' title={ref}>
-            {ref}
-          </code>
-          {ref && canCopy && (
+        {virtual ? (
+          <ReviewDetails asset={asset} />
+        ) : (
+          <div className='flex items-center gap-1'>
+            <code
+              className='text-muted-foreground truncate text-xs'
+              title={ref}
+            >
+              {ref}
+            </code>
             <CopyButton
               value={`asset://${ref}`}
               tooltip={t('Copy asset reference')}
               className='size-6'
               iconClassName='size-3.5'
             />
-          )}
-        </div>
+          </div>
+        )}
       </div>
       <div className='flex flex-wrap items-center gap-1 border-t px-2 py-1.5'>
         {url && (

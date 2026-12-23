@@ -21,7 +21,7 @@ import (
 )
 
 // CreativeImageGeneration 图片工作台（模特穿搭/爆款主图/爆款设计）生成入口。
-// 按服务和图片目录解析真实型号，服务端选择图片专用密钥，不经过积分订单。
+// 受管渠道开启积分后使用同一套冻结、幂等和终态结算。个人凭证仍按原方式调用。
 func CreativeImageGeneration(c *gin.Context) {
 	userID := c.GetInt("id")
 	module := c.Param("module")
@@ -51,6 +51,34 @@ func CreativeImageGeneration(c *gin.Context) {
 			return
 		}
 		serviceID = int(parsed)
+	}
+	// 步骤1。先按本人和提交时原文回查。计费开关、渠道或参考素材变化后仍可取回已支付的结果。
+	key := c.GetHeader("Idempotency-Key")
+	request := model.CompatRequest{UserID: userID, Kind: "image", Model: requestedModel, Path: c.Request.URL.Path}
+	if key != "" && c.GetHeader("X-Operation") == "1" {
+		if len(key) > 180 || strings.TrimSpace(key) != key || len(c.Request.Header.Values("Idempotency-Key")) != 1 ||
+			c.ContentType() != "application/json" || http.NewCrossOriginProtection().Check(c.Request) != nil {
+			creativeImageError(c, http.StatusBadRequest, "图片请求标识或来源无效")
+			return
+		}
+		raw, err := common.Marshal(body)
+		if err != nil {
+			creativeImageError(c, http.StatusBadRequest, "图片请求无效")
+			return
+		}
+		request.RequestHash = model.CompatDigest(fmt.Sprintf("workbench/%d/%s", userID, key))
+		request.Digest = model.CompatDigest(request.Path + "\x00" + string(raw))
+		if prior, found, err := model.LookupCompatRequest(c.Request.Context(), userID, 0, request.RequestHash); err != nil {
+			creativeImageError(c, http.StatusServiceUnavailable, "暂时无法查询图片任务")
+			return
+		} else if found {
+			if prior.Digest != request.Digest {
+				protocolError(c, 409, "request_conflict", "同一幂等键的参数不同")
+				return
+			}
+			sendProtocolResult(c, prior, false)
+			return
+		}
 	}
 	cfg, err := model.ResolveCreativeModelForCall(userID, serviceID, requestedModel, "image")
 	if err != nil {
@@ -108,6 +136,45 @@ func CreativeImageGeneration(c *gin.Context) {
 		creativeImageError(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	// 步骤2。计量使用已校验的真实图数和规格，绝不把浏览器传入的报价当作扣款依据。
+	if cfg.ServiceID == model.ChannelServiceID && model.CanvasBillingEnabled() {
+		if c.GetInt64("compat_credential_id") > 0 && !c.GetBool("desktop_canvas_consent") {
+			protocolError(c, 403, "points_consent_required", "画布积分计费已开启，请重新授权桌面应用")
+			return
+		}
+		if request.RequestHash == "" {
+			protocolError(c, 400, "invalid_key", "请刷新页面后重新提交图片任务")
+			return
+		}
+		if request.Model == "" {
+			request.Model = cfg.Model
+		}
+		request.Spec, _ = body["size"].(string)
+		request.ServiceID, request.CredentialVersion = cfg.ServiceID, cfg.CredentialVersion
+		request.MeterModel, request.MeterProject = cfg.Model, module
+		p := service.ProtocolInput{Path: "/v1/images/generations", Name: request.Model, Kind: request.Kind, Spec: request.Spec,
+			Body: resolvedBody, Fields: body, ContentType: "application/json"}
+		request.Meter, err = p.CanvasMeter()
+		if err != nil {
+			canvasProtocolError(c, err)
+			return
+		}
+		row, created, err := model.BeginCompatRequest(c.Request.Context(), request)
+		if errors.Is(err, model.ErrPointConflict) {
+			protocolError(c, 409, "request_conflict", "同一幂等键的参数不同")
+			return
+		}
+		if err != nil {
+			canvasProtocolError(c, err)
+			return
+		}
+		if !created {
+			sendProtocolResult(c, row, false)
+			return
+		}
+		executeProtocol(c, row, p, cfg, nil, true)
+		return
+	}
 	data, err := modelclient.PostBytes(ctx, cfg, "/v1/images/generations", resolvedBody, "")
 	if err != nil {
 		var upstream *modelclient.UpstreamError
@@ -128,9 +195,18 @@ func CreativeImageGeneration(c *gin.Context) {
 	if key := c.GetHeader("Idempotency-Key"); key != "" {
 		task = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%s/%s", serviceID, key, resolvedBody))))
 	}
-	ids, archiveErr := director.ArchiveWorkbenchImages(userID, module, task, cfg.Model, data)
+	archiveWorkbenchResult(c, userID, module, task, cfg.Model, data)
+	c.Data(http.StatusOK, "application/json; charset=utf-8", data)
+}
+
+// archiveWorkbenchResult 仅按确定的工作台任务号归档，重复读取命中原素材，归档失败不触发重生。
+func archiveWorkbenchResult(c *gin.Context, userID int, module, task, modelName string, data []byte) {
+	ids, archiveErr := director.ArchiveWorkbenchImages(userID, module, task, modelName, data)
 	if archiveErr != nil {
 		c.Header("X-Asset-Archive", "failed")
+		if errors.Is(archiveErr, model.ErrCanvasStorageFull) {
+			c.Header("X-Asset-Archive-Reason", "storage_limit")
+		}
 		common.SysError(fmt.Sprintf("workbench archive failed user=%d task=%s cause=%T", userID, task, archiveErr))
 	} else if len(ids) > 0 {
 		values := make([]string, len(ids))
@@ -139,7 +215,6 @@ func CreativeImageGeneration(c *gin.Context) {
 		}
 		c.Header("X-Asset-Ids", strings.Join(values, ","))
 	}
-	c.Data(http.StatusOK, "application/json; charset=utf-8", data)
 }
 
 func creativeImageError(c *gin.Context, status int, message string) {

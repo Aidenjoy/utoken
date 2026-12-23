@@ -3,7 +3,11 @@ import { z } from 'zod'
 export const identitySchema = z.object({
   Name: z.string().trim().min(1),
   Code: z.string().regex(/^[a-zA-Z0-9_-]{1,60}$/),
-  Reason: z.string().trim().min(1).max(500),
+  Reason: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((v) => new TextEncoder().encode(v).length <= 500),
 })
 export const categories = [
   'new',
@@ -151,3 +155,6 @@ export const defaults = {
   Position: '',
   Enabled: false,
 }
+
+export const selectClass =
+  'border-input bg-background focus-visible:ring-ring/50 focus-visible:border-ring h-9 w-full min-w-0 rounded-lg border px-2 text-sm outline-none focus-visible:ring-2 disabled:opacity-50'

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -45,11 +46,13 @@ func resolveAssetChannel(userID, channelID int, requested string) (modelclient.C
 	return cfg, nil
 }
 
-// ListAssets 默认保留本人历史记录；指定模型时仅列出当前服务凭证可用的副本。
+// ListAssets 默认保留本人历史记录，指定模型时按本地服务凭证和实际视频渠道筛选副本。
 func ListAssets(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	userID := c.GetInt("id")
 	channel, _ := strconv.Atoi(c.Query("channel_id"))
 	offset, _ := strconv.Atoi(c.Query("start_idx"))
-	assets, err := model.GetUserAssets(c.GetInt("id"), channel, max(0, offset), 100)
+	assets, err := model.GetUserAssets(userID, channel, max(0, offset), 100)
 	if err != nil {
 		sourceAssetJSONError(c, http.StatusInternalServerError, "query_data_error", err.Error())
 		return
@@ -58,19 +61,27 @@ func ListAssets(c *gin.Context) {
 		assets = []*model.Asset{}
 	}
 	if requested := strings.TrimSpace(c.Query("model")); requested != "" {
-		// 同一渠道只解析一次，失败也缓存；请求结束即释放，不缓存密钥。
+		// 每个本地服务只解析一次，不按列表长度重复请求上游，也不跨请求缓存预查结果。
 		type channelVersion struct {
 			version int
 			valid   bool
+			channel *modelclient.VideoChannel
 		}
 		versions := make(map[int]channelVersion)
 		filtered := assets[:0]
 		for _, asset := range assets {
-			current, found := versions[asset.ChannelID]
+			serviceID := asset.ServiceID()
+			current, found := versions[serviceID]
 			if !found {
-				cfg, err := resolveAssetChannel(c.GetInt("id"), asset.ChannelID, requested)
+				cfg, err := resolveAssetChannel(userID, serviceID, requested)
 				current = channelVersion{version: cfg.CredentialVersion, valid: err == nil}
-				versions[asset.ChannelID] = current
+				if current.valid && serviceID == model.ChannelServiceID {
+					current.channel, _ = service.PreflightAssetReview(c.Request.Context(), cfg)
+				}
+				versions[serviceID] = current
+			}
+			if serviceID == model.ChannelServiceID && !matchesVideoChannel(asset, current.channel) {
+				continue
 			}
 			if current.valid && current.version == asset.CredentialVersion {
 				filtered = append(filtered, asset)
@@ -79,6 +90,14 @@ func ListAssets(c *gin.Context) {
 		assets = filtered
 	}
 	c.JSON(http.StatusOK, gin.H{"assets": assets})
+}
+
+// assetRegistrationMessage 旧个人服务沿用原协议，托管渠道只展示预查和送审的安全业务提示。
+func assetRegistrationMessage(cfg modelclient.Config, err error) string {
+	if cfg.ServiceID != model.ChannelServiceID {
+		return err.Error()
+	}
+	return cmp.Or(service.AssetReviewMessage(err), "提交审核失败，请稍后重试")
 }
 
 // UploadAsset 使用本人指定的视频服务登记素材，不回退到其他渠道。
@@ -114,7 +133,7 @@ func UploadAsset(c *gin.Context) {
 		UserID: owner, Name: name, SourceURL: target.String(), AssetType: req.AssetType,
 	})
 	if err != nil {
-		sourceAssetJSONError(c, http.StatusBadGateway, "upload_error", err.Error())
+		sourceAssetJSONError(c, http.StatusBadGateway, "upload_error", assetRegistrationMessage(cfg, err))
 		return
 	}
 	c.JSON(http.StatusOK, asset)
@@ -128,17 +147,33 @@ func GetAsset(c *gin.Context) {
 	c.JSON(http.StatusOK, asset)
 }
 
-// DeleteAsset 使用登记时的渠道和凭证版本删除本人素材，避免使用新密钥删除旧账号的同名素材。
+// DeleteAsset 先按本地服务检查在途任务，只有能确认原凭据和绑定渠道时才请求上游删除。
 func DeleteAsset(c *gin.Context) {
 	asset := ownedChannelAsset(c)
 	if asset == nil {
 		return
 	}
-	if err := model.CheckChannelRemoval(asset.UserID, asset.ChannelID); err != nil {
+	// 步骤1。任务记录保存本地服务编号，不能用上游渠道号判断引用关系。
+	serviceID := asset.ServiceID()
+	if err := model.CheckChannelRemoval(asset.UserID, serviceID); err != nil {
 		sourceAssetJSONError(c, http.StatusConflict, "asset_in_use", "无法排除进行中的任务引用，暂不能删除")
 		return
 	}
-	if cfg, err := model.CreativeModelServiceConfig(asset.UserID, asset.ChannelID); err == nil && cfg.CredentialVersion == asset.CredentialVersion {
+	// 步骤2。换钥、未知归属和其他渠道的历史记录仅删除本地登记，预估结果不能作为远端删除依据。
+	cfg, err := model.CreativeModelServiceConfig(asset.UserID, serviceID)
+	remote := err == nil && cfg.ServiceID == serviceID && cfg.CredentialVersion == asset.CredentialVersion
+	if remote && serviceID == model.ChannelServiceID {
+		remote = false
+		if id := asset.VideoChannelID(); id > 0 {
+			channel, err := service.PreflightAssetReview(c.Request.Context(), cfg)
+			if channel == nil {
+				sourceAssetJSONError(c, http.StatusBadGateway, "delete_error", cmp.Or(service.AssetReviewMessage(err), "无法确认删除渠道，已保留本地登记"))
+				return
+			}
+			remote = channel.Source == "bound" && channel.ChannelID == id
+		}
+	}
+	if remote {
 		cfg.BaseURL = strings.TrimSuffix(cfg.BaseURL, "/v1")
 		ctx, cancel := context.WithTimeout(c.Request.Context(), modelclient.Timeout())
 		response, err := modelclient.Do(ctx, cfg, http.MethodDelete, service.CreativeAssetPath(cfg)+url.PathEscape(asset.AssetID), nil, "", "")
@@ -152,6 +187,7 @@ func DeleteAsset(c *gin.Context) {
 			return
 		}
 	}
+	// 步骤3。只删除请求指定的本人管理编号，其他渠道登记和原件均保留。
 	if _, err := model.DeleteAssetById(asset.ID, asset.UserID); err != nil {
 		sourceAssetJSONError(c, http.StatusInternalServerError, "delete_error", err.Error())
 		return
@@ -210,10 +246,10 @@ func SyncSourceAsset(c *gin.Context) {
 		copy, err := service.RegisterCreativeChannelAsset(ctx, source.UserID, cfg, source)
 		cancel()
 		if err != nil {
-			result = append(result, gin.H{"channel_id": id, "status": "failed", "error": err.Error()})
+			result = append(result, gin.H{"channel_id": id, "status": "failed", "error": assetRegistrationMessage(cfg, err)})
 			continue
 		}
-		result = append(result, gin.H{"channel_id": id, "status": copy.Status, "asset_id": copy.AssetID, "asset_db_id": copy.ID})
+		result = append(result, gin.H{"channel_id": copy.ChannelID, "status": copy.Status, "asset_id": copy.AssetID, "asset_db_id": copy.ID})
 	}
 	c.JSON(http.StatusOK, gin.H{"sync_tasks": result})
 }
@@ -236,6 +272,7 @@ func GetSourceAssetSyncStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"channels": copies})
 }
 
+// EnsureSourceAsset 按本人原件和指定模型获取渠道副本，返回用于后续引用的上游素材号。
 func EnsureSourceAsset(c *gin.Context) {
 	var req struct {
 		ID    int64  `json:"source_asset_id"`
@@ -258,7 +295,7 @@ func EnsureSourceAsset(c *gin.Context) {
 	defer cancel()
 	asset, err := service.RegisterCreativeChannelAsset(ctx, source.UserID, cfg, source)
 	if err != nil {
-		sourceAssetJSONError(c, http.StatusBadGateway, "ensure_failed", err.Error())
+		sourceAssetJSONError(c, http.StatusBadGateway, "ensure_failed", assetRegistrationMessage(cfg, err))
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"channel_id": asset.ChannelID, "status": asset.Status, "upstream_asset_id": asset.AssetID})

@@ -8,12 +8,21 @@
 | --- | --- |
 | `POST /pg/source-assets/upload?view=originals` | 表单上传图片、视频或音频至 TOS，返回本人原件。上传成功只代表原件已保存。 |
 | `GET /pg/source-assets?view=originals` | 按 `asset_type`、`keyword` 和 `start_idx` 查询，每页 24 条，返回 `assets` 和 `total`。旧原件缺少引用时使用 `yun-编号`。不带视图参数的上传和列表保留旧响应。 |
-| `POST /pg/virtual-assets` | 传 `source_asset_id`，或传 `url`、`asset_type` 和可选的 `name`。站点使用统一渠道视频密钥向上游 `/v1/api/assets/upload` 登记，返回 `asset_id` 与 `status`。无可用视频渠道时返回 `review_unavailable`。 |
-| `GET /pg/virtual-assets` | 按 `start_idx` 每次取 100 条，或按 `source_asset_id` 查本人原件的副本和 `already_submitted`。列表读本地，浏览器仅在有当前渠道的待审项时每 15 秒刷新。 |
+| `POST /pg/virtual-assets` | 传 `source_asset_id`，或传 `url`、`asset_type` 和可选的 `name`。后台按当前视频型号预查绑定，使用同一凭据向上游 `/v1/api/assets/upload` 登记，返回 `channel_id`、`asset_id`、`status`。 |
+| `GET /pg/virtual-assets` | 按 `start_idx` 每次取 100 条，或按 `source_asset_id` 查本人原件的各渠道副本。每页预查一次。只有当前绑定渠道存在同版待审或已通过副本时才返回 `already_submitted=true`。无法新增时返回 `review_message`，历史记录仍可查看。 |
 | `DELETE /pg/assets/:id`、`DELETE /pg/source-assets/:id` | 分别使用副本和原件的本地管理编号。先解除引用再移除原件。不会清除 TOS 文件。 |
 
 - 新网页视图的管理编号 `id` 为十进制字符串。送审接受字符串或数字。复制方舟素材时使用 `asset://` 加上游 `asset_id`，要求 `usable=true` 且 `status=active`。独立签名的桌面方舟操作仍走原接口。
 - 后台每 30 秒按编号轮转最多 100 条待审副本，使用登记渠道和凭证版本查询。已通过或待审的同版副本重复提交直接复用。失败或换钥后可手动重审，收到有效上游编号后在事务中替换同一原件的旧渠道副本，保留原件。自动生成不会重新提交失败项。
+
+### Seedance 视频与素材归属
+
+1. 云导演及兼容接口按本次请求的真实型号、分辨率和统一凭据请求上游 `GET /api/video/channel`。即使是纯文本生成也预查。客户端无需传渠道号，不缓存上一次生成的预查结果。
+2. 处理本人库的 `asset://yun-编号`、稳定引用、已登记的审批编号，以及唯一匹配本人有效原件的完整媒体 URL。匹配区分类型、大小写和查询参数。普通外链和内联文件保留原协议。
+3. `bound` 只使用绑定渠道的审批。缺少对应记录且允许上传时自动登记。审核中、失败、查询失败均不向上游创建视频任务。已拒绝的副本须主动重审。需要新增审批时，必须绑定渠道且开启素材上传。
+4. `preview` 允许使用已有审批，所有引用必须能匹配同一真实渠道。预估结果不能给历史记录补归属。网页中 `channel_id=0` 表示渠道未知，不能复制为现用审批。
+5. 兼容接口在生成前明确拦截时返回 `request_failed` 和可展示提示，已冻结积分按失败路径释放。同一幂等键只回放原结果。确认审核通过后，请使用新的 `Idempotency-Key` 发起生成。受理情况未知时仍查原任务，禁止盲目重发。
+6. 删除副本时按本地服务核对在途任务。仅当原凭据和当前绑定渠道均匹配时才请求远端删除。其他渠道、已换凭据或渠道未知的历史记录只移除指定的本地登记，不删除原件。
 
 ## 源码对照
 

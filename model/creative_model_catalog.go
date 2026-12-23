@@ -323,7 +323,7 @@ func itoa(value int) string {
 }
 
 // ResolveCreativeModelForCall 按业务显式提交的 serviceId 与模型名解析调用凭证。
-// 统一渠道按类别、目录和别名选择专用密钥，未指定型号时使用当前用户的有效绑定。
+// 统一渠道按类别、目录和别名校验型号并共用一把密钥，未指定型号时使用当前用户的有效绑定。
 func ResolveCreativeModelForCall(userID, serviceID int, modelName, capability string) (modelclient.Config, error) {
 	channel, err := readChannel(DB)
 	if err != nil {

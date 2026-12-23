@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 export type Wallet = {
   Balance: string
+  LegacyBalance?: string
   Frozen: string
   Today: string
   Granted: string

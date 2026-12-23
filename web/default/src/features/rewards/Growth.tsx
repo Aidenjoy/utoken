@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useOperationConfirm } from '@/features/operation/use-operation-confirm'
 import { operationRequestId, write } from '@/lib/operation-client'
 
 import { base, useRewards } from './api'
@@ -47,6 +48,7 @@ type History = {
 // Keep invitation attribution in this tab until the signed-in user confirms binding.
 export function Growth() {
   const { t } = useTranslation()
+  const { confirm, dialog } = useOperationConfirm()
   const client = useQueryClient()
   const summary = useRewards<Summary>('growth', 10000)
   const [invite, setInvite] = useState(
@@ -69,11 +71,21 @@ export function Growth() {
         setInvite('')
       } else {
         const body = { Code: code.trim(), RequestID: request }
-        const check = await write(`${base}check`, body)
-        if (!window.confirm(`${t('Confirm redemption')} +${check.Amount}`)) {
+        const check = await write(`${base}check`, body, true)
+        if (
+          !(await confirm({
+            title: t('Confirm redemption'),
+            confirmLabel: t('Confirm redemption'),
+            rows: [{ label: t('Ops Amount'), value: `+${check.Amount}` }],
+          }))
+        ) {
           return
         }
-        await write(`${base}redeem`, { ...body, Revision: check.Revision })
+        await write(
+          `${base}redeem`,
+          { ...body, Revision: check.Revision },
+          true
+        )
         setRequest(operationRequestId())
         setCode('')
         choose('redeemed')
@@ -104,6 +116,7 @@ export function Growth() {
   }
   return (
     <section className='space-y-4'>
+      {dialog}
       {data.Offers?.map((o) => (
         <article
           key={o.Code}

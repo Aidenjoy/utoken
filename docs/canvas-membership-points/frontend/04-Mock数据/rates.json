@@ -1,0 +1,14 @@
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "revision": 0,
+    "items": [
+      {
+        "model": "wan3.0-video",
+        "spec": "720p",
+        "multiplier": "1"
+      }
+    ]
+  }
+}

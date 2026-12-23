@@ -86,8 +86,11 @@ export function ProfileDropdown() {
 
           <DropdownMenuSeparator />
 
-          <DropdownMenuItem onClick={() => navigate({ to: '/rewards', search: { tab: 'ledger' } })}>
+          <DropdownMenuItem onClick={() => navigate({ to: '/rewards', search: { tab: 'points' } })}>
             {t('Points details')}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => navigate({ to: '/rewards' })}>
+            {t('Rewards center')}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => navigate({ to: '/rewards', search: { tab: 'history' } })}>
             {t('Reward updates')}

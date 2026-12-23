@@ -36,8 +36,7 @@ type CreativeModelService struct {
 
 func (CreativeModelService) TableName() string { return "creative_model_services" }
 
-// CreativeModelCredential retains a specific version for accepted asynchronous tasks.
-// Deleting the parent service deletes these credentials, making further upstream access impossible.
+// CreativeModelCredential 保存个人服务的历史凭据。受管渠道只记录版本和原地址，禁止留存密钥副本。
 type CreativeModelCredential struct {
 	ID           int    `json:"-" gorm:"primaryKey"`
 	ServiceID    int    `json:"-" gorm:"uniqueIndex:idx_creative_credential_version,priority:1"`
@@ -160,11 +159,12 @@ func ListCreativeModelServices(userID int) ([]CreativeModelService, error) {
 		return nil, ErrChannelConfig
 	}
 	if channel.Managed() {
-		if channel.target(modelclient.CategoryVideo, channelVideoModel) == "" {
+		videoModel := channel.defaultVideoModel()
+		if videoModel == "" {
 			return []CreativeModelService{}, nil
 		}
 		return []CreativeModelService{{
-			ID: ChannelServiceID, UserID: userID, Name: channel.Name, VideoModel: channelVideoModel,
+			ID: ChannelServiceID, UserID: userID, Name: channel.Name, VideoModel: videoModel,
 			Version: channel.Catalogs[modelclient.CategoryVideo].CredentialVersion,
 		}}, nil
 	}
@@ -346,14 +346,14 @@ func ResolveCreativeModel(userID int, capability string) (modelclient.Config, er
 	return modelclient.Config{ServiceID: service.ID, CredentialVersion: service.Version, BaseURL: service.BaseURL, APIKey: key, Model: modelName}, nil
 }
 
-// CreativeModelServiceConfig 为既有素材接口解析当前视频凭证，禁止在站点托管时使用个人服务编号。
+// CreativeModelServiceConfig 为素材接口解析当前视频凭证，受管渠道仅使用已同步的默认视频型号。
 func CreativeModelServiceConfig(userID, serviceID int) (modelclient.Config, error) {
 	channel, err := readChannel(DB)
 	if err != nil {
 		return modelclient.Config{}, ErrChannelConfig
 	}
 	if channel.Managed() {
-		return channel.config(serviceID, modelclient.CategoryVideo, channelVideoModel)
+		return channel.config(serviceID, modelclient.CategoryVideo, channel.defaultVideoModel())
 	}
 	service, err := GetCreativeModelService(userID, serviceID)
 	if err != nil {
@@ -381,14 +381,16 @@ func ProbeModelService(baseURL, apiKey string) (modelclient.Config, error) {
 	return modelclient.Config{BaseURL: normalized, APIKey: apiKey}, nil
 }
 
-// ResolveCreativeModelSnapshot 按已归属任务的服务编号和版本恢复凭证。渠道异步任务只有绑定的视频型号。
+// ResolveCreativeModelSnapshot 按已归属任务的服务和版本恢复调用。个人服务沿用原凭据，受管视频仅使用当前统一密钥。
 func ResolveCreativeModelSnapshot(userID, serviceID, version int, modelName string) (modelclient.Config, error) {
 	if serviceID == ChannelServiceID {
-		if userID <= 0 || version < 1 {
+		channel, err := readChannel(DB)
+		if err != nil || userID <= 0 {
 			return modelclient.Config{}, ErrChannelModel
 		}
-		modelName = channelVideoModel
-	} else if _, err := GetCreativeModelService(userID, serviceID); err != nil {
+		return channel.videoTaskConfig(DB, version, modelName)
+	}
+	if _, err := GetCreativeModelService(userID, serviceID); err != nil {
 		return modelclient.Config{}, errors.New("原模型服务或凭证已删除，历史任务无法继续查询")
 	}
 	var credential CreativeModelCredential
@@ -400,4 +402,20 @@ func ResolveCreativeModelSnapshot(userID, serviceID, version int, modelName stri
 		return modelclient.Config{}, err
 	}
 	return modelclient.Config{ServiceID: serviceID, CredentialVersion: version, BaseURL: credential.BaseURL, APIKey: key, Model: modelName}, nil
+}
+
+// videoTaskConfig 仅供已受理的渠道视频查询和取消。换钥可继续访问原地址，换站、停用或缺少原版本均拒绝请求。
+func (r channelRecord) videoTaskConfig(db *gorm.DB, version int, modelName string) (modelclient.Config, error) {
+	current := r.Catalogs[modelclient.CategoryVideo].CredentialVersion
+	if !r.Enabled || !r.HasKey || !validChannelKey(r.Key) || version < 1 || version > current || int64(current) > r.Revision ||
+		!modelclient.CompatEndpoint(r.BaseURL) {
+		return modelclient.Config{}, ErrChannelModel
+	}
+	// 地址用完整字符串比较，避免数据库排序规则忽略网关路径大小写，或把相同主机上的不同端口视为同一渠道。
+	var original CreativeModelCredential
+	err := db.Select("base_url").Where("service_id = ? AND version = ?", ChannelServiceID, version).Take(&original).Error
+	if err != nil || original.BaseURL != r.BaseURL {
+		return modelclient.Config{}, ErrChannelModel
+	}
+	return modelclient.Config{ServiceID: ChannelServiceID, CredentialVersion: version, BaseURL: r.BaseURL, APIKey: r.Key, Model: modelName}, nil
 }

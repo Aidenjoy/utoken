@@ -100,8 +100,11 @@ func compatAuthenticate(c *gin.Context, kind string, credentialID int64, owner i
 			return false
 		}
 		c.Set("token_id", *identity.TokenID)
-		c.Set("token_key_type", identity.KeyType)
 		c.Set("compat_api", &identity.CompatCredential)
+	}
+	// 桌面派生 Cookie 不携带可自行修改的权限，工作台每次按原授权记录判断是否允许扣分。
+	if kind == "desktop" {
+		c.Set("desktop_canvas_consent", identity.CreativeSession && identity.AllowPoints)
 	}
 	// 步骤3。上下文不注入密钥，不继承原站管理员或本地运营角色。
 	c.Set("id", identity.UserID)
@@ -178,7 +181,7 @@ func CompatDesktopOrUserAuth() gin.HandlerFunc {
 	}
 }
 
-// CompatTokenOrUserAuth 用于视频内容下载。浏览器按 Cookie 核权，API 调用仍受专属模型密钥约束。
+// CompatTokenOrUserAuth 用于视频内容下载。浏览器按 Cookie 核权，API 调用仍受模型密钥授权约束。
 func CompatTokenOrUserAuth() gin.HandlerFunc {
 	tokenAuth := CompatTokenAuth()
 	return func(c *gin.Context) {
@@ -203,7 +206,9 @@ func CompatTokenAuth() gin.HandlerFunc {
 			kind = "image"
 		case strings.HasPrefix(path, "/v1/video"), strings.HasPrefix(path, "/api/v3/contents/generations/tasks"), strings.HasPrefix(path, "/api/v1/"):
 			kind = "video"
-		case strings.HasPrefix(path, "/v1/audio/"), path == "/v1/chat/completions", path == "/v1/messages", path == "/v1/responses":
+		case strings.HasPrefix(path, "/v1/audio/"):
+			kind = "audio"
+		case path == "/v1/chat/completions", path == "/v1/messages", path == "/v1/responses":
 			kind = "text"
 		}
 		if kind != "" && !CompatKindAllowed(c, kind) {
@@ -226,6 +231,9 @@ func CompatKindAllowed(c *gin.Context, kind string) bool {
 	row := compatScope(c)
 	if row == nil {
 		return false
+	}
+	if row.IsDesktopModelKey() {
+		return kind == "text" || kind == "image" || kind == "video"
 	}
 	switch kind {
 	case "audio", "asr", "text":
@@ -253,19 +261,27 @@ func CompatModelAllowed(c *gin.Context, modelName string) bool {
 	return false
 }
 
-// CompatVideoAllowed 对绑定单模型的请求附加原站 4K 规格限制，其他请求仍受渠道与模型服务本身的规则约束。
+// CompatVideoAllowed 对桌面通用 Key 和绑定单模型的请求保留 4K 规格限制，其他请求仍受渠道与模型服务本身的规则约束。
 func CompatVideoAllowed(c *gin.Context, modelName, resolution string) bool {
 	if !CompatKindAllowed(c, "video") || !CompatModelAllowed(c, modelName) {
 		return false
 	}
 	row := compatScope(c)
-	if row.VideoModel == "" {
+	if row.VideoModel == "" && !row.IsDesktopModelKey() {
 		return true
 	}
 	normalized := strings.ToLower(strings.TrimSpace(resolution))
 	is4K := normalized == "4k" || normalized == "2160p" || normalized == "3840x2160" || normalized == "2160x3840"
 	// 4K 授权是可选能力，普通分辨率和省略规格不要求关闭该权限。
 	return !is4K || row.IsVideo4K == 1
+}
+
+// CompatDesktopHistory 只向已认证的通用 Key 开放本人旧任务的查询与幂等复用。
+func CompatDesktopHistory(c *gin.Context, id int64, kind, key string) (model.CompatRequest, bool, error) {
+	if row := compatScope(c); row != nil {
+		return row.DesktopHistoryRequest(c.Request.Context(), id, kind, key)
+	}
+	return model.CompatRequest{}, false, nil
 }
 
 // CompatServiceID 返回原站渠道明确映射到的本地个人模型服务 ID，空值表示未绑定单一服务。
@@ -280,6 +296,15 @@ func CompatServiceID(c *gin.Context) string {
 func CompatPointsAllowed(c *gin.Context) bool {
 	row := compatScope(c)
 	return row != nil && row.AllowPoints && row.ServiceCode == ""
+}
+
+// CompatCanvasAccess 只接受本站新同意的桌面密钥或明确授权的导入令牌，不扩大旧独立积分轨权限。
+func CompatCanvasAccess(c *gin.Context) (authorized, desktop bool) {
+	row := compatScope(c)
+	if row == nil {
+		return false, false
+	}
+	return row.CanvasAccess()
 }
 
 // compatUserHeaderMatches 校验管理令牌必填的原站用户头和桌面会话可选的本地或原站用户头。

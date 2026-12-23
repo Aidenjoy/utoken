@@ -36,6 +36,30 @@ type CompatWalletReceipt struct {
 // TableName 返回网关到账凭据表名。
 func (CompatWalletReceipt) TableName() string { return "point_topup_receipt_record" }
 
+// epayTradeRecord 是两个业务共用的易支付收款凭据。仅追加，入账仍在各自订单内完成。
+type epayTradeRecord struct {
+	PointAudit
+	Merchant        string `gorm:"size:32;not null;uniqueIndex:uk_epay_trade_record_merchant_provider_trade_no"`
+	ProviderTradeNo string `gorm:"size:96;not null;uniqueIndex:uk_epay_trade_record_merchant_provider_trade_no"`
+	TradeNo         string `gorm:"size:40;not null;uniqueIndex:uk_epay_trade_record_trade_no"`
+	PaidFen         int64  `gorm:"not null"`
+}
+
+// TableName 使去重记录独立于桌面充值和画布履约，历史充值凭据不搬迁。
+func (epayTradeRecord) TableName() string { return "epay_trade_record" }
+
+// claimEpayTrade 在各自业务验单后、同一收款事务内抢占网关流水，冲突时整笔回滚。
+func claimEpayTrade(tx *gorm.DB, merchant, providerTradeNo, tradeNo string, paidFen int64) error {
+	err := tx.Create(&epayTradeRecord{
+		PointAudit: pointAudit("epay"), Merchant: merchant, ProviderTradeNo: providerTradeNo,
+		TradeNo: tradeNo, PaidFen: paidFen,
+	}).Error
+	if isUniqueViolation(err) {
+		return ErrPointConflict
+	}
+	return err
+}
+
 // CreateCompatWalletOrder 按用户和请求键复用原单，不允许同键修改金额、商户或支付方式。
 func CreateCompatWalletOrder(ctx context.Context, order CompatWalletOrder) (CompatWalletOrder, error) {
 	if !pointsReady || order.UserID <= 0 || order.Amount <= 0 || order.MoneyFen <= 0 ||
@@ -105,7 +129,13 @@ func CreditCompatWallet(ctx context.Context, tradeNo, merchant, method, provider
 			return nil
 		}
 
-		// 步骤3：只通过已有账本入账。重复使用同一网关流水等唯一键冲突会连同积分一起回滚。
+		// 步骤3：未部署画布表时保留原逻辑。部署后两个业务使用同一网关流水唯一键。
+		if CanvasMembershipReady() || tx.Migrator().HasTable(&epayTradeRecord{}) {
+			if err := claimEpayTrade(tx, merchant, providerTradeNo, tradeNo, paidFen); err != nil {
+				return err
+			}
+		}
+		// 步骤4：只通过已有账本入账。重复使用同一网关流水等唯一键冲突会连同积分一起回滚。
 		credit, err := ledgerOn(tx).Apply(order.UserID, order.UserID, PointCommand{
 			Action: "grant", Source: "topup", RequestKey: "epay_" + strconv.FormatInt(order.ID, 10), Amount: order.Amount,
 		})

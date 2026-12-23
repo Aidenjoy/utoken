@@ -3,20 +3,27 @@ package model
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/pkg/modelclient"
 )
 
-// target 对当前能力做一次精确映射，别名不得跨目录选择密钥。
+// supportedChannelVideoModel 限制受管视频的真实型号范围，明确标注 4K 的型号不能绕过分辨率限制。
+func supportedChannelVideoModel(name string) bool {
+	// 导演任务的实际模型名最多存储 128 个字符。
+	return utf8.RuneCountInString(name) <= 128 && modelclient.IsSeedanceModel(name) && !channelVideo4K.MatchString(name)
+}
+
+// target 先解析一次别名，再按真实型号校验已同步的能力目录和视频范围。
 func (v ChannelView) target(kind, name string) string {
 	catalog, ok := v.Catalogs[kind]
-	if !v.Enabled || !ok || !catalog.HasKey || !slices.Contains(channelKinds, kind) {
+	if !v.Enabled || !v.HasKey || !ok || !slices.Contains(channelKinds, kind) {
 		return ""
 	}
 	if mapped, ok := v.ModelMapping[name]; ok {
 		name = mapped
 	}
-	if !slices.Contains(catalog.Models, name) || kind == modelclient.CategoryVideo && name != channelVideoModel {
+	if !slices.Contains(catalog.Models, name) || kind == modelclient.CategoryVideo && !supportedChannelVideoModel(name) {
 		return ""
 	}
 	return name
@@ -28,15 +35,18 @@ func (v ChannelView) catalog(category, service string) *CreativeModelCatalog {
 		ChannelOnly: true, Models: []CreativeAvailableModel{}, Services: []CreativeServiceCatalogState{},
 		Override: []CreativeModelCategoryOverride{},
 	}
-	if !v.Enabled || service != "" && service != itoa(ChannelServiceID) {
+	if !v.Enabled || !v.HasKey || service != "" && service != itoa(ChannelServiceID) {
 		return out
 	}
 	for _, kind := range channelKinds {
 		catalog := v.Catalogs[kind]
-		if !catalog.HasKey || category != "" && category != kind {
+		if category != "" && category != kind {
 			continue
 		}
 		names := slices.Clone(catalog.Models)
+		if kind == modelclient.CategoryVideo {
+			names = slices.DeleteFunc(names, func(name string) bool { return !supportedChannelVideoModel(name) })
+		}
 		for alias := range v.ModelMapping {
 			if v.target(kind, alias) != "" {
 				names = append(names, alias)
@@ -56,13 +66,13 @@ func (v ChannelView) catalog(category, service string) *CreativeModelCatalog {
 	return out
 }
 
-// config 用同一版密文中的目录、目标和专用凭据生成请求，禁止相信客户端指定的其他服务。
+// config 用同一版密文中的目录、目标和统一凭据生成请求，禁止相信客户端指定的其他服务。
 func (r channelRecord) config(serviceID int, kind, name string) (modelclient.Config, error) {
 	if serviceID != 0 && serviceID != ChannelServiceID {
 		return modelclient.Config{}, ErrChannelOnly
 	}
 	target := r.target(kind, strings.TrimSpace(name))
-	key := r.Keys[kind]
+	key := r.Key
 	version := r.Catalogs[kind].CredentialVersion
 	if target == "" || !validChannelKey(key) || version < 1 {
 		return modelclient.Config{}, ErrChannelModel
@@ -71,7 +81,7 @@ func (r channelRecord) config(serviceID int, kind, name string) (modelclient.Con
 		BaseURL: r.BaseURL, APIKey: key, Model: target}, nil
 }
 
-// DirectorSettings 只保留仍在目录中的选择。首次使用时选择目录第一项，不写回或复用个人服务凭据。
+// DirectorSettings 保留有效选择，视频优先沿用原默认型号，其他能力取目录首项，不写回个人服务配置。
 func (v ChannelView) DirectorSettings(s *DirectorModelSettings) {
 	for _, slot := range []struct {
 		kind string
@@ -87,11 +97,33 @@ func (v ChannelView) DirectorSettings(s *DirectorModelSettings) {
 		}
 		*slot.id, *slot.name = 0, ""
 		models := v.Catalogs[slot.kind].Models
-		if len(models) > 0 && v.target(slot.kind, models[0]) != "" {
-			*slot.id, *slot.name = ChannelServiceID, models[0]
+		if slot.kind == modelclient.CategoryVideo {
+			*slot.name = v.defaultVideoModel()
+		} else if len(models) > 0 && v.target(slot.kind, models[0]) != "" {
+			*slot.name = models[0]
+		}
+		if *slot.name != "" {
+			*slot.id = ChannelServiceID
 		}
 	}
 	s.AudioServiceID, s.AudioModel = 0, ""
+}
+
+// defaultVideoModel 为未指定型号的素材与导演入口选择已同步的真实视频型号，原默认型号下架后取首个可用项。
+func (v ChannelView) defaultVideoModel() string {
+	if !v.Enabled || !v.HasKey {
+		return ""
+	}
+	models := v.Catalogs[modelclient.CategoryVideo].Models
+	if slices.Contains(models, channelVideoModel) {
+		return channelVideoModel
+	}
+	for _, name := range models {
+		if supportedChannelVideoModel(name) {
+			return name
+		}
+	}
+	return ""
 }
 
 // directorConfig 从与目录一致的快照解析导演项目的实际型号和凭据。

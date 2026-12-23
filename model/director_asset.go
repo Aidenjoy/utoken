@@ -95,13 +95,25 @@ func (a *DirectorAsset) Update(fields map[string]any) error {
 			out[k] = v
 		}
 	}
+	raw, replaced := out["source_url"].(string)
 	if shared {
-		return DirectorSources(DB).Where("id=? AND user_id=?", a.ID, a.UserID).Updates(out).Error
-	}
-	if _, replaced := out["source_url"]; !replaced {
+		raw, replaced = out["url"].(string)
+		if !replaced || !CanvasBillingEnabled() || !CanvasMembershipReady() {
+			return DirectorSources(DB).Where("id=? AND user_id=?", a.ID, a.UserID).Updates(out).Error
+		}
+	} else if !replaced {
 		return DirectorSources(DB).Where("director_asset_id=? AND user_id=?", a.ID, a.UserID).Updates(out).Error
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
+		// 更换文件时仅继承同一用户相同地址已登记的大小，不将原文件大小留给外链。
+		s := SourceAsset{Library: "director", UserID: a.UserID, SourceURL: raw}
+		if err := admitCanvasSource(tx, &s, AssetOrigin{Module: "asset-library"}); err != nil {
+			return err
+		}
+		out["file_size"] = s.FileSize
+		if shared {
+			return DirectorSources(tx).Where("id=? AND user_id=?", a.ID, a.UserID).Updates(out).Error
+		}
 		var original SourceAsset
 		if err := DirectorSources(lockForUpdate(tx)).Where("director_asset_id=? AND user_id=?", a.ID, a.UserID).Take(&original).Error; err != nil {
 			return err
