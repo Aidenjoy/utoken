@@ -306,25 +306,29 @@ func OwnedManagedAssets(ctx context.Context, user, version int, ref string) ([]*
 	return exact, nil
 }
 
-// ManagedSourceCopies 按智能原件 ID 或直传链接和类型查本人当前凭据下的各渠道副本，含失败记录。
-func ManagedSourceCopies(ctx context.Context, user, version int, source *SourceAsset) ([]*Asset, error) {
-	if user <= 0 || version <= 0 || source == nil || source.UserID != user || source.ID < 0 {
+// ManagedSourceCopies 查询本人当前凭据下的原件副本和同地址直传记录。channel 为零时返回所有已知渠道。
+func ManagedSourceCopies(ctx context.Context, user, version, channel int, source *SourceAsset) ([]*Asset, error) {
+	if user <= 0 || version <= 0 || source == nil || source.UserID != user || source.ID < 0 || channel < 0 ||
+		channel == ChannelServiceID || source.SourceURL == "" || !IsValidAssetType(source.AssetType) {
 		return nil, gorm.ErrRecordNotFound
 	}
 	query := DB.WithContext(ctx).Where("user_id = ? AND credential_version = ? AND model_service_id = ?", user, version, ChannelServiceID).
-		Where("channel_id > 0 AND channel_id <> ?", ChannelServiceID).Order("id DESC")
-	var assets []*Asset
+		Where("source_url = ? AND asset_type = ?", source.SourceURL, source.AssetType)
+	if channel > 0 {
+		query = query.Where("channel_id = ?", channel)
+	} else {
+		query = query.Where("channel_id > 0 AND channel_id <> ?", ChannelServiceID)
+	}
 	if source.ID > 0 {
-		err := query.Where("source_asset_id = ?", source.ID).Find(&assets).Error
-		return assets, err
+		query = query.Where("source_asset_id = ? OR source_asset_id IS NULL", source.ID)
+	} else {
+		query = query.Where("source_asset_id IS NULL")
 	}
-	if source.SourceURL == "" || source.AssetType == "" {
-		return nil, gorm.ErrRecordNotFound
-	}
-	err := query.Where("source_asset_id IS NULL AND source_url = ? AND asset_type = ?", source.SourceURL, source.AssetType).Find(&assets).Error
-	if err != nil {
+	var assets []*Asset
+	if err := query.Order("id DESC").Find(&assets).Error; err != nil {
 		return nil, err
 	}
+	// 数据库排序规则可能忽略大小写，必须逐字确认地址和类型。
 	exact := assets[:0]
 	for _, a := range assets {
 		if a.SourceURL == source.SourceURL && a.AssetType == source.AssetType {
@@ -332,4 +336,26 @@ func ManagedSourceCopies(ctx context.Context, user, version int, source *SourceA
 		}
 	}
 	return exact, nil
+}
+
+// FindManagedVideoCopy 仅匹配本人本凭据在预查渠道的同一素材。旧直传记录也可按完整地址和媒体类型复用。
+func FindManagedVideoCopy(ctx context.Context, user, version, channel int, source *SourceAsset) (*Asset, error) {
+	if channel <= 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	matches, err := ManagedSourceCopies(ctx, user, version, channel, source)
+	if err != nil {
+		return nil, err
+	}
+	// 优先用已通过的编号，其次才等待已有送审。
+	var best *Asset
+	for _, a := range matches {
+		if a.Status == AssetStatusActive {
+			return a, nil
+		}
+		if best == nil || best.Status == AssetStatusFailed && a.Status == AssetStatusPending {
+			best = a
+		}
+	}
+	return best, nil
 }

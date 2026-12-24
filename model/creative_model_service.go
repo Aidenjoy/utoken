@@ -359,7 +359,7 @@ func (channel channelRecord) videoConfig(userID, serviceID int) (modelclient.Con
 	}, nil
 }
 
-// CompatChannelConfig 按模型令牌的来源解析视频素材或统一渠道请求。导入令牌无法借用原站登录密钥。
+// CompatChannelConfig 为已验证目录的模型调用解析凭据，导入令牌无法借用原站登录密钥。
 func CompatChannelConfig(ctx context.Context, userID, serviceID, utokenID int, kind, name string) (modelclient.Config, error) {
 	if utokenID != 0 && name != "" {
 		// 调用方已核对本人实时目录。派发前再次匹配当前令牌，轮换期间禁止用其他 Key 提交。
@@ -370,6 +370,11 @@ func CompatChannelConfig(ctx context.Context, userID, serviceID, utokenID int, k
 		cfg.Model = name
 		return cfg, nil
 	}
+	return CompatCatalogConfig(ctx, userID, serviceID, utokenID, kind, name)
+}
+
+// CompatCatalogConfig 从令牌可见的目录校验型号并解析凭据。素材接口未经过生成请求的目录校验，必须走此入口。
+func CompatCatalogConfig(ctx context.Context, userID, serviceID, utokenID int, kind, name string) (modelclient.Config, error) {
 	var channel channelRecord
 	var err error
 	if utokenID != 0 {
@@ -380,7 +385,7 @@ func CompatChannelConfig(ctx context.Context, userID, serviceID, utokenID int, k
 	if err != nil {
 		return modelclient.Config{}, ErrChannelConfig
 	}
-	if name == "" && kind == modelclient.CategoryVideo {
+	if kind == modelclient.CategoryVideo && (name == "" || !channel.Managed()) {
 		return channel.videoConfig(userID, serviceID)
 	}
 	return channel.config(serviceID, kind, name)

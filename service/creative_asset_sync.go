@@ -27,14 +27,16 @@ var ErrCreativeAssetNotReady = errors.New("素材审核未完成或未通过")
 
 // creativeAssetEnvelope 保留业务码是否存在，以便严格校验托管协议并兼容旧个人服务。
 type creativeAssetEnvelope struct {
-	Code *int `json:"code"`
-	Data struct {
+	Code    *int   `json:"code"`
+	Message string `json:"message"`
+	Data    struct {
 		ID          string `json:"Id"`
 		ChannelID   int    `json:"ChannelId"`
 		Channel     int    `json:"channel_id"`
 		GroupID     string `json:"GroupId"`
 		ProjectName string `json:"ProjectName"`
 		Status      string `json:"Status"`
+		Smart       bool   `json:"Smart"`
 		URL         string `json:"URL"`
 	} `json:"data"`
 }
@@ -60,9 +62,10 @@ func PreflightAssetReview(ctx context.Context, cfg modelclient.Config) (*modelcl
 	return route, canRegisterAsset(route)
 }
 
-// canRegisterAsset 预估渠道不锁定上游。仅已绑定且支持上传的渠道可以新增或重审。
+// canRegisterAsset 仅在新增或重审时校验上传能力。未指定视频规格的旧送审入口仍要求绑定渠道。
 func canRegisterAsset(route *modelclient.VideoChannel) error {
-	if route == nil || route.Source != "bound" || route.BindingRequired || route.ChannelID <= 0 || route.ChannelID == model.ChannelServiceID {
+	if route == nil || route.ChannelID <= 0 || route.ChannelID == model.ChannelServiceID ||
+		route.Source != "bound" && (route.Source != "preview" || route.Resolution == "") {
 		return errReviewBinding
 	}
 	if !route.AssetUploadEnabled {
@@ -84,12 +87,53 @@ func SubmitCreativeAssetReview(ctx context.Context, userID int, cfg modelclient.
 	return registerCreativeAsset(ctx, userID, cfg, source, nil, "web", true)
 }
 
-// RegisterCompatAsset 只接受兼容接口已验证的直传链接，保留首次登记的客户端来源。
-func RegisterCompatAsset(ctx context.Context, cfg modelclient.Config, source *model.SourceAsset) (*model.Asset, error) {
-	if source == nil || source.ID != 0 {
+// VideoAssetTarget 只保存本次模型上传的凭据和预查结果，不跨请求缓存或接收客户端渠道号。
+type VideoAssetTarget struct {
+	cfg   modelclient.Config
+	route *modelclient.VideoChannel
+}
+
+// PreflightVideoAsset 在存储文件或登记地址前按正式视频规格预查。旧个人服务仍按原服务号上传。
+func PreflightVideoAsset(ctx context.Context, cfg modelclient.Config, resolution string) (*VideoAssetTarget, error) {
+	target := &VideoAssetTarget{cfg: cfg}
+	if cfg.ServiceID != model.ChannelServiceID {
+		return target, nil
+	}
+	spec := ChannelVideoRequest{Resolution: strings.ToLower(strings.TrimSpace(resolution))}
+	if cfg.CredentialVersion <= 0 || !modelclient.IsSeedanceModel(cfg.Model) || spec.NormalizeSpec() != nil {
+		return nil, modelclient.ErrVideoChannelPreflight
+	}
+	route, err := modelclient.PreflightVideoChannel(ctx, cfg, spec.Resolution)
+	if err != nil {
+		return nil, err
+	}
+	target.route = route
+	return target, nil
+}
+
+// ChannelID 返回对应的真实渠道号。个人服务直接使用服务号。
+func (target *VideoAssetTarget) ChannelID() int {
+	if target.route != nil {
+		return target.route.ChannelID
+	}
+	return target.cfg.ServiceID
+}
+
+// RegisterVideoModelAsset 为已有原件或直传地址执行一次模型预查和渠道登记。
+func RegisterVideoModelAsset(ctx context.Context, cfg modelclient.Config, source *model.SourceAsset, resolution, client string) (*model.Asset, error) {
+	target, err := PreflightVideoAsset(ctx, cfg, resolution)
+	if err != nil {
+		return nil, err
+	}
+	return target.Register(ctx, source, client)
+}
+
+// Register 在已预查的渠道复用或登记原件。独立上传可返回待审编号，生成时再等审核完成。
+func (target *VideoAssetTarget) Register(ctx context.Context, source *model.SourceAsset, client string) (*model.Asset, error) {
+	if source == nil || source.UserID <= 0 {
 		return nil, gorm.ErrRecordNotFound
 	}
-	return registerCreativeAsset(ctx, source.UserID, cfg, source, nil, "api", false)
+	return registerCreativeAsset(ctx, source.UserID, target.cfg, source, target.route, client, false)
 }
 
 var compatAssetUploads singleflight.Group
@@ -107,14 +151,21 @@ func registerCreativeAsset(ctx context.Context, userID int, cfg modelclient.Conf
 			model.ValidateAssetOwnerURL(userID, source.SourceURL) != nil {
 			return nil, errReviewSource
 		}
+		// 直传、手动送审和视频生成共用同一原件，避免按链接和编号并发重复上传。
+		if source.ID == 0 {
+			original, err := model.FindOwnedSourceByURL(ctx, userID, source.SourceURL, source.AssetType)
+			if err == nil {
+				source = original
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, err
+			}
+		}
 		if route == nil {
 			var err error
 			route, err = PreflightAssetReview(ctx, cfg)
-			if err != nil {
+			if route == nil {
 				return nil, err
 			}
-		} else if err := canRegisterAsset(route); err != nil {
-			return nil, err
 		}
 		channel = route.ChannelID
 	}
@@ -137,6 +188,19 @@ func registerCreativeAsset(ctx context.Context, userID int, cfg modelclient.Conf
 		}
 	}
 	value, err, _ := compatAssetUploads.Do(key, func() (any, error) {
+		if cfg.ServiceID == model.ChannelServiceID {
+			asset, err := model.FindManagedVideoCopy(ctx, userID, cfg.CredentialVersion, channel, source)
+			if err != nil || asset != nil && (!manual || asset.Status != model.AssetStatusFailed) {
+				return asset, err
+			}
+			if err := canRegisterAsset(route); err != nil {
+				return nil, err
+			}
+			if source.ID == 0 {
+				// 直传记录已按本凭据和链接查重，提交后仍会在事务内复核。
+				return uploadCreativeAsset(ctx, userID, cfg, route, source, client, nil)
+			}
+		}
 		var existing *model.Asset
 		var err error
 		switch {
@@ -148,7 +212,7 @@ func registerCreativeAsset(ctx context.Context, userID int, cfg modelclient.Conf
 			existing, err = model.GetAssetBySourceAndChannel(source.ID, channel)
 		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return uploadCreativeAsset(ctx, userID, cfg, channel, source, client, nil)
+			return uploadCreativeAsset(ctx, userID, cfg, route, source, client, nil)
 		}
 		if err != nil {
 			return nil, err
@@ -162,12 +226,12 @@ func registerCreativeAsset(ctx context.Context, userID int, cfg modelclient.Conf
 		// 步骤3。普通生成复用待审记录。原件的凭据发生变化或被拒绝时仅允许主动重审。
 		changed := existing.CredentialVersion != cfg.CredentialVersion
 		if manual && (changed || existing.Status == model.AssetStatusFailed) {
-			return uploadCreativeAsset(ctx, userID, cfg, channel, source, client, existing)
+			return uploadCreativeAsset(ctx, userID, cfg, route, source, client, existing)
 		}
 		if changed {
 			return nil, errReviewCredential
 		}
-		if source.ID > 0 && !manual && existing.Status == model.AssetStatusPending {
+		if source.ID > 0 && !manual && existing.Status == model.AssetStatusPending && cfg.ServiceID != model.ChannelServiceID {
 			return RefreshCreativeChannelAsset(ctx, cfg, existing)
 		}
 		return existing, nil
@@ -190,29 +254,59 @@ func CreativeAssetPath(cfg modelclient.Config) string {
 	return "/api/assets/"
 }
 
-// uploadCreativeAsset 使用视频凭据登记素材，取得有效上游编号后才落库或替换指定的旧审核记录。
-func uploadCreativeAsset(ctx context.Context, userID int, cfg modelclient.Config, channel int, source *model.SourceAsset, client string, previous *model.Asset) (*model.Asset, error) {
+// uploadCreativeAsset 将同一份预查结果用于登记与回包核对。只在确认上游编号和渠道归属后写入副本。
+func uploadCreativeAsset(ctx context.Context, userID int, cfg modelclient.Config, route *modelclient.VideoChannel, source *model.SourceAsset, client string, previous *model.Asset) (*model.Asset, error) {
+	// 步骤1。个人服务保留三字段协议。托管渠道只携带服务端查到的渠道信息。
+	channel := cfg.ServiceID
+	request := struct {
+		URL        string  `json:"url"`
+		AssetType  string  `json:"asset_type"`
+		Name       string  `json:"name"`
+		Model      *string `json:"model,omitempty"`
+		Resolution *string `json:"resolution,omitempty"`
+		ChannelID  *int    `json:"channel_id,omitempty"`
+	}{URL: source.SourceURL, AssetType: source.AssetType, Name: source.Name}
+	if route != nil {
+		channel = route.ChannelID
+		request.Model, request.ChannelID = &route.Model, &route.ChannelID
+		if route.Resolution != "" {
+			request.Resolution = &route.Resolution
+		}
+	}
 	var response creativeAssetEnvelope
-	err := modelclient.PostJSON(ctx, cfg, CreativeAssetPath(cfg)+"upload", map[string]string{
-		"url": source.SourceURL, "asset_type": source.AssetType, "name": source.Name,
-	}, &response, "")
+	err := modelclient.PostJSON(ctx, cfg, CreativeAssetPath(cfg)+"upload", request, &response, "")
 	if err != nil {
 		if cfg.ServiceID == model.ChannelServiceID {
 			return nil, errReviewUpload
 		}
 		return nil, err
 	}
-	if !response.accepted(cfg.ServiceID, channel) || len(response.Data.ID) > 191 || !upstreamAssetID.MatchString(response.Data.ID) {
+	// 步骤2。预估本身不能证明上传归属，不能将上游原件 ID 当作已送审的渠道编号。
+	if route != nil && route.BindingRequired && response.Code != nil && *response.Code != 0 && strings.Contains(response.Message, "未绑定渠道") {
+		return nil, errReviewBinding
+	}
+	if !response.accepted(cfg.ServiceID, channel) || len(response.Data.ID) > 191 || !upstreamAssetID.MatchString(response.Data.ID) ||
+		route != nil && (response.Data.Smart || IsCreativeSourceRef(response.Data.ID)) {
 		if cfg.ServiceID == model.ChannelServiceID {
 			return nil, errReviewUpload
 		}
 		return nil, errors.New("模型服务未返回有效素材编号")
 	}
+	if route != nil && route.Source == "preview" && response.Data.ChannelID != channel && response.Data.Channel != channel {
+		return nil, errReviewChannel
+	}
+	// 步骤3。上传已明确返回审核结果时直接保存，否则由状态查询确认。
 	a := &model.Asset{UserID: userID, ChannelID: channel, CredentialVersion: cfg.CredentialVersion,
 		AssetID: response.Data.ID, Name: source.Name, AssetType: source.AssetType,
 		Status: model.AssetStatusPending, SourceURL: source.SourceURL, GroupID: response.Data.GroupID, ProjectName: response.Data.ProjectName}
 	if cfg.ServiceID == model.ChannelServiceID {
 		a.ModelServiceID = cfg.ServiceID
+		switch strings.ToLower(strings.TrimSpace(response.Data.Status)) {
+		case "active":
+			a.Status = model.AssetStatusActive
+		case "failed", "error", "expired":
+			a.Status = model.AssetStatusFailed
+		}
 	}
 	if source.ID > 0 {
 		a.SourceAssetId = &source.ID
@@ -230,8 +324,7 @@ func uploadCreativeAsset(ctx context.Context, userID int, cfg modelclient.Config
 	return a, nil
 }
 
-// RefreshCreativeChannelAsset retrieves current review status from the service
-// account that registered the copy.
+// RefreshCreativeChannelAsset 用原凭据查询登记的审核编号，仅将本渠道的有效结果写回待审记录。
 func RefreshCreativeChannelAsset(ctx context.Context, cfg modelclient.Config, a *model.Asset) (*model.Asset, error) {
 	if strings.HasSuffix(cfg.BaseURL, "/v1") {
 		cfg.BaseURL = strings.TrimSuffix(cfg.BaseURL, "/v1")
@@ -247,7 +340,8 @@ func RefreshCreativeChannelAsset(ctx context.Context, cfg modelclient.Config, a 
 		}
 		return nil, err
 	}
-	if !response.accepted(cfg.ServiceID, a.ChannelID) || (response.Data.ID != "" && response.Data.ID != a.AssetID) {
+	if !response.accepted(cfg.ServiceID, a.ChannelID) || response.Data.ID != "" && response.Data.ID != a.AssetID ||
+		cfg.ServiceID == model.ChannelServiceID && (response.Data.Smart || strings.TrimSpace(response.Data.Status) == "") {
 		return nil, errReviewQuery
 	}
 	status := model.AssetStatusPending
@@ -295,7 +389,7 @@ func ResolveCreativeVideoAssets(ctx context.Context, userID int, cfg modelclient
 				asset, resolveErr = RegisterCreativeChannelAsset(ctx, userID, cfg, source)
 			}
 		} else {
-			asset, resolveErr = OwnedVideoAsset(ctx, userID, cfg, ref)
+			asset, resolveErr = OwnedVideoAsset(ctx, userID, cfg, ref, nil)
 		}
 		if resolveErr != nil {
 			return raw
@@ -319,9 +413,8 @@ func IsCreativeSourceRef(ref string) bool {
 	return sourceAssetURI.FindString("asset://"+ref) == "asset://"+ref
 }
 
-// OwnedVideoAsset only accepts the caller's service and current credential.
-// Independent Ark assets require an explicit video-service mapping.
-func OwnedVideoAsset(ctx context.Context, userID int, cfg modelclient.Config, ref string) (*model.Asset, error) {
+// OwnedVideoAsset 核验本人当前凭据的审批号。带模型查询只认预查渠道，独立方舟沿用显式服务映射。
+func OwnedVideoAsset(ctx context.Context, userID int, cfg modelclient.Config, ref string, target *VideoAssetTarget) (*model.Asset, error) {
 	if !upstreamAssetID.MatchString(ref) || len(ref) > 191 {
 		return nil, gorm.ErrRecordNotFound
 	}
@@ -333,14 +426,22 @@ func OwnedVideoAsset(ctx context.Context, userID int, cfg modelclient.Config, re
 		if len(assets) == 0 {
 			return nil, gorm.ErrRecordNotFound
 		}
-		// 裸编号可能在多个渠道重复。绑定时按实际渠道查，未绑定时只接受唯一且可确认的归属。
-		route, err := PreflightAssetReview(ctx, cfg)
-		if route == nil {
-			return nil, err
+		// 无型号轮询沿用原绑定规则，通用 Key 只能查有唯一归属的历史编号。
+		channel := 0
+		if target != nil {
+			channel = target.ChannelID()
+		} else {
+			route, err := PreflightAssetReview(ctx, cfg)
+			if route == nil {
+				return nil, err
+			}
+			if route.Source == "bound" {
+				channel = route.ChannelID
+			}
 		}
 		var a *model.Asset
 		for _, row := range assets {
-			if row.VideoChannelID() == 0 || route.Source == "bound" && row.ChannelID != route.ChannelID {
+			if row.VideoChannelID() == 0 || channel != 0 && row.ChannelID != channel {
 				continue
 			}
 			if a != nil {

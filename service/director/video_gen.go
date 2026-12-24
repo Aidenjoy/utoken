@@ -27,6 +27,8 @@ type VideoGenerationService struct{}
 // 云大师任务号用于查询和取消的单个路径段，长度不能超过已存任务号列。
 var channelTaskID = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,190}$`)
 var errVideoInput = errors.New("视频参数或引用素材无效")
+var errVideoSubmissionStopped = errors.New("视频任务已不处于待提交状态")
+var errVideoSubmissionCheck = errors.New("无法确认视频任务状态，未提交")
 
 // SubmitVideoTask 按服务版本选择协议并仅提交一次。排队期间渠道发生换钥时拒绝过期的新提交。
 func (s *VideoGenerationService) SubmitVideoTask(cfg directorCallConfig, req VideoGenRequest) (string, error) {
@@ -550,18 +552,14 @@ func (s *VideoGenerationService) SubmitStoryboardVideo(userID, storyboardID int,
 		go func(genID int) {
 			acquireVideoSlot()
 			defer releaseVideoSlot()
-			// 排队期间任务可能已取消，发送前复核本地状态，禁止自动重提。
-			var pending model.DirectorVideoGeneration
-			probe := model.DB.Select("id").Where("id=? AND user_id=? AND status=? AND submission_status=?", genID, userID, model.DirectorGenStatusProcessing, model.SubmissionDispatching).Limit(1).Find(&pending)
-			if probe.Error != nil {
-				markVideoGenFailed(genID, errors.New("无法确认排队状态，未提交"))
-				return
-			}
-			if pending.ID == 0 {
-				return
-			}
 			submitCfg := cfg
+			submitCfg.VideoGenerationID = genID
 			submitCfg.VideoSubmission = fmt.Sprintf("director:%d:0", genID)
+			// 步骤4。排队期间任务可能已取消，送审素材前先核对任务状态。
+			if err := submitCfg.checkVideoSubmission(context.Background()); err != nil {
+				markVideoSubmissionFailed(genID, err)
+				return
+			}
 			taskID, subErr := s.SubmitVideoTask(submitCfg, VideoGenRequest{
 				Prompt:          prompt,
 				FirstFrameURL:   reqFirstURL,
@@ -646,12 +644,15 @@ func markVideoGenFailed(genID int, err error) {
 	})
 }
 
-// markVideoSubmissionFailed 区分本地参数错误、外部明确拒绝与受理状态未知。
+// markVideoSubmissionFailed 保留已取消或已受理的状态，区分本地校验失败、外部明确拒绝与受理状态未知。
 // 明确拒绝（HTTP 错误响应）不会产生外部任务，直接失败；
 // 网络中断/超时等未知状态保留 unknown 记录并提示核查，禁止自动重提。
 func markVideoSubmissionFailed(genID int, err error) {
+	if errors.Is(err, errVideoSubmissionStopped) {
+		return
+	}
 	var upstream *modelclient.UpstreamError
-	if errors.Is(err, errVideoInput) || errors.As(err, &upstream) {
+	if errors.Is(err, errVideoInput) || errors.Is(err, errVideoSubmissionCheck) || errors.As(err, &upstream) {
 		markVideoGenFailed(genID, err)
 		return
 	}
@@ -681,4 +682,20 @@ func friendlyAIError(msg string) string {
 		return "输入内容未通过平台内容审核，请调整提示词或图片后重试"
 	}
 	return msg
+}
+
+// checkVideoSubmission 按本地任务号和用户复核派发资格，区分状态已变化和查询失败，均禁止继续提交。
+func (cfg directorCallConfig) checkVideoSubmission(ctx context.Context) error {
+	var pending model.DirectorVideoGeneration
+	probe := model.DB.WithContext(ctx).Select("id").
+		Where("id=? AND user_id=? AND status=? AND submission_status=?", cfg.VideoGenerationID, cfg.UserID, model.DirectorGenStatusProcessing, model.SubmissionDispatching).
+		Limit(1).Find(&pending)
+	if probe.Error != nil {
+		common.SysError(fmt.Sprintf("云导演视频提交状态查询失败: genId=%d, error=%T", cfg.VideoGenerationID, probe.Error))
+		return errVideoSubmissionCheck
+	}
+	if pending.ID == 0 {
+		return errVideoSubmissionStopped
+	}
+	return nil
 }

@@ -6,22 +6,30 @@
 
 | 接口 | 行为 |
 | --- | --- |
-| `POST /pg/source-assets/upload?view=originals` | 表单上传图片、视频或音频至 TOS，返回本人原件。上传成功只代表原件已保存。 |
+| `POST /pg/source-assets/upload?view=originals` | 表单上传图片、视频或音频至 TOS。不带 `model` 时原件直接可用。普通网页和获完整授权的桌面会话可加 `model`、`resolution`，先预查再上传，返回原件及 `review`（`channel_id`、`asset_id`、`status`）。送审失败时保留已上传的原件，错误响应含 `asset`。 |
 | `GET /pg/source-assets?view=originals` | 按 `asset_type`、`keyword` 和 `start_idx` 查询，每页 24 条，返回 `assets` 和 `total`。旧原件缺少引用时使用 `yun-编号`。不带视图参数的上传和列表保留旧响应。 |
-| `POST /pg/virtual-assets` | 传 `source_asset_id`，或传 `url`、`asset_type` 和可选的 `name`。后台按当前视频型号预查绑定，使用同一凭据向上游 `/v1/api/assets/upload` 登记，返回 `channel_id`、`asset_id`、`status`。 |
+| `POST /pg/virtual-assets` | 传 `source_asset_id`，或传 `url`、`asset_type` 和可选的 `name`。后台按当前视频型号预查渠道，使用同一凭据向上游 `/v1/api/assets/upload` 登记，返回 `channel_id`、`asset_id`、`status`。 |
 | `GET /pg/virtual-assets` | 按 `start_idx` 每次取 100 条，或按 `source_asset_id` 查本人原件的各渠道副本。每页预查一次。只有当前绑定渠道存在同版待审或已通过副本时才返回 `already_submitted=true`。无法新增时返回 `review_message`，历史记录仍可查看。 |
 | `DELETE /pg/assets/:id`、`DELETE /pg/source-assets/:id` | 分别使用副本和原件的本地管理编号。先解除引用再移除原件。不会清除 TOS 文件。 |
 
 - 新网页视图的管理编号 `id` 为十进制字符串。送审接受字符串或数字。复制方舟素材时使用 `asset://` 加上游 `asset_id`，要求 `usable=true` 且 `status=active`。独立签名的桌面方舟操作仍走原接口。
 - 后台每 30 秒按编号轮转最多 100 条待审副本，使用登记渠道和凭证版本查询。已通过或待审的同版副本重复提交直接复用。失败或换钥后可手动重审，收到有效上游编号后在事务中替换同一原件的旧渠道副本，保留原件。自动生成不会重新提交失败项。
 
+### 素材入库和按模型上传
+
+- `POST /v1/api/assets/upload` 使用视频权限的 Bearer 令牌，JSON 传 `url`、`asset_type`（Image、Video 或 Audio）、可选的 `name`。受管服务不传 `model` 时只登记原件，按本人、完整地址和类型复用已有原件，返回 `data.Smart=true`、`data.Status=Active` 和原件引用 `data.Id`。将 `asset://` 与该引用拼接即可用来请求视频。
+- 上传时指定 `model` 和可选的 `resolution`（默认 `720p`），服务端核验型号权限和目录，再查渠道。返回 `data.ChannelId`、`data.Id`（上游审批编号）和 `data.Status`。单独上传可返回 Pending，视频生成会等待它转为 Active。原件与渠道编号含义不同，二者均可在本站视频接口中引用。
+- `GET /v1/api/assets/:id` 查询原件时不带型号返回本地原件状态。通用令牌还可在 `Channels` 读取当前凭据下的渠道快照。指定 `model` 和可选的 `resolution` 时只看对应渠道，缺少该渠道副本时返回 Pending，查询不创建副本。直接查询审批编号仍返回真实审核状态。
+- `POST /pg/assets/upload` 不指定型号和服务时只登记原件，指定型号时按预查渠道登记。仅指定 `channel_id` 的旧服务直传与 `POST /pg/virtual-assets` 主动送审仍是显式渠道操作。`POST /pg/source-assets/ensure` 接收 `source_asset_id`、`model` 和可选的 `resolution`，可直接复用已有审核。
+- 原件可用表示已入库，不构成上游审核通过。旧个人模型服务沿用原上传和查询协议。
+
 ### Seedance 视频与素材归属
 
 1. 云导演及兼容接口按本次请求的真实型号、分辨率和统一凭据请求上游 `GET /api/video/channel`。即使是纯文本生成也预查。客户端无需传渠道号，不缓存上一次生成的预查结果。
-2. 处理本人库的 `asset://yun-编号`、稳定引用、已登记的审批编号，以及唯一匹配本人有效原件的完整媒体 URL。匹配区分类型、大小写和查询参数。普通外链和内联文件保留原协议。
-3. `bound` 只使用绑定渠道的审批。缺少对应记录且允许上传时自动登记。审核中、失败、查询失败均不向上游创建视频任务。已拒绝的副本须主动重审。需要新增审批时，必须绑定渠道且开启素材上传。
-4. `preview` 允许使用已有审批，所有引用必须能匹配同一真实渠道。预估结果不能给历史记录补归属。网页中 `channel_id=0` 表示渠道未知，不能复制为现用审批。
-5. 兼容接口在生成前明确拦截时返回 `request_failed` 和可展示提示，已冻结积分按失败路径释放。同一幂等键只回放原结果。确认审核通过后，请使用新的 `Idempotency-Key` 发起生成。受理情况未知时仍查原任务，禁止盲目重发。
+2. 支持本人原件的 `asset://yun-编号`、稳定引用、已登记的审批编号、可唯一识别原件的完整媒体地址和已登记的直传链接。匹配区分类型、大小写和查询参数。普通外链和内联文件保留原协议。
+3. 本次 `bound` 或 `preview` 只使用预查返回的渠道。本人同凭据、同渠道已通过的编号直接复用，待审编号不重传。不同渠道的引用回到原件重新匹配，不混用其他渠道的审批。缺少副本时才检查上传能力，已拒绝的副本须主动重审。
+4. 上传使用正式视频凭据及服务端预查得到的 `model`、`resolution` 和 `channel_id`。预估渠道须由上传回包明确确认。当前原站 `yunb` 的上传接口要求 Key 绑定渠道，未绑定的通用 Key 可预查、复用已有审批，新增送审会被原站拒绝，此时不创建视频。
+5. 同一次请求先登记缺失素材，再每 3 秒轮询尚未通过的副本，首次立即查询。整批最多等待 5 分钟并受原请求超时限制。全部通过后自动用对应审批编号提交一次视频。审核失败、超时或预查异常时不创建视频，已冻结积分按失败路径释放。同一幂等键只回放当前状态或已存结果。已明确失败后重试才使用新键。受理未知时查原任务，禁止盲目重发。
 6. 删除副本时按本地服务核对在途任务。仅当原凭据和当前绑定渠道均匹配时才请求远端删除。其他渠道、已换凭据或渠道未知的历史记录只移除指定的本地登记，不删除原件。
 
 ## 源码对照
@@ -38,7 +46,7 @@
 |GET /api/director/scene/list|E|同上，按本人和项目过滤 director_scenes。|
 |GET /api/director/prop/list|E|同上，按本人和项目过滤 director_props。|
 |GET /api/prompt/|C|源 prompt-router → UserAuth 与组织上下文 → GetPromptTemplates → prompt_templates，按 keyword、tag、visibility、scope 和 p、page_size/ps/size 返回分页。目标无组织授权，保留公开、本人私有视角。|
-|POST /v1/api/assets/upload|B/E|源 TokenAuth 验证视频令牌，强制使用绑定渠道。目标由本地令牌确定用户和视频服务，沿用 RegisterCreativeChannelAsset。入参 url、asset_type、name，返回 code/message/data。|
+|POST /v1/api/assets/upload|B/E|源 TokenAuth 验证视频令牌，强制使用绑定渠道。目标由本地令牌确定用户和视频服务，受管服务按是否指定型号区分原件和渠道上传，返回 code/message/data。|
 |GET /v1/api/assets/:id|B|源 RelayGetAsset → assets，支持历史 yun-N、asset-时间-smNNN 引用与渠道上游 ID。目标复用本人原件、副本和 RefreshCreativeChannelAsset。|
 |POST /api/desktop-auth/ark/action|C/E|源 DesktopBalanceAuth、ConversationAuth、DesktopArkAssetRequest → RelayArkAssetAction，版本 2024-01-01，10 个 Action。目标已有 assets、asset_groups 及过滤/游标方法，缺 Ark 签名、请求分发与授权衔接，不引入旧网关渠道或计费表。|
 

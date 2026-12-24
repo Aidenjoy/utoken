@@ -15,6 +15,7 @@ import (
 
 // directorCallConfig 保存本次创作的服务、实际模型和对应版本凭证，仅限服务端使用。
 type directorCallConfig struct {
+	VideoGenerationID int
 	VideoSubmission   string
 	UserID            int
 	ServiceID         int
@@ -51,13 +52,14 @@ func getDirectorConfig(userID int, serviceType string) (directorCallConfig, erro
 	}, nil
 }
 
-// relayPost 发送模型请求，视频的两种协议都要先校验素材归属和当前凭证下的审核状态。
+// relayPost 校验视频素材归属和审核状态，受管视频在等待结束后复核本地任务，再按原幂等键提交。
 func relayPost(cfg directorCallConfig, path string, body any, out any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), modelclient.Timeout())
 	defer cancel()
 	var resolvedBody json.RawMessage
 	var err error
 	if path == service.ChannelVideoPath || path == "/v1/video/generations" {
+		// 步骤1。使用本次生成的模型和凭据解析素材，待审期间不发送视频请求。
 		resolvedBody, err = service.ResolveCreativeVideoAssets(ctx, cfg.UserID, cfg.external(), body)
 		if err != nil {
 			// 预查或审批失败时尚未发送生成任务。受管渠道只允许本站审核提示写入可见的任务记录。
@@ -68,6 +70,12 @@ func relayPost(cfg directorCallConfig, path string, body any, out any) error {
 				return errVideoInput
 			}
 			return fmt.Errorf("%w（%w）", errVideoInput, err)
+		}
+		// 步骤2。审核期间用户可能已取消任务，发出生成请求前再次核对。
+		if cfg.ServiceID == model.ChannelServiceID {
+			if err := cfg.checkVideoSubmission(ctx); err != nil {
+				return err
+			}
 		}
 	} else {
 		resolvedBody, err = service.ResolveSourceAssetURLs(body, cfg.UserID)

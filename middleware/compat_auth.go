@@ -104,6 +104,7 @@ func compatAuthenticate(c *gin.Context, kind string, credentialID int64, owner i
 	}
 	// 桌面派生 Cookie 不携带可自行修改的权限，工作台每次按原授权记录判断是否允许扣分。
 	if kind == "desktop" {
+		c.Set("creative_session", identity.CreativeSession)
 		c.Set("desktop_canvas_consent", identity.CreativeSession && identity.AllowPoints)
 		// 历史桌面凭证也可能有绑定，只允许已授权本人原站 Key 的会话查询原站钱包。
 		if identity.CreativeSession && identity.UtokenUserID > 0 {
@@ -236,6 +237,12 @@ func CompatUtokenKeyID(c *gin.Context) int {
 		return *row.TokenID
 	}
 	return 0
+}
+
+// CompatLibraryKey 判断令牌是否已获完整视频素材权限。受型号限制的令牌仍须经过目录和白名单校验。
+func CompatLibraryKey(c *gin.Context) bool {
+	row := compatScope(c)
+	return row != nil && CompatKindAllowed(c, "video") && row.VideoModel == "" && row.ModelLimits == ""
 }
 
 // CompatKindAllowed 校验目录、任务和模型的真实能力。仅旧导入令牌的空类型兼容所有已支持模态。
