@@ -16,6 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+export function isPlavoMarketingRoute(pathname: string): boolean {
+  const normalized = pathname.replace(/\/+$/, '') || '/'
+  return normalized === '/' || normalized === '/workflow'
+}
+
+// 首页和工作流页维护独立标题，后台改名不覆盖这些页面的文案。
+export function applySystemTitle(name: string) {
+  if (isPlavoMarketingRoute(window.location.pathname)) return
+  document.title = name
+  document.querySelector('meta[name="title"]')?.setAttribute('content', name)
+}
+
 export function applyFaviconToDom(url: string) {
   if (typeof document === 'undefined' || !url) return
   try {

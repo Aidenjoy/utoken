@@ -35,6 +35,13 @@ func OperationWrite(action string) gin.HandlerFunc {
 		var data any
 		var err error
 		switch action {
+		case "site":
+			var in model.SiteNameChange
+			if common.DecodeJson(c.Request.Body, &in) != nil {
+				common.ApiError(c, model.ErrOperation)
+				return
+			}
+			data, err = model.SaveSiteName(ctx, actor, in)
 		case "settings", "risk", "role":
 			var in model.PolicyChange
 			if common.DecodeJson(c.Request.Body, &in) != nil {
@@ -203,6 +210,8 @@ func OperationRead(resource string, self bool) gin.HandlerFunc {
 			data, err = model.AccountSummary(ctx, uid, c.GetInt("id"))
 		case "overview":
 			data, err = model.Overview(ctx)
+		case "site":
+			data, err = model.ReadSiteName(db)
 		case "settings":
 			var cfg model.OperationConfig
 			err = cfg.Load(db)

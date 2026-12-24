@@ -64,6 +64,12 @@ export function OperationReviewDialog({
       })
       if (verb === 'grant') add('ExpiresAt', body.expires_at ?? 0)
     }
+  } else if (action === 'site') {
+    rows.push({
+      label: t('Site name'),
+      before: String(body.Previous),
+      value: String(body.Name),
+    })
   } else if (body.Settings) {
     rows.push(...changeRows(previous ?? {}, body.Settings as Row))
   } else if (action === 'role') {

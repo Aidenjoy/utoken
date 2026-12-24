@@ -2,11 +2,15 @@ package model
 
 import (
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/config"
 )
+
+// 防止定时同步读取的旧快照覆盖刚提交的站点名称。读取站点信息不等待数据库。
+var optionSyncMu sync.Mutex
 
 // Option 保存创作平台的站点级配置。
 // 支付及上游渠道配置单独加密读取，不参与通用站点配置的加载。
@@ -18,7 +22,7 @@ type Option struct {
 func InitOptionMap() {
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = map[string]string{
-		"SystemName":              common.SystemName,
+		siteNameOption:            common.SystemName,
 		"Logo":                    common.Logo,
 		"Footer":                  common.Footer,
 		"PasswordLoginEnabled":    strconv.FormatBool(common.PasswordLoginEnabled),
@@ -31,6 +35,8 @@ func InitOptionMap() {
 }
 
 func loadOptionsFromDatabase() {
+	optionSyncMu.Lock()
+	defer optionSyncMu.Unlock()
 	var options []Option
 	if err := DB.Not(&Option{Key: epayOption}).Not(&Option{Key: channelOption}).Find(&options).Error; err != nil {
 		common.SysError("failed to load options: " + err.Error())
@@ -60,7 +66,7 @@ func applyOptions() {
 			}
 		}
 	}
-	apply("SystemName", func(v string) { common.SystemName = v })
+	apply(siteNameOption, func(v string) { common.SystemName = v })
 	apply("Logo", func(v string) { common.Logo = v })
 	apply("Footer", func(v string) { common.Footer = v })
 	applyBool("PasswordLoginEnabled", func(v bool) { common.PasswordLoginEnabled = v })
