@@ -59,18 +59,14 @@ func DesktopBalance(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "server_error"})
 		return
 	}
-	factor := 1.0
-	if operation_setting.GetQuotaDisplayType() != operation_setting.QuotaDisplayTypeTokens {
-		if common.QuotaPerUnit <= 0 {
-			common.SysError("desktop balance invalid quota_per_unit")
-			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "server_error"})
-			return
-		}
-		factor = operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate) / common.QuotaPerUnit
+	factor, displayType, ok := desktopBalanceRate()
+	if !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "server_error"})
+		return
 	}
 	response := DesktopBalanceResponse{
 		UserID: user.Id, WalletBalance: float64(user.Quota) * factor, WalletQuota: user.Quota,
-		QuotaDisplayType: operation_setting.GetQuotaDisplayType(),
+		QuotaDisplayType: displayType,
 		Subscriptions:    make([]DesktopSubscriptionBalance, 0, len(subscriptions)),
 	}
 	for _, summary := range subscriptions {
@@ -86,4 +82,17 @@ func DesktopBalance(c *gin.Context) {
 		})
 	}
 	common.ApiSuccess(c, response)
+}
+
+// desktopBalanceRate 为桌面和创作站提供相同的每额度展示值及单位，配置无效时拒绝换算。
+func desktopBalanceRate() (float64, string, bool) {
+	displayType := operation_setting.GetQuotaDisplayType()
+	if displayType == operation_setting.QuotaDisplayTypeTokens {
+		return 1, displayType, true
+	}
+	if common.QuotaPerUnit <= 0 {
+		common.SysError("desktop balance invalid quota_per_unit")
+		return 0, "", false
+	}
+	return operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate) / common.QuotaPerUnit, displayType, true
 }

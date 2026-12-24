@@ -101,6 +101,14 @@ func GlobalAPIRateLimit() func(c *gin.Context) {
 	return defNext
 }
 
+// CreativeBalanceRateLimit 沿用 API 限额，单独统计创作站出口 IP 的余额查询，避免挤占网页登录额度。
+func CreativeBalanceRateLimit() func(c *gin.Context) {
+	if common.GlobalApiRateLimitEnable {
+		return rateLimitFactory(common.GlobalApiRateLimitNum, common.GlobalApiRateLimitDuration, "CB")
+	}
+	return defNext
+}
+
 func CriticalRateLimit() func(c *gin.Context) {
 	if common.CriticalRateLimitEnable {
 		return rateLimitFactory(common.CriticalRateLimitNum, common.CriticalRateLimitDuration, "CT")
