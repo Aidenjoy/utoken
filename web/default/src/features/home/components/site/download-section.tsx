@@ -27,6 +27,8 @@ import {
 import { DOWNLOAD_SECTION, INSTALL_TIPS } from './content'
 import { Reveal } from './reveal'
 
+import './long-page.css'
+
 type DownloadSectionProps = {
   /** /downloads.json 解析结果，按平台键索引 */
   byKey: Partial<Record<DownloadTargetKey, DownloadEntry>>

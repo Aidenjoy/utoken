@@ -20,6 +20,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import { z } from 'zod'
 
 import { authSearchSchema } from '@/features/auth/constants'
+import { getDesktopAuthorizationPath } from '@/features/auth/lib/desktop-authorization'
 import { rememberInvite } from '@/features/auth/lib/storage'
 import { SignIn } from '@/features/auth/sign-in'
 import { postLoginPath } from '@/lib/app-mode'
@@ -34,10 +35,8 @@ export const Route = createFileRoute('/(auth)/sign-in')({
     rememberInvite(search.invite)
     const { auth } = useAuthStore.getState()
 
-    // 如果已经有用户信息，说明已登录
-    if (auth.user) {
-      // 优先使用 redirect 参数（用户之前想去的地方）
-      // 否则跳转到当前模式的工作台
+    // 桌面授权允许重新选择账号，不能被浏览器中缓存的旧身份直接送回工作台。
+    if (auth.user && !getDesktopAuthorizationPath(search.redirect)) {
       throw redirect({ to: postLoginPath(search.redirect) })
     }
   },

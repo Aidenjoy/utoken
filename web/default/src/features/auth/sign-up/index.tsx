@@ -19,13 +19,14 @@ For commercial licensing, please contact support@quantumnous.com
 import { Link, useSearch } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
+import { getDesktopAuthorizationPath } from '@/features/auth/lib/desktop-authorization'
 import { canRegister } from '@/features/auth/lib/validation'
 import { useStatus } from '@/hooks/use-status'
 
 import { AuthLayout } from '../auth-layout'
-import { TermsFooter } from '../components/terms-footer'
 import { SignUpForm } from './components/sign-up-form'
 
+/** 注册页沿用本次登录的回跳目标，支持返回尚未确认的桌面授权。 */
 export function SignUp() {
   const { t } = useTranslation()
   const { redirect } = useSearch({ from: '/(auth)/sign-up' })
@@ -33,40 +34,33 @@ export function SignUp() {
   const enabled = canRegister(status)
 
   return (
-    <AuthLayout>
-      <div className='w-full space-y-8'>
-        <div className='space-y-2'>
-          <h2 className='text-center text-2xl font-semibold tracking-tight sm:text-left'>
-            {t('Create a local account')}
-          </h2>
-          <p className='text-muted-foreground text-left text-sm sm:text-base'>
-            {t('Already have an account?')}{' '}
-            <Link
-              to='/sign-in'
-              search={{ redirect, provider: 'local' }}
-              className='hover:text-primary font-medium underline underline-offset-4'
-            >
-              {t('Sign in')}
-            </Link>
-          </p>
-        </div>
+    <AuthLayout authorizationPath={getDesktopAuthorizationPath(redirect)}>
+      <h1 className='pl-auth__title'>{t('Create a local account')}</h1>
+      <p className='pl-auth__lead'>
+        {t('Already have an account?')}{' '}
+        <Link
+          to='/sign-in'
+          search={{ redirect, provider: 'local' }}
+          className='text-primary font-semibold underline-offset-4 hover:underline'
+        >
+          {t('Sign in')}
+        </Link>
+      </p>
 
-        {enabled ? (
-          <SignUpForm redirectTo={redirect} />
-        ) : (
-          <p className='text-muted-foreground text-sm' role='status'>
-            {loading ? t('Loading...') : t('Registration is currently closed.')}
-          </p>
-        )}
+      {enabled ? (
+        <SignUpForm redirectTo={redirect} />
+      ) : (
+        <p className='text-muted-foreground text-sm' role='status'>
+          {loading ? t('Loading...') : t('Registration is currently closed.')}
+        </p>
+      )}
 
-        {enabled && (
-          <TermsFooter
-            variant='sign-up'
-            status={status}
-            className='text-center'
-          />
-        )}
-      </div>
+      <Link
+        to='/about'
+        className='text-muted-foreground hover:text-primary mx-auto mt-6 block w-fit text-xs'
+      >
+        {t('Open source licenses')}
+      </Link>
     </AuthLayout>
   )
 }

@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Eye, EyeOff } from 'lucide-react'
 import * as React from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { cn } from '@/lib/utils'
 
@@ -31,12 +32,14 @@ type PasswordInputProps = Omit<
   ref?: React.Ref<HTMLInputElement>
 }
 
+/** 密码输入框保留原生填充行为，并为显隐按钮提供本地化的无障碍名称。 */
 export function PasswordInput({
   className,
   disabled,
   ref,
   ...props
 }: PasswordInputProps) {
+  const { t } = useTranslation()
   const [showPassword, setShowPassword] = React.useState(false)
 
   return (
@@ -56,7 +59,7 @@ export function PasswordInput({
         className='text-muted-foreground absolute inset-y-0 end-0 z-10 h-full w-9 rounded-md active:not-aria-[haspopup]:translate-y-0'
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => setShowPassword((prev) => !prev)}
-        aria-label='Toggle password visibility'
+        aria-label={t('Toggle password visibility')}
         aria-pressed={showPassword}
       >
         {showPassword ? (

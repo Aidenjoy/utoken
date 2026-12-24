@@ -1,0 +1,469 @@
+/* React 登录、注册和 Go 桌面授权共用。仅使用同源图片，分镜无需脚本。 */
+.pl-auth {
+  --auth-edge: clamp(12px, 1.25vw, 24px);
+  --auth-inset: clamp(24px, 3vw, 64px);
+  --auth-text: #f5f7fa;
+  --auth-muted: #9ca3af;
+  --auth-link: #79adff;
+  --auth-line: #2b2e37;
+  color-scheme: dark;
+  background: #07080c;
+  color: var(--auth-text);
+  font:
+    400 16px/1.5 'Public Sans Variable',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  display: grid;
+  grid-template-columns: minmax(0, 54fr) minmax(430px, 46fr);
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: var(--auth-edge);
+  position: relative;
+  isolation: isolate;
+}
+.pl-auth,
+.pl-auth * {
+  box-sizing: border-box;
+}
+.pl-auth ::selection {
+  color: white;
+  background: #164baf;
+}
+.pl-auth :is(a, button):focus-visible {
+  outline: 2px solid var(--auth-link);
+  outline-offset: 4px;
+}
+
+.pl-auth__header {
+  position: absolute;
+  inset: calc(var(--auth-inset) + var(--auth-edge) - 6px)
+    calc(var(--auth-inset) + var(--auth-edge)) auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  z-index: 2;
+  pointer-events: none;
+}
+.pl-auth__brand,
+.pl-auth__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: white;
+  text-decoration: none;
+  pointer-events: auto;
+}
+.pl-auth__brand {
+  flex: none;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  margin-inline-start: -5px;
+}
+.pl-auth__back {
+  text-align: end;
+  text-wrap: balance;
+  font-size: 14px;
+  color: #b6bdcb;
+  transition: color 0.18s;
+}
+.pl-auth__back svg {
+  flex: none;
+}
+.pl-auth__back:hover {
+  color: white;
+}
+.pl-auth__back:dir(rtl) svg {
+  transform: rotate(180deg);
+}
+
+/* 整张画面与缩略图使用同一张图。原生单选支持方向键，切镜不触发表单。 */
+.pl-auth__film {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-end;
+  padding: var(--auth-inset);
+  gap: clamp(8px, 0.9vw, 16px);
+  border-radius: 18px;
+  background: #0a1628;
+}
+.pl-auth__film::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgb(2 7 16 / 48%),
+    transparent 23% 66%,
+    rgb(2 5 13 / 88%)
+  );
+  border-radius: inherit;
+  border: 1px solid rgb(255 255 255 / 9%);
+}
+.pl-auth__film-title {
+  position: absolute;
+  inset-inline-start: var(--auth-inset);
+  bottom: calc(var(--auth-inset) + 26px);
+  font-size: clamp(22px, 2vw, 36px);
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  margin: 0;
+  max-width: 42%;
+  text-wrap: balance;
+}
+.pl-auth__shot:nth-of-type(1) {
+  --still: url('/plavo-canvas/orbit.jpg');
+}
+.pl-auth__shot:nth-of-type(2) {
+  --still: url('/plavo-canvas/visor.jpg');
+}
+.pl-auth__shot:nth-of-type(3) {
+  --still: url('/plavo-canvas/flight.jpg');
+}
+.pl-auth__shot {
+  display: block;
+  cursor: pointer;
+}
+.pl-auth__shot input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+.pl-auth__frame,
+.pl-auth__thumbnail {
+  display: block;
+  background: var(--still) center 54% / cover no-repeat;
+  transition: opacity 0.42s ease;
+}
+.pl-auth__frame {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  opacity: 0;
+}
+.pl-auth__thumbnail {
+  width: clamp(62px, 5.6vw, 100px);
+  aspect-ratio: 1.45;
+  min-height: 44px;
+  border-radius: 7px;
+  opacity: 0.72;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 24%);
+}
+.pl-auth__counter {
+  position: absolute;
+  inset-inline-start: var(--auth-inset);
+  bottom: var(--auth-inset);
+  color: #cbd5e1;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+.pl-auth__shot input:checked ~ .pl-auth__counter {
+  display: flex;
+}
+.pl-auth__shot input:checked ~ .pl-auth__frame,
+.pl-auth__shot:hover .pl-auth__thumbnail,
+.pl-auth__shot input:checked ~ .pl-auth__thumbnail {
+  opacity: 1;
+}
+.pl-auth__shot input:checked ~ .pl-auth__thumbnail {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+.pl-auth__shot input:focus-visible ~ .pl-auth__thumbnail {
+  outline: 3px solid var(--auth-link);
+  outline-offset: 3px;
+}
+
+.pl-auth__panel {
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  padding: calc(var(--auth-inset) + 54px) clamp(32px, 4vw, 92px)
+    clamp(32px, 6vh, 80px);
+}
+.pl-auth__content {
+  width: min(100%, 396px);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pl-auth__title {
+  margin: 0;
+  font-size: clamp(30px, 2.5vw, 38px);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  font-weight: 700;
+  text-wrap: balance;
+}
+.pl-auth__lead {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--auth-muted);
+  margin: 10px 0 30px;
+  text-wrap: balance;
+}
+.pl-auth .pl-auth__primary,
+.consent-secondary {
+  display: flex;
+  width: 100%;
+  min-height: 50px;
+  height: auto;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px 16px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+  border: 0;
+  background: linear-gradient(100deg, #004bff, #2563eb);
+  border-radius: 12px;
+  text-decoration: none;
+  white-space: normal;
+  cursor: pointer;
+  transition:
+    filter 0.18s ease,
+    background-color 0.18s ease;
+}
+.pl-auth__primary:enabled:hover,
+a.pl-auth__primary:hover {
+  filter: brightness(1.12);
+}
+
+/* 服务端授权确认页没有加载应用的样式重置。 */
+.desktop-consent {
+  margin: 0;
+  background: #07080c;
+}
+.desktop-consent svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.desktop-consent .pl-auth__content {
+  max-width: 416px;
+  width: 100%;
+}
+.desktop-consent .pl-auth__lead {
+  margin-bottom: 24px;
+}
+.consent-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 13px;
+  border: 1px solid var(--auth-line);
+  background: #101218;
+  border-radius: 12px;
+  padding: 13px 16px;
+}
+.consent-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  background: #163262;
+  color: #b8dbff;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  font-weight: 650;
+}
+.consent-user {
+  display: grid;
+  flex: 1 1 max-content;
+  max-width: calc(100% - 53px);
+  min-width: 0;
+  gap: 2px;
+  font-size: 16px;
+}
+.consent-user span {
+  color: var(--auth-muted);
+  font-size: 13px;
+}
+.consent-switch {
+  display: inline-flex;
+  gap: 6px;
+  font-size: 14px;
+  align-items: center;
+  min-height: 44px;
+  color: var(--auth-link);
+  margin-inline-start: auto;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.consent-switch:hover {
+  color: #adcfff;
+}
+.desktop-consent h2 {
+  margin: 24px 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.consent-permissions {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 14px;
+  color: #bdc4d0;
+  display: grid;
+  gap: 11px;
+}
+.consent-permissions li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.consent-permissions svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+  color: #8b9ab5;
+}
+.consent-billing {
+  color: #cdd6e7;
+  background: #111927;
+  padding: 12px 15px;
+  border-radius: 10px;
+  margin: 18px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.consent-billing strong {
+  color: #fff;
+}
+.desktop-consent form {
+  margin: 26px 0 0;
+}
+.consent-secondary {
+  margin-top: 10px;
+  color: #d6dbe4;
+  min-height: 46px;
+  padding-block: 10px;
+  font-weight: 500;
+  background: transparent;
+  border: 1px solid var(--auth-line);
+}
+.consent-secondary:hover {
+  background: #171921;
+}
+.consent-foot {
+  color: var(--auth-muted);
+  font-size: 12px;
+  line-height: 1.7;
+  text-wrap: balance;
+  margin: 20px 0 0;
+  text-align: center;
+}
+
+@media (max-width: 1080px) {
+  .pl-auth__film-title {
+    font-size: 20px;
+    letter-spacing: normal;
+  }
+  .pl-auth__thumbnail {
+    width: 55px;
+  }
+}
+@media (min-width: 881px) and (max-height: 780px) {
+  .desktop-consent .pl-auth__panel {
+    padding-block: calc(var(--auth-inset) + 44px) 22px;
+  }
+  .desktop-consent h2,
+  .desktop-consent form,
+  .consent-billing,
+  .consent-foot {
+    margin-block-start: 14px;
+  }
+  .desktop-consent .pl-auth__lead {
+    margin-block: 8px 16px;
+  }
+  .consent-account {
+    padding-block: 10px;
+  }
+  .consent-permissions {
+    gap: 8px;
+  }
+}
+@media (max-width: 880px) {
+  .pl-auth {
+    display: block;
+    --auth-edge: 0px;
+    --auth-inset: clamp(20px, 6vw, 40px);
+  }
+  .pl-auth__header {
+    top: 12px;
+  }
+  .pl-auth__brand {
+    font-size: 18px;
+  }
+  .pl-auth__back {
+    color: #f5f7fa;
+    font-size: 13px;
+  }
+  .pl-auth__film {
+    height: clamp(150px, 28svh, 304px);
+    border-radius: 0;
+    padding: 0;
+    background: #0a1628 url('/plavo-canvas/orbit.jpg') center 61% / cover;
+  }
+  .pl-auth__film::after {
+    border: 0;
+    background: linear-gradient(#020710db, transparent 45% 65%, #07080c);
+  }
+  .pl-auth__shot,
+  .pl-auth__film-title {
+    display: none;
+  }
+  .pl-auth__panel {
+    padding: 20px var(--auth-inset) 36px;
+  }
+  .pl-auth__title {
+    font-size: 28px;
+  }
+  .pl-auth__lead {
+    font-size: 14px;
+    margin: 8px 0 22px;
+  }
+}
+@media (max-width: 880px) and (max-height: 720px) {
+  .pl-auth__film {
+    height: 21svh;
+  }
+  .pl-auth__panel {
+    padding-top: 12px;
+  }
+}
+@media (max-width: 880px) and (max-height: 500px) {
+  .pl-auth__film {
+    height: 68px;
+    background: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pl-auth *,
+  .pl-auth *::after {
+    transition: none !important;
+  }
+}

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>PLAVO · 桌面应用授权</title>
+  <link rel="icon" href="/plavo-logo.svg">
+  <link rel="stylesheet" href="/plavo-auth.css">
+</head>
+<body class="desktop-consent">
+<main class="pl-auth">
+  <header class="pl-auth__header">
+    <a class="pl-auth__brand" href="/" aria-label="PLAVO 首页">
+      <img src="/plavo-logo.svg" alt="" width="32" height="32">PLAVO
+    </a>
+    {{if not .Denied}}
+    <a class="pl-auth__back" href="/">
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
+      返回首页
+    </a>
+    {{end}}
+  </header>
+
+  <aside class="pl-auth__film" aria-label="分镜">
+    <p class="pl-auth__film-title">星海彼岸</p>
+    {{define "shot"}}
+    <label class="pl-auth__shot">
+      <input type="radio" name="shot" {{if eq . "01"}}checked {{end}}aria-label="镜头 {{.}} / 03">
+      <span class="pl-auth__frame"></span>
+      <span class="pl-auth__thumbnail"></span>
+      <span class="pl-auth__counter" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="2"/><path d="M7 2v20M17 2v20M2 12h20M2 7h5m-5 10h5M17 7h5m-5 10h5"/></svg>
+        镜头 {{.}} / 03
+      </span>
+    </label>
+    {{end}}
+    {{template "shot" "01"}}
+    {{template "shot" "02"}}
+    {{template "shot" "03"}}
+  </aside>
+
+  <section class="pl-auth__panel" aria-labelledby="consent-title">
+    <div class="pl-auth__content">
+      {{if .Denied}}
+      <h1 id="consent-title" class="pl-auth__title">授权未完成</h1>
+      <p class="pl-auth__lead">无法确认当前登录账号或请求来源。请返回桌面应用重新发起授权，再核对登录账号。</p>
+      <a class="pl-auth__primary" href="/">返回首页</a>
+      {{else if .Username}}
+      <h1 id="consent-title" class="pl-auth__title">桌面应用授权</h1>
+      <p class="pl-auth__lead"><bdi>{{.SystemName}}</bdi> 桌面应用请求使用以下账号登录。</p>
+      <div class="consent-account">
+        <span class="consent-avatar" aria-hidden="true">{{.Initial}}</span>
+        <div class="consent-user">
+          <strong><bdi>{{.Username}}</bdi></strong>
+          {{if .DisplayName}}<span>昵称 · <bdi>{{.DisplayName}}</bdi></span>{{end}}
+        </div>
+        <a class="consent-switch" href="{{.SignInPath}}">
+          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16l-4-4m4 14H4l4 4"/></svg>
+          切换账号
+        </a>
+      </div>
+
+      <h2>应用权限</h2>
+      <ul class="consent-permissions">
+        <li>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="16" cy="8" r="6"/><path d="M12 12 3 21v-4l6-6M17 7h.01"/></svg>
+          获取个人模型密钥，使用网页创作功能
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7V5a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7Zm0 3h20"/></svg>
+          管理素材和个人资料，参与积分活动
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h3"/></svg>
+          在充值功能开放时发起支付
+        </li>
+      </ul>
+      {{if .CanvasBilling}}
+      <p class="consent-billing">生成图片、视频和文本时，桌面应用可<strong>冻结并扣除你的画布积分</strong>。生成失败时，积分按原有效期退回。</p>
+      {{end}}
+
+      <form method="post" action="{{.AuthorizePath}}">
+        <input type="hidden" name="response_type" value="code">
+        <input type="hidden" name="client_id" value="{{.Authorization.ClientID}}">
+        <input type="hidden" name="redirect_uri" value="{{.Authorization.RedirectURI}}">
+        <input type="hidden" name="state" value="{{.Authorization.State}}">
+        <input type="hidden" name="code_challenge" value="{{.Authorization.Challenge}}">
+        <input type="hidden" name="code_challenge_method" value="S256">
+        <input type="hidden" name="csrf_token" value="{{.Authorization.CSRF}}">
+        <button type="submit" class="pl-auth__primary" name="decision" value="approve">
+          授权并返回客户端
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>
+        </button>
+        <button type="submit" class="consent-secondary" name="decision" value="deny">取消</button>
+      </form>
+      <p class="consent-foot">退出桌面登录会结束本次会话。<br>个人模型密钥仍然有效，需单独撤销。</p>
+      {{else}}
+      <h1 id="consent-title" class="pl-auth__title">登录桌面端</h1>
+      <p class="pl-auth__lead">登录 <bdi>{{.SystemName}}</bdi> 后，请确认账号和桌面应用权限。</p>
+      <a class="pl-auth__primary" href="{{.SignInPath}}">登录或注册</a>
+      <a class="consent-secondary" href="{{.RefreshPath}}">我已登录，继续授权</a>
+      {{end}}
+    </div>
+  </section>
+</main>
+</body>
+</html>
