@@ -49,8 +49,8 @@ export function Benefits(props: EditorProps<'benefits'>) {
   const email = useWatch({ control, name: 'support.email' })
   const pointsHint = t('Enter a positive whole number up to 9007199254740991.')
   const row =
-    'grid gap-4 px-4 py-5 md:grid-cols-[minmax(14rem,1fr)_2fr] md:px-6'
-  const grid = 'grid items-start gap-4 sm:grid-cols-2'
+    'grid min-w-0 gap-3 p-4 @xl:p-5 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] @3xl:gap-8'
+  const grid = 'grid min-w-0 items-start gap-3 @xl:grid-cols-2 @xl:gap-4'
   const gifts = [
     {
       kind: 'register',
@@ -131,13 +131,18 @@ export function Benefits(props: EditorProps<'benefits'>) {
     props.confirm(next, { rows, description: notes.join(' ') })
   })
   return (
-    <form className='divide-y' noValidate onSubmit={submit}>
-      <header className='flex flex-wrap items-center gap-2 px-4 py-4 md:px-6'>
+    <form className='divide-y wrap-anywhere' noValidate onSubmit={submit}>
+      <header className='flex flex-wrap items-center gap-2 p-4 @xl:px-5'>
         <h2 className='font-semibold'>{t('Gifts and support')}</h2>
         <span className='text-muted-foreground text-xs'>
           v{props.data.revision}
         </span>
-        <Button className='ml-auto' type='submit' disabled={!isDirty}>
+        <Button
+          className='ms-auto max-sm:min-h-11'
+          size='lg'
+          type='submit'
+          disabled={!isDirty}
+        >
           {t('Save changes')}
         </Button>
       </header>
@@ -146,8 +151,8 @@ export function Benefits(props: EditorProps<'benefits'>) {
         return (
           <div className={row} key={kind}>
             <div className='space-y-1.5'>
-              <div className='flex items-center gap-3'>
-                <h3 className='text-sm font-medium'>{title}</h3>
+              <div className='flex items-center justify-between gap-4 @xl:justify-start'>
+                <h3 className='text-sm font-semibold'>{title}</h3>
                 <Controller
                   control={control}
                   name={`${kind}_enabled`}
@@ -160,7 +165,7 @@ export function Benefits(props: EditorProps<'benefits'>) {
                   )}
                 />
               </div>
-              <p className='text-muted-foreground text-sm'>
+              <p className='text-muted-foreground text-sm leading-relaxed'>
                 {kind === 'register'
                   ? t('Granted once per new account.')
                   : t(
@@ -191,10 +196,7 @@ export function Benefits(props: EditorProps<'benefits'>) {
       })}
       <div className={row}>
         <div>
-          <h3 className='text-sm font-medium'>{t('Non-member limits')}</h3>
-          <p className='text-muted-foreground mt-1.5 text-sm'>
-            {t('Keep concurrency below the standard membership limit.')}
-          </p>
+          <h3 className='text-sm font-semibold'>{t('Non-member limits')}</h3>
         </div>
         <div className={grid}>
           <Field
@@ -212,36 +214,42 @@ export function Benefits(props: EditorProps<'benefits'>) {
       </div>
       <div className={row}>
         <div>
-          <h3 className='text-sm font-medium'>{t('Contact support')}</h3>
-          <p className='text-muted-foreground mt-1.5 text-sm'>
+          <h3 className='text-sm font-semibold'>{t('Contact support')}</h3>
+          <p className='text-muted-foreground mt-1.5 text-sm leading-relaxed'>
             {t('Leave a contact method blank to hide it.')}
           </p>
         </div>
         <div className={grid}>
-          <Field
-            label={t('QR image URL')}
-            type='url'
-            placeholder='https://'
-            error={
-              errors.support?.qr_url &&
-              t('Use an HTTPS URL without credentials or spaces.')
-            }
-            {...register('support.qr_url', {
-              onBlur: (event) => setUrl(event.target.value),
-            })}
-          />
-          <Field
-            label={t('Support email')}
-            type='email'
-            error={errors.support?.email && t('Enter one valid email address.')}
-            {...register('support.email')}
-          />
-          <Preview key={url} url={url} />
-          {email && !errors.support?.email && (
-            <span className='text-muted-foreground text-sm break-all'>
-              {email}
-            </span>
-          )}
+          <div className='min-w-0 space-y-3'>
+            <Field
+              label={t('QR image URL')}
+              type='url'
+              placeholder='https://'
+              error={
+                errors.support?.qr_url &&
+                t('Use an HTTPS URL without credentials or spaces.')
+              }
+              {...register('support.qr_url', {
+                onBlur: (event) => setUrl(event.target.value),
+              })}
+            />
+            <Preview key={url} url={url} />
+          </div>
+          <div className='min-w-0 space-y-3'>
+            <Field
+              label={t('Support email')}
+              type='email'
+              error={
+                errors.support?.email && t('Enter one valid email address.')
+              }
+              {...register('support.email')}
+            />
+            {email && !errors.support?.email && (
+              <span className='text-muted-foreground block text-sm break-all'>
+                {email}
+              </span>
+            )}
+          </div>
         </div>
       </div>
     </form>

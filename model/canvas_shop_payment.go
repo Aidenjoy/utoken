@@ -126,7 +126,7 @@ func fulfillCanvasOrder(db *gorm.DB, id int64) error {
 		}
 		// 步骤2：按付款快照计算到账和原期限，不读取现价，不为赠送金额另开流水。
 		now := tx.NowFunc().In(billingZone)
-		cmd := PointCommand{Canvas: true, Action: "grant", RequestKey: "canvas_buy_" + view.OrderID, PriceCents: p.PriceCents, PricePoints: p.TotalPoints}
+		cmd := PointCommand{Canvas: true, Action: "grant", RequestKey: "canvas_buy_" + view.OrderID}
 		switch p.Kind {
 		case "pack":
 			cmd.Source, cmd.Amount = "recharge", p.TotalPoints
@@ -163,6 +163,9 @@ func fulfillCanvasOrder(db *gorm.DB, id int64) error {
 			return ErrPointConflict
 		}
 		// 步骤3：仅通过现有账本发放；任一写入异常，外层事务全部回滚并保留 paid。
+		if err := p.setBatchPrice(&cmd); err != nil {
+			return err
+		}
 		result, err := ledgerOn(tx).Apply(order.UserID, order.UserID, cmd)
 		if err != nil {
 			return err

@@ -242,6 +242,7 @@ export function OrderStatus(props: OrderProps) {
                   )?.name
                 }
                 detail={order.upgrade_result}
+                unitRatio={order.upgrade_unit_ratio}
                 offer={offer}
               />
             )}

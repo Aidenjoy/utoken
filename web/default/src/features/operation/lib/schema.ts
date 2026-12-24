@@ -9,6 +9,22 @@ export const identitySchema = z.object({
     .min(1)
     .refine((v) => new TextEncoder().encode(v).length <= 500),
 })
+// 顶层奖励记录允许把筛选写到地址，活动内嵌的记录页只保存本页筛选。
+export const recordStatuses = [
+  '',
+  'ready',
+  'review',
+  'claim',
+  'paid',
+  'expired',
+  'failed',
+  'cancelled',
+  'limited',
+  'progress',
+  'pending',
+  'done',
+]
+
 export const categories = [
   'new',
   'login',

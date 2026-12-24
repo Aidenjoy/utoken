@@ -41,15 +41,15 @@ func (o *canvasOrder) lockPlanPrices(tx *gorm.DB, paid CanvasOffer) error {
 	if err != nil {
 		return err
 	}
-	prices := make(map[string]int64)
+	prices := make(map[string]canvasSalePrice)
 	for _, item := range products.Items {
-		if item.Kind == "plan" && item.Cycle == paid.Cycle {
-			prices[item.ID] = item.PriceCents
+		if !item.OffSale && item.Kind == "plan" && item.Cycle == paid.Cycle {
+			prices[item.ID] = item.salePrice()
 		}
 	}
 	// 开通前商品可能已下架或改价，原档仍以付款订单锁定的售价为准。
-	prices[paid.ID] = paid.PriceCents
-	o.LockedPrices = &ConfigJSON[map[string]int64]{Data: prices}
+	prices[paid.ID] = paid.salePrice()
+	o.LockedPrices = &ConfigJSON[map[string]canvasSalePrice]{Data: prices}
 	return nil
 }
 
@@ -84,6 +84,13 @@ func (o canvasOrder) currentMemberBatch(tx *gorm.DB, end int64) (PointBatch, err
 	return batch, nil
 }
 
+// canvasUpgradeAmounts 目录、报价和履约共用同一差价公式。先分摊再按剩余期数汇总，最后才取整到分。
+func canvasUpgradeAmounts(target, current *big.Rat, periods, remaining int64) (*big.Rat, *big.Rat) {
+	periodDiff := new(big.Rat).Sub(target, current)
+	periodDiff.Quo(periodDiff, big.NewRat(periods, 1))
+	return periodDiff, new(big.Rat).Mul(periodDiff, big.NewRat(remaining, 1))
+}
+
 // quoteUpgrade 用同一算法计算确认页和履约日的分配，期间消费可以改变补发数，但不会改变本期的补差金额。
 func (q *CanvasPurchaseQuote) quoteUpgrade(tx *gorm.DB, order canvasOrder, now int64) (PointBatch, canvasUpgradeSettlement, error) {
 	var batch PointBatch
@@ -93,9 +100,10 @@ func (q *CanvasPurchaseQuote) quoteUpgrade(tx *gorm.DB, order canvasOrder, now i
 		return batch, result, err
 	}
 	target := q.Offer
+	price, previous := target.salePrice().amount(), prior.salePrice().amount()
 	if now < start || now >= order.MembershipEnd || !target.Upgrade || target.Cycle != prior.Cycle || target.ID == prior.ID ||
-		target.Rank <= prior.Rank || target.PriceCents <= prior.PriceCents || target.PeriodPoints <= 0 || target.Periods != prior.Periods ||
-		order.LockedPrices == nil || order.LockedPrices.Data[prior.ID] != prior.PriceCents || order.LockedPrices.Data[target.ID] != target.PriceCents {
+		target.Rank <= prior.Rank || target.OffSale || price == nil || previous == nil || price.Cmp(previous) <= 0 || target.PeriodPoints <= 0 || target.Periods != prior.Periods ||
+		order.LockedPrices == nil || order.LockedPrices.Data[prior.ID] != prior.salePrice() || order.LockedPrices.Data[target.ID] != target.salePrice() {
 		return batch, result, ErrCanvasPurchase
 	}
 	// 步骤1：每期固定 31 天，未结束的本期完整计价，尾批即使跨过会员截止也不截断。
@@ -103,9 +111,9 @@ func (q *CanvasPurchaseQuote) quoteUpgrade(tx *gorm.DB, order canvasOrder, now i
 	end := start + (elapsed+1)*canvasPeriodSeconds
 	n := prior.Periods
 	left := n - elapsed
-	diff := target.PriceCents - prior.PriceCents
-	// 配置上限为 2^53-1 分，期数最多 12，乘法在 int64 范围内。
-	q.PayableCents = (diff*left + n/2) / n
+	// 从两个原始价直接计算应付，避免分别取整到分再相减。循环小数用分数留在报价快照。
+	periodDiff, payable := canvasUpgradeAmounts(price, previous, n, left)
+	q.PayableRatio, q.PayableCents = payable.RatString(), canvasPaymentCents(payable)
 	if left <= 0 || q.PayableCents <= 0 {
 		return batch, result, ErrCanvasPurchase
 	}
@@ -159,8 +167,7 @@ func (q *CanvasPurchaseQuote) quoteUpgrade(tx *gorm.DB, order canvasOrder, now i
 	d.BonusPoints = max(int64(0), target.PeriodPoints-d.UsedPoints)
 	// 步骤3：按分记每期补差，尾差只在最后一份消化。批次单价使用原始分数，避免累计舍入。
 	first := int64(0)
-	share := (diff + n/2) / n
-	periodDiff := big.NewRat(diff, 100*n)
+	share := canvasPaymentCents(periodDiff)
 	var future *big.Rat
 	if past := order.UpgradeSettlement; left > 1 && past != nil && past.Data.FutureUnitPrice != "" {
 		// 后续期可能已承接过早前零补发的差价。再次升档要保留每期已分配的金额。
@@ -178,9 +185,9 @@ func (q *CanvasPurchaseQuote) quoteUpgrade(tx *gorm.DB, order canvasOrder, now i
 		} else {
 			share = (q.PayableCents + (left-1)/2) / (left - 1)
 			if future == nil {
-				future = big.NewRat(target.PriceCents, 100*n)
+				future = new(big.Rat).Quo(price, big.NewRat(n, 1))
 			}
-			future.Add(future, big.NewRat(diff, 100*n*(left-1)))
+			future.Add(future, new(big.Rat).Quo(periodDiff, big.NewRat(left-1, 1)))
 		}
 	} else {
 		amount := new(big.Rat).Add(cleared, periodDiff)
@@ -201,7 +208,7 @@ func (q *CanvasPurchaseQuote) quoteUpgrade(tx *gorm.DB, order canvasOrder, now i
 		d.AllocationCents[i] = part
 		unallocated -= part
 	}
-	q.UpgradeDetail = d
+	q.UpgradeDetail, q.UpgradeUnitRatio = d, result.CurrentUnitPrice
 	return batch, result, nil
 }
 
@@ -217,12 +224,12 @@ func (o *canvasOrder) fulfillUpgrade(tx *gorm.DB, quote CanvasPurchaseQuote, pri
 		return err
 	}
 	// 只读取锁定之后的实际余量，绝不重算已收款。
-	paid := quote.PayableCents
+	paid, exact := quote.PayableCents, quote.PayableRatio
 	batch, actual, err := quote.quoteUpgrade(tx, prior, now)
 	if err != nil {
 		return err
 	}
-	if quote.PayableCents != paid || snapshot.FromPlanID != actual.Detail.FromPlanID || snapshot.PeriodEnd != actual.Detail.PeriodEnd ||
+	if quote.PayableCents != paid || (exact != "" && quote.PayableRatio != exact) || snapshot.FromPlanID != actual.Detail.FromPlanID || snapshot.PeriodEnd != actual.Detail.PeriodEnd ||
 		tx.NowFunc().Unix() >= min(snapshot.PeriodEnd, snapshot.ExpiresAt) {
 		return o.transition(tx, "review", "system", nil)
 	}

@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/auth-store'
 export type CanvasMembership = {
   status: 'none' | 'active' | 'expired'
   plan_id: string
+  rank?: number
   name: string
   cycle: 'none' | 'month' | 'quarter' | 'year'
   expires_at: number

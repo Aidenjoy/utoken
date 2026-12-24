@@ -1,3 +1,4 @@
+import { Plus, Trash2 } from 'lucide-react'
 import {
   type Control,
   useFieldArray,
@@ -29,8 +30,10 @@ export function ChannelModelMappings(props: {
 
   return (
     <fieldset className='min-w-0 space-y-3'>
-      <legend className='font-semibold'>{t('Model mapping')}</legend>
-      <p className='text-muted-foreground'>
+      <legend className='mb-1 text-base font-semibold'>
+        {t('Model mapping')}
+      </legend>
+      <p className='text-muted-foreground text-sm'>
         {t('Map each local alias to a synced model ID.')}
       </p>
       {fields.length > 0 && (
@@ -46,8 +49,11 @@ export function ChannelModelMappings(props: {
       {fields.map((field, index) => {
         const error = errors.ModelMapping?.[index]
         return (
-          <div key={field.id} className='space-y-2'>
-            <div className='grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]'>
+          <div
+            key={field.id}
+            className='space-y-2 border-b pb-3 last-of-type:border-0 last-of-type:pb-0 @xl:border-0 @xl:pb-0'
+          >
+            <div className='grid items-end gap-3 @xl:grid-cols-[1fr_1fr_auto]'>
               <label className='grid min-w-0 gap-2'>
                 {t('Local alias')}
                 <Input
@@ -70,10 +76,11 @@ export function ChannelModelMappings(props: {
               <Button
                 type='button'
                 variant='outline'
-                className='justify-self-end'
+                className='hover:text-destructive justify-self-end'
                 aria-label={t('Remove mapping {{index}}', { index: index + 1 })}
                 onClick={() => remove(index)}
               >
+                <Trash2 aria-hidden />
                 {t('Remove')}
               </Button>
             </div>
@@ -90,6 +97,7 @@ export function ChannelModelMappings(props: {
         variant='outline'
         onClick={() => append({ alias: '', target: '' })}
       >
+        <Plus aria-hidden />
         {t('Add mapping')}
       </Button>
     </fieldset>

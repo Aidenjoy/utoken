@@ -28,6 +28,15 @@ export const ROLE = {
 
 export type RoleValue = (typeof ROLE)[keyof typeof ROLE]
 
+// 菜单、搜索与路由守卫共用同一份运营角色名单，路由仍以服务端身份为准。
+export function canAccessOperations(role?: number) {
+  return (
+    role === ROLE.USER_MANAGER ||
+    role === ROLE.ADMIN ||
+    role === ROLE.SUPER_ADMIN
+  )
+}
+
 const DEFAULT_ROLE = ROLE.GUEST
 
 const ROLE_LABEL_KEYS: Record<RoleValue, string> = {

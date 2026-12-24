@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
+import { formatCanvasYuan } from '@/lib/canvas-money'
 import { readBusiness } from '@/lib/operation-client'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -57,8 +58,13 @@ type Charge = {
   status: 'frozen' | 'settled' | 'partial' | 'refunded' | 'review'
   charged_points: string
   returned_points: string
-  estimate: { points: string; multiplier: string; amount: string }
-  actual?: { amount: string }
+  estimate: {
+    points: string
+    multiplier: string
+    amount: string
+    exact_amount?: string
+  }
+  actual?: { amount: string; exact_amount?: string }
 }
 const pageSize = 20
 
@@ -84,9 +90,15 @@ function ChargeDialog({
   })
   const charge = query.data
   let amount = '—'
-  if (charge?.actual) amount = `¥${charge.actual.amount}`
-  else if (charge?.status === 'settled') amount = `¥${charge.estimate.amount}`
-  else if (charge?.status === 'refunded') amount = '¥0.00000000'
+  if (charge?.actual) {
+    amount = formatCanvasYuan(
+      charge.actual.exact_amount ?? charge.actual.amount
+    )
+  } else if (charge?.status === 'settled') {
+    amount = formatCanvasYuan(
+      charge.estimate.exact_amount ?? charge.estimate.amount
+    )
+  } else if (charge?.status === 'refunded') amount = '¥0.00'
   const state = {
     frozen: t('Frozen'),
     settled: t('Settled'),

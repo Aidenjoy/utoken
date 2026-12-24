@@ -19,12 +19,13 @@ export function Field({
 }: ComponentProps<'input'> & { label: string; error?: string }) {
   const id = useId()
   return (
-    <div className='min-w-0 space-y-1.5'>
+    <div className='min-w-0 space-y-1.5 wrap-anywhere'>
       <label htmlFor={id} className='block text-sm font-medium'>
         {label}
       </label>
       <Input
         id={id}
+        className='read-only:bg-muted/60 h-9 tabular-nums max-sm:h-11'
         aria-invalid={!!error}
         aria-describedby={error ? `${id}-error` : undefined}
         {...props}
@@ -54,21 +55,35 @@ export function EditorDialog(props: {
       }}
     >
       <DialogContent
-        className='min-w-0 sm:max-w-3xl'
+        className='flex max-h-[calc(100dvh-2rem)] min-w-0 flex-col gap-0 p-0 [--radius:0.625rem] sm:max-w-[min(52rem,calc(100%-2rem))]'
         aria-describedby={undefined}
       >
-        <DialogHeader>
-          <DialogTitle>{props.title}</DialogTitle>
+        <DialogHeader className='shrink-0 border-b px-4 py-4 pe-12 sm:ps-5'>
+          <DialogTitle className='leading-5 font-semibold wrap-anywhere'>
+            {props.title}
+          </DialogTitle>
         </DialogHeader>
-        <form onSubmit={props.onSubmit} noValidate className='min-w-0'>
-          <div className='-mx-4 max-h-[calc(100dvh-11rem)] space-y-4 overflow-y-auto px-4 pt-1 pb-5'>
+        <form
+          onSubmit={props.onSubmit}
+          noValidate
+          className='flex min-h-0 min-w-0 flex-col'
+        >
+          <div className='min-h-0 scroll-py-5 space-y-5 overflow-y-auto overscroll-contain p-4 wrap-anywhere sm:p-5'>
             {props.children}
           </div>
-          <DialogFooter className='flex-row justify-end'>
-            <Button type='button' variant='outline' onClick={props.close}>
+          <DialogFooter className='mx-0 mb-0 shrink-0 flex-row flex-wrap justify-end px-4 py-3 sm:px-5'>
+            <Button
+              size='lg'
+              className='max-sm:min-h-11'
+              type='button'
+              variant='outline'
+              onClick={props.close}
+            >
               {t('Cancel')}
             </Button>
-            <Button type='submit'>{t('Save changes')}</Button>
+            <Button size='lg' className='max-sm:min-h-11' type='submit'>
+              {t('Save changes')}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>

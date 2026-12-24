@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Outlet, useMatch } from '@tanstack/react-router'
+
 import { AnimatedOutlet } from '@/components/page-transition'
 import { SkipToMain } from '@/components/skip-to-main'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
@@ -32,6 +34,10 @@ type AuthenticatedLayoutProps = {
 }
 
 export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
+  const operations = useMatch({
+    from: '/_authenticated/operation',
+    shouldThrow: false,
+  })
   const defaultOpen = getCookie('sidebar_state') !== 'false'
   return (
     <LayoutProvider>
@@ -39,21 +45,37 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
         <SidebarProvider defaultOpen={defaultOpen} className='flex-col'>
           <SkipToMain />
           <AppHeader />
-          <div className='flex min-h-0 w-full flex-1'>
-            <AppSidebar />
-            <SidebarInset
-              className={cn(
-                '@container/content',
-                'h-[calc(100svh-var(--app-header-height,0px))]',
-                'min-h-0 overflow-hidden',
-                'peer-data-[variant=inset]:h-[calc(100svh-var(--app-header-height,0px)-(var(--spacing)*4))]'
-              )}
-            >
+          {operations && !props.children ? (
+            <Outlet />
+          ) : (
+            <WorkspaceLayout sidebar={<AppSidebar />}>
               {props.children ?? <AnimatedOutlet />}
-            </SidebarInset>
-          </div>
+            </WorkspaceLayout>
+          )}
         </SidebarProvider>
       </SearchProvider>
     </LayoutProvider>
+  )
+}
+
+/** 工作区共用顶栏、折叠状态及内容尺寸，运营侧栏由已通过权限校验的页面提供。 */
+export function WorkspaceLayout(props: {
+  sidebar: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <div className='flex min-h-0 w-full flex-1'>
+      {props.sidebar}
+      <SidebarInset
+        className={cn(
+          '@container/content',
+          'h-[calc(100svh-var(--app-header-height,0px))]',
+          'min-h-0 min-w-0 overflow-hidden',
+          'peer-data-[variant=inset]:h-[calc(100svh-var(--app-header-height,0px)-(var(--spacing)*4))]'
+        )}
+      >
+        {props.children}
+      </SidebarInset>
+    </div>
   )
 }

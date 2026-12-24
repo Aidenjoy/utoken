@@ -1,3 +1,4 @@
+import { ChevronLeft, ChevronRight, ReceiptText, Search } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -7,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
 import { type Row, useOperation, write } from './lib/api'
+import { selectClass } from './lib/schema'
 import { useOperationConfirm } from './use-operation-confirm'
 
 const base = '/api/operation/billing/'
@@ -53,9 +55,17 @@ export function BillingOrders(p: {
   const [filters, search] = useState('')
   const [page, go] = useState(1)
   const q = useOperation<Orders>(`${base}orders?page=${page}&${filters}`, p.uid)
-  if (q.error) return <p role='alert'>{t('Records unavailable')}</p>
-  if (!q.data) return <p>{t('Loading...')}</p>
   const data = q.data
+  // 重查或从缓存切换到订单详情时，表单回显当前结果对应的本地时间与筛选条件。
+  const criteria = new URLSearchParams(filters)
+  for (const name of ['from', 'until']) {
+    const value = criteria.get(name)
+    if (!value) continue
+    const date = new Date(Number(value) * 1000)
+    if (!Number.isFinite(date.getTime())) continue
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    criteria.set(name, local.toISOString().slice(0, 16))
+  }
   // 核对订单和上游凭证后提交。按 Token 结算时，用该订单的冻结上限校验实际用量。
   async function decide(order: Order, action: string) {
     if (busy) return
@@ -124,10 +134,11 @@ export function BillingOrders(p: {
     }
   }
   return (
-    <div className='space-y-3 wrap-anywhere'>
+    <div className='@container space-y-4 wrap-anywhere'>
       {dialog}
       <form
-        className='grid grid-cols-2 items-end gap-3 md:grid-cols-4'
+        key={filters}
+        className='bg-card grid grid-cols-2 items-end gap-3 rounded-xl border p-4 sm:p-5 @3xl:grid-cols-12'
         onSubmit={(e) => {
           e.preventDefault()
           const params = new URLSearchParams()
@@ -148,10 +159,10 @@ export function BillingOrders(p: {
         {[
           'user',
           'id',
+          'upstream',
           'business',
           'model',
           'service',
-          'upstream',
           'status',
           'from',
           'until',
@@ -159,15 +170,19 @@ export function BillingOrders(p: {
           <label
             key={k}
             className={cn(
-              'min-w-0 space-y-1 text-sm',
-              ['from', 'until'].includes(k) && 'col-span-2 xl:col-span-1'
+              'grid min-w-0 gap-1.5 text-sm font-medium',
+              ['from', 'until', 'upstream'].includes(k) && 'col-span-2',
+              ['business', 'model', 'service', 'status'].includes(k)
+                ? '@3xl:col-span-3'
+                : '@3xl:col-span-4'
             )}
           >
             {k === 'business' ? t('Billing Business') : t(`Billing ${k}`)}
             {k === 'business' ? (
               <select
                 name={k}
-                className='bg-background h-8 w-full rounded-lg border px-2.5'
+                defaultValue={criteria.get(k) ?? ''}
+                className={selectClass}
               >
                 <option value=''>{t('All')}</option>
                 {['director', 'workbench', 'canvas'].map((v) => (
@@ -178,95 +193,183 @@ export function BillingOrders(p: {
               </select>
             ) : (
               <Input
+                className='h-9 font-normal'
+                defaultValue={criteria.get(k) ?? ''}
                 name={k}
                 type={['from', 'until'].includes(k) ? 'datetime-local' : 'text'}
               />
             )}
           </label>
         ))}
-        <Button type='submit' className='self-end'>
-          {t('Search')}
-        </Button>
+        <div className='col-span-2 flex flex-wrap items-center justify-end gap-2 @3xl:col-span-4 @3xl:min-h-9'>
+          <Button
+            type='reset'
+            variant='outline'
+            onClick={() => {
+              go(1)
+              search('')
+            }}
+          >
+            {t('Reset')}
+          </Button>
+          <Button type='submit'>
+            <Search aria-hidden />
+            {t('Search')}
+          </Button>
+        </div>
       </form>
-      {data.Rows.map((o) => (
-        <article
-          key={o.ID}
-          className='bg-card space-y-2 rounded-xl border p-4 text-sm'
-        >
-          <strong>
-            #{o.ID} · {o.Model} · {t(`Order ${o.Status}`)}
-          </strong>
-          <p>
-            {t('Billing user')} {o.UserID} · {o.Service} v{o.CredentialVersion}{' '}
-            · {o.Upstream} · {o.Issue}
-          </p>
-          <p>
-            {t(`Billing ${o.Terms.Data.Business}`)} {o.Terms.Data.CanvasMode} ·{' '}
-            {o.Terms.Data.Code} v{o.Terms.Data.Revision} · {o.Terms.Data.Spec} ·{' '}
-            {o.Quantity} · {o.Terms.Data.Price} /{' '}
-            {t(`Billing ${o.Terms.Data.Unit}`)}
-          </p>
-          <p>
-            {t('Billing Points')} {o.Points} · {t('Billing Settled')}{' '}
-            {o.Settled} · {t('Billing Returned')} {o.Returned}
-          </p>
-          {o.Terms.Data.Unit === 'token' && (
-            <p>
-              {t('Billing InputPrice')} {o.Terms.Data.InputPrice} ·{' '}
-              {t('Input and output tokens')}{' '}
-              {o.InputTokens > 0 ? o.InputTokens : t('Unknown')} /{' '}
-              {o.OutputTokens > 0 ? o.OutputTokens : t('Unknown')}
+      {q.error && (
+        <p className='text-destructive text-sm' role='alert'>
+          {t('Records unavailable')}
+        </p>
+      )}
+      {q.isLoading && (
+        <p className='text-muted-foreground text-sm' role='status'>
+          {t('Loading...')}
+        </p>
+      )}
+      {data && !q.error && (
+        <section className='bg-card divide-y rounded-xl border text-sm'>
+          <h2 className='flex flex-wrap items-baseline gap-2 px-4 py-3 font-semibold sm:px-5'>
+            {t('Ops orders')}{' '}
+            <span className='text-muted-foreground text-xs font-normal tabular-nums'>
+              {t('{{count}} items', { count: data.Total })}
+            </span>
+          </h2>
+          {data.Rows.map((o) => (
+            <article
+              key={o.ID}
+              className='grid min-w-0 items-center gap-3 p-4 sm:px-5 @3xl:grid-cols-[minmax(0,1fr)_minmax(17rem,40%)]'
+            >
+              <div className='min-w-0 space-y-1.5'>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <strong className='font-semibold'>{o.Model}</strong>
+                  <span
+                    className={cn(
+                      'rounded-md px-2 py-0.5 text-xs font-medium',
+                      ['review', 'unknown'].includes(o.Status)
+                        ? 'bg-warning/15'
+                        : 'bg-muted'
+                    )}
+                  >
+                    {t(`Order ${o.Status}`)}
+                  </span>
+                  <span className='text-muted-foreground text-xs tabular-nums select-all'>
+                    #{o.ID}
+                  </span>
+                </div>
+                <p>
+                  {t('Billing user')} {o.UserID} · {o.Service} v
+                  {o.CredentialVersion}
+                  {o.Upstream && <> · {o.Upstream}</>}
+                </p>
+                <p className='text-muted-foreground text-xs leading-5'>
+                  {t(`Billing ${o.Terms.Data.Business}`)}{' '}
+                  {o.Terms.Data.CanvasMode} · {o.Terms.Data.Code} v
+                  {o.Terms.Data.Revision} · {o.Terms.Data.Spec} · {o.Quantity} ·{' '}
+                  {o.Terms.Data.Price} / {t(`Billing ${o.Terms.Data.Unit}`)}
+                </p>
+                {o.Terms.Data.Unit === 'token' && (
+                  <p className='text-muted-foreground text-xs leading-5'>
+                    {t('Billing InputPrice')} {o.Terms.Data.InputPrice} ·{' '}
+                    {t('Input and output tokens')}{' '}
+                    {o.InputTokens > 0 ? o.InputTokens : t('Unknown')} /{' '}
+                    {o.OutputTokens > 0 ? o.OutputTokens : t('Unknown')}
+                  </p>
+                )}
+                {o.Issue && (
+                  <p className='text-destructive text-sm'>{o.Issue}</p>
+                )}
+              </div>
+              <div className='space-y-3'>
+                <dl className='grid grid-cols-3 gap-2 @3xl:text-end'>
+                  {(['Points', 'Settled', 'Returned'] as const).map((field) => (
+                    <div key={field}>
+                      <dt className='text-muted-foreground text-xs'>
+                        {t(`Billing ${field}`)}
+                      </dt>
+                      <dd className='mt-1 font-semibold tabular-nums'>
+                        {o[field]}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <div className='flex flex-wrap justify-end gap-2'>
+                  <Button
+                    variant='outline'
+                    onClick={() => {
+                      go(1)
+                      search(`id=${o.ID}`)
+                    }}
+                  >
+                    {t('Details')}
+                  </Button>
+                  {p.role >= 10 &&
+                    ['review', 'unknown'].includes(o.Status) &&
+                    [
+                      'refund',
+                      'settle',
+                      ...(o.Status === 'review' && o.Upstream ? ['query'] : []),
+                    ].map((a) => (
+                      <Button
+                        key={a}
+                        disabled={busy}
+                        variant={a === 'refund' ? 'destructive' : 'outline'}
+                        onClick={() => void decide(o, a)}
+                      >
+                        {t(`Billing ${a}`)}
+                      </Button>
+                    ))}
+                </div>
+              </div>
+            </article>
+          ))}
+          {data.Logs?.map((l) => (
+            <p key={String(l.ID)} className='px-4 py-3 text-sm sm:px-5'>
+              {String(l.CreateTime)} · {t(`Order ${l.Status}`)} ·{' '}
+              {String(l.Issue)}
+            </p>
+          ))}
+          {data.Audit?.map((a) => (
+            <p key={String(a.ID)} className='px-4 py-3 text-sm sm:px-5'>
+              {String(a.ActorID)} · {String(a.Action)} · {String(a.Reason)} ·{' '}
+              {String(a.Current)}
+            </p>
+          ))}
+          {!data.Rows.length && (
+            <p
+              className='text-muted-foreground flex flex-col items-center gap-2 py-12'
+              role='status'
+            >
+              <ReceiptText aria-hidden className='size-6' />
+              {t('No records')}
             </p>
           )}
-          <div className='flex flex-wrap gap-2'>
-            <Button
-              variant='outline'
-              onClick={() => {
-                go(1)
-                search(`id=${o.ID}`)
-              }}
-            >
-              {t('Details')}
-            </Button>
-            {p.role >= 10 &&
-              ['review', 'unknown'].includes(o.Status) &&
-              [
-                'refund',
-                'settle',
-                ...(o.Status === 'review' && o.Upstream ? ['query'] : []),
-              ].map((a) => (
-                <Button
-                  key={a}
-                  disabled={busy}
-                  variant={a === 'refund' ? 'destructive' : 'outline'}
-                  onClick={() => void decide(o, a)}
-                >
-                  {t(`Billing ${a}`)}
-                </Button>
-              ))}
-          </div>
-        </article>
-      ))}
-      {data.Logs?.map((l) => (
-        <p key={String(l.ID)}>
-          {String(l.CreateTime)} · {t(`Order ${l.Status}`)} · {String(l.Issue)}
-        </p>
-      ))}
-      {data.Audit?.map((a) => (
-        <p key={String(a.ID)}>
-          {String(a.ActorID)} · {String(a.Action)} · {String(a.Reason)} ·{' '}
-          {String(a.Current)}
-        </p>
-      ))}
-      {!data.Rows.length && t('No records')}
-      <div className='flex gap-2'>
-        <Button disabled={page === 1} onClick={() => go(page - 1)}>
-          {t('Previous')}
-        </Button>
-        <Button disabled={page * 30 >= data.Total} onClick={() => go(page + 1)}>
-          {t('Next')}
-        </Button>
-      </div>
+          {(data.Total > 30 || page > 1) && (
+            <div className='flex flex-wrap items-center justify-end gap-3 px-4 py-3 tabular-nums sm:px-5'>
+              <Button
+                variant='outline'
+                disabled={page === 1}
+                onClick={() => go(page - 1)}
+              >
+                <ChevronLeft aria-hidden />
+                {t('Previous')}
+              </Button>
+              <span>
+                {page} / {Math.max(1, Math.ceil(data.Total / 30))}
+              </span>
+              <Button
+                variant='outline'
+                disabled={page * 30 >= data.Total}
+                onClick={() => go(page + 1)}
+              >
+                {t('Next')}
+                <ChevronRight aria-hidden />
+              </Button>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   )
 }

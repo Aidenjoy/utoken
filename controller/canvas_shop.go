@@ -24,6 +24,11 @@ func (p *canvasProductEdit) UnmarshalJSON(raw []byte) error {
 			return model.ErrPointInput
 		}
 	}
+	for _, key := range []string{"price_yuan", "original_yuan", "renew_yuan", "off_sale", "description"} {
+		if bytes.Equal(fields[key], []byte("null")) {
+			return model.ErrPointInput
+		}
+	}
 	return common.Unmarshal(raw, &p.CanvasProduct)
 }
 
@@ -73,8 +78,9 @@ func CanvasShop(action string) gin.HandlerFunc {
 			result, err = model.ReadCanvasProducts(ctx)
 		case "save_products":
 			var in struct {
-				Revision int64               `json:"revision"`
-				Items    []canvasProductEdit `json:"items"`
+				FormatVersion int                 `json:"format_version"`
+				Revision      int64               `json:"revision"`
+				Items         []canvasProductEdit `json:"items"`
 			}
 			if !canvasDecode(c, &in) {
 				return
@@ -83,7 +89,7 @@ func CanvasShop(action string) gin.HandlerFunc {
 				canvasError(c, model.ErrPointInput)
 				return
 			}
-			products := model.CanvasProducts{Revision: in.Revision, Items: make([]model.CanvasProduct, len(in.Items))}
+			products := model.CanvasProducts{FormatVersion: in.FormatVersion, Revision: in.Revision, Items: make([]model.CanvasProduct, len(in.Items))}
 			for i, item := range in.Items {
 				products.Items[i] = item.CanvasProduct
 			}

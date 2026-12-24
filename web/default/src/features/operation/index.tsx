@@ -1,19 +1,32 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  Activity,
+  useIsFetching,
+  useMutation,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import {
   ArrowLeft,
   RefreshCw,
-  ChartNoAxesCombined,
+  LayoutDashboard,
   Gem,
   Wallet,
   Gift,
   ReceiptText,
   ShieldCheck,
+  Settings2,
+  Cable,
+  CreditCard,
+  UsersRound,
+  Search,
+  Plus,
+  ChevronRight,
+  ChevronLeft,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { WorkspaceLayout } from '@/components/layout/components/authenticated-layout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useDirectorSettings } from '@/features/director/hooks/use-director-settings'
@@ -45,38 +58,114 @@ import {
 import { categories, selectClass } from './lib/schema'
 import { OperationRows } from './OperationDialog'
 import { OperationReviewDialog } from './OperationReviewDialog'
+import { OperationSidebar, type OperationGroup } from './OperationSidebar'
 import { type Actions, Points, Records } from './Records'
+import { Summary } from './Summary'
 
 const billingTabs = ['orders', 'price', 'service', 'policy']
 const growthTabs = ['invites', 'vouchers', 'redeemed', 'growth']
-const groups = [
-  [ChartNoAxesCombined, 'Points overview', ['overview', 'statistics']],
-  [Gem, 'Canvas membership and points', canvasTabs],
-  [Wallet, 'Point accounts', ['users', 'points', 'sweeps']],
-  [
-    Gift,
-    'Reward campaigns',
-    ['activities', 'tasks', 'rewards', 'progress', ...growthTabs],
-  ],
-  [ReceiptText, 'Model billing', billingTabs],
-  [
-    ShieldCheck,
-    'Controls and audit',
-    ['settings', 'channels', 'epay', 'permissions', 'audit', 'risk', 'events'],
-  ],
-] as const
+// 分组与入口顺序独立于权限。旧模型接管后只显示订单，隐藏的子页不能通过 URL 打开。
+const groups: OperationGroup[] = [
+  {
+    Icon: LayoutDashboard,
+    label: 'Ops overview',
+    items: ['overview'],
+    system: false,
+  },
+  {
+    Icon: Gem,
+    label: 'Canvas membership and points',
+    items: [...canvasTabs],
+    system: false,
+  },
+  {
+    Icon: Wallet,
+    label: 'Point accounts',
+    items: ['users', 'points', 'sweeps'],
+    system: false,
+  },
+  {
+    Icon: Gift,
+    label: 'Reward campaigns',
+    items: ['activities', 'tasks', 'rewards', 'progress', 'statistics'],
+    system: false,
+  },
+  { Icon: UsersRound, label: 'User growth', items: growthTabs, system: false },
+  {
+    Icon: ReceiptText,
+    label: 'Model billing',
+    items: billingTabs,
+    system: false,
+  },
+  { Icon: Settings2, label: 'Ops settings', items: ['settings'], system: true },
+  { Icon: Cable, label: 'Channel settings', items: ['channels'], system: true },
+  { Icon: CreditCard, label: 'Epay gateway', items: ['epay'], system: true },
+  {
+    Icon: ShieldCheck,
+    label: 'Controls and audit',
+    items: ['permissions', 'audit', 'risk', 'events'],
+    system: true,
+  },
+]
 
-// 渠道接管后，模型计费组只保留历史订单，其他业务仍沿用原角色权限。
-export function Operations({ role }: { role: number }) {
-  const { t } = useTranslation()
-  const { legacyModels } = useDirectorSettings()
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    operationAccount?: { operator: number; user: string }
+  }
+}
+
+type OperationProps = {
+  role: number
+  requestedTab?: string
+  initialStatus?: string
+}
+
+// 积分账户只随本条浏览历史保存。切换用户、角色或页面后销毁旧的确认单，防止误操作。
+export function Operations(props: OperationProps) {
   const uid = useAuthStore((s) => s.auth.user?.id) ?? 0
-  const [tab, open] = useState('overview')
-  const [denied, setDenied] = useState(false)
+  const [deniedFor, deny] = useState<number>()
+  const target = useLocation({
+    select: (location) => location.state.operationAccount,
+  })
+  const selected =
+    props.requestedTab === 'points' && target?.operator === uid
+      ? target.user
+      : ''
+  return (
+    <OperationWorkspace
+      {...props}
+      key={JSON.stringify([uid, props.role, props.requestedTab, selected])}
+      uid={uid}
+      selected={selected}
+      denied={deniedFor === uid}
+      onDenied={() => deny(uid)}
+    />
+  )
+}
+
+// 按当前账号实时权限生成可见分组，工作区内的编辑和提交状态独立于其他页面。
+function OperationWorkspace({
+  role,
+  requestedTab,
+  initialStatus,
+  uid,
+  selected,
+  denied,
+  onDenied,
+}: OperationProps & {
+  uid: number
+  selected: string
+  denied: boolean
+  onDenied: () => void
+}) {
+  const { t } = useTranslation()
+  const { legacyModels, isPending } = useDirectorSettings()
+  const navigate = useNavigate({ from: '/operation' })
   const canConfigureCanvas = !denied && (role === 10 || role === 100)
-  const canvas = isCanvasTab(tab)
+  const refreshing = useIsFetching({ queryKey: ['operation', uid] }) > 0
+  const open = (tab: string) =>
+    void navigate({ search: tab === 'overview' ? {} : { tab } })
   const [saved, markSaved] = useState(0)
-  const [selected, pick] = useState('')
   const client = useQueryClient()
   const refresh = () => client.invalidateQueries({ queryKey: ['operation'] })
   const config = useOperation<Config>('settings', uid)
@@ -104,13 +193,11 @@ export function Operations({ role }: { role: number }) {
     packs: t('Point packs'),
     plans: t('Membership tiers'),
     pricing: t('Model pricing'),
-    channels: t('Channel settings'),
-    epay: t('Epay gateway'),
+    statistics: t('Campaign budgets'),
   }
   const visible = groups
-    .map(([Icon, label, tabs]) => ({
-      Icon,
-      label,
+    .map(({ items: tabs, ...group }) => ({
+      ...group,
       items: tabs.filter((k) => {
         if (isCanvasTab(k)) return canConfigureCanvas
         if (!legacyModels && ['price', 'service', 'policy'].includes(k)) {
@@ -133,209 +220,217 @@ export function Operations({ role }: { role: number }) {
       }),
     }))
     .filter((g) => g.items.length > 0)
-  const active = visible.find((g) => g.items.some((k) => k === tab))
+  const active =
+    visible.find((g) => requestedTab && g.items.includes(requestedTab)) ??
+    visible[0]
+  const tab =
+    requestedTab && active.items.includes(requestedTab)
+      ? requestedTab
+      : 'overview'
+  const canvas = isCanvasTab(tab)
+  const waitingForMode =
+    isPending &&
+    requestedTab &&
+    ['price', 'service', 'policy'].includes(requestedTab)
   return (
-    <main className='bg-muted/20 h-full min-w-0 overflow-auto'>
-      <div className='mx-auto max-w-[1500px] space-y-5 p-4 md:p-7'>
-        <header className='flex flex-wrap items-center gap-3'>
-          <Activity className='text-primary size-6' />
-          <h1 className='text-xl font-bold'>{t('Operations')}</h1>
-          <span className='bg-card rounded-full border px-3 py-1 text-xs'>
-            {t(`Ops role${role}`)}
-          </span>
-          {!canvas && config.data && (
-            <span className='text-muted-foreground text-sm'>
-              {t('Global switch')} ·{' '}
-              {config.data.Settings.Data.Enabled ? t('On') : t('Off')}
-            </span>
-          )}
-          <Button
-            className='ml-auto'
-            variant='outline'
-            onClick={() => void refresh()}
-          >
-            <RefreshCw />
-            {t('Refresh')}
-          </Button>
-        </header>
-
-        <nav aria-label={t('Operations')} className='space-y-3'>
-          <div className='grid grid-cols-3 gap-1 border-b pb-2 sm:flex sm:flex-wrap sm:gap-2 sm:pb-0'>
-            {visible.map(({ Icon, label, items }) => (
-              <button
-                key={label}
-                type='button'
-                aria-pressed={active?.label === label}
-                className={cn(
-                  'focus-visible:ring-ring flex min-h-11 min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-xs font-medium wrap-anywhere outline-none focus-visible:ring-2 sm:-mb-px sm:flex-row sm:gap-2 sm:rounded-none sm:px-3 sm:text-sm',
-                  active?.label === label
-                    ? 'bg-primary text-primary-foreground sm:text-foreground sm:bg-transparent sm:shadow-[inset_0_-2px_currentColor]'
-                    : 'text-muted-foreground hover:text-foreground hover:bg-muted'
-                )}
-                onClick={() => open(items[0])}
-              >
-                <Icon aria-hidden className='size-4 shrink-0' />
-                {t(label)}
-              </button>
-            ))}
-          </div>
-          <div className='flex flex-wrap gap-1.5'>
-            {active?.items.map((k) => (
-              <Button
-                size='sm'
-                variant={tab === k ? 'default' : 'ghost'}
-                key={k}
-                className='h-auto min-h-8 max-w-full px-3 whitespace-normal'
-                aria-pressed={tab === k}
-                onClick={() => open(k)}
-              >
-                {tabLabels[k] ?? t(`Ops ${k}`)}
-              </Button>
-            ))}
-          </div>
-        </nav>
-        {review && (
-          <OperationReviewDialog
-            review={review}
-            busy={mutation.isPending}
-            error={mutation.error?.message}
-            onCancel={() => setReview(undefined)}
-            onSubmit={(body) =>
-              mutation.mutate({ action: review.action, body })
-            }
-          />
-        )}
-        {tab === 'channels' && role === 100 && <Channels key={uid} uid={uid} />}
-        {canvas && canConfigureCanvas && (
-          <CanvasSettings
-            key={`${uid}:${tab}`}
-            uid={uid}
-            tab={tab}
-            onDenied={() => {
-              setDenied(true)
-              open('overview')
-              toast.error(
-                t('You no longer have permission to manage canvas settings.')
-              )
-            }}
-          />
-        )}
-        {!canvas && tab !== 'channels' && config.isLoading && t('Loading...')}
-        {!canvas && tab !== 'channels' && config.error && (
-          <p role='alert'>{config.error.message}</p>
-        )}
-        {!canvas && tab !== 'channels' && config.data && active && (
-          <div key={tab}>
-            {tab === 'epay' && role === 100 && <Epay uid={uid} />}
-            {billingTabs.includes(tab) && (
-              <Billing uid={uid} role={role} tab={tab} refresh={refresh} />
+    <WorkspaceLayout
+      sidebar={
+        <OperationSidebar groups={visible} active={active} role={role} />
+      }
+    >
+      <div
+        className='operation-workspace bg-muted/45 @container h-full min-w-0 overflow-y-auto [--radius:0.625rem]'
+        id='content'
+        tabIndex={-1}
+      >
+        <div className='mx-auto w-full max-w-[1500px] px-4 pt-4 pb-8 @2xl:px-6 @2xl:pt-6 @6xl:px-8'>
+          <header className='mb-5 flex flex-wrap items-center gap-x-4 gap-y-2'>
+            <h1 className='min-w-0 flex-1 text-xl font-semibold tracking-tight wrap-anywhere @2xl:text-2xl'>
+              {t(active.label)}
+            </h1>
+            {!canvas && config.data && (
+              <span className='text-muted-foreground flex items-center gap-2 text-xs @2xl:text-sm'>
+                <span
+                  aria-hidden
+                  className={cn(
+                    'size-2 rounded-full',
+                    config.data.Settings.Data.Enabled
+                      ? 'bg-success'
+                      : 'bg-neutral'
+                  )}
+                />
+                {t('Global switch')}{' '}
+                {config.data.Settings.Data.Enabled ? t('On') : t('Off')}
+              </span>
             )}
-            {growthTabs.includes(tab) && (
-              <Growth
+            <Button
+              variant='outline'
+              className='size-10 @lg:h-9 @lg:w-auto @lg:px-3'
+              disabled={refreshing}
+              aria-label={t('Refresh')}
+              onClick={() => void refresh()}
+            >
+              <RefreshCw
+                aria-hidden
+                className={refreshing ? 'motion-safe:animate-spin' : ''}
+              />
+              <span className='hidden @lg:inline'>{t('Refresh')}</span>
+            </Button>
+            {active.items.length > 1 && (
+              <nav
+                aria-label={t(active.label)}
+                className='flex w-full flex-wrap gap-x-3 border-b @xl:gap-x-6'
+              >
+                {active.items.map((k) => (
+                  <Link
+                    to='/operation'
+                    search={{ tab: k }}
+                    key={k}
+                    activeOptions={{ exact: true }}
+                    aria-current={tab === k ? 'page' : undefined}
+                    className={cn(
+                      'focus-visible:ring-ring -mb-px flex min-h-11 items-center border-b-2 py-2 text-sm wrap-anywhere outline-none focus-visible:ring-2',
+                      tab === k
+                        ? 'border-primary text-foreground font-semibold'
+                        : 'text-muted-foreground hover:text-foreground border-transparent'
+                    )}
+                  >
+                    {tabLabels[k] ?? t(`Ops ${k}`)}
+                  </Link>
+                ))}
+              </nav>
+            )}
+          </header>
+          <div className='min-w-0'>
+            {review && (
+              <OperationReviewDialog
+                review={review}
+                busy={mutation.isPending}
+                error={mutation.error?.message}
+                onCancel={() => setReview(undefined)}
+                onSubmit={(body) =>
+                  mutation.mutate({ action: review.action, body })
+                }
+              />
+            )}
+            {tab === 'channels' && role === 100 && (
+              <Channels key={uid} uid={uid} />
+            )}
+            {canvas && canConfigureCanvas && (
+              <CanvasSettings
+                key={`${uid}:${tab}`}
                 uid={uid}
-                role={role}
                 tab={tab}
-                refresh={refresh}
-                edit={() => open('activities')}
-              />
-            )}
-            {['overview', 'statistics'].includes(tab) && (
-              <Summary uid={uid} stats={tab === 'statistics'} />
-            )}
-            {['activities', 'tasks'].includes(tab) && (
-              <Campaigns
-                {...p}
-                config={config.data}
-                task={tab === 'tasks'}
-                saved={saved}
-              />
-            )}
-            {tab === 'points' && (
-              <Points {...p} saved={saved} user={selected} />
-            )}
-            {['users', 'permissions'].includes(tab) && (
-              <Records
-                {...p}
-                resource='users'
-                permissions={tab === 'permissions'}
-                pick={(id) => {
-                  pick(id)
-                  open('points')
+                onDenied={() => {
+                  onDenied()
+                  open('overview')
+                  toast.error(
+                    t(
+                      'You no longer have permission to manage canvas settings.'
+                    )
+                  )
                 }}
               />
             )}
-            {['settings', 'risk'].includes(tab) && (
-              <Settings
-                key={config.data.Revision}
-                {...p}
-                config={config.data}
-                risk={tab === 'risk'}
-              />
+            {!canvas &&
+              tab !== 'channels' &&
+              (config.isLoading || waitingForMode) && (
+                <p role='status'>{t('Loading...')}</p>
+              )}
+            {!canvas && tab !== 'channels' && config.error && (
+              <p role='alert'>{config.error.message}</p>
             )}
-            {[
-              'audit',
-              'progress',
-              'rewards',
-              'risk',
-              'events',
-              'sweeps',
-            ].includes(tab) && <Records {...p} resource={tab} />}
+            {!canvas &&
+              tab !== 'channels' &&
+              config.data &&
+              !waitingForMode && (
+                <>
+                  {tab === 'epay' && role === 100 && <Epay uid={uid} />}
+                  {billingTabs.includes(tab) && (
+                    <Billing
+                      uid={uid}
+                      role={role}
+                      tab={tab}
+                      refresh={refresh}
+                    />
+                  )}
+                  {growthTabs.includes(tab) && (
+                    <Growth
+                      uid={uid}
+                      role={role}
+                      tab={tab}
+                      refresh={refresh}
+                      edit={() => open('activities')}
+                    />
+                  )}
+                  {['overview', 'statistics'].includes(tab) && (
+                    <Summary
+                      uid={uid}
+                      stats={tab === 'statistics'}
+                      role={role}
+                    />
+                  )}
+                  {['activities', 'tasks'].includes(tab) && (
+                    <Campaigns
+                      {...p}
+                      config={config.data}
+                      task={tab === 'tasks'}
+                      saved={saved}
+                    />
+                  )}
+                  {tab === 'points' && (
+                    <Points {...p} saved={saved} user={selected} />
+                  )}
+                  {['users', 'permissions'].includes(tab) && (
+                    <Records
+                      {...p}
+                      resource='users'
+                      permissions={tab === 'permissions'}
+                      pick={(user) =>
+                        void navigate({
+                          search: { tab: 'points' },
+                          state: { operationAccount: { operator: uid, user } },
+                        })
+                      }
+                    />
+                  )}
+                  {['settings', 'risk'].includes(tab) && (
+                    <Settings
+                      key={config.data.Revision}
+                      {...p}
+                      config={config.data}
+                      risk={tab === 'risk'}
+                    />
+                  )}
+                  {[
+                    'audit',
+                    'progress',
+                    'rewards',
+                    'risk',
+                    'events',
+                    'sweeps',
+                  ].includes(tab) && (
+                    <Records
+                      {...p}
+                      resource={tab}
+                      initialStatus={initialStatus}
+                      onStatusChange={
+                        tab === 'rewards'
+                          ? (status) =>
+                              void navigate({
+                                search: { tab, status: status || undefined },
+                                replace: true,
+                              })
+                          : undefined
+                      }
+                    />
+                  )}
+                </>
+              )}
           </div>
-        )}
-      </div>
-    </main>
-  )
-}
-
-// Summary displays live metrics and campaign commitments, never model costs.
-function Summary({ uid, stats }: { uid: number; stats: boolean }) {
-  const { t } = useTranslation()
-  const q = useOperation<Record<string, number>>('overview', uid)
-  const rows = useOperation<Campaign[]>('activities', uid)
-  if (q.error || rows.error) {
-    return <p role='alert'>{q.error?.message ?? rows.error?.message}</p>
-  }
-  if (!q.data || !rows.data) return <p>{t('Loading...')}</p>
-  return (
-    <div className='space-y-5'>
-      {!stats && (
-        <div className='grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-5'>
-          {Object.entries(q.data).map(([k, v]) => (
-            <div key={k} className='bg-card rounded-xl border p-4'>
-              <p className='text-muted-foreground text-xs'>
-                {t(`Metric ${k}`)}
-              </p>
-              <strong className='mt-2 block text-2xl tabular-nums'>
-                {v.toLocaleString()}
-              </strong>
-            </div>
-          ))}
         </div>
-      )}
-      <section className='bg-card space-y-4 rounded-xl border p-5'>
-        <h2 className='font-semibold'>{t('Budget usage')}</h2>
-        {!rows.data.length && (
-          <p className='text-muted-foreground'>{t('No results')}</p>
-        )}
-        {rows.data.map((a) => (
-          <div key={a.ID} className='grid gap-2 text-sm md:grid-cols-3'>
-            <span>
-              {String(a.Rule.Data.Name)} · {t('Metric Participants')} {a.People}
-            </span>
-            <progress
-              className='accent-primary w-full'
-              value={a.Reserved + a.Paid}
-              max={Number(a.Rule.Data.Budget)}
-            />
-            <span>
-              {t('Metric Paid')} {a.Paid} · {t('Metric Reserved')} {a.Reserved}{' '}
-              · {t('Ops Remaining')} {a.Remaining} · {t('Ops Released')}{' '}
-              {a.Released}
-            </span>
-          </div>
-        ))}
-      </section>
-    </div>
+      </div>
+    </WorkspaceLayout>
   )
 }
 
@@ -352,12 +447,13 @@ function Campaigns(
   const [page, turn] = useState(0)
   const rows = (list.data ?? []).filter(
     (a) =>
-      (!status || a.Runtime === status) &&
+      (!status || (status === 'paused' ? a.Status : a.Runtime) === status) &&
       [a.Rule.Data.Name, a.Rule.Data.Task, a.Code]
         .join(' ')
         .toLowerCase()
         .includes(search.toLowerCase())
   )
+  const current = Math.min(page, Math.max(0, Math.ceil(rows.length / 12) - 1))
   if (editing && editing.stamp === p.saved) {
     return (
       <Editor
@@ -383,18 +479,26 @@ function Campaigns(
   }
   return (
     <div className='space-y-4'>
-      <div className='flex flex-wrap gap-2'>
-        <Input
-          className='max-w-xs'
-          value={search}
-          placeholder={t('Search')}
-          onChange={(e) => {
-            find(e.target.value)
-            turn(0)
-          }}
-        />
+      <div className='flex flex-wrap items-center gap-2'>
+        <div className='relative w-full @lg:max-w-xs @lg:flex-1'>
+          <Search
+            aria-hidden
+            className='text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2'
+          />
+          <Input
+            type='search'
+            aria-label={t('Search')}
+            className='h-10 ps-9 @lg:h-9'
+            value={search}
+            placeholder={t('Search')}
+            onChange={(e) => {
+              find(e.target.value)
+              turn(0)
+            }}
+          />
+        </div>
         <select
-          className={`${selectClass} max-w-40`}
+          className={`${selectClass} h-10 max-w-40 @lg:h-9`}
           aria-label={t('Status')}
           value={status}
           onChange={(e) => {
@@ -418,18 +522,22 @@ function Campaigns(
             </option>
           ))}
         </select>
-        <Button className='ml-auto' onClick={() => set({ stamp: p.saved })}>
+        <Button
+          className='ms-auto h-10 @lg:h-9'
+          onClick={() => set({ stamp: p.saved })}
+        >
+          <Plus aria-hidden />
           {t(p.task ? 'New task' : 'New campaign')}
         </Button>
       </div>
       {list.error && <p role='alert'>{list.error.message}</p>}
-      {list.isLoading && t('Loading...')}
-      {!list.isLoading && !rows.length && (
+      {list.isLoading && <p role='status'>{t('Loading...')}</p>}
+      {!list.isLoading && !list.error && !rows.length && (
         <p className='rounded-xl border border-dashed p-12 text-center'>
           {t('No results')}
         </p>
       )}
-      {rows.slice(page * 12, page * 12 + 12).map((a) => {
+      {rows.slice(current * 12, current * 12 + 12).map((a) => {
         const r = a.Rule.Data
         const buttons: string[] = []
         // 审批沿用活动当前开关。待审期间的独立启停不属于提案差异。
@@ -454,33 +562,48 @@ function Campaigns(
         }
         return (
           <article
-            className='bg-card space-y-3 rounded-xl border p-5'
+            className='bg-card space-y-3 rounded-xl border p-4 wrap-anywhere @lg:p-5'
             key={a.ID}
           >
             <div className='flex flex-wrap items-center gap-3'>
-              <h3 className='font-semibold'>
+              <h2 className='font-semibold'>
                 {String((p.task && r.Task) || r.Name)}
-              </h3>
-              <span className='bg-muted rounded-full px-3 py-1 text-xs'>
+              </h2>
+              <span
+                className={cn(
+                  'rounded-md px-2 py-1 text-xs font-medium',
+                  a.Runtime === 'running'
+                    ? 'bg-success/10 text-success'
+                    : 'bg-muted text-muted-foreground'
+                )}
+              >
                 {t(`Ops ${a.Runtime}`)}
               </span>
               <span className='text-muted-foreground text-xs'>
                 {a.Code} · {t(`Ops ${r.Category}`)} / {t(`Ops ${r.Kind}`)} ·{' '}
                 {r.Visible ? t('Visible') : t('Hidden')} · v{a.Revision}
               </span>
-              <strong className='ml-auto'>
-                {String(r.Amount)} {t('Points')} · {t(`Ops ${r.Expiry}`)}{' '}
-                {r.Expiry === 'days' && String(r.Days)}
+              <strong className='ms-auto text-sm tabular-nums'>
+                {Number(r.Amount).toLocaleString()} {t('Points')} ·{' '}
+                {t(`Ops ${r.Expiry}`)} {r.Expiry === 'days' && String(r.Days)}
               </strong>
             </div>
-            <div className='flex flex-wrap gap-4 text-sm'>
+            <div className='grid grid-cols-2 gap-3 border-t pt-3 text-sm @xl:grid-cols-5'>
               {['People', 'Paid', 'Reserved', 'Remaining'].map((k) => (
                 <span key={k}>
-                  {t(`Ops ${k}`)} <b>{String(a[k as keyof Campaign])}</b>
+                  <span className='text-muted-foreground block text-xs'>
+                    {t(`Ops ${k}`)}
+                  </span>
+                  <b className='font-medium tabular-nums'>
+                    {Number(a[k as keyof Campaign]).toLocaleString()}
+                  </b>
                 </span>
               ))}
               <span>
-                {t('Ops Target')} {String(r.Target)} · {t(`Ops ${r.Period}`)}
+                <span className='text-muted-foreground block text-xs'>
+                  {t('Ops Target')}
+                </span>{' '}
+                {Number(r.Target).toLocaleString()} · {t(`Ops ${r.Period}`)}
               </span>
             </div>
             <p className='text-muted-foreground text-xs'>
@@ -539,22 +662,24 @@ function Campaigns(
                   {t(`Ops ${b}`)}
                 </Button>
               ))}
-              {['versions', 'progress', 'rewards'].map((k) => (
-                <Button
-                  key={k}
-                  size='sm'
-                  variant='ghost'
-                  onClick={() => view({ id: a.ID, type: k })}
-                >
-                  {t(`Ops ${k}`)}
-                </Button>
-              ))}
+              <div className='flex flex-wrap gap-1 @3xl:ms-auto'>
+                {['versions', 'progress', 'rewards'].map((k) => (
+                  <Button
+                    key={k}
+                    size='sm'
+                    variant='ghost'
+                    onClick={() => view({ id: a.ID, type: k })}
+                  >
+                    {t(`Ops ${k}`)}
+                  </Button>
+                ))}
+              </div>
             </div>
             <details>
               <summary className='cursor-pointer text-sm'>
                 {t('Details')}
               </summary>
-              <dl className='mt-3 grid gap-2 sm:grid-cols-3'>
+              <dl className='mt-3 grid gap-2 @lg:grid-cols-3'>
                 {Object.entries(r).map(([k, v]) => (
                   <div key={k} className='text-sm break-words'>
                     <dt className='text-muted-foreground'>
@@ -570,23 +695,29 @@ function Campaigns(
           </article>
         )
       })}
-      <div className='flex justify-end gap-3'>
-        <Button
-          variant='outline'
-          disabled={!page}
-          onClick={() => turn(page - 1)}
-        >
-          {t('Previous')}
-        </Button>
-        {page + 1}
-        <Button
-          variant='outline'
-          disabled={rows.length <= (page + 1) * 12}
-          onClick={() => turn(page + 1)}
-        >
-          {t('Next')}
-        </Button>
-      </div>
+      {rows.length > 12 && (
+        <div className='text-muted-foreground flex items-center justify-end gap-3 text-sm tabular-nums'>
+          <Button
+            variant='outline'
+            size='icon'
+            aria-label={t('Previous page')}
+            disabled={!current}
+            onClick={() => turn(current - 1)}
+          >
+            <ChevronLeft aria-hidden />
+          </Button>
+          {current + 1} / {Math.ceil(rows.length / 12)}
+          <Button
+            variant='outline'
+            size='icon'
+            aria-label={t('Next page')}
+            disabled={rows.length <= (current + 1) * 12}
+            onClick={() => turn(current + 1)}
+          >
+            <ChevronRight aria-hidden />
+          </Button>
+        </div>
+      )}
     </div>
   )
 }
@@ -596,24 +727,25 @@ function Settings(p: Actions & { risk: boolean; config: Config }) {
   const { t } = useTranslation()
   const [v, set] = useState(p.config.Settings.Data)
   const active = (v.Categories ?? []) as string[]
-  const keys = p.risk
-    ? ['UserRate', 'IPRate', 'Blacklist']
+  const sections = p.risk
+    ? [{ title: t('Ops risk'), keys: ['UserRate', 'IPRate', 'Blacklist'] }]
     : [
-        'Enabled',
-        'DefaultVisible',
-        'Zone',
-        'Budget',
-        'DailyBudget',
-        'UserDaily',
-        'UserTotal',
-        'SweepSeconds',
-        'BatchSize',
-        'RetrySeconds',
-        'Attempts',
+        {
+          title: t('Basic information'),
+          keys: ['Enabled', 'DefaultVisible', 'Zone'],
+        },
+        {
+          title: t('Budget limits'),
+          keys: ['Budget', 'DailyBudget', 'UserDaily', 'UserTotal'],
+        },
+        {
+          title: t('Processing rules'),
+          keys: ['SweepSeconds', 'BatchSize', 'RetrySeconds', 'Attempts'],
+        },
       ]
   return (
     <form
-      className='bg-card mb-5 space-y-5 rounded-xl border p-6'
+      className='bg-card mb-5 divide-y rounded-xl border px-4 @lg:px-6'
       onSubmit={(e) => {
         e.preventDefault()
         p.save(
@@ -626,26 +758,42 @@ function Settings(p: Actions & { risk: boolean; config: Config }) {
         )
       }}
     >
-      <h2 className='font-semibold'>
-        {t(p.risk ? 'Ops risk' : 'Ops settings')} · v{p.config.Revision}
-      </h2>
-      <p className='text-muted-foreground text-sm'>
-        {t('Changes take effect on save. Existing entitlements are preserved.')}
-      </p>
-      <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
-        {keys.map((k) => (
-          <Field key={k} name={k} values={v} onChange={set} />
-        ))}
+      <div className='text-muted-foreground flex items-start justify-between gap-3 py-4 text-sm'>
+        <p>
+          {t(
+            'Changes take effect on save. Existing entitlements are preserved.'
+          )}
+        </p>
+        <span className='font-mono text-xs'>v{p.config.Revision}</span>
       </div>
+      {sections.map(({ title, keys }) => (
+        <section key={title} className='py-5'>
+          <h2 className='mb-3 text-sm font-semibold'>{title}</h2>
+          <div
+            className={cn(
+              'grid items-center gap-4 @lg:grid-cols-2',
+              keys.length === 3 ? '@3xl:grid-cols-3' : '@4xl:grid-cols-4'
+            )}
+          >
+            {keys.map((k) => (
+              <Field key={k} name={k} values={v} onChange={set} />
+            ))}
+          </div>
+        </section>
+      ))}
       {!p.risk && (
-        <fieldset>
-          <legend className='mb-3 font-semibold'>
+        <fieldset className='min-w-0 pb-5'>
+          <legend className='mb-3 pt-5 text-sm font-semibold'>
             {t('Enabled categories')}
           </legend>
-          <div className='grid grid-cols-2 gap-3 md:grid-cols-4'>
+          <div className='grid grid-cols-2 gap-3 @2xl:grid-cols-4'>
             {categories.map((k) => (
-              <label key={k} className='flex items-center gap-2 text-sm'>
+              <label
+                key={k}
+                className='flex min-h-9 items-center gap-2 text-sm wrap-anywhere'
+              >
                 <input
+                  className='accent-primary size-4 shrink-0'
                   type='checkbox'
                   checked={active.includes(k)}
                   onChange={(e) =>
@@ -663,12 +811,14 @@ function Settings(p: Actions & { risk: boolean; config: Config }) {
           </div>
         </fieldset>
       )}
-      <Button
-        disabled={p.busy || !changedKeys(p.config.Settings.Data, v).length}
-        type='submit'
-      >
-        {t('Save changes')}
-      </Button>
+      <div className='flex justify-end py-4'>
+        <Button
+          disabled={p.busy || !changedKeys(p.config.Settings.Data, v).length}
+          type='submit'
+        >
+          {t('Save changes')}
+        </Button>
+      </div>
     </form>
   )
 }

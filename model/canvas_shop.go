@@ -11,13 +11,18 @@ import (
 	"gorm.io/gorm"
 )
 
-// CanvasProduct 保存一档充值卡或会员的一种周期，金额为人民币分，积分对外为整数字符串。
+// CanvasProduct 保存一档充值卡或会员的一种周期，元价保留原始精度，支付按分，积分对外为整数字符串。
 type CanvasProduct struct {
 	ID            string   `json:"id"`
 	Kind          string   `json:"kind"`
 	Cycle         string   `json:"cycle"`
 	Name          string   `json:"name"`
 	Tag           string   `json:"tag"`
+	Description   string   `json:"description,omitempty"`
+	OffSale       bool     `json:"off_sale,omitempty"`
+	PriceYuan     string   `json:"price_yuan,omitempty"`
+	OriginalYuan  string   `json:"original_yuan,omitempty"`
+	RenewYuan     string   `json:"renew_yuan,omitempty"`
 	Rank          int64    `json:"rank"`
 	PriceCents    int64    `json:"price_cents"`
 	OriginalCents int64    `json:"original_cents"`
@@ -33,8 +38,9 @@ type CanvasProduct struct {
 
 // CanvasProducts 是可整组编辑的后台价目表，不接受派生价格。
 type CanvasProducts struct {
-	Revision int64           `json:"revision"`
-	Items    []CanvasProduct `json:"items"`
+	FormatVersion int             `json:"format_version,omitempty"`
+	Revision      int64           `json:"revision"`
+	Items         []CanvasProduct `json:"items"`
 }
 
 // CanvasOffer 返回卡片价格、购买资格和权益。参考单价不参与账本结算。
@@ -68,30 +74,33 @@ type CanvasSelection struct {
 
 // CanvasPurchaseQuote 是确认页和订单共同使用的服务端报价。
 type CanvasPurchaseQuote struct {
-	Revision     int64       `json:"revision"`
-	Offer        CanvasOffer `json:"offer"`
-	PayableCents int64       `json:"payable_cents"`
-	Currency     string      `json:"currency"`
-	Methods      []string    `json:"methods"`
+	Revision         int64       `json:"revision"`
+	Offer            CanvasOffer `json:"offer"`
+	PayableCents     int64       `json:"payable_cents"`
+	PayableRatio     string      `json:"payable_ratio,omitempty"`
+	UpgradeUnitRatio string      `json:"upgrade_unit_ratio,omitempty"`
+	Currency         string      `json:"currency"`
+	Methods          []string    `json:"methods"`
 	// 续费标价不等于已签约。当前普通支付只购买本次周期。
 	AutoRenew     bool                 `json:"auto_renew"`
 	UpgradeDetail *CanvasUpgradeDetail `json:"upgrade_detail,omitempty"`
 	upgradeFromID int64
 }
 
-// CanvasMembership 为当前权益或最近已过期方案，非会员默认 4 路，低于标准版 5 路。
+// CanvasMembership 为当前权益或最近已过期方案，生效档位来自购买快照，非会员并发读取当前配置。
 type CanvasMembership struct {
-	Status       string   `json:"status"`
-	PlanID       string   `json:"plan_id"`
-	Name         string   `json:"name"`
-	Cycle        string   `json:"cycle"`
-	ExpiresAt    int64    `json:"expires_at"`
-	AutoRenew    bool     `json:"auto_renew"`
-	Concurrency  int64    `json:"concurrency"`
-	StorageGB    int64    `json:"storage_gb"`
-	Models       []string `json:"models"`
-	rank         int64
-	lockedPrices map[string]int64
+	Status           string   `json:"status"`
+	PlanID           string   `json:"plan_id"`
+	Name             string   `json:"name"`
+	Cycle            string   `json:"cycle"`
+	ExpiresAt        int64    `json:"expires_at"`
+	AutoRenew        bool     `json:"auto_renew"`
+	Concurrency      int64    `json:"concurrency"`
+	StorageGB        int64    `json:"storage_gb"`
+	Models           []string `json:"models"`
+	Rank             int64    `json:"rank,omitempty"`
+	lockedPrices     map[string]canvasSalePrice
+	remainingPeriods int64
 }
 
 // defaultCanvasProducts 对照原表 72、85、89、92。会员按年、季、月展示，空白模型列不推导权限。
@@ -148,7 +157,13 @@ func (products CanvasProducts) validate() error {
 	for _, p := range products.Items {
 		key := [2]string{p.ID, p.Cycle}
 		if seen[key] || !validLimits(p.PaidPoints, p.BonusPoints, p.PeriodPoints) || !pointKey.MatchString(p.ID) || strings.TrimSpace(p.Name) == "" || len(p.Name) > 128 || len(p.Tag) > 128 ||
-			strings.IndexFunc(p.Name+p.Tag, unicode.IsControl) >= 0 || p.Models == nil || p.PriceCents <= 0 || p.OriginalCents < p.PriceCents || p.OriginalCents > maxSafe {
+			strings.IndexFunc(p.Name+p.Tag, unicode.IsControl) >= 0 || p.Models == nil || len(p.Description) > 1000 ||
+			strings.IndexFunc(p.Description, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' }) >= 0 {
+			return ErrPointInput
+		}
+		price := p.salePrice().amount()
+		original := canvasSalePrice{p.OriginalCents, p.OriginalYuan}.amount()
+		if price == nil || original == nil || original.Cmp(price) < 0 || (p.RenewCents == nil && p.RenewYuan != "") {
 			return ErrPointInput
 		}
 		seen[key] = true
@@ -156,17 +171,17 @@ func (products CanvasProducts) validate() error {
 		case "pack":
 			if p.Cycle != "once" || p.PaidPoints <= 0 || !validLimits(p.PaidPoints+p.BonusPoints) ||
 				p.ValidYears < 1 || p.ValidYears > 9999-time.Now().Year() || p.PeriodPoints != 0 || p.RenewCents != nil || p.Rank != 0 ||
-				p.Concurrency != 0 || p.StorageGB != 0 || len(p.Models) != 0 || p.Tag != "" {
+				p.Concurrency != 0 || p.StorageGB != 0 || len(p.Models) != 0 {
 				return ErrPointInput
 			}
 		case "plan":
 			periods, _ := p.term()
 			if periods == 0 || p.PeriodPoints <= 0 || !validLimits(p.PeriodPoints*periods) ||
 				p.Rank < 1 || p.Rank > maxSafe || p.Concurrency <= 0 || p.StorageGB <= 0 || p.Concurrency > maxSafe || p.StorageGB > maxSafe ||
-				p.ValidYears != 0 || p.PaidPoints != 0 || p.BonusPoints != 0 || strings.TrimSpace(p.Tag) == "" {
+				p.ValidYears != 0 || p.PaidPoints != 0 || p.BonusPoints != 0 {
 				return ErrPointInput
 			}
-			if (p.ID == "supreme" && p.Cycle == "year") != (p.RenewCents == nil) || p.RenewCents != nil && (*p.RenewCents <= 0 || *p.RenewCents > maxSafe) {
+			if p.RenewCents != nil && (canvasSalePrice{*p.RenewCents, p.RenewYuan}).amount() == nil {
 				return ErrPointInput
 			}
 			if prior, ok := tiers[p.ID]; ok && (prior.Name != p.Name || prior.Rank != p.Rank) {
@@ -202,7 +217,7 @@ func canvasProducts(tx *gorm.DB) (CanvasProducts, error) {
 	if err != nil {
 		return result, err
 	}
-	result.Revision = revision
+	result.Revision, result.FormatVersion = revision, 2
 	if revision == 0 {
 		result.Items = defaultCanvasProducts()
 	}
@@ -217,20 +232,27 @@ func ReadCanvasProducts(ctx context.Context) (CanvasProducts, error) {
 	return canvasProducts(DB.WithContext(ctx))
 }
 
-// SaveCanvasProducts 整组追加版本，省略整档即下架。保留旧版本、订单、已签约权益和批次。
+// SaveCanvasProducts 整组追加版本，下架可保留配置。保留旧版本、订单、已签约权益和批次。
 func SaveCanvasProducts(ctx context.Context, uid int, in CanvasProducts) (CanvasProducts, error) {
 	if err := in.validate(); err != nil {
 		return CanvasProducts{}, err
 	}
-	// 非会员可配置 1–4 路。只校验新版本，保留原价目与已生效的历史权益。
-	for _, item := range in.Items {
-		if item.Kind == "plan" && item.ID == "standard" && item.Concurrency < 5 {
-			return CanvasProducts{}, ErrPointInput
+	// 旧编辑器整表提交时会剥离未知字段。不能让旧页面把已下架商品重新上架或抹掉精确标价。
+	if in.FormatVersion < 2 && in.Revision > 0 {
+		prev, err := ReadCanvasProducts(ctx)
+		if err != nil {
+			return CanvasProducts{}, err
+		}
+		for _, product := range prev.Items {
+			if product.OffSale || product.Description != "" || product.PriceYuan != "" || product.OriginalYuan != "" || product.RenewYuan != "" {
+				return CanvasProducts{}, ErrPointConflict
+			}
 		}
 	}
 	if err := saveCanvasConfig(ctx, uid, "products", in.Revision, in.Items); err != nil {
 		return CanvasProducts{}, err
 	}
+	in.FormatVersion = 2
 	in.Revision++
 	return in, nil
 }
@@ -249,18 +271,22 @@ func (p CanvasProduct) term() (periods int64, days int) {
 	}
 }
 
-// offer 依原表展示折月整数元和参考价。单价仅供比较，扣减用账本保存的原始金额和总积分。
+// offer 仅从在售目录和本人原锁价生成购买资格。旧客户端的参考价字段不参与结算。
 func (p CanvasProduct) offer(member CanvasMembership) CanvasOffer {
-	// 下架和权益仍以可售目录为准，同周期升档的售价回到该用户首次开通的价目。
-	if member.Status == "active" && p.Kind == "plan" && p.Cycle == member.Cycle && member.lockedPrices[p.ID] > 0 {
-		p.PriceCents = member.lockedPrices[p.ID]
-		p.OriginalCents = max(p.OriginalCents, p.PriceCents)
+	if locked := member.lockedPrices[p.ID]; member.Status == "active" && p.Kind == "plan" && p.Cycle == member.Cycle && locked.Cents > 0 {
+		p.PriceCents, p.PriceYuan = locked.Cents, locked.Yuan
 	}
-	o := CanvasOffer{CanvasProduct: p, SavingCents: p.OriginalCents - p.PriceCents, Purchasable: true}
+	price := p.salePrice().amount()
+	original := canvasSalePrice{p.OriginalCents, p.OriginalYuan}.amount()
+	if original.Cmp(price) < 0 {
+		p.OriginalCents, p.OriginalYuan = p.PriceCents, p.PriceYuan
+		original.Set(price)
+	}
+	o := CanvasOffer{CanvasProduct: p, SavingCents: canvasPaymentCents(original.Sub(original, price)), Purchasable: !p.OffSale}
 	o.Periods, o.Days = p.term()
 	if p.Kind == "pack" {
 		o.TotalPoints = p.PaidPoints + p.BonusPoints
-		o.UnitPrice = new(big.Rat).Quo(big.NewRat(p.PriceCents, 100), big.NewRat(o.TotalPoints, 1)).FloatString(8)
+		o.UnitPrice = new(big.Rat).Quo(price, big.NewRat(o.TotalPoints, 1)).FloatString(8)
 		return o
 	}
 	o.TotalPoints = p.PeriodPoints * o.Periods
@@ -268,24 +294,31 @@ func (p CanvasProduct) offer(member CanvasMembership) CanvasOffer {
 	if o.Periods > 1 {
 		o.MonthlyCents = (p.PriceCents + 50*o.Periods) / (100 * o.Periods) * 100
 	}
-	o.UnitPrice = new(big.Rat).Quo(big.NewRat(p.PriceCents, 100), big.NewRat(o.TotalPoints, 1)).FloatString(3)
+	o.UnitPrice = new(big.Rat).Quo(price, big.NewRat(o.TotalPoints, 1)).FloatString(3)
 	// 原表标准季付与高级月付均显示 0.04，高级年付则保留 0.020。
 	if o.UnitPrice == "0.040" {
 		o.UnitPrice = "0.04"
 	}
-	if member.Status == "active" {
+	if member.Status == "active" && !p.OffSale {
+		current := member.lockedPrices[member.PlanID].amount()
 		switch {
-		case p.Rank <= member.rank || p.ID == member.PlanID:
+		case p.Rank <= member.Rank || p.ID == member.PlanID:
 			o.Purchasable = false
 			o.Reason = fmt.Sprintf("当前已是%s，不可购买%s", member.Name, p.Name)
 		case p.Cycle != member.Cycle:
 			o.Purchasable = false
 			o.Reason = "仅支持相同周期升档"
-		case member.lockedPrices[p.ID] <= member.lockedPrices[member.PlanID] || member.lockedPrices[member.PlanID] <= 0:
+		case current == nil || member.lockedPrices[p.ID].Cents == 0:
 			o.Purchasable = false
 			o.Reason = "原订阅没有可用的升档锁价"
 		default:
-			o.Upgrade = true
+			_, amount := canvasUpgradeAmounts(price, current, o.Periods, member.remainingPeriods)
+			if canvasPaymentCents(amount) == 0 {
+				o.Purchasable = false
+				o.Reason = "剩余周期没有可支付的升档差价"
+			} else {
+				o.Upgrade = true
+			}
 		}
 	}
 	return o
@@ -303,7 +336,9 @@ func (s CanvasStore) ReadCanvasShopCatalog(ctx context.Context, uid int) (Canvas
 	}
 	out := CanvasShopCatalog{Revision: products.Revision, Methods: s.methods(), Items: make([]CanvasOffer, 0, len(products.Items))}
 	for _, item := range products.Items {
-		out.Items = append(out.Items, item.offer(member))
+		if !item.OffSale {
+			out.Items = append(out.Items, item.offer(member))
+		}
 	}
 	return out, nil
 }
@@ -327,14 +362,14 @@ func purchaseQuote(tx *gorm.DB, uid int, in CanvasSelection) (CanvasPurchaseQuot
 		return out, err
 	}
 	for _, p := range products.Items {
-		if p.ID != in.ID || p.Kind != in.Kind || p.Cycle != in.Cycle {
+		if p.OffSale || p.ID != in.ID || p.Kind != in.Kind || p.Cycle != in.Cycle {
 			continue
 		}
 		o := p.offer(member)
 		if !o.Purchasable {
 			return out, ErrCanvasPurchase
 		}
-		out = CanvasPurchaseQuote{Revision: products.Revision, Offer: o, PayableCents: p.PriceCents, Currency: "CNY", Methods: []string{}}
+		out = CanvasPurchaseQuote{Revision: products.Revision, Offer: o, PayableCents: o.PriceCents, PayableRatio: o.salePrice().amount().RatString(), Currency: "CNY", Methods: []string{}}
 		if o.Upgrade {
 			if order.NextGrantAt > 0 && order.NextGrantAt <= now {
 				if err := recoverCanvasPeriods(tx, order.ID, now); err != nil {

@@ -13,11 +13,13 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { formatCanvasYuan } from '@/lib/canvas-money'
 
 export type OperationRow = {
   label: string
   value: ReactNode
   before?: ReactNode
+  currency?: 'CNY'
 }
 type ReviewField = {
   name: string
@@ -41,25 +43,37 @@ export type ReviewOptions = {
   children?: ReactNode
 }
 
+// 审批以原始输入比较差异，默认展示分位。需要查看更细的定价时可悬停或返回表单。
+function reviewValue(value: ReactNode, currency?: 'CNY') {
+  if (
+    currency !== 'CNY' ||
+    typeof value !== 'string' ||
+    !/^\d+(?:\.\d+)?$/.test(value)
+  ) {
+    return value
+  }
+  return <span title={value}>{formatCanvasYuan(value)}</span>
+}
+
 // 只展示调用方筛选的业务信息。长名称、数字和多行规则在当前行内折行。
 export function OperationRows({ rows }: { rows: OperationRow[] }) {
   const { t } = useTranslation()
   return (
-    <dl className='bg-muted/40 divide-y rounded-lg border px-3 text-sm'>
-      {rows.map(({ label, value, before }) => {
+    <dl className='@container/changes divide-y border-y text-sm'>
+      {rows.map(({ label, value, before, currency }) => {
         const changed = before !== undefined && before !== value
         return (
           <div
             key={label}
-            className='grid grid-cols-[minmax(0,42%)_minmax(0,1fr)] items-baseline gap-3 py-2.5'
+            className='grid grid-cols-[minmax(0,35%)_minmax(0,1fr)] items-baseline gap-3 py-2.5 @max-[16rem]/changes:grid-cols-1 @max-[16rem]/changes:gap-1'
           >
             <dt className='text-muted-foreground wrap-anywhere'>{label}</dt>
-            <dd className='flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-end wrap-anywhere whitespace-pre-wrap tabular-nums'>
+            <dd className='flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-end wrap-anywhere whitespace-pre-wrap tabular-nums @max-[16rem]/changes:justify-start @max-[16rem]/changes:text-start'>
               {changed && (
                 <>
                   <span className='text-muted-foreground min-w-0'>
                     <span className='sr-only'>{t('Before change')} </span>
-                    {before}
+                    {reviewValue(before, currency)}
                   </span>
                   <ArrowRight
                     aria-hidden
@@ -71,7 +85,7 @@ export function OperationRows({ rows }: { rows: OperationRow[] }) {
                 {changed && (
                   <span className='sr-only'>{t('After change')} </span>
                 )}
-                {value}
+                {reviewValue(value, currency)}
               </span>
             </dd>
           </div>
@@ -150,7 +164,7 @@ export function OperationDialog(
     >
       <DialogContent
         showCloseButton={!props.busy}
-        className='block overflow-hidden p-0 sm:max-w-[30rem]'
+        className='block overflow-hidden rounded-xl p-0 [--radius:0.625rem] sm:max-w-[32rem]'
       >
         <form
           className='flex max-h-[min(88dvh,48rem)] min-w-0 flex-col'
@@ -158,7 +172,7 @@ export function OperationDialog(
           noValidate
           aria-busy={props.busy}
         >
-          <DialogHeader className='gap-1.5 px-5 pe-11 pt-5 pb-4'>
+          <DialogHeader className='gap-1.5 px-5 pe-12 pt-5 pb-4'>
             <DialogTitle className='text-base leading-snug font-semibold wrap-anywhere'>
               {props.title}
             </DialogTitle>
@@ -227,7 +241,7 @@ export function OperationDialog(
               {props.error}
             </p>
           )}
-          <DialogFooter className='m-0 flex-row flex-wrap justify-end px-5 py-3'>
+          <DialogFooter className='m-0 flex-row flex-wrap justify-end px-5 py-3 max-sm:[&_button]:min-h-10'>
             <Button
               variant='outline'
               type='button'
@@ -243,7 +257,10 @@ export function OperationDialog(
               className='h-auto min-h-9 max-w-full whitespace-normal'
             >
               {props.busy && (
-                <LoaderCircle className='size-4 animate-spin' aria-hidden />
+                <LoaderCircle
+                  className='size-4 motion-safe:animate-spin'
+                  aria-hidden
+                />
               )}
               {props.busy ? t('Saving...') : props.confirmLabel}
             </Button>

@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ReceiptText } from 'lucide-react'
-import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -20,7 +19,10 @@ import { useCheckout } from './use-checkout'
 export function CanvasShop(props: { tab: ShopTab }) {
   const uid = useAuthStore((s) => s.auth.user?.id)
   return uid ? (
-    <main key={uid} className='h-full w-full min-w-0 overflow-y-auto'>
+    <main
+      key={uid}
+      className='bg-muted/40 h-full w-full min-w-0 overflow-y-auto [--radius:0.625rem]'
+    >
       <AccountShop uid={uid} tab={props.tab} />
     </main>
   ) : null
@@ -32,7 +34,6 @@ function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
   const member = panel.data?.membership
   const checkout = useCheckout(uid)
   const pending = checkout.pending
-  const [hint, setHint] = useState<{ text: string }>()
   const shop = useQuery({
     queryKey: ['canvas', uid, 'shop'],
     retry: false,
@@ -46,25 +47,43 @@ function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
       }),
   })
 
-  useEffect(() => {
-    if (!hint) return
-    const timer = window.setTimeout(() => setHint(undefined), 3000)
-    return () => window.clearTimeout(timer)
-  }, [hint])
+  // 渲染和选购共用限制。老版会员缺少等级时，仍须获得服务端的升档许可。
+  function blockedReason(offer: Offer): string | undefined {
+    if (!member || offer.off_sale) return t('Unavailable for purchase')
+    if (member.status === 'active' && offer.kind === 'plan') {
+      if (offer.cycle !== member.cycle) {
+        return t(
+          'Upgrades are only available within your current billing cycle.'
+        )
+      }
+      if (offer.id === member.plan_id) return t('Current plan')
+      if (
+        member.rank != null &&
+        offer.rank != null &&
+        offer.rank <= member.rank
+      ) {
+        return t('Only higher membership tiers are available for upgrade.')
+      }
+      if (!offer.upgrade) return offer.reason || t('Unavailable for purchase')
+    }
+    if (!offer.purchasable) return offer.reason || t('Unavailable for purchase')
+    return undefined
+  }
 
+  // 仅允许从当前登录用户最新的在售目录进入报价。
   function select(offer: Offer) {
-    if (!offer.purchasable) {
-      setHint({ text: offer.reason || t('Unavailable for purchase') })
+    if (
+      !shop.data?.items.includes(offer) ||
+      blockedReason(offer) !== undefined
+    ) {
       return
     }
-    if (shop.data) {
-      checkout.select({
-        id: offer.id,
-        kind: offer.kind,
-        cycle: offer.cycle,
-        revision: shop.data.revision,
-      })
-    }
+    checkout.select({
+      id: offer.id,
+      kind: offer.kind,
+      cycle: offer.cycle,
+      revision: shop.data.revision,
+    })
   }
 
   const cycles = {
@@ -75,15 +94,15 @@ function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
   }
   const failed = panel.isError || shop.isError
   return (
-    <div className='@container mx-auto w-full max-w-[100rem] space-y-5 px-4 py-6 sm:px-6 xl:p-8'>
+    <div className='@container mx-auto w-full max-w-[95rem] space-y-5 px-4 py-5 sm:p-6 xl:p-8'>
       <header className='flex flex-wrap items-center justify-between gap-3'>
-        <h1 className='text-2xl font-bold tracking-tight'>
+        <h1 className='text-xl font-semibold tracking-tight sm:text-2xl'>
           {tab === 'shop' ? t('Points store') : t('Join membership')}
         </h1>
         <div className='flex min-w-0 flex-wrap items-center gap-3 text-sm'>
           {pending && (
             <Button variant='outline' onClick={() => checkout.reopen(pending)}>
-              <ReceiptText />
+              <ReceiptText aria-hidden />
               {t('Order status')}
             </Button>
           )}
@@ -99,7 +118,7 @@ function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
             </Button>
           ))}
           <Link
-            className='text-muted-foreground hover:text-foreground hover:underline'
+            className='text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex min-h-10 items-center rounded-sm outline-none hover:underline focus-visible:ring-2'
             to='/rewards'
             search={{ tab: 'points' }}
           >
@@ -108,7 +127,7 @@ function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
         </div>
       </header>
       {tab === 'plans' && member?.status === 'active' && (
-        <div className='flex flex-wrap items-center gap-x-4 gap-y-1 border-b pb-4 text-sm [overflow-wrap:anywhere]'>
+        <div className='bg-card flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border px-4 py-3 text-sm wrap-anywhere'>
           <strong>
             {member.name} · {cycles[member.cycle]}
           </strong>
@@ -147,15 +166,13 @@ function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
         <p role='status'>{t('Loading...')}</p>
       )}
       {!failed && member && shop.data && (
-        <OfferCatalog tab={tab} items={shop.data.items} onSelect={select} />
-      )}
-      {hint && (
-        <div
-          role='status'
-          className='bg-foreground text-background pointer-events-none fixed top-1/2 left-1/2 z-50 w-max max-w-[90vw] -translate-x-1/2 -translate-y-1/2 rounded-lg px-5 py-3 text-center text-sm [overflow-wrap:anywhere] shadow-md'
-        >
-          {hint.text}
-        </div>
+        <OfferCatalog
+          member={member}
+          tab={tab}
+          items={shop.data.items}
+          blockedReason={blockedReason}
+          onSelect={select}
+        />
       )}
       {checkout.selection && (
         <PurchaseConfirm

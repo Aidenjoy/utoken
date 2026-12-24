@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { ArrowLeft, ClipboardList } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -88,10 +89,10 @@ export function Field({
       : t(`Ops ${name}`)
   if (typeof v === 'boolean') {
     return (
-      <label className='flex min-h-9 items-center gap-2 self-end text-sm font-medium'>
+      <label className='flex min-h-9 cursor-pointer items-center gap-2 self-end text-sm font-medium max-sm:min-h-10'>
         <input
           type='checkbox'
-          className='accent-primary size-4'
+          className='accent-primary size-4 shrink-0 cursor-pointer'
           checked={v}
           onChange={(e) => set(e.target.checked)}
         />
@@ -164,7 +165,7 @@ export function Field({
     )
   }
   return (
-    <label className='grid min-w-0 gap-1.5 text-sm font-medium'>
+    <label className='grid min-w-0 gap-1.5 text-sm font-medium [&_input]:h-9 max-sm:[&_input]:h-10 max-sm:[&_select]:h-10'>
       {label}
       {control}
     </label>
@@ -256,7 +257,7 @@ export function Editor({
     (!!rule.End && Number(rule.Start) >= Number(rule.End))
   return (
     <form
-      className='space-y-4'
+      className='@container/editor space-y-4'
       onSubmit={handleSubmit(({ Name, Code, Reason }) =>
         save(
           saveAction,
@@ -271,11 +272,12 @@ export function Editor({
         )
       )}
     >
-      <div className='flex items-center justify-between'>
-        <h2 className='text-xl font-semibold'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <h2 className='text-lg font-semibold'>
           {item ? t('Edit campaign') : t('New campaign')}
         </h2>
         <Button type='button' variant='outline' onClick={close}>
+          <ArrowLeft aria-hidden />
           {t('Back')}
         </Button>
       </div>
@@ -314,22 +316,21 @@ export function Editor({
           )}
         </p>
       )}
-      <div className='grid gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]'>
-        <div className='space-y-4'>
+      <div className='grid gap-4 @min-[58rem]/editor:grid-cols-[minmax(0,1fr)_18rem]'>
+        <div className='bg-card @container/fields min-w-0 divide-y rounded-xl border'>
           {sections.map(([title, ...keys], i) => (
             <fieldset
               key={title}
-              className='bg-card min-w-0 rounded-xl border p-4 sm:p-5'
+              aria-label={t(title)}
+              className='min-w-0 p-4 sm:p-5'
             >
-              <h3 className='mb-4 font-semibold'>
-                {i + 1}. {t(title)}
-              </h3>
-              <div className='grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-3'>
+              <h3 className='mb-4 font-semibold'>{t(title)}</h3>
+              <div className='grid items-end gap-x-4 gap-y-3 @md/fields:grid-cols-2 @3xl/fields:grid-cols-3'>
                 {i === 0 &&
                   (['Name', 'Code'] as const).map((k) => (
                     <label
                       key={k}
-                      className='grid min-w-0 gap-1.5 text-sm font-medium'
+                      className='grid min-w-0 gap-1.5 text-sm font-medium [&_input]:h-9 max-sm:[&_input]:h-10 max-sm:[&_select]:h-10'
                     >
                       {t(`Ops ${k}`)}
                       <Input
@@ -367,12 +368,18 @@ export function Editor({
             </fieldset>
           ))}
         </div>
-        <aside className='bg-card h-fit min-w-0 space-y-4 rounded-xl border p-5 text-sm wrap-anywhere xl:sticky xl:top-4'>
-          <h3 className='font-semibold'>{t('Rule preview')}</h3>
-          <strong>
+        <aside className='bg-card h-fit min-w-0 space-y-3 rounded-xl border p-4 text-sm wrap-anywhere sm:p-5 @min-[58rem]/editor:sticky @min-[58rem]/editor:top-4'>
+          <h3 className='flex items-center gap-2 border-b pb-3 text-base font-semibold'>
+            <ClipboardList
+              aria-hidden
+              className='text-muted-foreground size-4'
+            />
+            {t('Rule preview')}
+          </h3>
+          <strong className='block font-medium'>
             {name || t('New campaign')} · {t(`Ops ${rule.Kind}`)}
           </strong>
-          <div className='text-3xl font-semibold'>
+          <div className='text-2xl font-semibold tabular-nums'>
             {String(rule.Amount)}{' '}
             <small className='text-sm'>{t('Points')}</small>
           </div>
@@ -397,7 +404,7 @@ export function Editor({
               />
             </div>
           )}
-          <label className='grid gap-1.5 font-medium'>
+          <label className='grid gap-1.5 border-t pt-3 font-medium'>
             {t('Reason')}
             <Input
               {...register('Reason')}
@@ -419,7 +426,7 @@ export function Editor({
             </p>
           )}
           <Button
-            className='w-full'
+            className='h-auto min-h-9 w-full whitespace-normal max-sm:min-h-10'
             disabled={
               busy ||
               invalid ||

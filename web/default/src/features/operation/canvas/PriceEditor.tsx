@@ -138,13 +138,14 @@ export function PriceEditor(
         value: `${price.multiplier}×`,
       },
     ]
-    // 换单位时要展示将被清空的原价格。零价仍然是已定价，原样显示十进制文本。
+    // 换单位时要展示将被清空的原价格。零价仍然是已定价，从十进制原文核对差异。
     for (const key of components) {
       if (!allowed.includes(key) && (!item || item[key] === null)) continue
       rows.push({
         label: labels[key],
-        before: item && (item[key] === null ? t('Unpriced') : `¥${item[key]}`),
-        value: price[key] === null ? t('Unpriced') : `¥${price[key]}`,
+        currency: 'CNY',
+        before: item && (item[key] ?? t('Unpriced')),
+        value: price[key] ?? t('Unpriced'),
       })
     }
     props.confirm(
@@ -163,7 +164,7 @@ export function PriceEditor(
       close={props.close}
       onSubmit={submit}
     >
-      <div className='grid gap-4 sm:grid-cols-2'>
+      <div className='grid min-w-0 items-start gap-4 sm:grid-cols-2'>
         <Field
           label={t('Model ID')}
           list='canvas-priced-models'
@@ -188,10 +189,10 @@ export function PriceEditor(
           }
           {...register('spec')}
         />
-        <label className='space-y-1.5 font-medium'>
+        <label className='min-w-0 font-medium'>
           {t('Pricing unit')}
           <select
-            className={`${selectClass} mt-1.5 font-normal`}
+            className={`${selectClass} mt-1.5 block font-normal max-sm:h-11 max-sm:text-base`}
             {...register('unit', {
               onChange: (event) => {
                 const allowed = chargeColumns(event.target.value)
@@ -220,14 +221,14 @@ export function PriceEditor(
           {...register('multiplier')}
         />
       </div>
-      <fieldset className='space-y-3'>
-        <legend className='font-semibold'>{t('Base prices (CNY)')}</legend>
-        <p className='text-muted-foreground'>
+      <fieldset className='min-w-0 space-y-4 border-t pt-3'>
+        <legend className='pe-3 font-semibold'>{t('Base prices (CNY)')}</legend>
+        <p className='text-muted-foreground text-sm leading-relaxed'>
           {t(
             'Leave unpriced components blank. Zero is an explicit price. Changing the unit clears incompatible components.'
           )}
         </p>
-        <div className='grid gap-4 sm:grid-cols-2'>
+        <div className='grid min-w-0 items-start gap-4 sm:grid-cols-2'>
           {chargeColumns(unit).map((key) => (
             <Field
               key={key}

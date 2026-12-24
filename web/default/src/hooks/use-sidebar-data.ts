@@ -25,6 +25,7 @@ import {
   Image as ImageIcon,
   Images,
   Layers,
+  LayoutDashboard,
   Megaphone,
   Package,
   Scissors,
@@ -39,13 +40,13 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'
+import { canAccessOperations } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
-/**
- * 纯创作平台侧边栏：只包含四大业务（视频工厂、模特穿搭、爆款主图、爆款设计）
- * 与账户设置，不含任何钱包、额度、渠道、Token 或中转站后台入口。
- */
+/** 主菜单与命令搜索共用账户分组，只有运营角色可见末尾的工作台入口。 */
 export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
+  const role = useAuthStore((s) => s.auth.user?.role)
 
   const navGroups: SidebarData['navGroups'] = [
     {
@@ -171,6 +172,15 @@ export function useSidebarData(): SidebarData {
           url: '/director/source-assets',
           icon: FolderOpen,
         },
+        ...(canAccessOperations(role)
+          ? [
+              {
+                title: t('Operations'),
+                url: '/operation',
+                icon: LayoutDashboard,
+              },
+            ]
+          : []),
       ],
     },
   ]

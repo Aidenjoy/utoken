@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
+import { CloudDownload, KeyRound, Save, Search, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -212,14 +213,28 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
   const form = (
     <form
       autoComplete='off'
-      className='bg-card rounded-xl border p-5 text-sm'
+      className='bg-card @container rounded-xl border p-4 text-sm wrap-anywhere sm:p-5'
       onSubmit={handleSubmit(save)}
     >
       <fieldset disabled={busy || isSubmitting} className='min-w-0 space-y-5'>
-        <legend className='font-semibold'>
-          {t('Channel settings')} · v{config.Revision}
-        </legend>
-        <div className='grid gap-3 md:grid-cols-3'>
+        <legend className='sr-only'>{t('Channel settings')}</legend>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <h2 className='flex items-center gap-2 text-base font-semibold'>
+            {t('Basic information')}
+            <span className='text-muted-foreground text-xs font-normal tabular-nums'>
+              v{config.Revision}
+            </span>
+          </h2>
+          <label className='flex min-h-8 cursor-pointer items-center gap-2 font-medium'>
+            <input
+              type='checkbox'
+              className='accent-primary size-4'
+              {...register('Enabled')}
+            />
+            {t('Enable channel')}
+          </label>
+        </div>
+        <div className='grid gap-4 @2xl:grid-cols-[1fr_2fr_1fr]'>
           {(
             [
               ['Name', t('Name')],
@@ -227,7 +242,10 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
               ['Remark', t('Remark')],
             ] as const
           ).map(([field, label]) => (
-            <label key={field} className='grid gap-2'>
+            <label
+              key={field}
+              className='grid min-w-0 content-end gap-2 font-medium'
+            >
               {label}
               <Input
                 {...register(field)}
@@ -239,19 +257,19 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
         </div>
         <div className='space-y-2'>
           <div className='flex flex-wrap items-center gap-2'>
-            <label htmlFor='channel-key' className='font-semibold'>
+            <label
+              htmlFor='channel-key'
+              className='flex items-center gap-1.5 font-medium'
+            >
+              <KeyRound aria-hidden className='text-muted-foreground size-4' />
               {t('Shared API key')}
             </label>
             <span
               id='channel-key-status'
-              className='bg-muted rounded-full px-2 py-1 text-xs'
+              className='bg-muted rounded-md px-2 py-0.5 text-xs'
             >
               {config.HasKey ? t('Configured') : t('Not configured')}
             </span>
-            <label className='ms-auto flex items-center gap-2'>
-              <input type='checkbox' {...register('Enabled')} />
-              {t('Enable channel')}
-            </label>
           </div>
           <Input
             id='channel-key'
@@ -265,90 +283,115 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
             aria-describedby='channel-key-status channel-key-hint'
             onInput={(event) => setHasInput(!!event.currentTarget.value)}
           />
-          <div id='channel-key-hint' aria-live='polite' className='space-y-1'>
+          <div
+            id='channel-key-hint'
+            aria-live='polite'
+            className='space-y-1 text-xs leading-5'
+          >
             <p className='text-muted-foreground'>{keyHint}</p>
             {configured && (changedURL || hasInput || config.NeedsKey) && (
               <p className='text-destructive'>{resetWarning}</p>
             )}
           </div>
         </div>
-        <div className='flex flex-wrap items-center gap-2'>
-          <h3 className='font-semibold'>{t('Model catalogs')}</h3>
-          <Input
-            type='search'
-            aria-label={t('Search')}
-            className='ml-auto sm:w-56'
-            placeholder={t('Search')}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.preventDefault()
-            }}
-          />
-        </div>
-        <div className='grid gap-3 lg:grid-cols-3'>
-          {categories.map((kind) => {
-            const item = config.Catalogs[kind]
-            const models = (item.Models ?? []).filter((id) =>
-              id.toLowerCase().includes(filter.trim().toLowerCase())
-            )
-            return (
-              <section
-                key={kind}
-                className='min-w-0 space-y-3 rounded-lg border p-4'
-              >
-                <div className='flex flex-wrap items-center justify-between gap-2'>
-                  <h4 id={`channel-${kind}`} className='font-semibold'>
-                    {labels[kind]}
-                  </h4>
-                  <span className='text-muted-foreground text-xs'>
-                    {t('{{count}} items', { count: models.length })}
-                  </span>
-                </div>
-                <div className='flex flex-wrap items-center justify-between gap-2'>
-                  <Button
-                    id={`fetch-${kind}`}
-                    aria-labelledby={`fetch-${kind} channel-${kind}`}
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    disabled={pending || keyRequired || !config.Enabled}
-                    onClick={() => sync(kind)}
-                  >
-                    {t('Fetch models')}
-                  </Button>
-                  <span className='text-muted-foreground text-xs'>
+        <section className='space-y-3 border-y py-5'>
+          <div className='flex flex-wrap items-center justify-between gap-3'>
+            <h2 className='text-base font-semibold'>{t('Model catalogs')}</h2>
+            <div className='relative w-full @sm:w-60'>
+              <Search
+                aria-hidden
+                className='text-muted-foreground pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2'
+              />
+              <Input
+                type='search'
+                aria-label={t('Search')}
+                className='ps-8'
+                placeholder={t('Search')}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.preventDefault()
+                }}
+              />
+            </div>
+          </div>
+          {pending && (
+            <p role='status' className='text-muted-foreground text-sm'>
+              {t('Save your changes before fetching models.')}
+            </p>
+          )}
+          <div className='grid divide-y @3xl:grid-cols-3 @3xl:divide-x @3xl:divide-y-0'>
+            {categories.map((kind) => {
+              const item = config.Catalogs[kind]
+              const models = (item.Models ?? []).filter((id) =>
+                id.toLowerCase().includes(filter.trim().toLowerCase())
+              )
+              return (
+                <section
+                  key={kind}
+                  className='min-w-0 space-y-2 py-4 first:pt-0 last:pb-0 @3xl:px-4 @3xl:py-0 @3xl:first:ps-0 @3xl:last:pe-0'
+                >
+                  <div className='flex flex-wrap items-center justify-between gap-2'>
+                    <div className='flex flex-wrap items-baseline gap-1.5'>
+                      <h3 id={`channel-${kind}`} className='font-semibold'>
+                        {labels[kind]}
+                      </h3>
+                      <span className='text-muted-foreground text-xs'>
+                        {t('{{count}} items', { count: models.length })}
+                      </span>
+                    </div>
+                    <Button
+                      id={`fetch-${kind}`}
+                      aria-labelledby={`fetch-${kind} channel-${kind}`}
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      disabled={pending || keyRequired || !config.Enabled}
+                      onClick={() => sync(kind)}
+                    >
+                      <CloudDownload aria-hidden />
+                      {t('Fetch models')}
+                    </Button>
+                  </div>
+                  <p className='text-muted-foreground text-xs tabular-nums'>
                     {item.SyncedAt
                       ? `${t('Last synced')} · ${new Date(item.SyncedAt * 1000).toLocaleString()}`
                       : t('Not synced')}
-                  </span>
-                </div>
-                {models.length > 0 && (
-                  <ul className='max-h-48 space-y-1 overflow-auto font-mono text-xs break-all'>
-                    {models.map((id) => (
-                      <li key={id}>{id}</li>
-                    ))}
-                  </ul>
-                )}
-                {!models.length && !!item.SyncedAt && (
-                  <p className='text-muted-foreground text-xs'>
-                    {t('No results')}
                   </p>
-                )}
-              </section>
-            )
-          })}
-        </div>
-        {pending && <p>{t('Save your changes before fetching models.')}</p>}
-        <p className='text-muted-foreground'>
-          {t('Only {{model}} is synced for video.', { model: 'Seedance' })}
-        </p>
+                  {models.length > 0 && (
+                    <ul
+                      aria-labelledby={`channel-${kind}`}
+                      className='max-h-44 overflow-auto font-mono text-xs leading-5'
+                    >
+                      {models.map((id) => (
+                        <li
+                          key={id}
+                          className='hover:bg-muted rounded-sm py-1 select-all'
+                        >
+                          {id}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {!models.length && !!item.SyncedAt && (
+                    <p className='text-muted-foreground text-xs'>
+                      {t('No results')}
+                    </p>
+                  )}
+                </section>
+              )
+            })}
+          </div>
+          <p className='text-muted-foreground text-xs leading-5'>
+            {t('Only {{model}} is synced for video.', { model: 'Seedance' })}
+          </p>
+        </section>
         <ChannelModelMappings
           control={control}
           register={register}
           catalogs={config.Catalogs}
         />
-        <label className='grid gap-2'>
+        <label className='grid gap-2 border-t pt-5 font-medium'>
           {t('Reason')}
           <Input
             required
@@ -368,9 +411,13 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
             disabled={!configured || !config.Name || pending}
             onClick={clear}
           >
+            <Trash2 aria-hidden />
             {t('Clear channel')}
           </Button>
-          <Button type='submit'>{t('Save')}</Button>
+          <Button type='submit' className='ms-auto'>
+            <Save aria-hidden />
+            {t('Save changes')}
+          </Button>
         </div>
       </fieldset>
     </form>

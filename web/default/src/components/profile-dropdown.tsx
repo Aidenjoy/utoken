@@ -38,6 +38,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 const avatarFallbackClassName = 'font-semibold text-white'
 
+/** 头像菜单只保留个人账户相关操作，运营入口由左侧主菜单提供。 */
 export function ProfileDropdown() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -86,20 +87,23 @@ export function ProfileDropdown() {
 
           <DropdownMenuSeparator />
 
-          <DropdownMenuItem onClick={() => navigate({ to: '/rewards', search: { tab: 'points' } })}>
+          <DropdownMenuItem
+            onClick={() =>
+              navigate({ to: '/rewards', search: { tab: 'points' } })
+            }
+          >
             {t('Points details')}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => navigate({ to: '/rewards' })}>
             {t('Rewards center')}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => navigate({ to: '/rewards', search: { tab: 'history' } })}>
+          <DropdownMenuItem
+            onClick={() =>
+              navigate({ to: '/rewards', search: { tab: 'history' } })
+            }
+          >
             {t('Reward updates')}
           </DropdownMenuItem>
-          {user && [5, 10, 100].includes(user.role) && (
-            <DropdownMenuItem onClick={() => navigate({ to: "/operation" })}>
-              {t("Operations")}
-            </DropdownMenuItem>
-          )}
           <DropdownMenuItem onClick={() => navigate({ to: '/profile' })}>
             <User className='size-4' />
             {t('Profile')}

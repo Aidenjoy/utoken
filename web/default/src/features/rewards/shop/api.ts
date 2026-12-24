@@ -1,4 +1,5 @@
 import { api } from '@/lib/api'
+import { formatCanvasYuan } from '@/lib/canvas-money'
 import type { BusinessResponse } from '@/lib/operation-client'
 
 export type Selection = {
@@ -11,6 +12,12 @@ export type Selection = {
 export type Offer = Omit<Selection, 'revision'> & {
   name: string
   tag: string
+  rank: number
+  description?: string
+  off_sale?: boolean
+  price_yuan?: string
+  original_yuan?: string
+  renew_yuan?: string
   price_cents: number
   original_cents: number
   saving_cents: number
@@ -56,6 +63,7 @@ export type Quote = {
   currency: string
   methods: string[]
   auto_renew: boolean
+  upgrade_unit_ratio?: string
   upgrade_detail?: Upgrade
 }
 
@@ -73,6 +81,7 @@ export type Order = {
   method: string
   expires_at: number
   server_time: number
+  upgrade_unit_ratio?: string
   upgrade_result?: Upgrade
 }
 
@@ -109,8 +118,19 @@ export async function shopPost<T>(
 
 // 金额单位为分，仅在展示时转换，不根据卡面价计算应付。
 export function yuan(cents: number): string {
-  return `¥${(cents / 100).toLocaleString('en-US', {
-    minimumFractionDigits: cents % 100 ? 2 : 0,
-    maximumFractionDigits: 2,
-  })}`
+  return formatCanvasYuan(String(cents), 100)
+}
+
+// 旧版 monthly_cents 已取整到元，直接用原价除以期数可保留分位。
+export function monthlyPrice(offer: Offer): string {
+  return offer.price_yuan
+    ? formatCanvasYuan(offer.price_yuan, offer.periods)
+    : formatCanvasYuan(String(offer.price_cents), 100 * offer.periods)
+}
+
+// 赠分也计入分母，旧版参考单价已经截断，不能用它再次舍入。
+export function pointPrice(offer: Offer): string {
+  return offer.price_yuan
+    ? formatCanvasYuan(offer.price_yuan, offer.total_points)
+    : formatCanvasYuan(String(offer.price_cents), `${offer.total_points}00`)
 }

@@ -119,7 +119,7 @@ func (t canvasTerms) profit(channelPaid string) (string, error) {
 	if t.Actual != nil {
 		bill = *t.Actual
 	}
-	actual, err := canvasMoney(bill.Amount, false)
+	actual, err := canvasComputedAmount(bill.billingAmount())
 	if err != nil {
 		return "", err
 	}
@@ -292,14 +292,15 @@ func (r CompatRequest) finishCanvasCharge(tx *gorm.DB, success bool, actual ...*
 			if err != nil {
 				return err
 			}
-			points, _, sufficient, err := canvasCost(amount, terms.Batches)
+			final.setAmount(amount, terms.Estimate.ExactAmount != "")
+			points, _, sufficient, err := canvasCost(final.billingAmount(), terms.Batches)
 			if err != nil {
 				return err
 			}
 			if !sufficient || points > terms.Estimate.Points {
 				return ErrPointConflict
 			}
-			final.Amount, final.Points = amount, points
+			final.Points = points
 			cmd.Amount, terms.Actual = points, &final
 			if err := tx.Model(&r).UpdateColumn("canvas_terms", &ConfigJSON[canvasTerms]{Data: terms}).Error; err != nil {
 				return err
