@@ -18,8 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
 
-import { useSystemConfigStore } from '@/stores/system-config-store'
-
 import { PlatformCard } from '../download/platform-card'
 import {
   DOWNLOAD_TARGETS,
@@ -41,7 +39,6 @@ type DownloadSectionProps = {
 /** 客户端下载区：三平台卡片 + 安装提示。 */
 export function DownloadSection(props: DownloadSectionProps) {
   const { t } = useTranslation()
-  const { systemName } = useSystemConfigStore((s) => s.config)
   const { byKey, isSettled, detected } = props
 
   return (
@@ -50,7 +47,7 @@ export function DownloadSection(props: DownloadSectionProps) {
         <Reveal className='yh-download__head'>
           <h2 className='yh-download__title'>
             <span className='yh-download__slash' aria-hidden='true' />
-            {t(DOWNLOAD_SECTION.title, { name: systemName })}
+            {t(DOWNLOAD_SECTION.title, { name: 'PLAVO' })}
             <span className='yh-download__slash' aria-hidden='true' />
           </h2>
           <p className='yh-download__sub'>{t(DOWNLOAD_SECTION.subtitle)}</p>

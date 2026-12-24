@@ -118,6 +118,11 @@ declare module '@tanstack/react-router' {
   }
 }
 
+function isPlavoMarketingRoute(pathname: string): boolean {
+  const normalized = pathname.replace(/\/+$/, '') || '/'
+  return normalized === '/' || normalized === '/workflow'
+}
+
 // Render the app
 const rootElement = document.getElementById('root')!
 // Set document.title and favicon from cached status, then refresh from network
@@ -125,6 +130,7 @@ const rootElement = document.getElementById('root')!
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return
     const apply = (name: string) => {
+      if (isPlavoMarketingRoute(window.location.pathname)) return
       document.title = name
       const metaTitle = document.querySelector(
         'meta[name="title"]'
@@ -137,7 +143,9 @@ const rootElement = document.getElementById('root')!
       if (saved) {
         const s = JSON.parse(saved)
         if (s?.system_name) apply(s.system_name)
-        if (s?.logo) applyFaviconToDom(s.logo)
+        if (s?.logo && !isPlavoMarketingRoute(window.location.pathname)) {
+          applyFaviconToDom(s.logo)
+        }
       }
     } catch {
       /* empty */
@@ -153,7 +161,9 @@ const rootElement = document.getElementById('root')!
             /* empty */
           }
         }
-        if (s?.logo) applyFaviconToDom(s.logo as string)
+        if (s?.logo && !isPlavoMarketingRoute(window.location.pathname)) {
+          applyFaviconToDom(s.logo as string)
+        }
       })
       .catch(() => {
         /* empty */

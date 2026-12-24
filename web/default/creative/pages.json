@@ -10,7 +10,7 @@
     "/profile"
   ],
   "access": [
-    "/(sign-in|sign-up|register|about|setup|user-agreement|privacy-policy)",
+    "/(workflow|sign-in|sign-up|register|about|setup|user-agreement|privacy-policy)",
     "/(401|403|404|500|503|errors/(unauthorized|forbidden|not-found|internal-server-error|maintenance-error))"
   ]
 }

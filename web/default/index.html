@@ -2,7 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/logo.png" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/svg+xml" href="/plavo-logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="google" content="notranslate" />
 
@@ -10,14 +11,14 @@
     <!-- 首屏标题留空：真实站点名要等 /api/status 返回后由 main.tsx 写入，
          预置产品名会在慢网络下先闪一下再被替换。meta[name=title] 不在浏览器
          UI 上显示，仅供抓取/分享预览使用，故保留项目默认名。 -->
-    <title></title>
-    <meta name="title" content="New API" />
+    <title>PLAVO</title>
+    <meta name="title" content="PLAVO | 专业 AI 视频与无限画布工作流创作平台" />
     <meta
       name="description"
-      content="Unified AI API gateway and admin dashboard."
+      content="PLAVO 专业 AI 视频与无限画布工作流创作平台，支持剧本分镜、多模态视频生成、角色一致性控制与节点式工作流。"
     />
 
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#070D1F" />
     <!-- 首屏防闪烁：在样式/JS 加载前按 cookie（默认 light）写入 html.dark/light，
          与 src/context/theme-provider.tsx 的 DEFAULT_THEME / cookie 名保持一致。 -->
     <script>
@@ -40,9 +41,15 @@
           document.documentElement.classList.add(resolved)
           var meta = document.querySelector('meta[name="theme-color"]')
           if (meta) {
+            var p = (location.pathname || '/').replace(/\/+$/, '') || '/'
+            var isMarketing = p === '/' || p === '/workflow'
             meta.setAttribute(
               'content',
-              resolved === 'dark' ? '#222326' : '#ffffff'
+              isMarketing
+                ? '#070D1F'
+                : resolved === 'dark'
+                  ? '#222326'
+                  : '#ffffff'
             )
           }
         } catch (e) {}

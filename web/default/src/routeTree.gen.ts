@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as WorkflowRouteImport } from './routes/workflow'
 import { Route as UserAgreementRouteImport } from './routes/user-agreement'
 import { Route as PrivacyPolicyRouteImport } from './routes/privacy-policy'
 import { Route as AboutRouteImport } from './routes/about'
@@ -50,6 +51,11 @@ import { Route as AuthenticatedDirectorCategoryProjectIdRouteImport } from './ro
 import { Route as AuthenticatedDirectorCategoryProjectIdIndexRouteImport } from './routes/_authenticated/director/$category/$projectId.index'
 import { Route as AuthenticatedDirectorCategoryProjectIdEpisodeEpisodeIdRouteImport } from './routes/_authenticated/director/$category/$projectId.episode.$episodeId'
 
+const WorkflowRoute = WorkflowRouteImport.update({
+  id: '/workflow',
+  path: '/workflow',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const UserAgreementRoute = UserAgreementRouteImport.update({
   id: '/user-agreement',
   path: '/user-agreement',
@@ -274,6 +280,7 @@ export interface FileRoutesByFullPath {
   '/about': typeof AboutRoute
   '/privacy-policy': typeof PrivacyPolicyRoute
   '/user-agreement': typeof UserAgreementRoute
+  '/workflow': typeof WorkflowRoute
   '/register': typeof authRegisterRoute
   '/sign-in': typeof authSignInRoute
   '/sign-up': typeof authSignUpRoute
@@ -314,6 +321,7 @@ export interface FileRoutesByTo {
   '/about': typeof AboutRoute
   '/privacy-policy': typeof PrivacyPolicyRoute
   '/user-agreement': typeof UserAgreementRoute
+  '/workflow': typeof WorkflowRoute
   '/register': typeof authRegisterRoute
   '/sign-in': typeof authSignInRoute
   '/sign-up': typeof authSignUpRoute
@@ -355,6 +363,7 @@ export interface FileRoutesById {
   '/about': typeof AboutRoute
   '/privacy-policy': typeof PrivacyPolicyRoute
   '/user-agreement': typeof UserAgreementRoute
+  '/workflow': typeof WorkflowRoute
   '/(auth)/register': typeof authRegisterRoute
   '/(auth)/sign-in': typeof authSignInRoute
   '/(auth)/sign-up': typeof authSignUpRoute
@@ -397,6 +406,7 @@ export interface FileRouteTypes {
     | '/about'
     | '/privacy-policy'
     | '/user-agreement'
+    | '/workflow'
     | '/register'
     | '/sign-in'
     | '/sign-up'
@@ -437,6 +447,7 @@ export interface FileRouteTypes {
     | '/about'
     | '/privacy-policy'
     | '/user-agreement'
+    | '/workflow'
     | '/register'
     | '/sign-in'
     | '/sign-up'
@@ -477,6 +488,7 @@ export interface FileRouteTypes {
     | '/about'
     | '/privacy-policy'
     | '/user-agreement'
+    | '/workflow'
     | '/(auth)/register'
     | '/(auth)/sign-in'
     | '/(auth)/sign-up'
@@ -520,6 +532,7 @@ export interface RootRouteChildren {
   AboutRoute: typeof AboutRoute
   PrivacyPolicyRoute: typeof PrivacyPolicyRoute
   UserAgreementRoute: typeof UserAgreementRoute
+  WorkflowRoute: typeof WorkflowRoute
   errors401Route: typeof errors401Route
   errors403Route: typeof errors403Route
   errors404Route: typeof errors404Route
@@ -530,6 +543,13 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/workflow': {
+      id: '/workflow'
+      path: '/workflow'
+      fullPath: '/workflow'
+      preLoaderRoute: typeof WorkflowRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/user-agreement': {
       id: '/user-agreement'
       path: '/user-agreement'
@@ -928,6 +948,7 @@ const rootRouteChildren: RootRouteChildren = {
   AboutRoute: AboutRoute,
   PrivacyPolicyRoute: PrivacyPolicyRoute,
   UserAgreementRoute: UserAgreementRoute,
+  WorkflowRoute: WorkflowRoute,
   errors401Route: errors401Route,
   errors403Route: errors403Route,
   errors404Route: errors404Route,

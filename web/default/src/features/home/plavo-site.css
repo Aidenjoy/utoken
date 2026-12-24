@@ -1,0 +1,700 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+/* =========================================================================
+   PLAVO Official Marketing Site Design System
+   90% Obsidian Neutral (#07080C / #101218) + 10% Restrained PLAVO Blue/Cyan
+   Strictly scoped inside `.plavo-site`.
+   ========================================================================= */
+
+.plavo-site {
+  --plavo-bg: #07080c;
+  --plavo-surface: #101218;
+  --plavo-surface-2: #151821;
+  --plavo-surface-hover: #181c26;
+  --plavo-border: rgba(255, 255, 255, 0.08);
+  --plavo-border-hover: rgba(255, 255, 255, 0.16);
+  --plavo-cobalt: #004bff;
+  --plavo-blue: #2563eb;
+  --plavo-cyan: #00d2ff;
+  --plavo-text: #f5f7fa;
+  --plavo-text-muted: #9ca3af;
+  --plavo-text-weak: #6b7280;
+
+  min-height: 100vh;
+  background-color: var(--plavo-bg);
+  background-image: radial-gradient(
+    ellipse 65% 42% at 50% 0%,
+    rgba(0, 75, 255, 0.16),
+    transparent 70%
+  );
+  background-repeat: no-repeat;
+  color: var(--plavo-text);
+  font-family:
+    'Public Sans Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  overflow-x: clip;
+}
+
+.plavo-container {
+  width: min(100% - 2rem, 1200px);
+  margin-inline: auto;
+}
+
+/* --- Header (Pure Obsidian Neutral) --- */
+.plavo-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(7, 8, 12, 0.86);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  transition: background-color 180ms ease;
+}
+
+.plavo-header.is-scrolled,
+.plavo-header:has(.plavo-mobile-drawer) {
+  background: #07080c;
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+.plavo-header__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  height: 64px;
+}
+
+.plavo-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  text-decoration: none;
+  color: #f5f7fa;
+  flex-shrink: 0;
+}
+
+.plavo-brand__icon {
+  width: 26px;
+  height: 26px;
+  display: block;
+}
+
+.plavo-brand__wordmark {
+  font-size: 1.1rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #f5f7fa;
+}
+
+.plavo-nav {
+  display: none;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+@media (min-width: 768px) {
+  .plavo-nav {
+    display: flex;
+  }
+}
+
+.plavo-nav__link {
+  padding: 0.42rem 0.9rem;
+  border-radius: 9999px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--plavo-text-muted);
+  text-decoration: none;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease;
+}
+
+.plavo-nav__link:hover {
+  color: #f5f7fa;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.plavo-nav__link.is-active {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.plavo-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.plavo-header__member {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .plavo-header__member {
+    display: inline-flex;
+  }
+}
+
+/* --- Buttons --- */
+.plavo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border-radius: 9999px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0.65rem 1.25rem;
+  text-decoration: none;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition:
+    transform 150ms ease,
+    box-shadow 180ms ease,
+    background-color 180ms ease,
+    border-color 180ms ease;
+  white-space: nowrap;
+}
+
+.plavo-btn--sm {
+  padding: 0.5rem 0.95rem;
+  font-size: 0.82rem;
+}
+
+.plavo-btn--lg {
+  padding: 0.82rem 1.65rem;
+  font-size: 0.95rem;
+}
+
+/* Primary CTA: Crisp PLAVO Cobalt -> Blue (high contrast, restrained glow) */
+.plavo-btn--primary {
+  background: linear-gradient(90deg, #004bff 0%, #2563eb 100%);
+  color: #ffffff;
+  box-shadow: 0 6px 20px -6px rgba(0, 75, 255, 0.55);
+}
+
+.plavo-btn--primary:hover {
+  transform: translateY(-1px);
+  background: linear-gradient(90deg, #1a5cff 0%, #3b82f6 100%);
+  box-shadow: 0 10px 26px -6px rgba(0, 75, 255, 0.65);
+}
+
+/* Secondary / Glass button: Neutral dark gray glass */
+.plavo-btn--glass {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #e5e7eb;
+}
+
+.plavo-btn--glass:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+@media (max-width: 767px) {
+  .plavo-header__actions .plavo-header__member {
+    display: none;
+  }
+  .plavo-header__inner {
+    gap: 0.5rem;
+  }
+  .plavo-brand__wordmark {
+    font-size: 1rem;
+  }
+  .plavo-header__actions .plavo-btn--sm {
+    padding: 0.45rem 0.78rem;
+    font-size: 0.78rem;
+  }
+}
+
+/* Mobile menu button & drawer */
+.plavo-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e5e7eb;
+}
+
+@media (min-width: 768px) {
+  .plavo-menu-btn {
+    display: none;
+  }
+}
+
+.plavo-mobile-drawer {
+  border-top: 1px solid var(--plavo-border);
+  background: #07080c;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+@media (min-width: 768px) {
+  .plavo-mobile-drawer {
+    display: none;
+  }
+}
+
+.plavo-mobile-drawer__link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 0.9rem;
+  border-radius: 12px;
+  color: #d1d5db;
+  text-decoration: none;
+  font-size: 0.92rem;
+  font-weight: 500;
+  background: var(--plavo-surface);
+  border: 1px solid var(--plavo-border);
+}
+
+.plavo-mobile-drawer__link.is-active {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.2);
+  background: var(--plavo-surface-hover);
+}
+
+/* --- Cards & Surfaces (Obsidian Neutral) --- */
+.plavo-card {
+  background: var(--plavo-surface);
+  border: 1px solid var(--plavo-border);
+  border-radius: 18px;
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    transform 180ms ease;
+}
+
+.plavo-card:hover {
+  border-color: var(--plavo-border-hover);
+  background: var(--plavo-surface-hover);
+}
+
+.plavo-section {
+  padding-block: 3.5rem;
+}
+
+@media (min-width: 768px) {
+  .plavo-section {
+    padding-block: 5rem;
+  }
+}
+
+/* --- Hero (Tightened for 1440x900 above-the-fold canvas visibility) --- */
+.plavo-hero {
+  padding-top: 2.5rem;
+  padding-bottom: 2rem;
+  text-align: center;
+}
+
+@media (min-width: 768px) {
+  .plavo-hero {
+    padding-top: 3.25rem;
+    padding-bottom: 2.5rem;
+  }
+}
+
+.plavo-hero__title {
+  font-size: clamp(1.9rem, 4.8vw, 3.35rem);
+  font-weight: 800;
+  line-height: 1.16;
+  letter-spacing: -0.025em;
+  color: #f5f7fa;
+  text-wrap: balance;
+}
+
+.plavo-hero__title-accent {
+  background: linear-gradient(90deg, #e0f2fe 0%, #38bdf8 52%, #60a5fa 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.plavo-hero__sub {
+  max-width: 42rem;
+  margin: 0.9rem auto 0;
+  font-size: clamp(0.9rem, 1.6vw, 1.05rem);
+  line-height: 1.65;
+  color: var(--plavo-text-muted);
+  text-wrap: balance;
+}
+
+.plavo-hero__actions {
+  margin-top: 1.4rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0.75rem;
+}
+
+@media (min-width: 640px) {
+  .plavo-hero__actions {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.9rem;
+  }
+}
+
+/* --- Interactive Canvas Window (Obsidian Studio Frame) --- */
+.plavo-window {
+  margin-top: 1.75rem;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #0c0e14;
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.68);
+  overflow: hidden;
+  text-align: left;
+}
+
+.plavo-window__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.65rem 1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: #11131a;
+  gap: 0.75rem;
+}
+
+.plavo-window__dots {
+  display: inline-flex;
+  gap: 0.38rem;
+}
+
+.plavo-window__dots span {
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+}
+
+.plavo-window__dots span:nth-child(1) {
+  background: #ef4444;
+}
+.plavo-window__dots span:nth-child(2) {
+  background: #f59e0b;
+}
+.plavo-window__dots span:nth-child(3) {
+  background: #22c55e;
+}
+
+.plavo-window__grid {
+  background-image: radial-gradient(
+    rgba(255, 255, 255, 0.09) 1px,
+    transparent 1px
+  );
+  background-size: 22px 22px;
+  padding: 1rem;
+}
+
+@media (min-width: 768px) {
+  .plavo-window__grid {
+    padding: 1.25rem;
+  }
+}
+
+/* --- Download Section Override (Zero Orange Glow / Zero Orange Pseudo-elements) --- */
+.plavo-site .yh-download {
+  padding-block: 4rem;
+  background: transparent;
+  color: var(--plavo-text);
+}
+
+.plavo-site .yh-container {
+  width: min(100% - 2rem, 1200px);
+  margin-inline: auto;
+}
+
+.plavo-site .yh-download__head {
+  text-align: center;
+  margin-bottom: 2.25rem;
+}
+
+.plavo-site .yh-download__title {
+  font-size: clamp(1.45rem, 3vw, 2rem);
+  font-weight: 700;
+  color: #f5f7fa;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.plavo-site .yh-download__slash {
+  display: inline-block;
+  width: 22px;
+  height: 2px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.25);
+  box-shadow: none;
+}
+
+.plavo-site .yh-download__sub {
+  margin-top: 0.55rem;
+  color: var(--plavo-text-muted);
+  font-size: 0.92rem;
+}
+
+.plavo-site .yh-download__grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+
+@media (min-width: 768px) {
+  .plavo-site .yh-download__grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.25rem;
+  }
+}
+
+/* Kill all legacy orange radial glow pseudo-elements from long-page.css */
+.plavo-site .yh-card::before,
+.plavo-site .yh-card::after,
+.plavo-site .yh-card__btn::before,
+.plavo-site .yh-card__btn::after {
+  display: none !important;
+  content: none !important;
+}
+
+.plavo-site .yh-card,
+.plavo-site .yh-tips {
+  background: var(--plavo-surface);
+  border: 1px solid var(--plavo-border);
+  border-radius: 18px;
+  color: #e5e7eb;
+  padding: 1.35rem;
+  box-shadow: none;
+}
+
+.plavo-site .yh-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  height: 100%;
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease;
+}
+
+.plavo-site .yh-card:hover {
+  border-color: var(--plavo-border-hover);
+  background: var(--plavo-surface-hover);
+  box-shadow: none;
+}
+
+/* Recommended card: subtle blue top-accent border only */
+.plavo-site .yh-card--recommended,
+.plavo-site .yh-card--recommended:hover {
+  border-color: rgba(0, 75, 255, 0.5);
+  box-shadow: 0 12px 32px -18px rgba(0, 75, 255, 0.45);
+}
+
+.plavo-site .yh-card__head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.plavo-site .yh-card__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #e5e7eb;
+  flex-shrink: 0;
+}
+
+.plavo-site .yh-card--recommended .yh-card__icon {
+  background: rgba(0, 75, 255, 0.18);
+  color: #60a5fa;
+}
+
+.plavo-site .yh-card__title {
+  font-size: 1rem;
+  font-weight: 700;
+  color: #f5f7fa;
+}
+
+.plavo-site .yh-card__sub,
+.plavo-site .yh-card__meta {
+  font-size: 0.8rem;
+  color: var(--plavo-text-muted);
+}
+
+.plavo-site .yh-card__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  align-self: flex-start;
+  padding: 0.22rem 0.65rem;
+  border-radius: 9999px;
+  background: rgba(0, 75, 255, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #bae6fd;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.plavo-site .yh-card__action {
+  margin-top: auto;
+  padding-top: 0.5rem;
+}
+
+/* Non-recommended platform buttons: clean neutral glass */
+.plavo-site .yh-card__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  width: 100%;
+  padding: 0.7rem 1rem;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #f5f7fa;
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-decoration: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: none;
+  transition:
+    transform 150ms ease,
+    background-color 180ms ease,
+    border-color 180ms ease;
+}
+
+.plavo-site .yh-card__btn:hover,
+.plavo-site .yh-card__btn:focus-visible {
+  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: none;
+}
+
+/* Recommended platform button: solid PLAVO Cobalt CTA */
+.plavo-site .yh-card--recommended .yh-card__btn {
+  background: linear-gradient(90deg, #004bff 0%, #2563eb 100%);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 8px 22px -8px rgba(0, 75, 255, 0.6);
+}
+
+.plavo-site .yh-card--recommended .yh-card__btn:hover,
+.plavo-site .yh-card--recommended .yh-card__btn:focus-visible {
+  background: linear-gradient(90deg, #1a5cff 0%, #3b82f6 100%);
+  box-shadow: 0 10px 26px -6px rgba(0, 75, 255, 0.7);
+}
+
+.plavo-site .yh-card__btn--disabled,
+.plavo-site .yh-card__btn--disabled:hover {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #6b7280;
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
+
+.plavo-site .yh-tips {
+  margin-top: 1.5rem;
+  padding: 1rem 1.25rem;
+  font-size: 0.82rem;
+  color: var(--plavo-text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+/* --- Footer --- */
+.plavo-footer {
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  background: #07080c;
+  padding-block: 2.25rem;
+  color: var(--plavo-text-muted);
+  font-size: 0.85rem;
+}
+
+.plavo-footer__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+@media (min-width: 768px) {
+  .plavo-footer__inner {
+    flex-direction: row;
+  }
+}
+
+.plavo-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.25rem;
+}
+
+.plavo-footer__links a {
+  color: var(--plavo-text-muted);
+  text-decoration: none;
+  transition: color 150ms ease;
+}
+
+.plavo-footer__links a:hover {
+  color: #ffffff;
+}
+
+/* --- Modal --- */
+.plavo-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(4, 5, 8, 0.82);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.plavo-modal {
+  width: min(100%, 680px);
+  max-height: 88vh;
+  overflow-y: auto;
+  border-radius: 20px;
+  background: #101218;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.78);
+  padding: 1.5rem;
+  color: #f5f7fa;
+}

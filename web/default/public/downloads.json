@@ -2,24 +2,24 @@
   "items": [
     {
       "key": "windows-x64",
-      "version": "1.0.0",
+      "version": "1.0.3",
       "size": "",
-      "updatedAt": "",
-      "url": "https://rental-machine.oss-cn-beijing.aliyuncs.com/uyaoguicanvas/uyaogui-canvas-1.0.0-x64-Setup.exe"
+      "updatedAt": "2026-12-10",
+      "url": "https://rental-machine.oss-cn-beijing.aliyuncs.com/yuncanvas/yundashi-canvas-1.0.3-x64-Setup.exe"
     },
     {
       "key": "macos-arm64",
-      "version": "1.0.0",
+      "version": "1.0.4",
       "size": "",
-      "updatedAt": "",
-      "url": "https://rental-machine.oss-cn-beijing.aliyuncs.com/uyaoguicanvas/uyaogui-canvas-1.0.0-arm64.dmg"
+      "updatedAt": "2026-12-11",
+      "url": "https://rental-machine.oss-cn-beijing.aliyuncs.com/yuncanvas/yundashi-canvas-1.0.4-arm64.dmg"
     },
     {
       "key": "macos-x64",
-      "version": "1.0.0",
+      "version": "1.0.4",
       "size": "",
-      "updatedAt": "",
-      "url": "https://rental-machine.oss-cn-beijing.aliyuncs.com/uyaoguicanvas/uyaogui-canvas-1.0.0-x64.dmg"
+      "updatedAt": "2026-12-11",
+      "url": "https://rental-machine.oss-cn-beijing.aliyuncs.com/yuncanvas/yundashi-canvas-1.0.4-x64.dmg"
     }
   ]
 }
