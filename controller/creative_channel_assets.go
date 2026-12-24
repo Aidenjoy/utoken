@@ -65,7 +65,7 @@ func ListAssets(c *gin.Context) {
 		type channelVersion struct {
 			version int
 			valid   bool
-			channel *modelclient.VideoChannel
+			target  *service.VideoAssetTarget
 		}
 		versions := make(map[int]channelVersion)
 		filtered := assets[:0]
@@ -76,11 +76,11 @@ func ListAssets(c *gin.Context) {
 				cfg, err := resolveAssetChannel(userID, serviceID, requested)
 				current = channelVersion{version: cfg.CredentialVersion, valid: err == nil}
 				if current.valid && serviceID == model.ChannelServiceID {
-					current.channel, _ = service.PreflightAssetReview(c.Request.Context(), cfg)
+					current.target, _ = service.PreflightVideoAsset(c.Request.Context(), cfg, c.Query("resolution"))
 				}
 				versions[serviceID] = current
 			}
-			if serviceID == model.ChannelServiceID && !matchesVideoChannel(asset, current.channel) {
+			if serviceID == model.ChannelServiceID && (current.target == nil || asset.VideoChannelID() != current.target.ChannelID()) {
 				continue
 			}
 			if current.valid && current.version == asset.CredentialVersion {
@@ -100,16 +100,18 @@ func assetRegistrationMessage(cfg modelclient.Config, err error) string {
 	return cmp.Or(service.AssetReviewMessage(err), "提交审核失败，请稍后重试")
 }
 
-// UploadAsset 使用本人指定的视频服务登记素材，不回退到其他渠道。
+// UploadAsset 支持按视频型号预查后登记，显式指定个人服务时仍沿用原服务的上传协议。
 func UploadAsset(c *gin.Context) {
 	var req struct {
-		Channel   int    `json:"channel_id"`
-		URL       string `json:"url"`
-		Name      string `json:"name"`
-		AssetType string `json:"asset_type"`
+		Channel    int    `json:"channel_id"`
+		Model      string `json:"model"`
+		Resolution string `json:"resolution"`
+		URL        string `json:"url"`
+		Name       string `json:"name"`
+		AssetType  string `json:"asset_type"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || req.Channel <= 0 || !model.IsValidAssetType(req.AssetType) {
-		sourceAssetJSONError(c, http.StatusBadRequest, "invalid_request", "channel_id、url 和 asset_type 必填")
+	if err := c.ShouldBindJSON(&req); err != nil || req.Channel < 0 || !model.IsValidAssetType(req.AssetType) {
+		sourceAssetJSONError(c, http.StatusBadRequest, "invalid_request", "素材类型或渠道无效")
 		return
 	}
 	target, err := url.Parse(strings.TrimSpace(req.URL))
@@ -118,20 +120,43 @@ func UploadAsset(c *gin.Context) {
 		return
 	}
 	owner := c.GetInt("id")
-	cfg, err := resolveAssetChannel(owner, req.Channel, "")
+	req.Model = strings.TrimSpace(cmp.Or(req.Model, c.Query("model")))
+	req.Resolution = strings.TrimSpace(cmp.Or(req.Resolution, c.Query("resolution")))
+	source := &model.SourceAsset{
+		UserID: owner, Name: cmp.Or(strings.TrimSpace(req.Name), "asset-"+req.AssetType),
+		SourceURL: target.String(), AssetType: req.AssetType,
+	}
+	if (req.Channel == 0 || req.Model != "") && (!validAssetURL(source.SourceURL) || len([]rune(source.Name)) > 191) {
+		sourceAssetJSONError(c, http.StatusBadRequest, "invalid_request", "素材地址或名称无效")
+		return
+	}
+	// 步骤1。未选择模型和渠道时只登记原件，保留真实的渠道审核状态。
+	if req.Channel == 0 && req.Model == "" {
+		original, err := model.RegisterLibraryURL(c.Request.Context(), source, authenticatedAssetClient(c))
+		if err != nil {
+			sourceAssetJSONError(c, http.StatusBadRequest, "upload_error", "登记源素材失败")
+			return
+		}
+		c.JSON(http.StatusOK, originalView(original))
+		return
+	}
+	// 步骤2。服务号只选取本人的凭据，实际的上游渠道由预查确定。
+	if req.Channel == 0 {
+		req.Channel = model.ChannelServiceID
+	}
+	cfg, err := resolveAssetChannel(owner, req.Channel, req.Model)
 	if err != nil {
 		sourceAssetJSONError(c, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		name = "asset-" + req.AssetType
-	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), modelclient.Timeout())
 	defer cancel()
-	asset, err := service.RegisterCreativeChannelAsset(ctx, owner, cfg, &model.SourceAsset{
-		UserID: owner, Name: name, SourceURL: target.String(), AssetType: req.AssetType,
-	})
+	var asset *model.Asset
+	if req.Model == "" {
+		asset, err = service.RegisterCreativeChannelAsset(ctx, owner, cfg, source)
+	} else {
+		asset, err = service.RegisterVideoModelAsset(ctx, cfg, source, req.Resolution, "web")
+	}
 	if err != nil {
 		sourceAssetJSONError(c, http.StatusBadGateway, "upload_error", assetRegistrationMessage(cfg, err))
 		return
@@ -264,7 +289,7 @@ func GetSourceAssetSyncStatus(c *gin.Context) {
 	if source == nil {
 		return
 	}
-	copies, err := model.GetUserSourceAssetCopies(source.UserID, source.ID)
+	copies, err := model.GetUserSourceAssetCopies(source.UserID, source)
 	if err != nil {
 		sourceAssetJSONError(c, http.StatusInternalServerError, "query_data_error", err.Error())
 		return
@@ -272,11 +297,12 @@ func GetSourceAssetSyncStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"channels": copies})
 }
 
-// EnsureSourceAsset 按本人原件和指定模型获取渠道副本，返回用于后续引用的上游素材号。
+// EnsureSourceAsset 按本人原件、实际型号和分辨率预查一次，返回匹配渠道的审核编号和状态。
 func EnsureSourceAsset(c *gin.Context) {
 	var req struct {
-		ID    int64  `json:"source_asset_id"`
-		Model string `json:"model"`
+		ID         int64  `json:"source_asset_id"`
+		Model      string `json:"model"`
+		Resolution string `json:"resolution"`
 	}
 	if c.ShouldBindJSON(&req) != nil || req.ID <= 0 || strings.TrimSpace(req.Model) == "" {
 		sourceAssetJSONError(c, http.StatusBadRequest, "invalid_request", "source_asset_id 与 model 必填")
@@ -293,7 +319,7 @@ func EnsureSourceAsset(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), modelclient.Timeout())
 	defer cancel()
-	asset, err := service.RegisterCreativeChannelAsset(ctx, source.UserID, cfg, source)
+	asset, err := service.RegisterVideoModelAsset(ctx, cfg, source, req.Resolution, "web")
 	if err != nil {
 		sourceAssetJSONError(c, http.StatusBadGateway, "ensure_failed", assetRegistrationMessage(cfg, err))
 		return

@@ -79,10 +79,11 @@ func ListVirtualAssets(c *gin.Context) {
 			sourceAssetJSONError(c, http.StatusBadRequest, "invalid_request", "无效的素材 ID")
 			return
 		}
-		if ownedSourceAsset(c, id) == nil {
+		source := ownedSourceAsset(c, id)
+		if source == nil {
 			return
 		}
-		assets, err = model.GetUserSourceAssetCopies(userID, id)
+		assets, err = model.GetUserSourceAssetCopies(userID, source)
 	} else {
 		offset, _ := strconv.Atoi(c.Query("start_idx"))
 		assets, err = model.GetUserAssets(userID, 0, max(0, offset), 100)

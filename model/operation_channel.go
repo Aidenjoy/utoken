@@ -127,7 +127,7 @@ func readChannel(db *gorm.DB) (channelRecord, error) {
 func decodeChannel(sealed string) (channelRecord, error) {
 	raw, err := decryptModelKey(sealed)
 	var record channelRecord
-	if err != nil || common.UnmarshalJsonStr(raw, &record) != nil || record.Revision < 1 {
+	if err != nil || common.UnmarshalJsonStr(raw, &record) != nil || record.Revision < 1 || record.Revision > maxSiteChannelVersion {
 		return channelRecord{}, ErrOperation
 	}
 	// 旧库配置仅供迁移，清除旧密钥后保留待配置标志，区分主动清空的渠道。
@@ -419,7 +419,7 @@ func ChangeChannel(ctx context.Context, actor *User, action string, in ChannelCh
 
 // publish 将已校验的新版本写入调用方事务。首次只能插入，不能覆盖其他实例或管理员刚写入的配置。
 func (next *channelRecord) publish(tx *gorm.DB) error {
-	if len(next.LegacyKeys) != 0 {
+	if len(next.LegacyKeys) != 0 || next.Revision > maxSiteChannelVersion {
 		return ErrChannelConfig
 	}
 	if err := clearChannelKeyCopies(tx); err != nil {

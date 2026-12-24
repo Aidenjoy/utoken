@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/modelclient"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -48,8 +51,7 @@ func sourceAssetJSONError(c *gin.Context, status int, typ string, msg string) {
 	})
 }
 
-// UploadSourceAsset 上传源素材：文件落到自有 TOS 后登记 source_assets。
-// 不做任何渠道上传，渠道副本由后续同步（自动或手动）创建。
+// UploadSourceAsset 普通文件直接入库。指定视频型号时先预查，原件保存后额外返回对应渠道的送审结果。
 func UploadSourceAsset(c *gin.Context) {
 	if _, ok := common.GetTOSUploadConfig(); !ok {
 		sourceAssetJSONError(c, http.StatusInternalServerError, "tos_not_configured",
@@ -80,6 +82,26 @@ func UploadSourceAsset(c *gin.Context) {
 		return
 	}
 	userId := c.GetInt("id")
+	// 步骤1。历史桌面和管理令牌只有原件权限，不能借上传文件调用模型服务。
+	var target *service.VideoAssetTarget
+	if requested := strings.TrimSpace(cmp.Or(c.PostForm("model"), c.Query("model"))); requested != "" {
+		if c.GetBool("use_access_token") || c.GetInt64("compat_credential_id") > 0 && !c.GetBool("creative_session") ||
+			http.NewCrossOriginProtection().Check(c.Request) != nil {
+			sourceAssetJSONError(c, http.StatusForbidden, "access_denied", "当前会话不能提交视频素材审核")
+			return
+		}
+		cfg, err := model.ResolveCreativeModelForCall(userId, model.ChannelServiceID, requested, modelclient.CategoryVideo)
+		if err != nil || cfg.ServiceID != model.ChannelServiceID {
+			sourceAssetJSONError(c, http.StatusBadRequest, "invalid_request", "视频型号不可用")
+			return
+		}
+		target, err = service.PreflightVideoAsset(c.Request.Context(), cfg, cmp.Or(c.PostForm("resolution"), c.Query("resolution")))
+		if err != nil {
+			sourceAssetJSONError(c, http.StatusBadGateway, "review_unavailable", assetRegistrationMessage(cfg, err))
+			return
+		}
+	}
+	// 步骤2。原件与渠道审批分别保存，原件入库后始终可按原引用访问。
 	origin := model.AssetOrigin{Module: "smart-assets", Type: "upload", Action: "source_upload", Client: authenticatedAssetClient(c), Key: c.GetHeader("Idempotency-Key")}
 	asset, err := service.StoreAssetUpload(model.SourceAsset{
 		Library: "smart", UserID: userId, Name: name, AssetType: assetType, FileSize: fileHeader.Size,
@@ -101,6 +123,32 @@ func UploadSourceAsset(c *gin.Context) {
 		return
 	}
 	common.SysLog(fmt.Sprintf("[SourceAsset] user %d uploaded source asset %d", userId, asset.ID))
+	// 步骤3。送审失败仍返回已保存的原件，调用方可按原件编号继续处理，避免重复上传文件。
+	if target != nil {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), modelclient.Timeout())
+		defer cancel()
+		copy, err := target.Register(ctx, asset, origin.Client)
+		if err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{
+				"asset": originalView(asset),
+				"error": gin.H{"type": "review_failed", "message": cmp.Or(service.AssetReviewMessage(err), "提交审核失败")},
+			})
+			return
+		}
+		review := virtualReviewResult{AssetID: copy.AssetID, ChannelID: copy.ChannelID, Status: copy.Status}
+		if c.Query("view") == "originals" {
+			c.JSON(http.StatusOK, struct {
+				originalAssetView
+				Review virtualReviewResult `json:"review"`
+			}{originalView(asset), review})
+			return
+		}
+		c.JSON(http.StatusOK, struct {
+			*model.SourceAsset
+			Review virtualReviewResult `json:"review"`
+		}{asset, review})
+		return
+	}
 	if c.Query("view") == "originals" {
 		c.JSON(http.StatusOK, originalView(asset))
 		return
@@ -189,7 +237,7 @@ func GetSourceAsset(c *gin.Context) {
 		sourceAssetJSONError(c, http.StatusNotFound, "not_found", "素材不存在")
 		return
 	}
-	channels, _ := model.GetUserSourceAssetCopies(userId, asset.ID)
+	channels, _ := model.GetUserSourceAssetCopies(userId, asset)
 	c.JSON(http.StatusOK, gin.H{"asset": asset, "channels": channels})
 }
 

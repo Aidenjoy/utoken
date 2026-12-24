@@ -87,6 +87,7 @@ func registerOperationRoutes(api *gin.RouterGroup) {
 		admin.POST("/growth/"+k, middleware.OperationAuth(true), middleware.OperationWrite, middleware.AnonymousRequestBodyLimit(), controller.GrowthWrite(k))
 	}
 	admin.GET("/audit", middleware.RootOperation, controller.OperationRead("audit", false))
+	admin.GET("/site", middleware.RootOperation, controller.OperationRead("site", false))
 	admin.GET("/channel", middleware.RootOperation, controller.GetOperationChannel)
 	admin.Use(middleware.OperationWrite, middleware.AnonymousRequestBodyLimit())
 	admin.POST("/channel", middleware.RootOperation, controller.UpdateOperationChannel("save"))
@@ -98,7 +99,7 @@ func registerOperationRoutes(api *gin.RouterGroup) {
 	for _, action := range []string{"publish", "accept", "decline", "reject", "end", "archive", "approve", "cancel", "retry", "event", "risk"} {
 		admin.POST("/"+action, middleware.OperationAuth(true), controller.OperationWrite(action))
 	}
-	for _, action := range []string{"settings", "role"} {
+	for _, action := range []string{"settings", "site", "role"} {
 		admin.POST("/"+action, middleware.RootOperation, controller.OperationWrite(action))
 	}
 }

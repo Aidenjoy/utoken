@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,19 +52,67 @@ func CompatUsagePage(c *gin.Context) {
 	c.Redirect(http.StatusFound, "/rewards?tab=orders")
 }
 
-// CompatDesktopBalance 只向当前桌面或网页用户返回已清算的可用积分，不混入历史额度和订阅。
+// desktopBalances 分开表示本站可用积分和原站钱包。查询不可用时返回 null，真实零余额仍为数字 0。
+type desktopBalances struct {
+	Points                 *int64   `json:"points"`
+	FrozenPoints           *int64   `json:"frozen_points"`
+	UtokenBalance          *float64 `json:"utoken_balance"`
+	UtokenQuotaDisplayType string   `json:"utoken_quota_display_type,omitempty"`
+}
+
+// desktopWalletView 保留旧版桌面按 TOKENS 读取本站积分的字段和空订阅列表。
+type desktopWalletView struct {
+	desktopBalances
+	UserID           int        `json:"user_id"`
+	WalletBalance    int64      `json:"wallet_balance"`
+	WalletQuota      int64      `json:"wallet_quota"`
+	QuotaDisplayType string     `json:"quota_display_type"`
+	Subscriptions    []struct{} `json:"subscriptions"`
+}
+
+// readDesktopBalances 在授权事务外读取两种余额。换码使用刚签发的凭据，刷新时按原授权复核当前密钥。
+func readDesktopBalances(ctx context.Context, uid int, upstreamID int64, key string) desktopBalances {
+	// 步骤1。清算本站到期积分，查询失败不能使已核销的桌面授权码丢失登录结果。
+	var view desktopBalances
+	local, err := model.ApplyPoints(ctx, uid, uid, model.PointCommand{Action: "balance"})
+	if err != nil {
+		common.SysError(fmt.Sprintf("desktop points balance unavailable user=%d", uid))
+	} else {
+		view.Points, view.FrozenPoints = &local.Balance, &local.Frozen
+	}
+	if upstreamID <= 0 {
+		return view
+	}
+
+	// 步骤2。原站钱包独立读取，不用积分或模型令牌额度代替查询失败的余额。
+	if key == "" {
+		key, err = model.DesktopWalletKey(ctx, uid, upstreamID)
+		if err != nil {
+			common.SysLog(fmt.Sprintf("desktop wallet credential unavailable user=%d", uid))
+			return view
+		}
+	}
+	amount, unit, err := common.ReadUtokenBalance(ctx, key, upstreamID)
+	if err != nil {
+		common.SysLog(fmt.Sprintf("desktop upstream balance unavailable user=%d reason=%v", uid, err))
+		return view
+	}
+	view.UtokenBalance, view.UtokenQuotaDisplayType = &amount, unit
+	return view
+}
+
+// CompatDesktopBalance 刷新本人积分。仅已授权原站通用 Key 的桌面会话同时查询原站钱包。
 func CompatDesktopBalance(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	uid := c.GetInt("id")
-	balance, err := model.ApplyPoints(c.Request.Context(), uid, uid, model.PointCommand{Action: "balance"})
-	if err != nil {
-		common.SysError(fmt.Sprintf("desktop points balance unavailable user=%d", uid))
+	balances := readDesktopBalances(c.Request.Context(), uid, c.GetInt64("desktop_utoken_user_id"), "")
+	if balances.Points == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "server_error"})
 		return
 	}
-	common.ApiSuccess(c, gin.H{
-		"user_id": uid, "wallet_balance": balance.Balance, "wallet_quota": balance.Balance,
-		"quota_display_type": "TOKENS", "subscriptions": []any{}, "frozen_points": balance.Frozen,
+	common.ApiSuccess(c, desktopWalletView{
+		desktopBalances: balances, UserID: uid, WalletBalance: *balances.Points, WalletQuota: *balances.Points,
+		QuotaDisplayType: "TOKENS", Subscriptions: []struct{}{},
 	})
 }
 

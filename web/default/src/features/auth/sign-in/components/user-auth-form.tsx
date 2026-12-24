@@ -17,15 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useNavigate } from '@tanstack/react-router'
-import {
-  ArrowRight,
-  Cloud,
-  Loader2,
-  LockKeyhole,
-  Monitor,
-  UserRound,
-} from 'lucide-react'
+import { ArrowRight, Loader2, LockKeyhole, UserRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -53,28 +45,19 @@ import type { AuthFormProps } from '@/features/auth/types'
 import { useStatus } from '@/hooks/use-status'
 import { cn } from '@/lib/utils'
 
-/** 展示已开放的登录方式，按账号类型隔离自动填充并执行原有校验。 */
+/** 校验原站登录表单，成功后返回 redirectTo 指定的页面。 */
 export function UserAuthForm({
   className,
   redirectTo,
-  local,
   ...props
-}: AuthFormProps & { local: boolean }) {
+}: AuthFormProps) {
   const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(false)
   const [agreedToLegal, setAgreedToLegal] = useState(false)
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
 
-  const navigate = useNavigate()
   const { status, loading } = useStatus()
-  const upstreamEnabled = status?.password_login !== false
-  const localEnabled = status?.local_login_enabled === true
-  const passwordLoginEnabled = local ? localEnabled : upstreamEnabled
-  const methods = [
-    { local: false, label: t('Upstream account'), enabled: upstreamEnabled },
-    { local: true, label: t('Local account'), enabled: localEnabled },
-  ]
-  const section = local ? 'section-local' : 'section-upstream'
+  const passwordLoginEnabled = status?.password_login !== false
   const {
     isTurnstileEnabled,
     turnstileSiteKey,
@@ -103,6 +86,7 @@ export function UserAuthForm({
     },
   })
 
+  /** 校验协议与验证码后提交账号密码，省略 provider 即使用原站认证。 */
   async function onSubmit(data: z.infer<typeof loginFormSchema>) {
     if (!passwordLoginEnabled || isLoading) return
     if (requiresLegalConsent && !agreedToLegal) {
@@ -115,8 +99,7 @@ export function UserAuthForm({
     setIsLoading(true)
     try {
       const res = await login({
-        provider: local ? 'local' : undefined,
-        username: local ? data.username.trim() : data.username,
+        username: data.username,
         password: data.password,
         turnstile: turnstileToken,
       })
@@ -142,53 +125,6 @@ export function UserAuthForm({
         className={cn('grid min-w-0 gap-5', className)}
         {...props}
       >
-        {(localEnabled || local) && (
-          <fieldset className='pl-auth__methods' disabled={isLoading}>
-            <legend className='sr-only'>{t('Sign in')}</legend>
-            {methods.map((method) => (
-              <label key={String(method.local)}>
-                <input
-                  type='radio'
-                  name='provider'
-                  className='sr-only'
-                  checked={local === method.local}
-                  disabled={!method.enabled}
-                  onChange={async (event) => {
-                    const keyboard =
-                      event.currentTarget.matches(':focus-visible')
-                    await navigate({
-                      to: '/sign-in',
-                      replace: true,
-                      search: {
-                        redirect: redirectTo,
-                        provider: method.local ? 'local' : undefined,
-                      },
-                    })
-                    // 换号时表单会重建，方向键用户仍应能继续在单选组内操作。
-                    if (keyboard) {
-                      requestAnimationFrame(() => {
-                        document
-                          .querySelector<HTMLInputElement>(
-                            '.pl-auth__methods input:checked'
-                          )
-                          ?.focus({ preventScroll: true })
-                      })
-                    }
-                  }}
-                />
-                <span>
-                  {method.local ? (
-                    <Monitor aria-hidden className='size-4 shrink-0' />
-                  ) : (
-                    <Cloud aria-hidden className='size-4 shrink-0' />
-                  )}
-                  {method.label}
-                </span>
-              </label>
-            ))}
-          </fieldset>
-        )}
-
         {!passwordLoginEnabled && (
           <p className='text-muted-foreground text-sm' role='status'>
             {loading
@@ -203,7 +139,7 @@ export function UserAuthForm({
               name='username'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Username')}</FormLabel>
+                  <FormLabel>{t('Upstream account')}</FormLabel>
                   <div className='pl-auth__field'>
                     <UserRound
                       className='pointer-events-none absolute start-4 top-1/2 z-10 size-[18px] -translate-y-1/2'
@@ -211,7 +147,7 @@ export function UserAuthForm({
                     />
                     <FormControl>
                       <Input
-                        autoComplete={`${section} username`}
+                        autoComplete='section-upstream username'
                         autoCapitalize='none'
                         spellCheck={false}
                         placeholder={t('Enter your username')}
@@ -237,7 +173,7 @@ export function UserAuthForm({
                     />
                     <FormControl>
                       <PasswordInput
-                        autoComplete={`${section} current-password`}
+                        autoComplete='section-upstream current-password'
                         placeholder={t('Enter password')}
                         {...field}
                       />

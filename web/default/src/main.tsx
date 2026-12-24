@@ -30,7 +30,11 @@ import { toast } from 'sonner'
 
 import { getStatus } from '@/lib/api'
 import { installBuildMetadata } from '@/lib/build-metadata'
-import { applyFaviconToDom } from '@/lib/dom-utils'
+import {
+  applyFaviconToDom,
+  applySystemTitle,
+  isPlavoMarketingRoute,
+} from '@/lib/dom-utils'
 import '@/lib/dayjs'
 import { initializeFrontendCache } from '@/lib/frontend-cache'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -118,31 +122,18 @@ declare module '@tanstack/react-router' {
   }
 }
 
-function isPlavoMarketingRoute(pathname: string): boolean {
-  const normalized = pathname.replace(/\/+$/, '') || '/'
-  return normalized === '/' || normalized === '/workflow'
-}
-
 // Render the app
-const rootElement = document.getElementById('root')!
+const rootElement = document.querySelector<HTMLElement>('#root')
 // Set document.title and favicon from cached status, then refresh from network
 ;(function initSystemBranding() {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return
-    const apply = (name: string) => {
-      if (isPlavoMarketingRoute(window.location.pathname)) return
-      document.title = name
-      const metaTitle = document.querySelector(
-        'meta[name="title"]'
-      ) as HTMLMetaElement | null
-      if (metaTitle) metaTitle.setAttribute('content', name)
-    }
     // Cache-first
     try {
       const saved = localStorage.getItem('status')
       if (saved) {
         const s = JSON.parse(saved)
-        if (s?.system_name) apply(s.system_name)
+        if (s?.system_name) applySystemTitle(s.system_name)
         if (s?.logo && !isPlavoMarketingRoute(window.location.pathname)) {
           applyFaviconToDom(s.logo)
         }
@@ -154,7 +145,7 @@ const rootElement = document.getElementById('root')!
     getStatus()
       .then((s) => {
         if (s?.system_name) {
-          apply(s.system_name as string)
+          applySystemTitle(s.system_name as string)
           try {
             localStorage.setItem('status', JSON.stringify(s))
           } catch {
@@ -172,7 +163,7 @@ const rootElement = document.getElementById('root')!
     /* empty */
   }
 })()
-if (!rootElement.innerHTML) {
+if (rootElement && !rootElement.innerHTML) {
   const root = ReactDOM.createRoot(rootElement)
   root.render(
     <StrictMode>

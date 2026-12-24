@@ -17,11 +17,10 @@ var (
 	ErrCredentialSave  = errors.New("model credential save failed")
 )
 
-// LoginWithUtoken 校验原站账号并返回可建立会话的本地用户。密钥仅在本次同步内使用。
+// LoginWithUtoken 在同一原站会话中核验账号和本人模型密钥，同步成功后仅返回本地用户。
 func LoginWithUtoken(ctx context.Context, username, password string) (*model.User, error) {
-	// 步骤1：渠道托管或配置不可读时仅验证身份，不在原站申请个人模型密钥。
-	requestModelKey := common.CreativeModelBaseURL != "" && model.RequirePersonalModels(ctx) == nil
-	identity, err := common.UtokenLogin(ctx, username, password, requestModelKey)
+	// 步骤1。原站账号始终使用本人密钥，站点渠道及个人服务开关不改变凭据来源。
+	identity, err := common.UtokenLogin(ctx, username, password, true)
 	if err != nil {
 		return nil, err
 	}
@@ -29,7 +28,7 @@ func LoginWithUtoken(ctx context.Context, username, password string) (*model.Use
 		return nil, ErrAccountDisabled
 	}
 
-	// 步骤2：仅按原站 ID 解析绑定，保留本地角色、状态和历史归属。
+	// 步骤2。仅按原站 ID 解析绑定，保留本地角色、状态和历史归属。
 	user, err := model.ResolveLocalUserForUtoken(identity.UserID, identity.Username, identity.DisplayName)
 	if err != nil {
 		return nil, model.ErrDatabase
@@ -38,11 +37,12 @@ func LoginWithUtoken(ctx context.Context, username, password string) (*model.Use
 		return nil, ErrAccountDisabled
 	}
 
-	// 步骤3：保持凭证保存先于会话签发，运营服务不参与登录。
-	if identity.ModelAPIKey != "" {
-		if err := model.SaveUtokenModelService(user.Id, identity.ModelAPIKey); err != nil {
-			return nil, fmt.Errorf("%w: local user %d", ErrCredentialSave, user.Id)
+	// 步骤3。先完成原站凭据同步再签发会话，避免把密钥复制到可更换地址的个人服务。
+	if err := model.SyncUtokenModelKey(ctx, user.Id, identity); err != nil {
+		if errors.Is(err, common.ErrUtokenModelKey) {
+			return nil, err
 		}
+		return nil, fmt.Errorf("%w: local user %d", ErrCredentialSave, user.Id)
 	}
 	return user, nil
 }

@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// CompatCredential 保存桌面授权、本站模型令牌及旧站导入凭证。仅可复用的本站模型 Key 另存密文。
+// CompatCredential 保存桌面授权、模型令牌及旧站导入凭证。可复用的模型 Key 另存密文。
 type CompatCredential struct {
 	PointAudit
 	Digest            string  `gorm:"size:64;uniqueIndex:uk_compat_credential_record_digest;not null" json:"-"`
@@ -182,19 +182,24 @@ func (row CompatCredential) allowsIP(remote string, validateOnly bool) bool {
 
 // activeCompatCredentials 每次使用均核对用户状态、有效期与当前绑定，不缓存撤销结果。
 func activeCompatCredentials(kind string, includeTaskHistory bool) *gorm.DB {
-	q := compatDB().Model(&CompatCredential{}).
+	return activeCompatCredentialsOn(compatDB(), kind, includeTaskHistory)
+}
+
+// activeCompatCredentialsOn 在指定事务内复核用户和凭证，确保换码取钥与在线鉴权使用相同的身份范围。
+func activeCompatCredentialsOn(tx *gorm.DB, kind string, includeTaskHistory bool) *gorm.DB {
+	q := tx.Model(&CompatCredential{}).
 		Joins("JOIN users u ON u.id = compat_credential_record.user_id AND u.deleted_at IS NULL AND u.status = ? AND u.role >= ?", common.UserStatusEnabled, common.RoleCommonUser).
 		Where("compat_credential_record.deleted = 0 AND compat_credential_record.expires_at > ?", time.Now().Unix())
 	if kind == "desktop" || kind == "api" {
 		// 旧站凭证仍须命中原有绑定。独立账号只能使用本站签发的对应类型，且不能同时存在绑定。
-		boundKinds := []string{"desktop", creativeDesktopKind}
+		boundKinds := []string{"desktop", creativeDesktopKind, utokenDesktopKind}
 		localKinds := []string{localDesktopKind, creativeDesktopKind}
 		if kind == "api" {
-			boundKinds = []string{"api", desktopAPIKind}
+			boundKinds = []string{"api", utokenAPIKind}
 			localKinds = []string{desktopAPIKind}
-			// 历史归属仅供后台复核已受理的视频，永远不加入在线鉴权。
+			// 已绑定用户旧的本站通用 Key 及历史归属仅供后台复核已受理的视频。
 			if includeTaskHistory {
-				boundKinds = append(boundKinds, desktopHistoryKind)
+				boundKinds = append(boundKinds, desktopAPIKind, desktopHistoryKind, utokenHistoryKind)
 				localKinds = append(localKinds, desktopHistoryKind)
 			}
 		}
@@ -239,14 +244,18 @@ func ResolveCompatIdentity(kind, digest string, credentialID int64, userID int) 
 	if row.UserID <= 0 || strings.TrimSpace(row.Username) == "" {
 		return nil, ErrInvalidCredentials
 	}
-	if (kind == "desktop" || row.Kind == desktopAPIKind) && (row.UtokenUserID == 0) != (row.PasswordTag == localPasswordPrefix) {
+	if (kind == "desktop" || row.Kind == desktopAPIKind || row.Kind == utokenAPIKind) && (row.UtokenUserID == 0) != (row.PasswordTag == localPasswordPrefix) {
 		return nil, ErrInvalidCredentials
 	}
 	if row.Kind == desktopAPIKind && !row.IsDesktopModelKey() {
 		return nil, ErrInvalidCredentials
 	}
+	if row.Kind == utokenAPIKind && !row.IsUtokenModelKey() {
+		return nil, ErrInvalidCredentials
+	}
 	if kind == "desktop" {
-		row.CreativeSession = row.Kind == creativeDesktopKind
+		// 旧原站会话仅保留历史接口，使用本人原站密钥创作须重新确认授权。
+		row.CreativeSession = row.Kind == utokenDesktopKind || (row.Kind == creativeDesktopKind && row.UtokenUserID == 0)
 		row.Kind = "desktop"
 	}
 	return &row.CompatIdentity, nil

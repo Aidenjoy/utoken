@@ -30,12 +30,12 @@ const (
 	desktopTokenTTL = 90 * 24 * 60 * 60
 )
 
-// desktopGrantScope 在确认页、提交与换码之间绑定扣费授权。开关变化后旧同意不能扩大权限。
+// desktopGrantScope 使旧版仅同意本站密钥的授权码无法兑换原站通用 Key。
 func desktopGrantScope() string {
 	if model.CanvasBillingEnabled() {
-		return "desktop-creative-canvas-points-v1"
+		return "desktop-creative-canvas-points-v2"
 	}
-	return "desktop-creative-v1"
+	return "desktop-creative-v2"
 }
 
 var (
@@ -50,8 +50,9 @@ type desktopAuthorization struct {
 	CSRF, Decision                          string
 }
 
-// desktopTokenView 只在成功换码时返回桌面身份和用户专属模型密钥。
+// desktopTokenView 在成功换码时返回桌面身份、用户专属模型密钥和两种独立余额。
 type desktopTokenView struct {
+	desktopBalances
 	AccessToken string            `json:"access_token"`
 	TokenType   string            `json:"token_type"`
 	ExpiresIn   int               `json:"expires_in"`
@@ -132,11 +133,12 @@ func desktopWebUser(c *gin.Context) (*model.User, string) {
 	return user, cookies[0].Value
 }
 
-// csrf 同时绑定已签名的网页登录 Cookie、回调地址及 PKCE 参数，防止换号或篡改授权目标。
-func (a desktopAuthorization) csrf(cookie string) string {
+// csrf 同时绑定网页登录 Cookie、原站身份、回调和 PKCE 参数，防止改绑后沿用旧同意。
+func (a desktopAuthorization) csrf(cookie string, upstream int64) string {
 	mac := hmac.New(sha256.New, []byte(common.SessionSecret))
 	values := url.Values{
 		"purpose": {desktopGrantScope()}, "session": {cookie}, "client_id": {a.ClientID},
+		"upstream":     {strconv.FormatInt(upstream, 10)},
 		"redirect_uri": {a.RedirectURI}, "state": {a.State}, "challenge": {a.Challenge},
 	}
 	mac.Write([]byte(values.Encode()))
@@ -152,7 +154,7 @@ var desktopAuthorizationPage = template.Must(template.New("desktop-authorization
 type desktopConsentView struct {
 	Username, DisplayName, Initial, SystemName, AuthorizePath, SignInPath, RefreshPath string
 	Authorization                                                                      desktopAuthorization
-	Denied, CanvasBilling                                                              bool
+	Denied, CanvasBilling, Utoken, KeyUnavailable                                      bool
 }
 
 // DesktopAuthorize 显示原生网页登录和手动授权页。GET 不签发授权码，不改变网页会话。
@@ -167,6 +169,7 @@ func DesktopAuthorize(c *gin.Context) {
 	// 局域网 HTTP 表单可能没有 Sec-Fetch-Site。保留同源 POST 的 Origin，同时禁止向回环回调披露来路。
 	c.Header("Referrer-Policy", "same-origin")
 	var username, displayName, initial string
+	var upstream int64
 	if user, cookie := desktopWebUser(c); user != nil {
 		username = user.Username
 		// 原站用户的本地用户名是防重名用的内部标识，授权时应让本人核对已绑定的登录账号。
@@ -181,6 +184,7 @@ func DesktopAuthorize(c *gin.Context) {
 				desktopAuthorizationDenied(c, user.Id, "binding")
 				return
 			}
+			upstream = binding.UtokenUserID
 			username = strings.TrimSpace(binding.UtokenUsername)
 			if username == "" {
 				username = fmt.Sprintf("原站账号 ID %d", binding.UtokenUserID)
@@ -189,7 +193,7 @@ func DesktopAuthorize(c *gin.Context) {
 		if name := strings.TrimSpace(user.DisplayName); name != username && name != user.Username {
 			displayName = name
 		}
-		a.CSRF = a.csrf(cookie)
+		a.CSRF = a.csrf(cookie, upstream)
 		for _, r := range username {
 			initial = strings.ToUpper(string(r))
 			break
@@ -207,7 +211,7 @@ func DesktopAuthorize(c *gin.Context) {
 	signInPath := "/sign-in?" + url.Values{"redirect": {refreshPath}}.Encode()
 	var output strings.Builder
 	err := desktopAuthorizationPage.Execute(&output, desktopConsentView{
-		Username: username, DisplayName: displayName, Initial: initial, CanvasBilling: model.CanvasBillingEnabled(),
+		Username: username, DisplayName: displayName, Initial: initial, Utoken: upstream > 0, CanvasBilling: upstream == 0 && model.CanvasBillingEnabled(),
 		SystemName:    common.GetEnvOrDefaultString("CREATIVE_SITE_NAME", systemName),
 		AuthorizePath: desktopAuthPath, SignInPath: signInPath, RefreshPath: refreshPath, Authorization: a,
 	})
@@ -235,7 +239,16 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 		desktopAuthorizationDenied(c, user.Id, "origin")
 		return
 	}
-	if !hmac.Equal([]byte(a.CSRF), []byte(a.csrf(cookie))) {
+	var upstream int64
+	if !user.IsLocalAccount() {
+		binding, err := model.GetUtokenBindingByLocalUserID(user.Id)
+		if err != nil || binding.UtokenUserID <= 0 {
+			desktopAuthorizationDenied(c, user.Id, "binding")
+			return
+		}
+		upstream = binding.UtokenUserID
+	}
+	if !hmac.Equal([]byte(a.CSRF), []byte(a.csrf(cookie, upstream))) {
 		desktopAuthorizationDenied(c, user.Id, "csrf")
 		return
 	}
@@ -248,8 +261,12 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 		now := time.Now().Unix()
 		err := model.CreateDesktopAuthCode(&model.DesktopAuthCode{
 			Digest: model.CompatDigest(desktopGrantScope() + ":" + code), UserID: user.Id, ClientID: a.ClientID, RedirectURI: a.RedirectURI,
-			Challenge: a.Challenge, ExpiresAt: now + desktopCodeTTL,
+			Challenge: a.Challenge, ExpiresAt: now + desktopCodeTTL, UtokenUserID: upstream,
 		}, now)
+		if errors.Is(err, common.ErrUtokenModelKey) {
+			desktopAuthorizationDenied(c, user.Id, "utoken_key_unavailable")
+			return
+		}
 		if errors.Is(err, model.ErrInvalidCredentials) {
 			desktopAuthorizationDenied(c, user.Id, "code")
 			return
@@ -264,7 +281,7 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 	c.Redirect(http.StatusSeeOther, a.RedirectURI+"?"+params.Encode())
 }
 
-// DesktopExchange 根据 PKCE 验证串兑换桌面 Bearer、普通用户身份及当前可用的本站模型密钥。
+// DesktopExchange 根据 PKCE 验证串兑换本人桌面凭证和身份，换码成功后附带可用积分和原站余额。
 func DesktopExchange(c *gin.Context) {
 	// 步骤1。严格限定参数及授权类型，拒绝回调地址替换或非 PKCE 请求。
 	v, ok := desktopParameters(c, 5)
@@ -278,22 +295,30 @@ func DesktopExchange(c *gin.Context) {
 	hash := sha256.Sum256([]byte(v.Get("code_verifier")))
 	token := desktopRandom()
 	now := time.Now().Unix()
-	user, key, err := model.ExchangeDesktopAuthCode(model.CompatDigest(desktopGrantScope()+":"+v.Get("code")), desktopClientID, v.Get("redirect_uri"),
+	grant, err := model.ExchangeDesktopAuthCode(model.CompatDigest(desktopGrantScope()+":"+v.Get("code")), desktopClientID, v.Get("redirect_uri"),
 		base64.RawURLEncoding.EncodeToString(hash[:]), now, model.CompatDigest(token), now+desktopTokenTTL)
+	if errors.Is(err, common.ErrUtokenModelKey) {
+		common.SysLog("desktop token exchange denied stage=utoken_key_unavailable")
+		desktopOAuthError(c, http.StatusConflict, "utoken_key_unavailable")
+		return
+	}
 	if errors.Is(err, model.ErrInvalidCredentials) {
 		desktopOAuthError(c, http.StatusBadRequest, "invalid_grant")
 		return
 	}
-	if err != nil || user == nil {
+	if err != nil || grant == nil || grant.User == nil {
 		common.SysError("desktop token exchange unavailable")
 		desktopOAuthError(c, http.StatusInternalServerError, "server_error")
 		return
 	}
-	// 步骤3。仅记录签发结果，不记录授权码、密钥、摘要或令牌。
-	common.SysLog(fmt.Sprintf("desktop authorization user=%d model_key=%t", user.Id, key != ""))
+	// 步骤3。换码提交后再查余额，不持有用户行锁访问原站，不记录授权材料和余额。
+	user := grant.User
+	common.SysLog(fmt.Sprintf("desktop authorization user=%d model_key=%t", user.Id, grant.APIKey != ""))
+	balances := readDesktopBalances(c.Request.Context(), user.Id, grant.UtokenUserID, grant.APIKey)
 	c.JSON(http.StatusOK, desktopTokenView{
-		AccessToken: token, TokenType: "Bearer", ExpiresIn: desktopTokenTTL,
-		User: desktopUserView(user.Id, user.Username, user.DisplayName), APIKey: key,
+		desktopBalances: balances,
+		AccessToken:     token, TokenType: "Bearer", ExpiresIn: desktopTokenTTL,
+		User: desktopUserView(user.Id, user.Username, user.DisplayName), APIKey: grant.APIKey,
 	})
 }
 
@@ -333,10 +358,14 @@ func desktopAuthorizationDenied(c *gin.Context, userID int, stage string) {
 	if strings.Contains(c.GetHeader("Accept"), "text/html") {
 		c.Header("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
 		var output strings.Builder
-		if err := desktopAuthorizationPage.Execute(&output, desktopConsentView{Denied: true}); err == nil {
+		if err := desktopAuthorizationPage.Execute(&output, desktopConsentView{Denied: true, KeyUnavailable: stage == "utoken_key_unavailable"}); err == nil {
 			c.Data(http.StatusForbidden, "text/html; charset=utf-8", []byte(output.String()))
 			return
 		}
+	}
+	if stage == "utoken_key_unavailable" {
+		desktopOAuthError(c, http.StatusConflict, stage)
+		return
 	}
 	desktopOAuthError(c, http.StatusForbidden, "access_denied")
 }

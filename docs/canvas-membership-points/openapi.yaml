@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: 画布会员与积分
   version: 1.6.0
-  description: 画布会员与积分。示例使用隔离数据或默认配置，不代表正式收款或收费模型已上线。网页使用登录会话，桌面以 PKCE 授权码换取登录令牌和可选的通用模型密钥，/v1 使用模型密钥。受管渠道且 CANVAS_POINTS_BILLING 启用时按授权冻结积分。桌面模型密钥和派生会话须有本次扣分授权，原授权不自动继承。已受理任务沿用快照。
+  description: 画布会员与积分。示例使用隔离数据或默认配置，不代表正式收款或收费模型已上线。网页使用登录会话，桌面以 PKCE 授权码换取登录令牌和可选的通用模型密钥，/v1 使用模型密钥。原站账号在网页和桌面共用本人 PLAVO Creative 通用 Key，费用从本人原站余额扣除，不扣本站积分。本站受管渠道启用 CANVAS_POINTS_BILLING 时按授权冻结积分。独立本地账号的桌面模型密钥和派生会话须有本次扣分授权，原授权不自动继承。已受理任务沿用快照。
 servers:
 - url: http://localhost:3001
   description: 本机示例，使用隔离后端实际端口
@@ -13,8 +13,8 @@ paths:
     post:
       tags: [身份与积分]
       operationId: exchangeDesktopCode
-      summary: 【改造接口，已联调】桌面换码与通用模型密钥
-      description: 网页授权通过并核对回环 state 后，60 秒内用一次性授权码换取登录令牌。渠道有可用模型时额外返回一把本人专属 api_key。只接受五个表单字段，不允许查询串或重复参数。禁止记录请求或响应中的凭证。
+      summary: 【改造接口，可联调】桌面换码与通用模型密钥
+      description: 网页授权通过并核对回环 state 后，60 秒内用一次性授权码换取登录令牌。原站账号返回上次登录同步的本人 PLAVO Creative 通用 Key，可直接调用原站并消费本人余额。原站账号之前由本站签发的模型 Key 返回 401，旧桌面会话无权使用原站余额。升级或换钥后需重新网页登录并授权。独立本地账号继续由本站签发个人 Key。站点渠道密钥始终不下发。只接受五个表单字段，不允许查询串或重复参数。禁止记录请求或响应中的凭证。
       security: []
       requestBody:
         required: true
@@ -48,13 +48,32 @@ paths:
                   example: abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG
       responses:
         '200':
-          description: 登录成功。字段 api_key 可省略。
+          description: 登录成功。仅独立本地账号无可用模型凭证时省略 api_key。
           content:
             application/json:
               schema:
                 type: object
-                required: [access_token, token_type, expires_in, user]
+                required: [access_token, token_type, expires_in, user, points, frozen_points, utoken_balance]
                 properties:
+                  points:
+                    type: integer
+                    format: int64
+                    nullable: true
+                    description: 本站可用积分，查询异常为 null。用登录令牌 GET /api/desktop-auth/balance 刷新，在 data 中读取同名字段。
+                  frozen_points:
+                    type: integer
+                    format: int64
+                    nullable: true
+                    description: 本站冻结积分，查询异常为 null。
+                  utoken_balance:
+                    type: number
+                    format: double
+                    nullable: true
+                    description: 原站钱包实时余额，独立本地账号或查询失败为 null。刷新接口旧字段 wallet_balance 仍表示本站积分。
+                  utoken_quota_display_type:
+                    type: string
+                    enum: [USD, CNY, TOKENS, CUSTOM]
+                    description: 原站钱包展示单位，仅原站余额可用时返回。
                   access_token:
                     type: string
                     description: 登录令牌，仅用于桌面会话及账号接口。
@@ -66,7 +85,7 @@ paths:
                     description: 登录令牌有效秒数。
                   api_key:
                     type: string
-                    description: 本站用户专属的通用模型 Key，文本、图片、视频和任务查询共用。无可用模型凭证时省略。
+                    description: 原站账号返回本人的 PLAVO Creative 通用 Key，独立本地账号返回本站个人 Key。文本、图片、视频和任务查询共用。
                   user:
                     type: object
                     required: [id, username, display_name, role, status, group]
@@ -78,21 +97,39 @@ paths:
                       status: {type: integer, description: 启用状态}
                       group: {type: string, description: 兼容字段，返回空串}
               examples:
+                utoken:
+                  summary: 原站账号
+                  value:
+                    access_token: <登录令牌>
+                    token_type: Bearer
+                    expires_in: 7776000
+                    user: {id: 42, username: utoken_356, display_name: 演示, role: 1, status: 1, group: ''}
+                    api_key: sk-<本人原站通用密钥>
+                    points: 120
+                    frozen_points: 10
+                    utoken_balance: 36.5
+                    utoken_quota_display_type: CNY
                 available:
-                  summary: 已配置模型
+                  summary: 独立本地账号已配置模型
                   value:
                     access_token: <登录令牌>
                     token_type: Bearer
                     expires_in: 7776000
                     user: {id: 42, username: demo, display_name: 演示, role: 1, status: 1, group: ''}
                     api_key: sk-<本站用户通用密钥>
+                    points: 120
+                    frozen_points: 0
+                    utoken_balance: null
                 sessionOnly:
-                  summary: 当前无模型密钥
+                  summary: 独立本地账号当前无模型密钥
                   value:
                     access_token: <登录令牌>
                     token_type: Bearer
                     expires_in: 7776000
                     user: {id: 42, username: demo, display_name: 演示, role: 1, status: 1, group: ''}
+                    points: 120
+                    frozen_points: 0
+                    utoken_balance: null
         '400':
           description: 参数错误或授权码过期、已用、与挑战或回调不匹配。
           content:
@@ -103,6 +140,16 @@ paths:
                 properties:
                   error: {type: string, enum: [invalid_request, invalid_grant]}
               example: {error: invalid_grant}
+        '409':
+          description: 原站通用 Key 不可用，请重新网页登录并授权。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string, enum: [utoken_key_unavailable]}
+              example: {error: utoken_key_unavailable}
         '413':
           description: 请求体过大。
         '429':
@@ -193,7 +240,7 @@ paths:
       - 身份与积分
       summary: 【已有接口，可复用】登录
       operationId: postApiUserLogin
-      description: U01–03。成功后取 self 和面板。同日登录不重复领分。 登录重复成功刷新会话。仅在密码登录开启时使用。local 需已初始化，不传 provider 使用原站。
+      description: U01–03。成功后取 self 和面板。重复登录刷新会话，同日不重复领分。仅在密码登录开启时使用。local 需已初始化，不传 provider 使用原站。原站登录只查找本人名为「PLAVO Creative」且 key_type 为空字符串的通用 Key。名称须完全匹配。未找到时创建，其他 Key 保持不变。若匹配到多把或密钥不可用，登录失败。网页登录响应不含密钥。
       parameters:
       - name: turnstile
         schema:
@@ -4312,7 +4359,7 @@ paths:
                       code: catalog_error
                       message: catalog_error
                       type: upstream_error
-      description: 'U19。仅宿主在授权上下文调用。与 rates 合并，禁止用报价反推模型能力。 '
+      description: 'U19。仅宿主在授权上下文调用。原站账号按本人 PLAVO Creative 通用 Key 查询目录。禁止用积分报价反推模型能力。 '
       x-frontend-task: U19
       x-readiness: 已有接口，可复用
   /api/canvas/points/rates:
@@ -4321,7 +4368,7 @@ paths:
       - 模型与计费
       summary: 【已开发，可联调】规格倍率
       operationId: getApiCanvasPointsRates
-      description: U19。billing_enabled 表示当前为受管渠道且服务端开启计费。按模型与规格匹配，再找可识别的像素档位，最后找空规格。缺倍率展示 1。priced 仅表示存在基准价，调用权限查目录，实际计费以受理为准。
+      description: U19。原站账号返回 billing_enabled=false 和空的 items，按原站余额结算。独立本地账号的 billing_enabled 表示当前为受管渠道且服务端开启积分计费。按模型与规格匹配，再找可识别的像素档位，最后找空规格。缺倍率展示 1。priced 仅表示存在基准价，调用权限查目录，实际计费以受理为准。
       parameters: []
       responses:
         '400':
@@ -4414,7 +4461,7 @@ paths:
       - 模型与计费
       summary: 【已开发，可联调】预计积分
       operationId: postApiCanvasPointsQuote
-      description: U19–20。支持混价试算。规格或用量变化重新估算，结果不能作为扣费凭证。 只读不冻结。按偏好逐批抵扣金额，末批四舍五入，整笔至少 1 分。无批次 422 INSUFFICIENT_POINTS，有批次但不足
+      description: U19–20。原站账号无需试算，调用返回 422 PRICE_UNAVAILABLE。本站积分计费支持混价试算。规格或用量变化重新估算，结果不能作为扣费凭证。 只读不冻结。按偏好逐批抵扣金额，末批四舍五入，整笔至少 1 分。无批次 422 INSUFFICIENT_POINTS，有批次但不足
         sufficient=false。
       parameters:
       - name: X-Operation
@@ -4438,7 +4485,7 @@ paths:
         '409':
           $ref: '#/components/responses/E409'
         '422':
-          description: 业务规则待确认
+          description: 原站账号不适用积分试算，或本站计费规则待确认、可用积分不足、模型缺价。
           content:
             application/json:
               schema:
@@ -4454,6 +4501,11 @@ paths:
                     success: false
                     message: 可用积分不足
                     code: INSUFFICIENT_POINTS
+                utoken:
+                  value:
+                    success: false
+                    message: 原站账号按原站余额结算，无需试算画布积分
+                    code: PRICE_UNAVAILABLE
                 missing:
                   value:
                     success: false
@@ -4557,7 +4609,7 @@ paths:
       - 模型与计费
       operationId: postVImagesGenerations
       summary: 【已开发，可联调】宿主提交单张图
-      description: U19–20。仅受管渠道开启 CANVAS_POINTS_BILLING 且有积分授权时适用。桌面须使用明确同意扣分后签发的通用 api_key。旧分项 Key 返回 401，未获扣分授权的有效通用 Key 提交新请求返回 403 points_consent_required。导入令牌须
+      description: U19–20。原站账号使用本人 PLAVO Creative 通用 Key，由原站扣款。以下积分规则仅适用于开启 CANVAS_POINTS_BILLING 的本站受管渠道。独立本地账号须使用明确同意扣分后签发的通用 api_key。旧分项 Key 返回 401，未获扣分授权的本地通用 Key 提交新请求返回 403 points_consent_required。导入令牌须
         AllowPoints 且 ServiceCode 为空。不可传旧计费或报价头。按张收取参考图和单张输出费用。按 token 须配置 CANVAS_IMAGE_MAX_INPUT_TOKENS 和 CANVAS_IMAGE_MAX_OUTPUT_TOKENS，缺上限返回
         422 rule_pending。成功按可信 usage 实结。每镜头独立键。可用 Prefer 请求异步，按 X-Task-Id 查询。
       security:
@@ -5034,9 +5086,9 @@ paths:
       - 模型与计费
       operationId: postVVideoGenerations
       summary: 【已开发，可联调】宿主提交视频
-      description: U19–20。仅受管渠道开启 CANVAS_POINTS_BILLING 且有积分授权时适用。桌面须使用明确同意扣分后签发的通用 api_key。旧分项 Key 返回 401，未获扣分授权的有效通用 Key 提交新请求返回 403 points_consent_required。导入令牌须
+      description: U19–20。原站账号使用本人 PLAVO Creative 通用 Key，由原站扣款。以下积分规则仅适用于开启 CANVAS_POINTS_BILLING 的本站受管渠道。独立本地账号须使用明确同意扣分后签发的通用 api_key。旧分项 Key 返回 401，未获扣分授权的本地通用 Key 提交新请求返回 403 points_consent_required。导入令牌须
         AllowPoints 且 ServiceCode 为空。不可传旧计费或报价头。受管视频按秒或按 token 计费。按秒计费暂不接受视频参考。按 token 须有 CANVAS_VIDEO_MAX_TOKENS，缺上限返回 422。按有无视频输入分列冻结，成功按上游
-        completion_tokens 实结。收到本地任务号后查询，关闭计费不影响已受理视频的回查。Seedance 按真实型号和分辨率预查渠道，仅对本人库引用和唯一匹配原件的链接关联审批。审核中或未通过不派发生成。确认审核通过后须换新幂等键。
+        completion_tokens 实结。收到本地任务号后查询，关闭计费不影响已受理视频的回查。Seedance 按真实型号和分辨率预查渠道，复用本人在对应渠道已通过的素材编号，缺少的素材自动送审。待审最多等待 5 分钟，全部通过后自动提交。审核失败或等待超时不生成。
       security:
       - ModelKey: []
       responses:
@@ -5198,12 +5250,12 @@ paths:
                       code: request_conflict
                       type: invalid_request_error
                       message: request_conflict
-                pendingReview:
+                reviewTimeout:
                   value:
                     error:
                       code: request_failed
                       type: invalid_request_error
-                      message: 素材正在审核，审核通过后请重新发起生成
+                      message: 等待素材审核超时，本次未提交视频，请稍后查看审核状态
         '410':
           description: result_unavailable
           content:
@@ -5500,7 +5552,7 @@ paths:
       - 模型与计费
       operationId: getVTasksId
       summary: 【已有接口，可复用】宿主查询生成
-      description: U19–20。桌面用本人通用 api_key 查本地 yh_ 任务，支持同账号同绑定且授权范围内的旧分项任务。导入令牌仍须使用原有效凭证。200 返回图片结果、视频状态或非流式聊天原文。202 等待或受理未知。已完成流不可回放，返回 409 already_streamed。503
+      description: U19–20。桌面用本人通用 api_key 查本地 yh_ 任务，可查同账号同绑定且在授权范围内的历史任务。已受理任务仍按原凭证归属和计费快照处理。导入令牌仍须使用原有效凭证。200 返回图片结果、视频状态或非流式聊天原文。202 等待或受理未知。已完成流不可回放，返回 409 already_streamed。503
         task_pending 保留任务号，勿重复生成。工作台没有模型令牌，使用原路径、原键和原参数重查。扣退另用本人会话查 charges。
       security:
       - ModelKey: []
@@ -5748,6 +5800,7 @@ paths:
                 - $ref: '#/components/schemas/VideoResult'
                 - $ref: '#/components/schemas/ImageTask'
                 - $ref: '#/components/schemas/ChatResult'
+                - $ref: '#/components/schemas/ResponsesResult'
               examples:
                 done:
                   value:
@@ -9573,7 +9626,7 @@ paths:
       - 模型与计费
       summary: 【已开发，可联调】宿主提交文本与流式回复
       operationId: postVChatCompletions
-      description: U19–20。仅受管渠道开启 CANVAS_POINTS_BILLING 且有积分授权时适用。桌面须使用明确同意扣分后签发的通用 api_key。旧分项 Key 返回 401，未获扣分授权的有效通用 Key 提交新请求返回 403 points_consent_required。导入令牌须
+      description: U19–20。原站账号使用本人 PLAVO Creative 通用 Key，由原站扣款。以下积分规则仅适用于开启 CANVAS_POINTS_BILLING 的本站受管渠道。独立本地账号须使用明确同意扣分后签发的通用 api_key。旧分项 Key 返回 401，未获扣分授权的本地通用 Key 提交新请求返回 403 points_consent_required。导入令牌须
         AllowPoints 且 ServiceCode 为空。不可传旧计费或报价头。计费范围含桌面文本、带 X-Canvas-Project 的授权导入请求和配置任一文本上限后的授权导入文本。必须同时配置 CANVAS_TEXT_MAX_INPUT_TOKENS、CANVAS_TEXT_MAX_OUTPUT_TOKENS，否则
         422。流式按唯一末尾 usage 和 [DONE] 结算，已发出的流不再改 HTTP 状态，结束后查 charges。已完成的流不能回放。
       security:
@@ -9686,13 +9739,68 @@ paths:
           $ref: '#/components/responses/ModelAuthFailure'
       x-frontend-task: U19–20
       x-readiness: 已开发，可联调
+  /v1/responses:
+    post:
+      tags: [模型与计费]
+      summary: 【已开发，可联调】宿主提交 Responses 文本与流式回复
+      operationId: postVResponses
+      description: U19–20。受管渠道转为一次 Chat 调用，失败不自动重发。权限与计费同 /v1/chat/completions，原站账号使用本人原站余额，本站受管计费使用积分。个人服务沿用原生协议。
+      security:
+      - ModelKey: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        description: 本站积分计费时必传，1–180 字节，首尾无空白。同键重查须保留原路径、参数和项目名，已完成流不可回放。
+        schema: {type: string, minLength: 1, maxLength: 180}
+      - name: X-Canvas-Project
+        in: header
+        description: 项目名按 encodeURIComponent 编码一次，解码后最多 256 字节。
+        schema: {type: string, maxLength: 768}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CanvasResponses'
+            example: {model: deepseek-v4.1-flash, input: 请回复 OK, max_output_tokens: 1024}
+      responses:
+        '200':
+          description: 非流式从 output[].content[].text 读取正文。保存 X-Task-Id 查询原任务。
+          headers:
+            X-Task-Id:
+              description: 本地任务号
+              schema: {type: string, pattern: '^yh_[1-9][0-9]*$'}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponsesResult'
+            text/event-stream:
+              schema:
+                type: string
+                description: 拼接 response.output_text.delta 的 delta。response.completed 表示完成，response.incomplete 表示输出截断。
+        '202': {$ref: '#/components/responses/Generation202'}
+        '400': {$ref: '#/components/responses/Generation400'}
+        '401': {$ref: '#/components/responses/Generation401'}
+        '402': {$ref: '#/components/responses/Generation402'}
+        '403': {$ref: '#/components/responses/Generation403'}
+        '409': {$ref: '#/components/responses/Chat409'}
+        '410': {$ref: '#/components/responses/Generation410'}
+        '413': {description: 请求过大}
+        '422': {$ref: '#/components/responses/Generation422'}
+        '429': {$ref: '#/components/responses/Generation429'}
+        '500': {$ref: '#/components/responses/ModelAuthFailure'}
+        '502': {$ref: '#/components/responses/Generation502'}
+        '503': {$ref: '#/components/responses/Generation503'}
+        '504': {$ref: '#/components/responses/ModelTimeout'}
+      x-frontend-task: U19–20
+      x-readiness: 已开发，可联调
   /pg/images/generations:
     post:
       tags:
       - 模型与计费
       summary: 【已开发，可联调】工作台通用图片生成
       operationId: postPgImagesGenerations
-      description: U19–20。通用图片入口，不在此重复归档。本人同源登录。以下契约适用于受管渠道且 CANVAS_POINTS_BILLING 开启时，旧桌面派生会话不自动获准扣分。个人服务沿用原调用。按张收取参考图和单张输出费用。按
+      description: U19–20。通用图片入口，不在此重复归档。本人同源登录。原站账号由服务端使用本人通用 Key 调用，费用由原站扣除。以下积分规则适用于本站受管渠道且 CANVAS_POINTS_BILLING 开启时，旧桌面派生会话不自动获准扣分。个人服务沿用原调用。按张收取参考图和单张输出费用。按
         token 须配置 CANVAS_IMAGE_MAX_INPUT_TOKENS 和 CANVAS_IMAGE_MAX_OUTPUT_TOKENS，缺上限返回 422 rule_pending。成功按可信 usage 实结。收到
         202 按 Retry-After 用原路径、原键和原参数重查。status_url 需要模型密钥，不适用工作台。凭 X-Task-Id 查本人 charges。
       security:
@@ -9783,7 +9891,7 @@ paths:
       - 模型与计费
       summary: 【已开发，可联调】工作台按模块生成并归档
       operationId: postPgWorkbenchGenerations
-      description: U19–20。仅独立创作库注册，按 module 归档。归档失败仍返回成图，勿重复生成。本人同源登录。以下契约适用于受管渠道且 CANVAS_POINTS_BILLING 开启时，旧桌面派生会话不自动获准扣分。个人服务沿用原调用。按张收取参考图和单张输出费用。按
+      description: U19–20。仅独立创作库注册，按 module 归档。归档失败仍返回成图，勿重复生成。本人同源登录。原站账号由服务端使用本人通用 Key 调用，费用由原站扣除。以下积分规则适用于本站受管渠道且 CANVAS_POINTS_BILLING 开启时，旧桌面派生会话不自动获准扣分。个人服务沿用原调用。按张收取参考图和单张输出费用。按
         token 须配置 CANVAS_IMAGE_MAX_INPUT_TOKENS 和 CANVAS_IMAGE_MAX_OUTPUT_TOKENS，缺上限返回 422 rule_pending。成功按可信 usage 实结。收到
         202 按 Retry-After 用原路径、原键和原参数重查。status_url 需要模型密钥，不适用工作台。凭 X-Task-Id 查本人 charges。
       security:
@@ -9903,7 +10011,7 @@ components:
       name: session
       in: cookie
     ModelKey:
-      description: 桌面使用换码响应中的 api_key。与 access_token 分开，不能使用渠道密钥。
+      description: 桌面使用换码响应中的 api_key。原站账号使用本人 PLAVO Creative 通用 Key，独立本地账号使用本站个人 Key。不可传入 access_token 或站点渠道密钥。
       type: http
       scheme: bearer
   schemas:
@@ -10874,7 +10982,7 @@ components:
             $ref: '#/components/schemas/Rate'
         billing_enabled:
           type: boolean
-          description: CANVAS_POINTS_BILLING 与受管渠道模式同时开启。不能据此推断令牌授权、上限或上游可用性。
+          description: 原站账号固定为 false。独立本地账号要求 CANVAS_POINTS_BILLING 与受管渠道模式同时开启。不能据此推断令牌授权、上限或上游可用性。
     Usage:
       type: object
       required:
@@ -11662,6 +11770,74 @@ components:
           - batch_size
         - required:
           - num_images
+    CanvasResponses:
+      type: object
+      description: 受管渠道只接受无状态输入。多轮传入历史消息，禁用工具、存储和账号资源引用。
+      required: [model, input]
+      additionalProperties: false
+      properties:
+        model: {type: string, minLength: 1, maxLength: 255}
+        input:
+          oneOf:
+          - {type: string, pattern: '\S'}
+          - type: array
+            minItems: 1
+            items:
+              type: object
+              required: [role, content]
+              additionalProperties: false
+              properties:
+                type: {type: string, enum: [message]}
+                role: {type: string, enum: [user, system, assistant, developer]}
+                content:
+                  oneOf:
+                  - {type: string, pattern: '\S'}
+                  - type: array
+                    minItems: 1
+                    items:
+                      type: object
+                      description: 文本用 text，图片用 image_url，视频用 video_url。媒体仅接受 HTTP(S) 或对应类型的 Base64 数据 URL。
+                      required: [type]
+                      maxProperties: 2
+                      oneOf:
+                      - {required: [text], properties: {type: {enum: [input_text, output_text]}}}
+                      - {required: [image_url], properties: {type: {enum: [input_image]}}}
+                      - {required: [video_url], properties: {type: {enum: [input_video]}}}
+                      properties:
+                        type: {type: string}
+                        text: {type: string}
+                        image_url: {type: string}
+                        video_url: {type: string}
+        instructions: {type: string}
+        stream: {type: boolean, default: false}
+        max_output_tokens: {type: integer, minimum: 1, maximum: 1073741823}
+        temperature: {type: number, minimum: 0, maximum: 2}
+        top_p: {type: number, minimum: 0, maximum: 1}
+        store: {type: boolean, enum: [false]}
+        reasoning:
+          type: object
+          required: [effort]
+          additionalProperties: false
+          properties:
+            effort: {type: string, pattern: '\S'}
+            summary: {type: string, enum: [auto]}
+    ResponsesResult:
+      type: object
+      required: [status, output]
+      properties:
+        status: {type: string, enum: [completed, incomplete]}
+        output:
+          type: array
+          items:
+            type: object
+            properties:
+              content:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type: {type: string}
+                    text: {type: string}
     ChatResult:
       type: object
       required:

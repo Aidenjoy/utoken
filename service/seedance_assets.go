@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -20,7 +21,7 @@ var (
 	errReviewChannel    = errors.New("无法确认素材属于同一视频渠道，请重新选择素材或按渠道送审")
 	errReviewCredential = errors.New("视频渠道凭据已变更，请在素材库重新送审")
 	errReviewFailed     = errors.New("素材未通过当前渠道审核，请在素材库检查后重新送审")
-	errReviewPending    = errors.New("素材正在审核，审核通过后请重新发起生成")
+	errReviewPending    = errors.New("等待素材审核超时，本次未提交视频，请稍后查看审核状态")
 	errReviewUpload     = errors.New("素材送审未获确认，请先在素材库检查审核记录")
 	errReviewQuery      = errors.New("素材审核状态查询失败")
 )
@@ -42,7 +43,7 @@ func AssetReviewMessage(err error) string {
 // seedanceReference 关联一个媒体输入和它可用的渠道副本。多次引用只登记、刷新一次。
 type seedanceReference struct {
 	source *model.SourceAsset
-	copies map[int]*model.Asset
+	asset  *model.Asset
 	media  []map[string]any
 	url    string
 }
@@ -122,61 +123,73 @@ func resolveSeedanceAssets(ctx context.Context, userID int, cfg modelclient.Conf
 		return body, nil
 	}
 
-	// 步骤3。绑定渠道只能用本渠道记录。通用 Key 必须由全部已有素材的共同归属决定渠道。
-	channel := route.ChannelID
-	if route.Source == "preview" {
-		channel, err = commonApprovedChannel(refs, route.ChannelID)
-		if err != nil {
-			return nil, err
-		}
-	}
-	common.SysLog(fmt.Sprintf("Seedance 素材校验 user=%d channel=%d source=%s count=%d", userID, channel, route.Source, len(refs)))
-	// 步骤4。一次送审所有缺失的原件，待审和失败都不提交视频。仅复用已通过的上游编号。
-	var blocked error
+	// 步骤3。预查只做一次。先登记本次渠道缺少的原件，再一起等审核，避免多份素材串行等待。
+	common.SysLog(fmt.Sprintf("Seedance 素材校验 user=%d channel=%d source=%s count=%d", userID, route.ChannelID, route.Source, len(refs)))
 	bySource := make(map[int64]*model.Asset)
 	byRecord := make(map[int64]*model.Asset)
+	var pending []*model.Asset
 	for _, ref := range refs {
-		a := ref.copies[channel]
-		// 同一原件可同时出现为 yun-ID、稳定引用、审批编号和精确链接。本次使用同一份审核结果。
-		switch {
-		case a != nil && byRecord[a.ID] != nil:
-			a = byRecord[a.ID]
-		case ref.source != nil && ref.source.ID > 0 && bySource[ref.source.ID] != nil:
+		a := ref.asset
+		// 同一原件可同时出现为 yun-ID、稳定引用、审批编号和精确链接。
+		if a == nil {
 			a = bySource[ref.source.ID]
-		case a == nil:
-			a, err = registerCreativeAsset(ctx, userID, cfg, ref.source, route, "web", false)
-		case a.Status == model.AssetStatusPending:
-			a, err = RefreshCreativeChannelAsset(ctx, cfg, a)
+			if a == nil {
+				a, err = registerCreativeAsset(ctx, userID, cfg, ref.source, route, "web", false)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
-		if err != nil {
-			return nil, err
-		}
-		if a == nil || a.VideoChannelID() != channel || a.UserID != userID || a.CredentialVersion != cfg.CredentialVersion ||
+		if a == nil || a.ID <= 0 || a.VideoChannelID() != route.ChannelID || a.UserID != userID || a.CredentialVersion != cfg.CredentialVersion ||
 			len(a.AssetID) > 191 || !upstreamAssetID.MatchString(a.AssetID) {
 			return nil, errReviewChannel
 		}
 		if ref.source != nil && (a.AssetType != ref.source.AssetType || a.SourceURL != ref.source.SourceURL) {
 			return nil, errReviewSource
 		}
-		byRecord[a.ID] = a
-		if a.SourceAssetId != nil {
+		if current := byRecord[a.ID]; current != nil {
+			a = current
+		} else {
+			byRecord[a.ID] = a
+			if a.Status == model.AssetStatusPending {
+				pending = append(pending, a)
+			} else if a.Status != model.AssetStatusActive {
+				return nil, fmt.Errorf("%w: %w", ErrCreativeAssetNotReady, errReviewFailed)
+			}
+		}
+		if ref.source != nil && ref.source.ID > 0 {
+			bySource[ref.source.ID] = a
+		} else if a.SourceAssetId != nil {
 			bySource[*a.SourceAssetId] = a
 		}
-		if a.Status != model.AssetStatusActive {
-			if a.Status == model.AssetStatusFailed {
-				blocked = errReviewFailed
-			} else if blocked == nil {
-				blocked = errReviewPending
-			}
-			continue
+		ref.asset = a
+	}
+
+	// 步骤4。只轮询待审编号，全部通过后才把同一批编号写回提示词与结构化媒体。
+	if len(pending) > 0 {
+		if err := waitSeedanceReviews(ctx, cfg, pending); errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %w", ErrCreativeAssetNotReady, errReviewPending)
+		} else if err != nil {
+			return nil, err
 		}
-		ref.url = "asset://" + a.AssetID
+		// 等待期间可能停用或轮换凭据。只复核本地快照，不重新选路或换用其他账户。
+		utokenID := 0
+		if model.IsUtokenChannel(cfg.ServiceID, cfg.CredentialVersion) {
+			utokenID = cfg.CredentialVersion
+		}
+		current, err := model.CompatChannelConfig(ctx, userID, cfg.ServiceID, utokenID, modelclient.CategoryVideo, cfg.Model)
+		if err != nil || current != cfg {
+			return nil, errReviewCredential
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for _, ref := range refs {
+		ref.url = ref.asset.RefURI()
 		for _, media := range ref.media {
 			media["url"] = ref.url
 		}
-	}
-	if blocked != nil {
-		return nil, fmt.Errorf("%w: %w", ErrCreativeAssetNotReady, blocked)
 	}
 	if prompt != nil {
 		text, _ := prompt["text"].(string)
@@ -196,12 +209,18 @@ func loadSeedanceReference(ctx context.Context, user, version int, route *modelc
 	case !explicit:
 		source, err = model.FindOwnedSourceByURL(ctx, user, raw, kind)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
+			// 已经按链接直传的素材也属于素材库。未登记的普通外链继续沿用视频原协议。
+			source = &model.SourceAsset{UserID: user, SourceURL: raw, AssetType: kind}
+			copies, lookupErr := model.ManagedSourceCopies(ctx, user, version, 0, source)
+			if lookupErr != nil || len(copies) == 0 {
+				return nil, lookupErr
+			}
+			source.Name, err = copies[0].Name, nil
 		}
 	case IsCreativeSourceRef(id):
 		source, err = LoadCreativeSourceRef(id, user)
 	default:
-		// 步骤1。显式审批号只查本人本凭据的记录。已绑定其他渠道时，从有凭据的原件重新匹配。
+		// 步骤1。显式审批号只查本人本凭据的记录。其他渠道的编号必须回到原件重新匹配。
 		if len(id) > 191 || !upstreamAssetID.MatchString(id) {
 			return nil, errReviewSource
 		}
@@ -213,17 +232,13 @@ func loadSeedanceReference(ctx context.Context, user, version int, route *modelc
 			return nil, errReviewSource
 		}
 		for _, a := range rows {
-			channel := a.VideoChannelID()
-			if channel == 0 || route.Source == "bound" && channel != route.ChannelID {
+			if a.VideoChannelID() != route.ChannelID {
 				continue
-			}
-			if route.Source == "preview" && len(rows) != 1 {
-				return nil, errReviewChannel
 			}
 			if !model.IsValidAssetType(a.AssetType) || kind != "" && a.AssetType != kind {
 				return nil, errReviewSource
 			}
-			return &seedanceReference{copies: map[int]*model.Asset{channel: a}}, nil
+			return &seedanceReference{asset: a}, nil
 		}
 		if len(rows) != 1 || kind != "" && rows[0].AssetType != kind {
 			return nil, errReviewChannel
@@ -246,74 +261,42 @@ func loadSeedanceReference(ctx context.Context, user, version int, route *modelc
 		source.ID > 0 && source.Status != model.AssetStatusActive {
 		return nil, errReviewSource
 	}
-	copies, err := model.ManagedSourceCopies(ctx, user, version, source)
-	if err != nil {
-		return nil, err
-	}
-	ref := &seedanceReference{source: source, copies: make(map[int]*model.Asset)}
-	for _, a := range copies {
-		channel := a.VideoChannelID()
-		if channel == 0 || a.AssetType != source.AssetType || a.SourceURL != source.SourceURL {
-			continue
-		}
-		// 查询按时间倒序，直传重试成功的记录优先于旧失败记录。
-		old := ref.copies[channel]
-		if old == nil || old.Status == model.AssetStatusFailed && a.Status != model.AssetStatusFailed {
-			ref.copies[channel] = a
-		}
-	}
-	return ref, nil
+	return &seedanceReference{source: source}, nil
 }
 
-// commonApprovedChannel 通用 Key 优先选择所有素材已通过的共同渠道，其次允许刷新同渠道待审记录。
-// 预估编号既不能证明素材归属，也不能用于登记新素材。
-func commonApprovedChannel(refs []*seedanceReference, preview int) (int, error) {
-	for _, ref := range refs {
-		if len(ref.copies) == 0 {
-			return 0, errReviewBinding
-		}
-		allFailed := true
-		for _, a := range ref.copies {
-			if a.Status != model.AssetStatusFailed {
-				allFailed = false
-				break
+// waitSeedanceReviews 在同一次生成中等待全部渠道副本通过。超时或取消只结束等待，不重传原件或提交视频。
+func waitSeedanceReviews(ctx context.Context, cfg modelclient.Config, pending []*model.Asset) error {
+	// 步骤1。限制整批等待时间，并服从更短的调用方截止时间。首次立即查询，已通过的副本不再轮询。
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	for {
+		remaining := pending[:0]
+		for _, a := range pending {
+			_, err := RefreshCreativeChannelAsset(ctx, cfg, a)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err != nil {
+				return err
+			}
+			switch a.Status {
+			case model.AssetStatusActive:
+				common.SysLog(fmt.Sprintf("Seedance 素材审核通过 user=%d channel=%d record=%d", a.UserID, a.ChannelID, a.ID))
+			case model.AssetStatusPending:
+				remaining = append(remaining, a)
+			default:
+				return fmt.Errorf("%w: %w", ErrCreativeAssetNotReady, errReviewFailed)
 			}
 		}
-		if allFailed {
-			return 0, errReviewFailed
+		// 步骤2。整轮结束后再等待，避免慢查询积压或每个引用分别休眠。
+		pending = remaining
+		if len(pending) == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(3 * time.Second):
 		}
 	}
-	var active, pending int
-	for channel := range refs[0].copies {
-		ready, usable := true, true
-		for _, ref := range refs {
-			a := ref.copies[channel]
-			if a == nil || a.Status == model.AssetStatusFailed {
-				usable = false
-				break
-			}
-			ready = ready && a.Status == model.AssetStatusActive
-		}
-		if !usable {
-			continue
-		}
-		if ready {
-			// 只有所有素材均能证明属于该渠道，才优先选用恰好命中的预估渠道。
-			if channel == preview {
-				return channel, nil
-			}
-			if active == 0 || channel < active {
-				active = channel
-			}
-		} else if pending == 0 || channel < pending {
-			pending = channel
-		}
-	}
-	if active != 0 {
-		return active, nil
-	}
-	if pending != 0 {
-		return pending, nil
-	}
-	return 0, errReviewChannel
 }

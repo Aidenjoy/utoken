@@ -34,6 +34,7 @@ services:
       # 未配置时登录接口直接报错，不会回退本地密码认证；本地注册已永久关闭。
       UTOKEN_BASE_URL: ${UTOKEN_BASE_URL:?Set the upstream utoken base URL used for login verification}
       UTOKEN_LOGIN_TIMEOUT_SECONDS: ${UTOKEN_LOGIN_TIMEOUT_SECONDS:-10}
+      UTOKEN_BALANCE_SECRET: ${UTOKEN_BALANCE_SECRET:-}
       # 首个管理员账号（仅在空库首次启动时生效）
       CREATIVE_ROOT_PASSWORD: ${CREATIVE_ROOT_PASSWORD:-}
       # 外部模型服务访问控制

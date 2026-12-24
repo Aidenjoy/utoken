@@ -1,5 +1,15 @@
 import { z } from 'zod'
 
+export const siteNameSchema = z.object({
+  Name: z
+    .string()
+    .trim()
+    .min(1)
+    .refine(
+      (name) => [...name].length <= 64 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(name)
+    ),
+})
+
 export const identitySchema = z.object({
   Name: z.string().trim().min(1),
   Code: z.string().regex(/^[a-zA-Z0-9_-]{1,60}$/),

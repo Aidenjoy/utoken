@@ -26,15 +26,12 @@ import { useStatus } from '@/hooks/use-status'
 import { AuthLayout } from '../auth-layout'
 import { UserAuthForm } from './components/user-auth-form'
 
-/** 沿用原站与本地账号开关，桌面端登录成功后仍需用户单独确认授权。 */
+/** 使用原站账号登录，桌面端登录成功后仍需用户单独确认授权。 */
 export function SignIn() {
   const { t } = useTranslation()
-  const { redirect, provider } = useSearch({ from: '/(auth)/sign-in' })
+  const { redirect } = useSearch({ from: '/(auth)/sign-in' })
   const { status } = useStatus()
   const authorizationPath = getDesktopAuthorizationPath(redirect)
-  const local =
-    provider === 'local' ||
-    (status?.password_login === false && status.local_login_enabled === true)
 
   return (
     <AuthLayout authorizationPath={authorizationPath}>
@@ -48,12 +45,7 @@ export function SignIn() {
             )
           : t('Sign in to continue creating.')}
       </p>
-      {/* 换账号类型后重新挂载，避免将密码带到另一种登录方式。 */}
-      <UserAuthForm
-        key={local ? 'local' : 'upstream'}
-        local={local}
-        redirectTo={redirect}
-      />
+      <UserAuthForm redirectTo={redirect} />
       {canRegister(status) && (
         <p className='text-muted-foreground mt-6 text-center text-sm'>
           {t("Don't have an account?")}{' '}

@@ -270,32 +270,55 @@ func UpsertChannelAsset(a *Asset) error {
 	return a.Insert()
 }
 
-// GetUserSourceAssetCopies limits exposed copy metadata to the current owner.
-func GetUserSourceAssetCopies(userID int, sourceID int64) ([]*Asset, error) {
-	assets := make([]*Asset, 0)
-	err := DB.Where("user_id = ? AND source_asset_id = ?", userID, sourceID).Find(&assets).Error
-	return assets, err
+// GetUserSourceAssetCopies 用与列表相同的匹配规则查询本人原件的渠道副本。
+func GetUserSourceAssetCopies(userID int, source *SourceAsset) ([]*Asset, error) {
+	if source == nil || source.UserID != userID || source.ID <= 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	copies, err := GetUserSourceCopiesByAsset(userID, []*SourceAsset{source})
+	return copies[source.ID], err
 }
 
-// GetUserSourceCopiesByAsset scopes both legacy copies and current channel
-// registrations to the owner, preserving empty arrays for unsynced sources.
+// GetUserSourceCopiesByAsset 批量查本人原件的渠道副本。先直传后入库的记录按完整地址和类型匹配。
 func GetUserSourceCopiesByAsset(userID int, sources []*SourceAsset) (map[int64][]*Asset, error) {
 	result := make(map[int64][]*Asset, len(sources))
 	if len(sources) == 0 {
 		return result, nil
 	}
+	// 步骤1。收集本页的原件编号和地址，避免逐条查询直传记录。
+	type mediaKey struct{ url, kind string }
+	originals := make(map[mediaKey][]int64)
 	ids := make([]int64, 0, len(sources))
+	urls := make([]string, 0, len(sources))
 	for _, s := range sources {
+		if s == nil || s.UserID != userID || s.ID <= 0 {
+			return nil, gorm.ErrRecordNotFound
+		}
 		ids = append(ids, s.ID)
 		result[s.ID] = []*Asset{}
+		if s.SourceURL != "" && IsValidAssetType(s.AssetType) {
+			key := mediaKey{s.SourceURL, s.AssetType}
+			originals[key] = append(originals[key], s.ID)
+			urls = append(urls, s.SourceURL)
+		}
 	}
 	var assets []*Asset
-	if err := DB.Where("user_id = ? AND source_asset_id IN ?", userID, ids).Order("id").Find(&assets).Error; err != nil {
+	err := DB.Where("user_id = ?", userID).
+		Where("source_asset_id IN ? OR (source_asset_id IS NULL AND model_service_id = ? AND source_url IN ?)", ids, ChannelServiceID, urls).
+		Order("id").Find(&assets).Error
+	if err != nil {
 		return nil, err
 	}
+	// 步骤2。只匹配真实托管渠道的直传记录，按原字符串区分地址大小写和查询参数。
 	for _, a := range assets {
-		id := *a.SourceAssetId
-		result[id] = append(result[id], a)
+		if a.SourceAssetId != nil {
+			id := *a.SourceAssetId
+			result[id] = append(result[id], a)
+		} else if a.VideoChannelID() > 0 {
+			for _, id := range originals[mediaKey{a.SourceURL, a.AssetType}] {
+				result[id] = append(result[id], a)
+			}
+		}
 	}
 	return result, nil
 }
@@ -333,4 +356,36 @@ func ListOriginalSourceAssets(ctx context.Context, userID, offset int, assetType
 		}
 	}
 	return rows, total, nil
+}
+
+// RegisterLibraryURL 在本人素材库登记直传链接。同一文件已由上传接口入库时复用原件，原件可用不代表任何渠道已审核。
+func RegisterLibraryURL(ctx context.Context, source *SourceAsset, client string) (*SourceAsset, error) {
+	if source == nil || source.ID != 0 || !IsValidAssetType(source.AssetType) || ValidateAssetOwnerURL(source.UserID, source.SourceURL) != nil {
+		return nil, gorm.ErrRecordNotFound
+	}
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 步骤1。按用户串行查重，避免并发注册同一链接时生成不同的原件引用。
+		if err := lockForUpdate(tx).Select("id").Where("id = ?", source.UserID).Take(&User{}).Error; err != nil {
+			return err
+		}
+		var matches []SourceAsset
+		err := smartSources(tx).Where("user_id = ? AND source_url = ? AND asset_type = ?", source.UserID, source.SourceURL, source.AssetType).
+			Order("id DESC").Find(&matches).Error
+		if err != nil {
+			return err
+		}
+		for _, old := range matches {
+			if old.SourceURL == source.SourceURL && old.AssetType == source.AssetType {
+				if old.Status != AssetStatusActive {
+					return gorm.ErrRecordNotFound
+				}
+				*source = old
+				return nil
+			}
+		}
+		// 步骤2。只登记原件，不创建虚假的渠道副本。共享库继续沿用已有字段。
+		source.Status = AssetStatusActive
+		return RegisterSourceAsset(tx, source, AssetOrigin{Module: "smart-assets", Type: "external_import", Action: "source_upload", Client: client})
+	})
+	return source, err
 }

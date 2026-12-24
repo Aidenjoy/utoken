@@ -20,6 +20,7 @@ var (
 // VideoChannel 表示当前统一凭据的预查结果。只有 source=bound 表示绑定渠道。
 type VideoChannel struct {
 	Model              string
+	Resolution         string
 	ChannelID          int
 	ChannelName        string
 	ChannelType        int
@@ -106,7 +107,7 @@ func PreflightVideoChannel(ctx context.Context, cfg Config, resolution string) (
 		return nil, ErrVideoChannelPreflight
 	}
 	return &VideoChannel{
-		Model: data.Model, ChannelID: data.ChannelID, ChannelName: data.ChannelName, ChannelType: data.ChannelType,
+		Model: data.Model, Resolution: resolution, ChannelID: data.ChannelID, ChannelName: data.ChannelName, ChannelType: data.ChannelType,
 		AssetUploadEnabled: *data.AssetUploadEnabled, Source: data.Source, BindingRequired: data.BindingRequired,
 	}, nil
 }

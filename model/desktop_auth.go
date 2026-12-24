@@ -17,6 +17,7 @@ import (
 const (
 	localDesktopKind    = "desktop_local"
 	creativeDesktopKind = "desktop_web"
+	utokenDesktopKind   = "desktop_utoken"
 )
 
 // DesktopAuthCode 仅保存一次性授权码的摘要，绑定发起授权时的账号、客户端、回调与 PKCE 挑战。
@@ -74,6 +75,8 @@ func desktopAuthError(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, common.ErrUtokenModelKey):
+		return common.ErrUtokenModelKey
 	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, ErrInvalidCredentials), isUniqueViolation(err):
 		return ErrInvalidCredentials
 	default:
@@ -96,25 +99,39 @@ func CreateDesktopAuthCode(code *DesktopAuthCode, now int64) error {
 		if err != nil {
 			return err
 		}
+		if code.UtokenUserID != upstream {
+			return ErrInvalidCredentials
+		}
+		if upstream > 0 {
+			if _, _, err := utokenModelConfigOn(tx, code.UserID); err != nil {
+				return err
+			}
+		}
 		code.PointAudit = pointAudit(strconv.Itoa(code.UserID))
-		code.UtokenUserID = upstream
 		return tx.Create(code).Error
 	}))
 }
 
-// ExchangeDesktopAuthCode 原子核销 PKCE 授权码，返回本地账号及获准的本站模型 Key。
-func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, now int64, tokenDigest string, expiresAt int64) (*User, string, error) {
+// DesktopGrant 保存同一次换码确认的身份和凭据。仅原站授权有 UtokenUserID，不能根据有无 Key 判断来源。
+type DesktopGrant struct {
+	User         *User  `json:"-"`
+	APIKey       string `json:"-"`
+	UtokenUserID int64  `json:"-"`
+}
+
+// ExchangeDesktopAuthCode 原子核销 PKCE 授权码，返回同一授权下的本地用户、模型 Key 和原站身份。
+func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, now int64, tokenDigest string, expiresAt int64) (*DesktopGrant, error) {
 	if !desktopDigestValid(digest) || !desktopDigestValid(tokenDigest) || digest == tokenDigest || expiresAt <= now || expiresAt > now+90*86400 {
-		return nil, "", ErrInvalidCredentials
+		return nil, ErrInvalidCredentials
 	}
 	// 步骤1。仅按摘要定位，逐字节核对绑定值，避免依赖数据库不区分大小写的排序规则。
 	var code DesktopAuthCode
 	if err := compatDB().Where("digest = ? AND deleted = 0 AND expires_at > ?", digest, now).Take(&code).Error; err != nil {
-		return nil, "", desktopAuthError(err)
+		return nil, desktopAuthError(err)
 	}
 	if code.Digest != digest || code.ClientID != clientID || code.RedirectURI != redirectURI ||
 		subtle.ConstantTimeCompare([]byte(code.Challenge), []byte(challenge)) != 1 {
-		return nil, "", ErrInvalidCredentials
+		return nil, ErrInvalidCredentials
 	}
 
 	var account *User
@@ -141,19 +158,28 @@ func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, no
 		account = user
 		session := CompatCredential{
 			PointAudit: pointAudit(actor), Kind: creativeDesktopKind, UserID: user.Id,
-			UtokenUserID: upstream, Digest: tokenDigest, ExpiresAt: expiresAt, AllowPoints: CanvasBillingEnabled(),
+			UtokenUserID: upstream, Digest: tokenDigest, ExpiresAt: expiresAt, AllowPoints: upstream == 0 && CanvasBillingEnabled(),
+		}
+		// 旧桌面会话没有授权使用原站余额，不能因网页重新登录而自动获得消费权限。
+		if upstream > 0 {
+			session.Kind = utokenDesktopKind
 		}
 		if err := tx.Create(&session).Error; err != nil {
 			return err
 		}
-		// 步骤4。只用本地渠道快照签发，提交事务后才能把明文交还本次登录。
+		// 步骤4。原站会话只用本人原站密钥，绝不在换码事务中访问上游或补发本站 Key。
+		if upstream > 0 {
+			cfg, _, err := utokenModelConfigOn(tx, user.Id)
+			key = cfg.APIKey
+			return err
+		}
 		key, err = session.desktopModelKey(tx, now)
 		return err
 	})
 	if err != nil {
-		return nil, "", desktopAuthError(err)
+		return nil, desktopAuthError(err)
 	}
-	return account, key, nil
+	return &DesktopGrant{User: account, APIKey: key, UtokenUserID: code.UtokenUserID}, nil
 }
 
 // RevokeDesktopCredential 仅撤销本人桌面授权，Bearer 与派生 Cookie 均依赖该行的有效性。
@@ -162,7 +188,7 @@ func RevokeDesktopCredential(id int64, uid int) error {
 		return ErrInvalidCredentials
 	}
 	result := compatDB().Model(&CompatCredential{}).
-		Where("id = ? AND user_id = ? AND kind IN ? AND deleted = 0", id, uid, []string{"desktop", localDesktopKind, creativeDesktopKind}).
+		Where("id = ? AND user_id = ? AND kind IN ? AND deleted = 0", id, uid, []string{"desktop", localDesktopKind, creativeDesktopKind, utokenDesktopKind}).
 		Updates(map[string]any{"deleted": 1, "update_by": strconv.Itoa(uid)})
 	if result.Error != nil {
 		return ErrDatabase

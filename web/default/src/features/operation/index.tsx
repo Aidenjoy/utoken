@@ -30,6 +30,7 @@ import { WorkspaceLayout } from '@/components/layout/components/authenticated-la
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useDirectorSettings } from '@/features/director/hooks/use-director-settings'
+import { applySystemTitle } from '@/lib/dom-utils'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -60,6 +61,7 @@ import { OperationRows } from './OperationDialog'
 import { OperationReviewDialog } from './OperationReviewDialog'
 import { OperationSidebar, type OperationGroup } from './OperationSidebar'
 import { type Actions, Points, Records } from './Records'
+import { SiteName } from './SiteName'
 import { Summary } from './Summary'
 
 const billingTabs = ['orders', 'price', 'service', 'policy']
@@ -175,10 +177,16 @@ function OperationWorkspace({
       write(action, body, true),
     // 失败信息固定显示在确认按钮上方，避免全局错误提示重复遮挡表单。
     onError: () => undefined,
-    onSuccess: async () => {
-      await refresh()
+    onSuccess: async (data, { action }) => {
+      if (action === 'site') {
+        client.setQueryData(['operation', uid, 'site'], data)
+        applySystemTitle(data.Name)
+        await client.invalidateQueries({ queryKey: ['status'], exact: true })
+      } else {
+        await refresh()
+        markSaved((v) => v + 1)
+      }
       setReview(undefined)
-      markSaved((v) => v + 1)
       toast.success(t('Saved'))
     },
   })
@@ -312,6 +320,9 @@ function OperationWorkspace({
                   mutation.mutate({ action: review.action, body })
                 }
               />
+            )}
+            {tab === 'settings' && role === 100 && (
+              <SiteName key={uid} {...p} />
             )}
             {tab === 'channels' && role === 100 && (
               <Channels key={uid} uid={uid} />

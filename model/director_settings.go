@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -37,9 +38,9 @@ func GetDirectorModelSettings(userID int) (*DirectorModelSettings, error) {
 
 // UpsertDirectorModelSettings 保存前校验渠道型号及对应能力，旧部署保留个人服务归属校验。
 func UpsertDirectorModelSettings(userID int, settings *DirectorModelSettings) error {
-	channel, err := readChannel(DB)
+	channel, err := ReadUserChannel(context.Background(), userID)
 	if err != nil {
-		return ErrChannelConfig
+		return err
 	}
 	for _, slot := range []struct {
 		kind string

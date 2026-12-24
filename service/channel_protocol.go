@@ -163,6 +163,12 @@ func (p *ProtocolInput) UseChannel(model string) error {
 		return errProtocol
 	}
 	switch p.Path {
+	case "/v1/responses":
+		// 渠道目录只保证 Chat 能力，派发前完成协议转换，避免先发 Responses 再重试。
+		if err := p.useChannelResponsesInput(); err != nil {
+			return err
+		}
+		p.Path = "/v1/chat/completions"
 	case "/v1/chat/completions":
 		messages, _ := p.Fields["messages"].([]any)
 		if len(messages) == 0 || p.Fields["store"] != nil && p.Fields["store"] != false {

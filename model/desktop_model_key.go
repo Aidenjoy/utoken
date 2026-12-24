@@ -35,15 +35,23 @@ func retireDesktopModelKeys() error {
 	return nil
 }
 
-// IsDesktopModelKey 仅接受本站签发的通用 Key，旧分项令牌与空类型不得升级权限。
+// IsDesktopModelKey 仅允许独立账号在线使用本站通用 Key，已绑定原站的旧记录只供历史任务核对。
 func (row CompatCredential) IsDesktopModelKey() bool {
-	return row.Kind == desktopAPIKind && row.KeyType == desktopUniversal && row.ID > 0 &&
+	return row.Kind == desktopAPIKind && row.UtokenUserID == 0 && row.isUniversalModelKey()
+}
+
+// isUniversalModelKey 校验通用 Key 的编号、服务和能力范围，身份来源和有效期由调用方另行核对。
+func (row CompatCredential) isUniversalModelKey() bool {
+	return row.KeyType == desktopUniversal && row.ID > 0 &&
 		row.TokenID != nil && int64(*row.TokenID) == row.ID && row.ServiceCode == strconv.Itoa(ChannelServiceID) &&
 		row.VideoModel == "" && row.IsVideo4K == 0
 }
 
 // CanvasAccess 供实时准入和后台复核共用，返回是否获准扣分、是否需要按桌面授权规则处理。
 func (row CompatCredential) CanvasAccess() (authorized, desktop bool) {
+	if row.Kind == utokenAPIKind {
+		return false, true
+	}
 	if row.Kind == desktopAPIKind {
 		return row.AllowPoints && row.IsDesktopModelKey(), true
 	}
@@ -52,6 +60,9 @@ func (row CompatCredential) CanvasAccess() (authorized, desktop bool) {
 
 // desktopModelKey 在账号行锁内按账号、绑定、扣分授权签发一把本站通用 Key，渠道不可用时仍允许登录。
 func (session *CompatCredential) desktopModelKey(tx *gorm.DB, now int64) (string, error) {
+	if session.UtokenUserID != 0 {
+		return "", ErrInvalidCredentials
+	}
 	// 步骤1。只读本地目录，至少有一种可调用能力才签发，不在登录事务中访问上游。
 	channel, err := readChannel(tx)
 	if err != nil {
@@ -132,44 +143,76 @@ func (row CompatCredential) historicalTaskKind() string {
 	return ""
 }
 
-// DesktopHistoryRequest 仅在通用 Key 未命中时查同一授权范围的旧任务。按任务号查询或按原令牌重算幂等摘要，绝不改写归属。
+// DesktopHistoryRequest 在通用 Key 未命中时按任务号或原幂等键查找本人旧任务。只读复用，保留原归属和结算方式。
 func (row CompatCredential) DesktopHistoryRequest(ctx context.Context, id int64, kind, key string) (CompatRequest, bool, error) {
 	var empty CompatRequest
-	if !row.IsDesktopModelKey() || id <= 0 && key == "" {
+	upstream := row.IsUtokenModelKey()
+	if (!upstream && !row.IsDesktopModelKey()) || (id <= 0 && key == "") {
 		return empty, false, nil
 	}
-	// 步骤1。新授权可只读复用计费开启前的本人任务，反向不放宽。优先匹配同一授权范围。
+	// 步骤1。绑定账号可查同一原站身份在切换前已受理的任务。原站换钥只保留旧编号，过期不抹掉归属。
 	var history []CompatCredential
-	query := compatDB().WithContext(ctx).Select("id, token_id, kind, service_code, model_limits, video_model, key_type, is_video_4k, allow_ips, create_time").
-		Where("user_id = ? AND utoken_user_id = ? AND kind = ? AND service_code = ?", row.UserID, row.UtokenUserID, desktopHistoryKind, row.ServiceCode).
-		Where("deleted = 0 AND expires_at > ?", time.Now().Unix())
-	if !row.AllowPoints {
-		query = query.Where("is_allow_points = ?", false)
+	db := compatDB().WithContext(ctx)
+	query := db.Select("id, token_id, kind, service_code, model_limits, video_model, key_type, is_video_4k, allow_ips, create_time, is_allow_points").
+		Where("user_id = ? AND utoken_user_id = ? AND service_code = ? AND deleted = 0", row.UserID, row.UtokenUserID, row.ServiceCode)
+	now := time.Now().Unix()
+	if upstream {
+		query = query.Where("((kind IN ? AND expires_at > ?) OR (kind = ? AND is_allow_points = ?))",
+			[]string{desktopAPIKind, desktopHistoryKind}, now, utokenHistoryKind, false)
+	} else {
+		query = query.Where("kind = ? AND expires_at > ?", desktopHistoryKind, now)
+		if !row.AllowPoints {
+			query = query.Where("is_allow_points = ?", false)
+		}
 	}
-	if err := query.Order("is_allow_points DESC, id DESC").Find(&history).Error; err != nil {
+	if err := query.Find(&history).Error; err != nil {
 		return empty, false, err
 	}
-	// 步骤2。旧密钥已销毁，保留的编号只可定位其签发后的原能力任务，不能用于新派发。
-	for _, old := range history {
-		category := old.historicalTaskKind()
-		if category == "" || kind != "" && category != kind {
+	// 步骤2。按原编号重算摘要并一次查找，避免每次提交都逐把回查历史密钥。
+	eligible := make(map[int]*CompatCredential, len(history))
+	hashes := make([]string, 0, len(history))
+	for i := range history {
+		old := &history[i]
+		if old.Kind == desktopHistoryKind {
+			category := old.historicalTaskKind()
+			if category == "" || kind != "" && category != kind {
+				continue
+			}
+		} else if !upstream || (old.Kind != desktopAPIKind && old.Kind != utokenHistoryKind) ||
+			!old.isUniversalModelKey() || old.AllowIPs != "" || old.ModelLimits != "" {
 			continue
 		}
-		q := compatDB().WithContext(ctx).Where("user_id = ? AND token_id = ? AND service_id = ? AND kind = ? AND deleted = 0",
-			row.UserID, *old.TokenID, ChannelServiceID, category).Where("create_time >= ?", old.CreateTime)
-		if id > 0 {
-			q = q.Where("id = ?", id)
-		} else {
-			q = q.Where("request_hash = ?", CompatRequestHash(row.UserID, *old.TokenID, key))
-		}
-		if old.VideoModel != "" {
-			q = q.Where("model = ?", old.VideoModel)
-		}
-		var request CompatRequest
-		result := q.Limit(1).Find(&request)
-		if result.Error != nil || result.RowsAffected == 1 {
-			return request, result.RowsAffected == 1, result.Error
+		eligible[*old.TokenID] = old
+		if id <= 0 {
+			hashes = append(hashes, CompatRequestHash(row.UserID, *old.TokenID, key))
 		}
 	}
-	return empty, false, nil
+	if len(eligible) == 0 {
+		return empty, false, nil
+	}
+	q := db.Where("compat_request_record.user_id = ? AND service_id = ? AND compat_request_record.deleted = 0", row.UserID, ChannelServiceID)
+	if id > 0 {
+		q = q.Where("id = ?", id)
+	} else {
+		// 同一幂等键在旧授权中曾重复使用时，沿用获准扣分优先、其后按签发时间倒序的规则。
+		q = q.Joins("JOIN compat_credential_record h ON h.token_id = compat_request_record.token_id AND h.deleted = 0").
+			Where("request_hash IN ?", hashes).Order("h.is_allow_points DESC, h.id DESC")
+	}
+	var request CompatRequest
+	result := q.Limit(1).Find(&request)
+	if result.Error != nil || result.RowsAffected == 0 {
+		return empty, false, result.Error
+	}
+	// 步骤3。按签发时间、原能力与凭证版本复核。仅由原授权结算旧冻结，原站个人任务不得持有本站冻结。
+	old, ok := eligible[request.TokenID]
+	if !ok || request.CreateTime.Before(old.CreateTime) || !slices.Contains(channelKinds, request.Kind) ||
+		id <= 0 && request.RequestHash != CompatRequestHash(row.UserID, request.TokenID, key) ||
+		old.Kind == desktopHistoryKind && request.Kind != old.historicalTaskKind() ||
+		old.VideoModel != "" && old.VideoModel != request.Model ||
+		old.Kind == utokenHistoryKind && request.CredentialVersion != request.TokenID ||
+		!old.AllowPoints && request.CanvasTerms != nil {
+		// 命中旧幂等键但归属不一致时禁止按新请求派发，避免重复扣费。
+		return empty, false, ErrOperation
+	}
+	return request, true, nil
 }

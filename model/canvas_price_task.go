@@ -185,7 +185,7 @@ func (r *CompatRequest) freezeCanvasCharge(tx *gorm.DB, usage CanvasUsage) error
 			return ErrCanvasPrice
 		}
 	}
-	if r.ServiceID != ChannelServiceID || r.Kind != "image" && r.Kind != "video" && r.Kind != "text" {
+	if r.ServiceID != ChannelServiceID || r.CredentialVersion > maxSiteChannelVersion || r.Kind != "image" && r.Kind != "video" && r.Kind != "text" {
 		return ErrCanvasPending
 	}
 	detail := fmt.Sprintf("%d秒", usage.Output)

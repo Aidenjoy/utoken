@@ -104,7 +104,12 @@ func compatAuthenticate(c *gin.Context, kind string, credentialID int64, owner i
 	}
 	// 桌面派生 Cookie 不携带可自行修改的权限，工作台每次按原授权记录判断是否允许扣分。
 	if kind == "desktop" {
+		c.Set("creative_session", identity.CreativeSession)
 		c.Set("desktop_canvas_consent", identity.CreativeSession && identity.AllowPoints)
+		// 历史桌面凭证也可能有绑定，只允许已授权本人原站 Key 的会话查询原站钱包。
+		if identity.CreativeSession && identity.UtokenUserID > 0 {
+			c.Set("desktop_utoken_user_id", identity.UtokenUserID)
+		}
 	}
 	// 步骤3。上下文不注入密钥，不继承原站管理员或本地运营角色。
 	c.Set("id", identity.UserID)
@@ -193,7 +198,7 @@ func CompatTokenOrUserAuth() gin.HandlerFunc {
 	}
 }
 
-// CompatTokenAuth 校验本站签发和离线导入的模型 Key，通用任务由下游按真实任务类型复核。
+// CompatTokenAuth 校验本站、原站及离线导入的模型 Key，通用任务由下游按真实任务类型复核。
 func CompatTokenAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !compatAuthenticate(c, "api", 0, 0) {
@@ -226,13 +231,27 @@ func compatScope(c *gin.Context) *model.CompatCredential {
 	return row
 }
 
-// CompatKindAllowed 校验目录、任务和模型的真实能力。旧站空类型兼容所有已支持模态。
+// CompatUtokenKeyID 只返回本次鉴权确认的原站凭证编号，本站签发和离线导入的令牌返回零。
+func CompatUtokenKeyID(c *gin.Context) int {
+	if row := compatScope(c); row != nil && row.IsUtokenModelKey() {
+		return *row.TokenID
+	}
+	return 0
+}
+
+// CompatLibraryKey 判断令牌是否已获完整视频素材权限。受型号限制的令牌仍须经过目录和白名单校验。
+func CompatLibraryKey(c *gin.Context) bool {
+	row := compatScope(c)
+	return row != nil && CompatKindAllowed(c, "video") && row.VideoModel == "" && row.ModelLimits == ""
+}
+
+// CompatKindAllowed 校验目录、任务和模型的真实能力。仅旧导入令牌的空类型兼容所有已支持模态。
 func CompatKindAllowed(c *gin.Context, kind string) bool {
 	row := compatScope(c)
 	if row == nil {
 		return false
 	}
-	if row.IsDesktopModelKey() {
+	if row.IsDesktopModelKey() || row.IsUtokenModelKey() {
 		return kind == "text" || kind == "image" || kind == "video"
 	}
 	switch kind {
@@ -267,7 +286,7 @@ func CompatVideoAllowed(c *gin.Context, modelName, resolution string) bool {
 		return false
 	}
 	row := compatScope(c)
-	if row.VideoModel == "" && !row.IsDesktopModelKey() {
+	if row.VideoModel == "" && !row.IsDesktopModelKey() && !row.IsUtokenModelKey() {
 		return true
 	}
 	normalized := strings.ToLower(strings.TrimSpace(resolution))

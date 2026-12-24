@@ -132,7 +132,7 @@ func protocolConfig(c *gin.Context, p *service.ProtocolInput, channel bool) (mod
 	}
 	var err error
 	if channel {
-		cfg, err = model.ResolveCreativeModelForCall(c.GetInt("id"), selected.ServiceID, p.Name, p.Kind)
+		cfg, err = model.CompatChannelConfig(c.Request.Context(), c.GetInt("id"), selected.ServiceID, middleware.CompatUtokenKeyID(c), p.Kind, p.Name)
 	} else {
 		cfg, err = model.ResolveCreativeModelSnapshot(c.GetInt("id"), selected.ServiceID, selected.CredentialVer, p.Name)
 	}
@@ -151,14 +151,19 @@ func CompatRelay(c *gin.Context) {
 			return
 		}
 	}
-	// 步骤1：确认模式再读取大文件，渠道故障不得切换到个人凭证或积分。
-	channel, err := model.ReadChannel(c.Request.Context())
-	if err != nil {
-		protocolError(c, 503, "channel_unavailable", "渠道配置暂不可用")
-		return
+	// 步骤1。原站本人 Key 使用画布协议，无需站点密钥，不参与本站积分计费。
+	upstream := middleware.CompatUtokenKeyID(c) != 0
+	managed := upstream
+	if !upstream {
+		channel, err := model.ReadChannel(c.Request.Context())
+		if err != nil {
+			protocolError(c, 503, "channel_unavailable", "渠道配置暂不可用")
+			return
+		}
+		managed = channel.Managed()
 	}
 	mode := c.GetHeader("X-Billing-Mode")
-	if channel.Managed() && (mode != "" || c.GetHeader("X-Price-Code") != "" || c.GetHeader("X-Points-Quote") != "") {
+	if managed && (mode != "" || c.GetHeader("X-Price-Code") != "" || c.GetHeader("X-Points-Quote") != "") {
 		protocolError(c, 400, "unsupported_billing_mode", "当前渠道直接调用，请移除计费和报价请求头")
 		return
 	}
@@ -181,7 +186,7 @@ func CompatRelay(c *gin.Context) {
 		limit = 12 << 20
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
-	p, err := service.ReadProtocol(c.Request, c.FullPath(), points, channel.Managed())
+	p, err := service.ReadProtocol(c.Request, c.FullPath(), points, managed)
 	if err != nil {
 		var size *http.MaxBytesError
 		status := 400
@@ -200,7 +205,7 @@ func CompatRelay(c *gin.Context) {
 	}
 	// 历史导入方原先只接入图、视频；可信文本上限启用后，不能再以省略幂等键逃避计费。
 	authorized, desktop := middleware.CompatCanvasAccess(c)
-	billing := channel.Managed() && model.CanvasBillingEnabled()
+	billing := managed && !upstream && model.CanvasBillingEnabled()
 	projectHeader := c.Request.Header.Values("X-Canvas-Project")
 	text := p.Kind == "text" && (desktop || len(projectHeader) != 0 || common.GetEnvOrDefaultString("CANVAS_TEXT_MAX_INPUT_TOKENS", "") != "" ||
 		common.GetEnvOrDefaultString("CANVAS_TEXT_MAX_OUTPUT_TOKENS", "") != "")
@@ -220,7 +225,7 @@ func CompatRelay(c *gin.Context) {
 	digest := model.CompatDigest(strings.Join([]string{p.Path, c.Param("id"), p.Digest, c.GetHeader("X-Model-Service-Id"), c.GetHeader("Anthropic-Version"), c.GetHeader("Anthropic-Beta"), c.GetHeader("OpenAI-Beta")}, "\x00"))
 	// 项目名只作本人流水的展示快照，不参与定价、授权或上游请求。未传时沿用旧幂等摘要。
 	var project string
-	if authorized && len(projectHeader) != 0 {
+	if (authorized || upstream) && len(projectHeader) != 0 {
 		project, err = url.PathUnescape(projectHeader[0])
 		if len(projectHeader) != 1 || err != nil || len(project) > 256 || !utf8.ValidString(project) ||
 			strings.TrimSpace(project) == "" || strings.IndexFunc(project, unicode.IsControl) >= 0 {
@@ -258,7 +263,7 @@ func CompatRelay(c *gin.Context) {
 		protocolError(c, 403, "points_forbidden", "此令牌未授权画布积分消费")
 		return
 	}
-	cfg, ok := protocolConfig(c, &p, channel.Managed())
+	cfg, ok := protocolConfig(c, &p, managed)
 	if !ok {
 		return
 	}
@@ -268,7 +273,8 @@ func CompatRelay(c *gin.Context) {
 	}
 	// 步骤3：保存原入口以便按调用方协议查询，只改出站模型和路径。
 	clientPath := p.Path
-	if channel.Managed() && p.UseChannel(cfg.Model) != nil {
+	if managed && p.UseChannel(cfg.Model) != nil {
+		common.SysLog(fmt.Sprintf("渠道请求未派发 request=%s path=%s kind=%s", c.GetString(common.RequestIdKey), clientPath, p.Kind))
 		protocolError(c, 400, "unsupported_channel_request", "当前渠道不支持此接口、媒体组合或请求规格")
 		return
 	}
@@ -354,7 +360,8 @@ func sendProtocolResult(c *gin.Context, r model.CompatRequest, poll bool) {
 			c.JSON(200, gin.H{"id": r.PublicID(), "status": "succeeded", "result": protocolJSON(r.Result)})
 			return
 		}
-		if r.State == "success" && r.Kind == "image" && r.CanvasTerms != nil && c.FullPath() == "/pg/workbench/:module/generations" {
+		if r.State == "success" && r.Kind == "image" && c.FullPath() == "/pg/workbench/:module/generations" &&
+			(r.CanvasTerms != nil || model.IsUtokenChannel(r.ServiceID, r.CredentialVersion)) {
 			archiveWorkbenchResult(c, r.UserID, c.Param("module"), r.PublicID(), r.Model, r.Result)
 		}
 		c.Data(r.StatusCode, r.ContentType, r.Result)
@@ -457,6 +464,12 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		}
 		p.Body = body
 	}
+	// 原生个人服务仍透传 Responses。只对本次已转换为 Chat 的调用还原客户端协议。
+	var responses *service.ChannelResponses
+	if row.Path == "/v1/responses" && p.Path == "/v1/chat/completions" {
+		responses = &service.ChannelResponses{TaskID: row.PublicID(), Model: row.Model, Created: row.CreateTime.Unix()}
+		common.SysLog(fmt.Sprintf("画布文本协议转换 task=%s path=%s upstream=%s stream=%t", row.PublicID(), row.Path, p.Path, p.Stream))
+	}
 	resp, err := modelclient.DoProtocol(ctx, cfg, http.MethodPost, p.Path, p.Body, p.ContentType, row.RequestHash, h)
 	if err != nil {
 		status := upstreamStatus(err)
@@ -479,18 +492,33 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		scan.Buffer(make([]byte, 4096), 4<<20)
 		var stream service.CanvasStreamUsage
 		disconnected := false
+		invalid := false
 		for scan.Scan() {
 			if modelclient.ContainsAPIKey(scan.Bytes(), cfg.APIKey) {
-				finish("unknown", 502, "", "", nil)
-				return
+				invalid = true
+				break
 			}
+			// 结算只观察上游原帧，不能从客户端的 Responses 事件反推用量。
 			if row.CanvasTerms != nil {
 				stream.Observe(scan.Bytes())
 			}
 			if disconnected {
 				continue
 			}
-			if _, err = fmt.Fprintln(c.Writer, scan.Text()); err != nil {
+			if responses != nil {
+				frame, convertErr := responses.Convert(scan.Bytes(), true)
+				if convertErr != nil || modelclient.ContainsAPIKey(frame, cfg.APIKey) {
+					invalid = true
+					break
+				}
+				if len(frame) == 0 {
+					continue
+				}
+				_, err = c.Writer.Write(frame)
+			} else {
+				_, err = fmt.Fprintln(c.Writer, scan.Text())
+			}
+			if err != nil {
 				// 已受理的计费任务仍读完上游终态，避免客户端断开造成漏结算。
 				if row.CanvasTerms != nil {
 					disconnected = true
@@ -501,7 +529,26 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 			}
 			c.Writer.Flush()
 		}
-		if scan.Err() != nil {
+		// 收齐原始流后才发送 Responses 终态，避免异常收尾时先报完成再报失败。
+		if responses != nil && !disconnected && !invalid && scan.Err() == nil {
+			frame, convertErr := responses.FinishStream()
+			if convertErr != nil || modelclient.ContainsAPIKey(frame, cfg.APIKey) {
+				invalid = true
+			} else if _, err = c.Writer.Write(frame); err != nil && row.CanvasTerms == nil {
+				finish("unknown", 502, "", "", nil)
+				return
+			}
+		}
+		if invalid || scan.Err() != nil {
+			if responses != nil {
+				common.SysError("画布文本响应流不完整 task=" + row.PublicID())
+				if !c.Writer.Written() {
+					c.Header("Content-Type", "")
+				} else if !disconnected {
+					data, _ := common.Marshal(gin.H{"type": "error", "error": gin.H{"code": "acceptance_unknown", "message": "回复不完整，请勿重复提交"}})
+					_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", data)
+				}
+			}
 			finish("unknown", 502, "", "", nil)
 			return
 		}
@@ -570,6 +617,15 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 	}
 	if row.CanvasTerms != nil && row.CanvasTerms.Data.Price.Unit == "million_tokens" {
 		actual = service.CanvasTokenUsage(result, p.Kind)
+	}
+	// 普通结果按客户端协议入库，同键重放不再转换或派发。
+	if responses != nil {
+		result, err = responses.Convert(result, false)
+		if err != nil || len(result) > maxResult || modelclient.ContainsAPIKey(result, cfg.APIKey) {
+			common.SysError("画布文本响应转换失败 task=" + row.PublicID())
+			finish("unknown", 502, "", "", nil)
+			return
+		}
 	}
 	finish("success", resp.StatusCode, "application/json", "", result)
 }
