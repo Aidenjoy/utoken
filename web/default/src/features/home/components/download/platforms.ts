@@ -17,10 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 /**
- * 客户端下载页的平台定义与静态配置结构。
- *
- * 安装包信息集中在 web/default/public/downloads.json（部署后为站点根 /downloads.json），
- * 使用内嵌部署时需要发布包含新配置的版本。
+ * 客户端下载页的平台定义与实时接口响应结构。
  */
 export type DownloadTargetKey = 'windows-x64' | 'macos-arm64' | 'macos-x64'
 
@@ -55,7 +52,7 @@ export const DOWNLOAD_TARGETS: readonly DownloadTarget[] = [
   },
 ]
 
-/** 单个平台的下载配置，对应 downloads.json 中 items 的一项。 */
+/** 单个平台的下载配置，对应 /api/downloads 中 items 的一项。 */
 export type DownloadEntry = {
   key: DownloadTargetKey
   version?: string
@@ -64,16 +61,6 @@ export type DownloadEntry = {
   /** 安装包直链或站点内相对路径；为空表示暂未发布 */
   url?: string
 }
-
-/**
- * 内联兜底配置：downloads.json 缺失或格式异常时使用。
- * 全部留空，页面只会把按钮置灰为「暂未发布」。
- */
-export const DEFAULT_DOWNLOAD_ENTRIES: readonly DownloadEntry[] = [
-  { key: 'windows-x64', version: '', size: '', updatedAt: '', url: '' },
-  { key: 'macos-arm64', version: '', size: '', updatedAt: '', url: '' },
-  { key: 'macos-x64', version: '', size: '', updatedAt: '', url: '' },
-]
 
 /** 只接受绝对 HTTP(S) 直链或站点内绝对路径，避免渲染出无效链接。 */
 export function isUsableDownloadUrl(value: string | undefined | null): boolean {

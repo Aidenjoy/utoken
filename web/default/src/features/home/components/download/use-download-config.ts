@@ -16,24 +16,31 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
-  DEFAULT_DOWNLOAD_ENTRIES,
   type DownloadEntry,
   type DownloadTargetKey,
   DOWNLOAD_TARGETS,
   isUsableDownloadUrl,
 } from './platforms'
 
-const CONFIG_URL = '/downloads.json'
-const TARGET_KEYS = new Set<string>(DOWNLOAD_TARGETS.map((target) => target.key))
+const CONFIG_URL = '/api/downloads'
+const TARGET_KEYS = new Set<string>(
+  DOWNLOAD_TARGETS.map((target) => target.key)
+)
 
 export type DownloadConfig = {
-  /** 已填入有效链接的平台配置，按平台键索引 */
+  /** 接口实时返回的可用平台列表 */
+  items: DownloadEntry[]
+  /** 按平台键索引的实时下载配置 */
   byKey: Partial<Record<DownloadTargetKey, DownloadEntry>>
-  /** 配置是否已读取结束（失败也视为结束） */
-  isSettled: boolean
+  /** 是否正在请求实时版本接口 */
+  loading: boolean
+  /** 接口请求失败时的错误信息；成功时为 null */
+  error: string | null
+  /** 强制刷新实时版本（携带 ?refresh=1 跳过服务端短缓存） */
+  reload: () => void
 }
 
 function normalizeEntries(raw: unknown): DownloadEntry[] {
@@ -45,61 +52,82 @@ function normalizeEntries(raw: unknown): DownloadEntry[] {
     const key = typeof record.key === 'string' ? record.key : ''
     if (!TARGET_KEYS.has(key)) continue
     const url = typeof record.url === 'string' ? record.url.trim() : ''
+    if (!isUsableDownloadUrl(url)) continue
     entries.push({
       key: key as DownloadTargetKey,
       version: typeof record.version === 'string' ? record.version.trim() : '',
       size: typeof record.size === 'string' ? record.size.trim() : '',
       updatedAt:
         typeof record.updatedAt === 'string' ? record.updatedAt.trim() : '',
-      // 无效链接一律当作未发布，保证页面不会出现点不动的下载按钮。
-      url: isUsableDownloadUrl(url) ? url : '',
+      url,
     })
   }
   return entries
 }
 
 /**
- * 读取官网静态下载配置 /downloads.json。
- *
- * 纯静态驱动：不请求任何后台接口；文件缺失或内容异常时退回内联兜底配置，
- * 页面只把对应平台置灰为「暂未发布」，不报错、不弹窗。
+ * 实时读取后端公开接口 /api/downloads，无任何静态兜底。
  */
 export function useDownloadConfig(): DownloadConfig {
-  const [byKey, setByKey] = useState<
-    Partial<Record<DownloadTargetKey, DownloadEntry>>
-  >({})
-  const [isSettled, setIsSettled] = useState(false)
+  const [items, setItems] = useState<DownloadEntry[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
 
-  useEffect(() => {
+  const load = useCallback((refresh: boolean) => {
+    abortRef.current?.abort()
     const controller = new AbortController()
+    abortRef.current = controller
     const { signal } = controller
-    const apply = (entries: readonly DownloadEntry[]) => {
-      if (signal.aborted) return
-      const next: Partial<Record<DownloadTargetKey, DownloadEntry>> = {}
-      for (const entry of entries) {
-        next[entry.key] = entry
-      }
-      setByKey(next)
-      setIsSettled(true)
-    }
 
-    fetch(CONFIG_URL, { cache: 'no-store', signal })
-      .then((response) => {
-        if (!response.ok) throw new Error('download config unavailable')
-        return response.json() as Promise<unknown>
+    setLoading(true)
+    setError(null)
+
+    const url = refresh ? `${CONFIG_URL}?refresh=1` : CONFIG_URL
+    fetch(url, { cache: 'no-store', signal })
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`)
+        }
+        return (await response.json()) as unknown
       })
       .then((payload) => {
-        const items =
+        if (signal.aborted) return
+        const rawItems =
           payload && typeof payload === 'object' && 'items' in payload
-            ? payload.items
+            ? (payload as { items: unknown }).items
             : payload
-        const entries = normalizeEntries(items)
-        apply(entries.length > 0 ? entries : DEFAULT_DOWNLOAD_ENTRIES)
+        setItems(normalizeEntries(rawItems))
+        setLoading(false)
       })
-      .catch(() => apply(DEFAULT_DOWNLOAD_ENTRIES))
-
-    return () => controller.abort()
+      .catch((err: unknown) => {
+        if (signal.aborted) return
+        setItems([])
+        setError(
+          err instanceof Error && err.message
+            ? err.message
+            : '暂时无法获取最新版本信息'
+        )
+        setLoading(false)
+      })
   }, [])
 
-  return { byKey, isSettled }
+  useEffect(() => {
+    load(false)
+    return () => abortRef.current?.abort()
+  }, [load])
+
+  const reload = useCallback(() => {
+    load(true)
+  }, [load])
+
+  const byKey = useMemo(() => {
+    const map: Partial<Record<DownloadTargetKey, DownloadEntry>> = {}
+    for (const entry of items) {
+      map[entry.key] = entry
+    }
+    return map
+  }, [items])
+
+  return { items, byKey, loading, error, reload }
 }

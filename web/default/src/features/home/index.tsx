@@ -46,7 +46,7 @@ import {
 export function Home() {
   const user = useAuthStore((s) => s.auth.user)
   const detected = useDetectedTarget()
-  const { byKey, isSettled } = useDownloadConfig()
+  const { byKey, loading, error, reload } = useDownloadConfig()
 
   const [demoOpen, setDemoOpen] = useState(false)
   const [selectedWork, setSelectedWork] = useState<ShowcaseWorkItem | null>(
@@ -330,7 +330,9 @@ export function Home() {
       <div id='download' className='border-t border-white/[0.06]'>
         <DownloadSection
           byKey={byKey}
-          isSettled={isSettled}
+          loading={loading}
+          error={error}
+          reload={reload}
           detected={detected}
         />
       </div>

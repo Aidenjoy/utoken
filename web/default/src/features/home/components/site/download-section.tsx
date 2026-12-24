@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Download, Sparkles } from 'lucide-react'
+import { Download, RefreshCw, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { AppleIcon, WindowsIcon } from '../download/platform-icon'
@@ -30,10 +30,14 @@ import { DOWNLOAD_SECTION, INSTALL_TIPS } from './content'
 import './long-page.css'
 
 type DownloadSectionProps = {
-  /** /downloads.json 解析结果，按平台键索引 */
+  /** /api/downloads 实时解析结果，按平台键索引 */
   byKey: Partial<Record<DownloadTargetKey, DownloadEntry>>
-  /** 配置是否读取结束 */
-  isSettled: boolean
+  /** 是否正在拉取实时版本 */
+  loading: boolean
+  /** 接口请求失败信息 */
+  error: string | null
+  /** 触发强制刷新实时版本 */
+  reload: () => void
   /** 访客系统识别结果 */
   detected: DownloadTargetKey | null
 }
@@ -41,7 +45,7 @@ type DownloadSectionProps = {
 /** PLAVO 自包含桌面客户端下载区（完全独立于 long-page.css / .yh-*） */
 export function DownloadSection(props: DownloadSectionProps) {
   const { t } = useTranslation()
-  const { byKey, isSettled, detected } = props
+  const { byKey, loading, error, reload, detected } = props
 
   return (
     <section id='downloads' className='plavo-dl'>
@@ -55,10 +59,27 @@ export function DownloadSection(props: DownloadSectionProps) {
           <p className='plavo-dl__sub'>{t(DOWNLOAD_SECTION.subtitle)}</p>
         </div>
 
+        {error && !loading ? (
+          <div
+            role='alert'
+            className='mx-auto mb-6 flex max-w-2xl flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-zinc-300'
+          >
+            <span>暂时无法获取最新版本信息</span>
+            <button
+              type='button'
+              onClick={reload}
+              className='plavo-dl__btn plavo-dl__btn--primary !h-9 !w-auto !px-4 !text-xs'
+            >
+              <RefreshCw width={14} height={14} />
+              <span>重新获取</span>
+            </button>
+          </div>
+        ) : null}
+
         <div className='plavo-dl__grid'>
           {DOWNLOAD_TARGETS.map((target) => {
-            const entry = byKey[target.key]
-            const available = Boolean(entry?.url)
+            const entry = error ? undefined : byKey[target.key]
+            const available = !loading && !error && Boolean(entry?.url)
             const recommended = detected === target.key && available
             const isWindows = target.key === 'windows-x64'
             const metaParts = [
@@ -69,11 +90,18 @@ export function DownloadSection(props: DownloadSectionProps) {
                 : '',
             ].filter(Boolean)
 
-            let metaText = `${t(target.format)} · ${t('Reading installer details')}`
+            let metaText = `${t(target.format)} · 暂未发布`
             if (available) {
               metaText = metaParts.join(' · ')
-            } else if (isSettled) {
-              metaText = `${t(target.format)} · ${t('Not yet released')}`
+            } else if (error) {
+              metaText = `${t(target.format)} · 暂不可用`
+            }
+
+            let disabledLabel = '暂未发布'
+            if (loading) {
+              disabledLabel = '获取版本中…'
+            } else if (error) {
+              disabledLabel = '暂不可用'
             }
 
             return (
@@ -106,7 +134,16 @@ export function DownloadSection(props: DownloadSectionProps) {
                   </span>
                 ) : null}
 
-                <p className='plavo-dl__meta'>{metaText}</p>
+                {loading ? (
+                  <div
+                    className='plavo-dl__meta flex items-center'
+                    aria-hidden='true'
+                  >
+                    <span className='inline-block h-4 w-40 animate-pulse rounded bg-white/10' />
+                  </div>
+                ) : (
+                  <p className='plavo-dl__meta'>{metaText}</p>
+                )}
 
                 <div className='plavo-dl__action'>
                   {available && entry?.url ? (
@@ -129,11 +166,8 @@ export function DownloadSection(props: DownloadSectionProps) {
                       disabled
                       className='plavo-dl__btn plavo-dl__btn--disabled'
                     >
-                      <span>
-                        {isSettled
-                          ? t('Not yet released')
-                          : t('Reading installer details')}
-                      </span>
+                      <Download width={16} height={16} />
+                      <span>{disabledLabel}</span>
                     </button>
                   )}
                 </div>

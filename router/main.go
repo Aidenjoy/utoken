@@ -11,6 +11,7 @@ import (
 func SetRouter(router *gin.Engine, assets WebAssets) {
 	// 健康探测路由直接挂在 engine 根上，不进入任何分组，因此不经过 gzip、限流与鉴权中间件。
 	router.GET("/healthz", controller.GetHealth)
+	registerDownloadRoutes(router)
 	setCreativeRouter(router)
 	SetWebRouter(router, assets)
 }
