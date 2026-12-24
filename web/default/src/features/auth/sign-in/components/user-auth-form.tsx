@@ -53,6 +53,7 @@ import type { AuthFormProps } from '@/features/auth/types'
 import { useStatus } from '@/hooks/use-status'
 import { cn } from '@/lib/utils'
 
+/** 展示已开放的登录方式，按账号类型隔离自动填充并执行原有校验。 */
 export function UserAuthForm({
   className,
   redirectTo,
@@ -142,21 +143,20 @@ export function UserAuthForm({
         {...props}
       >
         {(localEnabled || local) && (
-          <fieldset
-            className='grid min-w-0 grid-cols-2 gap-1 rounded-xl border border-white/8 bg-black/20 p-1 sm:mb-1'
-            disabled={isLoading}
-          >
+          <fieldset className='pl-auth__methods' disabled={isLoading}>
             <legend className='sr-only'>{t('Sign in')}</legend>
             {methods.map((method) => (
               <label key={String(method.local)}>
                 <input
                   type='radio'
                   name='provider'
-                  className='peer sr-only'
+                  className='sr-only'
                   checked={local === method.local}
                   disabled={!method.enabled}
-                  onChange={() =>
-                    navigate({
+                  onChange={async (event) => {
+                    const keyboard =
+                      event.currentTarget.matches(':focus-visible')
+                    await navigate({
                       to: '/sign-in',
                       replace: true,
                       search: {
@@ -164,9 +164,19 @@ export function UserAuthForm({
                         provider: method.local ? 'local' : undefined,
                       },
                     })
-                  }
+                    // 换号时表单会重建，方向键用户仍应能继续在单选组内操作。
+                    if (keyboard) {
+                      requestAnimationFrame(() => {
+                        document
+                          .querySelector<HTMLInputElement>(
+                            '.pl-auth__methods input:checked'
+                          )
+                          ?.focus({ preventScroll: true })
+                      })
+                    }
+                  }}
                 />
-                <span className='text-muted-foreground peer-focus-visible:ring-ring flex h-full min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-transparent px-2 py-1 text-center text-sm font-medium wrap-anywhere transition-colors peer-checked:border-white/10 peer-checked:bg-[#282f49] peer-checked:text-white peer-focus-visible:ring-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 hover:text-white'>
+                <span>
                   {method.local ? (
                     <Monitor aria-hidden className='size-4 shrink-0' />
                   ) : (
@@ -194,7 +204,7 @@ export function UserAuthForm({
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>{t('Username')}</FormLabel>
-                  <div className='yh-sign-in__field'>
+                  <div className='pl-auth__field'>
                     <UserRound
                       className='pointer-events-none absolute start-4 top-1/2 z-10 size-[18px] -translate-y-1/2'
                       aria-hidden
@@ -220,7 +230,7 @@ export function UserAuthForm({
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>{t('Password')}</FormLabel>
-                  <div className='yh-sign-in__field'>
+                  <div className='pl-auth__field'>
                     <LockKeyhole
                       className='pointer-events-none absolute start-4 top-1/2 z-10 size-[18px] -translate-y-1/2'
                       aria-hidden
@@ -260,7 +270,7 @@ export function UserAuthForm({
         {passwordLoginEnabled && (
           <Button
             type='submit'
-            className='yh-sign-in__submit group mt-1 w-full gap-2.5'
+            className='pl-auth__primary group mt-1'
             disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
             aria-busy={isLoading}
           >

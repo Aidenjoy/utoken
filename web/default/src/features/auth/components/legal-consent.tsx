@@ -31,6 +31,7 @@ interface LegalConsentProps {
   className?: string
 }
 
+/** 仅展示当前已启用的协议，并将勾选状态传回登录或注册表单。 */
 export function LegalConsent({
   status,
   checked,
@@ -78,7 +79,7 @@ export function LegalConsent({
               {t('User Agreement')}
             </a>
           )}
-          {hasUserAgreement && hasPrivacyPolicy && ' and the '}
+          {hasUserAgreement && hasPrivacyPolicy && ` ${t('and')} `}
           {hasPrivacyPolicy && (
             <a
               href='/privacy-policy'
@@ -89,7 +90,6 @@ export function LegalConsent({
               {t('Privacy Policy')}
             </a>
           )}
-          .
         </span>
       </Label>
     </div>

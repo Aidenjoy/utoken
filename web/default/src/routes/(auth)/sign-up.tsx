@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { authSearchSchema } from '@/features/auth/constants'
+import { getDesktopAuthorizationPath } from '@/features/auth/lib/desktop-authorization'
 import { rememberInvite } from '@/features/auth/lib/storage'
 import { SignUp } from '@/features/auth/sign-up'
 import { postLoginPath } from '@/lib/app-mode'
@@ -31,8 +32,8 @@ export const Route = createFileRoute('/(auth)/sign-up')({
     rememberInvite(search.invite)
     const { auth } = useAuthStore.getState()
 
-    // 已登录用户直接进入当前模式的工作台。
-    if (auth.user) {
+    // 从桌面授权切换到新注册账号时，沿用同一份待确认请求。
+    if (auth.user && !getDesktopAuthorizationPath(search.redirect)) {
       throw redirect({ to: postLoginPath(search.redirect) })
     }
   },

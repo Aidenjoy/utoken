@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import i18n from 'i18next'
 
@@ -24,7 +25,8 @@ import { getSelf } from '@/lib/api'
 import { postLoginPath } from '@/lib/app-mode'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { saveUserId } from '../lib/storage'
+import { getDesktopAuthorizationPath } from '../lib/desktop-authorization'
+import { removeUserId, saveUserId } from '../lib/storage'
 
 function getSavedLanguage(user: User): string | undefined {
   const userData = user as unknown as Record<string, unknown>
@@ -49,6 +51,7 @@ function getSavedLanguage(user: User): string | undefined {
  */
 export function useAuthRedirect() {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const { auth } = useAuthStore()
 
   /**
@@ -60,13 +63,18 @@ export function useAuthRedirect() {
     userData?: { id?: number } | null,
     redirectTo?: string
   ) => {
-    // Save user ID if available
-    if (userData?.id) {
-      saveUserId(userData.id)
-    }
-
-    // Fetch and set user data
+    const desktopPath = getDesktopAuthorizationPath(redirectTo)
     try {
+      // 仅在新账号登录成功后清理旧身份，取消或登录失败时保留原会话。
+      if (desktopPath) {
+        queryClient.clear()
+        removeUserId()
+        auth.reset()
+      }
+      if (userData?.id) {
+        saveUserId(userData.id)
+      }
+
       const self = await getSelf()
       if (self?.success && self.data) {
         const user = self.data as User
@@ -86,6 +94,12 @@ export function useAuthRedirect() {
     } catch (error) {
       // eslint-disable-next-line no-console
       console.error('Failed to fetch user data:', error)
+    }
+
+    // 走完整页面请求，让服务端按新 Cookie 展示账号并生成新的确认表单。
+    if (desktopPath) {
+      window.location.replace(desktopPath)
+      return
     }
 
     // Navigate to target page

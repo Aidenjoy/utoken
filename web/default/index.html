@@ -93,6 +93,13 @@
     <script>
       var _hmt = _hmt || []
       ;(function () {
+        // 桌面登录页带有本次授权的回跳参数，避免把完整地址交给第三方统计。
+        if (/^\/sign-(in|up)\/?$/.test(window.location.pathname)) {
+          var redirect = new URLSearchParams(location.search).get('redirect')
+          if (redirect && redirect.startsWith('/api/desktop-auth/authorize?')) {
+            return
+          }
+        }
         var hm = document.createElement('script')
         hm.src = 'https://hm.baidu.com/hm.js?96de375ddc55f28c9bec2cda74941ba8'
         var s = document.getElementsByTagName('script')[0]

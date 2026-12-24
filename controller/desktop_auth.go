@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -142,103 +143,16 @@ func (a desktopAuthorization) csrf(cookie string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-var desktopAuthorizationPage = template.Must(template.New("desktop-authorization").Parse(`<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{if .SystemName}}{{.SystemName}} · {{end}}桌面应用授权</title>
-<style>
-:root{color-scheme:light dark}
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#f5f5f7;color:#18181b;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
-.card{width:100%;max-width:400px;background:#fff;border:1px solid rgba(24,24,27,.08);border-radius:18px;padding:36px 32px 28px;box-shadow:0 1px 2px rgba(24,24,27,.04),0 16px 40px -16px rgba(24,24,27,.16)}
-.mark{width:52px;height:52px;border-radius:15px;display:flex;align-items:center;justify-content:center;background:#f4f4f5;color:#18181b;margin-bottom:22px}
-h1{font-size:21px;font-weight:600;letter-spacing:-.01em;line-height:1.3;margin:0 0 8px}
-.lede{font-size:13.5px;line-height:1.6;color:#71717a;margin:0 0 22px;text-wrap:balance;overflow-wrap:anywhere}
-.account{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid rgba(24,24,27,.07);background:#fafafa;border-radius:12px;margin-bottom:24px}
-.avatar{width:34px;height:34px;border-radius:50%;background:#18181b;color:#fff;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
-.who{display:flex;flex-direction:column;gap:3px;min-width:0}
-.who strong{font-size:13.5px;font-weight:600;overflow-wrap:anywhere}
-.who span{font-size:12px;line-height:1.5;color:#62626b;overflow-wrap:anywhere}
-.consent{font-size:13px;line-height:1.6;margin:-8px 0 18px;text-wrap:pretty}
-form,.actions{display:flex;flex-direction:column;gap:9px;margin:0}
-.primary,.ghost{height:44px;border-radius:11px;font-size:14px;font-family:inherit;display:flex;align-items:center;justify-content:center;text-decoration:none;transition:background .15s ease,transform .15s ease}
-.primary{border:0;background:#18181b;color:#fff;font-weight:500;cursor:pointer}
-.primary:hover{background:#27272a}
-.primary:active{transform:translateY(1px)}
-.ghost{border:1px solid rgba(24,24,27,.12);background:transparent;color:#3f3f46;cursor:pointer}
-.ghost:hover{background:#f4f4f5}
-.foot{font-size:12px;line-height:1.6;color:#71717a;text-align:center;margin:22px 0 0;text-wrap:balance}
-.primary:focus-visible,.ghost:focus-visible{outline:2px solid #18181b;outline-offset:2px}
-@media(max-width:440px){body{padding:16px}.card{padding:24px 20px}.mark{margin-bottom:16px}}
-@media (prefers-color-scheme: dark){
-body{background:#09090b;color:#fafafa}
-.card{background:#141416;border-color:rgba(250,250,250,.09);box-shadow:none}
-.mark{background:#1f1f23;color:#fafafa}
-.lede{color:#a1a1aa}
-.account{background:#1a1a1d;border-color:rgba(250,250,250,.08)}
-.avatar{background:#fafafa;color:#18181b}
-.who span{color:#a1a1aa}
-.primary{background:#fafafa;color:#18181b}
-.primary:hover{background:#e4e4e7}
-.ghost{border-color:rgba(250,250,250,.16);color:#d4d4d8}
-.ghost:hover{background:#1f1f23}
-.foot{color:#a1a1aa}
-.primary:focus-visible,.ghost:focus-visible{outline-color:#fafafa}
-}
-</style>
-</head>
-<body>
-<main class="card">
-<div class="mark">
-<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.6"/><path d="M8 10.5V7.6a4 4 0 018 0v2.9"/><path d="M12 14.6v2"/></svg>
-</div>
-{{if .Denied}}
-<h1>授权未完成</h1>
-<p class="lede">无法确认当前登录或请求来源。请在同一浏览器登录正确的账号，再从桌面应用重新发起授权。</p>
-{{else if .Username}}
-<h1>桌面应用授权</h1>
-<p class="lede">{{.SystemName}} 桌面应用请求使用你的账号登录</p>
-<div class="account">
-<span class="avatar">{{.Initial}}</span>
-<div class="who">
-<strong><bdi>{{.Username}}</bdi></strong>
-{{if .DisplayName}}<span>昵称 · <bdi>{{.DisplayName}}</bdi></span>{{end}}
-<span>桌面应用将获得个人模型密钥，可使用网页创作功能、管理素材和个人资料、参与积分活动，并可在充值开放时发起支付。</span>
-</div>
-</div>
-{{if .CanvasBilling}}<p class="consent">授权后，桌面应用生成图片、视频和文本时可<strong>冻结并扣除你的画布积分</strong>。生成失败时，积分按原有效期退回。</p>{{end}}
-<form method="post" action="{{.AuthorizePath}}">
-<input type="hidden" name="response_type" value="code">
-<input type="hidden" name="client_id" value="{{.Authorization.ClientID}}">
-<input type="hidden" name="redirect_uri" value="{{.Authorization.RedirectURI}}">
-<input type="hidden" name="state" value="{{.Authorization.State}}">
-<input type="hidden" name="code_challenge" value="{{.Authorization.Challenge}}">
-<input type="hidden" name="code_challenge_method" value="S256">
-<input type="hidden" name="csrf_token" value="{{.Authorization.CSRF}}">
-<button class="primary" name="decision" value="approve">授权并返回客户端</button>
-<button class="ghost" name="decision" value="deny">取消</button>
-</form>
-<p class="foot">退出桌面登录会结束本次会话。个人模型密钥仍然有效，需单独撤销。</p>
-{{else}}
-<h1>请先登录</h1>
-<p class="lede">{{.SystemName}} 桌面应用需要你的授权。</p>
-<div class="actions">
-<a class="primary" href="/sign-in" target="_blank" rel="noopener noreferrer">登录或注册</a>
-<a class="ghost" href="{{.RefreshPath}}">我已登录，继续授权</a>
-</div>
-<p class="foot">登录或注册完成后，请返回本页继续授权。</p>
-{{end}}
-</main>
-</body>
-</html>`))
+//go:embed desktop_authorization.html
+var desktopAuthorizationHTML string
+
+var desktopAuthorizationPage = template.Must(template.New("desktop-authorization").Parse(desktopAuthorizationHTML))
 
 // desktopConsentView 仅供授权页展示，不将账号名作为表单身份凭据。
 type desktopConsentView struct {
-	Username, DisplayName, Initial, SystemName, AuthorizePath, RefreshPath string
-	Authorization                                                          desktopAuthorization
-	Denied, CanvasBilling                                                  bool
+	Username, DisplayName, Initial, SystemName, AuthorizePath, SignInPath, RefreshPath string
+	Authorization                                                                      desktopAuthorization
+	Denied, CanvasBilling                                                              bool
 }
 
 // DesktopAuthorize 显示原生网页登录和手动授权页。GET 不签发授权码，不改变网页会话。
@@ -249,7 +163,7 @@ func DesktopAuthorize(c *gin.Context) {
 		return
 	}
 	// Chromium 会在表单提交后的 303 跳转继续检查策略，只放行本次校验过的回环地址。
-	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' "+a.RedirectURI+"; frame-ancestors 'none'; base-uri 'none'")
+	c.Header("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self' "+a.RedirectURI+"; frame-ancestors 'none'; base-uri 'none'")
 	// 局域网 HTTP 表单可能没有 Sec-Fetch-Site。保留同源 POST 的 Origin，同时禁止向回环回调披露来路。
 	c.Header("Referrer-Policy", "same-origin")
 	var username, displayName, initial string
@@ -284,11 +198,18 @@ func DesktopAuthorize(c *gin.Context) {
 	common.OptionMapRWMutex.RLock()
 	systemName := common.SystemName
 	common.OptionMapRWMutex.RUnlock()
+	// 官网默认展示 PLAVO，保留部署方单独配置的站点名称。
+	if systemName == "" || systemName == "yunb-creative" {
+		systemName = "PLAVO"
+	}
+	// 只把已校验的六个 GET 参数带回本站。换号成功后重新读取会话，绝不复用上个账号的确认令牌。
+	refreshPath := desktopAuthPath + "?" + c.Request.Form.Encode()
+	signInPath := "/sign-in?" + url.Values{"redirect": {refreshPath}}.Encode()
 	var output strings.Builder
 	err := desktopAuthorizationPage.Execute(&output, desktopConsentView{
 		Username: username, DisplayName: displayName, Initial: initial, CanvasBilling: model.CanvasBillingEnabled(),
 		SystemName:    common.GetEnvOrDefaultString("CREATIVE_SITE_NAME", systemName),
-		AuthorizePath: desktopAuthPath, RefreshPath: desktopAuthPath + "?" + c.Request.Form.Encode(), Authorization: a,
+		AuthorizePath: desktopAuthPath, SignInPath: signInPath, RefreshPath: refreshPath, Authorization: a,
 	})
 	if err != nil {
 		desktopOAuthError(c, http.StatusInternalServerError, "server_error")
@@ -410,6 +331,7 @@ func desktopOAuthError(c *gin.Context, status int, code string) {
 func desktopAuthorizationDenied(c *gin.Context, userID int, stage string) {
 	common.SysLog(fmt.Sprintf("desktop authorization denied user=%d stage=%s", userID, stage))
 	if strings.Contains(c.GetHeader("Accept"), "text/html") {
+		c.Header("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
 		var output strings.Builder
 		if err := desktopAuthorizationPage.Execute(&output, desktopConsentView{Denied: true}); err == nil {
 			c.Data(http.StatusForbidden, "text/html; charset=utf-8", []byte(output.String()))

@@ -45,11 +45,8 @@ import type { AuthFormProps } from '@/features/auth/types'
 import { useStatus } from '@/hooks/use-status'
 import { cn } from '@/lib/utils'
 
-export function SignUpForm({
-  className,
-  redirectTo,
-  ...props
-}: AuthFormProps) {
+/** 提交本地注册并复用登录回跳，保留原有协议和验证要求。 */
+export function SignUpForm({ className, redirectTo, ...props }: AuthFormProps) {
   const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(false)
   const [agreedToLegal, setAgreedToLegal] = useState(false)
@@ -199,7 +196,7 @@ export function SignUpForm({
 
         <Button
           type='submit'
-          className='mt-2 w-full justify-center gap-2'
+          className='pl-auth__primary mt-2'
           disabled={
             isLoading ||
             (requiresLegalConsent && !agreedToLegal) ||

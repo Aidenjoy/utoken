@@ -17,53 +17,73 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
+import { ArrowLeft, Film } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Skeleton } from '@/components/ui/skeleton'
-import { useSystemConfig } from '@/hooks/use-system-config'
+import '@/styles/sign-in.css'
 
 type AuthLayoutProps = {
-  children: React.ReactNode
+  children: ReactNode
+  authorizationPath?: string
 }
 
-export function AuthLayout({ children }: AuthLayoutProps) {
+/** 登录和注册共用官网分镜。桌面授权是独立的服务端页面，返回时必须完整导航。 */
+export function AuthLayout({ children, authorizationPath }: AuthLayoutProps) {
   const { t } = useTranslation()
-  const { systemName, logo, loading } = useSystemConfig()
 
   return (
-    <div className='relative grid h-svh max-w-none'>
-      <Link
-        to='/'
-        className='absolute top-4 left-4 z-10 flex items-center gap-2 transition-opacity hover:opacity-80 sm:top-8 sm:left-8'
-      >
-        <div className='relative h-8 w-8'>
-          {loading ? (
-            <Skeleton className='absolute inset-0 rounded-full' />
-          ) : (
-            <img
-              src={logo}
-              alt={t('Logo')}
-              className='h-8 w-8 rounded-full object-cover'
-            />
-          )}
-        </div>
-        {loading ? (
-          <Skeleton className='h-6 w-24' />
+    <main className='pl-auth'>
+      <link rel='stylesheet' href='/plavo-auth.css' precedence='default' />
+      <header className='pl-auth__header'>
+        <Link
+          to='/'
+          className='pl-auth__brand'
+          aria-label={t('{{name}} home', { name: 'PLAVO' })}
+        >
+          <img src='/plavo-logo.svg' width={32} height={32} alt='' />
+          PLAVO
+        </Link>
+        {authorizationPath ? (
+          <a href={authorizationPath} className='pl-auth__back'>
+            <ArrowLeft aria-hidden size={16} />
+            {t('Back to authorization')}
+          </a>
         ) : (
-          <h1 className='text-xl font-medium'>{systemName}</h1>
-        )}
-      </Link>
-      <div className='container flex items-center pt-16 sm:pt-0'>
-        <div className='mx-auto flex w-full flex-col justify-center space-y-2 px-4 py-8 sm:w-[480px] sm:p-8'>
-          {children}
-          <Link
-            to='/about'
-            className='text-muted-foreground hover:text-primary mt-4 self-center text-xs underline underline-offset-4'
-          >
-            {t('Open source licenses')}
+          <Link to='/' className='pl-auth__back'>
+            <ArrowLeft aria-hidden size={16} />
+            {t('Back to home')}
           </Link>
-        </div>
-      </div>
-    </div>
+        )}
+      </header>
+
+      <aside className='pl-auth__film' aria-label={t('Storyboard')}>
+        <p className='pl-auth__film-title'>{t('Beyond the Stars')}</p>
+        {['01', '02', '03'].map((number) => {
+          const shot = t('Shot {{number}} of {{count}}', {
+            replace: { number, count: '03' },
+          })
+          return (
+            <label className='pl-auth__shot' key={number}>
+              <input
+                type='radio'
+                name='shot'
+                defaultChecked={number === '01'}
+                aria-label={shot}
+              />
+              <span className='pl-auth__frame' />
+              <span className='pl-auth__thumbnail' />
+              <span className='pl-auth__counter' aria-hidden>
+                <Film size={15} />
+                {shot}
+              </span>
+            </label>
+          )
+        })}
+      </aside>
+      <section className='pl-auth__panel'>
+        <div className='pl-auth__content'>{children}</div>
+      </section>
+    </main>
   )
 }
