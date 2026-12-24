@@ -5800,6 +5800,7 @@ paths:
                 - $ref: '#/components/schemas/VideoResult'
                 - $ref: '#/components/schemas/ImageTask'
                 - $ref: '#/components/schemas/ChatResult'
+                - $ref: '#/components/schemas/ResponsesResult'
               examples:
                 done:
                   value:
@@ -9738,6 +9739,61 @@ paths:
           $ref: '#/components/responses/ModelAuthFailure'
       x-frontend-task: U19–20
       x-readiness: 已开发，可联调
+  /v1/responses:
+    post:
+      tags: [模型与计费]
+      summary: 【已开发，可联调】宿主提交 Responses 文本与流式回复
+      operationId: postVResponses
+      description: U19–20。受管渠道转为一次 Chat 调用，失败不自动重发。权限与计费同 /v1/chat/completions，原站账号使用本人原站余额，本站受管计费使用积分。个人服务沿用原生协议。
+      security:
+      - ModelKey: []
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        description: 本站积分计费时必传，1–180 字节，首尾无空白。同键重查须保留原路径、参数和项目名，已完成流不可回放。
+        schema: {type: string, minLength: 1, maxLength: 180}
+      - name: X-Canvas-Project
+        in: header
+        description: 项目名按 encodeURIComponent 编码一次，解码后最多 256 字节。
+        schema: {type: string, maxLength: 768}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CanvasResponses'
+            example: {model: deepseek-v4.1-flash, input: 请回复 OK, max_output_tokens: 1024}
+      responses:
+        '200':
+          description: 非流式从 output[].content[].text 读取正文。保存 X-Task-Id 查询原任务。
+          headers:
+            X-Task-Id:
+              description: 本地任务号
+              schema: {type: string, pattern: '^yh_[1-9][0-9]*$'}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResponsesResult'
+            text/event-stream:
+              schema:
+                type: string
+                description: 拼接 response.output_text.delta 的 delta。response.completed 表示完成，response.incomplete 表示输出截断。
+        '202': {$ref: '#/components/responses/Generation202'}
+        '400': {$ref: '#/components/responses/Generation400'}
+        '401': {$ref: '#/components/responses/Generation401'}
+        '402': {$ref: '#/components/responses/Generation402'}
+        '403': {$ref: '#/components/responses/Generation403'}
+        '409': {$ref: '#/components/responses/Chat409'}
+        '410': {$ref: '#/components/responses/Generation410'}
+        '413': {description: 请求过大}
+        '422': {$ref: '#/components/responses/Generation422'}
+        '429': {$ref: '#/components/responses/Generation429'}
+        '500': {$ref: '#/components/responses/ModelAuthFailure'}
+        '502': {$ref: '#/components/responses/Generation502'}
+        '503': {$ref: '#/components/responses/Generation503'}
+        '504': {$ref: '#/components/responses/ModelTimeout'}
+      x-frontend-task: U19–20
+      x-readiness: 已开发，可联调
   /pg/images/generations:
     post:
       tags:
@@ -11714,6 +11770,74 @@ components:
           - batch_size
         - required:
           - num_images
+    CanvasResponses:
+      type: object
+      description: 受管渠道只接受无状态输入。多轮传入历史消息，禁用工具、存储和账号资源引用。
+      required: [model, input]
+      additionalProperties: false
+      properties:
+        model: {type: string, minLength: 1, maxLength: 255}
+        input:
+          oneOf:
+          - {type: string, pattern: '\S'}
+          - type: array
+            minItems: 1
+            items:
+              type: object
+              required: [role, content]
+              additionalProperties: false
+              properties:
+                type: {type: string, enum: [message]}
+                role: {type: string, enum: [user, system, assistant, developer]}
+                content:
+                  oneOf:
+                  - {type: string, pattern: '\S'}
+                  - type: array
+                    minItems: 1
+                    items:
+                      type: object
+                      description: 文本用 text，图片用 image_url，视频用 video_url。媒体仅接受 HTTP(S) 或对应类型的 Base64 数据 URL。
+                      required: [type]
+                      maxProperties: 2
+                      oneOf:
+                      - {required: [text], properties: {type: {enum: [input_text, output_text]}}}
+                      - {required: [image_url], properties: {type: {enum: [input_image]}}}
+                      - {required: [video_url], properties: {type: {enum: [input_video]}}}
+                      properties:
+                        type: {type: string}
+                        text: {type: string}
+                        image_url: {type: string}
+                        video_url: {type: string}
+        instructions: {type: string}
+        stream: {type: boolean, default: false}
+        max_output_tokens: {type: integer, minimum: 1, maximum: 1073741823}
+        temperature: {type: number, minimum: 0, maximum: 2}
+        top_p: {type: number, minimum: 0, maximum: 1}
+        store: {type: boolean, enum: [false]}
+        reasoning:
+          type: object
+          required: [effort]
+          additionalProperties: false
+          properties:
+            effort: {type: string, pattern: '\S'}
+            summary: {type: string, enum: [auto]}
+    ResponsesResult:
+      type: object
+      required: [status, output]
+      properties:
+        status: {type: string, enum: [completed, incomplete]}
+        output:
+          type: array
+          items:
+            type: object
+            properties:
+              content:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    type: {type: string}
+                    text: {type: string}
     ChatResult:
       type: object
       required:
