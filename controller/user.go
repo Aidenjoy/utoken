@@ -79,7 +79,7 @@ func Login(c *gin.Context) {
 		case errors.Is(err, common.ErrUtokenRequire2FA):
 			common.ApiErrorMsg(c, "该账号已开启两步验证，暂无法登录本平台")
 		case errors.Is(err, common.ErrUtokenModelKey):
-			common.ApiErrorMsg(c, "获取原站模型 Key 失败，请稍后重试")
+			common.ApiErrorMsg(c, "无法获取原站通用 Key，请检查 PLAVO Creative 是否可用、是否重名或已达到密钥数量上限")
 		case errors.Is(err, common.ErrUtokenBadResponse):
 			common.ApiErrorMsg(c, "原站登录响应异常，请稍后重试")
 		default:

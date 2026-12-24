@@ -193,7 +193,7 @@ func CompatTokenOrUserAuth() gin.HandlerFunc {
 	}
 }
 
-// CompatTokenAuth 校验本站签发和离线导入的模型 Key，通用任务由下游按真实任务类型复核。
+// CompatTokenAuth 校验本站、原站及离线导入的模型 Key，通用任务由下游按真实任务类型复核。
 func CompatTokenAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !compatAuthenticate(c, "api", 0, 0) {
@@ -226,13 +226,21 @@ func compatScope(c *gin.Context) *model.CompatCredential {
 	return row
 }
 
-// CompatKindAllowed 校验目录、任务和模型的真实能力。旧站空类型兼容所有已支持模态。
+// CompatUtokenKeyID 只返回本次鉴权确认的原站凭证编号，本站签发和离线导入的令牌返回零。
+func CompatUtokenKeyID(c *gin.Context) int {
+	if row := compatScope(c); row != nil && row.IsUtokenModelKey() {
+		return *row.TokenID
+	}
+	return 0
+}
+
+// CompatKindAllowed 校验目录、任务和模型的真实能力。仅旧导入令牌的空类型兼容所有已支持模态。
 func CompatKindAllowed(c *gin.Context, kind string) bool {
 	row := compatScope(c)
 	if row == nil {
 		return false
 	}
-	if row.IsDesktopModelKey() {
+	if row.IsDesktopModelKey() || row.IsUtokenModelKey() {
 		return kind == "text" || kind == "image" || kind == "video"
 	}
 	switch kind {
@@ -267,7 +275,7 @@ func CompatVideoAllowed(c *gin.Context, modelName, resolution string) bool {
 		return false
 	}
 	row := compatScope(c)
-	if row.VideoModel == "" && !row.IsDesktopModelKey() {
+	if row.VideoModel == "" && !row.IsDesktopModelKey() && !row.IsUtokenModelKey() {
 		return true
 	}
 	normalized := strings.ToLower(strings.TrimSpace(resolution))

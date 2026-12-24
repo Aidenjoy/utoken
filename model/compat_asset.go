@@ -110,6 +110,17 @@ func (a *Asset) checkChannelCredential(tx *gorm.DB) error {
 	if a.VideoChannelID() == 0 {
 		return ErrChannelModel
 	}
+	if a.CredentialVersion > maxSiteChannelVersion {
+		// 只复核本地绑定和原站凭证版本，避免持有事务锁时再次访问上游目录。
+		if _, _, err := desktopOwner(tx, a.UserID); err != nil {
+			return ErrUtokenCredential
+		}
+		cfg, _, err := utokenModelConfigOn(tx, a.UserID)
+		if err != nil || cfg.CredentialVersion != a.CredentialVersion {
+			return ErrUtokenCredential
+		}
+		return nil
+	}
 	channel, err := readChannel(lockForUpdate(tx))
 	if err != nil {
 		return err

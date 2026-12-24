@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -15,11 +16,11 @@ import (
 
 // ---------- 原中转站（utoken）登录代理 ----------
 //
-// 创作平台不再持有任何本地口令：登录表单提交的账号密码只转发给原站
+// 原站登录表单提交的账号密码只转发给原站
 // POST /api/user/login 校验。平台既不保存原站密码，也不保存其哈希，
 // 校验失败时直接返回错误，绝不回退本地密码认证。
 
-// UtokenBaseURL 原中转站地址，由环境变量 UTOKEN_BASE_URL 提供，例如 https://utoken.example.com
+// UtokenBaseURL 原中转站地址，由环境变量 UTOKEN_BASE_URL 提供，例如 https://token.yundashi.com
 var UtokenBaseURL string
 
 // CreativeModelBaseURL is the operator-configured inference endpoint.
@@ -37,7 +38,7 @@ const maxUtokenLoginResponseBytes = 1 << 20
 var (
 	// ErrUtokenNotConfigured 未配置 UTOKEN_BASE_URL，无法执行原站校验。
 	ErrUtokenNotConfigured = errors.New("utoken base url is not configured")
-	// ErrUtokenUnreachable 原站不可达、超时或返回 5xx。
+	// ErrUtokenUnreachable 原站不可达、限流、超时或返回 5xx。
 	ErrUtokenUnreachable = errors.New("utoken login service is unavailable")
 	// ErrUtokenRejected 原站明确拒绝该账号密码。
 	ErrUtokenRejected = errors.New("utoken rejected the credentials")
@@ -50,11 +51,12 @@ var (
 // UtokenIdentity 是原站校验通过后返回的最小身份信息。
 // 包含关联本地用户的身份字段和供服务端模型调用使用的凭据。
 type UtokenIdentity struct {
-	UserID      int64
-	Username    string
-	DisplayName string
-	Status      int
-	ModelAPIKey string
+	UserID            int64
+	Username          string
+	DisplayName       string
+	Status            int
+	ModelAPIKey       string `json:"-"`
+	ModelKeyExpiresAt int64  `json:"-"` // 原站 Unix 秒，-1 表示永久有效。
 }
 
 // utokenLoginResponse 对应原站 POST /api/user/login 的响应体。
@@ -95,6 +97,22 @@ func UtokenLoginEndpoint() (string, error) {
 	return parsed.String(), nil
 }
 
+// UtokenModelOrigin 校验原站凭证的签发地址和使用地址。仅本机回环替身可使用 HTTP。
+func UtokenModelOrigin() (string, error) {
+	u, err := url.Parse(strings.TrimSpace(UtokenBaseURL))
+	if err != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+		strings.Trim(u.EscapedPath(), "/") != "" {
+		return "", ErrUtokenNotConfigured
+	}
+	if u.Scheme == "https" && (strings.EqualFold(u.Host, "token.yundashi.com") || strings.EqualFold(u.Host, "token.yundashi.com:443")) {
+		return "https://token.yundashi.com", nil
+	}
+	if (u.Scheme == "http" || u.Scheme == "https") && u.Port() != "" && net.ParseIP(u.Hostname()).IsLoopback() {
+		return u.Scheme + "://" + u.Host, nil
+	}
+	return "", ErrUtokenNotConfigured
+}
+
 // UtokenLogin 把账号密码提交给原站校验，仅在 requestModelKey 为真时附带个人模型凭据。
 //
 // 安全约束：
@@ -102,7 +120,14 @@ func UtokenLoginEndpoint() (string, error) {
 //   - 原站 Cookie 仅用于当次登录流程内签发模型凭据；
 //   - 不在任何日志中输出密码。
 func UtokenLogin(ctx context.Context, username string, password string, requestModelKey bool) (*UtokenIdentity, error) {
-	endpoint, err := UtokenLoginEndpoint()
+	var endpoint string
+	var err error
+	if requestModelKey {
+		endpoint, err = UtokenModelOrigin()
+		endpoint += "/api/user/login"
+	} else {
+		endpoint, err = UtokenLoginEndpoint()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -113,6 +138,10 @@ func UtokenLogin(ctx context.Context, username string, password string, requestM
 		},
 	}
 	if requestModelKey {
+		// 名称检索、首次创建和取回密钥共享一次登录的超时预算。
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, UtokenLoginTimeout)
+		defer cancel()
 		client.Jar, err = cookiejar.New(nil)
 		if err != nil {
 			return nil, ErrUtokenBadResponse
@@ -123,7 +152,7 @@ func UtokenLogin(ctx context.Context, username string, password string, requestM
 		return nil, err
 	}
 	if requestModelKey && identity.Status == UserStatusEnabled {
-		identity.ModelAPIKey, err = utokenModelKey(ctx, client, endpoint, identity.UserID)
+		identity.ModelAPIKey, identity.ModelKeyExpiresAt, err = utokenModelKey(ctx, client, endpoint, identity.UserID)
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +187,7 @@ func verifyUtokenCredentials(ctx context.Context, client *http.Client, endpoint,
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
 		return nil, ErrUtokenRejected
-	case resp.StatusCode >= http.StatusInternalServerError:
+	case resp.StatusCode == http.StatusTooManyRequests, resp.StatusCode >= http.StatusInternalServerError:
 		return nil, fmt.Errorf("%w: status %d", ErrUtokenUnreachable, resp.StatusCode)
 	case resp.StatusCode != http.StatusOK:
 		return nil, fmt.Errorf("%w: status %d", ErrUtokenBadResponse, resp.StatusCode)

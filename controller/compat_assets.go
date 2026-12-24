@@ -63,20 +63,22 @@ func compatVideoAssetService(c *gin.Context) (modelclient.Config, bool) {
 		return modelclient.Config{}, false
 	}
 	scope := middleware.CompatServiceID(c)
-	channel, err := model.ReadChannel(c.Request.Context())
-	if err != nil {
-		relayAssetJSON(c, 1, "video service unavailable", nil)
-		return modelclient.Config{}, false
-	}
-	if channel.Managed() && scope == "" {
-		scope = strconv.Itoa(model.ChannelServiceID)
+	if scope == "" {
+		channel, err := model.ReadChannel(c.Request.Context())
+		if err != nil {
+			relayAssetJSON(c, 1, "video service unavailable", nil)
+			return modelclient.Config{}, false
+		}
+		if channel.Managed() {
+			scope = strconv.Itoa(model.ChannelServiceID)
+		}
 	}
 	id, err := strconv.Atoi(scope)
 	if err != nil || id <= 0 {
 		relayAssetJSON(c, 1, "video service binding required", nil)
 		return modelclient.Config{}, false
 	}
-	cfg, err := model.CreativeModelServiceConfig(c.GetInt("id"), id)
+	cfg, err := model.CompatChannelConfig(c.Request.Context(), c.GetInt("id"), id, middleware.CompatUtokenKeyID(c), modelclient.CategoryVideo, "")
 	if err != nil || !modelclient.CompatEndpoint(cfg.BaseURL) ||
 		cfg.ServiceID == model.ChannelServiceID && !middleware.CompatModelAllowed(c, cfg.Model) {
 		relayAssetJSON(c, 1, "video service unavailable", nil)

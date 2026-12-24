@@ -36,6 +36,22 @@ func CanvasPrice(action string) gin.HandlerFunc {
 		ctx, uid := c.Request.Context(), c.GetInt("id")
 		var result any
 		var err error
+		// 本人原站模型不展示本站积分报价。仍可查询升级前已结算或冻结的历史账单。
+		if action == "rates" || action == "quote" {
+			upstream, e := model.UsesUtokenModels(ctx, uid)
+			if e != nil {
+				canvasError(c, e)
+				return
+			}
+			if upstream {
+				if action == "rates" {
+					common.ApiSuccess(c, model.CanvasRates{Items: []model.CanvasRate{}})
+				} else {
+					c.JSON(422, gin.H{"success": false, "code": "PRICE_UNAVAILABLE", "message": "原站账号按原站余额结算，无需试算画布积分"})
+				}
+				return
+			}
+		}
 		switch action {
 		case "pricing":
 			result, err = model.ReadCanvasPricing(ctx)
