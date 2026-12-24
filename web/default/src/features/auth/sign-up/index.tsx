@@ -40,7 +40,7 @@ export function SignUp() {
         {t('Already have an account?')}{' '}
         <Link
           to='/sign-in'
-          search={{ redirect, provider: 'local' }}
+          search={{ redirect }}
           className='text-primary font-semibold underline-offset-4 hover:underline'
         >
           {t('Sign in')}

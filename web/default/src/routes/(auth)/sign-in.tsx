@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
-import { z } from 'zod'
 
 import { authSearchSchema } from '@/features/auth/constants'
 import { getDesktopAuthorizationPath } from '@/features/auth/lib/desktop-authorization'
@@ -28,9 +27,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 export const Route = createFileRoute('/(auth)/sign-in')({
   component: SignIn,
-  validateSearch: authSearchSchema.extend({
-    provider: z.literal('local').optional(),
-  }),
+  validateSearch: authSearchSchema,
   beforeLoad: async ({ search }) => {
     rememberInvite(search.invite)
     const { auth } = useAuthStore.getState()
