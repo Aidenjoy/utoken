@@ -153,3 +153,15 @@ func utokenModelConfigOn(tx *gorm.DB, userID int) (modelclient.Config, CompatCre
 	cfg = modelclient.Config{ServiceID: ChannelServiceID, CredentialVersion: int(row.ID), BaseURL: origin, APIKey: "sk-" + secret.Key}
 	return cfg, row, nil
 }
+
+// DesktopWalletKey 按已授权的两端用户编号读取本人当前通用 Key，拒绝改绑后沿用旧授权。
+func DesktopWalletKey(ctx context.Context, userID int, upstreamID int64) (string, error) {
+	cfg, row, err := utokenModelConfigOn(compatDB().WithContext(ctx), userID)
+	if err != nil {
+		return "", err
+	}
+	if upstreamID <= 0 || row.UtokenUserID != upstreamID {
+		return "", common.ErrUtokenModelKey
+	}
+	return cfg.APIKey, nil
+}

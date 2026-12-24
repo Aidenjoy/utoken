@@ -53,8 +53,27 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [access_token, token_type, expires_in, user]
+                required: [access_token, token_type, expires_in, user, points, frozen_points, utoken_balance]
                 properties:
+                  points:
+                    type: integer
+                    format: int64
+                    nullable: true
+                    description: 本站可用积分，查询异常为 null。用登录令牌 GET /api/desktop-auth/balance 刷新，在 data 中读取同名字段。
+                  frozen_points:
+                    type: integer
+                    format: int64
+                    nullable: true
+                    description: 本站冻结积分，查询异常为 null。
+                  utoken_balance:
+                    type: number
+                    format: double
+                    nullable: true
+                    description: 原站钱包实时余额，独立本地账号或查询失败为 null。刷新接口旧字段 wallet_balance 仍表示本站积分。
+                  utoken_quota_display_type:
+                    type: string
+                    enum: [USD, CNY, TOKENS, CUSTOM]
+                    description: 原站钱包展示单位，仅原站余额可用时返回。
                   access_token:
                     type: string
                     description: 登录令牌，仅用于桌面会话及账号接口。
@@ -86,6 +105,10 @@ paths:
                     expires_in: 7776000
                     user: {id: 42, username: utoken_356, display_name: 演示, role: 1, status: 1, group: ''}
                     api_key: sk-<本人原站通用密钥>
+                    points: 120
+                    frozen_points: 10
+                    utoken_balance: 36.5
+                    utoken_quota_display_type: CNY
                 available:
                   summary: 独立本地账号已配置模型
                   value:
@@ -94,6 +117,9 @@ paths:
                     expires_in: 7776000
                     user: {id: 42, username: demo, display_name: 演示, role: 1, status: 1, group: ''}
                     api_key: sk-<本站用户通用密钥>
+                    points: 120
+                    frozen_points: 0
+                    utoken_balance: null
                 sessionOnly:
                   summary: 独立本地账号当前无模型密钥
                   value:
@@ -101,6 +127,9 @@ paths:
                     token_type: Bearer
                     expires_in: 7776000
                     user: {id: 42, username: demo, display_name: 演示, role: 1, status: 1, group: ''}
+                    points: 120
+                    frozen_points: 0
+                    utoken_balance: null
         '400':
           description: 参数错误或授权码过期、已用、与挑战或回调不匹配。
           content:

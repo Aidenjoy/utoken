@@ -50,8 +50,9 @@ type desktopAuthorization struct {
 	CSRF, Decision                          string
 }
 
-// desktopTokenView 只在成功换码时返回桌面身份和用户专属模型密钥。
+// desktopTokenView 在成功换码时返回桌面身份、用户专属模型密钥和两种独立余额。
 type desktopTokenView struct {
+	desktopBalances
 	AccessToken string            `json:"access_token"`
 	TokenType   string            `json:"token_type"`
 	ExpiresIn   int               `json:"expires_in"`
@@ -280,7 +281,7 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 	c.Redirect(http.StatusSeeOther, a.RedirectURI+"?"+params.Encode())
 }
 
-// DesktopExchange 根据 PKCE 验证串兑换桌面 Bearer、普通用户身份和已授权的本人模型密钥。
+// DesktopExchange 根据 PKCE 验证串兑换本人桌面凭证和身份，换码成功后附带可用积分和原站余额。
 func DesktopExchange(c *gin.Context) {
 	// 步骤1。严格限定参数及授权类型，拒绝回调地址替换或非 PKCE 请求。
 	v, ok := desktopParameters(c, 5)
@@ -294,7 +295,7 @@ func DesktopExchange(c *gin.Context) {
 	hash := sha256.Sum256([]byte(v.Get("code_verifier")))
 	token := desktopRandom()
 	now := time.Now().Unix()
-	user, key, err := model.ExchangeDesktopAuthCode(model.CompatDigest(desktopGrantScope()+":"+v.Get("code")), desktopClientID, v.Get("redirect_uri"),
+	grant, err := model.ExchangeDesktopAuthCode(model.CompatDigest(desktopGrantScope()+":"+v.Get("code")), desktopClientID, v.Get("redirect_uri"),
 		base64.RawURLEncoding.EncodeToString(hash[:]), now, model.CompatDigest(token), now+desktopTokenTTL)
 	if errors.Is(err, common.ErrUtokenModelKey) {
 		common.SysLog("desktop token exchange denied stage=utoken_key_unavailable")
@@ -305,16 +306,19 @@ func DesktopExchange(c *gin.Context) {
 		desktopOAuthError(c, http.StatusBadRequest, "invalid_grant")
 		return
 	}
-	if err != nil || user == nil {
+	if err != nil || grant == nil || grant.User == nil {
 		common.SysError("desktop token exchange unavailable")
 		desktopOAuthError(c, http.StatusInternalServerError, "server_error")
 		return
 	}
-	// 步骤3。仅记录签发结果，不记录授权码、密钥、摘要或令牌。
-	common.SysLog(fmt.Sprintf("desktop authorization user=%d model_key=%t", user.Id, key != ""))
+	// 步骤3。换码提交后再查余额，不持有用户行锁访问原站，不记录授权材料和余额。
+	user := grant.User
+	common.SysLog(fmt.Sprintf("desktop authorization user=%d model_key=%t", user.Id, grant.APIKey != ""))
+	balances := readDesktopBalances(c.Request.Context(), user.Id, grant.UtokenUserID, grant.APIKey)
 	c.JSON(http.StatusOK, desktopTokenView{
-		AccessToken: token, TokenType: "Bearer", ExpiresIn: desktopTokenTTL,
-		User: desktopUserView(user.Id, user.Username, user.DisplayName), APIKey: key,
+		desktopBalances: balances,
+		AccessToken:     token, TokenType: "Bearer", ExpiresIn: desktopTokenTTL,
+		User: desktopUserView(user.Id, user.Username, user.DisplayName), APIKey: grant.APIKey,
 	})
 }
 

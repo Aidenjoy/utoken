@@ -112,19 +112,26 @@ func CreateDesktopAuthCode(code *DesktopAuthCode, now int64) error {
 	}))
 }
 
-// ExchangeDesktopAuthCode 原子核销 PKCE 授权码，按已确认的账号来源返回本人模型 Key。
-func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, now int64, tokenDigest string, expiresAt int64) (*User, string, error) {
+// DesktopGrant 保存同一次换码确认的身份和凭据。仅原站授权有 UtokenUserID，不能根据有无 Key 判断来源。
+type DesktopGrant struct {
+	User         *User  `json:"-"`
+	APIKey       string `json:"-"`
+	UtokenUserID int64  `json:"-"`
+}
+
+// ExchangeDesktopAuthCode 原子核销 PKCE 授权码，返回同一授权下的本地用户、模型 Key 和原站身份。
+func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, now int64, tokenDigest string, expiresAt int64) (*DesktopGrant, error) {
 	if !desktopDigestValid(digest) || !desktopDigestValid(tokenDigest) || digest == tokenDigest || expiresAt <= now || expiresAt > now+90*86400 {
-		return nil, "", ErrInvalidCredentials
+		return nil, ErrInvalidCredentials
 	}
 	// 步骤1。仅按摘要定位，逐字节核对绑定值，避免依赖数据库不区分大小写的排序规则。
 	var code DesktopAuthCode
 	if err := compatDB().Where("digest = ? AND deleted = 0 AND expires_at > ?", digest, now).Take(&code).Error; err != nil {
-		return nil, "", desktopAuthError(err)
+		return nil, desktopAuthError(err)
 	}
 	if code.Digest != digest || code.ClientID != clientID || code.RedirectURI != redirectURI ||
 		subtle.ConstantTimeCompare([]byte(code.Challenge), []byte(challenge)) != 1 {
-		return nil, "", ErrInvalidCredentials
+		return nil, ErrInvalidCredentials
 	}
 
 	var account *User
@@ -170,9 +177,9 @@ func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, no
 		return err
 	})
 	if err != nil {
-		return nil, "", desktopAuthError(err)
+		return nil, desktopAuthError(err)
 	}
-	return account, key, nil
+	return &DesktopGrant{User: account, APIKey: key, UtokenUserID: code.UtokenUserID}, nil
 }
 
 // RevokeDesktopCredential 仅撤销本人桌面授权，Bearer 与派生 Cookie 均依赖该行的有效性。

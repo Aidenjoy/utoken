@@ -105,6 +105,10 @@ func compatAuthenticate(c *gin.Context, kind string, credentialID int64, owner i
 	// 桌面派生 Cookie 不携带可自行修改的权限，工作台每次按原授权记录判断是否允许扣分。
 	if kind == "desktop" {
 		c.Set("desktop_canvas_consent", identity.CreativeSession && identity.AllowPoints)
+		// 历史桌面凭证也可能有绑定，只允许已授权本人原站 Key 的会话查询原站钱包。
+		if identity.CreativeSession && identity.UtokenUserID > 0 {
+			c.Set("desktop_utoken_user_id", identity.UtokenUserID)
+		}
 	}
 	// 步骤3。上下文不注入密钥，不继承原站管理员或本地运营角色。
 	c.Set("id", identity.UserID)
