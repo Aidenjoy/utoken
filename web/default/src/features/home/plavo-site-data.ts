@@ -91,7 +91,7 @@ export const DEFAULT_CANVAS_PRESET: CanvasStagePreset = {
       y: 8,
       width: 26,
       accent: '#004BFF',
-      image: '/plavo-canvas/shot-scene.webp',
+      image: '/plavo-canvas/poster-cyber.jpg',
       meta: '2048×1152 · 首帧',
       params: [
         { label: '分辨率', value: '2048 × 1152' },

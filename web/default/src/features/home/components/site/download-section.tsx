@@ -16,16 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Download, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { PlatformCard } from '../download/platform-card'
+import { AppleIcon, WindowsIcon } from '../download/platform-icon'
 import {
   DOWNLOAD_TARGETS,
   type DownloadEntry,
   type DownloadTargetKey,
 } from '../download/platforms'
 import { DOWNLOAD_SECTION, INSTALL_TIPS } from './content'
-import { Reveal } from './reveal'
 
 type DownloadSectionProps = {
   /** /downloads.json 解析结果，按平台键索引 */
@@ -36,43 +36,115 @@ type DownloadSectionProps = {
   detected: DownloadTargetKey | null
 }
 
-/** 客户端下载区：三平台卡片 + 安装提示。 */
+/** PLAVO 自包含桌面客户端下载区（完全独立于 long-page.css / .yh-*） */
 export function DownloadSection(props: DownloadSectionProps) {
   const { t } = useTranslation()
   const { byKey, isSettled, detected } = props
 
   return (
-    <section id='downloads' className='yh-download'>
-      <div className='yh-container'>
-        <Reveal className='yh-download__head'>
-          <h2 className='yh-download__title'>
-            <span className='yh-download__slash' aria-hidden='true' />
+    <section id='downloads' className='plavo-dl'>
+      <div className='plavo-container'>
+        <div className='plavo-dl__head'>
+          <h2 className='plavo-dl__title'>
+            <span className='plavo-dl__slash' aria-hidden='true' />
             {t(DOWNLOAD_SECTION.title, { name: 'PLAVO' })}
-            <span className='yh-download__slash' aria-hidden='true' />
+            <span className='plavo-dl__slash' aria-hidden='true' />
           </h2>
-          <p className='yh-download__sub'>{t(DOWNLOAD_SECTION.subtitle)}</p>
-        </Reveal>
-
-        <div className='yh-download__grid'>
-          {DOWNLOAD_TARGETS.map((target, index) => (
-            <Reveal key={target.key} delay={index * 90}>
-              <PlatformCard
-                target={target}
-                entry={byKey[target.key]}
-                recommended={detected === target.key}
-                isSettled={isSettled}
-              />
-            </Reveal>
-          ))}
+          <p className='plavo-dl__sub'>{t(DOWNLOAD_SECTION.subtitle)}</p>
         </div>
 
-        <Reveal delay={120}>
-          <div id='install-guide' className='yh-tips'>
-            {INSTALL_TIPS.map((tip) => (
-              <p key={tip}>{t(tip)}</p>
-            ))}
-          </div>
-        </Reveal>
+        <div className='plavo-dl__grid'>
+          {DOWNLOAD_TARGETS.map((target) => {
+            const entry = byKey[target.key]
+            const available = Boolean(entry?.url)
+            const recommended = detected === target.key && available
+            const isWindows = target.key === 'windows-x64'
+            const metaParts = [
+              entry?.version ? `v${entry.version}` : '',
+              entry?.size ?? '',
+              entry?.updatedAt
+                ? t('Updated {{date}}', { date: entry.updatedAt })
+                : '',
+            ].filter(Boolean)
+
+            let metaText = `${t(target.format)} · ${t('Reading installer details')}`
+            if (available) {
+              metaText = metaParts.join(' · ')
+            } else if (isSettled) {
+              metaText = `${t(target.format)} · ${t('Not yet released')}`
+            }
+
+            return (
+              <div
+                key={target.key}
+                className={
+                  recommended
+                    ? 'plavo-dl__card plavo-dl__card--recommended'
+                    : 'plavo-dl__card'
+                }
+              >
+                <div className='plavo-dl__card-head'>
+                  <span className='plavo-dl__icon'>
+                    {isWindows ? (
+                      <WindowsIcon className='size-5' />
+                    ) : (
+                      <AppleIcon className='size-5' />
+                    )}
+                  </span>
+                  <div className='min-w-0'>
+                    <h3 className='plavo-dl__card-title'>{t(target.title)}</h3>
+                    <p className='plavo-dl__card-sub'>{t(target.subtitle)}</p>
+                  </div>
+                </div>
+
+                {recommended ? (
+                  <span className='plavo-dl__badge'>
+                    <Sparkles width={14} height={14} />
+                    <span>{t('Recommended for you')}</span>
+                  </span>
+                ) : null}
+
+                <p className='plavo-dl__meta'>{metaText}</p>
+
+                <div className='plavo-dl__action'>
+                  {available && entry?.url ? (
+                    <a
+                      href={entry.url}
+                      download
+                      rel='noopener noreferrer'
+                      className={
+                        recommended
+                          ? 'plavo-dl__btn plavo-dl__btn--primary'
+                          : 'plavo-dl__btn'
+                      }
+                    >
+                      <Download width={16} height={16} />
+                      <span>{t('Download now')}</span>
+                    </a>
+                  ) : (
+                    <button
+                      type='button'
+                      disabled
+                      className='plavo-dl__btn plavo-dl__btn--disabled'
+                    >
+                      <span>
+                        {isSettled
+                          ? t('Not yet released')
+                          : t('Reading installer details')}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        <div id='install-guide' className='plavo-dl__tips'>
+          {INSTALL_TIPS.map((tip) => (
+            <p key={tip}>{t(tip)}</p>
+          ))}
+        </div>
       </div>
     </section>
   )
