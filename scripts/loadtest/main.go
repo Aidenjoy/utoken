@@ -42,6 +42,7 @@ type run struct {
 	port, busy, cap                      int
 	active, conns, requests, in, out     atomic.Int64
 	control                              *http.Client
+	drain                                drainGuard
 	children, nodes                      []*child
 	mock                                 *child
 	redis                                *redis.Client
@@ -150,7 +151,10 @@ func execute(o Options) (err error) {
 		return e
 	}
 	r.s = Summary{Thresholds: cfg.Limits, RunID: r.id, Started: r.start.Format(time.RFC3339), Branch: git("branch", "--show-current"), Commit: git("rev-parse", "HEAD"), Mode: "安全", Topology: "本地单实例", Directory: dir, Safety: cfg.Safety, Mix: cfg.Mix, Costs: cfg.Costs, MockConfig: cfg.Mock, Rate: cfg.Rate}
-	if o.Quick {
+	if o.Capacity {
+		r.s.Mode = "单机容量"
+		r.s.Search = &CapacitySearch{}
+	} else if o.Quick {
 		r.s.Mode = "快速"
 	} else if o.Full {
 		r.s.Mode = "完整"
@@ -193,12 +197,21 @@ func execute(o Options) (err error) {
 		err = errors.Join(err, cleanup)
 		r.s.Finished = time.Now().Format(time.RFC3339)
 		r.s.Stop = "计划完成，未继续加压"
+		if o.Capacity && r.s.Search.Reason != "" {
+			r.s.Stop = r.s.Search.Reason
+			if st, ok := r.s.confirmed(); ok {
+				r.s.Stop = fmt.Sprintf("%d 并发复测通过。%s", st.Concurrency, r.s.Stop)
+			}
+		}
 		if err != nil {
 			r.s.Stop = err.Error()
 		}
 		if e := writeReports(r.s); e != nil {
 			err = errors.Join(err, e)
 			return
+		}
+		if o.Capacity {
+			fmt.Println(r.s.capacityVerdict())
 		}
 		fmt.Println("报告", filepath.Join(dir, "report.html"))
 	}()
@@ -320,7 +333,14 @@ func (r *run) preflight() error {
 	if r.s.Commit == "" {
 		r.s.Limits = append(r.s.Limits, "部署目录无法读取 Git 版本。")
 	}
-	conn, e := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", r.port), 300*time.Millisecond)
+	addr := fmt.Sprintf("127.0.0.1:%d", r.port)
+	var conn net.Conn
+	if r.opt.Capacity && runtime.GOOS == "linux" {
+		r.drain.port = r.port
+		conn, e = r.drain.dialProbe(r.ctx, "tcp4", addr)
+	} else {
+		conn, e = net.DialTimeout("tcp4", addr, 300*time.Millisecond)
+	}
 	if e == nil {
 		conn.Close()
 		if e = r.health(); e != nil {
@@ -374,13 +394,17 @@ func (r *run) preflight() error {
 	}
 	// 按当前余量、文件描述符、单请求文件内存与并发上限取小值。
 	r.cap = r.cfg.Limits.Max
-	if !r.opt.Full || r.port != 0 {
+	if r.opt.Capacity {
+		if err := r.verifyDrain(); err != nil {
+			return err
+		}
+	} else if !r.opt.Full || r.port != 0 {
 		r.cap = min(r.cap, 10)
 	}
 	if r.opt.Quick {
 		r.cap = min(r.cap, 3)
 	}
-	if r.s.SharedHost {
+	if r.s.SharedHost && !r.opt.Capacity {
 		r.cap = min(r.cap, 4)
 		r.s.Limits = append(r.s.Limits, "共享主机保护生效，最大并发 4，每名虚拟用户每秒最多发起 10 次业务。该限速下的吞吐量不能用于推断服务极限。")
 	}
@@ -394,6 +418,9 @@ func (r *run) preflight() error {
 	r.cap = min(r.cap, int(v.Available/8)/((1<<20)+r.cfg.Mock.FileBytes*12), int(r.cfg.Limits.ToolRSS*(1<<19))/(r.cfg.Mock.FileBytes*8))
 	if r.cap < 1 {
 		return errors.New("资源预算不足以运行一个隔离请求")
+	}
+	if r.opt.Capacity {
+		r.s.Search.Budget = r.cap
 	}
 	r.s.Environment = append(r.s.Environment, fmt.Sprintf("基线 CPU %.1f%%、内存 %.1f%%，本次并发上限 %d，单请求截止 %s。", cpu, used, r.cap, r.cfg.Timeout))
 	fmt.Println(r.s.Environment[len(r.s.Environment)-1])

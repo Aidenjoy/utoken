@@ -291,6 +291,9 @@ func (p reportPage) markdown(brief bool) []byte {
 	title, sections := "压力测试报告", p.Sections
 	if brief {
 		title, sections = "容量与预算简报", p.Brief
+		if p.Mode == "单机容量" {
+			title = "单机容量测试简报"
+		}
 	}
 	fmt.Fprintf(&out, "# UToken %s\n\n- %s 至 %s\n- %s · %s\n- 结束原因 %s\n\n", title, p.Started, p.Finished, p.Mode, p.Topology, html.EscapeString(p.Stop))
 	for _, section := range sections {

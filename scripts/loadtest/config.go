@@ -56,8 +56,8 @@ type Limits struct {
 
 // Options 为本次运行选择拓扑和时长，不能用参数覆盖白名单。
 type Options struct {
-	Quick, Full, Single, Cluster, Stability, ReportOnly, Peer bool
-	Config, Target, Report                                    string
+	Quick, Full, Single, Cluster, Stability, ReportOnly, Peer, Capacity bool
+	Config, Target, Report                                              string
 }
 
 // parseOptions 校验互斥开关，避免脚本误入高负载模式。
@@ -66,6 +66,7 @@ func parseOptions() (Options, error) {
 	f := flag.NewFlagSet("bash scripts/loadtest/run.sh", flag.ExitOnError)
 	f.BoolVar(&o.Quick, "quick", false, "快速验证全部业务，低并发短阶梯")
 	f.BoolVar(&o.Full, "full", false, "仅对通过隔离校验的专用实例运行配置阶梯")
+	f.BoolVar(&o.Capacity, "capacity", false, "仅在已摘流的单机探测容量，自动升压并复测，保留资源和业务保护")
 	f.BoolVar(&o.Single, "single", false, "仅运行单节点")
 	f.BoolVar(&o.Cluster, "cluster", false, "单节点、双节点对照与摘除节点验证")
 	f.BoolVar(&o.Stability, "stability", false, "按配置持续测试 30m / 1h / 2h / 4h")
@@ -75,6 +76,12 @@ func parseOptions() (Options, error) {
 	f.StringVar(&o.Report, "report", "", "报告目录名")
 	f.BoolVar(&o.Peer, "peer", false, "内部 SSH 隔离节点入口")
 	f.Parse(os.Args[1:])
+	if o.Capacity {
+		if o.Quick || o.Full || o.Cluster || o.ReportOnly || o.Peer || o.Target != "" {
+			return o, errors.New("--capacity 只允许本机单实例，可配合 --config 和 --stability")
+		}
+		o.Single = true
+	}
 	if f.NArg() != 0 || o.Single && o.Cluster || o.Quick && (o.Full || o.Stability) || o.Full && o.Stability || o.Report != "" && !o.ReportOnly {
 		return o, errors.New("参数冲突，请查看 --help")
 	}
@@ -88,6 +95,14 @@ func readConfig(o Options) (Config, error) {
 		Duration: 5 * time.Second, Stability: 30 * time.Minute, Timeout: 15 * time.Second, Users: 8,
 		Safety: 0.7, Redis: "auto", Mock: defaultMock(), Costs: defaultCosts(),
 		Limits: Limits{CPU: 85, Memory: 94, DiskFreeMB: 1024, Pool: 95, RedisMS: 100, Errors: 5, P95MS: 5000, Pending: 100, ToolCPU: 180, ToolRSS: 768, Network: 100, BusinessMS: 1000, Max: 50},
+	}
+	if o.Capacity {
+		// 摘流单机按实测余量逐步提高压力，配置中的上限仍有优先权。
+		c.Duration = 15 * time.Second
+		c.Limits.Max = 10000
+		c.Limits.CPU = 95
+		c.Limits.Errors = 1
+		c.Users = 64
 	}
 	file, err := os.Open(o.Config)
 	if err == nil {
@@ -105,6 +120,9 @@ func readConfig(o Options) (Config, error) {
 	}
 	if err := c.Costs.validate(); err != nil {
 		return c, err
+	}
+	if o.Capacity && (c.Rate != 0 || c.Primary != "" || c.Peer != "" || c.Target != "" || c.NodePort != 0 || c.Mock.ErrorPct != 0) {
+		return c, errors.New("单机容量测试仅允许随机回环端口、固定并发和无故障模拟，请移除 SSH、target、node_port、rate 或故障配置")
 	}
 	if c.Mix == nil {
 		c.Mix = defaultMix

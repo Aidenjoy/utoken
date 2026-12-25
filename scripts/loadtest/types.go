@@ -24,6 +24,7 @@ type Result struct {
 
 // Summary 为可离线重放的脱敏报告输入，速率按秒，延迟按毫秒，比例按百分数。
 type Summary struct {
+	Search                                                                    *CapacitySearch `json:",omitempty"`
 	SharedHost                                                                bool
 	Thresholds                                                                Limits
 	RunID, Started, Finished, Branch, Commit, Mode, Topology, Stop, Directory string
@@ -52,6 +53,8 @@ type Stage struct {
 	Stable                                                                                 bool
 	Reason                                                                                 string
 	Statuses, Nodes, Kinds                                                                 map[string]int
+	HTTPPeak                                                                               int
+	MeanHTTP, MeanActive                                                                   float64
 }
 
 // Sample 同步采集系统、独立进程和共享存储。资源用量负数表示缺测。
@@ -65,6 +68,8 @@ type Sample struct {
 	Processes                                                                                                       []Process
 	MySQLQPS, MySQLTPS                                                                                              float64
 	MySQLConnections, MySQLWaiting, MySQLLong, MySQLLockWait, MySQLSlow, MySQLDeadlocks                             int64
+	HTTPPeak                                                                                                        int
+	HTTPBusyNS                                                                                                      int64
 }
 
 // Process 按实例分开统计，CPU 单核为 100%。

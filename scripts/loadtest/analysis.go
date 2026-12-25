@@ -36,6 +36,15 @@ func (s Summary) measured(topology string) observed {
 	if !s.Isolated || !s.Audit.Passed {
 		return o
 	}
+	if s.Search != nil {
+		// 探测档可能有短时尖峰。扩容及安全折算只采信另行复测的同一档。
+		if st, ok := s.confirmed(); ok && topology == "single" {
+			o.Peak, o.PeakAtQPS, o.QPS = st.Peak, st.Peak, st.QPS
+			o.SafeConcurrency = int(math.Floor(float64(st.Peak) * s.Safety))
+			o.SafeQPS = st.QPS * s.Safety
+		}
+		return o
+	}
 	var prev Stage
 	for _, st := range s.Stages {
 		if st.Topology != topology || (st.Name != "step" && st.Name != "stability") || st.Total == 0 {

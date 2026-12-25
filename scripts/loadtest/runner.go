@@ -101,12 +101,14 @@ type aggregate struct {
 	Stage
 	lat                              histogram
 	first, stream, extra, video      time.Duration
+	busy                             time.Duration
 	ttftCount, extraCount, generated int
 }
 
 // add 核验预期故障后再计成功数，HTTP 状态码保持原样。
 func (a *aggregate) add(x Result) {
 	a.Total++
+	a.busy += x.Duration
 	a.Kinds[x.Kind]++
 
 	if x.Node != "" {
@@ -162,7 +164,7 @@ func (r *run) stage(topology, name string, n int, duration time.Duration, bases 
 	if name == "step" || name == "stability" {
 		a.Rate = r.cfg.Rate
 	}
-	sharedHost := name != "smoke" && r.s.SharedHost
+	sharedHost := name != "smoke" && r.s.SharedHost && !(r.opt.Capacity && r.s.Search.DrainVerified)
 	if sharedHost {
 		a.Rate = min(a.Rate, 10*n)
 	}
@@ -172,9 +174,19 @@ func (r *run) stage(topology, name string, n int, duration time.Duration, bases 
 			mix = append(mix, k)
 		}
 	}
+	firstSample := len(r.s.Samples)
+	if r.opt.Capacity {
+		if err := r.checkDrained(); err != nil {
+			return Stage{}, err
+		}
+		if name != "smoke" {
+			fmt.Printf("开始 %s · 目标并发 %d · 计划 %s\n", name, n, duration)
+		}
+	}
 	start := time.Now()
 	before, retries := r.requests.Load(), r.s.Mock.Retries
 	var peak, seq, drops atomic.Int64
+	var draining atomic.Bool
 	results := make(chan Result, max(64, n*2))
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
@@ -211,7 +223,7 @@ func (r *run) stage(topology, name string, n int, duration time.Duration, bases 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for ctx.Err() == nil {
+			for ctx.Err() == nil && !draining.Load() {
 				if arrivals != nil {
 					if _, ok := <-arrivals; !ok {
 						return
@@ -292,7 +304,8 @@ func (r *run) stage(topology, name string, n int, duration time.Duration, bases 
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	var err error
-	var seen, bad, strikes int
+	var seen, bad, strikes, pressure int
+	nextProgress := 15 * time.Second
 loop:
 	for {
 		select {
@@ -309,6 +322,23 @@ loop:
 				cancel()
 				continue
 			}
+			if r.opt.Capacity && name != "smoke" {
+				m := r.s.Samples[len(r.s.Samples)-1]
+				if elapsed := time.Since(start); elapsed >= nextProgress {
+					fmt.Printf("  已用 %.0f 秒 · 在途 %d · %.2f QPS · 错误 %d · CPU %.1f%% · 内存 %.1f%% · 连接池 %.1f%%\n",
+						elapsed.Seconds(), m.Active, float64(a.Success)/elapsed.Seconds(), a.Errors, m.CPU, m.Memory, m.PeakPool)
+					nextProgress += 15 * time.Second
+				}
+				if m.CPU >= r.cfg.Limits.CPU*0.95 || m.PeakPool >= r.cfg.Limits.Pool*0.95 {
+					pressure++
+				} else {
+					pressure = 0
+				}
+				if (pressure >= 2 || m.PeakPool >= r.cfg.Limits.Pool) && !draining.Swap(true) {
+					// 接近硬保护时先停止新请求，让已预扣的操作有机会完成。
+					a.Reason = fmt.Sprintf("接近资源保护线，CPU %.1f%%，连接池 %.1f%%", m.CPU, m.PeakPool)
+				}
+			}
 			if a.Total > seen {
 				if float64(a.Errors-bad)*100/float64(a.Total-seen) >= r.cfg.Limits.Errors {
 					strikes++
@@ -316,14 +346,22 @@ loop:
 					strikes = 0
 				}
 				seen, bad = a.Total, a.Errors
+				var breached string
 				if strikes >= 2 {
-					err = errors.New("连续两次错误率达到阈值")
-					cancel()
+					breached = "连续两次错误率达到阈值"
 				}
 				if a.Total >= 10 {
 					_, p95, _ := a.lat.quantiles(a.Total)
 					if p95 >= r.cfg.Limits.P95MS {
-						err = fmt.Errorf("P95 %.1f ms 达到保护阈值", p95)
+						breached = fmt.Sprintf("P95 %.1f ms 达到保护阈值", p95)
+					}
+				}
+				if breached != "" {
+					if r.opt.Capacity && name != "smoke" {
+						a.Reason = breached
+						draining.Store(true)
+					} else {
+						err = errors.New(breached)
 						cancel()
 					}
 				}
@@ -345,6 +383,13 @@ loop:
 	wire := client.Transport.(*guardedTransport)
 	a.Statuses, a.HTTPNodes = wire.statuses, wire.nodes
 	a.Peak = int(peak.Load())
+	a.MeanActive = a.busy.Seconds() / a.Seconds
+	var httpBusy time.Duration
+	for _, m := range r.s.Samples[firstSample:] {
+		a.HTTPPeak = max(a.HTTPPeak, m.HTTPPeak)
+		httpBusy += time.Duration(m.HTTPBusyNS)
+	}
+	a.MeanHTTP = httpBusy.Seconds() / a.Seconds
 	a.Retries = r.s.Mock.Retries - retries
 	a.QPS = float64(a.Success) / a.Seconds
 	a.RPS = float64(r.requests.Load()-before) / a.Seconds
@@ -372,12 +417,18 @@ loop:
 		case name == "smoke" && (a.Errors > 0 || a.Total != len(smoke) || r.s.Mock.ChannelSwitches == 0 || r.s.Mock.Uploads == 0 || r.s.Mock.Downloads == 0):
 			err = errors.New("冒烟未通过 " + a.Reason)
 		case a.ErrorPct >= r.cfg.Limits.Errors || a.P95 >= r.cfg.Limits.P95MS:
-			err = fmt.Errorf("阶段未达标，错误率 %.2f%%，P95 %.1f ms %s", a.ErrorPct, a.P95, a.Reason)
+			reason := fmt.Sprintf("阶段未达标，错误率 %.2f%%，P95 %.1f ms %s", a.ErrorPct, a.P95, a.Reason)
+			if r.opt.Capacity && name != "smoke" {
+				a.Reason = reason
+				draining.Store(true)
+			} else {
+				err = errors.New(reason)
+			}
 		case a.Rate > 0 && float64(a.Total) < math.Ceil(duration.Seconds()*float64(a.Rate)*0.95):
 			err = fmt.Errorf("固定到达率未达标，缺失 %d 次调度", drops.Load())
 		}
 	}
-	a.Stable = err == nil
+	a.Stable = err == nil && !draining.Load()
 	if err != nil {
 		a.Reason = err.Error()
 	}
@@ -404,6 +455,9 @@ func (r *run) schedule() error {
 	}
 	if e := r.audit(); e != nil {
 		return e
+	}
+	if r.opt.Capacity {
+		return r.capacitySweep(one)
 	}
 	steps := []int{1, 2, 5, 10}
 	if r.opt.Quick {

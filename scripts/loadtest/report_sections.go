@@ -67,6 +67,45 @@ func (d reportData) page() reportPage {
 		"不同规模的收入、支出和利润见双节点预算表。价格和请求量全部是假设。",
 		fmt.Sprintf("并发和成功 QPS 来自达标样本。安全容量按 %.1f%% 折算，新增节点容量与收益均为预测。", s.Safety*100),
 	}
+	if s.Search != nil {
+		overview.Title = "单机容量测试结果"
+		overview.Notes = []string{s.capacityVerdict()}
+		if !s.Isolated || !s.Audit.Passed {
+			overview.Notes = append(overview.Notes, "隔离或模拟计费证据不足，本轮数据不能用于容量决策。")
+		}
+		if st, ok := s.confirmed(); ok {
+			overview.Title = fmt.Sprintf("单机复测达标 · %d 并发 · %.2f QPS", st.Concurrency, st.QPS)
+			if s.Search.FirstRejected > st.Concurrency {
+				overview.Notes = append(overview.Notes, fmt.Sprintf("升至 %d 并发时触发停止条件。结果只适用于本次负载与保护阈值。", s.Search.FirstRejected))
+			} else {
+				overview.Notes = append(overview.Notes, "未测到更高档位失效，已通过的并发只代表本轮承载下限。")
+			}
+			overview.Notes = append(overview.Notes, fmt.Sprintf("按 %.0f%% 折算，规划参考值为 %d 业务并发、%.2f QPS。两项分别折算，未经线上验证。", 100*s.Safety, c.Single.SafeConcurrency, c.Single.SafeQPS))
+		}
+		var best, highest Stage
+		for _, st := range s.Stages {
+			if st.Name == "step" && st.Stable && st.QPS > best.QPS {
+				best = st
+			}
+			if st.Name == "step" && st.Total > 0 && st.Peak > highest.Peak {
+				highest = st
+			}
+		}
+		if best.QPS > 0 && s.Isolated && s.Audit.Passed {
+			overview.Notes = append(overview.Notes, fmt.Sprintf("最高尝试 %d 业务并发。短时达标阶梯中，%d 并发时吞吐最高，%.2f QPS，持续 %.1f 秒，P95 %.1f ms。", highest.Peak, best.Peak, best.QPS, best.Seconds, best.P95))
+		}
+		if len(s.Environment) > 0 {
+			overview.Notes = append(overview.Notes, s.Environment[0])
+		}
+		for _, line := range s.Environment {
+			if strings.HasPrefix(line, "SQLite ") || strings.HasPrefix(line, "MySQL ") {
+				overview.Notes = append(overview.Notes, fmt.Sprintf("使用独立 %s 和同机模拟上游（%s）。结果不含线上负载均衡、生产数据库或真实模型耗时。", strings.Fields(line)[0], s.MockConfig.Mode))
+			}
+		}
+		observations.Title = "复测结果与安全折算"
+		overview.Tables = []reportTable{observations}
+		brief = overview
+	}
 	scale := reportSection{ID: "scaling", Title: "扩容预测与触发条件", Notes: []string{warning, "建议连续 5 分钟超过已验证安全线时评估扩容。若连接池、Redis、网络或任务队列先达到保护阈值，应先处理共享瓶颈再复测。"}}
 	scale.Notes = append(scale.Notes, c.Assumptions...)
 	forward := reportTable{Title: "假设同规格扩容", Headers: strings.Fields("节点数 预测QPS 每增一台ΔQPS 安全QPS 安全日量 安全月量")}
@@ -112,7 +151,18 @@ func (d reportData) page() reportPage {
 	}}
 	env.Notes = append(env.Notes, s.Environment...)
 	env.Notes = append(env.Notes, s.Limits...)
-	p.Sections = []reportSection{overview, s.requestsSection(), d.resourceSection(), audit, scale, cost, s.history(), env}
+	requests := s.requestsSection()
+	p.Sections = []reportSection{overview, requests, d.resourceSection(), audit, scale, cost, s.history(), env}
+	if s.Search != nil {
+		brief.Notes = append(slices.Clone(brief.Notes),
+			fmt.Sprintf("测试负载为文本 %d%%、流式 %d%%、图片 %d%%、视频 %d%%、音频 %d%%。", s.Mix["text"], s.Mix["sse"], s.Mix["image"], s.Mix["video"], s.Mix["audio"]),
+			fmt.Sprintf("错误率需低于 %.2f%%，P95 低于 %.0f ms。复测的平均在途业务数和成功吞吐量需分别达到目标并发和同档短测吞吐的 90%%。", s.Thresholds.Errors, s.Thresholds.P95MS),
+			audit.Notes[0])
+		if len(c.Evidence) > 0 {
+			brief.Notes = append(brief.Notes, c.Evidence[0])
+		}
+		p.Brief = []reportSection{brief, {Title: "加压过程", Tables: requests.Tables[:2]}}
+	}
 	return p
 }
 
@@ -123,11 +173,12 @@ func (s Summary) requestsSection() reportSection {
 		r.Notes = append(r.Notes, fmt.Sprintf("配置目标为每秒 %d 次。实际调度目标见各阶段到达率列，0 表示固定并发。", s.Rate))
 	}
 	main := reportTable{Title: "阶段吞吐与延迟", Headers: strings.Fields("阶段 并发上限 峰值 到达率 秒 成功/总计 成功率 QPS RPS RPM P50 P95 P99 结果")}
+	inflight := reportTable{Title: "单机实际并发", Headers: strings.Fields("阶段 目标业务并发 平均在途业务 峰值在途业务 平均处理HTTP 峰值处理HTTP")}
 	stream := reportTable{Title: "流式与异步", Headers: strings.Fields("阶段 并发 流式数 首Token Token/s 断流率 轮询次数 视频成功/总数 视频成功率 视频均时 中转开销估计")}
 	errs := reportTable{Title: "传输与重试", Headers: strings.Fields("阶段 并发 HTTP状态分布 错误率 超时率 重试数 传输MiB 场景分布")}
 	balance := reportTable{Title: "双实例首个请求的处理分布", Headers: strings.Fields("阶段 并发 节点1 节点2 节点1占比 判断")}
 	for _, st := range s.Stages {
-		label := map[string]string{"smoke": "冒烟", "single-user": "单用户", "burst": "突发", "step": "阶梯", "stability": "长稳"}[st.Name]
+		label := map[string]string{"smoke": "冒烟", "single-user": "单用户", "burst": "突发", "step": "阶梯", "stability": "长稳", "confirm": "复测"}[st.Name]
 		if label == "" {
 			label = st.Name
 		}
@@ -139,6 +190,9 @@ func (s Summary) requestsSection() reportSection {
 		}
 		if st.Reason != "" {
 			r.Notes = append(r.Notes, fmt.Sprintf("%s，并发 %s。%s", label, n, st.Reason))
+		}
+		if s.Search != nil && st.HTTPPeak > 0 && st.Name != "smoke" {
+			inflight.Rows = append(inflight.Rows, []string{label, n, metric(st.MeanActive), strconv.Itoa(st.Peak), metric(st.MeanHTTP), strconv.Itoa(st.HTTPPeak)})
 		}
 		main.Rows = append(main.Rows, []string{label, n, strconv.Itoa(st.Peak), strconv.Itoa(st.Rate), metric(st.Seconds), fmt.Sprintf("%d/%d", st.Success, st.Total), percentage(st.Success, st.Total), metric(st.QPS), metric(st.RPS), metric(st.RPM), metric(st.P50), metric(st.P95), metric(st.P99), state})
 		stream.Rows = append(stream.Rows, []string{label, n, strconv.Itoa(st.Streams), positive(st.TTFT), positive(st.TokensPerSec), percentage(st.Interrupted, st.Streams), strconv.Itoa(st.Polls), fmt.Sprintf("%d/%d", st.VideoSuccess, st.Videos), percentage(st.VideoSuccess, st.Videos), positive(st.VideoMS), positive(st.Overhead)})
@@ -165,7 +219,7 @@ func (s Summary) requestsSection() reportSection {
 	if len(s.Stages) == 0 {
 		r.Notes = append(r.Notes, "本轮未完成任何请求阶段，请先检查结束原因。")
 	}
-	r.Tables = []reportTable{main, stream, errs, balance}
+	r.Tables = []reportTable{main, inflight, stream, errs, balance}
 	return r
 }
 

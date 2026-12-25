@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -87,9 +88,18 @@ func plot(title, axis string, seriesList ...series) chart {
 // stageCharts 仅连接同拓扑、同业务组成的阶梯，横轴按目标并发上限标定。
 func (s Summary) stageCharts() []chart {
 	var qps, latency []series
+	stages := s.Stages
+	if s.Search != nil {
+		// 二分探测会回到更低的并发，按横轴顺序连线，保留请求表中的实际执行顺序。
+		stages = slices.Clone(stages)
+		slices.SortStableFunc(stages, func(a, b Stage) int { return a.Concurrency - b.Concurrency })
+	}
 	for _, name := range []string{"single", "cluster"} {
 		q, l := series{Label: topologyName(name)}, series{Label: topologyName(name)}
-		for _, st := range s.Stages {
+		if s.Search != nil {
+			q.Label, l.Label = "短测（含未达标档）", "短测（含未达标档）"
+		}
+		for _, st := range stages {
 			if st.Topology != name || (st.Name != "step" && st.Name != "stability") || st.Total == 0 {
 				continue
 			}

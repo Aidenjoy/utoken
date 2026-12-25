@@ -36,8 +36,10 @@ import (
 	"github.com/go-redis/redis/v8"
 )
 
-// NodeStats 连接池和出站计数属于当前节点，任务状态取共享测试库的全量快照。
+// NodeStats 的 HTTP 峰值与累计处理时间只覆盖本节点上一个采样窗口，任务状态来自共享测试库。
 type NodeStats struct {
+	HTTPPeak                                                  int
+	HTTPBusyNS                                                int64
 	DBOpen, DBInUse, DBMax, Pending, Tasks, Completed, Failed int
 	DBWait, Outbound, Blocked                                 int64
 	Audit                                                     Audit
@@ -235,7 +237,8 @@ func nodeHandler(c ChildConfig) (http.Handler, func(bool) (NodeStats, error), er
 	engine.Use(gin.Recovery(), middleware.RequestId(), middleware.I18n(), sessions.Sessions("session", cookie.NewStore([]byte(c.Secret))), ledger.observe)
 	router.SetRelayRouter(engine)
 	router.SetVideoRouter(engine)
-	return engine, ledger.snapshot, nil
+	meter := &gatewayMeter{handler: engine, ledger: ledger}
+	return meter, meter.snapshot, nil
 }
 
 // verifyNodeMySQL 在 InitDB 自动迁移之前只读核验 MySQL 的实际目录、监听状态和库归属。
@@ -294,4 +297,53 @@ func seedNode(c ChildConfig) error {
 		}
 	}
 	return nil
+}
+
+// gatewayMeter 只统计签名校验后交给网关的业务 HTTP 请求，探针与控制请求由外层直接处理。
+type gatewayMeter struct {
+	handler      http.Handler
+	ledger       *nodeLedger
+	mu           sync.Mutex
+	last         time.Time
+	active, peak int
+	busy         time.Duration
+}
+
+// ServeHTTP 记录完整处理区间，包括流式输出、视频轮询和下载，保留原始响应接口。
+func (m *gatewayMeter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	m.changeActive(1)
+	defer m.changeActive(-1)
+	m.handler.ServeHTTP(w, req)
+}
+
+// changeActive 在请求进入或退出时，先按变化前的并发数结算耗时，再更新峰值。
+func (m *gatewayMeter) changeActive(delta int) {
+	m.mu.Lock()
+	m.accrueLocked()
+	m.active += delta
+	m.peak = max(m.peak, m.active)
+	m.mu.Unlock()
+}
+
+// accrueLocked 在锁内按单调时钟积分，跨采样窗口的请求只计入本窗口的时间。
+func (m *gatewayMeter) accrueLocked() {
+	now := time.Now()
+	if m.active > 0 {
+		m.busy += time.Duration(m.active) * now.Sub(m.last)
+	}
+	m.last = now
+}
+
+// snapshot 在节点采样成功后切分窗口，仍在处理的请求构成下一窗口的初始峰值。
+func (m *gatewayMeter) snapshot(final bool) (NodeStats, error) {
+	s, err := m.ledger.snapshot(final)
+	if err != nil {
+		return s, err
+	}
+	m.mu.Lock()
+	m.accrueLocked()
+	s.HTTPPeak, s.HTTPBusyNS = m.peak, m.busy.Nanoseconds()
+	m.peak, m.busy = m.active, 0
+	m.mu.Unlock()
+	return s, nil
 }

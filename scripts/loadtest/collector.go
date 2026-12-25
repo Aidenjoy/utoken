@@ -176,7 +176,14 @@ func (r *run) health() error {
 		return nil
 	}
 	start := time.Now()
-	resp, e := r.control.Get(fmt.Sprintf("http://127.0.0.1:%d/api/status", r.port))
+	client := r.control
+	if r.opt.Capacity && runtime.GOOS == "linux" {
+		client = localClient(3 * time.Second)
+		transport := client.Transport.(*http.Transport)
+		transport.DialContext = r.drain.dialProbe
+		transport.DisableKeepAlives = true
+	}
+	resp, e := client.Get(fmt.Sprintf("http://127.0.0.1:%d/api/status", r.port))
 	if e != nil {
 		return errors.New("本机业务健康检查中断")
 	}
@@ -198,6 +205,11 @@ func (r *run) health() error {
 
 // sample 采集主机、工具、节点及数据库的同一时间窗口，达到保护阈值后不再放量。
 func (r *run) sample(label string) error {
+	if r.opt.Capacity {
+		if err := r.checkDrained(); err != nil {
+			return err
+		}
+	}
 	now := time.Now()
 	s := Sample{PeerCPU: -1, PeerMemory: -1, At: now.Format(time.RFC3339Nano), Stage: label, Seconds: now.Sub(r.start).Seconds(), Active: int(r.active.Load()), Connections: int(r.conns.Load()), DiskMB: -1, NetMB: -1, Load: -1}
 	s.CPU, s.Memory = utilization()
@@ -249,6 +261,10 @@ func (r *run) sample(label string) error {
 			s.PeerCPU, s.PeerMemory = max(s.PeerCPU, x.CPU), max(s.PeerMemory, x.Memory)
 		}
 		a := x.Node
+		if len(r.nodes) == 1 {
+			// 多节点的局部峰值不一定同时发生，不能相加。
+			s.HTTPPeak, s.HTTPBusyNS = a.HTTPPeak, a.HTTPBusyNS
+		}
 		if a.DBMax <= 0 {
 			return errors.New("节点缺少连接池上限")
 		}
