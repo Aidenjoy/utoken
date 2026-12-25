@@ -57,7 +57,7 @@
 ## 配置、验证边界与交接
 
 - 首页在 /，工作台仍为 /director/drama。CREATIVE_SITE_NAME 和 CREATIVE_LOGO_URL 按原规则优先于站点配置，新增可选 CREATIVE_COMPANY_NAME 仅用于公司名称，未设置时取站点名。页脚已有 Footer 按文本展示，不执行 HTML。环境变量变化需重启服务。web/default/public/downloads.json 沿用 R 的三个 1.0.0 地址，发布前核对目标包与签名。未下载、安装或验证客户端。
-- 超管进入 /operation → 权限与审计 → 易支付配置。首次保存前沿用既有环境配置。使用稳定且各实例一致的 CRYPTO_SECRET 或现有 SESSION_SECRET 回退，站点 HTTPS，网关填写根地址，支付方式英文逗号分隔，充值档位为正整数积分对应人民币分。旧密钥不回显，留空保留，变更商户或网关须重新输入。需合规确认及变更原因。保存后 options.CreativePointsEpayV1 加密项优先，重载环境变量不会覆盖已保存设置。无新表、字段、自动迁移、数据回填或启动写入。
+- 超管进入 /operation → 系统管理 → 易支付配置。首次保存前沿用既有环境配置。使用稳定且各实例一致的 CRYPTO_SECRET 或现有 SESSION_SECRET 回退，站点 HTTPS，网关填写根地址，支付方式英文逗号分隔，充值档位为正整数积分对应人民币分。旧密钥不回显，留空保留，变更商户或网关须重新输入。需合规确认，变更自动写入操作日志。保存后 options.CreativePointsEpayV1 加密项优先，重载环境变量不会覆盖已保存设置。无新表、字段、自动迁移、数据回填或启动写入。
 - 发起沿用 POST /api/desktop-auth/pay，通知为 GET/POST /api/user/epay/notify，未填通知基址时使用公网基址，前台返回 /wallet?show_history=true。仍按当前启用状态和商户密钥验签，切换商户、密钥、关闭支付前应先核清在途单。未开通真实支付。
 - 本轮最终隔离复跑通过 Go 编译、全仓普通与竞态测试（11 个有测试的包）、前端类型检查、25 个文件增量 oxlint 零错零警告和生产构建。验证使用临时副本、内存 SQLite、模拟授权、回环模型及本机预览，不加载 .env。未测真实 MySQL/PostgreSQL、生产库、付费模型、真实支付网关、独立客户端、Apifox 或超管页面人工保存。未改动现有测试文件。
 - 变更合计 57 个文件（30 个已跟踪修改、27 个新增，含本记录）。首页文件为 web/default/src/features/home 下入口和页面组件、web/default/public/{downloads.json,youhua/}，其余见 F01–F12。已完成本轮适用项，无分支合并、提交、推送或部署。

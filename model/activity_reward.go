@@ -13,7 +13,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// RewardDecision 领取仅使用会话用户；审核与重试附带操作原因和请求号。
+// ErrRewardSettlement 表示账本写入失败，但重试状态及管理端审计已提交。
+var ErrRewardSettlement = errors.New("奖励发放失败，已记录重试")
+
+// RewardDecision 领取仅使用会话用户；审核与重试必须携带请求号，兼容旧版原因。
 type RewardDecision struct {
 	ID                        int64 `json:",string"`
 	Action, Reason, RequestID string
@@ -30,6 +33,7 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 		if err := tx.First(&w, d.ID).Error; err != nil {
 			return err
 		}
+		before := w
 		prior := w.Status
 		now := time.Now().Unix()
 		admin := actor != nil && d.Action != "claim"
@@ -37,7 +41,7 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 			if err := operationActor(tx, actor, 10); err != nil {
 				return err
 			}
-			if strings.TrimSpace(d.Reason) == "" || !codePattern.MatchString(d.RequestID) {
+			if !validOperationRequest(d.RequestID, d.Reason) {
 				return ErrOperation
 			}
 		}
@@ -89,7 +93,7 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 				w.Status = "failed"
 				w.Failure = "ledger unavailable"
 				w.NextRetry = now + int64(c.Settings.Data.RetrySeconds)
-				failed = true
+				failed = admin
 			} else {
 				w.Status = "paid"
 				w.PointRecordID = result.Entry.ID
@@ -109,12 +113,16 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 			return ErrDatabase
 		}
 		if admin {
-			return auditOperation(tx, actor, d.Action, fmt.Sprint("reward/", w.ID), d.Reason, d.RequestID, prior, w.Status)
+			entry := OperationAudit{Action: d.Action, Object: fmt.Sprint("reward/", w.ID), Reason: d.Reason, RequestID: d.RequestID, Result: "success"}
+			if failed {
+				entry.Result = "failed"
+			}
+			return entry.record(tx, actor, before, w)
 		}
 		return nil
 	})
 	if err == nil && failed {
-		return w, errors.New("奖励发放失败，已记录重试")
+		return w, ErrRewardSettlement
 	}
 	return w, err
 }
@@ -124,7 +132,7 @@ func AdjustPoints(ctx context.Context, actor *User, userID int, cmd PointCommand
 	var result PointResult
 	// 手工调账不得抢占活动、消费和支付履约的幂等键，尤其是尚未回调的旧充值单。
 	if !confirm || !slices.Contains([]string{"grant", "debit", "refund"}, cmd.Action) || cmd.Canvas || cmd.Source != "" ||
-		strings.TrimSpace(reason) == "" || len(reason) > 500 || strings.HasPrefix(cmd.RequestKey, "reward_") ||
+		len(reason) > 500 || strings.HasPrefix(cmd.RequestKey, "reward_") ||
 		strings.HasPrefix(cmd.RequestKey, "bill_") || strings.HasPrefix(cmd.RequestKey, "canvas_") || strings.HasPrefix(cmd.RequestKey, "epay_") {
 		return result, ErrOperation
 	}
@@ -149,7 +157,13 @@ func AdjustPoints(ctx context.Context, actor *User, userID int, cmd PointCommand
 			}
 			return nil
 		}
-		return auditOperation(tx, actor, cmd.Action, fmt.Sprint("user/", userID), reason, request, result.Entry.Balance-result.Entry.Delta, result.Entry)
+		// 请求键用于关联客户端重试，退回时保留原扣减单。大整数沿用流水的字符串格式。
+		after := struct {
+			*PointEntry
+			RequestKey    string
+			DebitRecordID int64 `json:",string,omitempty"`
+		}{result.Entry, cmd.RequestKey, cmd.DebitRecordID}
+		return auditOperation(tx, actor, cmd.Action, fmt.Sprint("user/", userID), reason, request, result.Entry.Balance-result.Entry.Delta, after)
 	})
 	return result, err
 }

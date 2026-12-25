@@ -47,7 +47,7 @@ func SaveSiteName(ctx context.Context, actor *User, in SiteNameChange) (SiteName
 	in.Reason = strings.TrimSpace(in.Reason)
 	if actor == nil || in.Name == "" || utf8.RuneCountInString(in.Name) > 64 ||
 		strings.IndexFunc(in.Name, unicode.IsControl) >= 0 || strings.ContainsAny(in.Name, "\u2028\u2029") ||
-		in.Reason == "" || len(in.Reason) > 500 || !codePattern.MatchString(in.RequestID) {
+		!validOperationRequest(in.RequestID, in.Reason) {
 		return SiteNameConfig{}, ErrOperation
 	}
 	optionSyncMu.Lock()

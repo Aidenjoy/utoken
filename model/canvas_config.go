@@ -2,6 +2,8 @@ package model
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -42,7 +44,7 @@ func InitCanvasMembership() error {
 	if !pointsReady || DB == nil {
 		return ErrDatabase
 	}
-	if err := prepareTables(&CanvasConfig{}); err != nil {
+	if err := prepareTables(&CanvasConfig{}, &OperationAudit{}); err != nil {
 		return err
 	}
 	if err := initCanvasShop(); err != nil {
@@ -113,18 +115,27 @@ func saveCanvasConfig(ctx context.Context, uid int, scope string, revision int64
 		if user.Status != common.UserStatusEnabled || (user.Role != common.RoleAdminUser && user.Role != common.RoleRootUser) {
 			return ErrCanvasForbidden
 		}
-		if revision == 0 {
-			return nil
+		previous := CanvasConfig{Scope: scope, Revision: revision}
+		if revision != 0 {
+			result := tx.Select("content").Where("scope = ? AND revision = ?", scope, revision).Limit(1).Find(&previous)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				return ErrPointConflict
+			}
 		}
-		var previous CanvasConfig
-		result := tx.Select("id").Where("scope = ? AND revision = ?", scope, revision).Limit(1).Find(&previous)
-		if result.Error != nil {
-			return result.Error
+		// 步骤3：前后版本与日志原子提交。版本号由服务端确定，独立于管理命令的请求号空间。
+		before, err := previous.auditSnapshot()
+		if err != nil {
+			return err
 		}
-		if result.RowsAffected == 0 {
-			return ErrPointConflict
+		after, err := row.auditSnapshot()
+		if err != nil {
+			return err
 		}
-		return nil
+		request := fmt.Sprintf("canvas:%s:%d", scope, row.Revision)
+		return auditOperation(tx, &user, "canvas."+scope, "canvas/"+scope, "", request, before, after)
 	})
 	if err == nil {
 		common.SysLog(fmt.Sprintf("canvas config scope=%s revision=%d actor=%d", scope, row.Revision, uid))
@@ -150,9 +161,14 @@ type CanvasBenefits struct {
 	Support              CanvasSupport `json:"support"`
 }
 
+// defaultCanvasBenefits 供首次读取和首次修改前的审计快照使用。
+func defaultCanvasBenefits() CanvasBenefits {
+	return CanvasBenefits{NonMemberConcurrency: 4, RegisterEnabled: true, RegisterDays: 31, RegisterPoints: 80, LoginEnabled: true, LoginPoints: 20}
+}
+
 // ReadCanvasBenefits 支持在赠送事务内读取；读取失败不得以默认策略继续发放。
 func ReadCanvasBenefits(tx *gorm.DB) (CanvasBenefits, error) {
-	cfg := CanvasBenefits{NonMemberConcurrency: 4, RegisterEnabled: true, RegisterDays: 31, RegisterPoints: 80, LoginEnabled: true, LoginPoints: 20}
+	cfg := defaultCanvasBenefits()
 	revision, err := readCanvasConfig(tx, "benefits", &cfg)
 	cfg.Revision = revision
 	return cfg, err
@@ -176,4 +192,42 @@ func SaveCanvasBenefits(ctx context.Context, uid int, cfg CanvasBenefits) error 
 		}
 	}
 	return saveCanvasConfig(ctx, uid, "benefits", cfg.Revision, cfg)
+}
+
+// auditSnapshot 以行版本为准还原生效值。客服邮箱和可能带签名的二维码地址只留变更指纹。
+func (row CanvasConfig) auditSnapshot() (any, error) {
+	switch row.Scope {
+	case "benefits":
+		cfg := defaultCanvasBenefits()
+		if row.Revision > 0 {
+			if err := common.UnmarshalJsonStr(row.Content, &cfg); err != nil {
+				return nil, err
+			}
+		}
+		cfg.Revision = row.Revision
+		for _, field := range []*string{&cfg.Support.Email, &cfg.Support.QRURL} {
+			if *field != "" {
+				sum := sha256.Sum256([]byte(*field))
+				*field = fmt.Sprintf("*** (%x)", sum[:6])
+			}
+		}
+		return cfg, nil
+	case "pricing":
+		if row.Revision == 0 {
+			return defaultCanvasPricing(), nil
+		}
+		var prices CanvasPricing
+		if err := common.UnmarshalJsonStr(row.Content, &prices); err != nil {
+			return nil, err
+		}
+		prices.Revision = row.Revision
+		return prices, nil
+	case "products":
+		if row.Revision == 0 {
+			return defaultCanvasProducts(), nil
+		}
+		return json.RawMessage(row.Content), nil
+	default:
+		return nil, ErrOperation
+	}
 }

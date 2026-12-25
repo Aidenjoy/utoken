@@ -46,7 +46,6 @@ export function OperationReviewDialog({
   const label = labels[verb] ?? t(`Ops ${verb}`)
   const rows: OperationRow[] = []
   const fields: ReviewOptions['fields'] = []
-  const reason = String(body.Reason ?? body.reason ?? '').trim()
   const add = (key: string, value: unknown, kind?: unknown) =>
     rows.push({
       label: fieldLabel(key, kind),
@@ -137,15 +136,6 @@ export function OperationReviewDialog({
       }
     }
   }
-  if (reason) rows.push({ label: t('Reason'), value: reason })
-  else {
-    fields.push({
-      name: 'Reason',
-      type: 'textarea',
-      label: t('Reason'),
-      placeholder: t('Explain why this change is needed'),
-    })
-  }
 
   return (
     <OperationDialog
@@ -171,7 +161,6 @@ export function OperationReviewDialog({
       onConfirm={(data) =>
         onSubmit({
           ...body,
-          ...(points ? {} : { Reason: reason || data.get('Reason') }),
           ...(action === 'copy' ? { Code: data.get('Code') } : {}),
         })
       }

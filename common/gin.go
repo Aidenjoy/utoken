@@ -19,6 +19,8 @@ import (
 
 const KeyRequestBody = "key_request_body"
 const KeyBodyStorage = "key_body_storage"
+const KeyAPIError = "api_error"
+const KeyOperationObject = "operation_object"
 
 var ErrRequestBodyTooLarge = errors.New("request body too large")
 
@@ -216,18 +218,18 @@ func GetContextKeyType[T any](c *gin.Context, key constant.ContextKey) (T, bool)
 	return t, false
 }
 
+// ApiError 保持原有 HTTP 200 业务失败协议，供请求结束后的中间件区分失败与成功。
 func ApiError(c *gin.Context, err error) {
+	c.Set(KeyAPIError, err)
 	c.JSON(http.StatusOK, gin.H{
 		"success": false,
 		"message": err.Error(),
 	})
 }
 
+// ApiErrorMsg 以相同的失败标记和响应结构返回业务提示。
 func ApiErrorMsg(c *gin.Context, msg string) {
-	c.JSON(http.StatusOK, gin.H{
-		"success": false,
-		"message": msg,
-	})
+	ApiError(c, errors.New(msg))
 }
 
 func ApiSuccess(c *gin.Context, data any) {

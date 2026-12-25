@@ -20,11 +20,12 @@ const admin = "/api/operation/admin/";
 const user = "/api/operation/user/";
 const headers = { "X-Operation": "1" };
 async function mutate(name, action, scope) {
+  await click(name, scope);
   const [res] = await Promise.all([
     page.waitForResponse(
       (r) => r.url().endsWith(admin + action) && r.request().method() === "POST",
     ),
-    click(name, scope),
+    page.getByRole("dialog").locator('button[type="submit"]').click(),
   ]);
   const body = await res.json();
   assert.equal(body.success, true, JSON.stringify(body));
@@ -76,7 +77,6 @@ async function create(code, category, amount, budget) {
   await field("有效天数").fill("7");
   await field("总积分预算").fill(String(budget));
   await field("展示").check();
-  await field("操作原因").fill("fixture");
   await mutate("保存草稿", "create");
   const card = page.locator("article").filter({ hasText: code });
   await mutate("发布", "publish", card);
@@ -201,7 +201,6 @@ try {
     assert.ok(Math.abs(entry.expires_at - Date.now() / 1000 - 7 * 86400) < 120);
     await click("编辑", card);
     await field("奖励积分").fill("50");
-    await field("操作原因").fill("revision");
     await mutate("保存修改", "edit");
     const second=await rewards("second");
     await second.getByText("+50",{exact:true}).waitFor();
@@ -211,13 +210,11 @@ try {
     await member.locator("article").filter({hasText:"Daily-A"}).getByText("+20",{exact:true}).waitFor();
     await click("编辑",card);
     await field("展示").uncheck();
-    await field("操作原因").fill("hide");
     await mutate("保存修改","edit");
     await second.reload();
     await second.getByText(/暂无开放活动/).waitFor();
     await click("编辑",card);
     await field("展示").check();
-    await field("操作原因").fill("show");
     await mutate("保存修改","edit");
     assert.equal(await balance(first), "20");
     await mutate("关闭", "disable", card);

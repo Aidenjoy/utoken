@@ -198,7 +198,7 @@ func taskReference(service, task string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(service+"|"+task)))
 }
 
-// OrderDecision 手工核账必须提供独立证据编号及原因，仅在异常状态允许。
+// OrderDecision 手工核账必须提供独立证据编号，仅在异常状态允许。
 type OrderDecision struct {
 	InputTokens, OutputTokens   int64
 	ID                          int64 `json:",string"`
@@ -208,7 +208,7 @@ type OrderDecision struct {
 
 // DecideOrder 用户仅可取消尚未提交的本人任务，管理端异常处理走相同结算事务。
 func DecideOrder(ctx context.Context, actor *User, action string, d OrderDecision) error {
-	if actor == nil || actor.Id <= 0 || d.ID <= 0 || !d.Confirm || !codePattern.MatchString(d.RequestID) || strings.TrimSpace(d.Reason) == "" || len(d.Reason) > 500 {
+	if actor == nil || actor.Id <= 0 || d.ID <= 0 || !d.Confirm || !validOperationRequest(d.RequestID, d.Reason) {
 		return ErrOperation
 	}
 	return billingTx(ctx, func(tx *gorm.DB, _ *BillingConfig) error {

@@ -74,7 +74,7 @@ export function Growth({
       )
     }
     const toggleLabel = blocking ? t('Disable voucher') : t('Enable voucher')
-    const form = await confirm({
+    const accepted = await confirm({
       title: issuing ? t('Generate vouchers') : toggleLabel,
       description: issuing
         ? t('You can only download these codes once. Keep the file safe.')
@@ -82,15 +82,13 @@ export function Growth({
       confirmLabel: issuing ? t('Generate and download once') : toggleLabel,
       destructive: blocking,
       rows,
-      fields: [{ name: 'Reason', label: t('Reason'), type: 'textarea' }],
     })
-    if (!form) return
+    if (!accepted) return
     lock(true)
     try {
       const result = await write(`growth/${action}`, {
         ID: issuing ? activity : data.ID,
         Revision: current?.Revision,
-        Reason: form.get('Reason'),
         Confirm: true,
         ...(issuing && { Count: data.Count, Prefix: data.Prefix }),
       })

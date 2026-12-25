@@ -111,7 +111,6 @@ export function BillingOrders(p: {
             'Use 1–60 letters, digits, underscores or hyphens.'
           ),
         },
-        { name: 'Reason', label: t('Reason'), type: 'textarea' },
       ],
     })
     if (!form) return
@@ -119,7 +118,6 @@ export function BillingOrders(p: {
     try {
       await write(base + action, {
         ID: order.ID,
-        Reason: form.get('Reason'),
         Confirm: true,
         Evidence: form.get('Evidence'),
         InputTokens: tokens ? Number(form.get('InputTokens')) : undefined,
@@ -332,7 +330,8 @@ export function BillingOrders(p: {
           ))}
           {data.Audit?.map((a) => (
             <p key={String(a.ID)} className='px-4 py-3 text-sm sm:px-5'>
-              {String(a.ActorID)} · {String(a.Action)} · {String(a.Reason)} ·{' '}
+              {String(a.ActorID)} · {String(a.Action)} ·{' '}
+              {a.Reason ? `${String(a.Reason)} · ` : ''}
               {String(a.Current)}
             </p>
           ))}

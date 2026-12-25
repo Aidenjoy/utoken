@@ -206,7 +206,6 @@ export function Editor({
     defaultValues: {
       Name: String(rule.Name ?? ''),
       Code: item?.Code ?? '',
-      Reason: '',
     },
   })
   const changed = item ? changedKeys(item.Rule.Data, rule) : []
@@ -258,14 +257,13 @@ export function Editor({
   return (
     <form
       className='@container/editor space-y-4'
-      onSubmit={handleSubmit(({ Name, Code, Reason }) =>
+      onSubmit={handleSubmit(({ Name, Code }) =>
         save(
           saveAction,
           {
             ID: item?.ID,
             Revision: item?.Revision,
             Code,
-            Reason,
             Rule: { ...rule, Name },
           },
           { previous: item?.Rule.Data }
@@ -404,22 +402,6 @@ export function Editor({
               />
             </div>
           )}
-          <label className='grid gap-1.5 border-t pt-3 font-medium'>
-            {t('Reason')}
-            <Input
-              {...register('Reason')}
-              required
-              maxLength={500}
-              aria-invalid={!!errors.Reason}
-            />
-            {errors.Reason && (
-              <span role='alert' className='text-destructive text-xs'>
-                {t(
-                  'Check the highlighted fields. Use a reason of up to 500 bytes.'
-                )}
-              </span>
-            )}
-          </label>
           {invalid && (
             <p className='text-destructive'>
               {t('Check amount, target, validity and budget.')}

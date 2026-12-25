@@ -356,7 +356,7 @@ func ChangeActivity(ctx context.Context, actor *User, in ActivityChange) (Activi
 		if err := operationActor(tx, actor, 5); err != nil {
 			return err
 		}
-		if strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 500 || !codePattern.MatchString(in.RequestID) {
+		if !validOperationRequest(in.RequestID, in.Reason) {
 			return ErrOperation
 		}
 		if in.ID != 0 {
@@ -525,7 +525,7 @@ func ChangePolicy(ctx context.Context, actor *User, action string, in PolicyChan
 		if err := operationActor(tx, actor, minRole); err != nil {
 			return err
 		}
-		if strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 500 || !codePattern.MatchString(in.RequestID) {
+		if !validOperationRequest(in.RequestID, in.Reason) {
 			return ErrOperation
 		}
 		if action == "role" {

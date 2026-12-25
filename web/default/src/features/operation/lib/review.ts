@@ -115,3 +115,31 @@ export function changeRows(previous: Row, next: Row) {
     value: fieldValue(key, next[key], next.Kind),
   }))
 }
+
+const actions: Record<string, string> = {
+  'canvas.benefits': 'Gifts and support',
+  'canvas.pricing': 'Model pricing',
+  'canvas.products': 'Canvas membership and points',
+  'channel.save': 'Channel settings',
+  'channel.sync': 'Fetch models',
+  'channel.clear': 'Clear channel',
+  billing_refund: 'Billing refund',
+  billing_query: 'Billing query',
+  billing_settle: 'Billing settle',
+  billing_price: 'Ops price',
+  billing_policy: 'Ops policy',
+  billing_service: 'Ops service',
+  epay: 'Epay gateway',
+  issue: 'Generate vouchers',
+  allow: 'Enable voucher',
+  block: 'Disable voucher',
+}
+
+// 服务端动作码保持可检索，表格与详情共用后台已有的业务名称。
+export function auditAction(action: string) {
+  if (action.startsWith('channel.sync.')) {
+    return `${t('Fetch models')} · ${action.slice('channel.sync.'.length)}`
+  }
+  if (Object.hasOwn(actions, action)) return t(actions[action])
+  return fieldValue('Action', action)
+}

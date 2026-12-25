@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -18,7 +19,7 @@ func operationResponse(c *gin.Context, data any, err error) {
 		common.ApiSuccess(c, data)
 		return
 	}
-	if errors.Is(err, model.ErrCheckInUnavailable) || errors.Is(err, model.ErrCheckInLimit) ||
+	if errors.Is(err, model.ErrCheckInUnavailable) || errors.Is(err, model.ErrCheckInLimit) || errors.Is(err, model.ErrRewardSettlement) ||
 		errors.Is(err, model.ErrOperation) || errors.Is(err, model.ErrRevision) || errors.Is(err, model.ErrBudget) || errors.Is(err, model.ErrPointConflict) {
 		common.ApiError(c, err)
 		return
@@ -48,6 +49,9 @@ func OperationWrite(action string) gin.HandlerFunc {
 				common.ApiError(c, model.ErrOperation)
 				return
 			}
+			if action == "role" && in.UserID > 0 {
+				c.Set(common.KeyOperationObject, fmt.Sprint("user/", in.UserID))
+			}
 			err = model.ChangePolicy(ctx, actor, action, in)
 		case "approve", "cancel", "retry", "event":
 			var in model.RewardDecision
@@ -57,8 +61,10 @@ func OperationWrite(action string) gin.HandlerFunc {
 			}
 			in.Action = action
 			if action == "event" {
+				c.Set(common.KeyOperationObject, fmt.Sprint("event/", in.ID))
 				err = model.RetryEvent(ctx, actor, in)
 			} else {
+				c.Set(common.KeyOperationObject, fmt.Sprint("reward/", in.ID))
 				data, err = model.SettleReward(ctx, actor, in)
 			}
 		default:
@@ -68,6 +74,9 @@ func OperationWrite(action string) gin.HandlerFunc {
 				return
 			}
 			in.Action = action
+			if in.ID > 0 {
+				c.Set(common.KeyOperationObject, fmt.Sprint("activity/", in.ID))
+			}
 			data, err = model.ChangeActivity(ctx, actor, in)
 		}
 		operationResponse(c, data, err)
@@ -254,7 +263,25 @@ func OperationRead(resource string, self bool) gin.HandlerFunc {
 		case "events":
 			data, err = operationPage[model.ActivityEvent](q.Model(&model.ActivityEvent{}), page)
 		case "audit":
-			data, err = operationPage[model.OperationAudit](db.Model(&model.OperationAudit{}), page)
+			// 超管按操作人、动作、对象或请求号跨页查找，不检索含敏感业务信息的快照。
+			query := db.Model(&model.OperationAudit{})
+			search, result := strings.TrimSpace(c.Query("q")), c.Query("result")
+			if len(search) > 512 || (result != "" && result != "success" && result != "failed") {
+				common.ApiError(c, model.ErrOperation)
+				return
+			}
+			if result != "" {
+				query = query.Where("result = ?", result)
+			}
+			if search != "" {
+				pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(search) + "%"
+				filter := db.Where("action LIKE ? ESCAPE '!' OR object LIKE ? ESCAPE '!' OR request_id LIKE ? ESCAPE '!'", pattern, pattern, pattern)
+				if actor, e := strconv.ParseInt(search, 10, 32); e == nil && actor >= 0 {
+					filter = filter.Or("actor_id = ?", actor)
+				}
+				query = query.Where(filter)
+			}
+			data, err = operationPage[model.OperationAudit](query, page)
 		case "risk":
 			data, err = operationPage[model.OperationRisk](q.Model(&model.OperationRisk{}).Where("reason<>''"), page)
 		case "sweeps":

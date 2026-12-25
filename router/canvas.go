@@ -37,7 +37,7 @@ func registerCanvasMembershipRoutes(api *gin.RouterGroup) {
 	self.POST("/orders/:id/cancel", controller.CanvasShop("cancel"))
 	self.POST("/membership/cancel", controller.CanvasShop("renew"))
 
-	admin := api.Group("/operation/canvas", middleware.UserAuth(), middleware.OperationAuth(true), controller.CanvasAccess)
+	admin := api.Group("/operation/canvas", middleware.UserAuth(), middleware.AuditOperationFailures, middleware.OperationAuth(true), controller.CanvasAccess)
 	admin.GET("/benefits", controller.CanvasBenefits)
 	admin.GET("/products", controller.CanvasShop("products"))
 	admin.GET("/pricing", controller.CanvasPrice("pricing"))

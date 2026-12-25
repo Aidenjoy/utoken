@@ -36,6 +36,8 @@ export function useOperation<T>(resource: string, uid: number) {
       readBusiness<T>(resource.startsWith('/') ? resource : base + resource, {
         signal,
       }),
+    // 写入来源包括画布和支付等独立页面，回到日志时重新读取最新记录。
+    ...(resource.startsWith('audit?') && { staleTime: 0, gcTime: 0 }),
     retry: false,
   })
 }

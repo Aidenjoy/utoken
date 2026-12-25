@@ -49,11 +49,6 @@ export const channelSchema = z.object({
         aliases.add(alias)
       })
     }),
-  Reason: z
-    .string()
-    .trim()
-    .min(1)
-    .refine((value) => new TextEncoder().encode(value).length <= 500),
 })
 
 export type ChannelForm = z.infer<typeof channelSchema>

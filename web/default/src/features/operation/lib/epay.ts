@@ -61,11 +61,6 @@ export const epaySchema = z
       .refine(
         (rows) => new Set(rows.map((row) => row.points)).size === rows.length
       ),
-    Reason: z
-      .string()
-      .trim()
-      .min(1)
-      .refine((v) => new TextEncoder().encode(v).length <= 500),
   })
   .superRefine((v, ctx) => {
     if (!v.Enabled) return

@@ -128,6 +128,9 @@ func BillingWrite(action string) gin.HandlerFunc {
 				common.ApiError(c, model.ErrOperation)
 				return
 			}
+			if action != "cancel" {
+				c.Set(common.KeyOperationObject, "order/"+strconv.FormatInt(d.ID, 10))
+			}
 			err = model.DecideOrder(ctx, actor, action, d)
 			data = err == nil
 		default:
@@ -286,7 +289,8 @@ func BillingRead(resource string, self bool) gin.HandlerFunc {
 				if err == nil && len(rows) == 1 {
 					err = db.Where("consume_order_id=?", rows[0].ID).Order("id").Find(&logs).Error
 					if err == nil {
-						err = db.Where("object=?", "order/"+strconv.FormatInt(rows[0].ID, 10)).Order("id").Find(&audit).Error
+						// 订单详情只附已生效的处理记录，拒绝和回滚的请求仅限超管在操作日志查看。
+						err = db.Where("object=? AND result=?", "order/"+strconv.FormatInt(rows[0].ID, 10), "success").Order("id").Find(&audit).Error
 					}
 				}
 				data = struct {

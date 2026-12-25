@@ -9,20 +9,15 @@ import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { useDebounce } from '@/hooks/use-debounce'
 import { operationRequestId } from '@/lib/operation-client'
 import { cn } from '@/lib/utils'
 
 import { type Page, type Row, useOperation } from './lib/api'
-import { fieldLabel, fieldValue, type ReviewAction } from './lib/review'
+import { auditAction, fieldValue, type ReviewAction } from './lib/review'
 import { recordStatuses, selectClass } from './lib/schema'
+import { RecordDetails } from './RecordDetails'
 
 export type Actions = {
   uid: number
@@ -76,12 +71,10 @@ const columns: Record<string, string[]> = {
     'ActorRole',
     'Action',
     'Object',
-    'Reason',
     'Result',
     'CreateTime',
-    'Previous',
-    'Current',
     'RequestID',
+    'Details',
   ],
   sweeps: ['CreateTime', 'Processed', 'Failed', 'Status'],
   batches: [
@@ -122,6 +115,7 @@ const wrapFields = new Set([
   'Reason',
   'IPHash',
   'RequestKey',
+  'RequestID',
   'Object',
   'Username',
   'DisplayName',
@@ -263,7 +257,7 @@ export function OperationTable({
   )
 }
 
-// Records uses server-side cursors for ledger history and paginated management queries.
+// 用户与审计在后端筛选再分页。其他记录保留原有的本页搜索。
 export function Records(
   p: Actions & {
     resource: string
@@ -280,15 +274,29 @@ export function Records(
   const [q, setQ] = useState('')
   const [localStatus, setFilter] = useState('')
   const filter = p.onStatusChange ? (p.initialStatus ?? '') : localStatus
+  const audit = p.resource === 'audit'
+  const auditSearch = useDebounce(audit ? q.trim() : '', 300)
+  let searchLabel = t('Search this page')
+  if (p.resource === 'users') searchLabel = t('Username')
+  if (audit) {
+    searchLabel = [
+      t('Ops ActorID'),
+      t('Ops Action'),
+      t('Ops Object'),
+      t('Ops RequestID'),
+    ].join(' / ')
+  }
   const params = new URLSearchParams({ page: String(page) })
   if (p.activity) params.set('activity', p.activity)
   if (p.user) params.set('user', p.user)
   if (p.resource === 'users' && q) params.set('q', q)
-  if (filter) params.set('status', filter)
+  if (auditSearch) params.set('q', auditSearch)
+  if (filter) params.set(audit ? 'result' : 'status', filter)
   const query = useOperation<Page>(`${p.resource}?${params}`, p.uid)
   const rows = query.data?.Rows ?? []
   const visible = rows.filter(
     (r) =>
+      audit ||
       p.resource === 'users' ||
       JSON.stringify(r).toLowerCase().includes(q.toLowerCase())
   )
@@ -296,39 +304,27 @@ export function Records(
     !!p.pick ||
     !!p.permissions ||
     (p.role >= 10 && ['rewards', 'events'].includes(p.resource))
-  const render = (key: string, v: unknown, action: unknown) => {
-    if (['Previous', 'Current', 'Rule'].includes(key)) {
-      let value = v
-      // 调账前余额是完整的十进制 int64，直接保留原文可避免大整数被舍入。
-      if (typeof v === 'string' && !/^-?\d+$/.test(v.trim())) {
-        try {
-          value = JSON.parse(v)
-        } catch {
-          if (/^\s*[[{]/.test(v)) return t('Records unavailable')
-        }
-      }
-      if (value == null) return '—'
+  const render = (key: string, row: Row) => {
+    const v = row[key]
+    if (key === 'Details' || key === 'Rule') {
+      return <RecordDetails row={row} audit={audit} />
+    }
+    if (audit && key === 'Action') {
+      const code = String(v)
+      const action = auditAction(code)
       return (
-        <Dialog>
-          <DialogTrigger render={<Button size='sm' variant='outline' />}>
-            {t('Details')}
-          </DialogTrigger>
-          <DialogContent className='sm:max-w-lg'>
-            <DialogHeader>
-              <DialogTitle className='pe-6'>
-                {action ? `${fieldValue('Action', action)} · ` : ''}
-                {fieldLabel(key)}
-              </DialogTitle>
-            </DialogHeader>
-            <div className='max-h-[65dvh] min-w-0 overflow-auto overscroll-contain pe-1 wrap-anywhere'>
-              <AuditValue
-                name={action === 'role' ? 'Role' : key}
-                value={value}
-              />
-            </div>
-          </DialogContent>
-        </Dialog>
+        <>
+          {action}
+          {action !== code && (
+            <span className='text-muted-foreground block text-xs wrap-anywhere'>
+              {code}
+            </span>
+          )}
+        </>
       )
+    }
+    if (audit && key === 'Result' && v === 'failed') {
+      return <span className='text-destructive'>{t('Ops failed')}</span>
     }
     if (key === 'Status' || key === 'Action') {
       const userStatus = p.resource === 'users' && key === 'Status'
@@ -362,19 +358,22 @@ export function Records(
         <h2 className='me-auto font-semibold max-sm:w-full'>
           {t(`Ops ${p.resource}`)}
         </h2>
-        <div className='relative min-w-36 flex-1 sm:max-w-64'>
+        <div
+          className={cn(
+            'relative min-w-36 flex-1',
+            audit ? 'sm:max-w-sm' : 'sm:max-w-64'
+          )}
+        >
           <Search
             aria-hidden
             className='text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2'
           />
           <Input
-            aria-label={
-              p.resource === 'users' ? t('Username') : t('Search this page')
-            }
+            aria-label={searchLabel}
+            type={audit ? 'search' : 'text'}
             className='h-9 ps-9 max-sm:h-10'
-            placeholder={
-              p.resource === 'users' ? t('Username') : t('Search this page')
-            }
+            placeholder={searchLabel}
+            maxLength={audit ? 128 : undefined}
             value={q}
             onChange={(e) => {
               setQ(e.target.value)
@@ -382,9 +381,9 @@ export function Records(
             }}
           />
         </div>
-        {['rewards', 'events', 'progress'].includes(p.resource) && (
+        {['audit', 'rewards', 'events', 'progress'].includes(p.resource) && (
           <select
-            aria-label={t('Status')}
+            aria-label={audit ? t('Ops Result') : t('Status')}
             className={`${selectClass} max-w-36 max-sm:h-10 max-sm:max-w-[38%]`}
             value={filter}
             onChange={(e) => {
@@ -393,12 +392,25 @@ export function Records(
               setPage(1)
             }}
           >
-            {recordStatuses.map((v) => (
+            {(audit ? ['', 'success', 'failed'] : recordStatuses).map((v) => (
               <option key={v} value={v}>
                 {t(`Ops ${v || 'all'}`)}
               </option>
             ))}
           </select>
+        )}
+        {audit && (q || filter) && (
+          <Button
+            variant='ghost'
+            size='sm'
+            onClick={() => {
+              setQ('')
+              setFilter('')
+              setPage(1)
+            }}
+          >
+            {t('Clear filters')}
+          </Button>
         )}
       </div>
       {query.isLoading && (
@@ -421,8 +433,10 @@ export function Records(
         <OperationTable
           rows={visible}
           fields={columns[p.resource]}
-          heading={(k) => t(`Ops ${k}`, { defaultValue: k })}
-          cell={(k, r) => render(k, r[k], r.Action)}
+          heading={(k) =>
+            k === 'Details' ? t('Details') : t(`Ops ${k}`, { defaultValue: k })
+          }
+          cell={render}
           page={page}
           turn={setPage}
           total={query.data.Total}
@@ -503,55 +517,6 @@ export function Records(
   )
 }
 
-// 历史快照按业务字段展开。凭证字段即使出现在旧版本里，也不输出内容。
-function AuditValue({
-  name,
-  value,
-  parentKind,
-}: {
-  name: string
-  value: unknown
-  parentKind?: unknown
-}) {
-  const { t } = useTranslation()
-  if (
-    /password|secret|credential|private.?key|api.?key|^key$|^token$|access.?token/i.test(
-      name
-    )
-  ) {
-    return t('Redacted')
-  }
-  if (
-    value == null ||
-    typeof value !== 'object' ||
-    (Array.isArray(value) && value.every((v) => typeof v !== 'object'))
-  ) {
-    return fieldValue(name, value, parentKind)
-  }
-  const entries = Object.entries(value)
-  if (!entries.length) return '—'
-  const kind = 'Kind' in value ? value.Kind : undefined
-  return (
-    <dl className='divide-y'>
-      {entries.map(([key, v]) => (
-        <div
-          key={key}
-          className='flex flex-wrap justify-between gap-x-3 gap-y-1 py-2'
-        >
-          <dt className='text-muted-foreground'>
-            {Array.isArray(value)
-              ? `#${Number(key) + 1}`
-              : fieldLabel(key, kind)}
-          </dt>
-          <dd className={v && typeof v === 'object' ? 'w-full ps-2' : ''}>
-            <AuditValue name={key} value={v} parentKind={kind} />
-          </dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
-
 // 请求标识与一次调账绑定。取消、失败后重试沿用原标识，成功后须显式新建。
 export function Points(p: Actions & { user: string; saved: number }) {
   const { t } = useTranslation()
@@ -602,12 +567,12 @@ export function Points(p: Actions & { user: string; saved: number }) {
   )
 }
 
+// 同一次调账沿用请求标识，按操作类型提交金额或原扣减记录，复核后生效。
 function Adjustment(p: Actions & { user: string; saved: number }) {
   const { t } = useTranslation()
   const [action, choose] = useState('grant')
   const [request, key] = useState(operationRequestId)
   const [stamp, reset] = useState(p.saved)
-  const [error, setError] = useState('')
   if (stamp !== p.saved) {
     return (
       <div
@@ -635,14 +600,7 @@ function Adjustment(p: Actions & { user: string; saved: number }) {
       onSubmit={(e) => {
         e.preventDefault()
         const data = new FormData(e.currentTarget)
-        const reason = String(data.get('reason') ?? '').trim()
-        if (!reason || new TextEncoder().encode(reason).length > 500) {
-          setError(
-            t('Check the highlighted fields. Use a reason of up to 500 bytes.')
-          )
-          return
-        }
-        const body: Row = { request_key: request, confirm: true, reason }
+        const body: Row = { request_key: request, confirm: true }
         body[action === 'refund' ? 'debit_record_id' : 'amount'] =
           data.get('amount')
         if (data.get('expires')) {
@@ -688,22 +646,6 @@ function Adjustment(p: Actions & { user: string; saved: number }) {
             </span>
           </label>
         )}
-        <label className='col-span-full grid min-w-0 gap-1.5'>
-          {t('Reason')}
-          <Input
-            name='reason'
-            placeholder={t('Explain why this change is needed')}
-            required
-            maxLength={500}
-            onChange={() => setError('')}
-            aria-invalid={!!error}
-          />
-          {error && (
-            <span role='alert' className='text-destructive text-xs'>
-              {error}
-            </span>
-          )}
-        </label>
       </div>
       <div className='flex justify-end'>
         <Button

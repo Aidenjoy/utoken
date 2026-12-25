@@ -50,7 +50,7 @@ func registerPointRoutes(api *gin.RouterGroup) {
 	self.GET("", controller.Points("balance"))
 	self.GET("/history", controller.Points("history"))
 
-	management := api.Group("/operation/points/:user", middleware.UserAuth(), middleware.OperationAuth(false))
+	management := api.Group("/operation/points/:user", middleware.UserAuth(), middleware.AuditOperationFailures, middleware.OperationAuth(false))
 	management.GET("", controller.Points("balance"))
 	management.GET("/history", controller.Points("history"))
 	for _, action := range []string{"grant", "debit", "refund"} {
@@ -73,7 +73,7 @@ func registerOperationRoutes(api *gin.RouterGroup) {
 	for _, action := range []string{"join", "checkin", "claim"} {
 		user.POST("/"+action, middleware.OperationWrite, middleware.AnonymousRequestBodyLimit(), controller.JoinActivity(action))
 	}
-	admin := api.Group("/operation/admin", middleware.UserAuth(), middleware.OperationAuth(false))
+	admin := api.Group("/operation/admin", middleware.UserAuth(), middleware.AuditOperationFailures, middleware.OperationAuth(false))
 	for _, resource := range []string{"overview", "settings", "activities", "tasks", "users", "versions", "progress", "rewards", "batches", "records", "account"} {
 		admin.GET("/"+resource, controller.OperationRead(resource, false))
 	}
@@ -117,7 +117,7 @@ func registerBillingRoutes(api *gin.RouterGroup) {
 			user.POST("/workbench/:module/"+k, controller.BillingWrite(k))
 		}
 	}
-	admin := api.Group("/operation/billing", middleware.UserAuth(), middleware.OperationAuth(false))
+	admin := api.Group("/operation/billing", middleware.UserAuth(), middleware.AuditOperationFailures, middleware.OperationAuth(false))
 	for _, k := range []string{"services", "prices", "orders"} {
 		admin.GET("/"+k, controller.BillingRead(k, false))
 	}

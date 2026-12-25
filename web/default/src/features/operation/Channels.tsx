@@ -63,7 +63,6 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
       ModelMapping: Object.entries(config.ModelMapping ?? {}).map(
         ([alias, target]) => ({ alias, target })
       ),
-      Reason: '',
     },
   })
   const url = useWatch({ control, name: 'BaseURL' })
@@ -121,11 +120,11 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
   async function save(values: ChannelForm) {
     const input = key.current
     if (!input || (keyRequired && !input.value)) return
-    // 防止误粘贴的密钥出现在确认摘要或审计原因中。
+    // 防止误粘贴的密钥出现在确认摘要或审计记录中。
     if (
       input.value &&
-      [values.Name, values.BaseURL, values.Remark, values.Reason].some(
-        (value) => value.includes(input.value)
+      [values.Name, values.BaseURL, values.Remark].some((value) =>
+        value.includes(input.value)
       )
     ) {
       toast.error(t('Do not include the API key in other fields.'))
@@ -160,7 +159,6 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
         }),
       })
     }
-    rows.push({ label: t('Reason'), value: values.Reason })
     const accepted = await confirm({
       title: t('Save channel settings?'),
       confirmLabel: t('Save changes'),
@@ -184,7 +182,7 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
       toast.error(t('Save your changes before fetching models.'))
       return
     }
-    void change('channel/models', { Category: kind, Reason: 'Sync models' })
+    void change('channel/models', { Category: kind })
   }
 
   // Confirm the channel name before clearing the current configuration.
@@ -207,7 +205,7 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
       ],
     })
     if (!accepted) return
-    return change('channel/clear', { Reason: 'Clear channel' })
+    return change('channel/clear', {})
   }
 
   const form = (
@@ -391,20 +389,12 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
           register={register}
           catalogs={config.Catalogs}
         />
-        <label className='grid gap-2 border-t pt-5 font-medium'>
-          {t('Reason')}
-          <Input
-            required
-            {...register('Reason')}
-            aria-invalid={!!errors.Reason}
-          />
-        </label>
         {Object.keys(errors).length > 0 && (
           <p role='alert' className='text-destructive'>
             {t('Check the highlighted fields.')}
           </p>
         )}
-        <div className='flex flex-wrap justify-between gap-2'>
+        <div className='flex flex-wrap justify-between gap-2 border-t pt-5'>
           <Button
             type='button'
             variant='destructive'

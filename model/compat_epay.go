@@ -120,7 +120,7 @@ func (s EpaySettings) Valid(key string) bool {
 
 // SaveEpay 用现有站点配置表保存加密快照。事务中复核操作者、修订号并追加审计。
 func SaveEpay(ctx context.Context, actor *User, in EpayChange) (EpaySettings, error) {
-	if actor == nil || !in.Confirm || !codePattern.MatchString(in.RequestID) || strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 500 {
+	if actor == nil || !in.Confirm || !validOperationRequest(in.RequestID, in.Reason) {
 		return EpaySettings{}, ErrOperation
 	}
 	// 未配置固定密钥时进程会随机生成临时密钥，重启后无法验签。
@@ -173,7 +173,12 @@ func SaveEpay(ctx context.Context, actor *User, in EpayChange) (EpaySettings, er
 		if err != nil {
 			return err
 		}
-		return auditOperation(tx, actor, "epay", epayOption, in.Reason, in.RequestID, before, in.EpaySettings)
+		// 已有密钥被替换时 HasKey 不变，单独标记，不记录密钥内容。
+		after := struct {
+			EpaySettings
+			KeyReplaced bool `json:",omitempty"`
+		}{in.EpaySettings, before.HasKey && in.Key != key}
+		return auditOperation(tx, actor, "epay", epayOption, in.Reason, in.RequestID, before, after)
 	})
 	return in.EpaySettings, err
 }

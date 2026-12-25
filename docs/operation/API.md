@@ -9,19 +9,19 @@
 | GET /api/operation/points/:user | 运营、管理员、超管 | 指定用户余额 |
 | GET /api/operation/points/:user/history | 同上 | 指定用户汇总流水 |
 | POST /api/operation/points/:user/grant | 管理员、超管 | 发放 |
-| POST /api/operation/points/:user/debit | 管理员、超管 | 基础扣减，未接模型调用 |
+| POST /api/operation/points/:user/debit | 管理员、超管 | 人工扣减旧钱包积分 |
 | POST /api/operation/points/:user/refund | 管理员、超管 | 按扣减单一次退回 |
 
 请求为 application/json，示例依次为发放、扣减、退回。退回使用扣减响应中的 entry.id。
 
 ```json
-{"request_key":"grant_01","amount":"100","expires_at":0}
+{"confirm":true,"request_key":"grant_01","amount":"100","expires_at":0}
 ```
 ```json
-{"request_key":"debit_01","amount":"30"}
+{"confirm":true,"request_key":"debit_01","amount":"30"}
 ```
 ```json
-{"request_key":"refund_01","debit_record_id":"390815835893006337"}
+{"confirm":true,"request_key":"refund_01","debit_record_id":"390815835893006337"}
 ```
 
 - request_key 在目标用户内跨动作唯一，1 至 64 位小写字母、数字、下划线或短横线。重试保持同键同参，返回原始 entry 和当前 balance。异参冲突、余额不足、重复退回、无效参数均返回 HTTP 200 且 success=false。未登录 401，禁用或权限不足 403，积分存储故障 503。
@@ -29,7 +29,13 @@
 - data.balance 为当前余额。写入返回 data.entry，历史返回 data.history，空历史时该字段省略。每条包含 id、action、delta、balance、expires_at、create_time。雪花 ID、积分值均为十进制字符串。history 按 ID 降序每页最多 50 条，下一页传 ?before=末条ID。
 
 ## 二期补充（优先于一期示例）
-所有运营 POST 必须携带同源的 Session、Content-Type application/json、X-Operation: 1。拒绝跨站浏览器写入，不开放额外 CORS。管理命令用 RequestID（1 至 60 位字母数字、下划线或短横线）、Reason，活动编辑和状态操作带 ID（字符串）、Revision（整数）。管理端重复请求号将回滚，冲突先重新读取。人工调账保留一期字段，但必须再提供 reason 和 confirm=true，例如 {"request_key":"give_01","amount":"20","reason":"客服核实补发","confirm":true}。完全相同的调账重试复用原键。旧调用方必须升级。业务响应继续使用 success/message/data。
+运营写请求必须携带同源 Session、Content-Type application/json、X-Operation: 1。管理命令用 RequestID（1 至 60 位字母数字、下划线或短横线）。活动编辑和状态操作带 ID（字符串）、Revision（整数）。管理端重复请求号将回滚，冲突先重新读取。人工调账必须提供 confirm=true，同一次调账重试复用原 request_key。旧客户端仍可传 Reason（人工调账为 reason，最多 500 字节）。省略原因不影响权限、确认、版本及核账凭证校验。
+
+### 审计
+
+- 超管通过 `GET /api/operation/admin/audit` 分页查询，`q` 匹配操作人 ID、动作码、操作对象或请求号，`result` 可选 `success` 或 `failed`。按 ID 倒序，每页 50 条。
+- 后台管理命令、积分调账、消费订单处理以及画布赠送、商品、模型计价的变更在同一业务事务内写入 `operation_audit_log`。审计失败回滚业务。记录包含操作人、角色、时间、对象、动作、结果、请求号、前后快照。账本重试不重复记账。画布配置首次保存以出厂配置为基线，客服联系方式只留指纹。
+- 已登录用户在管理写入路由被拒绝或写入回滚时单独记录失败，不占用业务请求号。失败记录不复制请求正文或上游错误。发奖失败但已保存重试状态时，只记一次失败及其前后状态。失败日志存储不可用时写服务错误日志。查询、试算、连通性验证不作为修改记录。
 
 ### /api/operation/user
 - GET activities 或 tasks 返回本人范围内的展示活动及任务规则，?activity=活动ID 查询单项。查看 Runtime 判断实际可用性，未开始和已结束的活动可能仍展示。
@@ -49,7 +55,7 @@
 - 分页列表以 page 从 1 开始、固定 50 行，返回 Rows、Total。users 支持 q 或 user，account 必填 user，records、batches 可按 user 查询，versions 可按 activity，progress 和 rewards 可按 user、activity、status，events 可按 status。活动列表使用客户端筛选分页。
 - 字段定义与约束见 model/activity.go 中 ActivityRule、OperationSettings。示例为用户验收场景，无预置奖励。
 ```json
-{"Code":"daily_demo","RequestID":"example_001","Reason":"验收","Rule":{"Name":"每日签到","Category":"login","Kind":"checkin","Audience":"all","Zone":"Asia/Shanghai","Period":"daily","Target":1,"Amount":20,"Expiry":"days","Days":7,"Budget":1000,"Mode":"auto","Visible":true,"Repeat":true,"Enabled":false}}
+{"Code":"daily_demo","RequestID":"example_001","Rule":{"Name":"每日签到","Category":"login","Kind":"checkin","Audience":"all","Zone":"Asia/Shanghai","Period":"daily","Target":1,"Amount":20,"Expiry":"days","Days":7,"Budget":1000,"Mode":"auto","Visible":true,"Repeat":true,"Enabled":false}}
 ```
 
 ## 三期本人查询

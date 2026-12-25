@@ -43,6 +43,11 @@ func GrowthWrite(action string) gin.HandlerFunc {
 				err = model.ErrOperation
 			}
 		case "issue", "block", "allow":
+			prefix := "voucher/"
+			if action == "issue" {
+				prefix = "batch/"
+			}
+			c.Set(common.KeyOperationObject, prefix+strconv.FormatInt(in.ID, 10))
 			data, err = model.ManageVouchers(ctx, actor, action, in)
 
 		}

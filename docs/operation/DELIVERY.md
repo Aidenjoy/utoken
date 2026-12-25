@@ -48,15 +48,15 @@
 
 新增 operation_config、activity_info、activity_snapshot、activity_event_record、activity_progress_record、activity_reward_record、operation_risk_record、operation_audit_log、operation_sweep_log。沿用一期积分四表。见 [数据库](DATABASE.md)。
 
-[接口逐项清单和参数](API.md) 覆盖 /api/operation/user 下的活动、任务、进度、奖励、签到、参与和领取，以及 /api/operation/admin 下的概览、配置、版本、发布审批、奖项、事件、用户、权限、账务、风控、清算与审计。原人工调账 POST 增加同源保护、X-Operation 请求头、原因和确认字段，调用方需同步升级。
+[接口逐项清单和参数](API.md) 覆盖 /api/operation/user 下的活动、任务、进度、奖励、签到、参与和领取，以及 /api/operation/admin 下的概览、配置、版本、发布审批、奖项、事件、用户、权限、账务、风控、清算与审计。人工调账 POST 保留同源保护、X-Operation 请求头和确认字段，无需填写原因。
 
 ## 9–13 入口与操作
 
 1. 使用原站账号登录友画，在头像菜单进入同源 /operation。验收地址为 http://127.0.0.1:38762/operation，仅临时测试服务运行时有效，现已停止。未部署线上地址。
 2. 首位超管先正常登录。运维确认绑定双方 ID，在已迁移环境明确指定目标库，按 [授权说明](DEPLOYMENT.md) 执行 go run ./cmd/operation-root -local-user 23 -utoken-user 505，数字为示例。未向真实用户授权。
-3. 超管在系统设置配置预算、时区、分类及总开关。活动管理新建每日签到，填名称、编码、日期、受众、每日目标 1、可重复、次数、奖励、有效期、预算、展示和原因。保存草稿后提交，管理员发布并开启。
+3. 超管在系统设置配置预算、时区、分类及总开关。活动管理新建每日签到，填名称、编码、日期、受众、每日目标 1、可重复、次数、奖励、有效期、预算和展示。保存草稿后提交，管理员发布并开启。
 4. 卡片可独立关闭、暂停和恢复。系统设置可关闭分类或全局。关闭阻止新资格，已预留资格仍可按原规则结算。编辑并确认生成新版本，不改历史到账。
-5. 在积分管理核对本地用户和流水，选择发放、扣减或退回，填写数量或原扣减单 ID、原因并确认。失败重试保持原请求号。详见 [操作手册](ADMIN_GUIDE.md)。
+5. 在积分管理核对本地用户和流水，选择发放、扣减或退回，填写数量或原扣减单 ID 并确认。失败重试保持原请求号。详见 [操作手册](ADMIN_GUIDE.md)。
 
 ## 14–16 类型和迁移
 
@@ -96,7 +96,7 @@
 
 ## 8–10 接口与创作边界
 
-- 新增 GET /api/operation/user/ 下 wallet、benefits、ledger、participations。本人查询显式拒绝非本人 user 参数。复用原 checkin、join、claim，管理调账调用方已提供确认、原因和同源头。见 [API](API.md)。
+- 新增 GET /api/operation/user/ 下 wallet、benefits、ledger、participations。本人查询显式拒绝非本人 user 参数。复用原 checkin、join、claim，管理调账调用方已提供确认和同源头。见 [API](API.md)。
 - 本期无新增表、字段或迁移，首次从原始基线上线仍需一期四表和二期九表。原站额度、用户 ID 和模型调用协议未变。正式活动默认关闭。
 - 同一登录事实失败时有限补写，未持久化且进程退出无法恢复。导演成功判断排除空白链接。直接图片工作台缺乏稳定幂等号，未开启奖励。见 [事件契约](EVENT_CONTRACT.md)。
 

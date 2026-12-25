@@ -1,12 +1,14 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // OperationAudit 只追加运营变更和审计上下文，不保存登录凭据。
@@ -26,8 +28,19 @@ type OperationAudit struct {
 // TableName 固定审计表名称。
 func (OperationAudit) TableName() string { return "operation_audit_log" }
 
+// validOperationRequest 保留请求号约束。旧客户端仍可提交备注，新客户端无需手填原因。
+func validOperationRequest(request, reason string) bool {
+	return codePattern.MatchString(request) && len(reason) <= 500
+}
+
 // auditOperation 在业务事务内写入前后快照，失败则由调用方回滚。
 func auditOperation(tx *gorm.DB, actor *User, action, object, reason, request string, before, after any) error {
+	entry := OperationAudit{Object: object, Action: action, Reason: reason, RequestID: request, Result: "success"}
+	return entry.record(tx, actor, before, after)
+}
+
+// record 只接受服务端确定的操作人和业务快照，避免写入请求正文、密钥或上游响应。
+func (entry OperationAudit) record(tx *gorm.DB, actor *User, before, after any) error {
 	prev, err := common.Marshal(before)
 	if err != nil {
 		return err
@@ -36,7 +49,11 @@ func auditOperation(tx *gorm.DB, actor *User, action, object, reason, request st
 	if err != nil {
 		return err
 	}
-	return tx.Create(&OperationAudit{PointAudit: pointAudit(strconv.Itoa(actor.Id)), ActorID: actor.Id, ActorRole: actor.Role, Object: object, Action: action, Previous: string(prev), Current: string(next), Reason: reason, RequestID: request, Result: "success"}).Error
+	entry.PointAudit = pointAudit(strconv.Itoa(actor.Id))
+	entry.ActorID, entry.ActorRole = actor.Id, actor.Role
+	entry.Previous, entry.Current = string(prev), string(next)
+	// 唯一键冲突等错误不应把整份快照和历史备注写入 SQL 日志。
+	return tx.Session(&gorm.Session{Logger: logger.Discard}).Create(&entry).Error
 }
 
 // BootstrapOperationRoot 仅供离线运维命令调用。双 ID 核验，固定审计键防止重复初始化。
@@ -65,4 +82,13 @@ func BootstrapOperationRoot(local int, upstream int64) error {
 		}
 		return tx.Model(&user).Update("role", common.RoleRootUser).Error
 	})
+}
+
+// RecordOperationFailure 记录没有提交变更的管理请求，不把失败请求的输入伪装成已生效快照。
+func RecordOperationFailure(ctx context.Context, actor *User, action, object, reason, request string) error {
+	if DB == nil {
+		return ErrDatabase
+	}
+	entry := OperationAudit{Object: object, Action: action, Reason: reason, RequestID: "failed:" + request, Result: "failed"}
+	return entry.record(DB.WithContext(ctx), actor, nil, nil)
 }

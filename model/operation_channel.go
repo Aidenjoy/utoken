@@ -326,8 +326,7 @@ func (r channelRecord) validate(in ChannelChange, before channelRecord) error {
 
 // ChangeChannel 在事务外获取清单，事务内复核超管、版本和密钥，保证配置与审计同时生效。
 func ChangeChannel(ctx context.Context, actor *User, action string, in ChannelChange) (ChannelView, error) {
-	if actor == nil || actor.Role != common.RoleRootUser || !in.Confirm || !codePattern.MatchString(in.RequestID) ||
-		strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 500 || common.CryptoSecret == "" ||
+	if actor == nil || actor.Role != common.RoleRootUser || !in.Confirm || !validOperationRequest(in.RequestID, in.Reason) || common.CryptoSecret == "" ||
 		(os.Getenv("CRYPTO_SECRET") == "" && os.Getenv("SESSION_SECRET") == "") {
 		return ChannelView{}, ErrOperation
 	}
@@ -409,7 +408,11 @@ func ChangeChannel(ctx context.Context, actor *User, action string, in ChannelCh
 			return err
 		}
 		result = next.ChannelView
-		return auditOperation(tx, actor, auditAction, channelOption, in.Reason, in.RequestID, before.ChannelView, result)
+		after := struct {
+			ChannelView
+			KeyReplaced bool `json:",omitempty"`
+		}{result, before.HasKey && next.HasKey && before.Key != next.Key}
+		return auditOperation(tx, actor, auditAction, channelOption, in.Reason, in.RequestID, before.ChannelView, after)
 	})
 	if err == nil {
 		common.SysLog(fmt.Sprintf("channel action=%s actor=%d revision=%d enabled=%t synced=%d", auditAction, actor.Id, result.Revision, result.Enabled, len(models)))

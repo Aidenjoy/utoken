@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -49,7 +48,7 @@ func (Redemption) TableName() string { return "redemption_record" }
 // ManageVouchers 单次生成仅向当前管理员返回一次明文。审计只写数量和状态。
 func ManageVouchers(ctx context.Context, actor *User, action string, in GrowthCommand) ([]string, error) {
 	codes := []string{}
-	if !in.Confirm || strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 500 || !codePattern.MatchString(in.RequestID) || in.ID < 1 {
+	if !in.Confirm || !validOperationRequest(in.RequestID, in.Reason) || in.ID < 1 {
 		return nil, ErrOperation
 	}
 	err := operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {

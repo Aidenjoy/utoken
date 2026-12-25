@@ -35,6 +35,7 @@ func CanvasAccess(c *gin.Context) {
 
 // canvasError 只对外输出业务白名单，避免将数据库、支付和模型服务错误透传给前端。
 func canvasError(c *gin.Context, err error) {
+	c.Set(common.KeyAPIError, err)
 	status, code, message := http.StatusServiceUnavailable, "UNAVAILABLE", "服务暂不可用"
 	switch {
 	case errors.Is(err, model.ErrPointInput), errors.Is(err, model.ErrOperation):

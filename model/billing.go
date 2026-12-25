@@ -80,7 +80,7 @@ type ModelPrice struct {
 
 func (ModelPrice) TableName() string { return "model_price_snapshot" }
 
-// BillingChange 请求号、原因和乐观版本用于配置审计。
+// BillingChange 请求号和乐观版本用于配置审计，兼容旧版原因。
 type BillingChange struct {
 	RequestID, Reason, Key string
 	Confirm                bool
@@ -158,7 +158,7 @@ func (s PlatformService) PlatformConfig() (modelclient.Config, error) {
 
 // SaveBilling 仅允许超管配置服务和平台策略，价格发布需管理员。
 func SaveBilling(ctx context.Context, actor *User, kind string, in BillingChange) error {
-	if actor == nil || !in.Confirm || strings.TrimSpace(in.Reason) == "" || len(in.Reason) > 500 || !codePattern.MatchString(in.RequestID) {
+	if actor == nil || !in.Confirm || !validOperationRequest(in.RequestID, in.Reason) {
 		return ErrOperation
 	}
 	return billingTx(ctx, func(tx *gorm.DB, c *BillingConfig) error {

@@ -64,7 +64,6 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
         points,
         fen: String(fen),
       })),
-      Reason: '',
     },
   })
   const prices = useFieldArray({ control, name: 'Prices' })
@@ -159,7 +158,6 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
           }),
         },
         ...changes,
-        { label: t('Reason'), value: values.Reason },
         ...(input.value
           ? [{ label: t('Epay secret key'), value: t('Set new key') }]
           : []),
@@ -347,21 +345,9 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
             'I confirm that this payment setup meets the compliance requirements (v1).'
           )}
         </label>
-        <Field>
-          <FieldLabel htmlFor='epay-reason'>{t('Reason')}</FieldLabel>
-          <Input
-            id='epay-reason'
-            required
-            {...register('Reason')}
-            aria-invalid={!!errors.Reason}
-          />
-        </Field>
         {Object.keys(errors).length > 0 && (
           <p role='alert' className='text-destructive text-sm'>
-            {errors.root?.message ||
-              t(
-                'Check the highlighted fields. Use a reason of up to 500 bytes.'
-              )}
+            {errors.root?.message || t('Check the highlighted fields.')}
           </p>
         )}
         <div className='flex justify-end'>

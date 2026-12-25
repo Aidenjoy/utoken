@@ -154,7 +154,7 @@ func RetryEvent(ctx context.Context, actor *User, in RewardDecision) error {
 		if err := operationActor(tx, actor, 10); err != nil {
 			return err
 		}
-		if in.Reason == "" || !codePattern.MatchString(in.RequestID) {
+		if !validOperationRequest(in.RequestID, in.Reason) {
 			return ErrOperation
 		}
 		row := tx.Model(&ActivityEvent{}).Where("id=? AND status=?", in.ID, "failed").Updates(map[string]any{"status": "pending", "next_retry": 0, "attempts": 0})

@@ -12,7 +12,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { formatCanvasYuan } from '@/lib/canvas-money'
 
 export type OperationRow = {
@@ -24,8 +23,7 @@ export type OperationRow = {
 type ReviewField = {
   name: string
   label: string
-  placeholder?: string
-  type?: 'text' | 'number' | 'textarea'
+  type?: 'text' | 'number'
   required?: boolean
   min?: number
   max?: number
@@ -95,7 +93,7 @@ export function OperationRows({ rows }: { rows: OperationRow[] }) {
   )
 }
 
-// 对同一次操作集中核对目标、变更和必要的原因。取消不触发写入，确认期间保留提交状态。
+// 对同一次操作集中核对目标与变更。取消不触发写入，确认期间保留提交状态。
 export function OperationDialog(
   props: ReviewOptions & {
     onCancel: () => void
@@ -108,6 +106,7 @@ export function OperationDialog(
   const { t } = useTranslation()
   const prefix = useId()
   const [errors, setErrors] = useState<Record<string, string>>({})
+  // 只校验具体操作所需的业务字段，错误时将焦点移到首个无效输入。
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     e.stopPropagation()
@@ -121,13 +120,6 @@ export function OperationDialog(
       data.set(field.name, v)
       if (!v && field.required !== false) {
         issues[field.name] = t('This field is required.')
-      } else if (
-        field.name === 'Reason' &&
-        new TextEncoder().encode(v).length > 500
-      ) {
-        issues[field.name] = t(
-          'Check the highlighted fields. Use a reason of up to 500 bytes.'
-        )
       } else if (field.match !== undefined && v !== field.match) {
         issues[field.name] = t('Enter the exact name shown above.')
       } else if (v && field.pattern && !new RegExp(field.pattern).test(v)) {
@@ -187,38 +179,26 @@ export function OperationDialog(
             {props.fields?.map((f) => {
               const id = prefix + f.name
               const message = errors[f.name]
-              const shared = {
-                id,
-                name: f.name,
-                required: f.required !== false,
-                placeholder: f.placeholder,
-                disabled: props.busy,
-                'aria-invalid': !!message,
-                'aria-describedby': message ? `${id}-error` : undefined,
-                onChange: () => {
-                  if (message) setErrors({ ...errors, [f.name]: '' })
-                },
-              }
               return (
                 <div key={f.name} className='grid gap-1.5'>
                   <label htmlFor={id} className='font-medium wrap-anywhere'>
                     {f.label}
                   </label>
-                  {f.type === 'textarea' ? (
-                    <Textarea
-                      {...shared}
-                      rows={3}
-                      className='max-h-36 min-h-20 resize-y'
-                    />
-                  ) : (
-                    <Input
-                      {...shared}
-                      autoComplete='off'
-                      type={f.type ?? 'text'}
-                      min={f.min}
-                      max={f.max}
-                    />
-                  )}
+                  <Input
+                    id={id}
+                    name={f.name}
+                    required={f.required !== false}
+                    disabled={props.busy}
+                    aria-invalid={!!message}
+                    aria-describedby={message ? `${id}-error` : undefined}
+                    onChange={() => {
+                      if (message) setErrors({ ...errors, [f.name]: '' })
+                    }}
+                    autoComplete='off'
+                    type={f.type ?? 'text'}
+                    min={f.min}
+                    max={f.max}
+                  />
                   {message && (
                     <p
                       className='text-destructive text-xs'

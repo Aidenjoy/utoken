@@ -293,7 +293,6 @@ function Configuration({ tab, role, uid, refresh }: Props) {
         if (before === value && !summaryFields.has(k)) continue
         summary.push({ label: fieldLabel(k), value, before })
       }
-      summary.push({ label: t('Reason'), value: String(fd.get('Reason')) })
       let title = t('Save model pricing?')
       if (policy) title = t('Save billing policy?')
       if (services) title = t('Save model service?')
@@ -312,7 +311,6 @@ function Configuration({ tab, role, uid, refresh }: Props) {
         {
           [tab.charAt(0).toUpperCase() + tab.slice(1)]: row,
           Key: key,
-          Reason: fd.get('Reason'),
           Confirm: true,
           Revision: settings?.Revision ?? edit?.Revision ?? 0,
         },
@@ -503,11 +501,7 @@ function Configuration({ tab, role, uid, refresh }: Props) {
               />
             </label>
           )}
-          <label className='col-span-full grid min-w-0 gap-1.5 border-t pt-4 text-sm font-medium'>
-            {t('Reason')}
-            <Input className='h-9 font-normal' name='Reason' required />
-          </label>
-          <div className='col-span-full flex flex-wrap items-center justify-end gap-2'>
+          <div className='col-span-full flex flex-wrap items-center justify-end gap-2 border-t pt-4'>
             {tab === 'price' && (
               <Button
                 disabled={busy}

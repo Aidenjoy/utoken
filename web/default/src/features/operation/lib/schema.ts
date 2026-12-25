@@ -13,11 +13,6 @@ export const siteNameSchema = z.object({
 export const identitySchema = z.object({
   Name: z.string().trim().min(1),
   Code: z.string().regex(/^[a-zA-Z0-9_-]{1,60}$/),
-  Reason: z
-    .string()
-    .trim()
-    .min(1)
-    .refine((v) => new TextEncoder().encode(v).length <= 500),
 })
 // 顶层奖励记录允许把筛选写到地址，活动内嵌的记录页只保存本页筛选。
 export const recordStatuses = [
