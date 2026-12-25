@@ -44,9 +44,7 @@ type chatResponse struct {
 	Choices []struct {
 		Message ChatMessage `json:"message"`
 	} `json:"choices"`
-	Error *struct {
-		Message string `json:"message"`
-	} `json:"error"`
+	Error *json.RawMessage `json:"error"`
 }
 
 // directorThinkingEnv 环境变量：显式设为 enabled/keep/on/true 时保留模型思考（不注入关闭参数）；
@@ -143,7 +141,7 @@ func (s *LLMService) chatOnce(cfg directorCallConfig, reqBody chatRequest) (stri
 		return "", isTimeoutErr(err) || strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), "接口返回 5"), err
 	}
 	if cr.Error != nil {
-		return "", false, errors.New("模型响应失败")
+		return "", false, cfg.responseFailure(cr.Error, "模型响应失败")
 	}
 	if len(cr.Choices) == 0 {
 		return "", false, errors.New("接口未返回任何内容")

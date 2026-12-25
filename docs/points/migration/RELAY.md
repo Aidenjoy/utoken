@@ -13,6 +13,7 @@
 - router/compat.go 注册具体业务路径。个人服务通过 controller/compat_catalog.go 根据本地令牌的模型、能力和服务过滤后精确选中。多服务出现同名模型需指定 X-Model-Service-Id。model/creative_model_catalog.go 复用原聚合逻辑，仅补元数据、可取消上下文和兼容调用前的服务筛选。pkg/modelclient 继续限制外部地址、禁止跳转，不透传客户端凭证。
 - controller/compat_relay.go、compat_task.go 和 service/compat_protocol.go 处理 JSON 与 multipart、整数上限、厂商任务 ID 映射、SSE、二进制音视频和状态查询。请求上限 32 MiB，积分模式 12 MiB，普通结果上限 32 MiB。视频下载仅接受视频或二进制流。模型或规格不匹配直接拒绝。
 - 本站渠道接管时由服务端决定计费。请求不要传 `X-Billing-Mode`、`X-Price-Code`、`X-Points-Quote`。启用 `CANVAS_POINTS_BILLING` 后，计费任务须有积分授权和独立的 `Idempotency-Key`，按本站画布规则冻结和结算。
+- 本站渠道视频任务失败、取消或过期时，查询仍返回 HTTP 200 和原协议的 `status`，可附带 `error.code` 和 `error.message`。提示取自本站白名单，不透传上游原文。历史任务可能没有 `error`，以 `status` 判断终态。
 - 未接管时，个人模式为默认值。服务提供商使用用户已有上游凭证计费，本地积分不变。提供 Idempotency-Key 时，本地用户、令牌和键决定唯一请求。同键不同请求拒绝，流已交付时不重新执行。无幂等键无法识别独立的重复 POST。强烈建议调用方重试时复用原键。
 - model/compat_request.go 在 compat_request_record 持久化请求摘要、固定服务版本、状态、必要的结果和上游任务号，不保存请求文件、原始提示词或密钥。原始响应可能含用户内容，限制库访问、备份和保留期。未指定键的同步非视频请求不留结果正文。重启可查已受理视频及已完成的异步图。同步超时和进程在取得任务号前中断无法凭空找回上游 ID，标记待确认，不重发。
 - 图片 POST 可选 Prefer: respond-async，返回 202、id 和 status_url。有效并发上限为每进程四个异步图任务。GET /v1/tasks/:id 按人和令牌查询。同步接口仍受入口 ALB 等待时间限制。积分模式走原有持久化队列和恢复机制。

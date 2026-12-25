@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -35,6 +36,46 @@ var imageSlots = make(chan struct{}, 4)
 
 // 受管任务按用户权益在入账时限流。单独限制进程资源，避免旧通道的四个名额截断会员权益。
 var canvasImageSlots = make(chan struct{}, 30)
+
+// modelResponseStatus 只检查模型响应中的错误标记，兼容对象和字符串，不限制其他成功字段。
+type modelResponseStatus struct {
+	Error   *json.RawMessage `json:"error"`
+	Success *bool            `json:"success"`
+}
+
+// readModelResponseStatus 兼容单图渠道将错误放在 data[0] 的情况，不用单图失败覆盖批次中的成功结果。
+func readModelResponseStatus(body []byte, channelImage bool) (modelResponseStatus, error) {
+	var status modelResponseStatus
+	if err := common.Unmarshal(body, &status); err != nil {
+		return status, err
+	}
+	if channelImage && status.Error == nil && bytes.Contains(body, []byte(`"error"`)) {
+		var image struct {
+			Data []struct {
+				Error  *json.RawMessage `json:"error"`
+				URL    string           `json:"url"`
+				Base64 string           `json:"b64_json"`
+			}
+		}
+		if common.Unmarshal(body, &image) == nil && len(image.Data) == 1 && image.Data[0].URL == "" && image.Data[0].Base64 == "" {
+			status.Error = image.Data[0].Error
+		}
+	}
+	return status, nil
+}
+
+// hasError 统一识别响应中的错误标记，不据此变更任务结算状态。
+func (s modelResponseStatus) hasError() bool {
+	return s.Error != nil || s.Success != nil && !*s.Success
+}
+
+// failure 优先从 error 字段分类，只有 success=false 的协议从外层 code 和 message 分类。
+func (s modelResponseStatus) failure(body []byte) modelclient.ChannelError {
+	if s.Error != nil {
+		body = *s.Error
+	}
+	return modelclient.DescribeChannelError(body, http.StatusOK)
+}
 
 func taskNumber(raw string) int64 {
 	s, ok := strings.CutPrefix(raw, "yh_")
@@ -339,7 +380,7 @@ func CompatRelay(c *gin.Context) {
 	executeProtocol(c, row, p, cfg, headers, cacheResult)
 }
 
-// sendProtocolResult 为首次发送、同键重试和本地任务查询返回一致的结果，只回放本站生成的审核提示。
+// sendProtocolResult 为首次发送、同键重试和本地任务查询返回一致的结果，只回放本站生成的失败提示。
 func sendProtocolResult(c *gin.Context, r model.CompatRequest, poll bool) {
 	c.Header("X-Task-Id", r.PublicID())
 	c.Header("Cache-Control", "private, no-store")
@@ -362,7 +403,7 @@ func sendProtocolResult(c *gin.Context, r model.CompatRequest, poll bool) {
 		c.Data(r.StatusCode, r.ContentType, r.Result)
 	case "failed":
 		message := "模型请求被拒绝"
-		if r.Kind == "video" && r.ServiceID == model.ChannelServiceID && r.ContentType == "text/plain" && len(r.Result) > 0 {
+		if r.ServiceID == model.ChannelServiceID && r.ContentType == "text/plain" && len(r.Result) > 0 {
 			message = string(r.Result)
 		}
 		protocolError(c, r.StatusCode, "request_failed", message)
@@ -374,7 +415,11 @@ func sendProtocolResult(c *gin.Context, r model.CompatRequest, poll bool) {
 			state = "unknown"
 		}
 		c.Header("Retry-After", "3")
-		c.JSON(202, gin.H{"id": r.PublicID(), "status": state, "status_url": "/v1/tasks/" + r.PublicID()})
+		waiting := gin.H{"id": r.PublicID(), "status": state, "status_url": "/v1/tasks/" + r.PublicID()}
+		if state == "unknown" && r.ServiceID == model.ChannelServiceID && r.ContentType == "text/plain" && len(r.Result) > 0 {
+			waiting["message"] = string(r.Result)
+		}
+		c.JSON(202, waiting)
 	}
 }
 
@@ -395,6 +440,25 @@ func upstreamStatus(err error) int {
 		return 504
 	}
 	return 502
+}
+
+// channelRequestFailure 只读取受管渠道的安全分类，网络故障按状态码给出提示。
+func channelRequestFailure(err error, status int) modelclient.ChannelError {
+	var upstream *modelclient.UpstreamError
+	if errors.As(err, &upstream) && upstream.Channel != nil {
+		return *upstream.Channel
+	}
+	return modelclient.DescribeChannelError(nil, status)
+}
+
+// channelTaskMessage 根据既有受理结论选择提示，状态未知时不能建议另起任务重试。
+func channelTaskMessage(row model.CompatRequest, state string, detail modelclient.ChannelError) []byte {
+	common.SysLog(fmt.Sprintf("模型任务异常 task=%s state=%s source_code=%s code=%s reason=%s",
+		row.PublicID(), state, detail.SourceCode, detail.Code, detail.Reason))
+	if state == "unknown" {
+		return []byte(detail.Reason + "。受理状态未知，请勿重复提交")
+	}
+	return []byte(detail.Message)
 }
 
 // executeProtocol 按已确定的渠道和模型发送一次请求，只保存可回放的脱敏结果。
@@ -424,7 +488,11 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		if c != nil && !c.Writer.Written() {
 			if state == "unknown" {
 				c.Header("X-Task-Id", row.PublicID())
-				protocolError(c, status, "acceptance_unknown", "受理状态未知，请勿重复提交")
+				message := "受理状态未知，请勿重复提交"
+				if row.ServiceID == model.ChannelServiceID && typ == "text/plain" {
+					message = string(result)
+				}
+				protocolError(c, status, "acceptance_unknown", message)
 				return
 			}
 			sendProtocolResult(c, row, false)
@@ -472,6 +540,11 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		if status < 500 && status != 408 && status != 409 {
 			state = "failed"
 		}
+		if cfg.ServiceID == model.ChannelServiceID {
+			detail := channelRequestFailure(err, status)
+			finish(state, status, "text/plain", "", channelTaskMessage(row, state, detail))
+			return
+		}
 		finish(state, status, "", "", nil)
 		return
 	}
@@ -486,6 +559,7 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		scan := bufio.NewScanner(resp.Body)
 		scan.Buffer(make([]byte, 4096), 4<<20)
 		var stream service.CanvasStreamUsage
+		var streamFailure []byte
 		disconnected := false
 		invalid := false
 		for scan.Scan() {
@@ -500,6 +574,21 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 			if disconnected {
 				continue
 			}
+			// 只替换受管渠道的错误帧，计量仍观察原帧，个人服务和正常增量保持原协议。
+			line := scan.Bytes()
+			if data, ok := bytes.CutPrefix(line, []byte("data:")); ok && cfg.ServiceID == model.ChannelServiceID {
+				var packet modelResponseStatus
+				if common.Unmarshal(data, &packet) == nil && packet.Error != nil {
+					detail := packet.failure(data)
+					if responses != nil {
+						streamFailure, invalid = channelTaskMessage(row, "unknown", detail), true
+						break
+					}
+					common.SysLog(fmt.Sprintf("模型流式响应错误 task=%s source_code=%s code=%s", row.PublicID(), detail.SourceCode, detail.Code))
+					safe, _ := common.Marshal(gin.H{"error": detail})
+					line = append([]byte("data: "), safe...)
+				}
+			}
 			if responses != nil {
 				frame, convertErr := responses.Convert(scan.Bytes(), true)
 				if convertErr != nil || modelclient.ContainsAPIKey(frame, cfg.APIKey) {
@@ -511,7 +600,7 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 				}
 				_, err = c.Writer.Write(frame)
 			} else {
-				_, err = fmt.Fprintln(c.Writer, scan.Text())
+				_, err = fmt.Fprintln(c.Writer, string(line))
 			}
 			if err != nil {
 				// 已受理的计费任务仍读完上游终态，避免客户端断开造成漏结算。
@@ -537,11 +626,19 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		if invalid || scan.Err() != nil {
 			if responses != nil {
 				common.SysError("画布文本响应流不完整 task=" + row.PublicID())
+				message := "回复不完整，请勿重复提交"
+				if streamFailure != nil {
+					message = string(streamFailure)
+				}
 				if !c.Writer.Written() {
 					c.Header("Content-Type", "")
 				} else if !disconnected {
-					data, _ := common.Marshal(gin.H{"type": "error", "error": gin.H{"code": "acceptance_unknown", "message": "回复不完整，请勿重复提交"}})
+					data, _ := common.Marshal(gin.H{"type": "error", "error": gin.H{"code": "acceptance_unknown", "message": message}})
 					_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", data)
+				}
+				if streamFailure != nil {
+					finish("unknown", 502, "text/plain", "", streamFailure)
+					return
 				}
 			}
 			finish("unknown", 502, "", "", nil)
@@ -561,17 +658,23 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		finish("success", resp.StatusCode, typ, "", result)
 		return
 	}
-	var envelope struct {
-		Error   any   `json:"error"`
-		Success *bool `json:"success"`
-	}
-	err = common.Unmarshal(result, &envelope)
-	if err == nil && row.CanvasTerms != nil && envelope.Success != nil && !*envelope.Success {
-		finish("failed", 502, "", "", nil)
+	envelope, err := readModelResponseStatus(result, cfg.ServiceID == model.ChannelServiceID && p.Kind == "image")
+	if err != nil || bytes.Equal(bytes.TrimSpace(result), []byte("null")) {
+		finish("unknown", 502, "", "", nil)
 		return
 	}
-	if err != nil || bytes.Equal(bytes.TrimSpace(result), []byte("null")) || envelope.Error != nil || envelope.Success != nil && !*envelope.Success {
-		finish("unknown", 502, "", "", nil)
+	if envelope.hasError() {
+		// 保持原有判定。仅计费任务的显式 success=false 触发失败解冻。
+		state := "unknown"
+		if row.CanvasTerms != nil && envelope.Success != nil && !*envelope.Success {
+			state = "failed"
+		}
+		if cfg.ServiceID == model.ChannelServiceID {
+			detail := envelope.failure(result)
+			finish(state, 502, "text/plain", "", channelTaskMessage(row, state, detail))
+			return
+		}
+		finish(state, 502, "", "", nil)
 		return
 	}
 	if p.Kind == "image" && row.CanvasTerms == nil {

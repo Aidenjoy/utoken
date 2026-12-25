@@ -5650,6 +5650,15 @@ paths:
                     model: doubao-seedance-2.0
                     content:
                       video_url: https://example.invalid/clip.mp4
+                contentBlocked:
+                  value:
+                    id: yh_701
+                    task_id: yh_701
+                    status: failed
+                    model: doubao-seedance-2.0
+                    error:
+                      code: content_policy
+                      message: 生成结果未通过内容安全审核，请调整提示词或参考图后重试
                 failed:
                   value:
                     id: yh_701
@@ -11008,6 +11017,19 @@ components:
           - expired
           - completed
           - in_progress
+        error:
+          type: object
+          description: 本站受管渠道视频查询返回 failed、cancelled、canceled 或 expired 时可附带此字段。查询仍返回 HTTP 200，历史任务可能省略此字段。
+          required:
+          - code
+          - message
+          properties:
+            code:
+              type: string
+              description: 本站错误码
+            message:
+              type: string
+              description: 本站白名单内的用户提示，不含上游原始报错
         content:
           type: object
           required:
@@ -11042,6 +11064,9 @@ components:
           - unknown
         status_url:
           type: string
+        message:
+          type: string
+          description: 受理状态为 unknown 时可返回脱敏原因。请继续查询原任务，不要重复提交。
     ImageTask:
       type: object
       required:

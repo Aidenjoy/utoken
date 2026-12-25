@@ -182,8 +182,26 @@ func CreativeImageGeneration(c *gin.Context) {
 			creativeImageError(c, upstream.StatusCode, upstream.Message)
 			return
 		}
+		if cfg.ServiceID == model.ChannelServiceID {
+			creativeImageError(c, http.StatusBadGateway, "图片请求状态未确认，请勿重复提交")
+			return
+		}
 		creativeImageError(c, http.StatusBadGateway, err.Error())
 		return
+	}
+	// 非计费的站点渠道也可能以 HTTP 200 返回业务错误，不能透传原文或当成图片归档。
+	if cfg.ServiceID == model.ChannelServiceID {
+		response, decodeErr := readModelResponseStatus(data, true)
+		if decodeErr != nil {
+			creativeImageError(c, http.StatusBadGateway, "图片响应无效，请先核对任务结果")
+			return
+		}
+		if response.hasError() {
+			detail := response.failure(data)
+			common.SysLog(fmt.Sprintf("工作台图片生成失败 user=%d source_code=%s code=%s", userID, detail.SourceCode, detail.Code))
+			c.JSON(http.StatusOK, gin.H{"error": detail})
+			return
+		}
 	}
 	// 旧入口沿用客户端原有归档路径（包括独立库状态未加载时的兼容请求），服务端不可再保存一份或转存内联图片。
 	if model.SharedCreativeDB() || module == "" {

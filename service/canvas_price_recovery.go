@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 func ChannelVideoResult(r model.CompatRequest, raw []byte) ([]byte, string, bool, error) {
 	var task struct {
 		ID, Status string
+		Error      json.RawMessage `json:"error"`
 		Content    struct {
 			URL string `json:"video_url"`
 		}
@@ -46,6 +48,21 @@ func ChannelVideoResult(r model.CompatRequest, raw []byte) ([]byte, string, bool
 			if task.Content.URL != "" {
 				return nil, "", false, model.ErrOperation
 			}
+			// 轮询和后台补查共用此处。只把脱敏结果写入终态，供之后的同键请求直接回放。
+			detail := modelclient.DescribeChannelError(task.Error, http.StatusOK)
+			switch task.Status {
+			case "cancelled", "canceled":
+				detail.Code, detail.Message = "task_cancelled", "视频任务已取消"
+			case "expired":
+				detail.Code, detail.Message = "task_expired", "视频任务已过期"
+			case "failed":
+				if detail.Code == "request_failed" {
+					detail.Code, detail.Message = "video_failed", "视频生成失败，未获得可展示的具体原因"
+				}
+			}
+			out["error"] = detail
+			common.SysLog(fmt.Sprintf("视频任务终止 task=%s status=%s source_code=%s code=%s reason=%s",
+				r.PublicID(), task.Status, detail.SourceCode, detail.Code, detail.Message))
 			terminal = true
 		case "queued", "running":
 		default:

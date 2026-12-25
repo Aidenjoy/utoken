@@ -2,6 +2,7 @@ package director
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -50,16 +51,22 @@ func (p *ImageGenerationService) generateImage(cfg directorCallConfig, req Image
 		body["image"] = req.ReferenceImages
 	}
 	var result struct {
-		Data []struct {
-			URL     string `json:"url"`
-			B64JSON string `json:"b64_json"`
+		Error *json.RawMessage `json:"error"`
+		Data  []struct {
+			URL     string           `json:"url"`
+			B64JSON string           `json:"b64_json"`
+			Error   *json.RawMessage `json:"error"`
 		} `json:"data"`
 	}
 	if err := relayPost(cfg, "/v1/images/generations", body, &result); err != nil {
 		return "", err
 	}
 	if len(result.Data) == 0 || (result.Data[0].URL == "" && result.Data[0].B64JSON == "") {
-		return "", errors.New("接口未返回图片")
+		// 单图请求也可能只在对应的 data 项中提供失败原因。
+		if result.Error == nil && len(result.Data) > 0 {
+			result.Error = result.Data[0].Error
+		}
+		return "", cfg.responseFailure(result.Error, "接口未返回图片")
 	}
 	if result.Data[0].URL != "" {
 		// 只有外部 URL 需要下载，内联结果已由本地存储处理。

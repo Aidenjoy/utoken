@@ -78,7 +78,12 @@ func CompatTask(c *gin.Context) {
 	}
 	resp, err := modelclient.DoProtocol(ctx, cfg, http.MethodGet, target, nil, "", "", headers)
 	if err != nil {
-		protocolError(c, upstreamStatus(err), "task_query_failed", "上游任务查询失败")
+		status := upstreamStatus(err)
+		message := "上游任务查询失败"
+		if channel {
+			message = "任务查询失败，" + channelRequestFailure(err, status).Reason + "。请稍后查询原任务"
+		}
+		protocolError(c, status, "task_query_failed", message)
 		return
 	}
 	defer resp.Body.Close()

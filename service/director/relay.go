@@ -3,7 +3,9 @@ package director
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 
@@ -30,6 +32,18 @@ func (cfg directorCallConfig) external() modelclient.Config {
 		ServiceID: cfg.ServiceID, CredentialVersion: cfg.CredentialVersion,
 		BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, Model: cfg.Model,
 	}
+}
+
+// responseFailure 将受管渠道成功响应内的业务错误转为安全提示，未知原因和个人服务沿用原提示。
+func (cfg directorCallConfig) responseFailure(raw *json.RawMessage, fallback string) error {
+	if cfg.ServiceID == model.ChannelServiceID && raw != nil {
+		detail := modelclient.DescribeChannelError(*raw, http.StatusOK)
+		common.SysLog(fmt.Sprintf("云导演渠道业务失败 version=%d source_code=%s code=%s", cfg.CredentialVersion, detail.SourceCode, detail.Code))
+		if detail.Code != "request_failed" {
+			return errors.New(detail.Message)
+		}
+	}
+	return errors.New(fallback)
 }
 
 func getDirectorTextConfig(userID int) (directorCallConfig, error) {

@@ -2,6 +2,7 @@ package director
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -59,12 +60,18 @@ func (s *VideoGenerationService) SubmitVideoTask(cfg directorCallConfig, req Vid
 
 	// 步骤2：不以 HTTP 成功代替受理确认，缺少有效任务号时禁止自动重提。
 	var result struct {
-		ID string `json:"id"`
+		ID    string           `json:"id"`
+		Error *json.RawMessage `json:"error"`
 	}
 	if err := relayPost(cfg, path, body, &result); err != nil {
 		return "", err
 	}
 	if result.ID == "" || cfg.ServiceID == model.ChannelServiceID && !channelTaskID.MatchString(result.ID) {
+		if cfg.ServiceID == model.ChannelServiceID && result.Error != nil {
+			detail := modelclient.DescribeChannelError(*result.Error, http.StatusOK)
+			common.SysLog(fmt.Sprintf("视频受理未确认 gen=%d source_code=%s code=%s", cfg.VideoGenerationID, detail.SourceCode, detail.Code))
+			return "", errors.New(detail.Reason)
+		}
 		return "", errors.New("接口未返回有效任务ID")
 	}
 	return result.ID, nil
@@ -215,10 +222,8 @@ func (s *VideoGenerationService) QueryVideoTask(cfg directorCallConfig, taskID s
 		Content  struct {
 			VideoURL string `json:"video_url"`
 		} `json:"content"`
-		Error *struct {
-			Message string `json:"message"`
-		} `json:"error"`
-		Data *struct {
+		Error *json.RawMessage `json:"error"`
+		Data  *struct {
 			Status     string `json:"status"` // 通用格式：SUCCESS/FAILURE 等大写枚举
 			FailReason string `json:"fail_reason"`
 			ResultURL  string `json:"result_url"`
@@ -238,7 +243,7 @@ func (s *VideoGenerationService) QueryVideoTask(cfg directorCallConfig, taskID s
 			}
 			return "success", result.Content.VideoURL, nil
 		case "failed":
-			return "failed", "", errors.New("渠道视频生成失败")
+			return "failed", "", cfg.responseFailure(result.Error, "渠道视频生成失败")
 		case "cancelled", "canceled":
 			return "failed", "", errors.New("渠道视频任务已取消")
 		case "expired":
@@ -279,7 +284,13 @@ func (s *VideoGenerationService) QueryVideoTask(cfg directorCallConfig, taskID s
 	case "failed":
 		msg := "任务失败"
 		if result.Error != nil {
-			msg = result.Error.Message
+			var legacy struct {
+				Message string `json:"message"`
+			}
+			if err := common.Unmarshal(*result.Error, &legacy); err != nil {
+				return "processing", "", err
+			}
+			msg = legacy.Message
 		}
 		return "failed", "", errors.New(msg)
 	default:
@@ -671,7 +682,7 @@ func markVideoSubmissionUnresolved(genID int, message string) {
 	})
 }
 
-// friendlyAIError 将平台常见错误码转为用户可读提示（原始报错保留在日志）
+// friendlyAIError 兼容个人服务的常见错误码。受管渠道在此之前已对上游错误脱敏。
 func friendlyAIError(msg string) string {
 	switch {
 	case strings.Contains(msg, "PrivacyInformation") || strings.Contains(msg, "real person"):

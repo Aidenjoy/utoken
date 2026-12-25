@@ -36,6 +36,7 @@ type Config struct {
 type UpstreamError struct {
 	StatusCode int
 	Message    string
+	Channel    *ChannelError `json:"-"`
 }
 
 func (e *UpstreamError) Error() string {
@@ -231,13 +232,19 @@ func DoProtocol(ctx context.Context, cfg Config, method, path string, body []byt
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if cfg.ServiceID == ChannelServiceID {
+			return nil, &channelTransportError{cause: err}
+		}
 		return nil, fmt.Errorf("请求外部模型服务失败: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
 		if cfg.ServiceID == ChannelServiceID {
-			// 共享凭证的上游报错可能包含认证信息，不能透传正文或写入任务记录。
-			return nil, &UpstreamError{StatusCode: resp.StatusCode, Message: "渠道请求失败，请检查模型和请求参数"}
+			// 共享凭证的错误正文不能透传。读取失败时仍保留 HTTP 状态，避免改变受理和扣退判断。
+			body, _ := readModelResponse(resp.Body, 64<<10)
+			detail := DescribeChannelError(body, resp.StatusCode)
+			common.SysLog(fmt.Sprintf("渠道请求失败 version=%d status=%d source_code=%s code=%s", cfg.CredentialVersion, resp.StatusCode, detail.SourceCode, detail.Code))
+			return nil, &UpstreamError{StatusCode: resp.StatusCode, Message: detail.Message, Channel: &detail}
 		}
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		message := strings.TrimSpace(string(data))
