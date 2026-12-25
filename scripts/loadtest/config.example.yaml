@@ -1,0 +1,75 @@
+# 复制为 config.yaml 后只需保留自定义字段。安全模式不突破内置上限。
+steps: [10, 50, 100, 200, 500, 1000, 2000, 3000, 5000, 10000]
+duration: 5s
+stability: 30m
+timeout: 15s
+rate: 0 # 0 为固定并发，大于 0 为每秒到达业务操作数
+users: 8
+mix: {text: 45, sse: 25, image: 12, audio: 10, video: 8}
+mix_source: 配置假设，未使用生产明细
+safety: 0.7
+
+# 只使用新启动的临时存储。切勿填写生产账号、凭据或地址。
+redis: auto # auto / required / off
+mysql: false
+node_port: 0
+target: "" # 预先路由至隔离端口的专用 HTTPS origin
+ssh_primary: "" # 可选，压测工具独立部署时使用
+ssh_peer: "" # 可选，第二台业务机的已授权 SSH 别名
+peer_project: "" # 远端本项目绝对目录
+
+limits:
+  cpu: 85
+  memory: 94
+  disk_free_mb: 1024
+  pool: 95
+  redis_ms: 100
+  errors: 5
+  p95_ms: 5000
+  pending: 100
+  tool_cpu: 180
+  tool_rss_mb: 768
+  network_mb_s: 100
+  business_ms: 1000
+  max_concurrency: 50
+
+mock:
+  mode: fast
+  delay_ms: 12
+  first_token_ms: 20
+  tokens_per_sec: 200
+  input_tokens: 32
+  output_tokens: 12
+  file_bytes: 16384
+  task_ms: 80
+  timeout_ms: 5000
+  error_pct: 0
+  fault: random
+  recovery_ms: 3000
+
+# 示例金额均为虚构假设，单位与公式见 COSTS.md。
+costs:
+  server: 500
+  database: 400
+  redis: 100
+  alb: 80
+  network: 50
+  storage: 50
+  other: 100
+  traffic_per_gb: 0.5
+  mb_per_request: 0.2
+  payment_rate: 0.006
+  daily_requests: 20000
+  input_tokens: 500
+  output_tokens: 200
+  video_seconds: 5
+  audio_seconds: 10
+  text_models:
+    - name: demo
+      weight: 100
+      input: {cost: 2, sale: 4}
+      output: {cost: 8, sale: 16}
+  image: {cost: 0.1, sale: 0.2}
+  video: {cost: 0.08, sale: 0.15}
+  audio: {cost: 0.001, sale: 0.003}
+  shared_qps: {mysql: 0, redis: 0, alb: 0, network: 0, async: 0}

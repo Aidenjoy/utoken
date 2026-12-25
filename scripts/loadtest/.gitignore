@@ -1,0 +1,6 @@
+/.cache/
+/reports/
+/config.yaml
+/*.local.yaml
+/*.db*
+/loadtest
