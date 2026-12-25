@@ -12,11 +12,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// authHelper 优先校验网页 Cookie，桌面会话和受限管理令牌最多获得普通用户权限。
+// authHelper 优先校验网页 Cookie，本站授权派生的会话最多获得普通用户权限。
 func authHelper(c *gin.Context, minRole int) {
 	session := sessions.Default(c)
 	id, ok := session.Get("id").(int)
-	if !ok || id <= 0 {
+	if !ok || id <= 0 || session.Get("local_web") != true {
 		if minRole == common.RoleCommonUser && compatRestrictedUser(c) {
 			return
 		}
@@ -27,7 +27,7 @@ func authHelper(c *gin.Context, minRole int) {
 		c.Abort()
 		return
 	}
-	user, err := model.GetUserById(id, false)
+	user, err := model.GetLocalSessionUser(id)
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"success": false,
@@ -73,8 +73,9 @@ func authHelper(c *gin.Context, minRole int) {
 func TryUserAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		session := sessions.Default(c)
-		if id, ok := session.Get("id").(int); ok && id > 0 {
-			if user, err := model.GetUserById(id, false); err == nil && user.Status == common.UserStatusEnabled {
+		if id, ok := session.Get("id").(int); ok && id > 0 && session.Get("local_web") == true {
+			if user, err := model.GetLocalSessionUser(id); err == nil && user.Status == common.UserStatusEnabled &&
+				user.Role >= common.RoleCommonUser && strings.TrimSpace(user.Username) != "" {
 				c.Set("id", id)
 			}
 		} else if credentialID, ok := session.Get("compat_credential_id").(int64); ok && credentialID > 0 {

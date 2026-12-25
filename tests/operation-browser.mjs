@@ -38,7 +38,7 @@ async function client(name) {
   const c = await request.newContext({ baseURL, extraHTTPHeaders: headers });
   clients.push(c);
   const login = await (
-    await c.post("/api/user/login", { data: { username: name, password: "fixture" } })
+    await c.post("/api/user/login", { data: { username: name, password: "fixture-password" } })
   ).json();
   assert.equal(login.success, true);
   return c;
@@ -89,7 +89,7 @@ async function rewards(name) {
   p.setDefaultTimeout(8000);
   await p.goto("/sign-in?redirect=%2Frewards");
   await p.locator("[name=username]").fill(name);
-  await p.locator("[name=password]").fill("fixture");
+  await p.locator("[name=password]").fill("fixture-password");
   await p.locator("form button[type=submit]").click();
   await p.waitForURL("**/rewards");
   await p.locator("main").getByText("可用积分",{exact:true}).first().waitFor();
@@ -103,7 +103,7 @@ async function wallet(p,n){
 try {
   await page.goto("/sign-in?redirect=%2Foperation");
   await page.locator("[name=username]").fill("admin");
-  await page.locator("[name=password]").fill("fixture");
+  await page.locator("[name=password]").fill("fixture-password");
   await page.locator("form button[type=submit]").click();
   await page.waitForURL("**/operation");
   await button("权限与审计").waitFor();
@@ -295,7 +295,7 @@ try {
     const ordinary = await isolatedPage({ baseURL });
     await ordinary.goto("/sign-in?redirect=%2Foperation");
     await ordinary.locator("[name=username]").fill("member");
-    await ordinary.locator("[name=password]").fill("fixture");
+    await ordinary.locator("[name=password]").fill("fixture-password");
     await ordinary.locator("form button[type=submit]").click();
     await ordinary.waitForURL("**/errors/forbidden", { timeout: 8000 });
     console.log("OK ordinary redirect");

@@ -2,8 +2,8 @@
 
 ## 路由对照
 
-- B 两个 GET 目录。yunb 的 relay-router → TokenAuth → ListModels / ListCanvasModelsInfo → 分组渠道和 model_infos，目标复用 creative_model_services、creative_model_credentials、creative_model_category_overrides、modelclient 的已授权目录，按令牌范围再次收窄。画布沿用原视频白名单 doubao-seedance-2.0，type 限 all/text/image/video。目录失败不能换成另一付费主体。
-- E GET /api/pricing 从 GetPricing 的原站货币和倍率切换为 BillingOffers 价格快照，公开请求只见公开配置，用户范围由后端判断。禁止把积分价格当作原站货币。
+- B 两个 GET 目录。`/v1/models` 与 `/v1/modelsinfo/canvas` 按本站令牌、渠道和模型服务权限过滤。画布沿用原视频白名单 doubao-seedance-2.0，type 限 all/text/image/video。目录失败不能换成另一付费主体。
+- E GET /api/pricing 在本站渠道接管时返回空价目，画布价格读取 `GET /api/canvas/points/rates`。未接管时返回本人可见的 BillingOffers 积分价目。
 - B/C POST /v1/chat/completions、/v1/responses、/v1/messages、/v1/images/generations、/v1/images/edits、/v1/audio/speech、/v1/audio/transcriptions、/v1/audio/translations。源 Relay + Distribute + 各供应商 adapter，目标个人凭证只对接明确配置的同协议服务，不复制渠道分发、令牌金额和额度计费。图片 variations 在源端未实现，未开放。
 - B/C POST /v1/videos、/v1/video/generations、/v1/videos/:id/remix、/api/v3/contents/generations/tasks、/api/v1/services/aigc/video-generation/video-synthesis，GET /v1/videos/:id、/v1/videos/:id/content、/v1/video/generations/:id、/api/v3/contents/generations/tasks/:id、/api/v1/tasks/:id。源 RelayTask/RelayTaskFetch/VideoProxy 依赖 Task、Channel 和 Token。目标保存用户、令牌、任务、凭证版本映射，查询必须命中归属记录。
 - E 源没有通用 /v1/tasks 通配代理。目标仅定义 POST /v1/tasks 视频提交别名及 GET /v1/tasks/:id 本人任务查询。未知后缀、删除和其他厂商任务列表保持 404。
@@ -12,10 +12,11 @@
 
 - router/compat.go 注册具体业务路径。个人服务通过 controller/compat_catalog.go 根据本地令牌的模型、能力和服务过滤后精确选中。多服务出现同名模型需指定 X-Model-Service-Id。model/creative_model_catalog.go 复用原聚合逻辑，仅补元数据、可取消上下文和兼容调用前的服务筛选。pkg/modelclient 继续限制外部地址、禁止跳转，不透传客户端凭证。
 - controller/compat_relay.go、compat_task.go 和 service/compat_protocol.go 处理 JSON 与 multipart、整数上限、厂商任务 ID 映射、SSE、二进制音视频和状态查询。请求上限 32 MiB，积分模式 12 MiB，普通结果上限 32 MiB。视频下载仅接受视频或二进制流。模型或规格不匹配直接拒绝。
-- 个人模式为默认值。服务提供商使用用户已有上游凭证计费，本地积分不变。提供 Idempotency-Key 时，本地用户、令牌和键决定唯一请求。同键不同请求拒绝，流已交付时不重新执行。无幂等键无法识别独立的重复 POST。强烈建议调用方重试时复用原键。
+- 本站渠道接管时由服务端决定计费。请求不要传 `X-Billing-Mode`、`X-Price-Code`、`X-Points-Quote`。启用 `CANVAS_POINTS_BILLING` 后，计费任务须有积分授权和独立的 `Idempotency-Key`，按本站画布规则冻结和结算。
+- 未接管时，个人模式为默认值。服务提供商使用用户已有上游凭证计费，本地积分不变。提供 Idempotency-Key 时，本地用户、令牌和键决定唯一请求。同键不同请求拒绝，流已交付时不重新执行。无幂等键无法识别独立的重复 POST。强烈建议调用方重试时复用原键。
 - model/compat_request.go 在 compat_request_record 持久化请求摘要、固定服务版本、状态、必要的结果和上游任务号，不保存请求文件、原始提示词或密钥。原始响应可能含用户内容，限制库访问、备份和保留期。未指定键的同步非视频请求不留结果正文。重启可查已受理视频及已完成的异步图。同步超时和进程在取得任务号前中断无法凭空找回上游 ID，标记待确认，不重发。
 - 图片 POST 可选 Prefer: respond-async，返回 202、id 和 status_url。有效并发上限为每进程四个异步图任务。GET /v1/tasks/:id 按人和令牌查询。同步接口仍受入口 ALB 等待时间限制。积分模式走原有持久化队列和恢复机制。
-- controller/compat_points.go 把授权令牌的显式积分请求转换为已有单节点画布。先发 X-Billing-Mode=quote、X-Price-Code 和 Idempotency-Key 获取 quote，提交同一参数和键，改为 points 并附 X-Points-Quote。需导入时 AllowPoints 为真，未绑定个人服务。model/canvas.go、consume.go 在原画布事务校验模型、规格、报价和域名，将请求号与消费互斥绑定。沿用原消费订单、冻结、过期、扣减、退款和人工核对，不增加账本。
+- 仅未接管时，controller/compat_points.go 把授权令牌的显式积分请求转换为已有单节点画布。先发 X-Billing-Mode=quote、X-Price-Code 和 Idempotency-Key 获取 quote，提交同一参数和键，改为 points 并附 X-Points-Quote。需导入时 AllowPoints 为真，未绑定个人服务。model/canvas.go、consume.go 在原画布事务校验模型、规格、报价和域名，将请求号与消费互斥绑定。沿用原消费订单、冻结、过期、扣减、退款和人工核对，不增加账本。
 - 积分模式支持单用户文本消息及 max_tokens、图片生成及单图编辑、视频秒数及本地首帧、MP3 语音和 WAV 转写。复杂对话、供应商原生请求、流式返回、remix 等无法无损映射的组合只可用个人模式。显式积分模式不自动切到个人上游。
 
 ## 复核

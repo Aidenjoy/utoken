@@ -20,7 +20,7 @@ type CompatWalletOrder struct {
 	MoneyFen   int64  `gorm:"not null"`
 }
 
-// TableName 将桌面充值与原站额度订单隔离。
+// TableName 固定本站兼容充值订单表名。
 func (CompatWalletOrder) TableName() string { return "point_topup_record" }
 
 // CompatWalletReceipt 是支付成功凭据。只在积分入账的同一事务内追加，不冗余订单状态。

@@ -49,7 +49,7 @@ func validAssetPathPart(s string) bool {
 		!strings.ContainsAny(s, "/\\?#%") && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
-// PlaygroundFileUpload 上传普通文件，保持原站 access token 拒绝语义。
+// PlaygroundFileUpload 上传普通文件，拒绝使用 access token。
 func PlaygroundFileUpload(c *gin.Context) {
 	if c.GetBool("use_access_token") {
 		sourceAssetJSONError(c, http.StatusForbidden, "access_denied", "暂不支持使用 access token")

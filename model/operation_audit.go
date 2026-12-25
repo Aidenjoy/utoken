@@ -56,28 +56,27 @@ func (entry OperationAudit) record(tx *gorm.DB, actor *User, before, after any) 
 	return tx.Session(&gorm.Session{Logger: logger.Discard}).Create(&entry).Error
 }
 
-// BootstrapOperationRoot 仅供离线运维命令调用。双 ID 核验，固定审计键防止重复初始化。
-func BootstrapOperationRoot(local int, upstream int64) error {
-	if local <= 0 || upstream <= 0 {
+// BootstrapOperationRoot 仅供离线运维命令调用。核对本站 ID 和用户名，固定审计键防止重复初始化。
+func BootstrapOperationRoot(local int, username string) error {
+	if local <= 0 || username == "" {
 		return ErrInvalidCredentials
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		var binding UtokenBinding
-		if err := lockForUpdate(tx).Where("local_user_id=? AND utoken_user_id=?", local, upstream).First(&binding).Error; err != nil {
-			return err
-		}
 		var user User
 		if err := lockForUpdate(tx).Where("status=?", common.UserStatusEnabled).First(&user, local).Error; err != nil {
 			return err
 		}
+		if user.Username != username || !user.IsLocalAccount() {
+			return ErrInvalidCredentials
+		}
 		var n int64
-		if err := tx.Model(&User{}).Joins("JOIN utoken_bindings ON utoken_bindings.local_user_id=users.id").Where("users.role=?", common.RoleRootUser).Count(&n).Error; err != nil {
+		if err := tx.Model(&User{}).Where("role = ? AND password LIKE ?", common.RoleRootUser, localPasswordPrefix+"%").Count(&n).Error; err != nil {
 			return err
 		}
 		if n != 0 {
-			return errors.New("已有绑定原站的超级管理员")
+			return errors.New("已有本站超级管理员")
 		}
-		if err := auditOperation(tx, &User{Role: common.RoleRootUser}, "bootstrap", fmt.Sprint("user/", local), "offline bootstrap", "bootstrap-root", user.Role, common.RoleRootUser); err != nil {
+		if err := auditOperation(tx, &User{Role: common.RoleRootUser}, "bootstrap", fmt.Sprint("user/", local), "offline bootstrap", "bootstrap-local-root", user.Role, common.RoleRootUser); err != nil {
 			return err
 		}
 		return tx.Model(&user).Update("role", common.RoleRootUser).Error

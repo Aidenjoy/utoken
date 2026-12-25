@@ -141,7 +141,7 @@ func JoinActivity(action string) gin.HandlerFunc {
 	}
 }
 
-// userSummary 排除原站绑定、密码和偏好设置。
+// userSummary 排除密码和偏好设置。
 type userSummary struct {
 	ID, Role, Status      int
 	Username, DisplayName string

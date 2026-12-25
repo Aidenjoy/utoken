@@ -3,11 +3,11 @@ package controller
 import (
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -37,41 +37,22 @@ func PostSetup(c *gin.Context) {
 		Password        string `json:"password"`
 		ConfirmPassword string `json:"confirmPassword"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if c.ContentType() != "application/json" || http.NewCrossOriginProtection().Check(c.Request) != nil || common.DecodeJson(c.Request.Body, &req) != nil {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "请求参数有误"})
 		return
 	}
 	username := strings.TrimSpace(req.Username)
-	if len([]rune(username)) < 3 || len([]rune(username)) > 64 {
-		c.JSON(http.StatusOK, gin.H{"success": false, "message": "用户名长度需在 3 到 64 个字符之间"})
-		return
-	}
 	if req.Password != req.ConfirmPassword {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "两次输入的密码不一致"})
 		return
 	}
-	if len(req.Password) < 8 {
-		c.JSON(http.StatusOK, gin.H{"success": false, "message": "密码长度至少为8个字符"})
+	if !service.ValidLocalCredentials(username, req.Password) {
+		common.ApiErrorMsg(c, "用户名需为 3 到 32 个字符，密码需为 8 到 64 个字符且不超过 72 字节")
 		return
 	}
-	hashed, err := common.Password2Hash(req.Password)
-	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"success": false, "message": "系统错误: " + err.Error()})
-		return
-	}
-	rootUser := model.User{
-		Username:    username,
-		Password:    hashed,
-		Role:        common.RoleRootUser,
-		Status:      common.UserStatusEnabled,
-		DisplayName: "Root User",
-	}
-	if err = model.DB.Create(&rootUser).Error; err != nil {
-		c.JSON(http.StatusOK, gin.H{"success": false, "message": "创建管理员账号失败: " + err.Error()})
-		return
-	}
-	if err = model.DB.Create(&model.Setup{Version: common.Version, InitializedAt: time.Now().Unix()}).Error; err != nil {
-		c.JSON(http.StatusOK, gin.H{"success": false, "message": "系统初始化失败: " + err.Error()})
+	if err := model.SetupLocalRoot(c.Request.Context(), username, req.Password); err != nil {
+		common.SysError("local administrator initialization failed")
+		common.ApiErrorMsg(c, "初始化失败，请检查安装状态和账号信息")
 		return
 	}
 	constant.Setup = true

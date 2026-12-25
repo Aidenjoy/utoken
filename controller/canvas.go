@@ -20,7 +20,7 @@ func CanvasRead(resource string) gin.HandlerFunc {
 		}
 		switch resource {
 		case "catalog":
-			if err := model.RequirePersonalBilling(ctx, uid); err != nil {
+			if err := model.RequirePersonalModels(ctx); err != nil {
 				if err == model.ErrChannelOnly {
 					billingResponse(c, model.CanvasCatalog{UserID: uid, Offers: []model.BillingOffer{}}, nil)
 				} else {
@@ -75,7 +75,7 @@ func CanvasWrite(action string) gin.HandlerFunc {
 			billingResponse(c, err == nil, err)
 			return
 		}
-		if err := model.RequirePersonalBilling(ctx, uid); err != nil {
+		if err := model.RequirePersonalModels(ctx); err != nil {
 			common.ApiError(c, err)
 			return
 		}

@@ -1,12 +1,12 @@
 # 积分模块边界
 
-P1 确认复用原站认证和本地用户 ID。账本是资产写入的唯一入口，活动消费可信事实，计费负责报价和订单。共享现有数据库，保留模块化单体。
+本站认证使用本地用户 ID。账本是资产写入的唯一入口，活动消费可信事实，计费负责报价和订单。共享现有数据库，保留模块化单体。
 
 P2 复用第三阶段控制台和福利中心路由，工作树与运营版隔离。
 
 ## P3 选择性迁移
 
-model/point* 管账户和批次。model/activity*、growth、voucher 处理活动与核销。model/billing、consume、canvas 负责定价和持久任务，service/billing 负责模拟或真实的模型通信。创作入口只选择模式和提交参数，原站轨保留原协议。
+model/point* 管账户和批次。model/activity*、growth、voucher 处理活动与核销。model/billing、consume、canvas 负责定价和持久任务，service/billing 负责模拟或真实的模型通信。创作入口使用本站身份，模型渠道和积分规则独立配置。
 
 ## P4 权限与一致性
 

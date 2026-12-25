@@ -6,8 +6,7 @@ import (
 	"strings"
 )
 
-// 能力分类取值。text/image/video 与原 UToken /v1/modelsinfo 的 type 口径一致；
-// audio 是本平台扩展，原 UToken 未提供该 type，使用专用端点和名称线索识别。
+// 本站统一使用的模型能力分类。
 const (
 	CategoryText  = "text"
 	CategoryImage = "image"
@@ -35,14 +34,13 @@ var categoryImageHints = []string{
 	"step-1x", "ideogram", "recraft", "t2i", "image",
 }
 
-// 音频线索是本平台新增：原 UToken 的 /v1/modelsinfo 不提供 audio type，
-// 上游未声明语音端点时，仍可按名称识别。
+// 上游未声明音频分类或语音端点时，仍可按名称识别。
 var categoryAudioHints = []string{
 	"tts", "text-to-speech", "speech", "audio", "voice",
 	"whisper", "elevenlabs", "suno", "music", "asr",
 }
 
-// ModelInfo 对应原 UToken /v1/modelsinfo 的单条记录。
+// ModelInfo 对应上游 /v1/modelsinfo 的单条记录。
 // InputModalities 只表示输入能力：支持图片输入的语言模型不是图片生成模型，
 // 因此分类只看 Type，不看 InputModalities。
 type ModelInfo struct {
@@ -57,8 +55,7 @@ type ModelInfo struct {
 	MaxOutputTokens int      `json:"max_output_tokens,omitempty"`
 }
 
-// ListModelsInfo 调用原 UToken 的 GET /v1/modelsinfo?type=all 补充分类信息。
-// 只使用 type=all：原 UToken 不接受 audio 参数，逐类型请求既无必要也增加失败面。
+// ListModelsInfo 用 GET /v1/modelsinfo?type=all 一次读取全部分类。
 // 上游不支持该接口时返回错误，由调用方回退到 /v1/models + 名称分类。
 func ListModelsInfo(ctx context.Context, cfg Config) ([]ModelInfo, error) {
 	var result struct {

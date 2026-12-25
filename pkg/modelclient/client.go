@@ -371,7 +371,7 @@ func ListModels(ctx context.Context, cfg Config) ([]Model, error) {
 	return models, nil
 }
 
-// CancelVideo requests upstream cancellation using the UToken-compatible protocol.
+// CancelVideo requests cancellation from the configured video provider.
 // A 404/405 can be inspected by the caller to distinguish local-only cancellation.
 func CancelVideo(ctx context.Context, cfg Config, taskID string) error {
 	if taskID == "" || strings.Contains(taskID, "/") {

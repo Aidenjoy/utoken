@@ -38,14 +38,14 @@ func TestCanvasPriceRelay(t *testing.T) {
 	model.DB, common.CryptoSecret = db, "price-test-secret"
 	require.NoError(t, model.MigrateCreativeTables())
 	require.NoError(t, model.InitPoints())
+	// 先建本站账号再启用赠分，保持本用例从零余额开始。
+	user, err := model.CreateLocalAccount(ctx, "channel_user", "demo-password")
+	require.NoError(t, err)
 	require.NoError(t, model.InitCanvasMembership())
 	admin := model.User{Username: "channel_admin", Role: common.RoleRootUser}
-	user := model.User{Username: "channel_user"}
 	require.NoError(t, admin.Insert())
-	require.NoError(t, user.Insert())
-	require.NoError(t, db.Create(&model.UtokenBinding{LocalUserID: user.Id, UtokenUserID: 701}).Error)
 	token := 7001
-	require.NoError(t, model.ImportCompatCredential(model.CompatCredential{Kind: "api", Digest: model.CompatDigest("test-model"), UtokenUserID: 701, TokenID: &token, ExpiresAt: time.Now().Unix() + 3600, AllowPoints: true}))
+	require.NoError(t, model.ImportCompatCredential(model.CompatCredential{Kind: "api", Digest: model.CompatDigest("test-model"), UserID: user.Id, TokenID: &token, ExpiresAt: time.Now().Unix() + 3600, AllowPoints: true}))
 
 	// 步骤1：仅把模型目录和生成协议指向本机，所有请求都经过项目现有的凭证、授权和渠道解析。
 	var calls, polls atomic.Int32
@@ -236,7 +236,7 @@ func TestCanvasPriceRelay(t *testing.T) {
 	assert.EqualValues(t, 2, polls.Load())
 	// 步骤5：未授权积分的旧令牌不要求新请求键，也不生成扣费记录。
 	legacyToken := 7002
-	require.NoError(t, model.ImportCompatCredential(model.CompatCredential{Kind: "api", Digest: model.CompatDigest("legacy"), UtokenUserID: 701, TokenID: &legacyToken, ExpiresAt: time.Now().Unix() + 3600}))
+	require.NoError(t, model.ImportCompatCredential(model.CompatCredential{Kind: "api", Digest: model.CompatDigest("legacy"), UserID: user.Id, TokenID: &legacyToken, ExpiresAt: time.Now().Unix() + 3600}))
 	auth = "Bearer sk-legacy"
 	unmetered := taskNumber(request(path, "", body, 200).Header().Get("X-Task-Id"))
 	require.NotZero(t, unmetered)

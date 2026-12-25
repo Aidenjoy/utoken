@@ -2,7 +2,7 @@
 
 本文档描述纯 AI 创作业务平台的独立部署方式，以及把原中转站中的**创作业务数据**迁移到独立库的方案。
 
-平台只通过用户配置的 `Base URL + API Key + Model` 调用模型。模型计费、渠道、余额、会员、额度、扣款、结算与退款全部由用户 API Key 所属服务承担，本平台不持有任何资金语义。
+登录、用户角色和积分归属由本站管理。管理员配置的模型渠道与登录独立，计价规则见[运营手册](operation/ADMIN_GUIDE.md)。
 
 ## 1. 部署形态
 
@@ -15,7 +15,7 @@
 | 数据库 | 未设置 `SQL_DSN` 时使用 SQLite（`SQLITE_PATH`，默认 `/data/creative.db`） | 独立 MySQL ≥ 5.7.8 或 PostgreSQL ≥ 9.6 |
 | 缓存 / 租约 | 未设置 `REDIS_CONN_STRING` 时使用进程内缓存与本地执行器租约 | 独立 Redis |
 | 会话与加密 | 平台自有 `SESSION_SECRET`、`CRYPTO_SECRET`，不得与原站共用 | — |
-| 首个管理员 | 空库首次启动时创建 `root`，口令取 `CREATIVE_ROOT_PASSWORD` | — |
+| 首个管理员 | 首次部署在 `/setup` 创建，升级参考[账号交接说明](operation/DEPLOYMENT.md) | — |
 | 对象存储 | 未配置 TOS 时使用本地回退上传 | 独立 TOS 桶 |
 
 启动与健康检查：
@@ -26,17 +26,13 @@ docker compose -f docker-compose.creative.yml up -d
 curl -fsS http://127.0.0.1:3001/healthz
 ```
 
-数据库迁移由 `model.InitDB` 自动完成，**只创建身份、创作、素材、渲染与 BYOK 表**：
-
-`users`、`options`、`setups`、`director_projects`、`director_episodes`、`director_characters`、`director_scenes`、`director_props`、`director_storyboards`、`director_image_generations`、`director_video_generations`、`director_edit_projects`、`director_assets`、`director_asset_categories`、`director_model_settings`、`creative_model_services`、`creative_model_credentials`、`canvas_projects`、`canvas_generations`。
-
-不会创建任何计费、渠道、令牌、订阅、支付、钱包、额度或日志表，也不执行中转站迁移与后台任务。
+SQLite 需事先准备数据库文件。启动时由 `model.MigrateCreativeTables` 等步骤检查并补齐业务表。已有安装不会自动重置超管或转换历史身份。
 
 ### 1.2 身份与模型 Key 解耦
 
 - 登录只用于创作平台的身份识别、项目归属与数据隔离，与模型 API Key 完全无关。
 - 模型 Key 无效不影响登录，也不影响已有素材与历史记录的访问。
-- `/api/user/self` 只返回 `id`、`username`、`display_name`、`email`、`role`、`status`、`setting`，不含任何资金字段。
+- `/api/user/self` 只返回 `id`、`username`、`display_name`、`email`、`status`、`setting`，不含任何资金字段。
 
 ### 1.3 外部模型服务访问控制
 
@@ -56,7 +52,7 @@ curl -fsS http://127.0.0.1:3001/healthz
 
 | 迁入 | 不迁入 |
 | --- | --- |
-| 用户身份（`id`、`username`、密码哈希、`display_name`、`email`、`role`、`status`、`setting`） | 余额、额度、请求数、邀请与返佣字段 |
+| 用户身份（`id`、`username`、`display_name`、`email`、`status`、`setting`） | 登录口令、外部角色、余额、额度、请求数、邀请与返佣字段 |
 | 导演项目、分集、角色、场景、道具、分镜 | 中转站渠道、令牌、模型价格与倍率 |
 | 图片/视频生成记录、剪辑工程、素材与分类 | 订阅、代金券、充值、支付订单、账单、退款 |
 | 画布项目与生成记录 | 消费日志、组织、代理 |
@@ -82,7 +78,7 @@ go run ./cmd/creative-migrate \
 2. 目标库中已存在的同 ID 记录数量（冲突清单）。
 3. 引用了不存在用户的孤儿记录（项目、分集、素材、生成记录）。
 4. 素材 URL 的域名分布（判断是否需要搬运到 TOS）。
-5. 待迁移用户中缺少 `username` 或密码哈希的异常账号。
+5. 待迁移用户中缺少 `username`的异常账号。
 
 ### 2.3 执行与校验
 
@@ -108,7 +104,7 @@ go run ./cmd/creative-migrate \
 | 归属一致 | 每条记录的目标 `user_id` 与源一致 |
 | 关联完整 | 分集、素材、生成记录引用的项目/分集在目标库中均存在 |
 | 无资金残留 | 目标库不存在任何计费、渠道、令牌、订阅、支付相关表 |
-| 身份可用 | 抽样用户可用原密码哈希通过 `ValidateAndFill` |
+| 身份可用 | 导入账号默认无登录权限、角色为普通用户，核验后使用 `cmd/local-account` 转换 |
 
 ### 2.4 回滚
 
@@ -125,7 +121,7 @@ go run ./cmd/creative-migrate --target "$SQL_DSN" --mode reset
 
 ## 3. 与原中转站的关系
 
-- 平台不注册任何中转站转发、渠道、计费、资金或支付路由；`/v1`、`/pg`、`/api` 下的中转站接口一律返回 JSON 404。
+- 只接受本站身份。模型兼容接口、支付与下载服务使用本站配置。
 - 不存在 `APP_MODE=full`；进程恒为创作平台。
 - 不代理原站账号接口，不共享原站会话票据。
 - 原中转站的生产库、线上服务与代码均不受本次改造影响。

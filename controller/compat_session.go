@@ -11,7 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// compatSessionView 只返回原接口的展示字段，ID 为本地用户 ID，运营角色和原站分组不随桌面凭证下发。
+// compatSessionView 只返回原接口的展示字段，ID 为本地用户 ID，运营角色和分组不随桌面凭证下发。
 type compatSessionView struct {
 	ID          int    `json:"id"`
 	Username    string `json:"username"`
@@ -50,7 +50,7 @@ type compatAccessKeyView struct {
 	SecretKey string `json:"secret_key"`
 }
 
-// CompatTokenAccessKey 校验原站令牌编号和当前会话身份，对不存在、过期和他人令牌统一拒绝。
+// CompatTokenAccessKey 校验本站令牌编号和当前会话身份，对不存在、过期和他人令牌统一拒绝。
 func CompatTokenAccessKey(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("Pragma", "no-cache")

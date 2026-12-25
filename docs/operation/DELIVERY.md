@@ -42,7 +42,7 @@
 - web/default/creative/pages.json、web/default/src/components/profile-dropdown.tsx、web/default/src/routeTree.gen.ts、web/default/src/i18n/locales/en.json、web/default/src/i18n/locales/zh.json
 - docs/operation/ARCHITECTURE.md、DEVELOPMENT_PLAN.md、PROGRESS.md、DATABASE.md、API.md、TEST_REPORT.md
 
-一期已有的 common/constants.go、common/utoken.go、service/creative_auth.go 仍在工作区。
+当前登录与管理员初始化流程见 [部署说明](DEPLOYMENT.md)。
 
 ## 7–8 数据和接口
 
@@ -52,8 +52,8 @@
 
 ## 9–13 入口与操作
 
-1. 使用原站账号登录友画，在头像菜单进入同源 /operation。验收地址为 http://127.0.0.1:38762/operation，仅临时测试服务运行时有效，现已停止。未部署线上地址。
-2. 首位超管先正常登录。运维确认绑定双方 ID，在已迁移环境明确指定目标库，按 [授权说明](DEPLOYMENT.md) 执行 go run ./cmd/operation-root -local-user 23 -utoken-user 505，数字为示例。未向真实用户授权。
+1. 使用本站账号登录友画，在头像菜单进入同源 /operation。验收地址为 http://127.0.0.1:38762/operation，仅临时测试服务运行时有效，现已停止。未部署线上地址。
+2. 全新安装在 /setup 创建本站超管。历史管理员转换和首次授权请按 [授权说明](DEPLOYMENT.md) 办理。
 3. 超管在系统设置配置预算、时区、分类及总开关。活动管理新建每日签到，填名称、编码、日期、受众、每日目标 1、可重复、次数、奖励、有效期、预算和展示。保存草稿后提交，管理员发布并开启。
 4. 卡片可独立关闭、暂停和恢复。系统设置可关闭分类或全局。关闭阻止新资格，已预留资格仍可按原规则结算。编辑并确认生成新版本，不改历史到账。
 5. 在积分管理核对本地用户和流水，选择发放、扣减或退回，填写数量或原扣减单 ID 并确认。失败重试保持原请求号。详见 [操作手册](ADMIN_GUIDE.md)。
@@ -97,7 +97,7 @@
 ## 8–10 接口与创作边界
 
 - 新增 GET /api/operation/user/ 下 wallet、benefits、ledger、participations。本人查询显式拒绝非本人 user 参数。复用原 checkin、join、claim，管理调账调用方已提供确认和同源头。见 [API](API.md)。
-- 本期无新增表、字段或迁移，首次从原始基线上线仍需一期四表和二期九表。原站额度、用户 ID 和模型调用协议未变。正式活动默认关闭。
+- 本期无新增表、字段或迁移，首次从原始基线上线仍需一期四表和二期九表。用户 ID 和历史业务归属保留。正式活动默认关闭。
 - 同一登录事实失败时有限补写，未持久化且进程退出无法恢复。导演成功判断排除空白链接。直接图片工作台缺乏稳定幂等号，未开启奖励。见 [事件契约](EVENT_CONTRACT.md)。
 
 ## 11–15 验证、风险与建议

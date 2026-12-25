@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
@@ -36,6 +37,7 @@ import {
 } from '@/components/ui/card'
 import { Form } from '@/components/ui/form'
 import { Skeleton } from '@/components/ui/skeleton'
+import { registerFormSchema } from '@/features/auth/constants'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { cn } from '@/lib/utils'
 
@@ -77,6 +79,7 @@ export function SetupWizard() {
   const [setupStatus, setSetupStatus] = useState<SetupStatus | undefined>()
 
   const form = useForm<SetupFormValues>({
+    resolver: zodResolver(registerFormSchema),
     defaultValues: DEFAULT_FORM_VALUES,
     mode: 'onBlur',
   })
@@ -100,7 +103,10 @@ export function SetupWizard() {
     onSuccess: async (response) => {
       if (response.success) {
         toast.success(t('System initialized successfully! Redirecting…'))
-        await queryClient.invalidateQueries({ queryKey: ['setup-status'] })
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['setup-status'] }),
+          queryClient.invalidateQueries({ queryKey: ['status'] }),
+        ])
         setTimeout(() => {
           navigate({ to: '/' })
         }, 1200)
@@ -174,47 +180,14 @@ export function SetupWizard() {
     return <CompleteStep status={setupStatus} values={watchedValues} />
   }, [currentStep, setupStatus, form, watchedValues])
 
-  const validateAdminStep = () => {
-    if (setupStatus?.root_init) return true
+  // 首次管理员和普通注册共用账号规则，密码保留原始空格并校验 UTF-8 长度。
+  const validateAdminStep = () =>
+    setupStatus?.root_init || form.trigger(undefined, { shouldFocus: true })
 
-    const username = form.getValues('username')?.trim()
-    const password = form.getValues('password')?.trim()
-    const confirmPassword = form.getValues('confirmPassword')?.trim()
+  const handleNextStep = async () => {
+    if (currentStep === 1 && !(await validateAdminStep())) return
 
-    if (!username) {
-      form.setError('username', {
-        type: 'manual',
-        message: t('Please enter an administrator username'),
-      })
-      toast.error(t('Please enter an administrator username'))
-      return false
-    }
-
-    if (!password || password.length < 8) {
-      form.setError('password', {
-        type: 'manual',
-        message: t('Password must be at least 8 characters'),
-      })
-      toast.error(t('Password must be at least 8 characters'))
-      return false
-    }
-
-    if (password !== confirmPassword) {
-      form.setError('confirmPassword', {
-        type: 'manual',
-        message: t('Passwords do not match'),
-      })
-      toast.error(t('Passwords do not match'))
-      return false
-    }
-
-    return true
-  }
-
-  const handleNextStep = () => {
-    if (currentStep === 1 && !validateAdminStep()) return
-
-    setCurrentStep((step) => Math.min(step + 1, STEPS.length - 1))
+    setCurrentStep(Math.min(currentStep + 1, STEPS.length - 1))
   }
 
   const handlePreviousStep = () => {
@@ -222,7 +195,10 @@ export function SetupWizard() {
   }
 
   const handleSubmit = async () => {
-    if (!validateAdminStep()) return
+    if (!(await validateAdminStep())) {
+      setCurrentStep(1)
+      return
+    }
 
     const payload = buildSetupPayload(
       form.getValues(),
@@ -284,22 +260,18 @@ export function SetupWizard() {
                     key={step.titleKey}
                     className={cn(
                       'rounded-xl border p-3',
-                      isActive
-                        ? 'border-primary ring-primary/20 ring-2'
-                        : isCompleted
-                          ? 'border-primary/40 bg-primary/5'
-                          : 'border-muted bg-card'
+                      isActive && 'border-primary ring-primary/20 ring-2',
+                      isCompleted && 'border-primary/40 bg-primary/5',
+                      !isActive && !isCompleted && 'border-muted bg-card'
                     )}
                   >
                     <div className='flex items-start gap-3'>
                       <span
                         className={cn(
                           'flex size-6 items-center justify-center rounded-md border text-xs font-semibold',
-                          isActive
+                          isActive || isCompleted
                             ? 'border-primary bg-primary text-primary-foreground'
-                            : isCompleted
-                              ? 'border-primary bg-primary text-primary-foreground'
-                              : 'border-muted-foreground/40 text-muted-foreground'
+                            : 'border-muted-foreground/40 text-muted-foreground'
                         )}
                       >
                         {index + 1}
@@ -318,14 +290,14 @@ export function SetupWizard() {
               })}
             </ol>
 
-            {isLoading ? (
-              <LoadingState message={t('Loading setup status…')} />
-            ) : isError ? (
+            {isLoading && <LoadingState message={t('Loading setup status…')} />}
+            {isError && (
               <ErrorState
                 title={t('We could not load the setup status.')}
                 onRetry={() => refetch()}
               />
-            ) : (
+            )}
+            {!isLoading && !isError && (
               <Form {...form}>
                 <form
                   className='space-y-6'

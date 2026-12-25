@@ -11,9 +11,9 @@ import (
 
 // DirectorGetSettings 返回当前用户在唯一渠道中的可用偏好，隐藏旧个人服务绑定。
 func DirectorGetSettings(c *gin.Context) {
-	channel, err := model.ReadUserChannel(c.Request.Context(), c.GetInt("id"))
+	channel, err := model.ReadChannel(c.Request.Context())
 	if err != nil {
-		common.ApiError(c, err)
+		common.ApiError(c, model.ErrChannelConfig)
 		return
 	}
 	settings, err := model.GetDirectorModelSettings(c.GetInt("id"))

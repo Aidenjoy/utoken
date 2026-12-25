@@ -38,9 +38,9 @@ func GetDirectorModelSettings(userID int) (*DirectorModelSettings, error) {
 
 // UpsertDirectorModelSettings 保存前校验渠道型号及对应能力，旧部署保留个人服务归属校验。
 func UpsertDirectorModelSettings(userID int, settings *DirectorModelSettings) error {
-	channel, err := ReadUserChannel(context.Background(), userID)
+	channel, err := ReadChannel(context.Background())
 	if err != nil {
-		return err
+		return ErrChannelConfig
 	}
 	for _, slot := range []struct {
 		kind string

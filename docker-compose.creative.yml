@@ -30,16 +30,9 @@ services:
       CREATIVE_SITE_NAME: ${CREATIVE_SITE_NAME:-}
       CREATIVE_COMPANY_NAME: ${CREATIVE_COMPANY_NAME:-}
       CREATIVE_LOGO_URL: ${CREATIVE_LOGO_URL:-}
-      # 登录认证：口令由原中转站 POST /api/user/login 校验，平台不保存原站密码及其哈希。
-      # 未配置时登录接口直接报错，不会回退本地密码认证；本地注册已永久关闭。
-      UTOKEN_BASE_URL: ${UTOKEN_BASE_URL:?Set the upstream utoken base URL used for login verification}
-      UTOKEN_LOGIN_TIMEOUT_SECONDS: ${UTOKEN_LOGIN_TIMEOUT_SECONDS:-10}
-      UTOKEN_BALANCE_SECRET: ${UTOKEN_BALANCE_SECRET:-}
-      # 首个管理员账号（仅在空库首次启动时生效）
-      CREATIVE_ROOT_PASSWORD: ${CREATIVE_ROOT_PASSWORD:-}
+      # 账号仅由本站校验，初始化和离线转换见 docs/operation/DEPLOYMENT.md。
       # 外部模型服务访问控制
       CREATIVE_CHANNEL_ONLY: ${CREATIVE_CHANNEL_ONLY:-true}
-      CREATIVE_MODEL_BASE_URL: ${CREATIVE_MODEL_BASE_URL:-}
       CREATIVE_MODEL_ALLOWED_HOSTS: ${CREATIVE_MODEL_ALLOWED_HOSTS:-}
       CREATIVE_MODEL_ALLOW_LOOPBACK: ${CREATIVE_MODEL_ALLOW_LOOPBACK:-false}
       CREATIVE_MODEL_TIMEOUT_SECONDS: ${CREATIVE_MODEL_TIMEOUT_SECONDS:-600}

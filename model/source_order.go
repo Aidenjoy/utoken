@@ -83,7 +83,7 @@ type WorkbenchImage struct {
 	FileSize int64
 }
 
-// RegisterWorkbenchResults 原站图片服务的每个成功结果按请求及位置登记，返回与旧素材接口一致的公开编号。
+// RegisterWorkbenchResults 图片服务的每个成功结果按请求及位置登记，返回与旧素材接口一致的公开编号。
 func RegisterWorkbenchResults(userID int, module, task, modelName string, images []WorkbenchImage) ([]int, error) {
 	if SharedCreativeDB() || !WorkbenchModule(module) {
 		return nil, nil

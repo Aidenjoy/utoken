@@ -136,11 +136,9 @@ func CreativeImageGeneration(c *gin.Context) {
 		creativeImageError(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	// 步骤2。原站请求沿用工作台批次的幂等和结果回放，不创建本站计费快照。
-	upstream := model.IsUtokenChannel(cfg.ServiceID, cfg.CredentialVersion)
-	metered := cfg.ServiceID == model.ChannelServiceID && !upstream && model.CanvasBillingEnabled()
-	if metered || upstream && request.RequestHash != "" {
-		if metered && c.GetInt64("compat_credential_id") > 0 && !c.GetBool("desktop_canvas_consent") {
+	// 步骤2。本站受管渠道启用积分计费后，先校验授权和请求标识，再冻结积分。
+	if cfg.ServiceID == model.ChannelServiceID && model.CanvasBillingEnabled() {
+		if c.GetInt64("compat_credential_id") > 0 && !c.GetBool("desktop_canvas_consent") {
 			protocolError(c, 403, "points_consent_required", "画布积分计费已开启，请重新授权桌面应用")
 			return
 		}
@@ -155,13 +153,11 @@ func CreativeImageGeneration(c *gin.Context) {
 		request.ServiceID, request.CredentialVersion = cfg.ServiceID, cfg.CredentialVersion
 		p := service.ProtocolInput{Path: "/v1/images/generations", Name: request.Model, Kind: request.Kind, Spec: request.Spec,
 			Body: resolvedBody, Fields: body, ContentType: "application/json"}
-		if metered {
-			request.MeterModel, request.MeterProject = cfg.Model, module
-			request.Meter, err = p.CanvasMeter()
-			if err != nil {
-				canvasProtocolError(c, err)
-				return
-			}
+		request.MeterModel, request.MeterProject = cfg.Model, module
+		request.Meter, err = p.CanvasMeter()
+		if err != nil {
+			canvasProtocolError(c, err)
+			return
 		}
 		row, created, err := model.BeginCompatRequest(c.Request.Context(), request)
 		if errors.Is(err, model.ErrPointConflict) {

@@ -10,12 +10,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/modelclient"
 	"gorm.io/gorm"
+)
+
+const (
+	// 站点渠道只使用有界修订号。已停用的登录凭据使用更大的独立编号，不能改用站点密钥回查。
+	maxSiteChannelVersion = math.MaxInt32
+	// 早期登录过程自动创建的个人服务只保留历史记录，不再暴露或加载其凭证。
+	retiredLoginService = "UToken"
 )
 
 // CreativeModelService is a user-owned external API endpoint. Secret material is never serialized.
@@ -107,7 +115,7 @@ func CreateCreativeModelService(userID int, service *CreativeModelService, apiKe
 		return err
 	}
 	service.Name = strings.TrimSpace(service.Name)
-	if userID <= 0 || service.Name == "" || len([]rune(service.Name)) > 128 {
+	if userID <= 0 || service.Name == "" || strings.EqualFold(service.Name, retiredLoginService) || len([]rune(service.Name)) > 128 {
 		return errors.New("配置名称无效")
 	}
 	encrypted, err := encryptModelKey(apiKey)
@@ -130,13 +138,11 @@ func CreateCreativeModelService(userID int, service *CreativeModelService, apiKe
 	})
 }
 
-const utokenModelServiceName = "UToken"
-
 // ListCreativeModelServices 在统一渠道下仅提供站点视频服务的脱敏标识，供素材入口使用。
 func ListCreativeModelServices(userID int) ([]CreativeModelService, error) {
-	channel, err := userModelChannel(context.Background(), userID)
+	channel, err := readChannel(DB)
 	if err != nil {
-		return nil, err
+		return nil, ErrChannelConfig
 	}
 	if channel.Managed() {
 		videoModel := channel.defaultVideoModel()
@@ -151,24 +157,17 @@ func ListCreativeModelServices(userID int) ([]CreativeModelService, error) {
 	return listPersonalServices(userID)
 }
 
-// listPersonalServices 仅用于兼容未启用统一渠道的旧服务，不能从中恢复本次原站登录凭据。
+// listPersonalServices 仅返回用户自行配置的模型服务。
 func listPersonalServices(userID int) ([]CreativeModelService, error) {
 	var services []CreativeModelService
-	query := DB.Where("user_id = ?", userID)
-	if common.CreativeModelBaseURL != "" {
-		baseURL, err := modelclient.NormalizeBaseURL(common.CreativeModelBaseURL)
-		if err != nil {
-			return nil, err
-		}
-		query = query.Where("name = ? AND base_url = ?", utokenModelServiceName, baseURL)
-	}
-	err := query.Order("id ASC").Find(&services).Error
+	err := DB.Where("user_id = ? AND name <> ?", userID, retiredLoginService).Order("id ASC").Find(&services).Error
 	return services, err
 }
 
+// GetCreativeModelService 对指定服务同样校验归属与来源，防止旧偏好或手填编号绕开目录。
 func GetCreativeModelService(userID, serviceID int) (*CreativeModelService, error) {
 	var service CreativeModelService
-	err := DB.Where("id = ? AND user_id = ?", serviceID, userID).First(&service).Error
+	err := DB.Where("id = ? AND user_id = ? AND name <> ?", serviceID, userID, retiredLoginService).First(&service).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, errors.New("模型服务不存在或无权访问")
 	}
@@ -197,8 +196,8 @@ func UpdateCreativeModelService(userID, serviceID int, input *CreativeModelServi
 		return nil, err
 	}
 	name := strings.TrimSpace(input.Name)
-	if name == "" {
-		return nil, errors.New("配置名称不能为空")
+	if name == "" || strings.EqualFold(name, retiredLoginService) {
+		return nil, errors.New("配置名称无效")
 	}
 	keyChanged := strings.TrimSpace(apiKey) != ""
 	endpointChanged := current.BaseURL != baseURL
@@ -277,9 +276,9 @@ func serviceModel(service *CreativeModelService, capability string) string {
 
 // ResolveCreativeModel 根据当前站点渠道与导演偏好解析能力，禁用、缺少密钥或未同步时禁止个人回退。
 func ResolveCreativeModel(userID int, capability string) (modelclient.Config, error) {
-	channel, err := userModelChannel(context.Background(), userID)
+	channel, err := readChannel(DB)
 	if err != nil {
-		return modelclient.Config{}, err
+		return modelclient.Config{}, ErrChannelConfig
 	}
 	if channel.Managed() {
 		return channel.directorConfig(userID, capability)
@@ -299,16 +298,6 @@ func ResolveCreativeModel(userID int, capability string) (modelclient.Config, er
 		serviceID, modelName = settings.AudioServiceID, settings.AudioModel
 	default:
 		serviceID, modelName = settings.TextServiceID, settings.TextModel
-	}
-	if common.CreativeModelBaseURL != "" {
-		services, err := listPersonalServices(userID)
-		if err != nil {
-			return modelclient.Config{}, err
-		}
-		if len(services) == 0 {
-			return modelclient.Config{}, errors.New("请重新登录获取模型凭据")
-		}
-		serviceID = services[0].ID
 	}
 	if serviceID <= 0 {
 		return modelclient.Config{}, fmt.Errorf("请先为%s选择服务", DirectorServiceLabel(capability))
@@ -333,9 +322,9 @@ func ResolveCreativeModel(userID int, capability string) (modelclient.Config, er
 
 // CreativeModelServiceConfig 为素材接口解析当前视频凭证，受管渠道仅使用已同步的默认视频型号。
 func CreativeModelServiceConfig(userID, serviceID int) (modelclient.Config, error) {
-	channel, err := userModelChannel(context.Background(), userID)
+	channel, err := readChannel(DB)
 	if err != nil {
-		return modelclient.Config{}, err
+		return modelclient.Config{}, ErrChannelConfig
 	}
 	return channel.videoConfig(userID, serviceID)
 }
@@ -359,29 +348,9 @@ func (channel channelRecord) videoConfig(userID, serviceID int) (modelclient.Con
 	}, nil
 }
 
-// CompatChannelConfig 为已验证目录的模型调用解析凭据，导入令牌无法借用原站登录密钥。
-func CompatChannelConfig(ctx context.Context, userID, serviceID, utokenID int, kind, name string) (modelclient.Config, error) {
-	if utokenID != 0 && name != "" {
-		// 调用方已核对本人实时目录。派发前再次匹配当前令牌，轮换期间禁止用其他 Key 提交。
-		cfg, _, err := utokenModelConfigOn(compatDB().WithContext(ctx), userID)
-		if err != nil || serviceID != cfg.ServiceID || cfg.CredentialVersion != utokenID {
-			return modelclient.Config{}, ErrUtokenCredential
-		}
-		cfg.Model = name
-		return cfg, nil
-	}
-	return CompatCatalogConfig(ctx, userID, serviceID, utokenID, kind, name)
-}
-
 // CompatCatalogConfig 从令牌可见的目录校验型号并解析凭据。素材接口未经过生成请求的目录校验，必须走此入口。
-func CompatCatalogConfig(ctx context.Context, userID, serviceID, utokenID int, kind, name string) (modelclient.Config, error) {
-	var channel channelRecord
-	var err error
-	if utokenID != 0 {
-		channel, err = utokenChannel(ctx, userID, utokenID)
-	} else {
-		channel, err = readChannel(DB.WithContext(ctx))
-	}
+func CompatCatalogConfig(ctx context.Context, userID, serviceID int, kind, name string) (modelclient.Config, error) {
+	channel, err := readChannel(DB.WithContext(ctx))
 	if err != nil {
 		return modelclient.Config{}, ErrChannelConfig
 	}
@@ -403,14 +372,14 @@ func ProbeModelService(baseURL, apiKey string) (modelclient.Config, error) {
 	return modelclient.Config{BaseURL: normalized, APIKey: apiKey}, nil
 }
 
-// ResolveCreativeModelSnapshot 按已受理任务的来源恢复凭证。原站和本站历史视频分别校验原绑定或渠道地址。
+// ResolveCreativeModelSnapshot 只按任务受理时的站点渠道版本或本人配置恢复凭证。
 func ResolveCreativeModelSnapshot(userID, serviceID, version int, modelName string) (modelclient.Config, error) {
 	if serviceID == ChannelServiceID {
-		if version > maxSiteChannelVersion {
-			return utokenTaskConfig(userID, version, modelName)
+		if userID <= 0 || version < 1 || version > maxSiteChannelVersion {
+			return modelclient.Config{}, ErrChannelModel
 		}
 		channel, err := readChannel(DB)
-		if err != nil || userID <= 0 {
+		if err != nil {
 			return modelclient.Config{}, ErrChannelModel
 		}
 		return channel.videoTaskConfig(DB, version, modelName)

@@ -29,7 +29,6 @@ export type User = AuthUser
 // ============================================================================
 
 export interface LoginPayload {
-  provider?: 'local'
   username: string
   password: string
   turnstile?: string

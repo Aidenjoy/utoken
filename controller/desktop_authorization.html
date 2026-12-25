@@ -44,11 +44,7 @@
     <div class="pl-auth__content">
       {{if .Denied}}
       <h1 id="consent-title" class="pl-auth__title">授权未完成</h1>
-      {{if .KeyUnavailable}}
-      <p class="pl-auth__lead">云大师通用密钥暂不可用。请从桌面应用重新发起授权，点击“切换账号”，使用原站账号重新登录。</p>
-      {{else}}
       <p class="pl-auth__lead">无法确认当前登录账号或请求来源。请返回桌面应用重新发起授权，再核对登录账号。</p>
-      {{end}}
       <a class="pl-auth__primary" href="/">返回首页</a>
       {{else if .Username}}
       <h1 id="consent-title" class="pl-auth__title">桌面应用授权</h1>
@@ -80,9 +76,7 @@
           在充值功能开放时发起支付
         </li>
       </ul>
-      {{if .Utoken}}
-      <p class="consent-billing">桌面应用将获得你的云大师通用密钥 PLAVO Creative。使用这把密钥调用模型将<strong>扣除云大师余额</strong>，不扣画布积分。</p>
-      {{else if .CanvasBilling}}
+      {{if .CanvasBilling}}
       <p class="consent-billing">生成图片、视频和文本时，桌面应用可<strong>冻结并扣除你的画布积分</strong>。生成失败时，积分按原有效期退回。</p>
       {{end}}
 

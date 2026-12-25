@@ -173,11 +173,7 @@ func resolveSeedanceAssets(ctx context.Context, userID int, cfg modelclient.Conf
 			return nil, err
 		}
 		// 等待期间可能停用或轮换凭据。只复核本地快照，不重新选路或换用其他账户。
-		utokenID := 0
-		if model.IsUtokenChannel(cfg.ServiceID, cfg.CredentialVersion) {
-			utokenID = cfg.CredentialVersion
-		}
-		current, err := model.CompatChannelConfig(ctx, userID, cfg.ServiceID, utokenID, modelclient.CategoryVideo, cfg.Model)
+		current, err := model.CompatCatalogConfig(ctx, userID, cfg.ServiceID, modelclient.CategoryVideo, cfg.Model)
 		if err != nil || current != cfg {
 			return nil, errReviewCredential
 		}

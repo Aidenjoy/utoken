@@ -15,13 +15,13 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// CompatCredential 保存桌面授权、模型令牌及旧站导入凭证。可复用的模型 Key 另存密文。
+// CompatCredential 保存本站授权及模型令牌。可复用的模型 Key 另存密文。
 type CompatCredential struct {
 	PointAudit
 	Digest            string  `gorm:"size:64;uniqueIndex:uk_compat_credential_record_digest;not null" json:"-"`
 	Kind              string  `gorm:"size:16;not null"`
 	UserID            int     `gorm:"index:idx_compat_credential_record_user_id;not null"`
-	UtokenUserID      int64   `gorm:"not null"`
+	LegacyOwnerID     int64   `gorm:"column:utoken_user_id;not null" json:"-"` // 保留旧表非空列，非零的历史凭证一律拒绝。
 	ExpiresAt         int64   `gorm:"not null"`
 	TokenID           *int    `gorm:"uniqueIndex:uk_compat_credential_record_token_id"`
 	KeyType           string  `gorm:"size:16"`
@@ -36,7 +36,7 @@ type CompatCredential struct {
 	EncryptedModelKey string  `gorm:"type:text" json:"-"`
 }
 
-// TableName 隔离迁移凭证与原站 tokens、桌面会话和本地创作模型服务。
+// TableName 固定本站授权凭证表名。
 func (CompatCredential) TableName() string { return "compat_credential_record" }
 
 // CompatIdentity 只在登录和请求鉴权中使用，不包含密码、账户角色或密钥。
@@ -47,7 +47,7 @@ type CompatIdentity struct {
 	CreativeSession bool `gorm:"-" json:"-"`
 }
 
-// CompatDigest 对无 Bearer、无 sk- 包装的令牌原值生成与原站桌面会话相同的摘要。
+// CompatDigest 对去除 Bearer 和 sk- 包装的凭证明文计算摘要。
 func CompatDigest(value string) string {
 	digest := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(digest[:])
@@ -58,52 +58,39 @@ func compatDB() *gorm.DB {
 	return DB.Session(&gorm.Session{Logger: logger.Discard})
 }
 
-// ImportCompatCredential 供受信任离线初始化程序导入单条有效凭证。只允许关联已绑定的本地用户。
+// ImportCompatCredential 供受信任离线程序向已注册的本站账号导入模型令牌，不签发登录会话。
 func ImportCompatCredential(row CompatCredential) error {
-	// 步骤1。拒绝无期限、明文、未知作用域以及无法安全继承的渠道映射。
-	now := time.Now().Unix()
-	raw, err := hex.DecodeString(row.Digest)
-	if err != nil || len(raw) != sha256.Size || row.Digest != strings.ToLower(row.Digest) || row.UtokenUserID <= 0 || row.ExpiresAt <= now {
+	// 步骤1。拒绝无期限、明文、未知作用域和跨账号的历史凭证。
+	if row.Kind != "api" || row.UserID <= 0 || row.LegacyOwnerID != 0 || row.ExpiresAt <= time.Now().Unix() || !desktopDigestValid(row.Digest) {
 		return ErrInvalidCredentials
 	}
-	switch row.Kind {
-	case "desktop", "management":
-		if row.TokenID != nil || row.KeyType != "" || row.VideoModel != "" || row.IsVideo4K != 0 ||
-			row.AllowIPs != "" || row.ModelLimits != "" || row.ServiceCode != "" || row.AllowPoints || (row.Kind == "desktop" && row.ExpiresAt > now+90*86400) {
+	if row.TokenID == nil || *row.TokenID <= 0 || (row.AllowPoints && row.ServiceCode != "") || row.IsVideo4K < 0 || row.IsVideo4K > 1 ||
+		(row.IsVideo4K == 1 && row.VideoModel == "") || len(row.VideoModel) > 255 || len(row.ModelLimits) > 65535 || len(row.AllowIPs) > 65535 {
+		return ErrInvalidCredentials
+	}
+	switch row.KeyType {
+	case "video":
+		if row.VideoModel == "" && row.ServiceCode == "" {
 			return ErrInvalidCredentials
 		}
-	case "api":
-		if row.TokenID == nil || *row.TokenID <= 0 || (row.AllowPoints && row.ServiceCode != "") || row.IsVideo4K < 0 || row.IsVideo4K > 1 ||
-			(row.IsVideo4K == 1 && row.VideoModel == "") || len(row.VideoModel) > 255 || len(row.ModelLimits) > 65535 || len(row.AllowIPs) > 65535 {
-			return ErrInvalidCredentials
-		}
-		switch row.KeyType {
-		case "video":
-			if row.VideoModel == "" && row.ServiceCode == "" {
-				return ErrInvalidCredentials
-			}
-		case "", "language", "image":
-			if row.VideoModel != "" {
-				return ErrInvalidCredentials
-			}
-		default:
-			return ErrInvalidCredentials
-		}
-		if row.AllowIPs != "" && !row.allowsIP("", true) {
+	case "", "language", "image":
+		if row.VideoModel != "" {
 			return ErrInvalidCredentials
 		}
 	default:
 		return ErrInvalidCredentials
 	}
-	// 步骤2。忽略来源的角色、本地 ID 与 AK/SK，只接受现有的唯一绑定。
-	user, err := GetUserByUtokenUserID(row.UtokenUserID)
+	if row.AllowIPs != "" && !row.allowsIP("", true) {
+		return ErrInvalidCredentials
+	}
+	// 步骤2。只认本站的用户 ID，服务范围由本站现有的账号和渠道决定。
+	user, err := GetLocalSessionUser(row.UserID)
 	if err != nil {
 		return err
 	}
 	if user.Status != common.UserStatusEnabled || user.Role < common.RoleCommonUser {
 		return ErrInvalidCredentials
 	}
-	row.UserID = user.Id
 	if row.ServiceCode != "" {
 		id, err := strconv.Atoi(row.ServiceCode)
 		if err != nil || id <= 0 || strconv.Itoa(id) != row.ServiceCode {
@@ -116,7 +103,7 @@ func ImportCompatCredential(row CompatCredential) error {
 			}
 		} else {
 			var service CreativeModelService
-			if err := compatDB().Select("id").Where("user_id = ? AND id = ?", user.Id, id).Take(&service).Error; err != nil {
+			if err := compatDB().Select("id").Where("user_id = ? AND id = ? AND name <> ?", user.Id, id, retiredLoginService).Take(&service).Error; err != nil {
 				return err
 			}
 		}
@@ -131,7 +118,7 @@ func ImportCompatCredential(row CompatCredential) error {
 	return nil
 }
 
-// RevokeCompatCredential 通过摘要撤销本地凭证。逻辑删除后保留摘要防重放，并释放原站令牌编号供轮换。
+// RevokeCompatCredential 通过摘要撤销本地凭证。逻辑删除后保留摘要防重放，并释放令牌编号供轮换。
 func RevokeCompatCredential(digest string) error {
 	raw, err := hex.DecodeString(digest)
 	if err != nil || len(raw) != sha256.Size || digest != strings.ToLower(digest) {
@@ -157,7 +144,7 @@ func (row CompatCredential) AllowsIP(remote string) bool {
 	return row.AllowIPs == "" || row.allowsIP(remote, false)
 }
 
-// allowsIP 将旧站单 IP 或 CIDR 名单转为精确匹配，导入时对每一项做格式校验。
+// allowsIP 将单 IP 或 CIDR 名单转为精确匹配，导入时对每一项做格式校验。
 func (row CompatCredential) allowsIP(remote string, validateOnly bool) bool {
 	addr, err := netip.ParseAddr(remote)
 	if !validateOnly && err != nil {
@@ -180,50 +167,33 @@ func (row CompatCredential) allowsIP(remote string, validateOnly bool) bool {
 	return len(values) > 0 && (match || validateOnly)
 }
 
-// activeCompatCredentials 每次使用均核对用户状态、有效期与当前绑定，不缓存撤销结果。
+// activeCompatCredentials 只读取未过期的本站凭证。旧账号离线转换后也不能复用历史凭证。
 func activeCompatCredentials(kind string, includeTaskHistory bool) *gorm.DB {
-	return activeCompatCredentialsOn(compatDB(), kind, includeTaskHistory)
-}
-
-// activeCompatCredentialsOn 在指定事务内复核用户和凭证，确保换码取钥与在线鉴权使用相同的身份范围。
-func activeCompatCredentialsOn(tx *gorm.DB, kind string, includeTaskHistory bool) *gorm.DB {
-	q := tx.Model(&CompatCredential{}).
-		Joins("JOIN users u ON u.id = compat_credential_record.user_id AND u.deleted_at IS NULL AND u.status = ? AND u.role >= ?", common.UserStatusEnabled, common.RoleCommonUser).
-		Where("compat_credential_record.deleted = 0 AND compat_credential_record.expires_at > ?", time.Now().Unix())
-	if kind == "desktop" || kind == "api" {
-		// 旧站凭证仍须命中原有绑定。独立账号只能使用本站签发的对应类型，且不能同时存在绑定。
-		boundKinds := []string{"desktop", creativeDesktopKind, utokenDesktopKind}
-		localKinds := []string{localDesktopKind, creativeDesktopKind}
-		if kind == "api" {
-			boundKinds = []string{"api", utokenAPIKind}
-			localKinds = []string{desktopAPIKind}
-			// 已绑定用户旧的本站通用 Key 及历史归属仅供后台复核已受理的视频。
-			if includeTaskHistory {
-				boundKinds = append(boundKinds, desktopAPIKind, desktopHistoryKind, utokenHistoryKind)
-				localKinds = append(localKinds, desktopHistoryKind)
-			}
+	var kinds []string
+	switch kind {
+	case "desktop":
+		kinds = []string{localDesktopKind, creativeDesktopKind}
+	case "api":
+		kinds = []string{"api", desktopAPIKind}
+		if includeTaskHistory {
+			kinds = append(kinds, desktopHistoryKind)
 		}
-		return q.Joins("LEFT JOIN utoken_bindings b ON b.local_user_id = compat_credential_record.user_id").
-			Where("((compat_credential_record.kind IN ? AND b.utoken_user_id = compat_credential_record.utoken_user_id AND b.utoken_user_id > 0) OR "+
-				"(compat_credential_record.kind IN ? AND compat_credential_record.utoken_user_id = 0 AND b.id IS NULL))", boundKinds, localKinds)
 	}
-	return q.Joins("JOIN utoken_bindings b ON b.utoken_user_id = compat_credential_record.utoken_user_id AND b.local_user_id = compat_credential_record.user_id").
-		Where("compat_credential_record.kind = ? AND b.utoken_user_id > 0", kind)
+	return compatDB().Model(&CompatCredential{}).
+		Joins("JOIN users u ON u.id = compat_credential_record.user_id AND u.deleted_at IS NULL AND u.status = ? AND u.role >= ?", common.UserStatusEnabled, common.RoleCommonUser).
+		Where("SUBSTR(u.password, 1, ?) = ?", len(localPasswordPrefix), localPasswordPrefix).
+		Where("compat_credential_record.utoken_user_id = 0 AND compat_credential_record.kind IN ?", kinds).
+		Where("compat_credential_record.deleted = 0 AND compat_credential_record.expires_at > ?", time.Now().Unix())
 }
 
 // ResolveCompatIdentity 从令牌摘要或受签名保护的桌面 Cookie 读取有效身份。两种查询禁止混用。
 func ResolveCompatIdentity(kind, digest string, credentialID int64, userID int) (*CompatIdentity, error) {
-	if kind != "desktop" && kind != "management" && kind != "api" {
+	if kind != "desktop" && kind != "api" {
 		return nil, ErrInvalidCredentials
 	}
-	const fields = "compat_credential_record.id, compat_credential_record.kind, compat_credential_record.user_id, compat_credential_record.utoken_user_id, expires_at, token_id, key_type, model_limits, video_model, is_video_4k, allow_ips, is_allow_points, service_code, u.username, u.display_name"
-	q := activeCompatCredentials(kind, false)
-	if kind == "desktop" || kind == "api" {
-		// 只取格式标记做精确比较，不读取或返回完整密码哈希。
-		q = q.Select(fields+", SUBSTR(u.password, 1, ?) AS password_tag", len(localPasswordPrefix))
-	} else {
-		q = q.Select(fields)
-	}
+	const fields = "compat_credential_record.id, compat_credential_record.kind, compat_credential_record.user_id, expires_at, token_id, key_type, model_limits, video_model, is_video_4k, allow_ips, is_allow_points, service_code, u.username, u.display_name"
+	// 再按字节比较格式标记，避免数据库排序规则忽略大小写。
+	q := activeCompatCredentials(kind, false).Select(fields+", SUBSTR(u.password, 1, ?) AS password_tag", len(localPasswordPrefix))
 	if kind == "desktop" && credentialID > 0 && userID > 0 && digest == "" {
 		q = q.Where("compat_credential_record.id = ? AND compat_credential_record.user_id = ?", credentialID, userID)
 	} else if digest != "" && credentialID == 0 && userID == 0 {
@@ -241,21 +211,14 @@ func ResolveCompatIdentity(kind, digest string, credentialID int64, userID int) 
 		}
 		return nil, ErrDatabase
 	}
-	if row.UserID <= 0 || strings.TrimSpace(row.Username) == "" {
-		return nil, ErrInvalidCredentials
-	}
-	if (kind == "desktop" || row.Kind == desktopAPIKind || row.Kind == utokenAPIKind) && (row.UtokenUserID == 0) != (row.PasswordTag == localPasswordPrefix) {
+	if row.UserID <= 0 || strings.TrimSpace(row.Username) == "" || row.PasswordTag != localPasswordPrefix {
 		return nil, ErrInvalidCredentials
 	}
 	if row.Kind == desktopAPIKind && !row.IsDesktopModelKey() {
 		return nil, ErrInvalidCredentials
 	}
-	if row.Kind == utokenAPIKind && !row.IsUtokenModelKey() {
-		return nil, ErrInvalidCredentials
-	}
 	if kind == "desktop" {
-		// 旧原站会话仅保留历史接口，使用本人原站密钥创作须重新确认授权。
-		row.CreativeSession = row.Kind == utokenDesktopKind || (row.Kind == creativeDesktopKind && row.UtokenUserID == 0)
+		row.CreativeSession = row.Kind == creativeDesktopKind
 		row.Kind = "desktop"
 	}
 	return &row.CompatIdentity, nil
@@ -263,7 +226,7 @@ func ResolveCompatIdentity(kind, digest string, credentialID int64, userID int) 
 
 // CompatAccessKey 仅向当前用户返回本人有效令牌的本地 AK/SK。首次请求并发时只保留一个结果。
 func CompatAccessKey(userID, tokenID int, remoteIP string) (string, string, error) {
-	// 步骤1。每次读取都限定归属，同时校验本地账户、绑定和有效期。
+	// 步骤1。每次读取都限定归属，同时校验本站账户和有效期。
 	for attempt := 0; attempt < 2; attempt++ {
 		var row CompatCredential
 		err := activeCompatCredentials("api", false).Select("compat_credential_record.id, access_key, encrypted_secret, allow_ips").

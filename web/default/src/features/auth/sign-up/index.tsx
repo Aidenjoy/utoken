@@ -35,7 +35,7 @@ export function SignUp() {
 
   return (
     <AuthLayout authorizationPath={getDesktopAuthorizationPath(redirect)}>
-      <h1 className='pl-auth__title'>{t('Create a local account')}</h1>
+      <h1 className='pl-auth__title'>{t('Create account')}</h1>
       <p className='pl-auth__lead'>
         {t('Already have an account?')}{' '}
         <Link

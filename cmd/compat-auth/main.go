@@ -1,4 +1,4 @@
-// Command compat-auth 只对已初始化的积分库执行授权摘要导入或撤销，不加载 .env，也不读取旧库。
+// Command compat-auth 仅向本站账号导入模型 API 令牌摘要或撤销现有凭证，不加载 .env。
 package main
 
 import (
@@ -61,7 +61,7 @@ func applyRow(mode string, fields []string) error {
 	}
 	row := model.CompatCredential{Kind: fields[0], Digest: fields[2]}
 	var err error
-	row.UtokenUserID, err = strconv.ParseInt(fields[1], 10, 64)
+	row.UserID, err = strconv.Atoi(fields[1])
 	if err != nil {
 		return err
 	}
@@ -70,12 +70,7 @@ func applyRow(mode string, fields []string) error {
 		return err
 	}
 	if row.Kind != "api" {
-		for _, field := range fields[4:] {
-			if field != "" {
-				return model.ErrInvalidCredentials
-			}
-		}
-		return model.ImportCompatCredential(row)
+		return model.ErrInvalidCredentials
 	}
 	for _, i := range []int{5, 6, 9, 10} {
 		if strings.TrimSpace(fields[i]) == "" {
@@ -109,7 +104,7 @@ func applyRow(mode string, fields []string) error {
 
 // run 先读取有限长度的 CSV，随后整批事务写入，避免等待输入时长时间占用数据库事务。
 func run(mode string) error {
-	expected := []string{"kind", "utoken_user_id", "digest", "expires_at", "token_id", "key_type", "model_limits", "video_model", "is_video_4k", "allow_ips", "service_id", "allow_points"}
+	expected := []string{"kind", "user_id", "digest", "expires_at", "token_id", "key_type", "model_limits", "video_model", "is_video_4k", "allow_ips", "service_id", "allow_points"}
 	if mode == "revoke" {
 		expected = []string{"digest"}
 	} else if mode != "import" {
@@ -150,7 +145,7 @@ func run(mode string) error {
 	})
 	if err != nil {
 		if failedRow > 0 {
-			return fmt.Errorf("第 %d 条记录处理失败，检查目标表、绑定、有效期、字段和重复授权", failedRow)
+			return fmt.Errorf("第 %d 条记录处理失败，检查目标表、本站账号、有效期、字段和重复授权", failedRow)
 		}
 		return errors.New("目标库事务失败，请核实写入状态")
 	}

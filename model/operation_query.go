@@ -83,7 +83,7 @@ type OperationStats struct {
 	Users, Active, Activities, Running, Paused, Participants, Today, Granted, Consumed, Expired, Reserved, Paid, Budget, Reviews, Failed, Risks int64
 }
 
-// Overview 所有积分指标均为本地积分，不代表原站模型费用。
+// Overview 汇总本站的积分和活动指标。
 func Overview(ctx context.Context) (OperationStats, error) {
 	db := DB.WithContext(ctx)
 	var s OperationStats

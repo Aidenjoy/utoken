@@ -46,13 +46,13 @@ function RootComponent() {
   )
 }
 
-// 缓存 setup 状态检查结果，避免每次导航都重复调用 API
+// 独立部署首次访问重新核验初始化状态，不复用旧站点的成功标记。
 const SETUP_CHECKED_KEY = 'setup_status_checked'
 
 function getSetupStatusFromCache(): boolean {
   try {
     if (typeof window !== 'undefined') {
-      return window.localStorage.getItem(SETUP_CHECKED_KEY) === 'true'
+      return window.localStorage.getItem(SETUP_CHECKED_KEY) === 'local'
     }
   } catch {
     /* empty */
@@ -64,7 +64,7 @@ function setSetupStatusCache(value: boolean): void {
   try {
     if (typeof window !== 'undefined') {
       if (value) {
-        window.localStorage.setItem(SETUP_CHECKED_KEY, 'true')
+        window.localStorage.setItem(SETUP_CHECKED_KEY, 'local')
       } else {
         window.localStorage.removeItem(SETUP_CHECKED_KEY)
       }
@@ -94,11 +94,11 @@ export const Route = createRootRouteWithContext<{
         return null
       })
 
-      if (status?.success && status.data && !status.data.status) {
-        throw redirect({ to: '/setup' })
+      if (status?.success && status.data) {
+        if (!status.data.status) throw redirect({ to: '/setup' })
+        setupStatusChecked = true
+        setSetupStatusCache(true)
       }
-      setupStatusChecked = true
-      setSetupStatusCache(true)
     }
 
     if (pathname === '/') return
@@ -107,7 +107,9 @@ export const Route = createRootRouteWithContext<{
     }
     // 桌面开发模式可能直达前端服务，保持与 Go 入口相同的受限会话落点。
     if (pathname === '/wallet') {
-      const history = new URLSearchParams(location.searchStr).get('show_history')
+      const history = new URLSearchParams(location.searchStr).get(
+        'show_history'
+      )
       const returning = history === 'true' || history === '1'
       throw redirect({
         to: '/rewards',
@@ -116,7 +118,11 @@ export const Route = createRootRouteWithContext<{
       })
     }
     if (pathname === '/dashboard') {
-      throw redirect({ to: '/rewards', search: { tab: 'ledger' }, replace: true })
+      throw redirect({
+        to: '/rewards',
+        search: { tab: 'ledger' },
+        replace: true,
+      })
     }
     if (pathname === '/console') {
       throw redirect({ to: CREATIVE_HOME, search: true, replace: true })

@@ -30,7 +30,7 @@ func (r CompatRequest) ClaimCanvasPoll(ctx context.Context, interval time.Durati
 	return q.RowsAffected == 1, q.Error
 }
 
-// CanvasVideoConfig 后台无用户会话，重新核对当前令牌、绑定、授权目录、凭据版本和冻结分录。
+// CanvasVideoConfig 后台无用户会话，重新核对本站账号、令牌、授权目录、凭据版本和冻结分录。
 func (r CompatRequest) CanvasVideoConfig(ctx context.Context) (modelclient.Config, error) {
 	var empty modelclient.Config
 	if r.CanvasTerms == nil || r.Kind != "video" || (r.State != "accepted" && r.State != "review") || r.ServiceID != ChannelServiceID ||
@@ -39,7 +39,7 @@ func (r CompatRequest) CanvasVideoConfig(ctx context.Context) (modelclient.Confi
 	}
 	// 步骤1：沿用认证的实时用户及令牌过滤。撤销、换发、限制来源 IP 或已收窄能力均不后台访问。
 	var credential CompatCredential
-	q := activeCompatCredentials("api", true).WithContext(ctx).Select("compat_credential_record.id, compat_credential_record.utoken_user_id, token_id, kind, service_code, model_limits, video_model, key_type, is_video_4k, is_allow_points").
+	q := activeCompatCredentials("api", true).WithContext(ctx).Select("compat_credential_record.id, token_id, kind, service_code, model_limits, video_model, key_type, is_video_4k, is_allow_points").
 		Where("compat_credential_record.user_id=? AND token_id=? AND allow_ips=?", r.UserID, r.TokenID, "").
 		Where("compat_credential_record.create_time<=?", r.CreateTime).Limit(1).Find(&credential)
 	if q.Error != nil {
@@ -47,11 +47,6 @@ func (r CompatRequest) CanvasVideoConfig(ctx context.Context) (modelclient.Confi
 	}
 	authorized, _ := credential.CanvasAccess()
 	switch credential.Kind {
-	case desktopAPIKind:
-		// 原站绑定账号曾使用本站通用 Key 冻结积分。仅按受理时的原授权复核，不恢复在线调用权限。
-		if credential.UtokenUserID > 0 {
-			authorized = credential.AllowPoints && credential.isUniversalModelKey()
-		}
 	case desktopHistoryKind:
 		authorized = credential.AllowPoints && credential.historicalTaskKind() == "video"
 	case "api":

@@ -79,16 +79,15 @@ func compatVideoAssetService(c *gin.Context, requested, resolution string, origi
 		return modelclient.Config{}, false
 	}
 	// 步骤1。直接入库和查原件不能因为视频渠道未绑定而失败。旧个人服务仍使用原来的直传协议。
-	utokenID := middleware.CompatUtokenKeyID(c)
 	if id == model.ChannelServiceID && original && requested == "" && middleware.CompatLibraryKey(c) {
-		return modelclient.Config{ServiceID: id, CredentialVersion: utokenID}, true
+		return modelclient.Config{ServiceID: id}, true
 	}
 	// 步骤2。指定型号时使用同一令牌的目录和规格权限，不允许客户端指定真实渠道。
 	if requested != "" && !middleware.CompatVideoAllowed(c, requested, resolution) {
 		relayAssetJSON(c, 1, "当前密钥没有此视频模型或规格的访问权限", nil)
 		return modelclient.Config{}, false
 	}
-	cfg, err := model.CompatCatalogConfig(c.Request.Context(), c.GetInt("id"), id, utokenID, modelclient.CategoryVideo, requested)
+	cfg, err := model.CompatCatalogConfig(c.Request.Context(), c.GetInt("id"), id, modelclient.CategoryVideo, requested)
 	if err != nil || !modelclient.CompatEndpoint(cfg.BaseURL) ||
 		cfg.ServiceID == model.ChannelServiceID && requested == "" && !middleware.CompatModelAllowed(c, cfg.Model) {
 		relayAssetJSON(c, 1, "video service unavailable", nil)

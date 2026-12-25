@@ -45,7 +45,7 @@ import type { AuthFormProps } from '@/features/auth/types'
 import { useStatus } from '@/hooks/use-status'
 import { cn } from '@/lib/utils'
 
-/** 校验原站登录表单，成功后返回 redirectTo 指定的页面。 */
+/** 校验本站登录表单，成功后返回 redirectTo 指定的页面。 */
 export function UserAuthForm({
   className,
   redirectTo,
@@ -57,7 +57,8 @@ export function UserAuthForm({
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
 
   const { status, loading } = useStatus()
-  const passwordLoginEnabled = status?.password_login !== false
+  const passwordLoginEnabled =
+    status?.password_login === true && status.local_login_enabled !== false
   const {
     isTurnstileEnabled,
     turnstileSiteKey,
@@ -86,7 +87,7 @@ export function UserAuthForm({
     },
   })
 
-  /** 校验协议与验证码后提交账号密码，省略 provider 即使用原站认证。 */
+  /** 校验协议与验证码后提交本站账号密码。 */
   async function onSubmit(data: z.infer<typeof loginFormSchema>) {
     if (!passwordLoginEnabled || isLoading) return
     if (requiresLegalConsent && !agreedToLegal) {
@@ -99,7 +100,7 @@ export function UserAuthForm({
     setIsLoading(true)
     try {
       const res = await login({
-        username: data.username,
+        username: data.username.trim(),
         password: data.password,
         turnstile: turnstileToken,
       })
@@ -139,7 +140,7 @@ export function UserAuthForm({
               name='username'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Upstream account')}</FormLabel>
+                  <FormLabel>{t('Username')}</FormLabel>
                   <div className='pl-auth__field'>
                     <UserRound
                       className='pointer-events-none absolute start-4 top-1/2 z-10 size-[18px] -translate-y-1/2'
@@ -147,7 +148,7 @@ export function UserAuthForm({
                     />
                     <FormControl>
                       <Input
-                        autoComplete='section-upstream username'
+                        autoComplete='section-local username'
                         autoCapitalize='none'
                         spellCheck={false}
                         placeholder={t('Enter your username')}
@@ -173,7 +174,7 @@ export function UserAuthForm({
                     />
                     <FormControl>
                       <PasswordInput
-                        autoComplete='section-upstream current-password'
+                        autoComplete='section-local current-password'
                         placeholder={t('Enter password')}
                         {...field}
                       />

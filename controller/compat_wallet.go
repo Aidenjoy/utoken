@@ -52,12 +52,10 @@ func CompatUsagePage(c *gin.Context) {
 	c.Redirect(http.StatusFound, "/rewards?tab=orders")
 }
 
-// desktopBalances 分开表示本站可用积分和原站钱包。查询不可用时返回 null，真实零余额仍为数字 0。
+// desktopBalances 仅展示本站可用及冻结积分。查询不可用时返回 null，真实零余额仍为数字 0。
 type desktopBalances struct {
-	Points                 *int64   `json:"points"`
-	FrozenPoints           *int64   `json:"frozen_points"`
-	UtokenBalance          *float64 `json:"utoken_balance"`
-	UtokenQuotaDisplayType string   `json:"utoken_quota_display_type,omitempty"`
+	Points       *int64 `json:"points"`
+	FrozenPoints *int64 `json:"frozen_points"`
 }
 
 // desktopWalletView 保留旧版桌面按 TOKENS 读取本站积分的字段和空订阅列表。
@@ -70,9 +68,8 @@ type desktopWalletView struct {
 	Subscriptions    []struct{} `json:"subscriptions"`
 }
 
-// readDesktopBalances 在授权事务外读取两种余额。换码使用刚签发的凭据，刷新时按原授权复核当前密钥。
-func readDesktopBalances(ctx context.Context, uid int, upstreamID int64, key string) desktopBalances {
-	// 步骤1。清算本站到期积分，查询失败不能使已核销的桌面授权码丢失登录结果。
+// readDesktopBalances 在授权事务外清算本站到期积分，查询失败不丢失已提交的登录结果。
+func readDesktopBalances(ctx context.Context, uid int) desktopBalances {
 	var view desktopBalances
 	local, err := model.ApplyPoints(ctx, uid, uid, model.PointCommand{Action: "balance"})
 	if err != nil {
@@ -80,32 +77,14 @@ func readDesktopBalances(ctx context.Context, uid int, upstreamID int64, key str
 	} else {
 		view.Points, view.FrozenPoints = &local.Balance, &local.Frozen
 	}
-	if upstreamID <= 0 {
-		return view
-	}
-
-	// 步骤2。原站钱包独立读取，不用积分或模型令牌额度代替查询失败的余额。
-	if key == "" {
-		key, err = model.DesktopWalletKey(ctx, uid, upstreamID)
-		if err != nil {
-			common.SysLog(fmt.Sprintf("desktop wallet credential unavailable user=%d", uid))
-			return view
-		}
-	}
-	amount, unit, err := common.ReadUtokenBalance(ctx, key, upstreamID)
-	if err != nil {
-		common.SysLog(fmt.Sprintf("desktop upstream balance unavailable user=%d reason=%v", uid, err))
-		return view
-	}
-	view.UtokenBalance, view.UtokenQuotaDisplayType = &amount, unit
 	return view
 }
 
-// CompatDesktopBalance 刷新本人积分。仅已授权原站通用 Key 的桌面会话同时查询原站钱包。
+// CompatDesktopBalance 只刷新本站当前用户的积分。
 func CompatDesktopBalance(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	uid := c.GetInt("id")
-	balances := readDesktopBalances(c.Request.Context(), uid, c.GetInt64("desktop_utoken_user_id"), "")
+	balances := readDesktopBalances(c.Request.Context(), uid)
 	if balances.Points == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": "server_error"})
 		return
@@ -137,7 +116,7 @@ func UpdateOperationEpay(c *gin.Context) {
 	billingResponse(c, cfg, err)
 }
 
-// CompatTopUpInfo 保留源站渠道和合规字段，仅公布当前可购买的服务端积分档位。
+// CompatTopUpInfo 保留渠道和合规字段，仅公布当前可购买的服务端积分档位。
 func CompatTopUpInfo(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	gateway := service.LoadCompatEpay(c.Request.Context())
@@ -196,7 +175,7 @@ func CompatRequestEpay(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "success", "data": fields, "url": target})
 }
 
-// CompatTopUpStatus 从本人本地订单和真实入账凭据派生源站状态，不查询支付网关或触发补单。
+// CompatTopUpStatus 从本人本地订单和真实入账凭据派生支付状态，不查询支付网关或触发补单。
 func CompatTopUpStatus(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	uid := c.GetInt("id")

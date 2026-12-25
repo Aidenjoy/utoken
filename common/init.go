@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/QuantumNous/new-api/constant"
 )
@@ -112,24 +111,12 @@ func InitEnv() {
 	CriticalRateLimitEnable = GetEnvOrDefaultBool("CRITICAL_RATE_LIMIT_ENABLE", true)
 	CriticalRateLimitNum = GetEnvOrDefault("CRITICAL_RATE_LIMIT", 20)
 	CriticalRateLimitDuration = int64(GetEnvOrDefault("CRITICAL_RATE_LIMIT_DURATION", 20*60))
-	initUtokenEnv()
+	CreativeChannelOnly = GetEnvOrDefaultBool("CREATIVE_CHANNEL_ONLY", true)
 	initConstantEnv()
 }
 
-// initUtokenEnv 分开配置登录认证与模型来源。默认禁用个人模型，避免漏配密钥时走旧服务。
-func initUtokenEnv() {
-	UtokenBaseURL = strings.TrimSpace(GetEnvOrDefaultString("UTOKEN_BASE_URL", ""))
-	CreativeChannelOnly = GetEnvOrDefaultBool("CREATIVE_CHANNEL_ONLY", true)
-	CreativeModelBaseURL = strings.TrimSpace(GetEnvOrDefaultString("CREATIVE_MODEL_BASE_URL", ""))
-	seconds := GetEnvOrDefault("UTOKEN_LOGIN_TIMEOUT_SECONDS", 10)
-	if seconds <= 0 {
-		seconds = 10
-	}
-	UtokenLoginTimeout = time.Duration(seconds) * time.Second
-	if UtokenBaseURL == "" {
-		SysLog("UTOKEN_BASE_URL is not set; password login is delegated to the upstream site and will be rejected until it is configured")
-	}
-}
+// CreativeChannelOnly 默认只使用站点渠道，漏配密钥时也不会回退到个人服务。
+var CreativeChannelOnly bool
 
 func initConstantEnv() {
 	constant.MaxFileDownloadMB = GetEnvOrDefault("MAX_FILE_DOWNLOAD_MB", 64)

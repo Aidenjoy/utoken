@@ -1,6 +1,6 @@
 # 积分 HTTP 接口
 
-沿用本地 session Cookie 和 success、message、data 响应。用户 ID 均为本地 users.id。旧登录、退出、注册和 self 不增加积分字段。
+沿用本地 session Cookie 和 success、message、data 响应。用户 ID 均为本地 users.id。登录和注册仅接受本站账号，provider 可省略或传 local。升级前的 Web 会话失效。登录、退出、注册和 self 不增加积分字段。
 
 | 方法与路径 | 权限 | 说明 |
 |---|---|---|

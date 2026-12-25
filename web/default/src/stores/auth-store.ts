@@ -42,18 +42,19 @@ interface AuthState {
 }
 
 export const useAuthStore = create<AuthState>()((set) => {
-  // Restore user info from localStorage
-  const initUser = (() => {
+  // 旧缓存没有本站身份标记，不能用它跳过登录。有效会话可通过 /user/self 恢复。
+  const initUser = ((): AuthUser | null => {
     try {
       if (typeof window !== 'undefined') {
         const saved = window.localStorage.getItem('user')
-        return saved ? JSON.parse(saved) : null
+        if (!saved) return null
+        const cached = JSON.parse(saved) as { localUser?: AuthUser } | null
+        if (cached?.localUser?.id) return cached.localUser
+        window.localStorage.removeItem('user')
+        window.localStorage.removeItem('uid')
       }
     } catch {
-      // Clear dirty data when parsing fails
-      if (typeof window !== 'undefined') {
-        window.localStorage.removeItem('user')
-      }
+      // 存储不可用或内容损坏时由服务端复核会话。
     }
     return null
   })()
@@ -66,7 +67,10 @@ export const useAuthStore = create<AuthState>()((set) => {
           // Persist user to localStorage
           if (typeof window !== 'undefined') {
             if (user) {
-              window.localStorage.setItem('user', JSON.stringify(user))
+              window.localStorage.setItem(
+                'user',
+                JSON.stringify({ localUser: user })
+              )
             } else {
               window.localStorage.removeItem('user')
             }

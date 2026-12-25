@@ -25,7 +25,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestOperationHTTP 使用独立 SQLite 和回环登录替身，复用正式路由与 Cookie。
+// TestOperationHTTP 使用独立 SQLite 和本站账号，复用正式路由与 Cookie。
 func TestOperationHTTP(t *testing.T) {
 	dir := t.TempDir()
 	live := os.Getenv("YH_E2E_DIR")
@@ -46,10 +46,10 @@ func TestOperationHTTP(t *testing.T) {
 	common.RedisEnabled = false
 	require.NoError(t, i18n.Init())
 	for i, name := range []string{"admin", "ops", "member", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"} {
-		u, e := model.ResolveLocalUserForUtoken(int64(100+i), name, name)
+		u, e := model.CreateLocalAccount(t.Context(), name, "fixture-password")
 		require.NoError(t, e)
 		if i == 0 && u.Role != 100 {
-			require.NoError(t, model.BootstrapOperationRoot(u.Id, 100))
+			require.NoError(t, model.BootstrapOperationRoot(u.Id, name))
 		}
 		if i == 1 {
 			require.NoError(t, db.Model(u).Update("role", 5).Error)
@@ -57,24 +57,6 @@ func TestOperationHTTP(t *testing.T) {
 	}
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/user/login":
-			var body struct{ Username, Password string }
-			if common.DecodeJson(r.Body, &body) != nil || body.Password != "fixture" {
-				w.WriteHeader(401)
-				return
-			}
-			for i, name := range []string{"admin", "ops", "member", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"} {
-				if body.Username == name {
-					fmt.Fprintf(w, `{"success":true,"data":{"id":%d,"username":"%s","role":100,"status":1}}`, 100+i, name)
-					return
-				}
-			}
-		case "/api/token/search":
-			fmt.Fprintf(w, `{"success":true,"data":{"items":[{"id":42,"user_id":%s,"name":"Yun Creative"}]}}`, r.Header.Get("New-Api-User"))
-			return
-		case "/api/token/42/key":
-			fmt.Fprint(w, `{"success":true,"data":{"key":"test-model-only"}}`)
-			return
 		case "/v1/models":
 			fmt.Fprint(w, `{"data":[{"id":"gpt-image-1"},{"id":"mock-video"}]}`)
 			return
@@ -91,10 +73,18 @@ func TestOperationHTTP(t *testing.T) {
 		w.WriteHeader(404)
 	}))
 	defer fake.Close()
-	common.UtokenBaseURL = fake.URL
-	common.CreativeModelBaseURL = fake.URL
+	common.CreativeChannelOnly = false
+	t.Setenv("YUNDASHI_API_KEY", "")
+	t.Setenv("CREATIVE_MODEL_ALLOW_LOOPBACK", "true")
 	common.CryptoSecret = "fixture"
 	t.Setenv("CREATIVE_MODEL_ALLOWED_HOSTS", "127.0.0.1")
+	for uid := 1; uid <= 10; uid++ {
+		svc := model.CreativeModelService{Name: "fixture", BaseURL: fake.URL, ImageModel: "gpt-image-1", VideoModel: "mock-video"}
+		require.NoError(t, model.CreateCreativeModelService(uid, &svc, "test-model-only"))
+		require.NoError(t, model.UpsertDirectorModelSettings(uid, &model.DirectorModelSettings{
+			ImageServiceID: svc.ID, ImageModel: svc.ImageModel, VideoServiceID: svc.ID, VideoModel: svc.VideoModel,
+		}))
+	}
 	model.CheckSetup()
 	gin.SetMode(gin.TestMode)
 	app := gin.New()
@@ -106,7 +96,6 @@ func TestOperationHTTP(t *testing.T) {
 		// 只在显式 E2E 模式为测试用户构建分镜，视频替身只允许回环。
 		require.NoError(t, db.FirstOrCreate(&model.DirectorEpisode{ID: 1, UserID: 7, ProjectID: 1, Title: "test"}).Error)
 		require.NoError(t, db.FirstOrCreate(&model.DirectorStoryboard{ID: 1, UserID: 7, EpisodeID: 1, FirstFrameImage: fake.URL + "/frame.png", VideoPrompt: "test"}).Error)
-		require.NoError(t, model.UpsertDirectorModelSettings(7, &model.DirectorModelSettings{VideoModel: "mock-video"}))
 		// 让第十位隔离用户拥有已过期批次，实际清算由钱包读取触发。
 		if db.Model(&model.PointRecord{}).Where("user_id=?", 10).First(&model.PointRecord{}).RowsAffected == 0 {
 			_, err := model.ApplyPoints(t.Context(), 10, 10, model.PointCommand{Action: "grant", Amount: 8, RequestKey: "expiry_fixture", ExpiresAt: time.Now().Unix() + 3600})
@@ -151,7 +140,7 @@ func TestOperationHTTP(t *testing.T) {
 	path := "/api/operation/admin/overview"
 	assert.Equal(t, 401, request("GET", path, "", nil, "").Code)
 	for _, name := range []string{"admin", "ops", "member"} {
-		w := request("POST", "/api/user/login", fmt.Sprintf(`{"username":"%s","password":"fixture"}`, name), nil, "")
+		w := request("POST", "/api/user/login", fmt.Sprintf(`{"username":"%s","password":"fixture-password"}`, name), nil, "")
 		require.Contains(t, w.Body.String(), `"success":true`)
 		ck := w.Result().Cookies()[0]
 		res := request("GET", path, "", ck, "")
@@ -189,7 +178,7 @@ func TestOperationHTTP(t *testing.T) {
 		}
 	}
 	require.NoError(t, db.Migrator().DropTable(&model.PointAccount{}))
-	login := request("POST", "/api/user/login", `{"username":"member","password":"fixture"}`, nil, "")
+	login := request("POST", "/api/user/login", `{"username":"member","password":"fixture-password"}`, nil, "")
 	require.Contains(t, login.Body.String(), `"role":1`)
 	ck := login.Result().Cookies()[0]
 	assert.Equal(t, 503, request("GET", "/api/points", "", ck, "").Code)

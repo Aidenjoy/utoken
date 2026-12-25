@@ -16,7 +16,7 @@ P2 分支为 `yunb-creative-points`，未合并运营分支。
 
 ### 功能与版本边界
 
-- 相对原版 `dac5488ad`，增加顶栏余额、福利中心、积分后台、账本、活动、积分报价与结算。原站登录、绑定、用户编号、创作归属和个人模型凭证保持原有链路。空库未指定初始化口令时不再创建通用弱口令，不改已有用户密码。
+- 相对原版 `dac5488ad`，增加顶栏余额、福利中心、积分后台、账本、活动、积分报价与结算。当前只接受本站账号，保留用户编号与创作归属。空库在 /setup 创建管理员，不改已有用户密码。
 - 相对第三阶段 `6dd97c3b5`，补齐冻结、按批次解冻及清算、邀请与兑换、签到阶梯、可信创作事件、版本化模型定价、异步消费、重启恢复和管理端核账。复用第三阶段原有路由、账本、活动审批与福利中心。
 - 相对运营版 `c758a682f`，未引入独立账户、充值支付、会员、社区、比赛、模板市场、排行成长、活动装修、广告投放、复杂分群、消息中心、经营成本、客户端推广认证和新增多租户业务的代码、路由、迁移或任务。没有合并运营分支。本目录适用于精简版，`docs/operation` 是基线时期的历史资料。
 - 支持新人、每日登录、每日签到、连续签到阶梯、邀请双方奖励、首次创作、每日创作、限时福利、定向福利和兑换码。后台配置金额、过期方式、资格、次数、预算及开关。邀请资格可依据登录、首次创作或指定任务。兑换码后台导出后只保存摘要，单码限次且同一用户不能重复核销同一码。
@@ -32,31 +32,25 @@ P2 分支为 `yunb-creative-points`，未合并运营分支。
 
 ### 本地运行
 
-1. 使用 Go 1.25.1 或兼容版本及 Bun，在积分工作树根目录操作。以下命令面向新的隔离测试库。保留已安装依赖时可跳过安装。需要可用的模拟原站地址和模拟模型地址。不要复制运营版的 `.env` 或向测试库导入正式数据。
-2. 在未加载生产配置的终端执行。先确认所选端口空闲。将两个 `MOCK_*` 变量指向自己的本地模拟服务，`SESSION_SECRET` 和 `CRYPTO_SECRET` 通过本机安全存储注入固定随机值，重启时复用，不能提交。以下示例在单机使用 SQLite，未配置 Redis。
+1. 使用 Go 1.25.1 或兼容版本及 Bun，在项目根目录操作。以下命令面向新的隔离测试库。保留已安装依赖时可跳过安装。模型联调需要在后台配置模拟模型渠道。不要复制运营版的 `.env` 或向测试库导入正式数据。
+2. 在未加载生产配置的终端执行。先确认所选端口空闲。`SESSION_SECRET` 和 `CRYPTO_SECRET` 通过本机安全存储注入固定随机值，重启时复用，不能提交。以下示例在单机使用 SQLite，未配置 Redis。
 
 ```sh
-cd /Users/xinyang/.codex/worktrees/youhua-points/utoken_2
+# 从当前项目根目录执行
 (cd web && bun install --frozen-lockfile && cd default && bun run build)
 test ! -f .env || exit 1
 unset SQL_DSN LOG_SQL_DSN REDIS_CONN_STRING
 export LISTEN_HOST=127.0.0.1 PORT=39120 POINT_NODE_ID=0
 export SQLITE_PATH="$HOME/.local/share/youhua-points/test.db"
 mkdir -p "$(dirname "$SQLITE_PATH")"
-export UTOKEN_BASE_URL="${MOCK_UTOKEN_URL:?需指定本地模拟原站}"
-export CREATIVE_MODEL_BASE_URL="${MOCK_MODEL_URL:?需指定本地模拟模型}"
+touch "$SQLITE_PATH"
 export CREATIVE_MODEL_ALLOWED_HOSTS=127.0.0.1
 export SESSION_SECRET="${SESSION_SECRET:?需提供固定会话密钥}"
 export CRYPTO_SECRET="${CRYPTO_SECRET:?需提供固定加密密钥}"
 go run .
 ```
 
-3. 访问 [登录页](http://127.0.0.1:39120/sign-in)，使用模拟原站账户登录。在同一终端按 Ctrl+C 停止服务。核实原站绑定的本地和原站整数 ID 后，首次初始化管理员。已有绑定超管时跳过。再次执行 `go run .` 并重新登录。没有内置可直接登录的测试账号。共用同一库的不同实例分别使用 0 到 1023 之间不重复的 `POINT_NODE_ID`。
-
-```sh
-go run ./cmd/operation-root -local-user "${LOCAL_USER_ID:?本地ID}" -utoken-user "${UTOKEN_USER_ID:?原站ID}"
-go run .
-```
+3. 首次安装先在 /setup 创建本站超管，再从 [登录页](http://127.0.0.1:39120/sign-in) 登录。历史账号请按 [本站登录与管理员交接](../operation/DEPLOYMENT.md) 处理。共用同一库的不同实例分别使用 0 到 1023 之间不重复的 `POINT_NODE_ID`。
 
 ### 控制台操作顺序
 

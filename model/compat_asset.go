@@ -107,19 +107,8 @@ func SaveRegisteredVideoAsset(ctx context.Context, a *Asset, client string) (*As
 
 // checkChannelCredential 校验新登记包含有效渠道并锁定启用中的视频凭据，不依赖某个固定视频型号。
 func (a *Asset) checkChannelCredential(tx *gorm.DB) error {
-	if a.VideoChannelID() == 0 {
+	if a.VideoChannelID() == 0 || a.CredentialVersion > maxSiteChannelVersion {
 		return ErrChannelModel
-	}
-	if a.CredentialVersion > maxSiteChannelVersion {
-		// 只复核本地绑定和原站凭证版本，避免持有事务锁时再次访问上游目录。
-		if _, _, err := desktopOwner(tx, a.UserID); err != nil {
-			return ErrUtokenCredential
-		}
-		cfg, _, err := utokenModelConfigOn(tx, a.UserID)
-		if err != nil || cfg.CredentialVersion != a.CredentialVersion {
-			return ErrUtokenCredential
-		}
-		return nil
 	}
 	channel, err := readChannel(lockForUpdate(tx))
 	if err != nil {

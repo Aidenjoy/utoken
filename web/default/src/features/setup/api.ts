@@ -46,7 +46,7 @@ export function buildSetupPayload(
   }
 
   return {
-    username: values.username,
+    username: values.username.trim(),
     password: values.password,
     confirmPassword: values.confirmPassword,
   }

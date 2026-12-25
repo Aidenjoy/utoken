@@ -36,12 +36,7 @@ func BillingWrite(action string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
 		switch action {
-		case "quote", "submit":
-			if err := model.RequirePersonalBilling(ctx, c.GetInt("id")); err != nil {
-				common.ApiError(c, err)
-				return
-			}
-		case "service", "policy", "price", "preview", "verify":
+		case "quote", "submit", "service", "policy", "price", "preview", "verify":
 			if err := model.RequirePersonalModels(ctx); err != nil {
 				common.ApiError(c, err)
 				return
@@ -171,7 +166,7 @@ func BillingRead(resource string, self bool) gin.HandlerFunc {
 		}
 		switch resource {
 		case "catalog":
-			if err := model.RequirePersonalBilling(ctx, uid); err != nil {
+			if err := model.RequirePersonalModels(ctx); err != nil {
 				if errors.Is(err, model.ErrChannelOnly) {
 					billingResponse(c, gin.H{"Offers": []model.BillingOffer{}}, nil)
 				} else {

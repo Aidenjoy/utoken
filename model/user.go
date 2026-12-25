@@ -142,3 +142,23 @@ func GetUsernamesByIDs(ids []int) (map[int]string, error) {
 	}
 	return result, nil
 }
+
+// isUniqueViolation 判断错误是否为唯一约束冲突（MySQL / SQLite / PostgreSQL）。
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "duplicate entry") ||
+		strings.Contains(msg, "unique constraint failed") ||
+		strings.Contains(msg, "duplicate key value")
+}
+
+// truncateRunes 按字符限制名称长度，避免截断多字节字符。
+func truncateRunes(value string, max int) string {
+	runes := []rune(value)
+	if len(runes) <= max {
+		return value
+	}
+	return string(runes[:max])
+}

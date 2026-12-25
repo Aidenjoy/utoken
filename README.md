@@ -19,7 +19,7 @@ AI 创作业务平台。所有新模型调用默认走云大师单渠道。文�
 ```bash
 # 1. 准备配置
 cp .env.example .env
-# 至少设置 SESSION_SECRET、CRYPTO_SECRET、CREATIVE_ROOT_PASSWORD
+# 至少设置 SESSION_SECRET、CRYPTO_SECRET、CREATIVE_BASE_URL
 #   openssl rand -hex 32
 
 # 2. 构建前端（产物会被嵌入后端二进制）
@@ -29,7 +29,9 @@ cd web/default && bun install && bun run build && cd ../..
 go build -o creative-server . && ./creative-server
 ```
 
-也可以直接使用 `docker-compose.creative.yml`。
+也可以直接使用 `docker-compose.creative.yml`。SQLite 需事先准备数据库文件。
+
+Web 仅使用本站账号。首次安装通过 `/setup` 设置超管，日常从 `/sign-in` 登录。升级前请按[本站登录与管理员交接](docs/operation/DEPLOYMENT.md)核对历史管理员和旧用户，升级后需要重新登录。
 
 数据库、Redis、对象存储都可独立部署，不强制共享任何既有中转站实例：
 SQLite/PostgreSQL/MySQL 三选一，Redis 留空即用进程内缓存。

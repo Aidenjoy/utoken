@@ -31,7 +31,7 @@ func BillingReady() bool {
 	return billingReady.Load()
 }
 
-// BillingPolicy 积分消费开关、范围和限额。默认仅允许原站调用。
+// BillingPolicy 独立积分消费开关、范围和限额。默认关闭。
 type BillingPolicy struct {
 	Canvas, Text, Audio, ASR                   bool
 	Enabled, Image, Video, Director, Workbench bool

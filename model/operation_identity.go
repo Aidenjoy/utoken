@@ -16,7 +16,7 @@ func operationSubject(tx *gorm.DB, uid int) (operation.Subject, error) {
 	return subject, err
 }
 
-// loginEvent 为原站登录生成兼容旧版持久键的事实。重试必须复用原始 at。
+// loginEvent 为本站登录生成兼容旧版持久键的事实。重试必须复用原始 at。
 func loginEvent(uid, role int, previous int64, at time.Time) ActivityEvent {
 	e := operation.EventV1{UserID: uid, Kind: "USER_LOGIN", Source: "session", Object: fmt.Sprint(at.UnixNano()), At: at}
 	return ActivityEvent{PointAudit: pointAudit("system"), EventKey: e.Key(), Kind: e.Kind, Source: e.Source, UserID: e.UserID, LocalRole: role, PreviousLogin: previous, OccurredAt: e.At.UnixMilli(), Object: e.Object, Status: "pending"}

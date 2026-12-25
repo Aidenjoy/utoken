@@ -34,11 +34,7 @@ func compatCatalog(c *gin.Context) ([]model.CreativeAvailableModel, bool) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
-	catalog, err := model.CompatCatalog(ctx, c.GetInt("id"), scope, middleware.CompatUtokenKeyID(c))
-	if err == model.ErrUtokenCredential {
-		protocolError(c, 503, "utoken_key_unavailable", err.Error())
-		return nil, false
-	}
+	catalog, err := model.CompatCatalog(ctx, c.GetInt("id"), scope)
 	if err != nil {
 		protocolError(c, 503, "catalog_error", "模型目录暂不可用")
 		return nil, false

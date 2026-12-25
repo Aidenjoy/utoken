@@ -43,7 +43,7 @@ func ledgerDB(t *testing.T) {
 		pointIDs.node, _ = strconv.ParseInt(os.Getenv("YH_CHILD"), 10, 64)
 		return
 	}
-	require.NoError(t, db.AutoMigrate(&User{}, &UtokenBinding{}))
+	require.NoError(t, db.AutoMigrate(&User{}))
 	require.NoError(t, InitPoints())
 }
 
@@ -172,20 +172,18 @@ func TestPointCompetition(t *testing.T) {
 	assert.Equal(t, expected, result.Balance)
 }
 
-// TestOperationBootstrap 只允许准确绑定的一个用户成为首个可登录超管。
+// TestOperationBootstrap 只允许核验过 ID 和用户名的本站用户成为首个可登录超管。
 func TestOperationBootstrap(t *testing.T) {
 	t.Setenv("YH_TEST_MYSQL_PASSWORD", "")
 	ledgerDB(t)
 	require.NoError(t, DB.AutoMigrate(&OperationAudit{}))
 	for i := 1; i <= 2; i++ {
-		u := User{Username: fmt.Sprint("u", i)}
-		require.NoError(t, u.Insert())
-		_, err := BindLocalUserToUtoken(u.Id, int64(i+10), u.Username)
+		_, err := CreateLocalAccount(t.Context(), fmt.Sprint("user", i), "fixture-password")
 		require.NoError(t, err)
 	}
-	require.Error(t, BootstrapOperationRoot(1, 12))
-	require.NoError(t, BootstrapOperationRoot(1, 11))
-	require.Error(t, BootstrapOperationRoot(2, 12))
+	require.Error(t, BootstrapOperationRoot(1, "user2"))
+	require.NoError(t, BootstrapOperationRoot(1, "user1"))
+	require.Error(t, BootstrapOperationRoot(2, "user2"))
 	user, err := GetUserById(1, false)
 	require.NoError(t, err)
 	assert.Equal(t, 100, user.Role)

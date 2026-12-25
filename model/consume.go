@@ -137,7 +137,7 @@ func (p ModelPrice) quote(service string, quantity int64) (BillingOffer, error) 
 // BillingOffers 仅列出当前账号实际可以申请报价的规格。
 func BillingOffers(ctx context.Context, uid int) ([]BillingOffer, error) {
 	out := []BillingOffer{}
-	// 迁移未完成时不能查询可能不存在的表，原站创作入口仍然可用。
+	// 迁移未完成时不能查询可能不存在的表，其他创作入口仍然可用。
 	if !billingReady.Load() {
 		return out, nil
 	}

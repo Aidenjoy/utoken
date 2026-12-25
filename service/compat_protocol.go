@@ -18,7 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 )
 
-// 原站的 dto、relay 不在积分版依赖内，仅保留对应的输入上限。
+// 兼容协议解析时限制各类用量，避免非法请求进入计费。
 const (
 	compatMaxImageN   = 128
 	compatMaxDuration = 3600

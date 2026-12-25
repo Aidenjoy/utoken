@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/modelclient"
 	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
@@ -153,14 +152,7 @@ func BuildCreativeModelCatalog(userID int, category string) (*CreativeModelCatal
 var concurrentCatalogs singleflight.Group
 
 // CompatCatalog 在访问供应商前收窄服务，避免向被排除的主机发送凭证。
-func CompatCatalog(ctx context.Context, uid int, service string, utokenID int) (*CreativeModelCatalog, error) {
-	if utokenID != 0 {
-		channel, err := utokenChannel(ctx, uid, utokenID)
-		if err != nil {
-			return nil, err
-		}
-		return channel.catalog("", service), nil
-	}
+func CompatCatalog(ctx context.Context, uid int, service string) (*CreativeModelCatalog, error) {
 	// 只合并同一用户、同一服务范围的同时请求，不缓存令牌授权或目录。
 	result := concurrentCatalogs.DoChan(itoa(uid)+"/"+service, func() (any, error) {
 		lookup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -180,19 +172,9 @@ func CompatCatalog(ctx context.Context, uid int, service string, utokenID int) (
 
 // buildCreativeCatalog 先确定目录来源，渠道模式只返回同步的型号和别名，跳过个人配置和分类覆盖。
 func buildCreativeCatalog(parent context.Context, userID int, category, service string, compat bool) (*CreativeModelCatalog, error) {
-	// 导入令牌保留其显式授权的旧服务，不得借账号绑定读取原站个人 Key。
-	var channel ChannelView
-	var err error
-	if compat {
-		channel, err = ReadChannel(parent)
-		if err != nil {
-			return nil, ErrChannelConfig
-		}
-	} else {
-		channel, err = ReadUserChannel(parent, userID)
-		if err != nil {
-			return nil, err
-		}
+	channel, err := ReadChannel(parent)
+	if err != nil {
+		return nil, ErrChannelConfig
 	}
 	if channel.Managed() {
 		return channel.catalog(category, service), nil
@@ -340,11 +322,11 @@ func itoa(value int) string {
 }
 
 // ResolveCreativeModelForCall 按业务显式提交的 serviceId 与模型名解析调用凭证。
-// 先按身份选定凭据，再校验类别和目录，未指定型号时使用当前用户的有效绑定。
+// 先校验本站启用的渠道，再按类别和目录选型，未指定型号时使用当前用户的有效绑定。
 func ResolveCreativeModelForCall(userID, serviceID int, modelName, capability string) (modelclient.Config, error) {
-	channel, err := userModelChannel(context.Background(), userID)
+	channel, err := readChannel(DB)
 	if err != nil {
-		return modelclient.Config{}, err
+		return modelclient.Config{}, ErrChannelConfig
 	}
 	if channel.Managed() {
 		if strings.TrimSpace(modelName) == "" {
@@ -355,7 +337,7 @@ func ResolveCreativeModelForCall(userID, serviceID int, modelName, capability st
 		}
 		return channel.config(serviceID, capability, modelName)
 	}
-	if serviceID > 0 && common.CreativeModelBaseURL == "" {
+	if serviceID > 0 {
 		service, err := GetCreativeModelService(userID, serviceID)
 		if err != nil {
 			return modelclient.Config{}, err
@@ -388,9 +370,6 @@ func ResolveCreativeModelForCall(userID, serviceID int, modelName, capability st
 			resolved = serviceModel(&service, capability)
 		}
 		if resolved == "" {
-			if common.CreativeModelBaseURL != "" {
-				return ResolveCreativeModel(userID, capability)
-			}
 			return modelclient.Config{}, errors.New("请先选择要使用的模型")
 		}
 		key, err := decryptModelKey(service.EncryptedKey)

@@ -127,7 +127,6 @@ func MigrateCreativeTables() error {
 	tables := []any{
 		&Asset{}, &AssetGroup{},
 		&User{},
-		&UtokenBinding{},
 		&Option{},
 		&OperationAudit{}, // 超管渠道配置及首次同步使用审计表，不依赖积分服务初始化。
 		&Setup{},

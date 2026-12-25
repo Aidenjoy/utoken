@@ -1,12 +1,12 @@
 // cmd/creative-migrate 把原中转站中的创作业务数据迁移到独立库。
 //
-// 只迁移身份与创作业务数据；资金、额度、渠道、令牌、订阅、支付、账单与消费日志一律不迁。
+// 只迁移历史用户资料与创作业务数据；口令、角色、资金、额度、渠道、令牌、订阅、支付、账单与消费日志一律不迁。
 // 源库全程只读，任何写入都只发生在目标库。
 //
 // 用法：
 //
 //	go run ./cmd/creative-migrate \
-//	  --source 'user:pass@tcp(127.0.0.1:3306)/utoken?parseTime=true' \
+//	  --source 'user:pass@tcp(127.0.0.1:3306)/legacy?parseTime=true' \
 //	  --target 'user:pass@tcp(127.0.0.1:3306)/creative?parseTime=true' \
 //	  --mode preview
 //
@@ -27,7 +27,9 @@ import (
 
 	"github.com/QuantumNous/new-api/model"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/glebarez/sqlite"
+
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -262,10 +264,8 @@ func runPreview(src, target *gorm.DB) {
 	fmt.Println("\n-- 异常账号 --")
 	if tableExists(src, "users") {
 		var missingName int64
-		var missingPassword int64
 		src.Table("users").Where("username IS NULL OR username = ''").Count(&missingName)
-		src.Table("users").Where("password IS NULL OR password = ''").Count(&missingPassword)
-		fmt.Printf("缺少用户名: %d\n缺少密码哈希: %d\n", missingName, missingPassword)
+		fmt.Printf("缺少用户名: %d（历史口令不会导入）\n", missingName)
 	}
 
 	fmt.Println("\n-- 素材 URL 域名分布（前 10） --")
@@ -398,6 +398,10 @@ func copyRows(src, tx *gorm.DB, table, where string, arg any) error {
 
 	var selected []string
 	for _, name := range targetColumns {
+		// 源库只提供归属资料。禁止带入登录凭据或管理角色。
+		if table == "users" && (strings.EqualFold(name, "password") || strings.EqualFold(name, "role")) {
+			continue
+		}
 		if sourceSet[strings.ToLower(name)] {
 			selected = append(selected, name)
 		}
@@ -413,6 +417,12 @@ func copyRows(src, tx *gorm.DB, table, where string, arg any) error {
 	}
 	if len(rows) == 0 {
 		return nil
+	}
+	if table == "users" {
+		for _, row := range rows {
+			row["password"] = "!inactive"
+			row["role"] = common.RoleCommonUser
+		}
 	}
 	return tx.Table(table).CreateInBatches(rows, 100).Error
 }

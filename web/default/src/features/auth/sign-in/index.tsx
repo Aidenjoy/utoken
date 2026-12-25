@@ -26,7 +26,7 @@ import { useStatus } from '@/hooks/use-status'
 import { AuthLayout } from '../auth-layout'
 import { UserAuthForm } from './components/user-auth-form'
 
-/** 使用原站账号登录，桌面端登录成功后仍需用户单独确认授权。 */
+/** 使用本站账号登录，授权请求仍需用户单独确认。 */
 export function SignIn() {
   const { t } = useTranslation()
   const { redirect } = useSearch({ from: '/(auth)/sign-in' })

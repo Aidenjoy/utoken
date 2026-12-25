@@ -29,7 +29,6 @@ func TestMain(m *testing.M) {
 
 	if err := db.AutoMigrate(
 		&User{},
-		&UtokenBinding{},
 		&Option{},
 		&Setup{},
 		&DirectorProject{},

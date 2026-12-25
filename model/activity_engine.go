@@ -21,7 +21,7 @@ type ActivityFact struct {
 	ActivityID                  int64
 }
 
-// matchEvent 使用事件发生时用户与规则属性。首次原站注册不参与判断。
+// matchEvent 使用事件发生时用户与规则属性。
 func (r ActivityRule) matchEvent(f ActivityFact, u operation.Subject, newUser bool) bool {
 	if r.Source != "" && r.Source != f.Source || r.Model != "" && r.Model != f.Model {
 		return false

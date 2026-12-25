@@ -29,16 +29,16 @@ import type {
 // Authentication APIs
 // ============================================================================
 
-// 仅本地登录显式指定 provider，原站请求沿用现有协议。
+// 固定请求本站登录，避免分批部署时旧服务按默认方式处理账号密码。
 export async function login(payload: LoginPayload) {
-  const turnstile = payload.turnstile ?? ''
   const res = await api.post<LoginResponse>(
-    `/api/user/login?turnstile=${turnstile}`,
+    '/api/user/login',
     {
-      provider: payload.provider,
+      provider: 'local',
       username: payload.username,
       password: payload.password,
-    }
+    },
+    { params: { turnstile: payload.turnstile ?? '' } }
   )
   return res.data
 }
@@ -49,8 +49,10 @@ export async function logout(): Promise<ApiResponse> {
   return res.data
 }
 
-// 注册本地账号并使用服务端建立的会话，不再向原站发起登录。
-export async function register(payload: RegisterPayload): Promise<LoginResponse> {
+// 注册本站账号并使用服务端建立的会话。
+export async function register(
+  payload: RegisterPayload
+): Promise<LoginResponse> {
   const res = await api.post<LoginResponse>(
     '/api/user/register',
     { username: payload.username, password: payload.password },
