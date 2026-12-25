@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useDebounce } from '@/hooks/use-debounce'
 import { operationRequestId } from '@/lib/operation-client'
+import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 
 import { type Page, type Row, useOperation } from './lib/api'
@@ -25,6 +26,7 @@ export type Actions = {
   busy: boolean
   save: ReviewAction
 }
+const assignableRoles: number[] = [ROLE.USER, ROLE.USER_MANAGER, ROLE.ADMIN]
 const columns: Record<string, string[]> = {
   users: ['ID', 'Username', 'DisplayName', 'Role', 'Status', 'LastLoginAt'],
   rewards: [
@@ -257,7 +259,7 @@ export function OperationTable({
   )
 }
 
-// 用户与审计在后端筛选再分页。其他记录保留原有的本页搜索。
+// 用户与审计在后端筛选再分页。仅权限管理页允许超管确认后替换用户的唯一角色。
 export function Records(
   p: Actions & {
     resource: string
@@ -301,11 +303,43 @@ export function Records(
       JSON.stringify(r).toLowerCase().includes(q.toLowerCase())
   )
   const hasActions =
-    !!p.pick ||
-    !!p.permissions ||
-    (p.role >= 10 && ['rewards', 'events'].includes(p.resource))
+    !!p.pick || (p.role >= 10 && ['rewards', 'events'].includes(p.resource))
   const render = (key: string, row: Row) => {
     const v = row[key]
+    if (key === 'Role' && p.permissions && p.role === ROLE.SUPER_ADMIN) {
+      const current = Number(v)
+      if (current === ROLE.SUPER_ADMIN) return fieldValue(key, v)
+      return (
+        <select
+          aria-label={`${t('Ops role')} · ${row.Username}`}
+          className={cn(selectClass, 'w-auto')}
+          disabled={p.busy}
+          value={current}
+          onChange={(event) =>
+            p.save(
+              'role',
+              {
+                UserID: row.ID,
+                PreviousRole: current,
+                Role: Number(event.target.value),
+              },
+              { previous: row }
+            )
+          }
+        >
+          {!assignableRoles.includes(current) && (
+            <option disabled value={current}>
+              {fieldValue(key, v)}
+            </option>
+          )}
+          {assignableRoles.map((role) => (
+            <option key={role} value={role}>
+              {fieldValue(key, role)}
+            </option>
+          ))}
+        </select>
+      )
+    }
     if (key === 'Details' || key === 'Rule') {
       return <RecordDetails row={row} audit={audit} />
     }
@@ -356,7 +390,7 @@ export function Records(
     <section className='bg-card min-w-0 overflow-hidden rounded-xl border'>
       <div className='flex flex-wrap items-center gap-2 p-4'>
         <h2 className='me-auto font-semibold max-sm:w-full'>
-          {t(`Ops ${p.resource}`)}
+          {p.permissions ? t('Ops permissions') : t(`Ops ${p.resource}`)}
         </h2>
         <div
           className={cn(
@@ -453,27 +487,6 @@ export function Records(
                         {t('Points')}
                       </Button>
                     )}
-                    {p.permissions &&
-                      Number(r.Role) !== 100 &&
-                      [1, 5, 10]
-                        .filter((role) => role !== r.Role)
-                        .map((role) => (
-                          <Button
-                            size='sm'
-                            variant='outline'
-                            key={role}
-                            disabled={p.busy}
-                            onClick={() =>
-                              p.save(
-                                'role',
-                                { UserID: r.ID, Role: role },
-                                { previous: r }
-                              )
-                            }
-                          >
-                            {t(`Ops role${role}`)}
-                          </Button>
-                        ))}
                     {p.role >= 10 &&
                       p.resource === 'rewards' &&
                       r.Status === 'review' &&

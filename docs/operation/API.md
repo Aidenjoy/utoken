@@ -51,7 +51,8 @@
 | 仅超管 | audit | settings、role |
 
 - create 传 Code、Rule，copy 传来源 ID、Revision、新 Code。edit 与 propose 传完整 Rule。活动详情 Rule.Data 为规则，Proposal.Data 为待审变更。审批申请用 accept 或 decline。版本不符提示刷新。任务管理与活动共用同一组写操作。
-- settings 和 risk 传当前 Revision 与 Settings，读取响应取 Settings.Data；risk 仅允许改 UserRate、IPRate、Blacklist。role 传 UserID、Role。approve/cancel/retry 传资格 ID，event 传失败事件 ID。
+- settings 和 risk 传当前 Revision 与 Settings，读取响应取 Settings.Data；risk 仅允许改 UserRate、IPRate、Blacklist。approve/cancel/retry 传资格 ID，event 传失败事件 ID。
+- role 传 UserID 和单个整数 Role（1 普通用户、5 运营人员、10 管理员），替换原角色。不能修改超管或重复指定当前角色。Web 同时传 PreviousRole，原角色已变化时需刷新后重新确认。兼容未传 PreviousRole 的旧请求。用户管理不提供删除账号的接口。
 - 分页列表以 page 从 1 开始、固定 50 行，返回 Rows、Total。users 支持 q 或 user，account 必填 user，records、batches 可按 user 查询，versions 可按 activity，progress 和 rewards 可按 user、activity、status，events 可按 status。活动列表使用客户端筛选分页。
 - 字段定义与约束见 model/activity.go 中 ActivityRule、OperationSettings。示例为用户验收场景，无预置奖励。
 ```json

@@ -162,3 +162,8 @@ func truncateRunes(value string, max int) string {
 	}
 	return string(runes[:max])
 }
+
+// BeforeDelete 拒绝通过 GORM 软删或硬删用户，保留会员权益、积分和订单的账号归属。
+func (*User) BeforeDelete(_ *gorm.DB) error {
+	return errors.New("不允许删除用户账号")
+}

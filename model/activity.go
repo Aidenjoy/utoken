@@ -507,15 +507,16 @@ func operationActor(tx *gorm.DB, actor *User, minRole int) error {
 	return nil
 }
 
-// PolicyChange 描述运维设置、角色调整或黑名单变更。
+// PolicyChange 描述运维设置、单角色替换或黑名单变更。PreviousRole 用于核对确认时的原角色。
 type PolicyChange struct {
 	Revision          int64
 	Settings          OperationSettings
 	UserID, Role      int
+	PreviousRole      *int
 	Reason, RequestID string
 }
 
-// ChangePolicy 在同一事务中校验角色、预算、设置版本并审计配置或授权。
+// ChangePolicy 在同一事务中校验操作权限、原角色或设置版本并记录变更，冲突时返回 ErrRevision。
 func ChangePolicy(ctx context.Context, actor *User, action string, in PolicyChange) error {
 	return operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {
 		minRole := 100
@@ -529,14 +530,21 @@ func ChangePolicy(ctx context.Context, actor *User, action string, in PolicyChan
 			return ErrOperation
 		}
 		if action == "role" {
-			if in.UserID <= 0 || !slices.Contains([]int{1, 5, 10}, in.Role) {
+			if in.UserID <= 0 || !slices.Contains([]int{common.RoleCommonUser, common.RoleOperator, common.RoleAdminUser}, in.Role) {
 				return ErrOperation
 			}
 			var user User
 			if err := lockForUpdate(tx).First(&user, in.UserID).Error; err != nil {
 				return err
 			}
-			if user.Role == 100 {
+			if user.Role == common.RoleRootUser {
+				return ErrOperation
+			}
+			// 锁定后核对确认框展示的角色，避免覆盖另一位超管刚提交的变更。
+			if in.PreviousRole != nil && user.Role != *in.PreviousRole {
+				return ErrRevision
+			}
+			if user.Role == in.Role {
 				return ErrOperation
 			}
 			if err := auditOperation(tx, actor, "role", fmt.Sprint("user/", user.Id), in.Reason, in.RequestID, user.Role, in.Role); err != nil {
