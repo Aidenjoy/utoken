@@ -3087,6 +3087,8 @@
     "Point ledger": "Point ledger",
     "Points change": "Points change",
     "Points paid": "Points paid",
+    "Pending settlement": "Pending settlement",
+    "Precharged points": "Precharged points",
     "Prepaid amount": "Prepaid amount",
     "Prepay output seconds only. Input at zero means only output is billed.": "Prepay output seconds only. Input at zero means only output is billed.",
     "Prepay submitted seconds. Settle using actual duration and resolution.": "Prepay submitted seconds. Settle using actual duration and resolution.",

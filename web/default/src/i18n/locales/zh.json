@@ -3087,6 +3087,8 @@
     "Point ledger": "积分流水",
     "Points change": "变更积分",
     "Points paid": "实付积分",
+    "Pending settlement": "待结算",
+    "Precharged points": "预扣积分",
     "Prepaid amount": "预扣金额",
     "Prepay output seconds only. Input at zero means only output is billed.": "只预扣输出秒数。输入价格为 0 时，只对生成视频计费。",
     "Prepay submitted seconds. Settle using actual duration and resolution.": "按提交秒数预扣，按实际时长和分辨率结算。",

@@ -90,7 +90,16 @@ async function exercise(browser, user, target, width) {
       const file = await download
       assert.match(file.suggestedFilename(), /\.csv$/)
       assert.equal(await file.failure(), null)
+      await page.getByText('个人账户',{exact:true}).first().waitFor()
       await snap('points')
+      await button(/^已消耗$/).first().click()
+      await page.locator('main tbody').getByRole('button',{name:/^yh_[0-9]+$/}).first().click()
+      for (const label of ['任务结算','预扣积分']) {
+        await dialog.getByText(label,{exact:true}).first().waitFor()
+      }
+      await snap('settlement')
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({state:'hidden'})
       await page.locator('a[aria-label][href*="tab=shop"]').first().click()
       await page.waitForURL(/tab=shop/)
       await page.getByText('轻量尝鲜', {exact:true}).first().waitFor()

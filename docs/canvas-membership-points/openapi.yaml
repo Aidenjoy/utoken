@@ -2808,7 +2808,7 @@ paths:
     get:
       tags:
         - 模型与计费
-      summary: 【已开发，可联调】任务冻结、实扣与退回
+      summary: 【已开发，可联调】任务预扣、实扣与退回
       operationId: getApiCanvasPointsChargesId
       description: 本人任务预扣与实扣。frozen 沿用原协议字段，表示预扣未结算。review 待核对，勿重复派单。
       parameters:

@@ -99,7 +99,7 @@ function ChargeDialog({
     )
   } else if (charge?.status === 'refunded') amount = '¥0.00'
   const state = {
-    frozen: t('Frozen'),
+    frozen: t('Pending settlement'),
     settled: t('Settled'),
     partial: t('Partially returned'),
     refunded: t('Refunded'),
@@ -121,7 +121,7 @@ function ChargeDialog({
           <dl className='space-y-3 text-sm'>
             {[
               [t('Status'), state[charge.status]],
-              [t('Frozen points'), formatPoints(charge.estimate.points)],
+              [t('Precharged points'), formatPoints(charge.estimate.points)],
               [t('Multiplier'), `${charge.estimate.multiplier}×`],
               [t('Charged points'), formatPoints(charge.charged_points)],
               [t('Returned points'), formatPoints(charge.returned_points)],
