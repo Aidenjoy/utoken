@@ -1,0 +1,1056 @@
+{
+  "started": "2026-12-25T08:00:13.988836+00:00",
+  "reproduce": "bash scripts/qa/run-all.sh",
+  "scope": "本机双进程独立 SQLite WAL，仅回环模拟支付、模型、邮件与对象存储",
+  "coverage_scope": "Go 门槛为画布、积分、本地账号和兼容请求相关文件；四包其他文件另计。Bun 只统计画布测试实际导入的模块。",
+  "performance_scope": "双实例 24 次面板请求、4 路并发，CPU 和 RSS 只采两应用进程，浏览器从登录后路由切换至首条记录可见。",
+  "long_term": "长期故障率、全年停机时长、千小时故障次数与维护周期未验证",
+  "server": "xinyangdeMacBook-Pro-7.local",
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "branch": "yunb-creative-points",
+  "commit": "0fc58b8c4c4748d401fe2188ef02e6d0fc4b781b",
+  "dirty": true,
+  "versions": {
+    "go": "go version go1.27.4 darwin/arm64",
+    "bun": "1.4.4",
+    "node": "v26.8.1",
+    "sqlite": "3.51.2"
+  },
+  "all_instrumented": {
+    "covered": 7443,
+    "statements": 16058,
+    "percent": 46.35
+  },
+  "canvas_and_points": {
+    "covered": 3870,
+    "statements": 4894,
+    "percent": 79.08
+  },
+  "frontend_imported": {
+    "functions": 76.43,
+    "lines": 75.86
+  },
+  "sync_ms": 3.47,
+  "panel": {
+    "requests": 24,
+    "concurrency": 4,
+    "p95_ms": 4.96,
+    "max_ms": 11.13,
+    "process_cpu_pct": 10.23,
+    "process_rss_mib": 117.38,
+    "process_memory_pct": 0.358
+  },
+  "browser": [
+    {
+      "user": "qa_member",
+      "width": 1440,
+      "renderMs": 121,
+      "totalInteractionMs": 16778
+    },
+    {
+      "user": "qa_member",
+      "width": 390,
+      "renderMs": 155,
+      "totalInteractionMs": 30706
+    },
+    {
+      "user": "qa_admin",
+      "width": 1440,
+      "renderMs": 236,
+      "totalInteractionMs": 39314
+    }
+  ],
+  "counts": {
+    "pass": 164,
+    "fail": 0,
+    "skip": 0
+  },
+  "elapsed_seconds": 138.05,
+  "finished": "2026-12-25T08:02:32.034539+00:00",
+  "checks": [
+    {
+      "name": "隔离环境预检",
+      "status": "pass",
+      "seconds": 0.518,
+      "cause": ""
+    },
+    {
+      "name": "跨库离线字段变动核对",
+      "status": "pass",
+      "seconds": 0.001,
+      "cause": ""
+    },
+    {
+      "name": "model.TestActivitySnapshotQueries",
+      "status": "pass",
+      "seconds": 0.07,
+      "cause": ""
+    },
+    {
+      "name": "model.TestActivityLifecycle",
+      "status": "pass",
+      "seconds": 0.05,
+      "cause": ""
+    },
+    {
+      "name": "model.TestActivityReservation",
+      "status": "pass",
+      "seconds": 0.07,
+      "cause": ""
+    },
+    {
+      "name": "director.TestValidateRenderTimeline",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "director.TestClipDuration",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "director.TestTimelineTotalDuration",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "director.TestPrivateReferenceOwnership",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "tests.TestPendingVideoRecoveryIsPrefixAgnostic",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "director.TestQueryVideoTaskSupportsExternalProtocols",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "director.TestVideoPromptAssetReferencesBecomeMediaInputs",
+      "status": "pass",
+      "seconds": 0.01,
+      "cause": ""
+    },
+    {
+      "name": "model.TestActivitySettlement",
+      "status": "pass",
+      "seconds": 0.08,
+      "cause": ""
+    },
+    {
+      "name": "service.TestBillingLostResult",
+      "status": "pass",
+      "seconds": 0.1,
+      "cause": ""
+    },
+    {
+      "name": "service.TestCanvasPartialImageMeter",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "service.TestCanvasMultimodalTokenMeter",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "service.TestCreativeVideoAssetResolutionUsesOwnedServiceCopy",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestActivitySweep",
+      "status": "pass",
+      "seconds": 0.05,
+      "cause": ""
+    },
+    {
+      "name": "model.TestActivityLoginFacts",
+      "status": "pass",
+      "seconds": 0.07,
+      "cause": ""
+    },
+    {
+      "name": "controller.TestCanvasPriceRelay",
+      "status": "pass",
+      "seconds": 0.27,
+      "cause": ""
+    },
+    {
+      "name": "model.TestActivityStreakAndTargeting",
+      "status": "pass",
+      "seconds": 0.04,
+      "cause": ""
+    },
+    {
+      "name": "model.TestActivityDirectorRecovery",
+      "status": "pass",
+      "seconds": 0.04,
+      "cause": ""
+    },
+    {
+      "name": "model.TestActivityProposal",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestActivityAuditRollback",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestActivitySwitchAndRisk",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "controller.TestCanvasRelayMeterEvidence",
+      "status": "pass",
+      "seconds": 0.15,
+      "cause": ""
+    },
+    {
+      "name": "model.TestActivityBenefits",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestBillingUnits",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "mock.TestCanvasAccessDefaultsHTTP",
+      "status": "pass",
+      "seconds": 0.25,
+      "cause": ""
+    },
+    {
+      "name": "model.TestBillingCompetition",
+      "status": "pass",
+      "seconds": 0.05,
+      "cause": ""
+    },
+    {
+      "name": "model.TestBillingRecovery",
+      "status": "pass",
+      "seconds": 0.05,
+      "cause": ""
+    },
+    {
+      "name": "model.TestBillingConcurrentFreeze",
+      "status": "pass",
+      "seconds": 0.05,
+      "cause": ""
+    },
+    {
+      "name": "router.TestCanvasMembershipHTTP",
+      "status": "pass",
+      "seconds": 0.41,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasAccountReadFilters",
+      "status": "pass",
+      "seconds": 0.04,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasAccountGenerationHistory",
+      "status": "pass",
+      "seconds": 0.04,
+      "cause": ""
+    },
+    {
+      "name": "controller.TestLocalLogin",
+      "status": "pass",
+      "seconds": 0.34,
+      "cause": ""
+    },
+    {
+      "name": "controller.TestSourceAssetsAreOwnedAndBothReferenceFormatsResolve",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "router.TestCanvasShopEpayHTTP",
+      "status": "pass",
+      "seconds": 0.24,
+      "cause": ""
+    },
+    {
+      "name": "router.TestCreativeAssetEndpointsAreRegistered",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "mock.TestCanvasLivePermissionsHTTP",
+      "status": "pass",
+      "seconds": 0.87,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasDirectoryPermissions",
+      "status": "pass",
+      "seconds": 0.78,
+      "cause": ""
+    },
+    {
+      "name": "mock.TestCanvasConfigAuditHTTP",
+      "status": "pass",
+      "seconds": 0.2,
+      "cause": ""
+    },
+    {
+      "name": "mock.TestCanvasReadOnlyHTTP",
+      "status": "pass",
+      "seconds": 0.2,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasMailBinding",
+      "status": "pass",
+      "seconds": 0.43,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasAccessChangeCeiling",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasCatalogContract",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasMixedRounding",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasHistoricUnitMigration",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasSpecificationRates",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "mock.TestCanvasDesktopWorkbench",
+      "status": "pass",
+      "seconds": 0.29,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasLegacyPriceTier",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasBenefitsRevision",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "mock.TestCanvasStorageAdmission",
+      "status": "pass",
+      "seconds": 0.07,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasPaidPeriods",
+      "status": "pass",
+      "seconds": 0.11,
+      "cause": ""
+    },
+    {
+      "name": "mock.TestCanvasStorageLocalFile",
+      "status": "pass",
+      "seconds": 0.07,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasUpgradePreview",
+      "status": "pass",
+      "seconds": 0.05,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasUpgradeQuarter",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasUpgradeNoGrant",
+      "status": "pass",
+      "seconds": 0.07,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasUpgradeLegacyPrice",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasUpgradeRecovery",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasUpgradePeriodCutoff",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasUpgradeAfterDebit",
+      "status": "pass",
+      "seconds": 0.04,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasUpgradeSevenPeriods",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasUpgradeHistoricalTerm",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasGiftDays",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasPointAllocation",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasPointExpiredHistory",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasPointCompetition",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasGiftFailureIsolation",
+      "status": "pass",
+      "seconds": 0.16,
+      "cause": ""
+    },
+    {
+      "name": "mock.TestCanvasAccountVerification",
+      "status": "pass",
+      "seconds": 0.6,
+      "cause": ""
+    },
+    {
+      "name": "mock.TestCanvasUsageEvidence",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "mock.TestCanvasRequestLimits",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasPricedBatchExpiry",
+      "status": "pass",
+      "seconds": 0.04,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasPointLegacyQuote",
+      "status": "pass",
+      "seconds": 0.06,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasPriceCalculation",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "mock.TestCanvasLegacyCancellation",
+      "status": "pass",
+      "seconds": 0.09,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasPriceRequest",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasPriceLastBatch",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasPriceVideoReload",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "mock.TestCanvasMailDelivery",
+      "status": "pass",
+      "seconds": 0.06,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasPriceDynamicMixed",
+      "status": "pass",
+      "seconds": 0.04,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasSupplementLedger",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasFailureAfterExpiry",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopRenewal",
+      "status": "pass",
+      "seconds": 0.12,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopAdmin",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopFreePlan",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "mock.TestCanvasMailResetHTTP",
+      "status": "pass",
+      "seconds": 0.27,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopPriceAudit",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopEntitlements",
+      "status": "pass",
+      "seconds": 0.05,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopDelegated",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopPendingTimeoutRecovery",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopZeroPeriodPrice",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopEpayHistory",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopEpayLatePayment",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopEpayConcurrentClaims",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopDelegatedStatus",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopMemberDirectory",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopMemberTimeline",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopPurchaseHistory",
+      "status": "pass",
+      "seconds": 0.05,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopCards",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopLegacyProducts",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopConfig",
+      "status": "pass",
+      "seconds": 0.04,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopPayment",
+      "status": "pass",
+      "seconds": 0.04,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopRecovery",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopTerminal",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasShopCapacity",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasStorageReservation",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasStorageLegacyLocal",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasStorageConcurrent",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCanvasStorageUnknown",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestUpsertCreativeModelCategoryOverride",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestUpsertCreativeModelCategoryOverrideRejectsForeignService",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestUpsertCreativeModelCategoryOverrideRejectsInvalidCategory",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestResolveCreativeModelForCallUsesExplicitService",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestResolveCreativeModelForCallRejectsForeignService",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestResolveCreativeModelForCallAutoUsesSingleService",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestResolveCreativeModelForCallRequiresModel",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestClearDirectorModelServiceBinding",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCountPendingVideoGenerationsByService",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestCreativeModelServiceLifecycle",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestResolveCreativeModelUsesBoundService",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestListDirectorAssetsSceneFilterIncludesLegacyNullRows",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestDirectorCompletion",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestGrowthInvite",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestGrowthRedemption",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestGrowthWorkbench",
+      "status": "pass",
+      "seconds": 0.04,
+      "cause": ""
+    },
+    {
+      "name": "model.TestGrowthRestrictions",
+      "status": "pass",
+      "seconds": 0.03,
+      "cause": ""
+    },
+    {
+      "name": "model.TestLocalAccountOwnership",
+      "status": "pass",
+      "seconds": 0.46,
+      "cause": ""
+    },
+    {
+      "name": "model.TestLockForUpdateEmitsRowLock",
+      "status": "pass",
+      "seconds": 0,
+      "cause": ""
+    },
+    {
+      "name": "model.TestPointLedger",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestPointCompetition",
+      "status": "pass",
+      "seconds": 0.02,
+      "cause": ""
+    },
+    {
+      "name": "model.TestOperationBootstrap",
+      "status": "pass",
+      "seconds": 0.14,
+      "cause": ""
+    },
+    {
+      "name": "Go 画布与积分覆盖率门槛",
+      "status": "pass",
+      "seconds": 0.036,
+      "cause": ""
+    },
+    {
+      "name": "Go 单元与回归测试命令",
+      "status": "pass",
+      "seconds": 8.604,
+      "cause": ""
+    },
+    {
+      "name": "前端金额、模型权限与支付表单",
+      "status": "pass",
+      "seconds": 0.045,
+      "cause": ""
+    },
+    {
+      "name": "前端画布回归",
+      "status": "pass",
+      "seconds": 0.046,
+      "cause": ""
+    },
+    {
+      "name": "前端类型",
+      "status": "pass",
+      "seconds": 1.325,
+      "cause": ""
+    },
+    {
+      "name": "前端生产构建",
+      "status": "pass",
+      "seconds": 14.002,
+      "cause": ""
+    },
+    {
+      "name": "Go 生产编译（只编译，不启动）",
+      "status": "pass",
+      "seconds": 5.438,
+      "cause": ""
+    },
+    {
+      "name": "QA 实例编译",
+      "status": "pass",
+      "seconds": 3.578,
+      "cause": ""
+    },
+    {
+      "name": "邮件验证码、跨实例注册、重置密码与防重放",
+      "status": "pass",
+      "seconds": 0.409,
+      "cause": ""
+    },
+    {
+      "name": "本人、跨用户、跨站与管理员权限",
+      "status": "pass",
+      "seconds": 0.017,
+      "cause": ""
+    },
+    {
+      "name": "初始赠礼、查询分页、CSV 与重复登录",
+      "status": "pass",
+      "seconds": 0.069,
+      "cause": ""
+    },
+    {
+      "name": "管理定价与用户端 66 项公开倍率同版",
+      "status": "pass",
+      "seconds": 0.004,
+      "cause": ""
+    },
+    {
+      "name": "五种计价模式、规格和预扣金额",
+      "status": "pass",
+      "seconds": 0.006,
+      "cause": ""
+    },
+    {
+      "name": "目录与周期默认值",
+      "status": "pass",
+      "seconds": 0.001,
+      "cause": ""
+    },
+    {
+      "name": "双实例重复生成、免费批次与利润",
+      "status": "pass",
+      "seconds": 0.023,
+      "cause": ""
+    },
+    {
+      "name": "渠道请求号、实收与积分流水对账，管理员日志筛选和只读限制",
+      "status": "pass",
+      "seconds": 0.004,
+      "cause": ""
+    },
+    {
+      "name": "易支付错签、有效签名错金额、双实例并发通知与履约后重放",
+      "status": "pass",
+      "seconds": 0.014,
+      "cause": ""
+    },
+    {
+      "name": "并发消费、同键回放与余额同步",
+      "status": "pass",
+      "seconds": 0.01,
+      "cause": ""
+    },
+    {
+      "name": "聊天实际用量与同键重放",
+      "status": "pass",
+      "seconds": 0.008,
+      "cause": ""
+    },
+    {
+      "name": "回查断网、视频实际用量、逆序退差、终态重放",
+      "status": "pass",
+      "seconds": 0.013,
+      "cause": ""
+    },
+    {
+      "name": "年付开通、升级期间退款与补发",
+      "status": "pass",
+      "seconds": 0.025,
+      "cause": ""
+    },
+    {
+      "name": "后台账户、会员、超市、目录与历史筛选",
+      "status": "pass",
+      "seconds": 0.013,
+      "cause": ""
+    },
+    {
+      "name": "跨页独立购买、充值批次与余额增量",
+      "status": "pass",
+      "seconds": 0.106,
+      "cause": ""
+    },
+    {
+      "name": "正常收款后模拟履约异常，等待重启补偿",
+      "status": "pass",
+      "seconds": 0.008,
+      "cause": ""
+    },
+    {
+      "name": "多实例同步延迟和资源采样",
+      "status": "pass",
+      "seconds": 0.071,
+      "cause": ""
+    },
+    {
+      "name": "验收数据一致性",
+      "status": "pass",
+      "seconds": 0.002,
+      "cause": ""
+    },
+    {
+      "name": "浏览器登录、调序、下载、商品、会员、权限、使用日志",
+      "status": "pass",
+      "seconds": 101.321,
+      "cause": ""
+    },
+    {
+      "name": "浏览器变更与后台成功审计逐项核对",
+      "status": "pass",
+      "seconds": 0.004,
+      "cause": ""
+    },
+    {
+      "name": "视频时长与零价校验、异常图片待核和重放",
+      "status": "pass",
+      "seconds": 0.04,
+      "cause": ""
+    },
+    {
+      "name": "进程重启、迁移重入与跨期清零",
+      "status": "pass",
+      "seconds": 0.341,
+      "cause": ""
+    },
+    {
+      "name": "账本、流水、批次及订单一致性",
+      "status": "pass",
+      "seconds": 0.006,
+      "cause": ""
+    },
+    {
+      "name": "双实例验收环境与清理",
+      "status": "pass",
+      "seconds": 103.87,
+      "cause": ""
+    }
+  ]
+}

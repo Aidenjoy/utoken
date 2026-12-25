@@ -1,0 +1,237 @@
+{
+  "controller/canvas.go": {
+    "covered": 52,
+    "statements": 57,
+    "percent": 91.23
+  },
+  "controller/canvas_admin.go": {
+    "covered": 80,
+    "statements": 94,
+    "percent": 85.11
+  },
+  "controller/canvas_mail.go": {
+    "covered": 20,
+    "statements": 20,
+    "percent": 100.0
+  },
+  "controller/canvas_membership.go": {
+    "covered": 125,
+    "statements": 163,
+    "percent": 76.69
+  },
+  "controller/canvas_price.go": {
+    "covered": 38,
+    "statements": 53,
+    "percent": 71.7
+  },
+  "controller/canvas_shop.go": {
+    "covered": 83,
+    "statements": 103,
+    "percent": 80.58
+  },
+  "controller/points.go": {
+    "covered": 17,
+    "statements": 35,
+    "percent": 48.57
+  },
+  "model/canvas.go": {
+    "covered": 100,
+    "statements": 159,
+    "percent": 62.89
+  },
+  "model/canvas_access.go": {
+    "covered": 126,
+    "statements": 138,
+    "percent": 91.3
+  },
+  "model/canvas_account_query.go": {
+    "covered": 68,
+    "statements": 77,
+    "percent": 88.31
+  },
+  "model/canvas_config.go": {
+    "covered": 128,
+    "statements": 163,
+    "percent": 78.53
+  },
+  "model/canvas_directory.go": {
+    "covered": 132,
+    "statements": 175,
+    "percent": 75.43
+  },
+  "model/canvas_email.go": {
+    "covered": 55,
+    "statements": 77,
+    "percent": 71.43
+  },
+  "model/canvas_member_changes.go": {
+    "covered": 39,
+    "statements": 51,
+    "percent": 76.47
+  },
+  "model/canvas_membership.go": {
+    "covered": 83,
+    "statements": 115,
+    "percent": 72.17
+  },
+  "model/canvas_point_details.go": {
+    "covered": 62,
+    "statements": 65,
+    "percent": 95.38
+  },
+  "model/canvas_points.go": {
+    "covered": 143,
+    "statements": 185,
+    "percent": 77.3
+  },
+  "model/canvas_precharge.go": {
+    "covered": 145,
+    "statements": 172,
+    "percent": 84.3
+  },
+  "model/canvas_price.go": {
+    "covered": 184,
+    "statements": 249,
+    "percent": 73.9
+  },
+  "model/canvas_price_defaults.go": {
+    "covered": 16,
+    "statements": 16,
+    "percent": 100.0
+  },
+  "model/canvas_price_recovery.go": {
+    "covered": 32,
+    "statements": 41,
+    "percent": 78.05
+  },
+  "model/canvas_price_task.go": {
+    "covered": 87,
+    "statements": 139,
+    "percent": 62.59
+  },
+  "model/canvas_pricing.go": {
+    "covered": 5,
+    "statements": 17,
+    "percent": 29.41
+  },
+  "model/canvas_query.go": {
+    "covered": 65,
+    "statements": 76,
+    "percent": 85.53
+  },
+  "model/canvas_settlement.go": {
+    "covered": 162,
+    "statements": 187,
+    "percent": 86.63
+  },
+  "model/canvas_shop.go": {
+    "covered": 181,
+    "statements": 203,
+    "percent": 89.16
+  },
+  "model/canvas_shop_admin.go": {
+    "covered": 130,
+    "statements": 147,
+    "percent": 88.44
+  },
+  "model/canvas_shop_audit.go": {
+    "covered": 51,
+    "statements": 53,
+    "percent": 96.23
+  },
+  "model/canvas_shop_order.go": {
+    "covered": 268,
+    "statements": 324,
+    "percent": 82.72
+  },
+  "model/canvas_shop_payment.go": {
+    "covered": 118,
+    "statements": 141,
+    "percent": 83.69
+  },
+  "model/canvas_shop_price.go": {
+    "covered": 39,
+    "statements": 45,
+    "percent": 86.67
+  },
+  "model/canvas_shop_renewal.go": {
+    "covered": 97,
+    "statements": 127,
+    "percent": 76.38
+  },
+  "model/canvas_storage.go": {
+    "covered": 101,
+    "statements": 126,
+    "percent": 80.16
+  },
+  "model/canvas_upgrade.go": {
+    "covered": 115,
+    "statements": 132,
+    "percent": 87.12
+  },
+  "model/compat_request.go": {
+    "covered": 94,
+    "statements": 115,
+    "percent": 81.74
+  },
+  "model/local_account.go": {
+    "covered": 59,
+    "statements": 72,
+    "percent": 81.94
+  },
+  "model/point.go": {
+    "covered": 17,
+    "statements": 19,
+    "percent": 89.47
+  },
+  "model/point_ledger.go": {
+    "covered": 212,
+    "statements": 257,
+    "percent": 82.49
+  },
+  "router/canvas.go": {
+    "covered": 42,
+    "statements": 42,
+    "percent": 100.0
+  },
+  "router/canvas_shop_admin.go": {
+    "covered": 11,
+    "statements": 11,
+    "percent": 100.0
+  },
+  "service/canvas.go": {
+    "covered": 0,
+    "statements": 75,
+    "percent": 0.0
+  },
+  "service/canvas_mail.go": {
+    "covered": 40,
+    "statements": 52,
+    "percent": 76.92
+  },
+  "service/canvas_price.go": {
+    "covered": 70,
+    "statements": 88,
+    "percent": 79.55
+  },
+  "service/canvas_price_recovery.go": {
+    "covered": 54,
+    "statements": 76,
+    "percent": 71.05
+  },
+  "service/canvas_price_tokens.go": {
+    "covered": 115,
+    "statements": 130,
+    "percent": 88.46
+  },
+  "service/canvas_recovery.go": {
+    "covered": 0,
+    "statements": 22,
+    "percent": 0.0
+  },
+  "service/canvas_shop_epay.go": {
+    "covered": 9,
+    "statements": 10,
+    "percent": 90.0
+  }
+}

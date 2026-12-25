@@ -1,0 +1,33 @@
+bun test v1.4.4 (5d9cc0f4f)
+
+tests/canvas.test.ts:
+(pass) Canvas pricing > all five modes can be recognized from older price snapshots [0.09ms]
+(pass) Canvas pricing > token prepayment needs positive input, disabled optional channels differ from zero [0.62ms]
+(pass) Canvas pricing > only configured specifications survive and zero IO input is allowed [0.09ms]
+(pass) Canvas pricing > video price rows require at least one rate and never inherit other mode prices [0.06ms]
+(pass) Canvas pricing > read error on an incomplete price snapshot protects existing rates [1.37ms]
+(pass) Canvas point and membership products > eight decimal prices reach the backend intact, with cents half up [0.12ms]
+(pass) Canvas point and membership products > same rounded price in cents cannot hide an invalid discount [0.72ms]
+(pass) Canvas point and membership products > zero points and independent period names are supported, free paid-points grants are rejected [0.78ms]
+(pass) Canvas point and membership products > tier updates retain other products and fail closed on an incomplete membership tier [0.77ms]
+(pass) Canvas point and membership products > customer-targeted checkouts use separate keys from personal orders [0.02ms]
+(pass) Canvas point and membership products > fractional yuan never passes through a floating point balance [1.25ms]
+(pass) Management permissions > failed permissions read never grants access, read and write are independent [0.04ms]
+(pass) Management permissions > dictionary order is honored without mutating the edit snapshot [0.06ms]
+(pass) Management permissions > support links reject credentials and insecure destinations [0.55ms]
+------------------------------------------------|---------|---------|-------------------
+File                                            | % Funcs | % Lines | Uncovered Line #s
+------------------------------------------------|---------|---------|-------------------
+All files                                       |   76.43 |   75.86 |
+ src/features/operation/canvas/permissions.ts   |   83.33 |   72.41 | 69-76
+ src/features/operation/canvas/pricing-model.ts |  100.00 |  100.00 |
+ src/features/operation/canvas/product-form.ts  |   79.17 |   52.40 | 32-37,64-65,173-187,200-203,205-252,254-269,271-281,284-290
+ src/features/operation/canvas/schema.ts        |   81.82 |   96.43 | 105-107,181-182
+ src/features/rewards/shop/pending.ts           |   14.29 |   33.93 | 33-37,42-45,50-51,55-59,62,66-73,75-79,84-86,88-91
+ src/lib/canvas-money.ts                        |  100.00 |  100.00 |
+------------------------------------------------|---------|---------|-------------------
+
+ 14 pass
+ 0 fail
+ 52 expect() calls
+Ran 14 tests across 1 file. [36.00ms]

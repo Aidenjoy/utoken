@@ -18,7 +18,7 @@
 | 定价 | `model/canvas_price*.go`、`canvas_precharge.go`。五种预扣、七个 Token 通道、输入输出分辨率及价格重置。独立对照表在 `model/testdata/canvas_prices.csv`。 | 46 个模型共 66 条规格、边界、混合单价、配置更新和历史锁价 |
 | 生成和财务 | `controller/compat_relay.go` → `model/compat_request.go` → `canvas_price_task.go` → `canvas_settlement.go`。开始即扣，原名单补扣、逆序退还、到期立即清零、升档后重建退款批。终态日志与账本同事务提交，缺少可信实收时不推算利润。 | 零分差额、补扣不足、成功单行、失败双行、部分图片、断流、重复请求、恢复与归属 |
 | 权益与存储 | `model/canvas_storage.go`、`model/compat_request.go`、`controller/reference_file.go`、`controller/source_asset.go`。入场校验模型、并发、存储，未知容量安全拒绝。 | 同账号并发占用、回滚、未知大小、权限及既有工作台路径 |
-| Web | `web/default/src/features/{auth,operation/canvas,rewards}`。复用现有界面、翻译和 API，新增用户、权限、菜单、字典、只读账本与使用日志、会员变更、超市购买和代购界面。 | Bun、TypeScript、生产构建及真实 Chromium。独立客户端另行验证 |
+| Web | `web/default/src/features/{auth,operation/canvas,rewards}`。复用现有界面、翻译和 API，新增用户、权限、菜单、字典、只读账本与使用日志、会员变更、超市购买和代购界面。 | Bun、TypeScript、生产构建及真实 Chromium。本轮仅计算 Web |
 | 运维 | `scripts/qa/`、[数据库与迁移](DATABASE_MIGRATION.md)、[部署回滚](DEPLOYMENT.md)、[外部依赖](EXTERNAL_DEPENDENCIES.md)。复用既有迁移入口，新增跨库离线 CSV 字段追踪。 | 临时数据库、多进程共享、重启、脚本退出状态和对账 |
 
 ## 本轮修复记录
@@ -37,6 +37,12 @@
 - 代购取消核对服务端变更记录，一次性支付不显示自动续费承诺。个人购买与管理员升档使用不可支付的测试码核对倒计时、重新打开和撤码。
 - 补验 24 个管理端方法与路径组合的普通用户拒绝，逐项检查真实浏览器修改后写入的成功审计和模型价格快照。权限的历史入口、管理员撤权和角色上限由现有 HTTP 场景另验。
 
+## Web 复验 · 2026-12-25
+
+- 提交 `0fc58b8c4` 修复查单失败后旧码可见、取消与查单竞态、视频参数别名冲突、零输出价和无参考视频误收输入秒数。无效图片地址或 Base64 进入待核。
+- 在同一 Web 项目核对工作台授权模型选择与倍率、订单失败恢复、取消和超时。新增正确签名错金额、模拟渠道实收与请求号、补发准确增量和重复重启检查。
+- 最新运行 `20261225T080013Z-70e502d7`，164 项通过，失败与跳过均为 0。Web 原文 670/688 项已核验，13 项部分核验、5 项待核。只统计 Web 及其配套后端，既有协议回归不另计工作量。
+
 ## 交付状态
 
-以[验收记录](ACCEPTANCE_REPORT.md)中的实际测试版本、范围和失败项为准。运行命令为 `bash scripts/qa/run-all.sh`。未进行生产发布、真实支付、真实模型调用或跨仓库客户端修改。正式部署前需确认邮箱开关和发信配置、数据库与对象存储存量核对、渠道支持范围及独立客户端兼容性。
+以[验收记录](ACCEPTANCE_REPORT.md)中的实际测试版本、范围和失败项为准。运行命令为 `bash scripts/qa/run-all.sh`。未进行生产发布、真实支付、真实模型调用或跨仓库客户端修改。正式部署前需确认邮箱开关和发信配置、数据库与对象存储存量核对、渠道支持范围。
