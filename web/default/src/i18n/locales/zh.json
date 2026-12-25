@@ -2675,7 +2675,7 @@
     "Keep concurrency below the standard membership limit.": "非会员并发数应低于标准版会员。",
     "Leave a contact method blank to hide it.": "未填写的联系方式将不显示。",
     "Leave unpriced components blank. Zero is an explicit price. Changing the unit clears incompatible components.": "未定价请留空。填 0 表示此项为零价。切换单位会清空不兼容的价格项。",
-    "Locked prices {{from}} → {{to}} · {{remaining}} of {{total}} periods left, including this one": "开通时锁价 {{from}} → {{to}} · 共 {{total}} 期，剩余 {{remaining}} 期（含本期）",
+    "Locked prices {{from}} → {{to}} · {{remaining}} of {{total}} periods left, including this one": "本轮锁价 {{from}} → {{to}} · 共 {{total}} 期，剩余 {{remaining}} 期（含本期）",
     "Membership expiry remains {{date}}": "会员到期日不变，仍为 {{date}}",
     "Membership tiers": "会员套餐",
     "Model ID": "模型 ID",
@@ -3093,6 +3093,11 @@
     "Prepay output seconds only. Input at zero means only output is billed.": "只预扣输出秒数。输入价格为 0 时，只对生成视频计费。",
     "Prepay submitted seconds. Settle using actual duration and resolution.": "按提交秒数预扣，按实际时长和分辨率结算。",
     "Prepayment uses only the input rate. Disabled channels have no charge.": "仅按输入价格预扣。关闭的通道不收费。",
+    "Mode": "模式",
+    "Scan with <method/> to pay. The QR code expires in <time/>.": "请使用 <method/> 扫码支付\n二维码将在 <time/> 后失效。",
+    "Closing this window does not cancel the order. If already paid, refresh the status instead.": "关闭窗口不会取消订单，已付款请刷新状态，避免重复支付。",
+    "Invalid price": "价格有误",
+    "Enter a positive price for at least one video input option.": "含视频输入和不含视频输入的价格，至少一项须大于零。",
     "Pricing mode": "定价模式",
     "Profit": "利润",
     "Purchases and expiry": "购买与到期记录",
@@ -3157,6 +3162,14 @@
     "Select models or enter one ID per line. Existing empty lists inherit site permissions.": "可勾选模型，或每行填写一个模型 ID。原有空列表沿用站点权限。",
     "The default permissions for this account level will apply.": "将使用该账号等级的默认权限。",
     "The default permissions for this account level will apply if no roles are selected.": "未选择角色时使用该账号等级的默认权限。",
-    "Clearing all roles revokes canvas management access.": "清空角色会撤销该账号的画布后台权限。"
+    "Clearing all roles revokes canvas management access.": "清空角色会撤销该账号的画布后台权限。",
+    "Current plan: {{current}}. You cannot purchase {{target}}.": "当前已是{{current}}，不可购买{{target}}",
+    "From next year, {{price}} per year. Cancel anytime.": "次年起按 {{price}}/年续费，可随时取消。",
+    "From next quarter, {{price}} per quarter. Cancel anytime.": "次季起按 {{price}}/季续费，可随时取消。",
+    "From next month, {{price}} per month. Cancel anytime.": "次月起按 {{price}}/月续费，可随时取消。",
+    "Default rate": "通用价",
+    "Rate by specification": "按规格设置单价",
+    "Empty specifications use the default rate. Without a default, unpriced requests are rejected.": "未单独定价的规格按通用价结算。未设通用价时，拒绝未定价的规格。",
+    "This model ID is already in use.": "该模型 ID 已存在。"
   }
 }

@@ -99,6 +99,11 @@ func CanvasVideoUsage(r model.CompatRequest, raw []byte) *model.CanvasUsage {
 		return nil
 	}
 	if r.CanvasTerms.Data.Price.Unit == "second" {
+		// 同一计量的两个来源不一致时不能任选其一扣费，等待渠道回查补齐一致的终态。
+		if result.Duration != nil && result.Usage.OutputSeconds != nil && *result.Duration != *result.Usage.OutputSeconds ||
+			result.InputDuration != nil && result.Usage.InputSeconds != nil && *result.InputDuration != *result.Usage.InputSeconds {
+			return nil
+		}
 		if result.Duration == nil {
 			result.Duration = result.Usage.OutputSeconds
 		}
@@ -136,7 +141,7 @@ func CanvasImageCount(raw []byte, requested int64) (int64, error) {
 			Error  any    `json:"error"`
 		} `json:"data"`
 	}
-	if common.Unmarshal(raw, &reply) != nil || requested < 1 || requested > dto.MaxImageN || len(reply.Data) == 0 || int64(len(reply.Data)) > requested {
+	if common.Unmarshal(raw, &reply) != nil || requested < 1 || requested > dto.MaxImageN || int64(len(reply.Data)) != requested {
 		return 0, model.ErrCanvasPending
 	}
 	var succeeded int64

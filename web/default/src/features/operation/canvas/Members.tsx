@@ -274,6 +274,21 @@ export function Members(props: {
       )}
       {selected && (
         <RecordDialog title={selected.username} close={() => buy(undefined)}>
+          {selected.membership.status === 'active' && (
+            <div className='mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums'>
+              <span>
+                {t('Offer price')} · {yuan(selected.membership.price_cents)}
+              </span>
+              <span>
+                {t('Current period')} · {selected.membership.period} /{' '}
+                {selected.membership.periods}
+              </span>
+              <span>
+                {t('Points per period')} ·{' '}
+                {formatPoints(selected.membership.period_points)}
+              </span>
+            </div>
+          )}
           <AccountShop
             uid={props.uid}
             tab='plans'

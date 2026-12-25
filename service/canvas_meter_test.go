@@ -7,6 +7,7 @@ import (
 	"testing"
 )
 
+// TestCanvasPartialImageMeter 按逐张终态计数。少返回的镜头既不能当作失败退款，也不能算作成功收费。
 func TestCanvasPartialImageMeter(t *testing.T) {
 	n, err := CanvasImageCount([]byte(`{"data":[{"url":"https://example.invalid/ok"},{"error":{"message":"failed"}},{"b64_json":"aW1n"}]}`), 3)
 	require.NoError(t, err)
@@ -16,6 +17,10 @@ func TestCanvasPartialImageMeter(t *testing.T) {
 	assert.Zero(t, n)
 	for _, body := range []string{`{"data":[]}`, `{"data":[{}]}`, `{"data":[{"error":"failed","url":"unexpected"}]}`, `{"data":[{"url":"a"},{"url":"b"}]}`} {
 		_, err = CanvasImageCount([]byte(body), 1)
+		require.ErrorIs(t, err, model.ErrCanvasPending)
+	}
+	for _, body := range []string{`{"data":[{"url":"a"}]}`, `{"data":[{"error":"failed"}]}`} {
+		_, err = CanvasImageCount([]byte(body), 2)
 		require.ErrorIs(t, err, model.ErrCanvasPending)
 	}
 }

@@ -86,6 +86,7 @@ class Integration:
         report.check("回查断网、视频实际用量、逆序退差、终态重放", self.video, pack)
         plan = report.check("年付开通、升级期间退款与补发", self.upgrade, pack)
         report.check("后台账户、会员、超市、目录与历史筛选", self.history, plan)
+        report.check("跨页独立购买、充值批次与余额增量", self.purchase_pages, plan)
         report.check("正常收款后模拟履约异常，等待重启补偿", self.interruption, plan)
         report.check("多实例同步延迟和资源采样", lambda: self.resources(report))
         report.check("验收数据一致性", self.consistency)
@@ -113,10 +114,20 @@ class Integration:
     def access(self):
         request(self.one, POINTS, status=(401,))
         request(self.two, POINTS+"?user_id=1", cookie=self.member, status=(400,))
-        for route in ("pricing","usage","benefits","products"):
-            request(self.one, ADMIN+route, cookie=self.member, status=(403,))
+        # 普通用户直调后台入口必须先被权限拦截，不能依赖隐藏菜单、无效参数或查无订单。
+        user = f"users/{self.uid}/"
+        routes = {
+            "GET": ("pricing", "usage", "benefits", "products", "members", "customers", "accounts", "access", "users",
+                    f"accounts/{self.uid}/batches", f"accounts/{self.uid}/flows", f"members/{self.uid}/changes",
+                    f"customers/{self.uid}/purchases", user + "shop", user + "orders/1"),
+            "PUT": ("access", "benefits", "pricing", "products"),
+            "POST": ("users", "pricing/reset", user + "shop/quote", user + "orders", user + "orders/1/cancel"),
+        }
+        for method, paths in routes.items():
+            for path in paths:
+                request(self.one, ADMIN + path, method=method, cookie=self.member,
+                        body=None if method == "GET" else {}, status=(403,))
         request(self.one, ADMIN+"pricing", cookie=self.admin, method="PUT", body={}, status=(403,), headers={"Origin":"https://other.invalid"})
-        request(self.one, ADMIN+"pricing", cookie=self.member, method="PUT", body={}, status=(403,))
         request(self.one, POINTS+"/order", cookie=self.member, method="PUT", body={"order":["free","free","member"]}, status=(400,))
         api(self.two, ADMIN+"pricing", self.admin)
 
@@ -143,6 +154,11 @@ class Integration:
         def keys(rows):
             return {tuple(p[k] for k in sorted(fields)) for p in rows}
         assert keys(prices["items"]) == keys(rates["items"])
+        extended = api(self.two, POINTS+"/rates?include_metadata=true", self.member)
+        assert extended["revision"] == prices["revision"] and len(extended["items"]) == len(prices["items"])
+        for source, public in zip(prices["items"], extended["items"]):
+            assert set(public) == fields | {"priced", "mode", "tags", "billing_method"}
+            assert all(public[k] == source[k] for k in public if k != "priced")
 
     def history(self):
         def query(path):
@@ -314,6 +330,22 @@ class Integration:
     def db(self):
         return closing(sqlite3.connect(self.tmp/"acceptance.db", timeout=10, isolation_level=None))
 
+    def purchase_pages(self):
+        """在原首笔之外完成 20 笔模拟回调，用真实批次覆盖默认分页边界。"""
+        before = int(self.panel()["balance"]["recharge"])
+        orders = set()
+        for i in range(20):
+            oid, payment = self.checkout("light", 49900, f"qa_page_{i:02d}")
+            assert self.notify(self.two, payment) == b"success"
+            orders.add(oid)
+        assert len(orders) == 20
+        assert int(self.panel()["balance"]["recharge"]) == before + 20 * 11250
+        path = ADMIN + f"accounts/{self.uid}/batches?source=recharge&page_size=20"
+        first, last = (api(self.one, path + f"&page={n}", self.admin) for n in (1, 2))
+        assert first["total"] == last["total"] == 21
+        assert len(first["items"]) == 20 and len(last["items"]) == 1
+        assert len({row["batch_id"] for row in first["items"] + last["items"]}) == 21
+
     def interruption(self):
         oid,payment=self.checkout("light",49900,"recovery_pack")
         with self.db() as db:
@@ -375,6 +407,30 @@ class Integration:
             ended=self.panel(host)
             assert ended["membership"]["status"]=="expired" and ended["balance"]["member"]=="0"
             assert ended["balance"]["recharge"]==panel["balance"]["recharge"]
+
+    def browser_audit(self):
+        """核对隔离浏览器本次实际发布的变更，取消和校验失败不可产生成功日志。"""
+        uid = api(self.one, "/api/user/self", self.admin)["id"]
+        with self.db() as db:
+            rows = db.execute(
+                "SELECT action,object,create_time,request_id,previous,current FROM operation_audit_log "
+                "WHERE actor_id=? AND result='success' ORDER BY id", (uid,)
+            ).fetchall()
+        actions = {row[0] for row in rows}
+        required = {"user.create", "user.edit", "user.status", "user.roles", "canvas.access",
+                    "canvas.products.add", "canvas.products.edit", "canvas.products.unlist", "canvas.products.list"}
+        assert not required - actions, sorted(required - actions)
+        assert "canvas.benefits" not in actions
+        assert all(obj and stamp and key for _, obj, stamp, key, _, _ in rows)
+        changes = [(action, json.loads(before), json.loads(after))
+                   for action, obj, _, _, before, after in rows if obj == "canvas/model/qa-ui-model"]
+        assert [x[0] for x in changes] == ["canvas.pricing.add", "canvas.pricing.edit", "canvas.pricing.remove"]
+        assert changes[0][2] == changes[1][1] and changes[1][2] == changes[2][1]
+        for snapshot, expected in zip(changes[1][1:], ("1.235", "1.245")):
+            assert {r["spec"]: r["input"] for r in snapshot} == {"": expected, "16k": "1.9"}
+        for obj in ("canvas/pack/qa_browser_pack", "canvas/plan/qa_browser_plan"):
+            toggles = [a for a, key, *_ in rows if key == obj and a in ("canvas.products.unlist", "canvas.products.list")]
+            assert toggles == ["canvas.products.unlist", "canvas.products.list", "canvas.products.unlist"], obj
 
     def consistency(self):
         with self.db() as db:

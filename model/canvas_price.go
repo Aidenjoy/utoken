@@ -45,11 +45,14 @@ type CanvasPricing struct {
 
 // CanvasRate 仅公开用户选择模型时显示的倍率，能力仍由授权目录控制。
 type CanvasRate struct {
-	Priced     bool   `json:"priced"`
-	Unit       string `json:"unit"`
-	Model      string `json:"model"`
-	Spec       string `json:"spec"`
-	Multiplier string `json:"multiplier"`
+	Tags          []string `json:"tags,omitempty"`
+	BillingMethod string   `json:"billing_method,omitempty"`
+	Mode          string   `json:"mode,omitempty"`
+	Priced        bool     `json:"priced"`
+	Unit          string   `json:"unit"`
+	Model         string   `json:"model"`
+	Spec          string   `json:"spec"`
+	Multiplier    string   `json:"multiplier"`
 }
 
 // CanvasRates 提供同一配置版本下的全部倍率。
@@ -200,7 +203,7 @@ func canvasPricingCatalog(ctx context.Context) (CanvasPricing, bool, error) {
 	return p, CanvasBillingEnabled() && channel.Managed(), nil
 }
 
-// ReadCanvasRates 仅公开规格、单位和倍率。目录有型号而基准全空时不承诺可计价。
+// ReadCanvasRates 公开标签、计价模式、规格、单位和倍率，不返回渠道价格。目录有型号而基准全空时不承诺可计价。
 func ReadCanvasRates(ctx context.Context) (CanvasRates, error) {
 	pricing, enabled, err := canvasPricingCatalog(ctx)
 	if err != nil {
@@ -215,7 +218,7 @@ func ReadCanvasRates(ctx context.Context) (CanvasRates, error) {
 				break
 			}
 		}
-		rates.Items = append(rates.Items, CanvasRate{Priced: priced, Unit: item.Unit, Model: item.Model, Spec: item.Spec, Multiplier: item.Multiplier})
+		rates.Items = append(rates.Items, CanvasRate{Tags: item.Tags, BillingMethod: item.BillingMethod, Mode: item.pricingMode(), Priced: priced, Unit: item.Unit, Model: item.Model, Spec: item.Spec, Multiplier: item.Multiplier})
 	}
 	return rates, nil
 }
@@ -227,6 +230,13 @@ func SaveCanvasPricing(ctx context.Context, uid int, p CanvasPricing) (CanvasPri
 	}
 	if p.Revision < 0 || p.Items == nil || len(p.Items) == 0 && !p.Replace {
 		return CanvasPricing{}, ErrPointInput
+	}
+	prior, err := canvasPricing(DB.WithContext(ctx))
+	if err != nil {
+		return CanvasPricing{}, err
+	}
+	if p.Revision != prior.Revision {
+		return CanvasPricing{}, ErrPointConflict
 	}
 	seen := make(map[[2]string]bool, len(p.Items))
 	models := map[string]CanvasPrice{}
@@ -248,8 +258,14 @@ func SaveCanvasPricing(ctx context.Context, uid int, p CanvasPricing) (CanvasPri
 				return CanvasPricing{}, ErrPointInput
 			}
 		}
-		if item.Mode != "" && !item.validTier() {
-			return CanvasPricing{}, ErrPointInput
+		if !item.validTier() {
+			// 旧版未保存模式，可原样保留历史规格或重置倍率。新增及改价不能靠省略模式绕过校验。
+			if item.Mode != "" || !slices.ContainsFunc(prior.Items, func(old CanvasPrice) bool {
+				return old.Mode == "" && old.Model == item.Model && old.Spec == item.Spec &&
+					old.pricingMode() == mode && reflect.DeepEqual(old.columns(), item.columns())
+			}) {
+				return CanvasPricing{}, ErrPointInput
+			}
 		}
 		models[item.Model] = *item
 		key := [2]string{item.Model, item.Spec}
@@ -257,13 +273,6 @@ func SaveCanvasPricing(ctx context.Context, uid int, p CanvasPricing) (CanvasPri
 			return CanvasPricing{}, ErrPointInput
 		}
 		seen[key] = true
-	}
-	prior, err := canvasPricing(DB.WithContext(ctx))
-	if err != nil {
-		return CanvasPricing{}, err
-	}
-	if p.Revision != prior.Revision {
-		return CanvasPricing{}, ErrPointConflict
 	}
 	p.Removed = nil
 	for _, name := range prior.Removed {

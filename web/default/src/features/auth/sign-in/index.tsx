@@ -53,15 +53,15 @@ export function SignIn() {
       <h1 className='pl-auth__title'>
         {authorizationPath ? t('Sign in for desktop') : t('Sign in')}
       </h1>
-      <p className='pl-auth__lead'>
-        {authorizationPath
-          ? t(
-              'After signing in, confirm desktop access. This also switches the account in this browser.'
-            )
-          : t('Sign in to continue creating.')}
-      </p>
+      {authorizationPath && (
+        <p className='pl-auth__lead'>
+          {t(
+            'After signing in, confirm desktop access. This also switches the account in this browser.'
+          )}
+        </p>
+      )}
       {canRegister(status) && (
-        <p className='text-muted-foreground mb-5 text-start text-sm'>
+        <p className='pl-auth__lead'>
           {t("Don't have an account?")}{' '}
           <Link
             to='/sign-up'

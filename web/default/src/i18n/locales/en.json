@@ -3093,6 +3093,11 @@
     "Prepay output seconds only. Input at zero means only output is billed.": "Prepay output seconds only. Input at zero means only output is billed.",
     "Prepay submitted seconds. Settle using actual duration and resolution.": "Prepay submitted seconds. Settle using actual duration and resolution.",
     "Prepayment uses only the input rate. Disabled channels have no charge.": "Prepayment uses only the input rate. Disabled channels have no charge.",
+    "Mode": "Mode",
+    "Scan with <method/> to pay. The QR code expires in <time/>.": "Scan with <method/> to pay. The QR code expires in <time/>.",
+    "Closing this window does not cancel the order. If already paid, refresh the status instead.": "Closing this window does not cancel the order. If already paid, refresh the status instead.",
+    "Invalid price": "Invalid price",
+    "Enter a positive price for at least one video input option.": "Enter a positive price for at least one video input option.",
     "Pricing mode": "Pricing mode",
     "Profit": "Profit",
     "Purchases and expiry": "Purchases and expiry",
@@ -3157,6 +3162,14 @@
     "Select models or enter one ID per line. Existing empty lists inherit site permissions.": "Select models or enter one ID per line. Existing empty lists inherit site permissions.",
     "The default permissions for this account level will apply.": "The default permissions for this account level will apply.",
     "The default permissions for this account level will apply if no roles are selected.": "The default permissions for this account level will apply if no roles are selected.",
-    "Clearing all roles revokes canvas management access.": "Clearing all roles revokes canvas management access."
+    "Clearing all roles revokes canvas management access.": "Clearing all roles revokes canvas management access.",
+    "Current plan: {{current}}. You cannot purchase {{target}}.": "Current plan: {{current}}. You cannot purchase {{target}}.",
+    "From next year, {{price}} per year. Cancel anytime.": "From next year, {{price}} per year. Cancel anytime.",
+    "From next quarter, {{price}} per quarter. Cancel anytime.": "From next quarter, {{price}} per quarter. Cancel anytime.",
+    "From next month, {{price}} per month. Cancel anytime.": "From next month, {{price}} per month. Cancel anytime.",
+    "Default rate": "Default rate",
+    "Rate by specification": "Rate by specification",
+    "Empty specifications use the default rate. Without a default, unpriced requests are rejected.": "Empty specifications use the default rate. Without a default, unpriced requests are rejected.",
+    "This model ID is already in use.": "This model ID is already in use."
   }
 }

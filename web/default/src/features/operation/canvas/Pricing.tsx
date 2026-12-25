@@ -117,6 +117,11 @@ export function Pricing(
     multiplier: t('Price multiplier'),
     mode: t('Pricing mode'),
   }
+  const filterLabels: Record<string, string> = {
+    ...labels,
+    multiplier: t('Multiplier'),
+    mode: t('Mode'),
+  }
   const filtered = rows.filter(
     (row) =>
       row.model
@@ -168,7 +173,7 @@ export function Pricing(
             aria-label={labels[key]}
             onChange={(e) => update(key, e.target.value)}
           >
-            <option value=''>+ {labels[key]}</option>
+            <option value=''>+ {filterLabels[key]}</option>
             {options.map((v) => (
               <option key={v} value={v}>
                 {key === 'mode' ? titles[v as keyof typeof titles] : v}

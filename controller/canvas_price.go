@@ -48,7 +48,17 @@ func CanvasPrice(action string) gin.HandlerFunc {
 			}
 			result, err = model.ResetCanvasPricing(ctx, uid, in.Revision)
 		case "rates":
-			result, err = model.ReadCanvasRates(ctx)
+			// 旧宿主严格校验倍率项字段，只有显式请求时才发布额外分类信息。
+			var rates model.CanvasRates
+			rates, err = model.ReadCanvasRates(ctx)
+			if c.Query("include_metadata") != "true" {
+				for i := range rates.Items {
+					rates.Items[i].Tags = nil
+					rates.Items[i].Mode = ""
+					rates.Items[i].BillingMethod = ""
+				}
+			}
+			result = rates
 		case "save_pricing":
 			in := canvasPricingEdit{Revision: -1}
 			if !canvasDecode(c, &in) {

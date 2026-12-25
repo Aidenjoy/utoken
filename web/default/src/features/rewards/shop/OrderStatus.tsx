@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { CircleCheck, RefreshCw } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { useEffect, useRef, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
@@ -73,7 +73,7 @@ function timerText(seconds: number): string {
     .join(':')
 }
 
-// 弹窗卸载即取消查单与轮询。已收款等待履约不显示再次支付入口。
+// 仅在服务端有效期内显示原生付款码，托管订单保留收银台入口。关窗停止查单，不取消订单。
 export function OrderStatus(props: OrderProps) {
   const { t } = useTranslation()
   const client = useQueryClient()
@@ -233,17 +233,41 @@ export function OrderStatus(props: OrderProps) {
             <strong className='text-xl tabular-nums'>{yuan(amount)}</strong>
           </p>
         )}
-        {status === 'pending' && (
+        {status === 'pending' && order?.qr_code && remaining > 0 && (
           <>
-            {order?.qr_code && remaining > 0 && (
-              <div className='mx-auto bg-white p-3'>
-                <QRCodeSVG
-                  value={order.qr_code}
-                  title={t('Scan to pay')}
-                  size={180}
-                />
-              </div>
-            )}
+            <div className='mx-auto bg-white p-3'>
+              <QRCodeSVG
+                value={order.qr_code}
+                title={t('Scan to pay')}
+                size={180}
+              />
+            </div>
+            <p className='border-y py-3 text-center leading-relaxed wrap-anywhere whitespace-pre-line'>
+              <Trans
+                i18nKey='Scan with <method/> to pay. The QR code expires in <time/>.'
+                components={{
+                  method: <MethodLabel method={order.method} />,
+                  time: (
+                    <strong className='text-lg whitespace-nowrap tabular-nums'>
+                      {timerText(remaining)}
+                    </strong>
+                  ),
+                }}
+              />
+            </p>
+            <p className='text-muted-foreground'>
+              {t(
+                'Closing this window does not cancel the order. If already paid, refresh the status instead.'
+              )}
+            </p>
+          </>
+        )}
+        {status === 'pending' &&
+          order?.qr_code &&
+          remaining === 0 &&
+          query.isFetching && <p role='status'>{t('Checking order…')}</p>}
+        {status === 'pending' && !order?.qr_code && (
+          <>
             <p className='flex flex-wrap items-center justify-between gap-2 border-y py-3'>
               {t('Time left to pay')}{' '}
               <strong className='text-lg tabular-nums'>

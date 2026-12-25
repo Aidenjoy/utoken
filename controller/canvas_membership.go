@@ -193,19 +193,21 @@ func CanvasBenefits(c *gin.Context) {
 	common.ApiSuccess(c, cfg)
 }
 
-// CanvasDetails 使用相同的分类、时间及任务条件生成列表和全量 CSV。
+// CanvasDetails 使用相同的分类、时间及任务条件生成列表和全量 CSV，过期导出按需追加任务摘要。
 func CanvasDetails(export bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// 步骤1：仅允许明确支持的筛选项，防止导出时静默丢失筛选范围。
 		q := model.CanvasDetailQuery{Tab: c.DefaultQuery("tab", "earned"), TaskType: c.Query("task_type"), Model: c.Query("model"), Source: c.Query("source")}
 		params := c.Request.URL.Query()
+		includeTaskDetail := params.Get("include_task_detail") == "true"
 		if q.Tab == "earned" && (params.Has("task_type") || params.Has("model")) ||
-			params.Has("source") && (q.Tab != "expired" || q.Source == "") {
+			params.Has("source") && (q.Tab != "expired" || q.Source == "") ||
+			params.Has("include_task_detail") && (!export || q.Tab != "expired" || !includeTaskDetail && params.Get("include_task_detail") != "false") {
 			canvasError(c, model.ErrPointInput)
 			return
 		}
 		for key, values := range params {
-			if len(values) != 1 || !slices.Contains([]string{"tab", "from", "until", "task_type", "model", "source", "page", "page_size"}, key) {
+			if len(values) != 1 || !slices.Contains([]string{"tab", "from", "until", "task_type", "model", "source", "page", "page_size", "include_task_detail"}, key) {
 				canvasError(c, model.ErrPointInput)
 				return
 			}
@@ -250,7 +252,11 @@ func CanvasDetails(export bool) gin.HandlerFunc {
 		case "earned":
 			_ = w.Write([]string{"获取时间", "获取来源", "获取详情", "积分生效时间", "积分到期时间", "积分值"})
 		case "expired":
-			_ = w.Write([]string{"过期时间", "积分来源", "获取详情", "原始获取时间", "原始到账积分", "本次过期积分", "批次编号", "任务类型", "项目名称", "任务 ID", "模型"})
+			columns := []string{"过期时间", "积分来源", "获取详情", "原始获取时间", "原始到账积分", "本次过期积分", "批次编号", "任务类型", "项目名称", "任务 ID", "模型"}
+			if includeTaskDetail {
+				columns = append(columns, "任务详情")
+			}
+			_ = w.Write(columns)
 		case "spent":
 			_ = w.Write([]string{"消耗时间", "任务类型", "项目名称", "任务详情", "任务 ID", "消耗积分", "模型", "操作", "流水 ID", "原流水 ID", "批次 ID", "原到期时间"})
 		}
@@ -278,6 +284,9 @@ func CanvasDetails(export bool) gin.HandlerFunc {
 				row = []string{timestamp(r.Time), r.Source, r.Detail, timestamp(r.EffectiveAt), expiry, r.Points}
 			case "expired":
 				row = []string{timestamp(r.Time), r.Source, r.Detail, timestamp(r.EffectiveAt), r.OriginalPoints, r.Points, r.BatchID, r.TaskType, r.Project, r.TaskID, r.Model}
+				if includeTaskDetail {
+					row = append(row, r.TaskDetail)
+				}
 			case "spent":
 				row = []string{timestamp(r.Time), r.TaskType, r.Project, r.Detail, r.TaskID, r.Points, r.Model, r.Action, r.RecordID, r.OriginalID, r.BatchID, expiry}
 			}

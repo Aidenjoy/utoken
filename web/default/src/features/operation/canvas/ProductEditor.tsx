@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery } from '@tanstack/react-query'
+import { useEffect, useRef, type ComponentProps } from 'react'
 import {
   Controller,
   useForm,
@@ -9,8 +10,10 @@ import {
 import { useTranslation } from 'react-i18next'
 import type { z } from 'zod'
 
+import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { formatCanvasYuan } from '@/lib/canvas-money'
 import { operationRequestId, readBusiness } from '@/lib/operation-client'
 
 import { EditorDialog, Field } from './Fields'
@@ -22,6 +25,7 @@ import {
   periodDefaults,
   planForm,
   replaceTier,
+  tierDiscount,
   tierReview,
   yuan,
 } from './product-form'
@@ -30,6 +34,7 @@ import {
   type Settings,
   components,
   cycles,
+  productAmount,
   type EditorProps,
   type Product,
 } from './schema'
@@ -43,6 +48,49 @@ function nextName(items: Product[], baseName: string) {
 }
 
 type Props = EditorProps<'products'> & { id: string; close: () => void }
+
+// 新增在列表第一行前展开，原有档位在弹窗内编辑，关闭后仍停在原行。
+function TierEditor({
+  creating,
+  ...props
+}: ComponentProps<typeof EditorDialog> & { creating: boolean }) {
+  const { t } = useTranslation()
+  const form = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    form.current
+      ?.querySelector<HTMLInputElement>(
+        'input[name="name"], input[name="year.name"]'
+      )
+      ?.select()
+  }, [])
+  if (!creating) return <EditorDialog {...props} />
+  return (
+    <form
+      ref={form}
+      aria-label={props.title}
+      onSubmit={props.onSubmit}
+      noValidate
+      className='min-w-0 space-y-4 border-y p-4 text-sm wrap-anywhere'
+    >
+      <h3 className='font-semibold'>{props.title}</h3>
+      {props.children}
+      <div className='flex justify-end gap-2'>
+        <Button
+          size='lg'
+          className='max-sm:min-h-11'
+          type='button'
+          variant='outline'
+          onClick={props.close}
+        >
+          {t('Cancel')}
+        </Button>
+        <Button size='lg' className='max-sm:min-h-11' type='submit'>
+          {t('Save changes')}
+        </Button>
+      </div>
+    </form>
+  )
+}
 
 // 商品描述为纯文本，可换行。与服务端一致，按 UTF-8 字节数校验。
 function ProductDescription(props: {
@@ -105,17 +153,18 @@ export function PackEditor(props: Props) {
     control,
     name: ['paid', 'bonus', 'price', 'original'] as const,
   })
-  const display = productPrices({
-    price: price ?? '',
-    original: original ?? '',
-  })
+  const total = Number(paid) + Number(bonus)
   const submit = handleSubmit((values) => {
     if (
       items.some(
         (i) => i.kind === 'pack' && i.name === values.name && i.id !== values.id
       )
     ) {
-      setError('name', { message: t('This name is already in use.') })
+      setError(
+        'name',
+        { message: t('This name is already in use.') },
+        { shouldFocus: true }
+      )
       return
     }
     if (!active && items.some((item) => item.id === values.id)) {
@@ -151,7 +200,8 @@ export function PackEditor(props: Props) {
     )
   })
   return (
-    <EditorDialog
+    <TierEditor
+      creating={!active}
       title={active ? t('Edit point pack') : t('Add point pack')}
       close={props.close}
       onSubmit={submit}
@@ -259,15 +309,16 @@ export function PackEditor(props: Props) {
           invalid={!!errors.description}
         />
       </div>
-      <p className='text-sm tabular-nums'>
+      <p aria-live='polite' className='text-sm tabular-nums'>
         {t('Total points')} ·{' '}
-        {Number.isSafeInteger(Number(paid) + Number(bonus))
-          ? Number(paid) + Number(bonus)
+        {/^\d+$/.test(paid) &&
+        /^\d+$/.test(bonus) &&
+        Number.isSafeInteger(total)
+          ? total.toLocaleString()
           : '—'}{' '}
-        · {t('Discount')} ¥
-        {yuan(Math.max(0, display.original_cents - display.price_cents))}
+        · {t('Discount')} {tierDiscount(price, original)}
       </p>
-    </EditorDialog>
+    </TierEditor>
   )
 }
 
@@ -348,9 +399,13 @@ export function PlanEditor(props: Props) {
             i.cycle === cycle && i.id !== values.id && i.name === entry.name
         )
       ) {
-        setError(`${cycle}.name`, {
-          message: t('This name is already in use.'),
-        })
+        setError(
+          `${cycle}.name`,
+          {
+            message: t('This name is already in use.'),
+          },
+          { shouldFocus: true }
+        )
         return
       }
       const models = modelList(entry.models)
@@ -393,7 +448,8 @@ export function PlanEditor(props: Props) {
     )
   })
   return (
-    <EditorDialog
+    <TierEditor
+      creating={!active}
       title={active ? t('Edit membership tier') : t('Add membership tier')}
       close={props.close}
       onSubmit={submit}
@@ -438,10 +494,20 @@ export function PlanEditor(props: Props) {
       </div>
       <div className='grid gap-5 md:grid-cols-[repeat(auto-fit,minmax(13rem,1fr))]'>
         {cycles.map((cycle) => {
+          const current = watched[cycle]
+          const periods = { year: 12, quarter: 3, month: 1 }[cycle]
+          const price =
+            current?.price && productAmount.test(current.price)
+              ? current.price
+              : ''
+          const points = current?.points ?? ''
+          const total = /^[1-9]\d{0,15}$/.test(points)
+            ? String(BigInt(points) * BigInt(periods))
+            : '0'
           return (
             <fieldset key={cycle} className='@container min-w-0 border-t pt-2'>
               <legend className='pe-3 font-semibold'>{titles[cycle]}</legend>
-              <div className='grid items-start gap-3 @lg:grid-cols-2'>
+              <div className='grid items-start gap-3 @xs:grid-cols-2'>
                 <Field
                   label={t('Tier name')}
                   error={
@@ -491,7 +557,26 @@ export function PlanEditor(props: Props) {
                   }
                   {...register(`${cycle}.points`)}
                 />
-                <div className='grid grid-cols-2 gap-3'>
+                <dl
+                  aria-live='polite'
+                  className='bg-muted/50 col-span-full grid grid-cols-3 gap-1 rounded-md p-2 text-xs tabular-nums'
+                >
+                  <div>
+                    <dt className='text-muted-foreground'>{t('Discount')}</dt>
+                    <dd>{tierDiscount(price, current?.original ?? '')}</dd>
+                  </div>
+                  <div>
+                    <dt className='text-muted-foreground'>
+                      {t('Monthly equivalent')}
+                    </dt>
+                    <dd>{formatCanvasYuan(price, periods, '1', 0)}</dd>
+                  </div>
+                  <div>
+                    <dt className='text-muted-foreground'>{t('Unit price')}</dt>
+                    <dd>{formatCanvasYuan(price, total, '1', 3)}</dd>
+                  </div>
+                </dl>
+                <div className='col-span-full grid grid-cols-2 gap-3'>
                   <Field
                     label={t('Concurrency')}
                     type='number'
@@ -511,7 +596,7 @@ export function PlanEditor(props: Props) {
                     {...register(`${cycle}.storage`, { valueAsNumber: true })}
                   />
                 </div>
-                <div>
+                <div className='col-span-full'>
                   <label className='block space-y-1.5 font-medium'>
                     {t('Eligible models')}
                     <Textarea
@@ -545,7 +630,8 @@ export function PlanEditor(props: Props) {
                                   (e.target.checked
                                     ? [...existing, model]
                                     : existing.filter((i) => i !== model)
-                                  ).join('\n')
+                                  ).join('\n'),
+                                  { shouldValidate: true, shouldDirty: true }
                                 )
                               }}
                             />{' '}
@@ -576,15 +662,17 @@ export function PlanEditor(props: Props) {
                     </p>
                   )}
                 </div>
-                <ProductDescription
-                  input={register(`${cycle}.description`)}
-                  invalid={getFieldState(`${cycle}.description`).invalid}
-                />
+                <div className='col-span-full'>
+                  <ProductDescription
+                    input={register(`${cycle}.description`)}
+                    invalid={getFieldState(`${cycle}.description`).invalid}
+                  />
+                </div>
               </div>
             </fieldset>
           )
         })}
       </div>
-    </EditorDialog>
+    </TierEditor>
   )
 }

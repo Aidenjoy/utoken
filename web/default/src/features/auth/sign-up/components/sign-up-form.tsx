@@ -298,7 +298,7 @@ export function SignUpForm({ className, redirectTo, ...props }: AuthFormProps) {
 
         <Button
           type='submit'
-          className='pl-auth__primary mt-2'
+          className='pl-auth__primary pl-auth__account-submit mt-2'
           disabled={
             isLoading ||
             (verified &&

@@ -123,11 +123,13 @@ export function AccountShop({
   }
   const failed = (!target && panel.isError) || shop.isError
   const ready = !!member || (!!target && tab === 'shop')
+  const membershipTitle =
+    member?.status === 'active' ? t('Upgrade membership') : t('Join membership')
   return (
     <div className='@container mx-auto w-full max-w-[95rem] space-y-5 px-4 py-5 sm:p-6 xl:p-8'>
       <header className='flex flex-wrap items-center justify-between gap-3'>
         <h1 className='text-xl font-semibold tracking-tight sm:text-2xl'>
-          {tab === 'shop' ? t('Points store') : t('Join membership')}
+          {tab === 'shop' ? t('Points store') : membershipTitle}
         </h1>
         <div className='flex min-w-0 flex-wrap items-center gap-3 text-sm'>
           {pending && (

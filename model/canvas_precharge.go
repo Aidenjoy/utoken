@@ -32,9 +32,9 @@ func (p CanvasPrice) pricingMode() string {
 func (p CanvasPrice) validTier() bool {
 	switch p.pricingMode() {
 	case "image":
-		return p.Spec == "" && p.Output != nil
+		return slices.Contains([]string{"", "1.5k", "2k", "3k"}, p.Spec) && p.Output != nil
 	case "token":
-		return p.Spec == ""
+		return slices.Contains([]string{"", "1.5k", "2k", "3k", "8k", "16k", "24k", "48k"}, p.Spec)
 	default:
 		return slices.Contains([]string{"480p", "720p", "1080p", "4k"}, p.Spec) || p.Spec == "4k-hdr" && p.pricingMode() == "second_io"
 	}
@@ -88,7 +88,8 @@ func (p CanvasPricing) precharge(in CanvasEstimateRequest, batches []PointBatch)
 			continue
 		}
 		t.Prices = append(t.Prices, row)
-		if in.Spec != "" {
+		// 只有视频模式在缺省分辨率时选最高单价。文本、音频和图片需使用通用价。
+		if in.Spec != "" || row.pricingMode() == "image" || row.pricingMode() == "token" {
 			continue
 		}
 		price := row.Output

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -23,6 +23,7 @@ import {
   type Channel,
 } from './pricing-model'
 import {
+  decimal,
   modes,
   positiveDecimal,
   validModel,
@@ -30,6 +31,38 @@ import {
   type Mode,
   type Price,
 } from './schema'
+
+// 校验失败时同时关联控件和错误文案，切换规格后也能准确定位到对应价格通道。
+type PricingError = { field: string; message: string }
+
+// 沿用提交校验的价格规则，区分允许零价的通道与必须为正数的基准价。
+function priceError(
+  mode: Mode,
+  row: Price,
+  channels: Record<Channel, string>,
+  t: ReturnType<typeof useTranslation>['t']
+): PricingError {
+  const malformed = modeChannels[mode].find(
+    (key) => row[key] != null && !decimal.safeParse(row[key]).success
+  )
+  const required = mode === 'token' ? 'input' : 'output'
+  let channel: Channel = malformed ?? required
+  let message = t('Enter a positive decimal of up to 40 characters.')
+  if (malformed && malformed !== required) {
+    message = t('Enter a nonnegative decimal of up to 40 characters.')
+  } else if (mode === 'video_token') {
+    channel = 'video_without_input'
+    message = t('Enter a positive price for at least one video input option.')
+  }
+  return {
+    field: `${row.spec}-${channel}`,
+    message: [
+      row.spec.toUpperCase() || t('Default rate'),
+      channels[channel],
+      message,
+    ].join(' · '),
+  }
+}
 
 // 同一模型共用倍率、标签和计费方式，按分辨率一次提交整套价格。
 export function PriceEditor(
@@ -47,12 +80,37 @@ export function PriceEditor(
   const [tags, setTags] = useState(first?.tags ?? [])
   const [billing, setBilling] = useState(first?.billing_method ?? '')
   const [multiplier, setMultiplier] = useState(first?.multiplier ?? '1')
-  const [rows, setRows] = useState(() =>
-    blankPrices(mode).map(
-      (row) => existing.find((i) => i.spec === row.spec) ?? row
+  const [rows, setRows] = useState(() => {
+    // 保留同型号的所有旧规格，编辑某一档时不能误删其他档。
+    const defaults = blankPrices(mode)
+    return [
+      ...defaults.map((r) => existing.find((i) => i.spec === r.spec) ?? r),
+      ...existing.filter((i) => !defaults.some((r) => r.spec === i.spec)),
+    ]
+  })
+  const [spec, setSpec] = useState('')
+  const perSpec = mode === 'image' || mode === 'token'
+  const options =
+    mode === 'image'
+      ? ['1.5k', '2k', '3k']
+      : ['1.5k', '2k', '3k', '8k', '16k', '24k', '48k']
+  const [error, setError] = useState<PricingError>()
+  const form = useRef<HTMLFormElement>(null)
+  // 先渲染目标规格，随后再移动焦点，避免定位到旧规格或被固定操作栏挡住。
+  useLayoutEffect(() => {
+    if (!error) return
+    const input = form.current?.querySelector<HTMLInputElement>(
+      'input[aria-invalid="true"]'
     )
-  )
-  const [error, setError] = useState('')
+    input?.focus({ preventScroll: true })
+    input?.scrollIntoView({ block: 'center' })
+  }, [error])
+  const priced = new Map<string, boolean>()
+  for (const row of rows) {
+    if (modeChannels[mode].some((k) => row[k] != null && row[k] !== '')) {
+      priced.set(row.spec, !!configuredPrices(mode, [row]))
+    }
+  }
   const channels = useChannels()
   const titles = useModeLabels(props.permissions)
   const tagList = [
@@ -66,29 +124,41 @@ export function PriceEditor(
       ].filter(Boolean)
     ),
   ]
+  // 更新指定通道，保留其他规格以及零价与未启用的区别。
   function change(row: Price, key: Channel, value: string | null) {
     setRows(rows.map((r) => (r === row ? { ...r, [key]: value } : r)))
   }
+  // 校验整套价格，失败时展开第一个有误的规格，成功时交由发布弹窗复核。
   function submit() {
     if (!validModel.safeParse(name).success) {
-      return setError(t('Model IDs must be 1–191 characters each.'))
+      return setError({
+        field: 'model',
+        message: t('Model IDs must be 1–191 characters each.'),
+      })
     }
     if (
       name !== props.model &&
       props.data.items.some((i) => i.model === name)
     ) {
-      return setError(t('This ID is already in use.'))
+      return setError({
+        field: 'model',
+        message: t('This model ID is already in use.'),
+      })
     }
     if (!positiveDecimal.safeParse(multiplier).success) {
-      return setError(t('Enter a positive decimal of up to 40 characters.'))
+      return setError({
+        field: 'multiplier',
+        message: t('Enter a positive decimal of up to 40 characters.'),
+      })
     }
     const valid = configuredPrices(mode, rows)
     if (!valid) {
-      return setError(
-        t(
-          'Check the prices. Enter a positive base price for each enabled resolution.'
-        )
-      )
+      const row =
+        rows.find((r) => priced.get(r.spec) === false) ??
+        rows.find((r) => r.spec === spec) ??
+        rows[0]
+      if (perSpec) setSpec(row.spec)
+      return setError(priceError(mode, row, channels, t))
     }
     const edited = valid.map((r) => ({
       ...r,
@@ -147,9 +217,10 @@ export function PriceEditor(
           </SheetTitle>
         </SheetHeader>
         <form
+          ref={form}
           className='flex min-h-0 flex-1 flex-col'
           onChange={() => {
-            if (error) setError('')
+            if (error) setError(undefined)
           }}
           onSubmit={(e) => {
             e.preventDefault()
@@ -158,10 +229,11 @@ export function PriceEditor(
         >
           <fieldset
             disabled={!props.writable}
-            className='min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-5'
+            className='min-h-0 min-w-0 flex-1 scroll-py-5 space-y-4 overflow-y-auto overscroll-contain p-5'
           >
             <Field
               label={t('Model ID')}
+              error={error?.field === 'model' ? error.message : undefined}
               placeholder='gpt-4'
               value={name}
               required
@@ -205,30 +277,68 @@ export function PriceEditor(
               </label>
               <Field
                 label={t('Price multiplier')}
+                error={
+                  error?.field === 'multiplier' ? error.message : undefined
+                }
                 value={multiplier}
                 required
                 inputMode='decimal'
                 onChange={(e) => setMultiplier(e.target.value)}
               />
             </div>
+            {perSpec && (
+              <label className='grid gap-1.5 font-medium'>
+                {t('Rate by specification')}
+                <select
+                  className={selectClass}
+                  value={spec}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    if (!rows.some((r) => r.spec === next)) {
+                      setRows([
+                        ...rows,
+                        { ...blankPrices(mode)[0], spec: next },
+                      ])
+                    }
+                    setSpec(next)
+                  }}
+                >
+                  {[
+                    ...new Set([
+                      '',
+                      ...options,
+                      ...rows.map((r) => r.spec).filter(Boolean),
+                    ]),
+                  ].map((key) => (
+                    <option key={key} value={key}>
+                      {key.toUpperCase() || t('Default rate')}
+                      {priced.get(key) && ' ✓'}
+                      {priced.get(key) === false && ` · ${t('Invalid price')}`}
+                    </option>
+                  ))}
+                </select>
+                <span className='text-muted-foreground text-xs font-normal'>
+                  {t(
+                    'Empty specifications use the default rate. Without a default, unpriced requests are rejected.'
+                  )}
+                </span>
+              </label>
+            )}
             <PriceMatrix
-              rows={rows}
+              error={error}
+              rows={perSpec ? rows.filter((r) => r.spec === spec) : rows}
               mode={mode}
               titles={titles}
               change={change}
               select={(next) => {
                 if (next === mode) return
+                setSpec('')
                 choose(next)
                 setRows(blankPrices(next))
-                setError('')
+                setError(undefined)
               }}
             />
           </fieldset>
-          {error && (
-            <p role='alert' className='text-destructive px-5 pb-3'>
-              {error}
-            </p>
-          )}
           <footer className='flex justify-end gap-2 border-t p-4'>
             <Button type='button' variant='outline' onClick={props.close}>
               {t('Close')}
@@ -245,12 +355,14 @@ export function PriceEditor(
 
 // 小屏保留两个常用模式，其他模式放入一个原生控件，键盘和触屏都可操作。
 function PriceMatrix({
+  error,
   mode,
   rows,
   titles,
   change,
   select,
 }: {
+  error?: PricingError
   mode: Mode
   rows: Price[]
   titles: Record<Mode, string>
@@ -283,6 +395,7 @@ function PriceMatrix({
   }
 
   const additional = modes.slice(2)
+  const byResolution = mode !== 'image' && mode !== 'token'
   return (
     <>
       <fieldset className='flex flex-wrap items-center gap-2 border-t pt-2'>
@@ -323,22 +436,26 @@ function PriceMatrix({
           key={row.spec || mode}
           className='grid gap-3 sm:grid-cols-[4rem_1fr] sm:items-end'
         >
-          {row.spec && (
+          {byResolution && row.spec && (
             <strong className='pb-2 tabular-nums'>{row.spec}</strong>
           )}
-          <div className={row.spec ? 'flex gap-3' : 'col-span-full space-y-3'}>
+          <div
+            className={byResolution ? 'flex gap-3' : 'col-span-full space-y-3'}
+          >
             {modeChannels[mode].map((k) => {
               const optional = mode === 'token' && k !== 'input'
+              const id = `${row.spec}-${k}`
+              const invalid = error?.field === id
               return (
                 <div
                   key={k}
                   className={
-                    row.spec
+                    byResolution
                       ? 'grid min-w-0 flex-1 gap-1'
                       : 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1.3fr)] items-center gap-3'
                   }
                 >
-                  <label htmlFor={`${row.spec}-${k}`}>{channels[k]}</label>
+                  <label htmlFor={id}>{channels[k]}</label>
                   {optional && (
                     <Switch
                       aria-label={channels[k]}
@@ -347,8 +464,10 @@ function PriceMatrix({
                     />
                   )}
                   <Input
-                    className={row.spec ? '' : 'col-start-3'}
-                    id={`${row.spec}-${k}`}
+                    className={byResolution ? '' : 'col-start-3'}
+                    id={id}
+                    aria-invalid={invalid}
+                    aria-describedby={invalid ? `${id}-error` : undefined}
                     inputMode='decimal'
                     placeholder='0'
                     value={row[k] ?? ''}
@@ -361,6 +480,15 @@ function PriceMatrix({
                       )
                     }
                   />
+                  {invalid && (
+                    <p
+                      id={`${id}-error`}
+                      role='alert'
+                      className='text-destructive col-span-full text-xs'
+                    >
+                      {error.message}
+                    </p>
+                  )}
                 </div>
               )
             })}

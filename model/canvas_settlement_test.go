@@ -71,12 +71,13 @@ func TestCanvasSupplementLedger(t *testing.T) {
 	assert.EqualValues(t, 20, *flows.Items[0].CategoryBalance)
 }
 
+// TestCanvasFailureAfterExpiry 验证失败退款随原批过期，任务关联、金额和用户摘要均可追溯。
 func TestCanvasFailureAfterExpiry(t *testing.T) {
 	uid, now := canvasLedgerFixture(t)
 	ctx := t.Context()
 	require.NoError(t, prepareTables(&CompatRequest{}, &Option{}))
 	require.NoError(t, grantCanvasGift(DB, uid, false, *now))
-	r, _, err := BeginCompatRequest(ctx, CompatRequest{UserID: uid, TokenID: 123, ServiceID: ChannelServiceID, RequestHash: "expiry", Digest: "v1", Kind: "image", Model: "doubao-seedream-5-5", Meter: &CanvasUsage{Output: 1}})
+	r, _, err := BeginCompatRequest(ctx, CompatRequest{UserID: uid, TokenID: 123, ServiceID: ChannelServiceID, RequestHash: "expiry", Digest: "v1", Kind: "image", Model: "doubao-seedream-5-5", Spec: "2K", Meter: &CanvasUsage{Output: 1}})
 	require.NoError(t, err)
 	*now = now.Add(time.Minute)
 	require.NoError(t, r.Finish("failed", 502, "", "", nil))
@@ -105,4 +106,11 @@ func TestCanvasFailureAfterExpiry(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows.Items, 2)
 	assert.EqualValues(t, -20, rows.Items[0].Points+rows.Items[1].Points)
+	returned, total, err := CanvasDetails(ctx, uid, CanvasDetailQuery{Tab: "expired", TaskType: "image", Model: r.Model})
+	require.NoError(t, err)
+	require.Len(t, returned, 1)
+	assert.EqualValues(t, 1, total)
+	assert.Equal(t, r.PublicID(), returned[0].TaskID)
+	assert.Equal(t, "每日登录", returned[0].Detail)
+	assert.Equal(t, "2K · 输入0张 · 输出1张", returned[0].TaskDetail)
 }

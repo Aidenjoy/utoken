@@ -136,6 +136,7 @@ export function UpgradeSummary(props: {
   )
 }
 
+// 根据本次报价展示续费承诺。即使档位有续费价，一次性订单也不会代扣。
 function QuoteDetails(props: { quote: Quote; member?: CanvasMembership }) {
   const { t } = useTranslation()
   const q = props.quote
@@ -186,16 +187,23 @@ function QuoteDetails(props: { quote: Quote; member?: CanvasMembership }) {
                 })}
               </p>
             )}
-            {o.renew_cents !== null && (
-              <p>
-                {t('Renewal price {{price}}', { price: yuan(o.renew_cents) })}
-              </p>
-            )}
           </>
         )}
         <p className='text-muted-foreground'>
-          {q.auto_renew
-            ? t('You can cancel automatic renewal before expiry.')
+          {q.auto_renew && o.renew_cents != null && o.cycle !== 'once'
+            ? {
+                year: t('From next year, {{price}} per year. Cancel anytime.', {
+                  price: yuan(o.renew_cents),
+                }),
+                quarter: t(
+                  'From next quarter, {{price}} per quarter. Cancel anytime.',
+                  { price: yuan(o.renew_cents) }
+                ),
+                month: t(
+                  'From next month, {{price}} per month. Cancel anytime.',
+                  { price: yuan(o.renew_cents) }
+                ),
+              }[o.cycle]
             : t('This is a one-time payment. No future automatic charges.')}
         </p>
       </div>

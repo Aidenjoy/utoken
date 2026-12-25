@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,6 +68,21 @@ func CompatModels(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// 标签只缩小已授权目录。不能用价表中的名称扩展上游能力或改变模型的协议类型。
+	tag := strings.TrimSpace(c.Query("tag"))
+	rates := make(map[string]model.CanvasRate)
+	if canvas && model.CanvasMembershipReady() && slices.ContainsFunc(models, func(m model.CreativeAvailableModel) bool {
+		return m.ServiceID == model.ChannelServiceID
+	}) {
+		price, err := model.ReadCanvasRates(c.Request.Context())
+		if err != nil {
+			protocolError(c, 503, "catalog_error", "画布价目暂不可用")
+			return
+		}
+		for _, rate := range price.Items {
+			rates[rate.Model] = rate
+		}
+	}
 	data := []gin.H{}
 	seen := map[string]bool{}
 	anthropic := !canvas && c.GetHeader("X-Api-Key") != "" && c.GetHeader("Anthropic-Version") != ""
@@ -79,11 +95,22 @@ func CompatModels(c *gin.Context) {
 		if canvas && category != "all" && category != m.Category {
 			continue
 		}
+		rate, published := rates[m.Model]
+		managed := canvas && m.ServiceID == model.ChannelServiceID && published
+		if canvas && tag != "" && (!managed || !slices.Contains(rate.Tags, tag)) {
+			continue
+		}
 		seen[m.Model] = true
 		item := gin.H{"id": m.Model, "object": "model", "created": m.Metadata.Created, "owned_by": m.OwnedBy, "service_id": m.ServiceID}
 		switch {
 		case canvas:
 			item["type"] = m.Category
+			if managed {
+				item["multiplier"], item["pricing_mode"] = rate.Multiplier, rate.Mode
+				if len(rate.Tags) > 0 {
+					item["tags"] = rate.Tags
+				}
+			}
 			if m.Category == "text" {
 				input := m.InputModalities
 				if len(input) == 0 {

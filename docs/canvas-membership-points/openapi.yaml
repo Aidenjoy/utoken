@@ -424,7 +424,7 @@ paths:
               - earned
               - spent
               - expired
-          description: 默认 earned。spent 可选任务、模型。expired 可选来源。
+          description: 默认 earned。spent、expired 可选任务和模型。expired 还可按来源筛选。
           required: false
           in: query
           example: earned
@@ -459,13 +459,13 @@ paths:
               - text
               - audio
               - batch
-          description: 仅 spent 生效
+          description: spent、expired 可用
           required: false
           in: query
         - name: model
           schema:
             type: string
-          description: 仅 spent，精确匹配，最多 256 字节
+          description: spent、expired 精确匹配，最多 256 字节
           required: false
           in: query
         - name: page
@@ -562,7 +562,7 @@ paths:
               - earned
               - spent
               - expired
-          description: 默认 earned。spent 可选任务、模型。expired 可选来源。
+          description: 默认 earned。spent、expired 可选任务和模型。expired 还可按来源筛选。
           required: false
           in: query
           example: earned
@@ -597,15 +597,21 @@ paths:
               - text
               - audio
               - batch
-          description: 仅 spent 生效
+          description: spent、expired 可用
           required: false
           in: query
         - name: model
           schema:
             type: string
-          description: 仅 spent，精确匹配，最多 256 字节
+          description: spent、expired 精确匹配，最多 256 字节
           required: false
           in: query
+        - name: include_task_detail
+          in: query
+          description: 仅 tab=expired 可传。true 在原 11 列后追加任务详情，普通到期清零时该列留空。
+          schema:
+            type: boolean
+            default: false
         - name: source
           schema:
             type: string
@@ -1184,6 +1190,12 @@ paths:
       security:
         - ModelKey: []
       parameters:
+        - name: tag
+          in: query
+          description: 按当前已发布的模型标签精确筛选，仅保留已授权且符合 type 的受管模型
+          schema:
+            type: string
+            maxLength: 128
         - name: type
           schema:
             type: string
@@ -1396,7 +1408,13 @@ paths:
       summary: 【已开发，可联调】规格倍率
       operationId: getApiCanvasPointsRates
       description: U19。billing_enabled 表示当前为受管渠道且服务端开启积分计费。按模型与规格匹配，再找可识别的像素档位，最后找空规格。缺倍率展示 1。priced 仅表示存在基准价，调用权限查目录，实际计费以受理为准。
-      parameters: []
+      parameters:
+        - name: include_metadata
+          in: query
+          description: 仅显式传入 true 时附带标签、计费方式及模式，兼容仅识别原五字段的宿主
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
           description: 先判断 success
@@ -1451,7 +1469,7 @@ paths:
       operationId: postApiCanvasPointsQuote
       description: >-
         只读试算。传六个原始计量字段，未使用的填零。按 Token 使用 max(输入,500) 加请求中指定的最大输出，以输入单价预扣。按秒缺少时长、0 或 -1 按五秒，输入输出双价只预扣最多 45 秒输出。视频 Token 按对应变体
-        25 万预扣。按张统计参考与生成图。缺分辨率选最高档。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
+        25 万预扣。按张统计参考与生成图。仅视频缺分辨率时按对应变体最高单价预扣。图片与普通 Token 缺规格使用通用价。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
       parameters:
         - name: X-Operation
           schema:
@@ -1523,7 +1541,7 @@ paths:
       description: >-
         受管渠道且具备画布扣分授权时要求 Idempotency-Key。同键同参数复用原请求，不同参数返回 409。预扣不足返回 402。渠道可信用量缺失时待核对。成功时逆序退差或仅按原名单补扣，未付尾差不计收入。按 Token 使用
         max(输入,500) 加请求中指定的最大输出，以输入单价预扣。按秒缺少时长、0 或 -1 按五秒，输入输出双价只预扣最多 45 秒输出。视频 Token 按对应变体 25
-        万预扣。按张统计参考与生成图。缺分辨率选最高档。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
+        万预扣。按张统计参考与生成图。仅视频缺分辨率时按对应变体最高单价预扣。图片与普通 Token 缺规格使用通用价。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
       security:
         - ModelKey: []
       responses:
@@ -1584,7 +1602,7 @@ paths:
                     status: unknown
                     status_url: /v1/tasks/yh_701
         '400':
-          description: invalid_spec
+          description: 规格无效或模型价格未配置
           content:
             application/json:
               schema:
@@ -1612,6 +1630,12 @@ paths:
                       code: invalid_spec
                       type: invalid_request_error
                       message: invalid_spec
+                missing:
+                  value:
+                    error:
+                      code: price_unavailable
+                      message: 模型价格未配置
+                      type: invalid_request_error
                 invalidProject:
                   value:
                     error:
@@ -1802,7 +1826,7 @@ paths:
         '413':
           description: 请求过大
         '422':
-          description: 缺少可信上限、计量规则或所需价格
+          description: 缺少可信上限或计量规则
           content:
             application/json:
               schema:
@@ -1830,12 +1854,6 @@ paths:
                       code: rule_pending
                       type: invalid_request_error
                       message: rule_pending
-                missing:
-                  value:
-                    error:
-                      code: price_unavailable
-                      message: 模型价格未配置
-                      type: invalid_request_error
         '429':
           description: 并发达上限或请求过于频繁。按 Retry-After 退避，网关限流可能无正文。
           content:
@@ -2001,7 +2019,7 @@ paths:
       description: >-
         受管渠道且具备画布扣分授权时要求 Idempotency-Key。同键同参数复用原请求，不同参数返回 409。预扣不足返回 402。渠道可信用量缺失时待核对。成功时逆序退差或仅按原名单补扣，未付尾差不计收入。按 Token 使用
         max(输入,500) 加请求中指定的最大输出，以输入单价预扣。按秒缺少时长、0 或 -1 按五秒，输入输出双价只预扣最多 45 秒输出。视频 Token 按对应变体 25
-        万预扣。按张统计参考与生成图。缺分辨率选最高档。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
+        万预扣。按张统计参考与生成图。仅视频缺分辨率时按对应变体最高单价预扣。图片与普通 Token 缺规格使用通用价。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
       security:
         - ModelKey: []
       responses:
@@ -2052,7 +2070,7 @@ paths:
                     status: unknown
                     status_url: /v1/tasks/yh_701
         '400':
-          description: invalid_spec
+          description: 规格无效或模型价格未配置
           content:
             application/json:
               schema:
@@ -2080,6 +2098,12 @@ paths:
                       code: invalid_spec
                       type: invalid_request_error
                       message: invalid_spec
+                missing:
+                  value:
+                    error:
+                      code: price_unavailable
+                      message: 模型价格未配置
+                      type: invalid_request_error
                 invalidProject:
                   value:
                     error:
@@ -2276,7 +2300,7 @@ paths:
         '413':
           description: 请求过大
         '422':
-          description: 缺少可信上限、计量规则或所需价格
+          description: 缺少可信上限或计量规则
           content:
             application/json:
               schema:
@@ -2304,12 +2328,6 @@ paths:
                       code: rule_pending
                       type: invalid_request_error
                       message: rule_pending
-                missing:
-                  value:
-                    error:
-                      code: price_unavailable
-                      message: 模型价格未配置
-                      type: invalid_request_error
         '429':
           description: 并发达上限或请求过于频繁。按 Retry-After 退避，网关限流可能无正文。
           content:
@@ -3233,7 +3251,7 @@ paths:
       description: >-
         受管渠道且具备画布扣分授权时要求 Idempotency-Key。同键同参数复用原请求，不同参数返回 409。预扣不足返回 402。渠道可信用量缺失时待核对。成功时逆序退差或仅按原名单补扣，未付尾差不计收入。按 Token 使用
         max(输入,500) 加请求中指定的最大输出，以输入单价预扣。按秒缺少时长、0 或 -1 按五秒，输入输出双价只预扣最多 45 秒输出。视频 Token 按对应变体 25
-        万预扣。按张统计参考与生成图。缺分辨率选最高档。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
+        万预扣。按张统计参考与生成图。仅视频缺分辨率时按对应变体最高单价预扣。图片与普通 Token 缺规格使用通用价。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
       security:
         - ModelKey: []
       parameters:
@@ -3356,7 +3374,7 @@ paths:
       description: >-
         受管渠道且具备画布扣分授权时要求 Idempotency-Key。同键同参数复用原请求，不同参数返回 409。预扣不足返回 402。渠道可信用量缺失时待核对。成功时逆序退差或仅按原名单补扣，未付尾差不计收入。按 Token 使用
         max(输入,500) 加请求中指定的最大输出，以输入单价预扣。按秒缺少时长、0 或 -1 按五秒，输入输出双价只预扣最多 45 秒输出。视频 Token 按对应变体 25
-        万预扣。按张统计参考与生成图。缺分辨率选最高档。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
+        万预扣。按张统计参考与生成图。仅视频缺分辨率时按对应变体最高单价预扣。图片与普通 Token 缺规格使用通用价。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
       security:
         - ModelKey: []
       parameters:
@@ -5997,7 +6015,7 @@ components:
           type: string
         spec:
           type: string
-          description: 通用为空串
+          description: 通用为空串。图片可用 1.5k、2k、3k。Token 可按图片尺寸或 8k、16k、24k、48k 音频规格定价。视频使用 480p、720p、1080p、4k，按秒输入输出另支持 4k-hdr。
         unit:
           type: string
           enum:
@@ -6104,6 +6122,18 @@ components:
         - unit
         - priced
       properties:
+        tags:
+          type: array
+          description: include_metadata=true 时提供配置的标签
+          items:
+            type: string
+        billing_method:
+          type: string
+          description: include_metadata=true 时提供配置的计费方式
+        mode:
+          type: string
+          enum: [token, second, second_io, video_token, image]
+          description: include_metadata=true 时返回
         model:
           type: string
         spec:
@@ -6285,6 +6315,17 @@ components:
         - service_id
         - type
       properties:
+        tags:
+          type: array
+          items:
+            type: string
+          description: 受管模型当前已发布的标签，不授予额外模型能力
+        multiplier:
+          type: string
+          description: 受管模型当前配置倍率，同型号各规格共用，任务开始时锁定
+        pricing_mode:
+          type: string
+          enum: [token, second, second_io, video_token, image]
         id:
           type: string
         object:
@@ -6610,6 +6651,21 @@ components:
         detail:
           type: string
           description: 原始获取详情
+        task_type:
+          type: string
+          description: 关联任务类型，非任务清零可省略
+        task_id:
+          type: string
+          description: 关联任务编号
+        project:
+          type: string
+          description: 关联项目名称，可为空
+        model:
+          type: string
+          description: 关联模型标识
+        task_detail:
+          type: string
+          description: 退回后过期的原任务规格与用量摘要。无关联任务或历史摘要缺失时省略。detail 仍为原始获取详情。
         effective_at:
           type: integer
           format: int64
@@ -7759,7 +7815,7 @@ components:
                 status: unknown
                 status_url: /v1/tasks/yh_701
     Generation400:
-      description: invalid_spec
+      description: 规格无效或模型价格未配置
       content:
         application/json:
           schema:
@@ -7771,6 +7827,12 @@ components:
                   code: invalid_spec
                   type: invalid_request_error
                   message: invalid_spec
+            missing:
+              value:
+                error:
+                  code: price_unavailable
+                  message: 模型价格未配置
+                  type: invalid_request_error
             invalidProject:
               value:
                 error:
@@ -7866,7 +7928,7 @@ components:
                   type: invalid_request_error
                   message: result_unavailable
     Generation422:
-      description: 缺少可信上限、计量规则或所需价格
+      description: 缺少可信上限或计量规则
       content:
         application/json:
           schema:
@@ -7878,12 +7940,6 @@ components:
                   code: rule_pending
                   type: invalid_request_error
                   message: rule_pending
-            missing:
-              value:
-                error:
-                  code: price_unavailable
-                  message: 模型价格未配置
-                  type: invalid_request_error
     Generation429:
       description: 并发达上限或请求过于频繁。按 Retry-After 退避，网关限流可能无正文。
       content:

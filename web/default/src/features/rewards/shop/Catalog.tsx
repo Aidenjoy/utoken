@@ -1,5 +1,6 @@
 import { Check, LockKeyhole } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -58,7 +59,7 @@ function PlanBenefits({ offer }: { offer: Offer }) {
         {[
           t('{{tasks}} concurrent tasks', { tasks: offer.concurrency }),
           t('{{gb}} GB cloud storage', { gb: offer.storage_gb }),
-          `${t('Available models')} · ${offer.models.join('、') || t('Not configured')}`,
+          `${t('Available models')} · ${offer.models.join('、') || t('Inherit site permissions')}`,
         ].map((label) => (
           <li key={label} className='flex gap-1.5'>
             <Check
@@ -76,6 +77,13 @@ function PlanBenefits({ offer }: { offer: Offer }) {
 function OfferGrid(props: CatalogProps) {
   const { t } = useTranslation()
   const plans = props.tab === 'plans'
+  const [notice, setNotice] = useState<{ message: string }>()
+  // 同档或降档只解释购买限制，不出报价。快速改点另一档时从最后一次提示重新计时。
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(undefined), 3000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
   const units = {
     year: t('/year'),
     quarter: t('/quarter'),
@@ -206,7 +214,18 @@ function OfferGrid(props: CatalogProps) {
                 className='disabled:text-muted-foreground h-auto min-h-11 w-full whitespace-normal disabled:opacity-100'
                 onClick={() => {
                   if (!blocked) props.onSelect(offer)
-                  else {
+                  else if (
+                    plans &&
+                    props.member?.status === 'active' &&
+                    (current || offer.rank <= (props.member.rank ?? 0))
+                  ) {
+                    setNotice({
+                      message: t(
+                        'Current plan: {{current}}. You cannot purchase {{target}}.',
+                        { current: props.member.name, target: offer.name }
+                      ),
+                    })
+                  } else {
                     toast.info(reason, {
                       duration: 3000,
                       position: 'top-center',
@@ -221,6 +240,17 @@ function OfferGrid(props: CatalogProps) {
           </article>
         )
       })}
+      {plans &&
+        notice &&
+        createPortal(
+          <div
+            role='status'
+            className='bg-foreground text-background pointer-events-none fixed top-1/2 left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-lg px-4 py-3 text-center text-sm font-medium wrap-anywhere shadow-md'
+          >
+            {notice.message}
+          </div>,
+          document.body
+        )}
     </div>
   )
 }

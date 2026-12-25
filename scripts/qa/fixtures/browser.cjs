@@ -15,13 +15,14 @@ async function exercise(browser, user, target, width) {
   page.on('pageerror', err => failures.push(err.message))
   const snap = async name => {
     if (!name.startsWith('failed-')) {
-      for (const close of await page.locator('[data-sonner-toast] [data-close-button]').all()) {
-        if (await close.isVisible()) await close.click({ timeout: 800 }).catch(() => {})
-      }
-      await page.locator('[data-sonner-toast]').first().waitFor({ state: 'hidden' })
+      // 在同一帧关闭整组通知。逐个移动指针会暂停 Sonner 倒计时，移除首条后其余按钮的索引也会改变。
+      await page.locator('[data-sonner-toast] [data-close-button]').evaluateAll(
+        buttons => buttons.forEach(button => button.click())
+      )
+      await page.locator('[data-sonner-toast]:visible').first().waitFor({ state: 'hidden' })
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
     }
-    await page.screenshot({ animations: 'disabled', path: out + '/' + name + '-' + width + '.png' })
+    await page.screenshot({ animations: 'disabled', path: out + '/' + name + '-' + page.viewportSize().width + '.png' })
   }
   const button = name => page.getByRole('button', {name})
   let checkingAuth = width === 1440 && user === 'qa_member'
@@ -127,13 +128,21 @@ async function exercise(browser, user, target, width) {
       await snap('upgrade')
       await dialog.getByRole('button',{name:'取消',exact:true}).click()
       await dialog.waitFor({state:'hidden'})
-      await page.goto(url + '/operation?tab=usage')
-      await page.waitForURL(/forbidden/)
+      await require('./user-browser.cjs')(page, url, snap)
+      await require('./qr-browser.cjs')(page, url, snap, false)
+      for (const tab of ['usage', 'customers']) {
+        await page.goto(url + '/operation?tab=' + tab)
+        await page.waitForURL(/forbidden/)
+      }
     } else {
       await page.getByText('doubao-seedream-5-5', {exact:false}).first().waitFor()
       renderMs = Date.now()-start
       await snap('usage')
       await require('../../../web/default/tests/operation-browser.cjs')(page, url, snap)
+      await require('./user-browser.cjs').verifyGuest(page, url, snap)
+      await require('../../../web/default/tests/products-browser.cjs')(page, url, snap)
+      await require('./qr-browser.cjs')(page, url, snap, true)
+      await require('../../../web/default/tests/directory-browser.cjs')(page, url, snap)
     }
     assert.deepEqual(failures, [])
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)

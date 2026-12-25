@@ -48,7 +48,30 @@ module.exports = async function verifyAuth(page, url, snap) {
     assert.equal(await button.isDisabled(), true)
   }
 
+  // 关闭注册及自用模式只替换本地状态开关，不改服务配置，所有实际表单均请求真实测试实例。
+  for (const flags of [{register_enabled:false}, {self_use_mode_enabled:true}]) {
+    const statusURL = url + '/api/status'
+    await page.route(statusURL,async route=>{
+      const response=await route.fetch({maxRedirects:0})
+      const body=await response.json()
+      Object.assign(body.data,flags)
+      await route.fulfill({response,json:body})
+    })
+    await page.evaluate(()=>localStorage.removeItem('status'))
+    await page.reload()
+    await page.waitForFunction(value=>{
+      const actual=JSON.parse(localStorage.getItem('status')||'{}')
+      return Object.keys(value).every(k=>actual[k]===value[k])
+    },flags,{timeout:8000})
+    await user.waitFor()
+    assert.equal(await signup.count(),0)
+    await page.unroute(statusURL)
+  }
+  await page.evaluate(()=>localStorage.removeItem('status'))
+  await page.reload()
   await user.waitFor()
+  await signup.waitFor()
+  assert.equal(await signup.evaluate(e=>getComputedStyle(e).textDecorationLine),'underline')
   await title(/^(登录|Sign in)$/)
   assert.match(await user.getAttribute('placeholder'), /用户名或电子邮件|Username or email/)
   assert.equal(await submit.isDisabled(), true)
@@ -57,13 +80,21 @@ module.exports = async function verifyAuth(page, url, snap) {
   await pass.fill('invalid-password')
   await toggle(pass)
   if (await consent.isVisible() && !await consent.isChecked()) await consent.click()
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('form button[type=submit]')).backgroundColor==='rgb(0, 0, 0)',null,{timeout:4000})
+  assert.ok(await submit.evaluate(e=>e.firstChild.nodeName.toLowerCase()==='svg'))
+  await pass.clear()
+  await snap('login')
+  await pass.fill('invalid-password')
   const rejected = await post('login', submit, false)
   assert.ok(rejected.message)
   await toast(rejected.message)
   assert.equal(page.url(), login)
   await signup.click()
   await title(/创建.*账户|Create account/)
-  await page.locator('p a[href^="/sign-in"]').first().click()
+  assert.equal(await page.locator('h1').innerText(),'创建一个账户')
+  const back=page.locator('p a[href^="/sign-in"]').first()
+  assert.equal(await back.evaluate(e=>getComputedStyle(e).textDecorationLine),'underline')
+  await back.click()
   await user.waitFor()
   await forgot.click()
   await title(/忘记密码|Forgot password/)
@@ -88,6 +119,7 @@ module.exports = async function verifyAuth(page, url, snap) {
   await code.fill('123456')
   assert.equal(await submit.isDisabled(), true)
 
+  assert.equal(await submit.evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(56, 61, 71)')
   // The isolated server only serves a limited API list. Supply the local agreement text only.
   const agreement = url + '/api/user-agreement'
   const text = '本地隔离验收协议正文'
@@ -110,6 +142,7 @@ module.exports = async function verifyAuth(page, url, snap) {
   await code.fill('12345')
   assert.equal(await submit.isDisabled(), true)
   await code.fill('123456')
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('form button[type=submit]')).backgroundColor==='rgb(0, 0, 0)',null,{timeout:4000})
   await submit.click()
   await fieldError(/两次输入的密码不一致|Passwords don't match/)
   await code.clear()

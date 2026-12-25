@@ -185,7 +185,7 @@ func TestCanvasMembershipHTTP(t *testing.T) {
 	request("POST", "/api/canvas/membership/cancel", `{"plan_id":"standard","expires_at":1}`, member, 409)
 	assert.Contains(t, request("GET", base, "", member, 200).Body.String(), `"total":"100"`)
 	// 步骤6：过期日按原批截止秒过滤，列表和下载只显示本次过期的余量。
-	_, err = model.ApplyPoints(t.Context(), u.Id, u.Id, model.PointCommand{Canvas: true, Action: "debit", RequestKey: "canvas_use_login", Amount: 12, TaskID: "yh_102", TaskType: "image", Model: "demo"})
+	debit, err = model.ApplyPoints(t.Context(), u.Id, u.Id, model.PointCommand{Canvas: true, Action: "debit", RequestKey: "canvas_use_login", Amount: 12, TaskID: "yh_102", TaskType: "image", Model: "demo", Detail: "2K · 输出1张"})
 	require.NoError(t, err)
 	var loginBatch model.PointBatch
 	require.NoError(t, db.Where("user_id=? AND source=?", u.Id, "login").First(&loginBatch).Error)
@@ -208,6 +208,22 @@ func TestCanvasMembershipHTTP(t *testing.T) {
 	assert.Equal(t, []string{time.Unix(at, 0).In(time.FixedZone("UTC+8", 8*3600)).Format(time.DateTime), "login", "每日登录"}, rows[1][:3])
 	assert.Equal(t, []string{"20", "8"}, rows[1][4:6])
 	assert.Contains(t, expired.Body.String(), `"batch_id":"`+rows[1][6]+`"`)
+	assert.NotContains(t, expired.Body.String(), `"task_detail"`)
+	// 到期后退回的分录同时保留原到账事由和任务摘要，旧 CSV 仍按原有列顺序返回。
+	_, err = model.ApplyPoints(t.Context(), u.Id, u.Id, model.PointCommand{Canvas: true, Action: "refund", RequestKey: "canvas_return_login", DebitRecordID: debit.Entry.ID})
+	require.NoError(t, err)
+	returnFilter := filter + "&task_type=image&model=demo"
+	returned := request("GET", base+"/details"+returnFilter, "", member, 200)
+	assert.Contains(t, returned.Body.String(), `"task_detail":"2K · 输出1张"`)
+	assert.Contains(t, returned.Body.String(), `"detail":"每日登录"`)
+	withTask := request("GET", base+"/export"+returnFilter+"&include_task_detail=true", "", member, 200)
+	rows, err = csv.NewReader(strings.NewReader(withTask.Body.String())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Len(t, rows[0], 12)
+	assert.Equal(t, "任务详情", rows[0][11])
+	assert.Equal(t, []string{"yh_102", "demo", "2K · 输出1张"}, rows[1][9:])
+	request("GET", base+"/export?tab=spent&include_task_detail=true", "", member, 400)
 	// 步骤7：账本生成的本人任务使用网页会话查账。另一用户即使持有相同任务号也不得看到扣退。
 	t.Setenv("CANVAS_VIDEO_MAX_TOKENS", "10000")
 	_, err = model.ApplyPoints(t.Context(), u.Id, u.Id, model.PointCommand{Action: "grant", Canvas: true, Source: "register", Amount: 500, ExpiresAt: at + 3600, RequestKey: "video_budget"})

@@ -31,6 +31,7 @@ type CanvasDetail struct {
 	Action         string `json:"action,omitempty"`
 	TaskType       string `json:"task_type,omitempty"`
 	TaskID         string `json:"task_id,omitempty"`
+	TaskDetail     string `json:"task_detail,omitempty"`
 	Project        string `json:"project"`
 	Model          string `json:"model,omitempty"`
 	RecordID       string `json:"record_id,omitempty"`
@@ -64,6 +65,13 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 			return nil, 0, err
 		}
 		columns = "f.id, f.point_batch_id, f.delta, f.expired_return, b.expires_at, b.source, g.create_time, g.detail, g.amount, r.task_type, r.task_id, r.model, r.project"
+		// 旧版过期退回直接沿用任务摘要。新版另写清零凭证，摘要只从本人同批、同任务的退回分录读取。
+		columns += `, CASE WHEN r.task_id <> '' THEN COALESCE(NULLIF(r.detail, ''), (
+			SELECT p.detail FROM point_flow AS x JOIN point_record AS p ON p.id = x.point_record_id
+			WHERE x.point_batch_id = f.point_batch_id AND x.deleted = 0 AND p.user_id = r.user_id
+			AND p.task_id = r.task_id AND p.task_type = r.task_type AND p.model = r.model
+			AND p.action = 'refund' AND p.deleted = 0 ORDER BY p.id DESC LIMIT 1
+		)) END AS task_detail`
 		query = query.Joins("JOIN point_record AS g ON g.id = b.point_record_id AND g.user_id = b.user_id").
 			Where("g.action IN ? AND g.deleted = 0 AND b.expires_at > 0 AND (r.action = ? OR f.expired_return > 0)", []string{"grant", "refund"}, "expire")
 		if q.Source != "" {
@@ -104,7 +112,7 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 	// 步骤2：按分录分页，已过期的冲正仍显示退回量和原到期时间，净可用量不增加。
 	var rows []struct {
 		ID, PointBatchID, PointRecordID, DebitRecordID, Delta, ExpiredReturn, ExpiresAt, Amount int64
-		Source, Action, TaskID, TaskType, Project, Model, Detail                                string
+		Source, Action, TaskID, TaskType, Project, Model, Detail, TaskDetail                    string
 		CreateTime                                                                              time.Time
 	}
 	if q.Tab != "expired" {
@@ -126,6 +134,7 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 			d.Source, d.EffectiveAt, d.Time, d.ExpiresAt = row.Source, d.Time, row.ExpiresAt, 0
 			d.OriginalPoints = strconv.FormatInt(row.Amount, 10)
 			d.TaskType, d.TaskID, d.Project, d.Model = row.TaskType, row.TaskID, row.Project, row.Model
+			d.TaskDetail = row.TaskDetail
 			points = row.ExpiredReturn - row.Delta
 		case "spent":
 			d.RecordID = strconv.FormatInt(row.PointRecordID, 10)

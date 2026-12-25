@@ -217,7 +217,7 @@ export function UserAuthForm({
         {passwordLoginEnabled && (
           <Button
             type='submit'
-            className='pl-auth__primary group mt-1'
+            className='pl-auth__primary pl-auth__account-submit group mt-1'
             disabled={
               !form.watch('username').trim() ||
               !form.watch('password') ||
@@ -226,7 +226,6 @@ export function UserAuthForm({
             }
             aria-busy={isLoading}
           >
-            {t('Sign in')}
             {isLoading ? (
               <Loader2 aria-hidden className='animate-spin' />
             ) : (
@@ -235,6 +234,7 @@ export function UserAuthForm({
                 className='size-[18px] motion-safe:transition-transform motion-safe:group-hover:translate-x-1 rtl:rotate-180'
               />
             )}
+            {t('Sign in')}
           </Button>
         )}
       </form>

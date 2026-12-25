@@ -44,6 +44,12 @@ type Review = { next: Access; remove: boolean; name: string }
 const permissions = [...new Set(Object.values(scopes))].flatMap((k) =>
   ['accounts', 'usage'].includes(k) ? [k] : [k, `${k}.write`]
 )
+// 来源类型与流水写入约定固定，不能通过删除父字典或改类型绕开子项保护。
+const sourceTypes = new Set([
+  'Arrival Source',
+  'Consume Source',
+  'Expire Source',
+])
 
 // 角色、菜单、字典使用同一服务端版本。提交失败保留修改，不重复应用旧版本。
 export function AccessEditor(props: { uid: number; writable: boolean }) {
@@ -107,9 +113,7 @@ export function AccessEditor(props: { uid: number; writable: boolean }) {
   const rows = parent
     ? parent.items
     : data[group as keyof Pick<Access, 'roles' | 'menus' | 'dictionaries'>]
-  const fixed = (type: string) =>
-    ['Arrival Source', 'Consume Source', 'Expire Source'].includes(type)
-  const locked = !!parent && fixed(parent.type)
+  const locked = !!parent && sourceTypes.has(parent.type)
   const error = isAxiosError(save.error)
     ? save.error.response?.data?.message
     : save.error?.message
@@ -147,37 +151,32 @@ export function AccessEditor(props: { uid: number; writable: boolean }) {
         : { ...data, [section]: items }
     confirm({ next, remove, name: 'value' in item ? item.value : item.name })
   }
-  return (
-    <>
-      <div className='mb-4 flex flex-wrap gap-2'>
-        {(['roles', 'menus', 'dictionaries'] as const).map((k) => (
-          <Button
-            key={k}
-            variant={group === k ? 'default' : 'outline'}
-            onClick={() => select(k)}
-          >
-            {titles[k]}
-          </Button>
-        ))}
-      </div>
-      {table(
-        group,
-        data[group as 'roles' | 'menus' | 'dictionaries'] ?? [],
-        false
-      )}
-      {parent && (
-        <RecordDialog
-          title={`${parent.name} · ${titles.items}`}
-          close={() => open(undefined)}
-        >
-          {table('items', parent.items ?? [], locked)}
-        </RecordDialog>
-      )}
-      {editing && current === 'roles' && editing.row && !editing.permissions ? (
+  // 子项编辑和二次确认置于对应父弹窗内，Escape 只关闭最上层，保留列表与草稿。
+  const approval = review && (
+    <OperationDialog
+      title={
+        review.remove ? t('Confirm deletion') : t('Publish these changes?')
+      }
+      confirmLabel={review.remove ? t('Delete') : t('Confirm')}
+      rows={[{ label: titles[current], value: review.name }]}
+      destructive={review.remove}
+      busy={save.isPending}
+      error={save.isError ? requestError : undefined}
+      onCancel={() => {
+        save.reset()
+        confirm(undefined)
+      }}
+      onConfirm={() => save.mutate(review.next)}
+    />
+  )
+  let editor = approval
+  if (editing) {
+    editor =
+      current === 'roles' && editing.row && !editing.permissions ? (
         <Sheet
           open
           onOpenChange={(open) => {
-            if (!open) edit(undefined)
+            if (!open && !review) edit(undefined)
           }}
         >
           <SheetContent
@@ -197,40 +196,57 @@ export function AccessEditor(props: { uid: number; writable: boolean }) {
                 onSubmit={(item) => prepare('roles', data.roles, item)}
               />
             </div>
+            {approval}
           </SheetContent>
         </Sheet>
       ) : (
-        editing && (
-          <RecordDialog
-            title={`${titles[current]} · ${editing.row ? t('Edit') : t('Add')}`}
-            close={() => edit(undefined)}
-          >
-            <AccessForm
-              group={current}
-              row={editing.row}
-              permissions={editing.permissions}
-              locked={locked}
-              onSubmit={(item) => prepare(current, rows ?? [], item)}
-            />
-          </RecordDialog>
-        )
-      )}
-      {review && (
-        <OperationDialog
-          title={
-            review.remove ? t('Confirm deletion') : t('Publish these changes?')
-          }
-          confirmLabel={review.remove ? t('Delete') : t('Confirm')}
-          rows={[{ label: titles[current], value: review.name }]}
-          destructive={review.remove}
-          busy={save.isPending}
-          error={save.isError ? requestError : undefined}
-          onCancel={() => {
-            save.reset()
-            confirm(undefined)
+        <RecordDialog
+          title={`${titles[current]} · ${editing.row ? t('Edit') : t('Add')}`}
+          close={() => {
+            if (!review) edit(undefined)
           }}
-          onConfirm={() => save.mutate(review.next)}
-        />
+        >
+          <AccessForm
+            group={current}
+            row={editing.row}
+            permissions={editing.permissions}
+            locked={locked}
+            onSubmit={(item) => prepare(current, rows ?? [], item)}
+          />
+          {approval}
+        </RecordDialog>
+      )
+  }
+  return (
+    <>
+      <div className='mb-4 flex flex-wrap gap-2'>
+        {(['roles', 'menus', 'dictionaries'] as const).map((k) => (
+          <Button
+            key={k}
+            variant={group === k ? 'default' : 'outline'}
+            onClick={() => select(k)}
+          >
+            {titles[k]}
+          </Button>
+        ))}
+      </div>
+      {table(
+        group,
+        data[group as 'roles' | 'menus' | 'dictionaries'] ?? [],
+        false
+      )}
+      {parent ? (
+        <RecordDialog
+          title={`${parent.name} · ${titles.items}`}
+          close={() => {
+            if (!editing && !review) open(undefined)
+          }}
+        >
+          {table('items', parent.items ?? [], locked)}
+          {editor}
+        </RecordDialog>
+      ) : (
+        editor
       )}
     </>
   )
@@ -330,7 +346,7 @@ function AccessTable(props: {
                   {t('Permissions')}
                 </Button>
               )}
-              {!props.fixed && (
+              {!props.fixed && !('items' in r && sourceTypes.has(r.type)) && (
                 <Button
                   size='sm'
                   variant='ghost'
@@ -382,6 +398,7 @@ function AccessTable(props: {
       <Rows
         items={filtered.slice((current - 1) * size, current * size)}
         columns={columns}
+        empty={props.group === 'items' ? t('No data') : undefined}
       />
       <Pager total={filtered.length} page={current} turn={turn} />
     </section>
@@ -487,6 +504,7 @@ function AccessForm(props: {
           label={t('Type')}
           name='type'
           required
+          readOnly={!!dict && sourceTypes.has(dict.type)}
           defaultValue={dict?.type}
         />
       )}

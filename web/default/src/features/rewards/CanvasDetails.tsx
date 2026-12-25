@@ -48,6 +48,7 @@ type Detail = {
   action?: 'debit' | 'refund'
   task_id?: string
   task_type?: string
+  task_detail?: string
   model?: string
   project?: string
   record_id?: string
@@ -181,11 +182,12 @@ function Records({ tab }: { tab: Tab }) {
         }
       ),
   })
+  // 过期记录的任务摘要是新增导出列，旧客户端未传参数时仍获得原列序。
   async function download() {
     setDownloading(true)
     try {
       const { data } = await api.get<Blob>('/api/canvas/points/export', {
-        params: filters,
+        params: expired ? { ...filters, include_task_detail: true } : filters,
         responseType: 'blob',
         skipErrorHandler: true,
       })
@@ -412,7 +414,7 @@ function PointRecordsTable({
         t('Effective at'),
         expired ? t('Original points') : t('Expires at'),
         ...(expired
-          ? [t('Task type'), t('Project name'), t('Model'), t('Task ID')]
+          ? [t('Task type'), t('Project name'), t('Task details'), t('Task ID')]
           : []),
         expired ? t('Expired points') : t('Points received'),
       ]
@@ -441,15 +443,19 @@ function PointRecordsTable({
               ? d.expires_at - 1
               : d.expires_at
           const expiry = expiresAt ? canvasTime(expiresAt) : t('Ops permanent')
+          const summary = spent ? d.detail : d.task_detail
+          const taskDetails = (d.model || summary) && (
+            <div key='spec'>
+              {d.model}
+              {summary && <p>{summary}</p>}
+            </div>
+          )
           const cells = spent
             ? [
                 canvasTime(d.time),
                 tasks[d.task_type ?? ''] || d.task_type,
                 d.project,
-                <div key='spec'>
-                  {d.model}
-                  <p>{d.detail}</p>
-                </div>,
+                taskDetails,
                 /^yh_[0-9]+$/.test(id) ? (
                   <button
                     type='button'
@@ -476,7 +482,7 @@ function PointRecordsTable({
                   ? [
                       tasks[d.task_type ?? ''] ?? d.task_type,
                       d.project,
-                      d.model,
+                      taskDetails,
                       d.task_id,
                     ]
                   : []),

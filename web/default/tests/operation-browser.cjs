@@ -135,6 +135,18 @@ module.exports = async function verifyCanvasManagement(page, origin, snap) {
   await page.getByText('QA 测试标签', { exact: true }).waitFor()
 
   await manage('pricing')
+  const searchBox = page.getByPlaceholder('搜索模型...')
+  const models = page.locator('table tbody tr')
+  await button('添加模型').waitFor()
+  await models.first().waitFor()
+  assert.equal(await models.count(), 20)
+  await page.getByText('共 46 条', { exact: true }).waitFor()
+  await button('下一页').click()
+  await page.getByText('2 / 3', { exact: true }).waitFor()
+  await searchBox.fill('glm-5.4')
+  await page.getByText('1 / 1', { exact: true }).waitFor()
+  await page.getByText('glm-5.4', { exact: true }).waitFor()
+  await searchBox.clear()
   await button('添加模型').click()
   await dialog.getByText('QA 测试标签', { exact: true }).waitFor()
   const name = dialog.getByPlaceholder('gpt-4')
@@ -142,9 +154,27 @@ module.exports = async function verifyCanvasManagement(page, origin, snap) {
   assert.equal(await name.getAttribute('required'), '')
   assert.equal(await multiplier.getAttribute('required'), '')
   assert.equal(await multiplier.inputValue(), '1')
-  await name.fill('qa-ui-model')
+  await name.fill('glm-5.4')
   await button('保存模型价格').click()
-  await dialog.getByRole('alert').filter({ hasText: '请检查价格' }).waitFor()
+  await dialog
+    .getByRole('alert')
+    .filter({ hasText: '该模型 ID 已存在' })
+    .waitFor()
+  await dialog.getByText('请填写 API 请求中使用的确切模型标识符。').waitFor()
+  await name.fill('qa-ui-model')
+  await dialog
+    .getByRole('checkbox', { name: 'QA 测试标签', exact: true })
+    .check()
+  await dialog.getByRole('checkbox', { name: '音频模型', exact: true }).check()
+  await dialog
+    .getByRole('combobox', { name: '计费方式' })
+    .selectOption('按量计费')
+  await button('保存模型价格').click()
+  await dialog
+    .getByRole('alert')
+    .filter({ hasText: /通用价.*请输入大于零/ })
+    .waitFor()
+  assert.equal(await page.evaluate(() => document.activeElement.id), '-input')
   await multiplier.fill('0')
   await button('保存模型价格').click()
   await dialog.getByRole('alert').filter({ hasText: '请输入大于零' }).waitFor()
@@ -197,10 +227,63 @@ module.exports = async function verifyCanvasManagement(page, origin, snap) {
   await button('按 Token').click()
   assert.equal(await dialog.locator('input[id="-input"]').inputValue(), '')
   await dialog.locator('input[id="-input"]').fill('1.235')
+  const spec = dialog.getByRole('combobox', { name: /按规格设置单价/ })
+  await spec.selectOption('16k')
+  // 未通过校验的规格切回通用价后仍能定位，且不会错误标为已完成。
+  await dialog.locator('input[id="16k-input"]').fill('0')
+  await spec.selectOption('')
+  await spec
+    .locator('option[value="16k"]')
+    .filter({ hasText: '价格有误' })
+    .waitFor({ state: 'attached' })
+  await button('保存模型价格').click()
+  await dialog
+    .getByRole('alert')
+    .filter({ hasText: /16K.*请输入大于零/ })
+    .waitFor()
+  assert.equal(await spec.inputValue(), '16k')
+  assert.equal(
+    await page.evaluate(() => document.activeElement.id),
+    '16k-input'
+  )
+  await snap('pricing-error')
+  await dialog.locator('input[id="16k-input"]').fill('1.9')
+  await snap('pricing-audio')
   await button('保存模型价格').click()
   await confirm('pricing', '确认发布')
   await page.getByText('qa-ui-model', { exact: true }).waitFor()
+  const first = await models.first().innerText()
+  for (const value of [
+    'qa-ui-model',
+    '音频模型',
+    'QA 测试标签',
+    '按量计费',
+    '1.2×',
+    '按 Token',
+  ]) {
+    assert.ok(first.includes(value), value)
+  }
+  await button('重置价格').waitFor()
+  for (const [label, value, title] of [
+    ['标签', 'QA 测试标签', '+ 标签'],
+    ['计费方式', '按量计费', '+ 计费方式'],
+    ['计费倍率', '1.2', '+ 倍率'],
+    ['定价模式', 'token', '+ 模式'],
+  ]) {
+    const filter = page.getByRole('combobox', { name: label, exact: true })
+    assert.equal(await filter.locator('option').first().textContent(), title)
+    await filter.selectOption(value)
+  }
+  assert.equal(await models.count(), 1)
+  await models.first().getByText('qa-ui-model', { exact: true }).waitFor()
+  await snap('pricing-combined')
   await button('编辑 qa-ui-model').click()
+  await spec.selectOption('16k')
+  assert.equal(
+    await dialog.locator('input[id="16k-input"]').inputValue(),
+    '1.9'
+  )
+  await spec.selectOption('')
   assert.equal(await dialog.locator('input[id="-input"]').inputValue(), '1.235')
   await dialog.locator('input[id="-input"]').fill('1.245')
   await button('保存模型价格').click()

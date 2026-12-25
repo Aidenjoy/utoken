@@ -21,8 +21,19 @@ import (
 	"gorm.io/gorm"
 )
 
-// TestCanvasPriceRelay 验证实际兼容协议、授权令牌、本地渠道、任务重查和 SQLite 账本的闭环。
-func TestCanvasPriceRelay(t *testing.T) {
+// canvasRelayFixture 独立保存每个用例的受管渠道响应、请求凭据与模拟调用计数。
+type canvasRelayFixture struct {
+	db                    *gorm.DB
+	user, admin           *model.User
+	calls, polls          atomic.Int32
+	terminal, imageResult atomic.Value
+	auth, project         string
+	request               func(path, key, body string, want int) *httptest.ResponseRecorder
+}
+
+// newCanvasRelayFixture 创建仅指向本机的模拟渠道及临时账本，账号从零余额开始。
+func newCanvasRelayFixture(t *testing.T) *canvasRelayFixture {
+	t.Helper()
 	ctx := t.Context()
 	db, err := gorm.Open(sqlite.Open(t.TempDir()+"/pricing.db"), &gorm.Config{})
 	require.NoError(t, err)
@@ -48,33 +59,33 @@ func TestCanvasPriceRelay(t *testing.T) {
 	require.NoError(t, model.ImportCompatCredential(model.CompatCredential{Kind: "api", Digest: model.CompatDigest("test-model"), UserID: user.Id, TokenID: &token, ExpiresAt: time.Now().Unix() + 3600, AllowPoints: true}))
 
 	// 步骤1：仅把模型目录和生成协议指向本机，所有请求都经过项目现有的凭证、授权和渠道解析。
-	var calls, polls atomic.Int32
-	var terminal atomic.Value
-	terminal.Store(`{"id":"task123","status":"expired"}`)
+	f := &canvasRelayFixture{db: db, user: user, admin: &admin, auth: "Bearer sk-test-model"}
+	f.terminal.Store(`{"id":"task123","status":"expired"}`)
+	f.imageResult.Store(`{"data":[{"url":"https://example.invalid/test.png"}]}`)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Empty(t, r.Header.Get("X-Canvas-Project"))
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/models":
-			fmt.Fprint(w, `{"data":[{"id":"doubao-seedream-5-5","type":"image"},{"id":"doubao-seedance-2.0","type":"video"},{"id":"glm-5.4","type":"text"}]}`)
+			fmt.Fprint(w, `{"data":[{"id":"doubao-seedream-5-5","type":"image"},{"id":"doubao-seedance-2.0","type":"video"},{"id":"glm-5.4","type":"text"},{"id":"qa-unpriced","type":"text"}]}`)
 		case "/v1/chat/completions":
 			fmt.Fprint(w, `{"choices":[{"message":{"content":"OK"}}]}`)
 		case "/v1/images/generations":
-			calls.Add(1)
-			fmt.Fprint(w, `{"data":[{"url":"https://example.invalid/test.png"}]}`)
+			f.calls.Add(1)
+			fmt.Fprint(w, f.imageResult.Load())
 		case "/api/video/channel":
 			fmt.Fprint(w, `{"success":true,"message":"","data":{"model":"doubao-seedance-2.0","channel_id":1,"channel_name":"test","channel_type":63,"source":"preview","binding_required":true,"asset_upload_enabled":true}}`)
 		case "/api/v3/contents/generations/tasks":
-			calls.Add(1)
+			f.calls.Add(1)
 			fmt.Fprint(w, `{"id":"task123"}`)
 		case "/api/v3/contents/generations/tasks/task123":
-			polls.Add(1)
-			fmt.Fprint(w, terminal.Load())
+			f.polls.Add(1)
+			fmt.Fprint(w, f.terminal.Load())
 		default:
 			http.NotFound(w, r)
 		}
 	}))
-	defer upstream.Close()
+	t.Cleanup(upstream.Close)
 	cfg := model.ChannelChange{ChannelFields: model.ChannelFields{Name: "test", Enabled: true, BaseURL: upstream.URL}, Key: "test-shared-key", Reason: "test", Confirm: true, RequestID: "test_channel"}
 	channel, err := model.ChangeChannel(ctx, &admin, "save", cfg)
 	require.NoError(t, err)
@@ -88,9 +99,7 @@ func TestCanvasPriceRelay(t *testing.T) {
 	app.POST("/v1/images/generations", middleware.CompatTokenAuth(), CompatRelay)
 	app.POST("/v1/video/generations", middleware.CompatTokenAuth(), CompatRelay)
 	app.GET("/v1/tasks/:id", middleware.CompatTokenAuth(), CompatTask)
-	auth := "Bearer sk-test-model"
-	project := ""
-	request := func(path, key, body string, want int) *httptest.ResponseRecorder {
+	f.request = func(path, key, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		method := "POST"
 		if body == "" {
@@ -98,9 +107,9 @@ func TestCanvasPriceRelay(t *testing.T) {
 		}
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Authorization", auth)
-		if project != "" {
-			r.Header.Set("X-Canvas-Project", project)
+		r.Header.Set("Authorization", f.auth)
+		if f.project != "" {
+			r.Header.Set("X-Canvas-Project", f.project)
 		}
 		if key != "" {
 			r.Header.Set("Idempotency-Key", key)
@@ -110,29 +119,43 @@ func TestCanvasPriceRelay(t *testing.T) {
 		require.Equal(t, want, w.Code, w.Body.String())
 		return w
 	}
+	return f
+}
+
+// TestCanvasPriceRelay 验证实际兼容协议、授权令牌、本地渠道、任务重查和 SQLite 账本的闭环。
+func TestCanvasPriceRelay(t *testing.T) {
+	ctx := t.Context()
+	f := newCanvasRelayFixture(t)
+	db, user, admin := f.db, f.user, f.admin
+	calls, polls, terminal, request := &f.calls, &f.polls, &f.terminal, f.request
 	// 步骤2：缺键、超额和歧义数量不能穿透上游；同键回放本地结果。
 	const path = "/v1/images/generations"
 	const body = `{"model":"doubao-seedream-5-5","size":"2K","prompt":"test","n":1}`
-	request("/v1/modelsinfo/canvas?type=image", "", "", 200)
+	catalog := request("/v1/modelsinfo/canvas?type=image&tag="+url.QueryEscape("图片模型"), "", "", 200)
+	assert.Contains(t, catalog.Body.String(), "doubao-seedream-5-5")
+	assert.Contains(t, catalog.Body.String(), `"multiplier":"1"`)
+	assert.NotContains(t, catalog.Body.String(), "glm-5.4")
+	other := request("/v1/modelsinfo/canvas?type=image&tag="+url.QueryEscape("语言模型"), "", "", 200)
+	assert.NotContains(t, other.Body.String(), "doubao-seedream-5-5")
 	request("/v1/chat/completions", "", `{"model":"glm-5.4","messages":[{"role":"user","content":"ok"}]}`, 400)
 	request(path, "", body, 400)
 	request(path, "one", body, 402)
-	_, err = model.ApplyPoints(ctx, user.Id, user.Id, model.PointCommand{Canvas: true, Action: "grant", Source: "register", RequestKey: "register", Amount: 2000, ExpiresAt: time.Now().Unix() + 3600})
+	_, err := model.ApplyPoints(ctx, user.Id, user.Id, model.PointCommand{Canvas: true, Action: "grant", Source: "register", RequestKey: "register", Amount: 2000, ExpiresAt: time.Now().Unix() + 3600})
 	require.NoError(t, err)
 	request(path, "bad", strings.Replace(body, `"n":1`, `"parameters":{"n":2}`, 1), 400)
 	request(path, "many", strings.Replace(body, `"n":1`, `"n":999999`, 1), 400)
-	project = "bad%0Dname"
+	f.project = "bad%0Dname"
 	request(path, "one", body, 400)
-	project = url.PathEscape("样片 A+B")
+	f.project = url.PathEscape("样片 A+B")
 	result := request(path, "one", body, 200)
 	id := result.Header().Get("X-Task-Id")
 	require.NotZero(t, taskNumber(id))
 	replay := request(path, "one", body, 200)
 	assert.Equal(t, id, replay.Header().Get("X-Task-Id"))
 	request(path, "one", strings.Replace(body, "test", "changed", 1), 409)
-	project = "other"
+	f.project = "other"
 	request(path, "one", body, 409)
-	project = ""
+	f.project = ""
 	spent, _, err := model.CanvasDetails(ctx, user.Id, model.CanvasDetailQuery{Tab: "spent"})
 	require.NoError(t, err)
 	require.Len(t, spent, 1)
@@ -195,6 +218,9 @@ func TestCanvasPriceRelay(t *testing.T) {
 	require.NoError(t, err)
 	for i := range prices.Items {
 		p := &prices.Items[i]
+		if p.Model == "doubao-seedream-5-5" {
+			p.Tags = []string{"语言模型"}
+		}
 		if p.Model == "doubao-seedance-2.0" {
 			value := "0.6"
 			p.Mode = "second"
@@ -203,6 +229,28 @@ func TestCanvasPriceRelay(t *testing.T) {
 	}
 	_, err = model.SaveCanvasPricing(ctx, admin.Id, prices)
 	require.NoError(t, err)
+	// 同一凭证立即按新标签筛选，标签不能把图片模型变成文本协议。
+	oldTag := request("/v1/modelsinfo/canvas?type=image&tag="+url.QueryEscape("图片模型"), "", "", 200)
+	assert.NotContains(t, oldTag.Body.String(), "doubao-seedream-5-5")
+	newTag := request("/v1/modelsinfo/canvas?type=image&tag="+url.QueryEscape("语言模型"), "", "", 200)
+	var directory struct {
+		Data []struct {
+			ID, Type string
+			Tags     []string
+		}
+	}
+	require.NoError(t, common.Unmarshal(newTag.Body.Bytes(), &directory))
+	require.Len(t, directory.Data, 1)
+	assert.Equal(t, "doubao-seedream-5-5", directory.Data[0].ID)
+	assert.Equal(t, "image", directory.Data[0].Type)
+	assert.Equal(t, []string{"语言模型"}, directory.Data[0].Tags)
+	textOnly := request("/v1/modelsinfo/canvas?type=text&tag="+url.QueryEscape("语言模型"), "", "", 200)
+	assert.NotContains(t, textOnly.Body.String(), "doubao-seedream-5-5")
+	assert.Contains(t, textOnly.Body.String(), "glm-5.4")
+	// 同步来的新型号没有基准价，不能阻止保存其他型号，也不能被误标成已有报价。
+	rates, err := model.ReadCanvasRates(ctx)
+	require.NoError(t, err)
+	assert.Contains(t, rates.Items, model.CanvasRate{Model: "qa-unpriced", Unit: "million_tokens", Mode: "token", Multiplier: "1", Priced: false})
 	submit := request(video, "video", payload, 200)
 	videoID := submit.Header().Get("X-Task-Id")
 	require.NotZero(t, taskNumber(videoID))
@@ -238,7 +286,7 @@ func TestCanvasPriceRelay(t *testing.T) {
 	// 步骤5：未授权积分的旧令牌在受管计费开启时不能通过省略项目名绕过扣费。关闭后沿用独立旧协议。
 	legacyToken := 7002
 	require.NoError(t, model.ImportCompatCredential(model.CompatCredential{Kind: "api", Digest: model.CompatDigest("legacy"), UserID: user.Id, TokenID: &legacyToken, ExpiresAt: time.Now().Unix() + 3600}))
-	auth = "Bearer sk-legacy"
+	f.auth = "Bearer sk-legacy"
 	before := calls.Load()
 	request(path, "", body, 403)
 	request(path, "legacy_key", body, 403)
@@ -248,4 +296,68 @@ func TestCanvasPriceRelay(t *testing.T) {
 	require.NotZero(t, unmetered)
 	_, err = model.ReadCanvasCharge(ctx, user.Id, unmetered)
 	require.ErrorIs(t, err, model.ErrCanvasNotFound)
+}
+
+// TestCanvasRelayMeterEvidence 验证图片缺项不退款、明确失败可退款，视频矛盾计量需等同一任务补齐。
+func TestCanvasRelayMeterEvidence(t *testing.T) {
+	f := newCanvasRelayFixture(t)
+	ctx, uid := t.Context(), f.user.Id
+	_, err := model.ApplyPoints(ctx, uid, uid, model.PointCommand{Canvas: true, Action: "grant", Source: "register", RequestKey: "register", Amount: 500, ExpiresAt: time.Now().Unix() + 3600})
+	require.NoError(t, err)
+	// 步骤1：单图沿用渠道错误协议，多图仅在所有图片已知或整单明确失败时结算。
+	const path = "/v1/images/generations"
+	for _, tc := range []struct {
+		key, result, status string
+		count, code         int
+		charged, returned   int64
+	}{
+		{"short_failure", `{"data":[{"error":"failed"}]}`, "review", 2, 502, 0, 0},
+		{"short_success", `{"data":[{"url":"https://example.invalid/ok"}]}`, "review", 2, 502, 0, 0},
+		{"single_failure", `{"data":[{"error":"failed"}]}`, "refunded", 1, 502, 0, 7},
+		{"batch_failure", `{"success":false,"data":[{"error":"failed"}]}`, "refunded", 2, 502, 0, 14},
+		{"mixed", `{"data":[{"error":"failed"},{"url":"https://example.invalid/ok"}]}`, "partial", 2, 200, 7, 7},
+	} {
+		f.imageResult.Store(tc.result)
+		body := fmt.Sprintf(`{"model":"doubao-seedream-5-5","size":"2K","prompt":"test","n":%d}`, tc.count)
+		id := f.request(path, tc.key, body, tc.code).Header().Get("X-Task-Id")
+		if tc.status == "review" {
+			before := f.calls.Load()
+			assert.Equal(t, id, f.request(path, tc.key, body, 202).Header().Get("X-Task-Id"))
+			assert.Equal(t, before, f.calls.Load())
+			logs, err := model.ListCanvasUsage(ctx, model.CanvasAdminFilter{RequestID: id, Page: 1, PageSize: 20})
+			require.NoError(t, err)
+			assert.Zero(t, logs.Total)
+		}
+		charge, err := model.ReadCanvasCharge(ctx, uid, taskNumber(id))
+		require.NoError(t, err, tc.key)
+		assert.Equal(t, tc.status, charge.Status, tc.key)
+		assert.Equal(t, tc.charged, charge.ChargedPoints, tc.key)
+		assert.Equal(t, tc.returned, charge.ReturnedPoints, tc.key)
+	}
+	// 步骤2：按秒双价的终态中，任一方向的时长冲突都应保留预扣，不得按某一份计量直接结算。
+	prices, err := model.ReadCanvasPricing(ctx)
+	require.NoError(t, err)
+	input, output := "0.3", "0.6"
+	prices.Replace = true
+	prices.Items = []model.CanvasPrice{{Model: "doubao-seedance-2.0", Mode: "second_io", Spec: "720p", Unit: "second", Input: &input, Output: &output, Multiplier: "1"}}
+	_, err = model.SaveCanvasPricing(ctx, f.admin.Id, prices)
+	require.NoError(t, err)
+	const payload = `{"model":"doubao-seedance-2.0","duration":5,"prompt":"test","resolution":"720p"}`
+	id := f.request("/v1/video/generations", "duration", payload, 200).Header().Get("X-Task-Id")
+	const result = `{"id":"task123","status":"succeeded","resolution":"720p","content":{"video_url":"https://example.invalid/test.mp4"},"duration":5,"input_duration":0,"usage":`
+	for _, usage := range []string{`{"output_seconds":6,"input_seconds":0}`, `{"output_seconds":5,"input_seconds":1}`} {
+		f.terminal.Store(result + usage + "}")
+		f.request("/v1/tasks/"+id, "", "", 503)
+		held, err := model.ReadCanvasCharge(ctx, uid, taskNumber(id))
+		require.NoError(t, err)
+		assert.Equal(t, "review", held.Status)
+		assert.Zero(t, held.ChargedPoints)
+		assert.Zero(t, held.ReturnedPoints)
+	}
+	f.terminal.Store(result + `{"output_seconds":5,"input_seconds":0}}`)
+	f.request("/v1/tasks/"+id, "", "", 200)
+	charge, err := model.ReadCanvasCharge(ctx, uid, taskNumber(id))
+	require.NoError(t, err)
+	assert.Equal(t, "settled", charge.Status)
+	assert.EqualValues(t, 94, charge.ChargedPoints)
 }

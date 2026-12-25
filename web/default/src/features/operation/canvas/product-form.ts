@@ -1,6 +1,8 @@
 import type { TFunction } from 'i18next'
 import { z } from 'zod'
 
+import { formatCanvasYuan } from '@/lib/canvas-money'
+
 import type { OperationRow } from '../OperationDialog'
 import {
   cycles,
@@ -24,6 +26,15 @@ function priceUnits(amount: string): bigint {
 function cents(amount: string): number {
   const result = (priceUnits(amount) + 500000n) / 1000000n
   return result <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(result) : 0
+}
+
+// 原价和现价的小数部分都参与计算，避免先把两项各自舍入到分导致立省金额相差一分。
+export function tierDiscount(price: string, original: string): string {
+  if (!productAmount.test(price) || !productAmount.test(original)) return '—'
+  return formatCanvasYuan(
+    String(priceUnits(original) - priceUnits(price)),
+    100000000
+  )
 }
 
 // 仅在分位不足时附带十进制原文，兼容旧订单和无需续费的商品。
@@ -178,7 +189,7 @@ export function periodDefaults(rows: Product[], cycle: Cycle) {
 
 // 保持全表原顺序，只替换目标档内同周期的行。新增时保留全表其余商品。
 export function replaceTier(items: Product[], tier: Product[]): Product[] {
-  if (!items.some((item) => item.id === tier[0].id)) return [...items, ...tier]
+  if (!items.some((item) => item.id === tier[0].id)) return [...tier, ...items]
   return items.map(
     (item) =>
       tier.find((row) => row.id === item.id && row.cycle === item.cycle) ?? item

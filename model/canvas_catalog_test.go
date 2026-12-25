@@ -132,3 +132,85 @@ func TestCanvasHistoricUnitMigration(t *testing.T) {
 		assert.Equal(t, "1.84000000", rows.Items[1].Amount)
 	}
 }
+
+// TestCanvasSpecificationRates 管理端发布后，宿主读取新倍率。多规格单价按精确档位、像素档、通用价顺序匹配。
+func TestCanvasSpecificationRates(t *testing.T) {
+	uid, now := canvasLedgerFixture(t)
+	ctx := t.Context()
+	require.NoError(t, prepareTables(&Option{}))
+	root := User{Username: "spec_owner", Role: common.RoleRootUser}
+	require.NoError(t, root.Insert())
+	require.NoError(t, grantCanvasGift(DB, uid, true, *now))
+	pricing, err := ReadCanvasPricing(ctx)
+	require.NoError(t, err)
+	pricing.Replace = true
+	pricing.Items = []CanvasPrice{}
+	for spec, value := range map[string]string{"": "0.04", "1.5k": "0.05", "2k": "0.06", "3k": "0.09"} {
+		pricing.Items = append(pricing.Items, CanvasPrice{Model: "qa-image", Spec: spec, Output: &value, Mode: "image", Unit: "image", Multiplier: "1.5", Tags: []string{"图片模型", "测试"}, BillingMethod: "按张计费"})
+	}
+	for spec, value := range map[string]string{"8k": "20", "16k": "40", "24k": "60", "48k": "100"} {
+		pricing.Items = append(pricing.Items, CanvasPrice{Model: "qa-audio", Spec: spec, Input: &value, Mode: "token", Unit: "million_tokens", Multiplier: "2", Tags: []string{"音频模型"}})
+	}
+	saved, err := SaveCanvasPricing(ctx, root.Id, pricing)
+	require.NoError(t, err)
+	rates, err := ReadCanvasRates(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, saved.Revision, rates.Revision)
+	require.Len(t, rates.Items, 8)
+	for _, rate := range rates.Items {
+		if rate.Model == "qa-image" {
+			assert.Equal(t, []string{"图片模型", "测试"}, rate.Tags)
+			assert.Equal(t, "1.5", rate.Multiplier)
+			assert.Equal(t, "按张计费", rate.BillingMethod)
+			assert.Equal(t, "image", rate.Mode)
+		}
+	}
+	for _, tc := range []struct{ model, spec, amount string }{
+		{"qa-image", "", "0.06000000"}, {"qa-image", "1536x1536", "0.07500000"}, {"qa-image", "2K", "0.09000000"}, {"qa-image", "3072x3072", "0.13500000"},
+		{"qa-audio", "8k", "0.02000000"}, {"qa-audio", "16K", "0.04000000"}, {"qa-audio", "24k", "0.06000000"}, {"qa-audio", "48k", "0.10000000"},
+	} {
+		quote, err := QuoteCanvasPoints(ctx, uid, CanvasEstimateRequest{Model: tc.model, Spec: tc.spec})
+		require.NoError(t, err, tc.spec)
+		assert.Equal(t, tc.amount, quote.Amount)
+	}
+	_, err = QuoteCanvasPoints(ctx, uid, CanvasEstimateRequest{Model: "qa-audio", Spec: "32k"})
+	assert.ErrorIs(t, err, ErrCanvasPrice)
+	_, err = QuoteCanvasPoints(ctx, uid, CanvasEstimateRequest{Model: "qa-audio"})
+	assert.ErrorIs(t, err, ErrCanvasPrice)
+	// 整表替换允许移除旧规格，不能靠「旧行丢失」的校验掩盖非法规格。
+	saved.Replace = true
+	for _, mode := range []string{"image", ""} {
+		saved.Items[0].Spec, saved.Items[0].Mode = "unsupported", mode
+		_, err = SaveCanvasPricing(ctx, root.Id, saved)
+		require.ErrorIs(t, err, ErrPointInput)
+	}
+}
+
+// TestCanvasLegacyPriceTier 验证历史未标注模式的非标准价仍能读取和重置倍率，但不能新建或改价。
+func TestCanvasLegacyPriceTier(t *testing.T) {
+	canvasLedgerFixture(t)
+	ctx := t.Context()
+	require.NoError(t, prepareTables(&Option{}))
+	root := User{Username: "legacy_tier_owner", Role: common.RoleRootUser}
+	require.NoError(t, root.Insert())
+	value := "15"
+	legacy := CanvasPricing{FreeUnitPrice: "0.032", Items: []CanvasPrice{
+		{Model: "legacy-audio", Unit: "million_tokens", Spec: "32k", Input: &value, Multiplier: "2"},
+	}}
+	// 直接装载上一版允许的配置，不能用现版本的新增逻辑创建历史数据。
+	require.NoError(t, saveCanvasConfig(ctx, root.Id, "pricing", 0, legacy))
+	reset, err := ResetCanvasPricing(ctx, root.Id, 1)
+	require.NoError(t, err)
+	require.Len(t, reset.Items, 1)
+	assert.Equal(t, "1", reset.Items[0].Multiplier)
+	assert.Equal(t, "32k", reset.Items[0].Spec)
+	require.NotNil(t, reset.Items[0].Input)
+	assert.Equal(t, value, *reset.Items[0].Input)
+	*reset.Items[0].Input = "16"
+	_, err = SaveCanvasPricing(ctx, root.Id, reset)
+	require.ErrorIs(t, err, ErrPointInput)
+	reset.Items[0].Spec = "24k"
+	reset.Replace = true
+	_, err = SaveCanvasPricing(ctx, root.Id, reset)
+	require.NoError(t, err)
+}

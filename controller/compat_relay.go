@@ -596,7 +596,9 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		finish("success", resp.StatusCode, typ, "", result)
 		return
 	}
-	envelope, err := readModelResponseStatus(result, cfg.ServiceID == model.ChannelServiceID && p.Kind == "image")
+	// 多图计费必须逐张核对。仅返回第一张的错误不能据此退回整单，顶层明确失败仍按整单处理。
+	singleImage := cfg.ServiceID == model.ChannelServiceID && p.Kind == "image" && (row.CanvasTerms == nil || row.Meter.Output == 1)
+	envelope, err := readModelResponseStatus(result, singleImage)
 	if err != nil || bytes.Equal(bytes.TrimSpace(result), []byte("null")) {
 		finish("unknown", 502, "", "", nil)
 		return

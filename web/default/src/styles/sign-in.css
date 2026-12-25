@@ -113,3 +113,18 @@
   background-color: #161e2c;
   border-color: var(--auth-link);
 }
+
+/* 仅账号登录和注册使用黑底动作。保留深色背景下的轮廓以及键盘焦点环。 */
+.pl-auth .pl-auth__primary.pl-auth__account-submit {
+  border: 1px solid #808896;
+  background: #000;
+  color: #fff;
+}
+
+.pl-auth .pl-auth__account-submit:disabled {
+  border-color: #515762;
+  background: #383d47;
+  color: #c2c7d0;
+  opacity: 1;
+  cursor: not-allowed;
+}

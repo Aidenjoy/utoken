@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { validity, yuan } from '@/features/rewards/shop/api'
 import { formatCanvasYuan } from '@/lib/canvas-money'
 
+import { tierDiscount, yuan as decimalYuan } from './product-form'
 import { PackEditor, PlanEditor } from './ProductEditor'
 import { Rows, Pager, size, type Column } from './RecordTable'
 import { cycles, type Cycle, type EditorProps, type Product } from './schema'
@@ -64,7 +65,14 @@ export function Products(
         </>
       ),
     ],
-    [t('Discount'), (r) => yuan(r.original_cents - r.price_cents)],
+    [
+      t('Discount'),
+      (r) =>
+        tierDiscount(
+          r.price_yuan ?? decimalYuan(r.price_cents),
+          r.original_yuan ?? decimalYuan(r.original_cents)
+        ),
+    ],
   ]
   if (pack) {
     columns.push(
@@ -142,6 +150,7 @@ export function Products(
         <div className='flex flex-wrap gap-1'>
           <Button
             variant='outline'
+            disabled={editing === ''}
             aria-label={`${t('Edit')} ${r.name}`}
             onClick={() => edit(r.id)}
           >
@@ -149,6 +158,7 @@ export function Products(
           </Button>
           <Button
             variant='ghost'
+            disabled={editing === ''}
             onClick={() =>
               props.confirm(
                 {
@@ -198,7 +208,14 @@ export function Products(
             </Button>
           ))}
         {props.writable && (
-          <Button className='ms-auto' onClick={() => edit('')}>
+          <Button
+            className='ms-auto'
+            disabled={editing === ''}
+            onClick={() => {
+              turn(1)
+              edit('')
+            }}
+          >
             <Plus aria-hidden />
             {pack ? t('Add point pack') : t('Add membership tier')}
           </Button>
@@ -219,15 +236,15 @@ export function Products(
           />
         ))}
       </div>
+      {editing !== undefined && (
+        <Editor {...props} id={editing} close={() => edit(undefined)} />
+      )}
       <Rows
         columns={columns}
         rowKey={(r) => `${r.id}/${r.cycle}`}
         items={rows.slice((page - 1) * size, page * size)}
       />
       <Pager total={rows.length} page={page} turn={turn} />
-      {editing !== undefined && (
-        <Editor {...props} id={editing} close={() => edit(undefined)} />
-      )}
     </>
   )
 }
