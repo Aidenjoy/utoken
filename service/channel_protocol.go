@@ -16,6 +16,7 @@ const maxChannelVideoContent = 16
 
 // ChannelVideoRequest 是单渠道支持的文生、首尾帧和多模态参考视频参数。
 type ChannelVideoRequest struct {
+	canvasLimits                                                        bool
 	Model, Prompt, FirstFrameURL, LastFrameURL, AspectRatio, Resolution string
 	Duration                                                            int
 	ReferenceImages, ReferenceVideos, ReferenceAudio                    []string
@@ -24,14 +25,17 @@ type ChannelVideoRequest struct {
 
 // NormalizeSpec 在登记视频任务和提交请求时统一设置默认规格并拒绝不支持的时长、分辨率。
 func (r *ChannelVideoRequest) NormalizeSpec() error {
-	if r.Duration == 0 {
+	if r.Duration == 0 || r.canvasLimits && r.Duration == -1 {
 		r.Duration = 5
 	}
 	if r.Resolution == "" {
 		r.Resolution = "720p"
 	}
-	if r.Duration < 4 || r.Duration > 15 ||
-		r.Resolution != "480p" && r.Resolution != "720p" && r.Resolution != "1080p" {
+	if !r.canvasLimits && (r.Duration < 4 || r.Duration > 15 || r.Resolution == "4k" || r.Resolution == "4k-hdr") {
+		return errProtocol
+	}
+	if r.Duration < 1 || r.Duration > compatMaxDuration ||
+		r.Resolution != "480p" && r.Resolution != "720p" && r.Resolution != "1080p" && r.Resolution != "4k" && r.Resolution != "4k-hdr" {
 		return errProtocol
 	}
 	return nil
@@ -287,7 +291,7 @@ func (p ProtocolInput) channelVideo(model string) (map[string]any, error) {
 		fields[key] = value
 	}
 	// 步骤2：只保留一条请求的一组数量和媒体。禁止共享账号下的草稿 ID 或回调地址。
-	req := ChannelVideoRequest{Model: model}
+	req := ChannelVideoRequest{Model: model, canvasLimits: p.CanvasLimits}
 	var images []string
 	var mode string
 	for key, value := range fields {
@@ -318,7 +322,7 @@ func (p ProtocolInput) channelVideo(model string) (map[string]any, error) {
 				return nil, errProtocol
 			}
 			req.Duration, err = strconv.Atoi(fmt.Sprint(value))
-			if req.Duration < 1 {
+			if req.Duration < -1 || !p.CanvasLimits && req.Duration < 1 {
 				return nil, errProtocol
 			}
 		case "generate_audio", "watermark":

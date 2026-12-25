@@ -3,12 +3,12 @@ package model
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -44,7 +44,7 @@ func InitCanvasMembership() error {
 	if !pointsReady || DB == nil {
 		return ErrDatabase
 	}
-	if err := prepareTables(&CanvasConfig{}, &OperationAudit{}); err != nil {
+	if err := prepareTables(&CanvasConfig{}, &OperationAudit{}, &CanvasUsageLog{}, &canvasEmailRecord{}, &canvasRoleRel{}); err != nil {
 		return err
 	}
 	if err := initCanvasShop(); err != nil {
@@ -66,6 +66,9 @@ func InitCanvasMembership() error {
 		if incompatible != 0 {
 			return errors.New("画布积分相关文本列需支持中文，请核对 MySQL utf8mb4 字符集")
 		}
+	}
+	if err := backfillCanvasUnitPrices(DB); err != nil {
+		return err
 	}
 	canvasDatabase = DB
 	return nil
@@ -115,6 +118,16 @@ func saveCanvasConfig(ctx context.Context, uid int, scope string, revision int64
 		if user.Status != common.UserStatusEnabled || (user.Role != common.RoleAdminUser && user.Role != common.RoleRootUser) {
 			return ErrCanvasForbidden
 		}
+		// 操作开始后如已撤销写权限，不能提交更改。access 本身须按旧版授权，不能用新版本自我授权。
+		if scope != "access" {
+			perms, e := EffectiveCanvasPermissions(tx, uid, user.Role)
+			if e != nil {
+				return e
+			}
+			if !slices.Contains(perms.Permissions, scope+".write") {
+				return ErrCanvasForbidden
+			}
+		}
 		previous := CanvasConfig{Scope: scope, Revision: revision}
 		if revision != 0 {
 			result := tx.Select("content").Where("scope = ? AND revision = ?", scope, revision).Limit(1).Find(&previous)
@@ -123,6 +136,31 @@ func saveCanvasConfig(ctx context.Context, uid int, scope string, revision int64
 			}
 			if result.RowsAffected == 0 {
 				return ErrPointConflict
+			}
+		}
+		if scope == "access" && user.Role != common.RoleRootUser {
+			prior := defaultCanvasAccess()
+			if revision != 0 {
+				if err := common.UnmarshalJsonStr(previous.Content, &prior); err != nil {
+					return err
+				}
+			}
+			old, err := prior.permissions(tx, uid, user.Role)
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(old.Permissions, "access.write") {
+				return ErrCanvasForbidden
+			}
+			// 允许主动撤权，禁止通过编辑角色或重新启用菜单扩大自己的权限。
+			next, err := value.(CanvasAccessConfig).permissions(tx, uid, user.Role)
+			if err != nil {
+				return err
+			}
+			for _, key := range next.Permissions {
+				if !slices.Contains(old.Permissions, key) {
+					return ErrCanvasForbidden
+				}
 			}
 		}
 		// 步骤3：前后版本与日志原子提交。版本号由服务端确定，独立于管理命令的请求号空间。
@@ -135,6 +173,12 @@ func saveCanvasConfig(ctx context.Context, uid int, scope string, revision int64
 			return err
 		}
 		request := fmt.Sprintf("canvas:%s:%d", scope, row.Revision)
+		if scope == "products" {
+			return auditCanvasProducts(tx, &user, request, before.([]CanvasProduct), after.([]CanvasProduct))
+		}
+		if scope == "pricing" {
+			return auditCanvasPricing(tx, &user, request, before.(CanvasPricing), after.(CanvasPricing))
+		}
 		return auditOperation(tx, &user, "canvas."+scope, "canvas/"+scope, "", request, before, after)
 	})
 	if err == nil {
@@ -151,6 +195,7 @@ type CanvasSupport struct {
 
 // CanvasBenefits 是注册、每日赠送与客服的整组配置，不承载用户领取状态。
 type CanvasBenefits struct {
+	NonMemberStorageGB   int64         `json:"non_member_storage_gb"`
 	NonMemberConcurrency int64         `json:"non_member_concurrency"`
 	Revision             int64         `json:"revision"`
 	RegisterEnabled      bool          `json:"register_enabled"`
@@ -163,7 +208,7 @@ type CanvasBenefits struct {
 
 // defaultCanvasBenefits 供首次读取和首次修改前的审计快照使用。
 func defaultCanvasBenefits() CanvasBenefits {
-	return CanvasBenefits{NonMemberConcurrency: 4, RegisterEnabled: true, RegisterDays: 31, RegisterPoints: 80, LoginEnabled: true, LoginPoints: 20}
+	return CanvasBenefits{NonMemberStorageGB: 3, Support: CanvasSupport{QRURL: "https://resseedance.tos-cn-beijing.volces.com/2026-09-28/1_director/qun_kefu.jpg", Email: "server@yundashi.com"}, NonMemberConcurrency: 4, RegisterEnabled: true, RegisterDays: 31, RegisterPoints: 80, LoginEnabled: true, LoginPoints: 20}
 }
 
 // ReadCanvasBenefits 支持在赠送事务内读取；读取失败不得以默认策略继续发放。
@@ -176,7 +221,7 @@ func ReadCanvasBenefits(tx *gorm.DB) (CanvasBenefits, error) {
 
 // SaveCanvasBenefits 校验数量、日期及展示地址，禁止配置携带登录凭据的二维码链接。
 func SaveCanvasBenefits(ctx context.Context, uid int, cfg CanvasBenefits) error {
-	if cfg.NonMemberConcurrency < 1 || cfg.NonMemberConcurrency > 4 || cfg.RegisterDays < 1 || cfg.RegisterDays > 36500 || cfg.RegisterPoints < 1 || cfg.LoginPoints < 1 || !validLimits(cfg.RegisterPoints, cfg.LoginPoints) {
+	if cfg.NonMemberConcurrency < 1 || cfg.NonMemberConcurrency > 10000 || cfg.NonMemberStorageGB < 0 || cfg.NonMemberStorageGB > 1000000 || cfg.RegisterDays < 0 || cfg.RegisterDays > 36500 || cfg.RegisterEnabled && (cfg.RegisterDays == 0 || cfg.RegisterPoints < 1) || cfg.LoginEnabled && cfg.LoginPoints < 1 || !validLimits(cfg.RegisterPoints, cfg.LoginPoints) {
 		return ErrPointInput
 	}
 	if raw := cfg.Support.QRURL; raw != "" {
@@ -222,12 +267,69 @@ func (row CanvasConfig) auditSnapshot() (any, error) {
 		}
 		prices.Revision = row.Revision
 		return prices, nil
+	case "access":
+		if row.Revision == 0 {
+			return defaultCanvasAccess(), nil
+		}
+		var cfg CanvasAccessConfig
+		if err := common.UnmarshalJsonStr(row.Content, &cfg); err != nil {
+			return nil, err
+		}
+		cfg.Revision = row.Revision
+		return cfg, nil
 	case "products":
 		if row.Revision == 0 {
 			return defaultCanvasProducts(), nil
 		}
-		return json.RawMessage(row.Content), nil
+		var products []CanvasProduct
+		if err := common.UnmarshalJsonStr(row.Content, &products); err != nil {
+			return nil, err
+		}
+		return products, nil
 	default:
 		return nil, ErrOperation
+	}
+}
+
+// backfillCanvasUnitPrices 仅补历史空值，免费积分按到账时已生效的版本还原，购买积分只取原合同。
+// 不改旧流水、历史价格或审计时间。多实例重复执行时用空值条件防止覆盖已经锁定的单价。
+func backfillCanvasUnitPrices(db *gorm.DB) error {
+	const missing = "(unit_price IS NULL OR unit_price='')"
+	var cursor int64
+	for {
+		var rows []PointBatch
+		if err := db.Where("deleted=0 AND source IN ? AND id>? AND "+missing, canvasSources, cursor).Order("id").Limit(200).Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, b := range rows {
+			cursor = b.ID
+			var free string
+			if b.Source == "register" || b.Source == "login" {
+				var history CanvasConfig
+				err := db.Select("content,revision").Where("scope=? AND deleted=0 AND (create_time<? OR (create_time=? AND id<=?))", "pricing", b.CreateTime, b.CreateTime, b.ID).Order("revision DESC").Limit(1).Find(&history).Error
+				if err != nil {
+					return err
+				}
+				free = "0.032"
+				if history.Revision > 0 {
+					var p CanvasPricing
+					if err := common.UnmarshalJsonStr(history.Content, &p); err != nil {
+						return err
+					}
+					free = p.FreeUnitPrice
+				}
+			}
+			price, err := canvasUnitPrice(b, free)
+			if err != nil {
+				common.SysError(fmt.Sprintf("legacy canvas unit price unavailable batch=%d", b.ID))
+				continue
+			}
+			if err := db.Model(&PointBatch{}).Where("id=? AND "+missing, b.ID).UpdateColumn("unit_price", price.FloatString(8)).Error; err != nil {
+				return err
+			}
+		}
+		if len(rows) < 200 {
+			return nil
+		}
 	}
 }

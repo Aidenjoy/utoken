@@ -31,7 +31,13 @@ type canvasOrder struct {
 	MembershipEnd   int64   `gorm:"not null;index:idx_canvas_order_record_user_id_membership_end"`
 	NextGrantAt     int64   `gorm:"index:idx_canvas_order_record_next_grant_at"`
 	IsAutoRenew     uint8   `gorm:"not null"`
-	// 开通时一次锁定同周期各档现价。每次升档独立保留收款单、前后关系和实际分配。
+	// 历史订单持有同周期价目，新订单仅保留成交档快照。
+	ProductName       string `gorm:"size:128"`
+	Cycle             string `gorm:"size:16"`
+	ActorName         string `gorm:"size:64"`
+	ContractOrderID   int64
+	RenewalFromID     int64
+	IsEnded           uint8                                   `gorm:"default:0"`
 	LockedPrices      *ConfigJSON[map[string]canvasSalePrice] `gorm:"type:text"`
 	UpgradeFromID     int64
 	ReplacedByID      int64
@@ -55,7 +61,7 @@ func (canvasOrderFlow) TableName() string { return "canvas_order_flow" }
 
 // initCanvasShop 只补表和安全缺列，不迁移旧充值或创建收款配置。
 func initCanvasShop() error {
-	if err := prepareTables(&canvasOrder{}, &canvasOrderFlow{}, &epayTradeRecord{}); err != nil {
+	if err := prepareTables(&canvasOrder{}, &canvasOrderFlow{}, &epayTradeRecord{}, &canvasMemberChangeLog{}, &canvasStorageRecord{}); err != nil {
 		return err
 	}
 	// prepareTables 为已有表补列时不会同步建索引。
@@ -66,11 +72,12 @@ func initCanvasShop() error {
 			return err
 		}
 	}
-	return nil
+	return backfillCanvasShopNames()
 }
 
 // CanvasOrder 只向本人展示订单。托管表单按渠道要求包含商户号，不返回密钥、收款流水或内部发放指令。
 type CanvasOrder struct {
+	CanCancel        bool                 `json:"can_cancel"`
 	OrderID          string               `json:"order_id"`
 	Status           string               `json:"status"`
 	Quote            CanvasPurchaseQuote  `json:"quote"`
@@ -152,7 +159,7 @@ func (o *canvasOrder) transition(tx *gorm.DB, status, actor string, recordID *in
 		// 只在待支付期间保留短期扫码材料。
 		o.PaymentCode = nil
 		res := tx.Model(o).Where("status = ? AND deleted = 0", previous).
-			Select("Status", "UpdateBy", "ProviderTradeNo", "PaidAt", "MembershipEnd", "NextGrantAt", "IsAutoRenew", "PaymentCode", "LockedPrices", "ReplacedByID", "UpgradeSettlement").Updates(o)
+			Select("Status", "UpdateBy", "ProviderTradeNo", "PaidAt", "MembershipEnd", "NextGrantAt", "IsAutoRenew", "PaymentCode", "LockedPrices", "ReplacedByID", "UpgradeSettlement", "ContractOrderID", "IsEnded").Updates(o)
 		if res.Error != nil {
 			return res.Error
 		}
@@ -176,44 +183,47 @@ func (o canvasOrder) view() (CanvasOrder, error) {
 	return out, nil
 }
 
-// canvasMembership 复用已履约订单的报价快照。订阅结束后展示到期档位，不继续授予旧权益。
-func canvasMembership(tx *gorm.DB, uid int, now int64) (CanvasMembership, canvasOrder, error) {
-	// 非会员按当前配置限流，生效中的订阅继续使用订单权益快照。
-	out := CanvasMembership{Status: "none", Cycle: "none", StorageGB: 3, Models: []string{}}
-	var order canvasOrder
-	result := tx.Where("user_id = ? AND status = ? AND deleted = 0 AND membership_end > 0 AND (replaced_by_id IS NULL OR replaced_by_id=0)", uid, "fulfilled").Order("membership_end DESC").Limit(1).Find(&order)
-	if result.Error != nil {
-		return out, order, result.Error
-	}
-	if result.RowsAffected == 0 || now >= order.MembershipEnd {
+// membershipSnapshot 保留成交价和签约信息。订阅到期后并发和存储即时回到非会员配置。
+func (order canvasOrder) membershipSnapshot(tx *gorm.DB, now int64) (CanvasMembership, error) {
+	out := CanvasMembership{Status: "none", Cycle: "none", Models: []string{}}
+	if order.ID == 0 || now >= order.MembershipEnd {
 		cfg, err := ReadCanvasBenefits(tx.Session(&gorm.Session{NewDB: true}))
 		if err != nil {
-			return out, order, err
+			return out, err
 		}
-		out.Concurrency = cfg.NonMemberConcurrency
+		out.Concurrency, out.StorageGB = cfg.NonMemberConcurrency, cfg.NonMemberStorageGB
+		if order.ID == 0 {
+			return out, nil
+		}
 	}
-	if result.RowsAffected == 0 {
-		return out, order, nil
-	}
-	view, err := order.view()
+	p, start, err := order.membershipTerm()
 	if err != nil {
-		return out, order, err
+		return out, err
 	}
-	p := view.Quote.Offer
 	out.PlanID, out.Name, out.Cycle, out.ExpiresAt = p.ID, p.Name, p.Cycle, order.MembershipEnd
+	out.Periods, out.PeriodPoints = p.Periods, p.PeriodPoints
+	out.Period = min(p.Periods, 1+max(int64(0), now-start)/canvasPeriodSeconds)
+	out.PeriodEnd = start + out.Period*canvasPeriodSeconds
+	out.PriceCents, out.PriceYuan, out.OriginalCents, out.RenewCents = p.PriceCents, p.PriceYuan, p.OriginalCents, p.RenewCents
+	out.OriginalYuan, out.RenewYuan = p.OriginalYuan, p.RenewYuan
 	if now >= order.MembershipEnd {
 		out.Status = "expired"
-		return out, order, nil
+		return out, nil
 	}
 	out.Status, out.Rank, out.AutoRenew = "active", p.Rank, order.IsAutoRenew == 1
-	// 目录与报价用同一会员时钟，剩余差价不足半分的档位直接禁用。
-	start := order.MembershipEnd - int64(p.Days)*86400
-	out.remainingPeriods = p.Periods - (now-start)/canvasPeriodSeconds
-	if order.LockedPrices != nil {
-		out.lockedPrices = order.LockedPrices.Data
-	}
 	out.Concurrency, out.StorageGB, out.Models = p.Concurrency, p.StorageGB, p.Models
-	return out, order, nil
+	return out, nil
+}
+
+// canvasMembership 读取最后一次成功开通、续费或升级的订单，不查询后来修改的价目。
+func canvasMembership(tx *gorm.DB, uid int, now int64) (CanvasMembership, canvasOrder, error) {
+	var order canvasOrder
+	err := tx.Where("user_id=? AND status=? AND deleted=0 AND membership_end>0 AND COALESCE(replaced_by_id,0)=0", uid, "fulfilled").Order("membership_end DESC,id DESC").Limit(1).Find(&order).Error
+	if err != nil {
+		return CanvasMembership{}, order, err
+	}
+	out, err := order.membershipSnapshot(tx, now)
+	return out, order, err
 }
 
 // ReadCanvasMembership 按服务端当前秒获取会话用户的会员权益。
@@ -243,6 +253,25 @@ func (s CanvasStore) ReadCanvasOrder(ctx context.Context, uid int, id string) (C
 	if err != nil {
 		return CanvasOrder{}, err
 	}
+	// 主动查单只通过提供验签事实的原渠道。易支付只依赖验签回调。
+	if query, ok := s.Channel.(CanvasTradeLookup); ok && order.Status == "pending" && order.Merchant == s.Channel.Merchant() {
+		fact, e := query.LookupPayment(ctx, id)
+		if e != nil {
+			return CanvasOrder{}, ErrCanvasPayment
+		}
+		if fact != nil {
+			if fact.OrderID != id {
+				return CanvasOrder{}, ErrPointConflict
+			}
+			if e := s.ConfirmPayment(ctx, *fact); e != nil {
+				return CanvasOrder{}, e
+			}
+			order, err = canvasOrderByID(db, uid, id)
+			if err != nil {
+				return CanvasOrder{}, err
+			}
+		}
+	}
 	if order.Status == "paid" {
 		if err = fulfillCanvasOrder(db, order.ID); err != nil {
 			common.SysError(fmt.Sprintf("canvas paid order waiting for recovery order=%d", order.ID))
@@ -250,6 +279,12 @@ func (s CanvasStore) ReadCanvasOrder(ctx context.Context, uid int, id string) (C
 		}
 		order, err = canvasOrderByID(db, uid, id)
 	} else if order.Status == "pending" && DB.NowFunc().Unix() >= order.ExpiresAt {
+		// 支持查单的原生渠道先确认未支付且已关闭。网络中断时保持待核实，防止关单前遗漏收款。
+		if _, ok := s.Channel.(CanvasTradeLookup); ok && order.PaymentProvider != "epay" && s.Channel.Merchant() == order.Merchant {
+			if err := s.Channel.CloseOrder(ctx, id); err != nil {
+				return CanvasOrder{}, ErrCanvasPayment
+			}
+		}
 		err = canvasOrderTx(db, func(tx *gorm.DB) error {
 			var e error
 			order, e = canvasOrderByID(lockForUpdate(tx), uid, id)
@@ -263,6 +298,7 @@ func (s CanvasStore) ReadCanvasOrder(ctx context.Context, uid int, id string) (C
 		return CanvasOrder{}, err
 	}
 	out, err := order.view()
+	out.CanCancel = order.PaymentProvider != "epay" && out.Status == "pending" && s.canDisplayCode(order)
 	if err == nil && out.Status == "pending" && out.ServerTime < out.ExpiresAt && order.PaymentCode != nil && s.canDisplayCode(order) {
 		if raw, decodeErr := decryptModelKey(*order.PaymentCode); decodeErr == nil {
 			out.QRCode = &raw
@@ -273,20 +309,70 @@ func (s CanvasStore) ReadCanvasOrder(ctx context.Context, uid int, id string) (C
 
 // CreateOrder 优先重放原单；新订单重新验价、验资格并先落库，渠道以同一商户单号幂等出码。
 func (s CanvasStore) CreateOrder(ctx context.Context, uid int, key string, in CanvasCheckout) (CanvasOrder, error) {
+	return s.CreateOrderFor(ctx, uid, uid, key, in)
+}
+
+// canvasPurchaseOperator 报价和建单共用账户准入。建单时按账号编号顺序加锁，防止账户状态变更后沿用旧报价。
+func canvasPurchaseOperator(tx *gorm.DB, actorID, uid int, kind string, forOrder bool) (User, error) {
+	if actorID <= 0 || uid <= 0 {
+		return User{}, ErrPointInput
+	}
+	var users []User
+	q := tx.Select("id", "status", "username", "role").Where("id IN ?", []int{uid, actorID}).Order("id")
+	if forOrder {
+		q = lockForUpdate(q)
+	}
+	if err := q.Find(&users).Error; err != nil {
+		return User{}, err
+	}
+	var target, operator User
+	for _, u := range users {
+		if u.Id == uid {
+			target = u
+		}
+		if u.Id == actorID {
+			operator = u
+		}
+	}
+	if target.Id == 0 {
+		return User{}, ErrCanvasNotFound
+	}
+	if target.Status != common.UserStatusEnabled {
+		return User{}, ErrCanvasPurchase
+	}
+	if actorID == uid {
+		return operator, nil
+	}
+	if operator.Status != common.UserStatusEnabled || operator.Role != common.RoleAdminUser && operator.Role != common.RoleRootUser {
+		return User{}, ErrCanvasForbidden
+	}
+	perms, err := EffectiveCanvasPermissions(tx, actorID, operator.Role)
+	if err != nil {
+		return User{}, err
+	}
+	key := "members"
+	if kind == "pack" {
+		key = "shop"
+	}
+	if !slices.Contains(perms.Permissions, key) || !slices.Contains(perms.Permissions, key+".write") {
+		return User{}, ErrCanvasForbidden
+	}
+	return operator, nil
+}
+
+// CreateOrderFor 代购只改变发放对象，付款、幂等和验价仍走同一订单流程。
+func (s CanvasStore) CreateOrderFor(ctx context.Context, actorID, uid int, key string, in CanvasCheckout) (CanvasOrder, error) {
 	var out CanvasOrder
-	if uid < 1 || in.Revision < 0 || !pointKey.MatchString(key) || !ValidEpayMethod(in.Method) || in.PayableCents <= 0 {
+	if actorID <= 0 || uid < 1 || in.Revision < 0 || !pointKey.MatchString(key) || !ValidEpayMethod(in.Method) || in.PayableCents < 0 || (in.PayableCents == 0) != (in.Method == "free") {
 		return out, ErrPointInput
 	}
 	db := DB.WithContext(ctx)
 	var order canvasOrder
 	err := canvasOrderTx(db, func(tx *gorm.DB) error {
 		// 步骤1：同一用户下单串行化，已提交的同键请求不受后续改价影响。
-		var user User
-		if err := lockForUpdate(tx).Select("id", "status").First(&user, uid).Error; err != nil {
+		operator, err := canvasPurchaseOperator(tx, actorID, uid, in.Kind, true)
+		if err != nil {
 			return err
-		}
-		if user.Status != common.UserStatusEnabled {
-			return ErrCanvasForbidden
 		}
 		row := tx.Where("user_id = ? AND request_key = ? AND deleted = 0", uid, key).Limit(1).Find(&order)
 		if row.Error != nil {
@@ -296,7 +382,7 @@ func (s CanvasStore) CreateOrder(ctx context.Context, uid int, key string, in Ca
 			return nil
 		}
 		// 步骤2：按当前订阅、期次及锁价重算，拒绝客户端旧金额。
-		q, err := purchaseQuote(tx, uid, in.CanvasSelection)
+		q, err := purchaseQuote(tx, uid, in.CanvasSelection, actorID != uid)
 		if err != nil {
 			return err
 		}
@@ -304,12 +390,17 @@ func (s CanvasStore) CreateOrder(ctx context.Context, uid int, key string, in Ca
 			return ErrPointConflict
 		}
 		q.Methods = s.methods()
+		_, canRenew := s.Channel.(CanvasRenewalChannel)
+		q.AutoRenew = canRenew && q.Offer.RenewCents != nil && q.PayableCents > 0 && actorID == uid
+		if q.PayableCents == 0 {
+			q.Methods = []string{"free"}
+		}
 		if !slices.Contains(q.Methods, in.Method) {
 			return ErrCanvasPayment
 		}
 		if q.Offer.Kind == "plan" {
 			var pending int64
-			if err := tx.Model(&canvasOrder{}).Where("user_id = ? AND kind = ? AND deleted = 0 AND (status = ? OR (status = ? AND expires_at > ?))", uid, "plan", "paid", "pending", DB.NowFunc().Unix()).Count(&pending).Error; err != nil {
+			if err := tx.Model(&canvasOrder{}).Where("user_id = ? AND kind = ? AND deleted = 0 AND (status IN ? OR (status = ? AND expires_at > ?) OR (status=? AND is_auto_renew=1 AND membership_end<=? AND COALESCE(is_ended,0)=0 AND COALESCE(replaced_by_id,0)=0))", uid, "plan", []string{"paid", "renewing"}, "pending", DB.NowFunc().Unix(), "fulfilled", DB.NowFunc().Unix()).Count(&pending).Error; err != nil {
 				return err
 			}
 			if pending > 0 {
@@ -331,12 +422,12 @@ func (s CanvasStore) CreateOrder(ctx context.Context, uid int, key string, in Ca
 		if len(raw) > 65535 {
 			return ErrPointInput
 		}
-		actor := strconv.Itoa(uid)
+		actor := strconv.Itoa(actorID)
 		audit := pointAudit(actor)
 		audit.CreateTime = tx.NowFunc().Truncate(time.Second)
 		order = canvasOrder{
 			PointAudit: audit, UserID: uid, Kind: q.Offer.Kind, RequestKey: key,
-			Method: in.Method, Merchant: s.Channel.Merchant(), QuoteSnapshot: string(raw),
+			Method: in.Method, ProductName: q.Offer.Name, Cycle: q.Offer.Cycle, ActorName: operator.Username, QuoteSnapshot: string(raw),
 			ExpiresAt: audit.CreateTime.Add(15 * time.Minute).Unix(),
 		}
 		if q.UpgradeDetail != nil {
@@ -346,10 +437,24 @@ func (s CanvasStore) CreateOrder(ctx context.Context, uid int, key string, in Ca
 				return ErrPointConflict
 			}
 		}
-		if _, hosted := s.Channel.(canvasEpayChannel); hosted {
-			order.PaymentProvider = "epay"
+		status := "pending"
+		if q.PayableCents == 0 {
+			// 零元补差或不发积分的零元套餐直接进入待履约，不制造渠道流水。
+			order.PaymentProvider, order.Merchant, order.PaidAt = "free", "internal", audit.CreateTime.Unix()
+			status = "paid"
+		} else {
+			order.Merchant = s.Channel.Merchant()
+			if _, hosted := s.Channel.(canvasEpayChannel); hosted {
+				order.PaymentProvider = "epay"
+			}
 		}
-		return order.transition(tx, "pending", actor, nil)
+		if err := order.transition(tx, status, actor, nil); err != nil {
+			return err
+		}
+		if actorID != uid {
+			return auditOperation(tx, &operator, "canvas.purchase", fmt.Sprint("user/", uid), "", fmt.Sprint("canvas:purchase:", order.ID), nil, q)
+		}
+		return nil
 	})
 	if err != nil && !isUniqueViolation(err) {
 		return out, err
@@ -366,7 +471,7 @@ func (s CanvasStore) CreateOrder(ctx context.Context, uid int, key string, in Ca
 		return CanvasOrder{}, err
 	}
 	p := out.Quote.Offer
-	if in.ID != p.ID || in.Kind != p.Kind || in.Cycle != p.Cycle || in.Revision != out.Quote.Revision || in.Method != order.Method || in.PayableCents != out.Quote.PayableCents {
+	if order.CreateBy != strconv.Itoa(actorID) || in.ID != p.ID || in.Kind != p.Kind || in.Cycle != p.Cycle || in.Revision != out.Quote.Revision || in.Method != order.Method || in.PayableCents != out.Quote.PayableCents {
 		return CanvasOrder{}, ErrPointConflict
 	}
 	if out.Status != "pending" || out.ServerTime >= out.ExpiresAt {
@@ -386,7 +491,16 @@ func (s CanvasStore) CreateOrder(ctx context.Context, uid int, key string, in Ca
 		return current, nil
 	}
 	if order.PaymentCode == nil {
-		code, err := s.Channel.(canvasQRChannel).QRCode(ctx, out)
+		var code string
+		if out.Quote.AutoRenew {
+			channel, ok := s.Channel.(CanvasRenewalChannel)
+			if !ok {
+				return CanvasOrder{}, ErrCanvasPayment
+			}
+			code, err = channel.SubscriptionCode(ctx, out)
+		} else {
+			code, err = s.Channel.(canvasQRChannel).QRCode(ctx, out)
+		}
 		if err != nil || code == "" {
 			return CanvasOrder{}, ErrCanvasPayment
 		}
@@ -408,6 +522,16 @@ func (s CanvasStore) CreateOrder(ctx context.Context, uid int, key string, in Ca
 
 // CancelOrder 先请求渠道关单，确认未收款后再在本地落状态，支付和取消竞争时重新核对。
 func (s CanvasStore) CancelOrder(ctx context.Context, uid int, id string) (CanvasOrder, error) {
+	return s.CancelOrderFor(ctx, uid, uid, id)
+}
+
+// CancelOrderFor 管理员只能取消自己创建的代购单，并以本人身份留痕。
+func (s CanvasStore) CancelOrderFor(ctx context.Context, actorID, uid int, id string) (CanvasOrder, error) {
+	if actorID != uid {
+		if _, e := CanvasOrderForActor(ctx, actorID, uid, id); e != nil {
+			return CanvasOrder{}, e
+		}
+	}
 	out, err := s.ReadCanvasOrder(ctx, uid, id)
 	if err != nil || out.Status == "cancelled" || out.Status == "expired" {
 		return out, err
@@ -431,7 +555,17 @@ func (s CanvasStore) CancelOrder(ctx context.Context, uid int, id string) (Canva
 		if o.Status != "pending" {
 			return ErrPointConflict
 		}
-		return o.transition(tx, "cancelled", strconv.Itoa(uid), nil)
+		if e = o.transition(tx, "cancelled", strconv.Itoa(actorID), nil); e != nil {
+			return e
+		}
+		if actorID != uid {
+			var actor User
+			if e = tx.Select("id", "role", "username").First(&actor, actorID).Error; e != nil {
+				return e
+			}
+			return auditOperation(tx, &actor, "canvas.purchase.cancel", "order/"+id, "", "canvas:cancel:"+id, "pending", "cancelled")
+		}
+		return nil
 	})
 	if err != nil {
 		return CanvasOrder{}, err
@@ -455,13 +589,10 @@ func (s CanvasStore) CancelRenewal(ctx context.Context, uid int, in CanvasCancel
 	if !m.AutoRenew {
 		return m, nil
 	}
-	// 升档单只收差价，签约解约仍按首次签约单及其原商户执行。
-	contract := o
-	if o.UpgradeSettlement != nil {
-		contract, err = canvasOrderByID(db, uid, strconv.FormatInt(o.UpgradeSettlement.Data.RenewalOrderID, 10))
-		if err != nil {
-			return CanvasMembership{}, err
-		}
+	// 用实际签约单解约，可能来自开通、升档或历史订单。
+	contract, err := canvasOrderByID(db, uid, strconv.FormatInt(o.contractID(), 10))
+	if err != nil {
+		return CanvasMembership{}, err
 	}
 	if s.Channel == nil || s.Channel.Merchant() != contract.Merchant || s.Channel.StopRenewal(ctx, strconv.FormatInt(contract.ID, 10)) != nil {
 		return CanvasMembership{}, ErrCanvasPayment
@@ -471,15 +602,25 @@ func (s CanvasStore) CancelRenewal(ctx context.Context, uid int, in CanvasCancel
 		if e != nil {
 			return e
 		}
-		if order.MembershipEnd != in.ExpiresAt || order.Status != "fulfilled" || order.ID != o.ID &&
-			(order.UpgradeSettlement == nil || order.UpgradeSettlement.Data.RenewalOrderID != contract.ID) {
+		if order.MembershipEnd != in.ExpiresAt || order.Status != "fulfilled" || order.contractID() != contract.ID {
 			return ErrPointConflict
 		}
 		if order.IsAutoRenew == 0 {
 			return nil
 		}
+		now := tx.NowFunc().Unix()
+		before, e := order.membershipSnapshot(tx, now)
+		if e != nil {
+			return e
+		}
+		if before.Status != "active" {
+			return ErrPointConflict
+		}
 		order.IsAutoRenew = 0
-		return order.transition(tx, "fulfilled", strconv.Itoa(uid), nil)
+		if e := order.transition(tx, "fulfilled", strconv.Itoa(uid), nil); e != nil {
+			return e
+		}
+		return order.recordMembershipChange(tx, "cancel", before, now)
 	})
 	if err != nil {
 		return CanvasMembership{}, err

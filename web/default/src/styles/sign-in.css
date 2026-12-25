@@ -42,7 +42,7 @@
 .pl-auth [data-slot='form-item'] .pl-auth__field input {
   padding-inline-start: 46px;
 }
-.pl-auth [data-slot='form-item'] input:has(+ button) {
+.pl-auth [data-slot='form-item'] input:has(+ button:not(.pl-auth__send-code)) {
   padding-inline-end: 48px;
 }
 .pl-auth [data-slot='form-item'] input::placeholder {
@@ -77,12 +77,12 @@
   box-shadow: inset 0 0 0 60px #161e2c;
 }
 
-.pl-auth [data-slot='form-item'] button {
+.pl-auth [data-slot='form-item'] button:not(.pl-auth__send-code) {
   width: 46px;
   color: var(--auth-muted);
 }
 
-.pl-auth [data-slot='form-item'] button:hover {
+.pl-auth [data-slot='form-item'] button:not(.pl-auth__send-code):hover {
   color: var(--auth-text);
   background: rgb(255 255 255 / 6%);
 }
@@ -97,4 +97,19 @@
   .pl-auth [data-slot='form-item'] input {
     height: 46px;
   }
+}
+
+.pl-auth .pl-auth__send-code {
+  min-width: 7rem;
+  height: 100%;
+  padding-inline: 0.875rem;
+  border: 1px solid var(--input);
+  border-radius: 11px;
+  background-color: #101218;
+  color: var(--auth-link);
+}
+
+.pl-auth .pl-auth__send-code:not(:disabled):hover {
+  background-color: #161e2c;
+  border-color: var(--auth-link);
 }

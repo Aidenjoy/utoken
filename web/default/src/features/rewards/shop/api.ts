@@ -1,3 +1,5 @@
+import { t } from 'i18next'
+
 import { api } from '@/lib/api'
 import { formatCanvasYuan } from '@/lib/canvas-money'
 import type { BusinessResponse } from '@/lib/operation-client'
@@ -27,6 +29,7 @@ export type Offer = Omit<Selection, 'revision'> & {
   paid_points: string
   bonus_points: string
   valid_years: number
+  valid_months?: number
   total_points: string
   periods: number
   period_points: string
@@ -39,7 +42,12 @@ export type Offer = Omit<Selection, 'revision'> & {
   upgrade: boolean
 }
 
-export type Catalog = { revision: number; items: Offer[]; methods: string[] }
+export type Catalog = {
+  auto_renew?: boolean
+  revision: number
+  items: Offer[]
+  methods: string[]
+}
 
 export type Upgrade = {
   from_plan_id: string
@@ -53,6 +61,8 @@ export type Upgrade = {
   batch_amount: string
   unit_price: string
   allocation_cents: number[]
+  allocation_amounts: string[]
+  period_difference: string
   subscription_cents: number
 }
 
@@ -69,6 +79,8 @@ export type Quote = {
 
 export type Order = {
   order_id: string
+  qr_code?: string | null
+  can_cancel?: boolean
   status:
     | 'pending'
     | 'paid'
@@ -91,15 +103,28 @@ export type PaymentForm = {
   data: Record<string, string>
 }
 
+// 代购由当前登录的操作人发起，目标账号只出现在受控的后台路径中。
+export function shopBase(target?: number) {
+  return target === undefined
+    ? '/api/canvas/'
+    : `/api/operation/canvas/users/${target}/`
+}
+export function validity(offer: Pick<Offer, 'valid_months' | 'valid_years'>) {
+  const months = offer.valid_months || offer.valid_years * 12
+  return months % 12 === 0
+    ? t('Valid for {{years}} years', { years: months / 12 })
+    : t('Valid for {{months}} months', { months })
+}
 // 仅提交当前会话的明确购买操作。只有创建订单携带购买意图键。
 export async function shopPost<T>(
   path: string,
   body: object,
   key?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  target?: number
 ): Promise<T> {
   const { data } = await api.post<BusinessResponse<T>>(
-    `/api/canvas/${path}`,
+    shopBase(target) + path,
     body,
     {
       signal,
@@ -121,16 +146,21 @@ export function yuan(cents: number): string {
   return formatCanvasYuan(String(cents), 100)
 }
 
-// 旧版 monthly_cents 已取整到元，直接用原价除以期数可保留分位。
+// 按整元展示折月价，不用展示值计算支付或补差。
 export function monthlyPrice(offer: Offer): string {
   return offer.price_yuan
-    ? formatCanvasYuan(offer.price_yuan, offer.periods)
-    : formatCanvasYuan(String(offer.price_cents), 100 * offer.periods)
+    ? formatCanvasYuan(offer.price_yuan, offer.periods, '1', 0)
+    : formatCanvasYuan(String(offer.price_cents), 100 * offer.periods, '1', 0)
 }
 
 // 赠分也计入分母，旧版参考单价已经截断，不能用它再次舍入。
 export function pointPrice(offer: Offer): string {
   return offer.price_yuan
-    ? formatCanvasYuan(offer.price_yuan, offer.total_points)
-    : formatCanvasYuan(String(offer.price_cents), `${offer.total_points}00`)
+    ? formatCanvasYuan(offer.price_yuan, offer.total_points, '1', 3)
+    : formatCanvasYuan(
+        String(offer.price_cents),
+        `${offer.total_points}00`,
+        '1',
+        3
+      )
 }

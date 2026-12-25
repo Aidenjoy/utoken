@@ -33,7 +33,11 @@ export const Route = createFileRoute('/(auth)/sign-in')({
     const { auth } = useAuthStore.getState()
 
     // 桌面授权允许重新选择账号，不能被浏览器中缓存的旧身份直接送回工作台。
-    if (auth.user && !getDesktopAuthorizationPath(search.redirect)) {
+    if (
+      auth.user &&
+      !search.reset &&
+      !getDesktopAuthorizationPath(search.redirect)
+    ) {
       throw redirect({ to: postLoginPath(search.redirect) })
     }
   },

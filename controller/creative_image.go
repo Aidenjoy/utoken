@@ -155,6 +155,10 @@ func CreativeImageGeneration(c *gin.Context) {
 			Body: resolvedBody, Fields: body, ContentType: "application/json"}
 		request.MeterModel, request.MeterProject = cfg.Model, module
 		request.Meter, err = p.CanvasMeter()
+		if err == nil {
+			prompt, _ := body["prompt"].(string)
+			request.PromptTokens, err = service.CanvasInputTokens(request.Model, prompt)
+		}
 		if err != nil {
 			canvasProtocolError(c, err)
 			return
@@ -222,7 +226,7 @@ func archiveWorkbenchResult(c *gin.Context, userID int, module, task, modelName 
 	ids, archiveErr := director.ArchiveWorkbenchImages(userID, module, task, modelName, data)
 	if archiveErr != nil {
 		c.Header("X-Asset-Archive", "failed")
-		if errors.Is(archiveErr, model.ErrCanvasStorageFull) {
+		if errors.Is(archiveErr, model.ErrCanvasStorageFull) || errors.Is(archiveErr, model.ErrCanvasStorageUnknown) {
 			c.Header("X-Asset-Archive-Reason", "storage_limit")
 		}
 		common.SysError(fmt.Sprintf("workbench archive failed user=%d task=%s cause=%T", userID, task, archiveErr))

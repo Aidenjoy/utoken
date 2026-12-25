@@ -39,6 +39,14 @@ func CanvasPrice(action string) gin.HandlerFunc {
 		switch action {
 		case "pricing":
 			result, err = model.ReadCanvasPricing(ctx)
+		case "reset":
+			var in struct {
+				Revision int64 `json:"revision"`
+			}
+			if !canvasDecode(c, &in) {
+				return
+			}
+			result, err = model.ResetCanvasPricing(ctx, uid, in.Revision)
 		case "rates":
 			result, err = model.ReadCanvasRates(ctx)
 		case "save_pricing":
@@ -76,13 +84,15 @@ func CanvasPrice(action string) gin.HandlerFunc {
 // canvasProtocolError 保持原模型协议的 error.code 封装，不将内部错误暴露给客户端。
 func canvasProtocolError(c *gin.Context, err error) {
 	switch err {
+	case model.ErrCanvasModelAccess:
+		protocolError(c, 403, "model_forbidden", err.Error())
 	case model.ErrCanvasConcurrency:
 		c.Header("Retry-After", "3")
 		protocolError(c, 429, "concurrency_limit", "画布任务达到并发上限，请等待已有任务完成")
 	case model.ErrPointBalance:
 		protocolError(c, 402, "insufficient_points", "可用积分不足")
 	case model.ErrCanvasPrice:
-		protocolError(c, 422, "price_unavailable", "模型价格未配置")
+		protocolError(c, 400, "price_unavailable", "模型价格未配置")
 	case model.ErrCanvasPending:
 		protocolError(c, 422, "rule_pending", "计量或结算规则待确认")
 	case model.ErrPointInput:

@@ -97,7 +97,7 @@ func GetStatus(c *gin.Context) {
 			"oidc_enabled":           false,
 			"wechat_login":           false,
 			"passkey_login":          false,
-			"email_verification":     false,
+			"email_verification":     common.GetEnvOrDefaultBool("CANVAS_EMAIL_VERIFICATION", true),
 			"phone_verification":     false,
 			"oauth_register_enabled": false,
 			"user_agreement_enabled": strings.TrimSpace(os.Getenv("CREATIVE_USER_AGREEMENT")) != "",

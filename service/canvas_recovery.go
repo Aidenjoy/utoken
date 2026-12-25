@@ -9,7 +9,7 @@ import (
 )
 
 // RecoverCanvasTransactions 在现有创作执行器获租后补偿未完成的履约和视频查询。
-// 只处理已经确认的付款和已受理的生成，不会主动发起新的扣款或生成。
+// 只有支持签约代扣的渠道可执行续费；易支付保留通知履约和订单超时补偿。
 func RecoverCanvasTransactions() {
 	if !model.CanvasMembershipReady() {
 		return
@@ -29,6 +29,11 @@ func RecoverCanvasTransactions() {
 		}
 		cancel()
 
+		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+		if err := CanvasEpayStore(ctx).RecoverSubscriptions(ctx); err != nil {
+			common.SysError("canvas subscription recovery: " + err.Error())
+		}
+		cancel()
 		ctx, cancel = context.WithTimeout(context.Background(), 45*time.Second)
 		if err := RecoverCanvasVideos(ctx); err != nil {
 			common.SysError("canvas video recovery: " + err.Error())

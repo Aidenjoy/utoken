@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useBlocker } from '@tanstack/react-router'
 import { useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -44,6 +45,11 @@ export function Benefits(props: EditorProps<'benefits'>) {
   } = useForm({
     defaultValues: props.data,
     resolver: zodResolver(benefits),
+  })
+  useBlocker({
+    shouldBlockFn: () =>
+      isDirty && !window.confirm(t('Discard unsaved changes?')),
+    enableBeforeUnload: isDirty,
   })
   const [url, setUrl] = useState(props.data.support.qr_url)
   const email = useWatch({ control, name: 'support.email' })
@@ -110,6 +116,13 @@ export function Benefits(props: EditorProps<'benefits'>) {
         value: next.non_member_concurrency,
       })
     }
+    if (current.non_member_storage_gb !== next.non_member_storage_gb) {
+      rows.push({
+        label: t('Storage (GB)'),
+        before: current.non_member_storage_gb,
+        value: next.non_member_storage_gb,
+      })
+    }
     const contacts = (
       [
         { key: 'email', label: t('Support email') },
@@ -131,127 +144,142 @@ export function Benefits(props: EditorProps<'benefits'>) {
     props.confirm(next, { rows, description: notes.join(' ') })
   })
   return (
-    <form className='divide-y wrap-anywhere' noValidate onSubmit={submit}>
-      <header className='flex flex-wrap items-center gap-2 p-4 @xl:px-5'>
-        <h2 className='font-semibold'>{t('Gifts and support')}</h2>
-        <span className='text-muted-foreground text-xs'>
-          v{props.data.revision}
-        </span>
-        <Button
-          className='ms-auto max-sm:min-h-11'
-          size='lg'
-          type='submit'
-          disabled={!isDirty}
-        >
-          {t('Save changes')}
-        </Button>
-      </header>
-      {gifts.map(({ kind, title, points }) => {
-        const key = `${kind}_points` as const
-        return (
-          <div className={row} key={kind}>
-            <div className='space-y-1.5'>
-              <div className='flex items-center justify-between gap-4 @xl:justify-start'>
-                <h3 className='text-sm font-semibold'>{title}</h3>
-                <Controller
-                  control={control}
-                  name={`${kind}_enabled`}
-                  render={({ field }) => (
-                    <Switch
-                      aria-label={title}
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  )}
-                />
-              </div>
-              <p className='text-muted-foreground text-sm leading-relaxed'>
-                {kind === 'register'
-                  ? t('Granted once per new account.')
-                  : t(
-                      'Granted on first sign-in each day. Expires at midnight Beijing time.'
+    <form noValidate onSubmit={submit}>
+      <fieldset
+        disabled={!props.writable}
+        className='min-w-0 divide-y wrap-anywhere'
+      >
+        <header className='flex flex-wrap items-center gap-2 p-4 @xl:px-5'>
+          <h2 className='font-semibold'>{t('Gifts and support')}</h2>
+          <span className='text-muted-foreground text-xs'>
+            v{props.data.revision}
+          </span>
+          <Button
+            className='ms-auto max-sm:min-h-11'
+            size='lg'
+            type='submit'
+            disabled={!isDirty}
+          >
+            {t('Save changes')}
+          </Button>
+        </header>
+        {gifts.map(({ kind, title, points }) => {
+          const key = `${kind}_points` as const
+          return (
+            <div className={row} key={kind}>
+              <div className='space-y-1.5'>
+                <div className='flex items-center justify-between gap-4 @xl:justify-start'>
+                  <h3 className='text-sm font-semibold'>{title}</h3>
+                  <Controller
+                    control={control}
+                    name={`${kind}_enabled`}
+                    render={({ field }) => (
+                      <Switch
+                        aria-label={title}
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
                     )}
-              </p>
-            </div>
-            <div className={grid}>
-              <Field
-                label={points}
-                inputMode='numeric'
-                error={errors[key] && pointsHint}
-                {...register(key)}
-              />
-              {kind === 'register' && (
+                  />
+                </div>
+                <p className='text-muted-foreground text-sm leading-relaxed'>
+                  {kind === 'register'
+                    ? t('Granted once per new account.')
+                    : t(
+                        'Granted on first sign-in each day. Expires at midnight Beijing time.'
+                      )}
+                </p>
+              </div>
+              <div className={grid}>
                 <Field
-                  label={t('Validity in days')}
-                  type='number'
-                  min={1}
-                  max={36500}
-                  error={errors.register_days && t('Enter 1 to 36500 days.')}
-                  {...register('register_days', { valueAsNumber: true })}
+                  label={points}
+                  inputMode='numeric'
+                  error={errors[key] && pointsHint}
+                  {...register(key)}
                 />
+                {kind === 'register' && (
+                  <Field
+                    label={t('Validity in days')}
+                    type='number'
+                    min={1}
+                    max={36500}
+                    error={errors.register_days && t('Enter 1 to 36500 days.')}
+                    {...register('register_days', { valueAsNumber: true })}
+                  />
+                )}
+              </div>
+            </div>
+          )
+        })}
+        <div className={row}>
+          <div>
+            <h3 className='text-sm font-semibold'>{t('Non-member limits')}</h3>
+          </div>
+          <div className={grid}>
+            <Field
+              label={t('Concurrent tasks')}
+              type='number'
+              min={1}
+              max={4}
+              error={
+                errors.non_member_concurrency &&
+                t('Enter an integer from 1 to 4.')
+              }
+              {...register('non_member_concurrency', { valueAsNumber: true })}
+            />
+            <Field
+              label={t('Storage (GB)')}
+              type='number'
+              min={0}
+              error={
+                errors.non_member_storage_gb &&
+                t('Enter a non-negative integer.')
+              }
+              {...register('non_member_storage_gb', { valueAsNumber: true })}
+            />
+          </div>
+        </div>
+        <div className={row}>
+          <div>
+            <h3 className='text-sm font-semibold'>{t('Contact support')}</h3>
+            <p className='text-muted-foreground mt-1.5 text-sm leading-relaxed'>
+              {t('Leave a contact method blank to hide it.')}
+            </p>
+          </div>
+          <div className={grid}>
+            <div className='min-w-0 space-y-3'>
+              <Field
+                label={t('QR image URL')}
+                type='url'
+                placeholder='https://'
+                error={
+                  errors.support?.qr_url &&
+                  t('Use an HTTPS URL without credentials or spaces.')
+                }
+                {...register('support.qr_url', {
+                  onBlur: (event) => setUrl(event.target.value),
+                })}
+              />
+              <Preview key={url} url={url} />
+            </div>
+            <div className='min-w-0 space-y-3'>
+              <Field
+                label={t('Support email')}
+                type='email'
+                error={
+                  errors.support?.email && t('Enter one valid email address.')
+                }
+                {...register('support.email')}
+              />
+              {email && !errors.support?.email && (
+                <span className='text-muted-foreground block text-sm break-all'>
+                  {email}
+                </span>
               )}
             </div>
           </div>
-        )
-      })}
-      <div className={row}>
-        <div>
-          <h3 className='text-sm font-semibold'>{t('Non-member limits')}</h3>
         </div>
-        <div className={grid}>
-          <Field
-            label={t('Concurrent tasks')}
-            type='number'
-            min={1}
-            max={4}
-            error={
-              errors.non_member_concurrency &&
-              t('Enter an integer from 1 to 4.')
-            }
-            {...register('non_member_concurrency', { valueAsNumber: true })}
-          />
-        </div>
-      </div>
-      <div className={row}>
-        <div>
-          <h3 className='text-sm font-semibold'>{t('Contact support')}</h3>
-          <p className='text-muted-foreground mt-1.5 text-sm leading-relaxed'>
-            {t('Leave a contact method blank to hide it.')}
-          </p>
-        </div>
-        <div className={grid}>
-          <div className='min-w-0 space-y-3'>
-            <Field
-              label={t('QR image URL')}
-              type='url'
-              placeholder='https://'
-              error={
-                errors.support?.qr_url &&
-                t('Use an HTTPS URL without credentials or spaces.')
-              }
-              {...register('support.qr_url', {
-                onBlur: (event) => setUrl(event.target.value),
-              })}
-            />
-            <Preview key={url} url={url} />
-          </div>
-          <div className='min-w-0 space-y-3'>
-            <Field
-              label={t('Support email')}
-              type='email'
-              error={
-                errors.support?.email && t('Enter one valid email address.')
-              }
-              {...register('support.email')}
-            />
-            {email && !errors.support?.email && (
-              <span className='text-muted-foreground block text-sm break-all'>
-                {email}
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
+      </fieldset>
     </form>
   )
 }

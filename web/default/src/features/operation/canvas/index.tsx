@@ -10,7 +10,12 @@ import { api } from '@/lib/api'
 import { type BusinessResponse, readBusiness } from '@/lib/operation-client'
 
 import { OperationDialog } from '../OperationDialog'
+import { AccessEditor } from './AccessEditor'
 import { Benefits } from './Benefits'
+import { Directory } from './Directory'
+import { Accounts, Usage } from './Ledger'
+import { Members, Customers } from './Members'
+import { canOpen, type Permissions } from './permissions'
 import { Pricing } from './Pricing'
 import { Products } from './Products'
 import {
@@ -21,10 +26,56 @@ import {
   type Tab,
 } from './schema'
 
-type Props = { uid: number; tab: Tab; onDenied: () => void }
+type Props = {
+  uid: number
+  role: number
+  permissions: Permissions
+  tab: Tab
+  onDenied: () => void
+}
 
 // 商品和会员共享同一份版本，不能分别提交过滤后的可见行。
 export function CanvasSettings(props: Props) {
+  const { uid, permissions, tab, role } = props
+  const writable = canOpen(permissions, tab, true)
+  if (tab === 'usage') return <Usage uid={uid} />
+  if (tab === 'accounts') {
+    return (
+      <Accounts
+        uid={uid}
+        canReadUsage={canOpen(permissions, 'usage')}
+        sourceOrder={
+          permissions.dictionaries?.flatMap((d) =>
+            [...(d.items ?? [])]
+              .sort((a, b) => a.sort - b.sort)
+              .map((item) => item.id)
+          ) ?? []
+        }
+      />
+    )
+  }
+  if (tab === 'members') {
+    return (
+      <Members
+        uid={uid}
+        role={role}
+        writable={writable}
+        canManageUsers={canOpen(permissions, 'directory', true)}
+      />
+    )
+  }
+  if (tab === 'customers') return <Customers uid={uid} writable={writable} />
+  if (tab === 'directory') {
+    return (
+      <Directory
+        uid={uid}
+        writable={writable}
+        role={role}
+        roles={permissions.roles ?? []}
+      />
+    )
+  }
+  if (tab === 'access') return <AccessEditor uid={uid} writable={writable} />
   if (props.tab === 'benefits') {
     return (
       <Section
@@ -39,7 +90,7 @@ export function CanvasSettings(props: Props) {
       <Section
         {...props}
         scope='pricing'
-        editor={(fields) => <Pricing {...fields} />}
+        editor={(fields) => <Pricing {...fields} permissions={permissions} />}
       />
     )
   }
@@ -93,16 +144,18 @@ function Section<K extends keyof Settings>(
   })
   const save = useMutation({
     mutationFn: async (draft: Settings[K]) => {
-      const { data } = await api.put<BusinessResponse<unknown>>(
-        endpoint,
-        checked(props.scope, draft),
-        {
-          headers: { 'X-Operation': '1' },
-          timeout: 15000,
-          skipErrorHandler: true,
-          skipBusinessError: true,
-        }
-      )
+      const reset = props.scope === 'pricing' && review?.reset
+      const { data } = await api.request<BusinessResponse<unknown>>({
+        url: reset ? `${endpoint}/reset` : endpoint,
+        method: reset ? 'post' : 'put',
+        data: reset
+          ? { revision: draft.revision }
+          : checked(props.scope, draft),
+        headers: { 'X-Operation': '1' },
+        timeout: 15000,
+        skipErrorHandler: true,
+        skipBusinessError: true,
+      })
       if (!data.success) throw new Error(data.message)
       return checked(props.scope, data.data)
     },
@@ -158,7 +211,12 @@ function Section<K extends keyof Settings>(
   }
   const conflict =
     isAxiosError(save.error) && save.error.response?.status === 409
-  const action = review?.remove ? t('Take off sale') : t('Publish changes')
+  let action = review?.remove ? t('Take off sale') : t('Publish changes')
+  if (review?.reset) action = t('Reset prices')
+  if (review?.deleteModel) action = t('Delete')
+  const publishTitle = review?.remove
+    ? t('Take this tier off sale?')
+    : t('Publish these changes?')
   let error: string | undefined
   if (save.error) {
     error = conflict
@@ -171,10 +229,13 @@ function Section<K extends keyof Settings>(
   }
   return (
     <section className='bg-card @container min-w-0 rounded-xl border'>
-      <div key={query.data.revision}>
+      <div key={props.scope === 'pricing' ? 'pricing' : query.data.revision}>
         {props.editor({
           data: query.data,
+          uid: props.uid,
+          writable: canOpen(props.permissions, props.tab, true),
           confirm: (next, summary) => {
+            if (!canOpen(props.permissions, props.tab, true)) return
             save.reset()
             setReview({ next, ...summary })
           },
@@ -182,15 +243,13 @@ function Section<K extends keyof Settings>(
       </div>
       {review && (
         <OperationDialog
-          title={
-            review.remove
-              ? t('Take this tier off sale?')
-              : t('Publish these changes?')
-          }
+          title={review.deleteModel || review.reset ? action : publishTitle}
           description={review.description}
           rows={review.rows}
           confirmLabel={conflict ? t('Reload latest settings') : action}
-          destructive={review.remove && !conflict}
+          destructive={
+            (review.remove || review.deleteModel || review.reset) && !conflict
+          }
           busy={save.isPending}
           error={error}
           onCancel={() => setReview(undefined)}

@@ -17,7 +17,7 @@ const pendingSchema = z.object({
   orderId: orderId.optional(),
   checkout: product.extend({
     revision: z.number().int().nonnegative(),
-    payable_cents: z.number().int().positive(),
+    payable_cents: z.number().int().nonnegative(),
     method: z.string().regex(/^[a-z0-9_]{1,32}$/),
   }),
 })
@@ -26,11 +26,11 @@ export type Pending = z.infer<typeof pendingSchema>
 const reviewSchema = product.extend({ orderId })
 export type Review = z.infer<typeof reviewSchema>
 
-export function storageKey(uid: number): string {
+export function storageKey(uid: number | string): string {
   return `canvas:checkout:${uid}`
 }
 
-export function readPending(uid: number): Pending | undefined {
+export function readPending(uid: number | string): Pending | undefined {
   try {
     const raw = localStorage.getItem(storageKey(uid))
     if (raw) return pendingSchema.safeParse(JSON.parse(raw)).data
@@ -39,7 +39,7 @@ export function readPending(uid: number): Pending | undefined {
   }
 }
 
-export function pendingCanvasTab(uid: number): ShopTab | undefined {
+export function pendingCanvasTab(uid: number | string): ShopTab | undefined {
   const pending = readPending(uid)
   if (pending?.orderId) {
     return pending.checkout.kind === 'plan' ? 'plans' : 'shop'
@@ -47,12 +47,12 @@ export function pendingCanvasTab(uid: number): ShopTab | undefined {
 }
 
 // 另一窗口可能已经确认到账并创建新单，只能清理原意图。
-export function clearPending(uid: number, key: string): void {
+export function clearPending(uid: number | string, key: string): void {
   if (readPending(uid)?.key === key) localStorage.removeItem(storageKey(uid))
 }
 
 // 核对记录仅作本人查单索引，不含重试键、金额或任何支付结果。
-export function readReviews(uid: number): Review[] {
+export function readReviews(uid: number | string): Review[] {
   try {
     const raw = localStorage.getItem(`canvas:reviews:${uid}`)
     if (raw) return reviewSchema.array().parse(JSON.parse(raw))
@@ -63,7 +63,7 @@ export function readReviews(uid: number): Review[] {
 }
 
 // 只根据本人查单结果更新索引。写入失败时保留原支付意图，避免丢失单号。
-export function syncReview(uid: number, order: Order): boolean {
+export function syncReview(uid: number | string, order: Order): boolean {
   const reviews = readReviews(uid)
   const others = reviews.filter((r) => r.orderId !== order.order_id)
   if (order.status === 'review') {
@@ -82,7 +82,7 @@ export function syncReview(uid: number, order: Order): boolean {
 
 // 同款同周期先查核对单，避免误引导到其他商品的收银台。未知结果仍须恢复原请求。
 export function existingOrder(
-  uid: number,
+  uid: number | string,
   item: Selection
 ): Pending | Review | undefined {
   return (

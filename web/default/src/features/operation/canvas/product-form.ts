@@ -82,15 +82,17 @@ export const packForm = z
     ...price,
     ...listing,
     listed: z.boolean(),
-    paid: positivePoints,
+    paid: z.union([z.literal('0'), positivePoints]),
     bonus: z.union([z.literal('0'), positivePoints]),
-    years: safeInteger.positive().max(9999 - new Date().getFullYear()),
+    months: safeInteger.positive().max((9999 - new Date().getFullYear()) * 12),
   })
   .refine((item) => priceUnits(item.original) >= priceUnits(item.price), {
     path: ['original'],
   })
   .refine(
-    (item) => Number.isSafeInteger(Number(item.paid) + Number(item.bonus)),
+    (item) =>
+      Number(item.paid) + Number(item.bonus) > 0 &&
+      Number.isSafeInteger(Number(item.paid) + Number(item.bonus)),
     { path: ['bonus'] }
   )
 
@@ -106,15 +108,18 @@ export function modelList(text: string): string[] {
   ]
 }
 
-const listedPeriod = z
+const planPrice = z.union([amount, z.string().regex(/^0+(?:\.0{1,8})?$/)])
+const period = z
   .object({
     ...price,
     ...listing,
-    listed: z.literal(true),
-    points: positivePoints,
+    name: label,
+    price: planPrice,
+    original: planPrice,
+    points: z.union([z.literal('0'), positivePoints]),
     renew: z.union([amount, z.literal('')]),
-    concurrency: safeInteger.positive(),
-    storage: safeInteger.positive(),
+    concurrency: safeInteger,
+    storage: safeInteger,
     models: z
       .string()
       .refine((value) =>
@@ -125,17 +130,15 @@ const listedPeriod = z
     path: ['original'],
   })
 
-// 关闭的周期不校验编辑中间值，提交时复用上个版本，没有旧版本时才从已填写周期复制。
-const period = z.discriminatedUnion('listed', [
-  listedPeriod,
-  z.object({ listed: z.literal(false) }),
-])
+  .refine((item) => item.points === '0' || cents(item.price) > 0, {
+    path: ['price'],
+  })
 
-// 一个档位三个周期共享名称和等级。续费价为空时按一次性购买处理。
+// 同一档位各周期独立设置名称、积分和权益，共用上下架状态。
 export const planForm = z
   .object({
-    ...common,
-    rank: safeInteger.positive(),
+    id: common.id,
+    listed: z.boolean(),
     year: period,
     quarter: period,
     month: period,
@@ -143,7 +146,7 @@ export const planForm = z
   .superRefine((tier, ctx) => {
     for (const cycle of cycles) {
       const item = tier[cycle]
-      if (!item.listed) continue
+
       const periods = { year: 12, quarter: 3, month: 1 }
       if (!Number.isSafeInteger(Number(item.points) * periods[cycle])) {
         ctx.addIssue({
@@ -159,14 +162,14 @@ export const planForm = z
 export function periodDefaults(rows: Product[], cycle: Cycle) {
   const item = rows.find((row) => row.cycle === cycle)
   return {
-    listed: item ? !item.off_sale : cycle === 'month',
+    name: item?.name ?? '',
     description: item?.description ?? '',
     price: item?.price_yuan ?? (item ? yuan(item.price_cents) : ''),
     original: item?.original_yuan ?? (item ? yuan(item.original_cents) : ''),
     renew:
       item?.renew_yuan ?? (item?.renew_cents ? yuan(item.renew_cents) : ''),
     tag: item?.tag ?? '',
-    points: item?.period_points ?? '',
+    points: item?.period_points ?? '0',
     concurrency: item?.concurrency,
     storage: item?.storage_gb,
     models: item?.models.join('\n') ?? '',
@@ -186,8 +189,7 @@ export function replaceTier(items: Product[], tier: Product[]): Product[] {
 export function tierReview(
   t: TFunction,
   tier: Product[],
-  previous: Product[],
-  draftSource?: Cycle
+  previous: Product[]
 ): SettingsReview {
   const first = tier[0]
   const active = previous.find((item) => item.id === first.id)
@@ -212,10 +214,13 @@ export function tierReview(
         t('Total points'),
         (item) => Number(item.paid_points) + Number(item.bonus_points),
       ],
-      [t('Validity in years'), (item) => item.valid_years]
+      [
+        t('Validity in months'),
+        (item) => item.valid_months || item.valid_years * 12,
+      ]
     )
   } else {
-    rows.push({ label: t('Rank'), before: active?.rank, value: first.rank })
+    details.push([t('Tier name'), (item) => item.name])
     details.push(
       [
         t('Renewal price (CNY)'),
@@ -251,7 +256,7 @@ export function tierReview(
       before: old && (old.off_sale ? t('Off sale') : t('On sale')),
       value: item.off_sale ? t('Off sale') : t('On sale'),
     })
-    if (item.kind === 'plan' && item.off_sale) continue
+
     rows.push({
       label: prefix + t('Current price (CNY)'),
       currency: 'CNY',
@@ -268,14 +273,8 @@ export function tierReview(
   const remove =
     tier.every((item) => item.off_sale) &&
     previous.some((item) => item.id === first.id && !item.off_sale)
-  let description = t(
+  const description = t(
     'Changes apply to new purchases. Existing orders and benefits are preserved.'
   )
-  if (draftSource) {
-    description += ` ${t(
-      'New inactive cycles will use {{cycle}} as a draft. Review prices before listing them.',
-      { cycle: titles[draftSource] }
-    )}`
-  }
   return { rows, description, remove }
 }

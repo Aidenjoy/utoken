@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useQuery } from '@tanstack/react-query'
 import {
   Controller,
   useForm,
@@ -10,8 +11,10 @@ import type { z } from 'zod'
 
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { operationRequestId, readBusiness } from '@/lib/operation-client'
 
 import { EditorDialog, Field } from './Fields'
+import { useChannels } from './labels'
 import {
   productPrices,
   modelList,
@@ -22,7 +25,22 @@ import {
   tierReview,
   yuan,
 } from './product-form'
-import { cycles, type EditorProps, type Product } from './schema'
+import { base } from './RecordTable'
+import {
+  type Settings,
+  components,
+  cycles,
+  type EditorProps,
+  type Product,
+} from './schema'
+
+// 为新商品选用当前周期内未被占用的显示名称。
+function nextName(items: Product[], baseName: string) {
+  const names = new Set(items.map((i) => i.name))
+  let value = baseName
+  for (let i = 2; names.has(value); i++) value = baseName + i
+  return value
+}
 
 type Props = EditorProps<'products'> & { id: string; close: () => void }
 
@@ -65,20 +83,41 @@ export function PackEditor(props: Props) {
   } = useForm({
     resolver: zodResolver(packForm),
     defaultValues: {
-      id: props.id,
-      name: active?.name ?? '',
+      id: props.id || operationRequestId(),
+      name:
+        active?.name ??
+        nextName(
+          items.filter((i) => i.kind === 'pack'),
+          t('New tier')
+        ),
       listed: !active?.off_sale,
       tag: active?.tag ?? '',
       description: active?.description ?? '',
       paid: active?.paid_points ?? '',
       bonus: active?.bonus_points ?? '0',
-      years: active?.valid_years ?? 2,
+      months: active?.valid_months || (active?.valid_years ?? 2) * 12,
       price: active?.price_yuan ?? (active ? yuan(active.price_cents) : ''),
       original:
         active?.original_yuan ?? (active ? yuan(active.original_cents) : ''),
     },
   })
+  const [paid, bonus, price, original] = useWatch({
+    control,
+    name: ['paid', 'bonus', 'price', 'original'] as const,
+  })
+  const display = productPrices({
+    price: price ?? '',
+    original: original ?? '',
+  })
   const submit = handleSubmit((values) => {
+    if (
+      items.some(
+        (i) => i.kind === 'pack' && i.name === values.name && i.id !== values.id
+      )
+    ) {
+      setError('name', { message: t('This name is already in use.') })
+      return
+    }
     if (!active && items.some((item) => item.id === values.id)) {
       setError(
         'id',
@@ -95,7 +134,8 @@ export function PackEditor(props: Props) {
       paid_points: values.paid,
       bonus_points: values.bonus,
       ...productPrices(values),
-      valid_years: values.years,
+      valid_months: values.months,
+      valid_years: values.months % 12 === 0 ? values.months / 12 : 0,
       period_points: '0',
       rank: 0,
       concurrency: 0,
@@ -145,7 +185,12 @@ export function PackEditor(props: Props) {
         />
         <Field
           label={t('Tier name')}
-          error={errors.name && t('Enter a name up to 128 bytes.')}
+          error={
+            errors.name &&
+            (errors.name.type
+              ? t('Enter a name up to 128 bytes.')
+              : errors.name.message)
+          }
           {...register('name')}
         />
       </div>
@@ -153,10 +198,7 @@ export function PackEditor(props: Props) {
         <Field
           label={t('Paid points')}
           inputMode='numeric'
-          error={
-            errors.paid &&
-            t('Enter a positive whole number up to 9007199254740991.')
-          }
+          error={errors.paid && t('Enter a non-negative integer.')}
           {...register('paid')}
         />
         <Field
@@ -169,14 +211,14 @@ export function PackEditor(props: Props) {
           {...register('bonus')}
         />
         <Field
-          label={t('Validity in years')}
+          label={t('Validity in months')}
           type='number'
           min={1}
           error={
-            errors.years &&
-            t('Enter whole years with an expiry no later than 9999.')
+            errors.months &&
+            t('Enter whole months with an expiry no later than 9999.')
           }
-          {...register('years', { valueAsNumber: true })}
+          {...register('months', { valueAsNumber: true })}
         />
       </div>
       <div className='grid items-start gap-4 border-t pt-4 sm:grid-cols-2'>
@@ -217,16 +259,49 @@ export function PackEditor(props: Props) {
           invalid={!!errors.description}
         />
       </div>
+      <p className='text-sm tabular-nums'>
+        {t('Total points')} ·{' '}
+        {Number.isSafeInteger(Number(paid) + Number(bonus))
+          ? Number(paid) + Number(bonus)
+          : '—'}{' '}
+        · {t('Discount')} ¥
+        {yuan(Math.max(0, display.original_cents - display.price_cents))}
+      </p>
     </EditorDialog>
   )
 }
 
-// 统一 ID、名称与级别，三周期分别维护价格和权益。模型空列表不增加授权范围。
+// 统一上下架，三周期分别维护价格、名称和权益。
 export function PlanEditor(props: Props) {
   const { t } = useTranslation()
   const { items } = props.data
   const rows = items.filter((item) => item.id === props.id)
   const active = rows[0]
+  const channels = useChannels()
+  const prices = useQuery({
+    queryKey: ['operation', props.uid, `${base}pricing`],
+    queryFn: ({ signal }) =>
+      readBusiness<Settings['pricing']>(`${base}pricing`, {
+        signal,
+        skipErrorHandler: true,
+        skipBusinessError: true,
+      }),
+    retry: false,
+  })
+  const defaults = (cycle: (typeof cycles)[number]) => {
+    const v = periodDefaults(rows, cycle)
+    return {
+      ...v,
+      price: v.price || '0',
+      original: v.original || '0',
+      name:
+        v.name ||
+        nextName(
+          items.filter((i) => i.cycle === cycle),
+          t('New tier')
+        ),
+    }
+  }
   const {
     register,
     control,
@@ -234,22 +309,18 @@ export function PlanEditor(props: Props) {
     setError,
     formState: { errors },
     getFieldState,
+    setValue,
   } = useForm<z.infer<typeof planForm>>({
     resolver: zodResolver(planForm),
     defaultValues: {
-      id: props.id,
-      name: active?.name ?? '',
-      rank: active?.rank,
-      year: periodDefaults(rows, 'year'),
-      quarter: periodDefaults(rows, 'quarter'),
-      month: periodDefaults(rows, 'month'),
+      id: props.id || operationRequestId(),
+      listed: !active?.off_sale,
+      year: defaults('year'),
+      quarter: defaults('quarter'),
+      month: defaults('month'),
     },
   })
-  const listed = useWatch({
-    control,
-    name: ['year.listed', 'quarter.listed', 'month.listed'] as const,
-  })
-  const enabled = cycles.filter((_, index) => listed[index])
+  const watched = useWatch({ control })
   const titles = {
     year: t('Annual plan'),
     quarter: t('Quarterly plan'),
@@ -258,7 +329,7 @@ export function PlanEditor(props: Props) {
   const validPrice = t(
     'Enter up to 8 decimal places. The rounded price must be at least ¥0.01.'
   )
-  const positive = t('Enter a positive whole number.')
+  const positive = t('Enter a non-negative integer.')
   const submit = handleSubmit((values) => {
     if (!active && items.some((item) => item.id === values.id)) {
       setError(
@@ -268,71 +339,57 @@ export function PlanEditor(props: Props) {
       )
       return
     }
-    if (
-      items.some((item) => item.id !== values.id && item.rank === values.rank)
-    ) {
-      setError(
-        'rank',
-        { message: t('This rank is already in use.') },
-        { shouldFocus: true }
-      )
-      return
-    }
-    // 步骤1。未上架的旧周期沿用原值，只更新整个档位共享的名称和等级。
     const tier: Product[] = []
-    const shared = { id: values.id, name: values.name, rank: values.rank }
-    const source = cycles.find((cycle) => values[cycle].listed)
-    const draft = source && values[source]
     for (const cycle of cycles) {
-      const current = values[cycle]
-      const old = rows.find((item) => item.cycle === cycle)
-      if (!current.listed && old) {
-        tier.push({ ...old, ...shared, off_sale: true })
-        continue
-      }
-      // 步骤2。新增档位需至少一个可售周期；未上架周期按首个可售周期复制，同时校验更长周期的总量。
-      const entry = current.listed ? current : draft
-      if (!entry?.listed) {
-        setError('root.cycle', {
-          message: t('Select at least one billing cycle.'),
+      const entry = values[cycle]
+      if (
+        items.some(
+          (i) =>
+            i.cycle === cycle && i.id !== values.id && i.name === entry.name
+        )
+      ) {
+        setError(`${cycle}.name`, {
+          message: t('This name is already in use.'),
         })
         return
       }
+      const models = modelList(entry.models)
       if (
-        !current.listed &&
-        source &&
-        !Number.isSafeInteger(Number(entry.points) * 12)
+        !models.length &&
+        (!active || rows.find((row) => row.cycle === cycle)?.models.length)
       ) {
         setError(
-          `${source}.points`,
-          { type: 'overflow' },
+          `${cycle}.models`,
+          {
+            type: 'required',
+            message: t('Select at least one model for this billing cycle.'),
+          },
           { shouldFocus: true }
         )
         return
       }
       tier.push({
-        ...shared,
+        id: values.id,
+        name: entry.name,
+        rank: rows.find((i) => i.cycle === cycle)?.rank ?? 1,
         kind: 'plan',
         cycle,
-        off_sale: !current.listed,
+        off_sale: !values.listed,
         tag: entry.tag,
         description: entry.description,
         ...productPrices(entry),
         period_points: entry.points,
         concurrency: entry.concurrency,
         storage_gb: entry.storage,
-        models: modelList(entry.models),
+        models,
         paid_points: '0',
         bonus_points: '0',
         valid_years: 0,
       })
     }
-    // 步骤3。核对三个周期的真实售卖状态和高精度价格后才发布新版本。
-    const draftSource =
-      !active && tier.some((item) => item.off_sale) ? source : undefined
     props.confirm(
       { ...props.data, items: replaceTier(items, tier) },
-      tierReview(t, tier, rows, draftSource)
+      tierReview(t, tier, rows)
     )
   })
   return (
@@ -353,77 +410,46 @@ export function PlanEditor(props: Props) {
           }
           {...register('id')}
         />
-        <Field
-          label={t('Tier name')}
-          error={errors.name && t('Enter a name up to 128 bytes.')}
-          {...register('name')}
-        />
-        <Field
-          label={t('Rank')}
-          type='number'
-          min={1}
-          error={
-            errors.rank && (errors.rank.type ? positive : errors.rank.message)
-          }
-          {...register('rank', { valueAsNumber: true })}
+        <Controller
+          control={control}
+          name='listed'
+          render={({ field }) => (
+            <label className='flex items-center gap-2'>
+              {t('Sale status')}
+              <Switch checked={field.value} onCheckedChange={field.onChange} />
+              {field.value ? t('On sale') : t('Off sale')}
+            </label>
+          )}
         />
       </div>
-      <fieldset className='min-w-0'>
-        <legend className='font-semibold'>{t('Billing cycle')}</legend>
-        <p className='text-muted-foreground mt-1 text-sm'>
+
+      <div className='text-muted-foreground space-y-1 text-sm'>
+        <p>
           {t(
-            'Enable a cycle to edit it. Inactive cycles keep their saved settings.'
+            'Prices support up to 8 decimal places. Payments are rounded to the nearest cent.'
+          )}{' '}
+          {t('Leave the renewal price blank for a one-time purchase.')}
+        </p>
+        <p>
+          {t(
+            'Select models or enter one ID per line. Existing empty lists inherit site permissions.'
           )}
         </p>
-        <div className='mt-3 grid gap-x-5 gap-y-2 md:grid-cols-3'>
-          {cycles.map((cycle) => (
-            <Controller
-              key={cycle}
-              name={`${cycle}.listed`}
-              control={control}
-              render={({ field }) => (
-                <div className='bg-muted/60 flex min-h-11 items-center gap-3 rounded-lg px-3 py-2'>
-                  <span className='font-medium'>{titles[cycle]}</span>
-                  <span className='text-muted-foreground ms-auto text-xs'>
-                    {field.value ? t('On sale') : t('Off sale')}
-                  </span>
-                  <Switch
-                    aria-label={titles[cycle]}
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </div>
-              )}
-            />
-          ))}
-        </div>
-        {errors.root?.cycle && !enabled.length && (
-          <p role='alert' className='text-destructive mt-2 text-sm'>
-            {errors.root.cycle.message}
-          </p>
-        )}
-      </fieldset>
-      {enabled.length > 0 && (
-        <div className='text-muted-foreground space-y-1 text-sm'>
-          <p>
-            {t(
-              'Prices support up to 8 decimal places. Payments are rounded to the nearest cent.'
-            )}{' '}
-            {t('Leave the renewal price blank for a one-time purchase.')}
-          </p>
-          <p>
-            {t(
-              'Enter one model ID per line. An empty list adds no limits. Model access still requires authorization.'
-            )}
-          </p>
-        </div>
-      )}
+      </div>
       <div className='grid gap-5 md:grid-cols-[repeat(auto-fit,minmax(13rem,1fr))]'>
-        {enabled.map((cycle) => {
+        {cycles.map((cycle) => {
           return (
             <fieldset key={cycle} className='@container min-w-0 border-t pt-2'>
               <legend className='pe-3 font-semibold'>{titles[cycle]}</legend>
               <div className='grid items-start gap-3 @lg:grid-cols-2'>
+                <Field
+                  label={t('Tier name')}
+                  error={
+                    getFieldState(`${cycle}.name`).error &&
+                    t('Enter a unique tier name.')
+                  }
+                  {...register(`${cycle}.name`)}
+                />
                 <Field
                   label={t('Tier tagline')}
                   placeholder={t('Optional')}
@@ -451,6 +477,7 @@ export function PlanEditor(props: Props) {
                 <Field
                   label={t('Renewal price (CNY)')}
                   inputMode='decimal'
+                  readOnly={cycle === 'year' && active?.id === 'supreme'}
                   placeholder={t('One-time purchase')}
                   error={getFieldState(`${cycle}.renew`).error && validPrice}
                   {...register(`${cycle}.renew`)}
@@ -460,7 +487,7 @@ export function PlanEditor(props: Props) {
                   inputMode='numeric'
                   error={
                     getFieldState(`${cycle}.points`).error &&
-                    t('Enter a positive integer within the total points limit.')
+                    t('Enter a non-negative integer.')
                   }
                   {...register(`${cycle}.points`)}
                 />
@@ -468,7 +495,7 @@ export function PlanEditor(props: Props) {
                   <Field
                     label={t('Concurrency')}
                     type='number'
-                    min={1}
+                    min={0}
                     error={
                       getFieldState(`${cycle}.concurrency`).error && positive
                     }
@@ -479,7 +506,7 @@ export function PlanEditor(props: Props) {
                   <Field
                     label={t('Storage (GB)')}
                     type='number'
-                    min={1}
+                    min={0}
                     error={getFieldState(`${cycle}.storage`).error && positive}
                     {...register(`${cycle}.storage`, { valueAsNumber: true })}
                   />
@@ -494,9 +521,58 @@ export function PlanEditor(props: Props) {
                       {...register(`${cycle}.models`)}
                     />
                   </label>
+                  {prices.data && (
+                    <details className='my-2'>
+                      <summary className='cursor-pointer'>
+                        {t('Base prices (CNY)')}
+                      </summary>
+                      <div className='max-h-48 space-y-2 overflow-y-auto py-2 text-xs'>
+                        {[
+                          ...new Set(prices.data.items.map((i) => i.model)),
+                        ].map((model) => (
+                          <label key={model} className='block wrap-anywhere'>
+                            <input
+                              type='checkbox'
+                              checked={modelList(
+                                watched[cycle]?.models ?? ''
+                              ).includes(model)}
+                              onChange={(e) => {
+                                const existing = modelList(
+                                  watched[cycle]?.models ?? ''
+                                )
+                                setValue(
+                                  `${cycle}.models`,
+                                  (e.target.checked
+                                    ? [...existing, model]
+                                    : existing.filter((i) => i !== model)
+                                  ).join('\n')
+                                )
+                              }}
+                            />{' '}
+                            {model}
+                            <span className='text-muted-foreground block'>
+                              {prices.data.items
+                                .filter((i) => i.model === model)
+                                .map(
+                                  (i) =>
+                                    `${i.spec} ${components
+                                      .filter((k) => i[k] != null)
+                                      .map((k) => `${channels[k]} ${i[k]}`)
+                                      .join(' / ')}`
+                                )
+                                .join(' · ')}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </details>
+                  )}
                   {getFieldState(`${cycle}.models`).error && (
                     <p role='alert' className='text-destructive text-xs'>
-                      {t('Model IDs must be 1–191 characters each.')}
+                      {getFieldState(`${cycle}.models`).error?.type ===
+                      'required'
+                        ? t('Select at least one model for this billing cycle.')
+                        : t('Model IDs must be 1–191 characters each.')}
                     </p>
                   )}
                 </div>

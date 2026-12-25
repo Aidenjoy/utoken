@@ -15,9 +15,16 @@ export type CanvasMembership = {
   concurrency: number
   storage_gb: number
   models: string[]
+  price_cents: number
+  original_cents: number
+  renew_cents: number | null
+  period_points: string
+  period: number
+  periods: number
+  period_end: number
 }
 
-export const defaultOrder = ['free', 'member', 'recharge', 'admin'] as const
+export const defaultOrder = ['free', 'member', 'recharge'] as const
 export type Category = (typeof defaultOrder)[number]
 export type CanvasPanel = {
   balance: Record<Category | 'total', string>
@@ -36,7 +43,7 @@ export function useCanvasPanel() {
     enabled: !!uid,
     retry: false,
     staleTime: 5000,
-    refetchInterval: 30000,
+    refetchInterval: 3000,
     queryFn: ({ signal }) =>
       readBusiness<CanvasPanel>('/api/canvas/points', {
         signal,
@@ -60,13 +67,12 @@ export function formatPoints(value?: string) {
   return value ? BigInt(value).toLocaleString() : '—'
 }
 
-// 顶栏、明细和扣费顺序共用四类积分名称，人工发放与免费领取分别展示。
+// 顶栏、明细和扣费顺序共用三类积分名称。
 export function usePointLabels() {
   const { t } = useTranslation()
   return {
     free: t('Free points'),
     member: t('Membership points'),
     recharge: t('General top-up points'),
-    admin: t('Admin-granted points'),
   }
 }

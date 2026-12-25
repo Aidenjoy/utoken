@@ -31,7 +31,10 @@ type CompatRequest struct {
 	Result                       []byte `json:"-"`
 	// 非空仅代表受管渠道的新积分任务。旧请求及原独立积分订单不参加二次计费。
 	CanvasTerms  *ConfigJSON[canvasTerms] `gorm:"type:text" json:"-"`
+	ChannelPaid  string                   `gorm:"-" json:"-"`
 	MeterModel   string                   `gorm:"-" json:"-"`
+	Async        bool                     `gorm:"-" json:"-"`
+	PromptTokens int64                    `gorm:"-" json:"-"`
 	MeterProject string                   `gorm:"-" json:"-"`
 	Meter        *CanvasUsage             `gorm:"-" json:"-"`
 }
@@ -83,7 +86,11 @@ func BeginCompatRequest(ctx context.Context, r CompatRequest) (CompatRequest, bo
 			if e != nil {
 				return e
 			}
-			if member.Concurrency > 0 && active >= member.Concurrency {
+			// 明确配置为零即禁止生成。限制型号时同时校验本地别名与真实上游，避免切换积分来源绕过权益。
+			if !member.allowsModel(r.Model, r.MeterModel) {
+				return ErrCanvasModelAccess
+			}
+			if active >= member.Concurrency {
 				return ErrCanvasConcurrency
 			}
 			return r.freezeCanvasCharge(tx, *r.Meter)
@@ -120,7 +127,7 @@ func (r *CompatRequest) Finish(state string, status int, contentType, taskID str
 		return nil
 	})
 	// 结算事务必须完全回滚后才能标记待核对，绝不提交半笔扣费。请求不再占并发或重新派发。
-	if r.CanvasTerms != nil && r.CanvasTerms.Data.Price.Unit == "million_tokens" && (state == "success" || state == "streamed") &&
+	if r.CanvasTerms != nil && (state == "success" || state == "streamed") &&
 		(errors.Is(err, ErrCanvasPending) || errors.Is(err, ErrPointConflict) || errors.Is(err, ErrCanvasPrice) || errors.Is(err, ErrPointInput)) {
 		common.SysError("画布任务计量待核对 " + r.PublicID())
 		return r.Finish("review", 503, "", "", nil)
@@ -166,7 +173,17 @@ func (r CompatRequest) CompleteVideo(ctx context.Context, body []byte, actual ..
 		switch out.Status {
 		case "succeeded", "completed":
 			success = true
-			if r.CanvasTerms.Data.Price.Unit == "million_tokens" {
+			if len(r.CanvasTerms.Data.Prices) > 0 {
+				eligible = append(eligible, "review")
+				if len(actual) != 1 || actual[0] == nil {
+					reviewErr = ErrCanvasPending
+				} else if _, e := r.CanvasTerms.Data.actualCharge(*actual[0]); e != nil {
+					reviewErr = ErrPointConflict
+				}
+				if reviewErr != nil {
+					changes = map[string]any{"state": "review", "result": nil, "status_code": 503}
+				}
+			} else if r.CanvasTerms.Data.Price.Unit == "million_tokens" {
 				// 生成已结束，缺可信用量时保留冻结、不占并发。只接受同一任务补齐成功计量，拒绝乱序失败退款。
 				eligible = append(eligible, "review")
 				upper := r.CanvasTerms.Data.Estimate.Usage

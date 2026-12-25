@@ -89,9 +89,9 @@ export function OrderDialog({
   const names = usePointLabels()
   const client = useQueryClient()
   const uid = useAuthStore((s) => s.auth.user?.id)
-  // 旧账户只保存三项，也允许用户在首次收到人工积分前设置它的扣费位置。
+  // 排序仅包含当前画布账本的三类积分。
   const [order, setOrder] = useState<Category[]>(() =>
-    panel.order.includes('admin') ? panel.order : [...panel.order, 'admin']
+    panel.order.filter((k) => defaultOrder.includes(k))
   )
   const [editing, edit] = useState(false)
   const notes = {
@@ -100,9 +100,6 @@ export function OrderDialog({
     ),
     member: t('Membership points expire 31 days after each grant.'),
     recharge: t('Each top-up has its own expiry date.'),
-    admin: t(
-      'Points use the free rate and expire on the date set by the admin, if any.'
-    ),
   }
   const save = useMutation({
     mutationFn: async () => {

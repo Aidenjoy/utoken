@@ -106,10 +106,12 @@ func UploadSourceAsset(c *gin.Context) {
 	asset, err := service.StoreAssetUpload(model.SourceAsset{
 		Library: "smart", UserID: userId, Name: name, AssetType: assetType, FileSize: fileHeader.Size,
 	}, origin, func() (string, error) {
-		publicURL, _, err := common.UploadReaderToTOS(file, fileHeader.Filename, userId, "source_assets_"+uuid.NewString())
-		return publicURL, err
+		return model.StoreCanvasFile(userId, fileHeader.Size, func() (string, error) {
+			publicURL, _, err := common.UploadReaderToTOS(file, fileHeader.Filename, userId, "source_assets_"+uuid.NewString())
+			return publicURL, err
+		})
 	})
-	if errors.Is(err, model.ErrCanvasStorageFull) {
+	if errors.Is(err, model.ErrCanvasStorageFull) || errors.Is(err, model.ErrCanvasStorageUnknown) {
 		sourceAssetJSONError(c, http.StatusConflict, "storage_limit", err.Error())
 		return
 	}

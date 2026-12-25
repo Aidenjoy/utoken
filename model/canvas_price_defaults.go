@@ -1,10 +1,12 @@
 package model
 
+import "strings"
+
 // defaultCanvasPricing 逐项保留需求原表 116、119，分辨率展开为独立可编辑项。
 // 空基准不计作零价。含视频输入与无视频输入是互斥的两种 token 计量。
 func defaultCanvasPricing() CanvasPricing {
 	price := func(value string) *string { return &value }
-	return CanvasPricing{FreeUnitPrice: "0.032", Items: []CanvasPrice{
+	p := CanvasPricing{FreeUnitPrice: "0.032", Items: []CanvasPrice{
 		{Model: "doubao-seedance-2.0-fast", Spec: "480p", Unit: "million_tokens", Multiplier: "1", VideoWithoutInput: price("37"), VideoWithInput: price("22")},
 		{Model: "doubao-seedance-2.0-fast", Spec: "720p", Unit: "million_tokens", Multiplier: "1", VideoWithoutInput: price("37"), VideoWithInput: price("22")},
 		{Model: "doubao-seedance-2.0-mini", Spec: "480p", Unit: "million_tokens", Multiplier: "1", VideoWithoutInput: price("23"), VideoWithInput: price("14")},
@@ -72,4 +74,24 @@ func defaultCanvasPricing() CanvasPricing {
 		{Model: "doubao-seedance-2.0", Spec: "1080p", Unit: "million_tokens", Multiplier: "1", VideoWithoutInput: price("51"), VideoWithInput: price("31")},
 		{Model: "doubao-seedance-2.0", Spec: "4k", Unit: "million_tokens", Multiplier: "1", VideoWithoutInput: price("26"), VideoWithInput: price("16")},
 	}}
+	for i := range p.Items {
+		row := &p.Items[i]
+		row.BillingMethod = "按量计费"
+		row.Mode = row.pricingMode()
+		tag := "语言模型"
+		switch row.Mode {
+		case "image":
+			tag, row.BillingMethod = "图片模型", "按张计费"
+		case "second", "second_io":
+			tag, row.BillingMethod = "视频模型", "按秒计费"
+		case "video_token":
+			tag = "视频模型"
+		case "token":
+			if strings.Contains(row.Model, "image") {
+				tag = "图片模型"
+			}
+		}
+		row.Tags = []string{tag}
+	}
+	return p
 }

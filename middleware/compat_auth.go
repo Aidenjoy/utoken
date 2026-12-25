@@ -258,7 +258,7 @@ func CompatVideoAllowed(c *gin.Context, modelName, resolution string) bool {
 		return true
 	}
 	normalized := strings.ToLower(strings.TrimSpace(resolution))
-	is4K := normalized == "4k" || normalized == "2160p" || normalized == "3840x2160" || normalized == "2160x3840"
+	is4K := normalized == "4k" || normalized == "4k-hdr" || normalized == "2160p" || normalized == "3840x2160" || normalized == "2160x3840"
 	// 4K 授权是可选能力，普通分辨率和省略规格不要求关闭该权限。
 	return !is4K || row.IsVideo4K == 1
 }

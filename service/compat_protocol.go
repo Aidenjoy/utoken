@@ -27,6 +27,7 @@ const (
 
 // ProtocolInput 保留客户端模型、请求摘要和已解析的媒体。仅在选中单渠道后重写出站负载。
 type ProtocolInput struct {
+	CanvasLimits                                bool
 	Path, Kind, Name, Spec, ContentType, Digest string
 	Body                                        []byte
 	Fields                                      map[string]any
@@ -140,6 +141,9 @@ func (p *ProtocolInput) validate(values map[string]any, depth int) error {
 		}
 		if limit != 0 {
 			n, e := strconv.ParseInt(fmt.Sprint(v), 10, 64)
+			if e == nil && p.CanvasLimits && p.Kind == "video" && (lower == "seconds" || lower == "duration") && (n == 0 || n == -1) {
+				continue
+			}
 			if e != nil || n < 1 || n > int64(limit) {
 				return errProtocol
 			}
@@ -150,7 +154,7 @@ func (p *ProtocolInput) validate(values map[string]any, depth int) error {
 
 // ReadProtocol 解析受限路由及原始参数，按调用模式决定是否需要为协议转换读取表单文件。
 func ReadProtocol(r *http.Request, path string, points, channel bool) (ProtocolInput, error) {
-	p := ProtocolInput{Path: path, ContentType: r.Header.Get("Content-Type"), Fields: map[string]any{}}
+	p := ProtocolInput{CanvasLimits: channel, Path: path, ContentType: r.Header.Get("Content-Type"), Fields: map[string]any{}}
 	switch {
 	case strings.HasPrefix(path, "/v1/images/"):
 		p.Kind = "image"

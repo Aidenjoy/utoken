@@ -1,0 +1,160 @@
+package controller
+
+import (
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// CanvasUsageLogs 仅允许后台读取生成日志，金额和批次均来自同一终态快照。
+func CanvasUsageLogs(c *gin.Context) {
+	var q model.CanvasAdminFilter
+	if c.ShouldBindQuery(&q) != nil || !q.Valid() {
+		canvasError(c, model.ErrPointInput)
+		return
+	}
+	page, err := model.ListCanvasUsage(c.Request.Context(), q)
+	if err != nil {
+		canvasError(c, err)
+		return
+	}
+	common.ApiSuccess(c, page)
+}
+
+// CanvasLegacyScope 旧运营入口也可查看同一账户和用户。启用画布后必须遵循相同的撤权结果。
+// 调账只针对原有独立运营权益，仍由账本禁止写入画布三类余额。
+func CanvasLegacyScope(key string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !model.CanvasMembershipReady() {
+			c.Next()
+			return
+		}
+		perm, err := model.EffectiveCanvasPermissions(model.DB.WithContext(c.Request.Context()), c.GetInt("id"), c.GetInt("role"))
+		if err != nil {
+			canvasError(c, err)
+			return
+		}
+		if !slices.Contains(perm.Permissions, key) || (c.Request.Method != "GET" && c.GetInt("role") != common.RoleRootUser) {
+			canvasError(c, model.ErrCanvasForbidden)
+			return
+		}
+		c.Next()
+	}
+}
+
+// CanvasAdminScope 按服务端注册的功能和读写动作校验权限。代购还须在解析商品后核对类型。
+func CanvasAdminScope(c *gin.Context) {
+	permissions, err := model.EffectiveCanvasPermissions(model.DB.WithContext(c.Request.Context()), c.GetInt("id"), c.GetInt("role"))
+	if err != nil {
+		canvasError(c, err)
+		return
+	}
+	key, _, _ := strings.Cut(strings.TrimPrefix(c.FullPath(), "/api/operation/canvas/"), "/")
+	if key == "customers" {
+		key = "shop"
+	}
+	write := c.Request.Method != "GET"
+	allows := func(name string) bool {
+		return slices.Contains(permissions.Permissions, name) && (!write || slices.Contains(permissions.Permissions, name+".write"))
+	}
+	allowed := allows(key)
+	if key == "users" && c.Param("user") != "" {
+		allowed = allows("shop") || allows("members")
+		c.Set("canvas.shop.write", allows("shop"))
+		c.Set("canvas.members.write", allows("members"))
+	}
+	if !allowed {
+		canvasError(c, model.ErrCanvasForbidden)
+		return
+	}
+	c.Next()
+}
+
+// CanvasAccessSettings 分离本人有效权限、管理员配置和用户管理三个视图。
+func CanvasAccessSettings(c *gin.Context) {
+	ctx, uid := c.Request.Context(), c.GetInt("id")
+	var value any
+	var err error
+	switch c.FullPath() {
+	case "/api/canvas/permissions":
+		value, err = model.EffectiveCanvasPermissions(model.DB.WithContext(ctx), uid, c.GetInt("role"))
+	case "/api/operation/canvas/access":
+		if c.Request.Method == "GET" {
+			value, err = model.ReadCanvasAccess(model.DB.WithContext(ctx))
+		} else {
+			var in model.CanvasAccessConfig
+			if !canvasDecode(c, &in) {
+				return
+			}
+			err = model.SaveCanvasAccess(ctx, uid, in)
+			in.Revision++
+			value = in
+		}
+	case "/api/operation/canvas/users":
+		if c.Request.Method == "GET" {
+			var q model.CanvasAdminFilter
+			if c.ShouldBindQuery(&q) != nil || !q.Valid() {
+				canvasError(c, model.ErrPointInput)
+				return
+			}
+			value, err = model.CanvasDirectory(ctx, q)
+		} else {
+			var in model.CanvasUserAction
+			if !canvasDecode(c, &in) {
+				return
+			}
+			if in.Action == "create" || in.Action == "edit" {
+				pass := in.Password
+				if in.Action == "edit" && pass == "" {
+					pass = "unchanged"
+				}
+				if !service.ValidLocalCredentials(in.Username, pass) {
+					canvasError(c, model.ErrPointInput)
+					return
+				}
+			}
+			err = model.ManageCanvasUsers(ctx, uid, in)
+			value = struct {
+				Changed bool `json:"changed"`
+			}{err == nil}
+		}
+	default:
+		err = model.ErrPointInput
+	}
+	if err != nil {
+		canvasError(c, err)
+		return
+	}
+	common.ApiSuccess(c, value)
+}
+
+// CanvasAccountRead 账户、批次、流水均为只读投影，没有人工增减或覆盖余额入口。
+func CanvasAccountRead(c *gin.Context) {
+	var q model.CanvasAdminFilter
+	if c.ShouldBindQuery(&q) != nil || !q.Valid() {
+		canvasError(c, model.ErrPointInput)
+		return
+	}
+	ctx := c.Request.Context()
+	var result any
+	var err error
+	if raw := c.Param("id"); raw != "" {
+		uid, e := strconv.Atoi(raw)
+		if e != nil || uid <= 0 {
+			canvasError(c, model.ErrPointInput)
+			return
+		}
+		result, err = model.CanvasAccountEntries(ctx, uid, strings.HasSuffix(c.FullPath(), "/flows"), q)
+	} else {
+		result, err = model.CanvasAccounts(ctx, q)
+	}
+	if err != nil {
+		canvasError(c, err)
+		return
+	}
+	common.ApiSuccess(c, result)
+}

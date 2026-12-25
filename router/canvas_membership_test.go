@@ -26,6 +26,7 @@ import (
 
 // TestCanvasMembershipHTTP 使用真实注册、Cookie、权限和隔离 SQLite 串联画布接口，不接外部支付或渠道。
 func TestCanvasMembershipHTTP(t *testing.T) {
+	t.Setenv("CANVAS_EMAIL_VERIFICATION", "false")
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "canvas.db")+"?_pragma=busy_timeout(5000)"), &gorm.Config{})
 	require.NoError(t, err)
 	prev := model.DB
@@ -90,7 +91,7 @@ func TestCanvasMembershipHTTP(t *testing.T) {
 	request("GET", base+"/details?page_size=101", "", member, 400)
 	request("GET", base+"/details?from=12&until=11", "", member, 400)
 	request("GET", base+"/details?task_type=image", "", member, 400)
-	request("GET", base+"/details?tab=expired&task_type=video", "", member, 400)
+	request("GET", base+"/details?tab=expired&task_type=video", "", member, 200)
 	request("GET", base+"/details?tab=earned&source=login", "", member, 400)
 	request("GET", base+"/export?tab=expired&source=manual", "", member, 400)
 	request("GET", base+"/export?tab=expired&source=login&source=member", "", member, 400)
@@ -127,7 +128,7 @@ func TestCanvasMembershipHTTP(t *testing.T) {
 	operator := request("POST", "/api/user/register", `{"username":"canvas_admin","password":"test-only-pass"}`, nil, 200).Result().Cookies()[0]
 	assert.Contains(t, request("GET", base+"/details?tab=spent", "", operator, 200).Body.String(), `"total":0`)
 	require.NoError(t, db.Model(&model.User{}).Where("username = ?", "canvas_admin").Update("role", common.RoleAdminUser).Error)
-	for _, path := range []string{"benefits", "products", "pricing"} {
+	for _, path := range []string{"benefits", "products", "pricing", "access"} {
 		request("GET", admin+path, "", member, 403)
 		request("PUT", admin+path, "{}", member, 403)
 		get := request("GET", admin+path, "", operator, 200)
@@ -137,13 +138,24 @@ func TestCanvasMembershipHTTP(t *testing.T) {
 		require.NoError(t, common.Unmarshal(get.Body.Bytes(), &response))
 		body := string(response.Data)
 		if path == "benefits" {
-			body = strings.Replace(body, `"email":""`, `"email":"help@example.invalid"`, 1)
+			body = strings.Replace(body, `"email":"server@yundashi.com"`, `"email":"help@example.invalid"`, 1)
 		}
 		put := request("PUT", admin+path, body, operator, 200)
 		assert.Contains(t, put.Body.String(), `"revision":1`)
 		request("PUT", admin+path, body, operator, 409)
 	}
 	assert.Contains(t, request("GET", base, "", member, 200).Body.String(), "help@example.invalid")
+	for _, path := range []string{"users", "accounts", "accounts/" + strconv.Itoa(u.Id) + "/flows", "accounts/" + strconv.Itoa(u.Id) + "/batches", "usage"} {
+		request("GET", admin+path, "", member, 403)
+		request("GET", admin+path+"?page_size=101", "", operator, 400)
+		request("GET", admin+path, "", operator, 200)
+	}
+	request("GET", admin+"accounts/abc/flows", "", operator, 400)
+	request("GET", "/api/canvas/permissions", "", operator, 200)
+	request("POST", admin+"users", `{"action":"create","username":"created_qa","role":1,"password":"qa-user-123"}`, operator, 200)
+	assert.Contains(t, request("GET", admin+"users?username=created_qa", "", operator, 200).Body.String(), `"total":1`)
+	request("POST", admin+"users", `{"action":"create","username":"bad","password":"123"}`, operator, 400)
+	request("POST", admin+"users", `{"action":"delete","ids":[`+strconv.Itoa(u.Id)+`]}`, operator, 409)
 	for _, origin := range []string{"", "https://outside.invalid"} {
 		req := httptest.NewRequest("PUT", admin+"benefits", strings.NewReader("{}"))
 		req.AddCookie(operator)
@@ -191,13 +203,15 @@ func TestCanvasMembershipHTTP(t *testing.T) {
 	rows, err = csv.NewReader(strings.NewReader(file.Body.String())).ReadAll()
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
-	require.Len(t, rows[1], 7)
-	assert.Equal(t, []string{"\ufeff过期时间", "积分来源", "获取详情", "原始获取时间", "原始到账积分", "本次过期积分", "批次编号"}, rows[0])
+	require.Len(t, rows[1], 11)
+	assert.Equal(t, []string{"\ufeff过期时间", "积分来源", "获取详情", "原始获取时间", "原始到账积分", "本次过期积分", "批次编号", "任务类型", "项目名称", "任务 ID", "模型"}, rows[0])
 	assert.Equal(t, []string{time.Unix(at, 0).In(time.FixedZone("UTC+8", 8*3600)).Format(time.DateTime), "login", "每日登录"}, rows[1][:3])
 	assert.Equal(t, []string{"20", "8"}, rows[1][4:6])
 	assert.Contains(t, expired.Body.String(), `"batch_id":"`+rows[1][6]+`"`)
 	// 步骤7：账本生成的本人任务使用网页会话查账。另一用户即使持有相同任务号也不得看到扣退。
 	t.Setenv("CANVAS_VIDEO_MAX_TOKENS", "10000")
+	_, err = model.ApplyPoints(t.Context(), u.Id, u.Id, model.PointCommand{Action: "grant", Canvas: true, Source: "register", Amount: 500, ExpiresAt: at + 3600, RequestKey: "video_budget"})
+	require.NoError(t, err)
 	task, created, err := model.BeginCompatRequest(t.Context(), model.CompatRequest{
 		UserID: u.Id, TokenID: 73, ServiceID: model.ChannelServiceID, RequestHash: "canvas_web_video",
 		Kind: "video", Model: "doubao-seedance-2.0", Spec: "720p", Digest: "canvas_video",
@@ -210,7 +224,7 @@ func TestCanvasMembershipHTTP(t *testing.T) {
 	assert.Contains(t, request("GET", chargeURL, "", member, 200).Body.String(), `"status":"frozen"`)
 	request("GET", chargeURL, "", operator, 404)
 	body := []byte(`{"id":"` + task.PublicID() + `","status":"succeeded"}`)
-	_, err = task.CompleteVideo(t.Context(), body, &model.CanvasUsage{VideoWithoutInput: 3000})
+	_, err = task.CompleteVideo(t.Context(), body, &model.CanvasUsage{VideoWithoutInput: 3000, Spec: "720p"})
 	require.NoError(t, err)
 	var charged struct {
 		Data model.CanvasCharge `json:"data"`
@@ -218,9 +232,9 @@ func TestCanvasMembershipHTTP(t *testing.T) {
 	require.NoError(t, common.Unmarshal(request("GET", chargeURL, "", member, 200).Body.Bytes(), &charged))
 	require.NotNil(t, charged.Data.Actual)
 	assert.Equal(t, "partial", charged.Data.Status)
-	assert.EqualValues(t, 14, charged.Data.Estimate.Points)
+	assert.EqualValues(t, 359, charged.Data.Estimate.Points)
 	assert.EqualValues(t, 4, charged.Data.ChargedPoints)
-	assert.EqualValues(t, 10, charged.Data.ReturnedPoints)
+	assert.EqualValues(t, 355, charged.Data.ReturnedPoints)
 	assert.Equal(t, "0.13800000", charged.Data.Actual.Amount)
 	request("GET", chargeURL, "", operator, 404)
 	videoCSV := request("GET", base+"/export?tab=spent&task_type=video", "", member, 200)

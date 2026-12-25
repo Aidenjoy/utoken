@@ -52,6 +52,11 @@ func TestCanvasShopEpayHistory(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "paid", stored.Status)
 	assert.Zero(t, stored.PaidAt)
+	var receipt canvasOrderFlow
+	require.NoError(t, DB.Where("canvas_order_id=? AND status=?", stored.ID, "paid").First(&receipt).Error)
+	previous := DB.NowFunc
+	t.Cleanup(func() { DB.NowFunc = previous })
+	DB.NowFunc = func() time.Time { return receipt.CreateTime.Add(24 * time.Hour) }
 	before, _, err := CanvasBalanceFor(ctx, user.Id)
 	require.NoError(t, err)
 	assert.Zero(t, before.Total)
@@ -61,6 +66,9 @@ func TestCanvasShopEpayHistory(t *testing.T) {
 	after, _, err := CanvasBalanceFor(ctx, user.Id)
 	require.NoError(t, err)
 	assert.EqualValues(t, 11250, after.Recharge)
+	var pack PointBatch
+	require.NoError(t, DB.Where("user_id=? AND source=?", user.Id, "recharge").First(&pack).Error)
+	assert.Equal(t, receipt.CreateTime.In(billingZone).AddDate(0, 24, 0).Unix(), pack.ExpiresAt)
 	overall, err := ApplyPoints(ctx, user.Id, user.Id, PointCommand{Action: "balance"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 11300, overall.Balance)

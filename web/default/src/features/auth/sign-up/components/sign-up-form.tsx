@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { Loader2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
@@ -45,6 +46,10 @@ import type { AuthFormProps } from '@/features/auth/types'
 import { useStatus } from '@/hooks/use-status'
 import { cn } from '@/lib/utils'
 
+import { Agreement } from '../../components/mail'
+import { useMail } from '../../hooks/use-mail'
+import { isValidEmail } from '../../lib/validation'
+
 /** 提交本地注册并复用登录回跳，保留原有协议和验证要求。 */
 export function SignUpForm({ className, redirectTo, ...props }: AuthFormProps) {
   const { t } = useTranslation()
@@ -53,6 +58,13 @@ export function SignUpForm({ className, redirectTo, ...props }: AuthFormProps) {
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
 
   const { status } = useStatus()
+  const { invite } = useSearch({ from: '/(auth)/sign-up' })
+  const navigate = useNavigate()
+  const verified = status?.email_verification === true
+  const [email, updateEmail] = useState('')
+  const [code, updateCode] = useState('')
+  const [invitation, updateInvite] = useState(invite ?? '')
+  const mail = useMail('register')
   const {
     isTurnstileEnabled,
     turnstileSiteKey,
@@ -76,7 +88,7 @@ export function SignUpForm({ className, redirectTo, ...props }: AuthFormProps) {
 
   const hasUserAgreement = Boolean(status?.user_agreement_enabled)
   const hasPrivacyPolicy = Boolean(status?.privacy_policy_enabled)
-  const requiresLegalConsent = hasUserAgreement || hasPrivacyPolicy
+  const requiresLegalConsent = verified || hasUserAgreement || hasPrivacyPolicy
   const turnstileReady = !isTurnstileEnabled || Boolean(turnstileToken)
 
   useEffect(() => {
@@ -90,18 +102,46 @@ export function SignUpForm({ className, redirectTo, ...props }: AuthFormProps) {
       return
     }
 
+    if (
+      verified &&
+      (!isValidEmail(email) ||
+        !/^\d{6}$/.test(code) ||
+        [...data.password].length > 20)
+    ) {
+      toast.error(
+        t(
+          'Enter a valid email, six-digit code and password of 8–20 characters.'
+        )
+      )
+      return
+    }
     if (!validateTurnstile()) return
 
     setIsLoading(true)
     try {
       const res = await register({
         username: data.username,
+        ...(verified && {
+          email: email.trim(),
+          code,
+          invite_code: invitation.trim(),
+          agreement: agreedToLegal,
+        }),
         password: data.password,
         turnstile: turnstileToken,
       })
 
       if (res?.success) {
-        // 后端注册成功后直接建立会话，无需再次登录
+        if (verified) {
+          toast.success(t('Account created! Please sign in.'))
+          await navigate({
+            to: '/sign-in',
+            search: { redirect: redirectTo },
+            replace: true,
+          })
+          return
+        }
+        // 关闭邮箱验证时，兼容旧部署注册后直接登录。
         await handleLoginSuccess(res.data, redirectTo)
         toast.success(t('Account created!'))
       } else {
@@ -149,7 +189,11 @@ export function SignUpForm({ className, redirectTo, ...props }: AuthFormProps) {
               <FormControl>
                 <PasswordInput
                   autoComplete='section-local new-password'
-                  placeholder={t('Enter password (at least 8 characters)')}
+                  placeholder={
+                    verified
+                      ? t('8–20 characters')
+                      : t('Enter password (at least 8 characters)')
+                  }
                   {...field}
                 />
               </FormControl>
@@ -176,6 +220,56 @@ export function SignUpForm({ className, redirectTo, ...props }: AuthFormProps) {
           )}
         />
 
+        {verified && (
+          <>
+            <label data-slot='form-item' className='grid gap-2 text-sm'>
+              {t('Email')}
+              <Input
+                required
+                type='email'
+                autoComplete='email'
+                placeholder='name@example.com'
+                value={email}
+                onChange={(e) => updateEmail(e.target.value)}
+              />
+            </label>
+            <div data-slot='form-item' className='grid gap-2 text-sm'>
+              <label htmlFor='registration-code'>
+                {t('Verification code')}
+              </label>
+              <div className='grid grid-cols-[minmax(0,1fr)_auto] gap-2'>
+                <Input
+                  id='registration-code'
+                  inputMode='numeric'
+                  placeholder={t('Verification code')}
+                  autoComplete='one-time-code'
+                  maxLength={6}
+                  required
+                  value={code}
+                  onChange={(e) => updateCode(e.target.value)}
+                />
+                <Button
+                  type='button'
+                  className='pl-auth__send-code'
+                  variant='outline'
+                  disabled={mail.busy || !isValidEmail(email)}
+                  onClick={() => mail.send(email)}
+                >
+                  {mail.remaining ? `${mail.remaining}s` : t('Send code')}
+                </Button>
+              </div>
+            </div>
+            <label data-slot='form-item' className='grid gap-2 text-sm'>
+              {t('Invitation code (optional)')}
+              <Input
+                value={invitation}
+                placeholder={t('Invitation code')}
+                maxLength={128}
+                onChange={(e) => updateInvite(e.target.value)}
+              />
+            </label>
+          </>
+        )}
         {isTurnstileEnabled && (
           <div className='mt-2'>
             <Turnstile
@@ -187,18 +281,32 @@ export function SignUpForm({ className, redirectTo, ...props }: AuthFormProps) {
           </div>
         )}
 
-        <LegalConsent
-          status={status}
-          checked={agreedToLegal}
-          onCheckedChange={setAgreedToLegal}
-          className='mt-1'
-        />
+        {verified ? (
+          <Agreement
+            checked={agreedToLegal}
+            onChange={setAgreedToLegal}
+            privacy={hasPrivacyPolicy}
+          />
+        ) : (
+          <LegalConsent
+            status={status}
+            checked={agreedToLegal}
+            onCheckedChange={setAgreedToLegal}
+            className='mt-1'
+          />
+        )}
 
         <Button
           type='submit'
           className='pl-auth__primary mt-2'
           disabled={
             isLoading ||
+            (verified &&
+              (!isValidEmail(email) ||
+                !/^\d{6}$/.test(code) ||
+                !form.watch('username') ||
+                !form.watch('password') ||
+                !form.watch('confirmPassword'))) ||
             (requiresLegalConsent && !agreedToLegal) ||
             !turnstileReady
           }

@@ -559,7 +559,9 @@ export function Points(p: Actions & { user: string; saved: number }) {
         </div>
         {valid && <Balance uid={p.uid} user={user} />}
       </div>
-      {p.role >= 10 && valid && <Adjustment {...p} user={user} key={user} />}
+      {p.role === ROLE.SUPER_ADMIN && valid && (
+        <Adjustment {...p} user={user} key={user} />
+      )}
       <div className='bg-muted inline-flex max-w-full flex-wrap gap-1 rounded-lg p-1'>
         {['records', 'batches'].map((x) => (
           <Button

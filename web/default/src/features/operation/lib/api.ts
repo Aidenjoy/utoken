@@ -36,8 +36,11 @@ export function useOperation<T>(resource: string, uid: number) {
       readBusiness<T>(resource.startsWith('/') ? resource : base + resource, {
         signal,
       }),
-    // 写入来源包括画布和支付等独立页面，回到日志时重新读取最新记录。
-    ...(resource.startsWith('audit?') && { staleTime: 0, gcTime: 0 }),
+    // 用户、账户和流水权限可动态撤销，离开后不复用敏感记录。
+    ...(/^(audit|users|account|records|batches)\?/.test(resource) && {
+      staleTime: 0,
+      gcTime: 0,
+    }),
     retry: false,
   })
 }

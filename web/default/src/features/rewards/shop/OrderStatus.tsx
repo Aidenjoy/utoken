@@ -1,8 +1,10 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { CircleCheck, RefreshCw } from 'lucide-react'
+import { QRCodeSVG } from 'qrcode.react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -17,12 +19,14 @@ import { readBusiness } from '@/lib/operation-client'
 
 import { type CanvasPanel, formatPoints } from '../canvas-api'
 import { SupportDialog } from '../PointDialogs'
-import { type Offer, type Order, yuan } from './api'
+import { type Offer, type Order, yuan, shopBase, shopPost } from './api'
 import { clearPending, type Pending, type Review, syncReview } from './pending'
 import { UpgradeSummary, MethodLabel } from './PurchaseConfirm'
 
 type OrderProps = {
   uid: number
+  target?: number
+  username?: string
   reference: Pending | Review
   panel?: CanvasPanel
   offers?: Offer[]
@@ -75,14 +79,16 @@ export function OrderStatus(props: OrderProps) {
   const client = useQueryClient()
   const [support, setSupport] = useState(false)
 
-  const { uid, reference } = props
+  const { reference } = props
+  const uid =
+    props.target === undefined ? props.uid : `${props.uid}:for:${props.target}`
   const orderId = reference.orderId
   const pending = 'key' in reference ? reference : undefined
   const query = useQuery({
     queryKey: ['canvas-order', uid, orderId],
     enabled: !!orderId,
     queryFn: ({ signal }) =>
-      readBusiness<Order>(`/api/canvas/orders/${orderId}`, {
+      readBusiness<Order>(`${shopBase(props.target)}orders/${orderId}`, {
         signal,
         timeout: 8000,
         skipErrorHandler: true,
@@ -103,6 +109,19 @@ export function OrderStatus(props: OrderProps) {
       }
       return false
     },
+  })
+  const cancel = useMutation({
+    mutationFn: () =>
+      shopPost<Order>(
+        `orders/${orderId}/cancel`,
+        {},
+        undefined,
+        undefined,
+        props.target
+      ),
+    onSuccess: () => void query.refetch(),
+    onError: () =>
+      toast.error(t('Cancellation failed. Refresh the order status.')),
   })
   const order = query.data
   const status = order?.status
@@ -125,10 +144,23 @@ export function OrderStatus(props: OrderProps) {
     else syncReview(uid, order)
     if (status === 'fulfilled' && !refreshed.current) {
       refreshed.current = true
-      void client.invalidateQueries({ queryKey: ['canvas', uid] })
-      void client.invalidateQueries({ queryKey: ['rewards', uid] })
+      void client.invalidateQueries({ queryKey: ['canvas', props.uid] })
+      if (props.target) {
+        void client.invalidateQueries({ queryKey: ['operation', props.uid] })
+      }
+      void client.invalidateQueries({ queryKey: ['rewards', props.uid] })
     }
-  }, [client, uid, pending, order, orderId, status, done])
+  }, [
+    client,
+    uid,
+    pending,
+    order,
+    orderId,
+    status,
+    done,
+    props.target,
+    props.uid,
+  ])
 
   const titles = {
     pending: t('Awaiting payment'),
@@ -173,7 +205,8 @@ export function OrderStatus(props: OrderProps) {
             {status === 'fulfilled' && (
               <CircleCheck className='size-5 shrink-0 text-emerald-600' />
             )}
-            {status ? titles[status] : t('Order status')}
+            {status ? titles[status] : t('Order status')}{' '}
+            {props.username && ` · ${props.username}`}
           </DialogTitle>
           <DialogDescription className='break-all'>
             {orderId
@@ -202,6 +235,15 @@ export function OrderStatus(props: OrderProps) {
         )}
         {status === 'pending' && (
           <>
+            {order?.qr_code && remaining > 0 && (
+              <div className='mx-auto bg-white p-3'>
+                <QRCodeSVG
+                  value={order.qr_code}
+                  title={t('Scan to pay')}
+                  size={180}
+                />
+              </div>
+            )}
             <p className='flex flex-wrap items-center justify-between gap-2 border-y py-3'>
               {t('Time left to pay')}{' '}
               <strong className='text-lg tabular-nums'>
@@ -257,13 +299,15 @@ export function OrderStatus(props: OrderProps) {
                 })}
               </p>
             )}
-            <Link
-              to='/rewards'
-              search={{ tab: 'points' }}
-              className='text-primary underline underline-offset-4'
-            >
-              {t('Points details')}
-            </Link>
+            {!props.target && (
+              <Link
+                to='/rewards'
+                search={{ tab: 'points' }}
+                className='text-primary underline underline-offset-4'
+              >
+                {t('Points details')}
+              </Link>
+            )}
           </>
         )}
         {props.error && !done && (
@@ -300,7 +344,18 @@ export function OrderStatus(props: OrderProps) {
               {t('Refresh status')}
             </Button>
           )}
-          {canPay && (
+          {order?.can_cancel && status === 'pending' && (
+            <Button
+              variant='outline'
+              disabled={props.busy || cancel.isPending}
+              onClick={() => {
+                if (window.confirm(t('Cancel this order?'))) cancel.mutate()
+              }}
+            >
+              {t('Cancel order')}
+            </Button>
+          )}
+          {canPay && !order?.qr_code && (
             <Button
               disabled={props.busy || query.isFetching}
               onClick={props.onRetry}

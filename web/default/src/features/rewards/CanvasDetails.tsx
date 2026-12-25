@@ -153,19 +153,19 @@ function Records({ tab }: { tab: Tab }) {
   const [from, setFrom] = useState('')
   const [end, setEnd] = useState('')
   const [kind, setKind] = useState('')
+  const [source, setSource] = useState('')
   const [model, setModel] = useState('')
   const [downloading, setDownloading] = useState(false)
   const [task, setTask] = useState('')
   const invalid = !!from && !!end && from > end
-  const spent = tab === 'spent'
   const expired = tab === 'expired'
   const filters = {
     tab,
     from: from ? Date.parse(`${from}T00:00:00+08:00`) / 1000 : undefined,
-    until: end ? Date.parse(end + 'T00:00:00+08:00') / 1000 + 86400 : undefined,
-    model: spent && model.trim() ? model.trim() : undefined,
-    task_type: spent && kind ? kind : undefined,
-    source: expired && kind ? kind : undefined,
+    until: end ? Date.parse(`${end}T00:00:00+08:00`) / 1000 + 86400 : undefined,
+    model: model.trim() || undefined,
+    task_type: kind || undefined,
+    source: source || undefined,
   }
   const query = useQuery({
     queryKey: ['canvas', uid, 'details', filters, page],
@@ -206,7 +206,6 @@ function Records({ tab }: { tab: Tab }) {
     register: t('Registration gift'),
     member: t('Membership'),
     recharge: t('Points top-up'),
-    admin: t('Admin-granted points'),
   }
   const tasks: Record<string, string> = {
     image: t('Image generation'),
@@ -215,29 +214,12 @@ function Records({ tab }: { tab: Tab }) {
     audio: t('Audio'),
     batch: t('Batch task'),
   }
-  const headings = spent
-    ? [
-        t('Spent at'),
-        t('Task type'),
-        t('Project name'),
-        t('Task details'),
-        t('Task ID'),
-        t('Points spent'),
-      ]
-    : [
-        expired ? t('Expired at') : t('Received at'),
-        t('Source'),
-        t('Grant details'),
-        t('Effective at'),
-        expired ? t('Original points') : t('Expires at'),
-        expired ? t('Expired points') : t('Points received'),
-      ]
   const data = query.data
   const total = data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / pageSize))
   return (
     <section className='space-y-4 pt-4'>
-      <div className='flex flex-wrap items-center gap-2'>
+      <div className='flex flex-wrap items-center gap-2 max-sm:[&_:is(input,button,select)]:min-h-11'>
         <Input
           type='date'
           aria-label={t('Start date')}
@@ -265,7 +247,7 @@ function Records({ tab }: { tab: Tab }) {
         />
         {tab !== 'earned' && (
           <select
-            aria-label={spent ? t('Task type') : t('Source')}
+            aria-label={t('Task type')}
             className='bg-background h-9 rounded-md border px-2 text-sm'
             value={kind}
             onChange={(e) => {
@@ -273,17 +255,33 @@ function Records({ tab }: { tab: Tab }) {
               setPage(1)
             }}
           >
-            <option value=''>
-              {spent ? t('All task types') : t('All sources')}
-            </option>
-            {Object.entries(spent ? tasks : sources).map(([value, name]) => (
+            <option value=''>{t('All task types')}</option>
+            {Object.entries(tasks).map(([value, name]) => (
               <option key={value} value={value}>
                 {name}
               </option>
             ))}
           </select>
         )}
-        {spent && (
+        {expired && (
+          <select
+            aria-label={t('Source')}
+            className='bg-background h-9 rounded-md border px-2 text-sm'
+            value={source}
+            onChange={(e) => {
+              setSource(e.target.value)
+              setPage(1)
+            }}
+          >
+            <option value=''>{t('All sources')}</option>
+            {Object.entries(sources).map(([value, name]) => (
+              <option key={value} value={value}>
+                {name}
+              </option>
+            ))}
+          </select>
+        )}
+        {tab !== 'earned' && (
           <Input
             type='search'
             placeholder={t('Exact model name')}
@@ -305,6 +303,7 @@ function Records({ tab }: { tab: Tab }) {
             setEnd('')
             setModel('')
             setKind('')
+            setSource('')
           }}
         >
           {t('Reset')}
@@ -335,108 +334,13 @@ function Records({ tab }: { tab: Tab }) {
       )}
       {!invalid && !query.isError && data && (
         <>
-          <table className='w-full table-fixed text-start text-sm max-lg:block'>
-            <thead className='bg-muted/50 text-muted-foreground max-lg:sr-only'>
-              <tr>
-                {headings.map((h, i) => (
-                  <th
-                    key={h}
-                    scope='col'
-                    className={`px-3 py-3 text-start font-medium ${
-                      { 5: 'w-[13%] text-end', 2: 'w-[20%]' }[i] ?? ''
-                    }`}
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className='divide-y max-lg:block'>
-              {data.items?.map((d) => {
-                const id = d.task_id ?? ''
-                const expiresAt =
-                  d.source === 'login' && d.expires_at
-                    ? d.expires_at - 1
-                    : d.expires_at
-                const expiry = expiresAt
-                  ? canvasTime(expiresAt)
-                  : t('Ops permanent')
-                const cells = spent
-                  ? [
-                      canvasTime(d.time),
-                      tasks[d.task_type ?? ''] || d.task_type,
-                      d.project,
-                      <div key='spec'>
-                        {d.model}
-                        <p>{d.detail}</p>
-                      </div>,
-                      /^yh_[0-9]+$/.test(id) ? (
-                        <button
-                          type='button'
-                          key='task'
-                          className='text-primary break-all underline underline-offset-4'
-                          onClick={() => setTask(id)}
-                        >
-                          {id}
-                        </button>
-                      ) : (
-                        id
-                      ),
-                      (d.action === 'refund' ? t('Refunded') + ' +' : '') +
-                        formatPoints(d.points),
-                    ]
-                  : [
-                      canvasTime(d.time),
-                      sources[d.source ?? ''] || d.source,
-                      d.detail ||
-                        (d.source === 'admin' && t('Manual adjustment')),
-                      canvasTime(d.effective_at),
-                      expired ? formatPoints(d.original_points) : expiry,
-                      formatPoints(d.points),
-                    ]
-                return (
-                  <tr key={d.id} className='align-top max-lg:block max-lg:py-3'>
-                    {cells.map((value, i) => (
-                      <td
-                        key={headings[i]}
-                        className={`px-3 py-4 wrap-anywhere tabular-nums max-lg:flex max-lg:justify-between max-lg:gap-4 max-lg:px-0 max-lg:py-1 max-lg:text-end ${
-                          i === 5 ? 'text-end font-semibold' : ''
-                        }`}
-                      >
-                        <span className='text-muted-foreground shrink-0 lg:hidden'>
-                          {headings[i]}
-                        </span>
-                        <div className='min-w-0'>
-                          {value || '—'}
-                          {i === 2 && (
-                            <p className='text-muted-foreground mt-1 text-xs'>
-                              {t('Batch ID')} · {d.batch_id}
-                            </p>
-                          )}
-                          {spent && i === 3 && (
-                            <p className='text-muted-foreground mt-1 text-xs'>
-                              {t('Expires at')} · {expiry}
-                            </p>
-                          )}
-                          {spent && i === 4 && (
-                            <p className='text-muted-foreground mt-1 text-xs'>
-                              {t('Record ID')} · {d.record_id}
-                              {d.original_id && (
-                                <>
-                                  <br />
-                                  {t('Original record')} · {d.original_id}
-                                </>
-                              )}
-                            </p>
-                          )}
-                        </div>
-                      </td>
-                    ))}
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+          <PointRecordsTable
+            tab={tab}
+            items={data.items ?? []}
+            tasks={tasks}
+            sources={sources}
+            setTask={setTask}
+          />
           {!data.items?.length && (
             <p className='text-muted-foreground py-12 text-center text-sm'>
               {t('No data')}
@@ -475,7 +379,156 @@ function Records({ tab }: { tab: Tab }) {
   )
 }
 
-// 四类积分来自同一次快照。人工发放与原账本共用批次，避免在这里重复展示余额。
+// 到期清零没有任务信息，只有过期退回显示关联任务。各列和表头按同一规则扩展。
+function PointRecordsTable({
+  tab,
+  items,
+  tasks,
+  sources,
+  setTask,
+}: {
+  tab: Tab
+  items: Detail[]
+  tasks: Record<string, string>
+  sources: Record<string, string>
+  setTask: (id: string) => void
+}) {
+  const { t } = useTranslation()
+  const spent = tab === 'spent'
+  const expired = tab === 'expired'
+  const headings = spent
+    ? [
+        t('Spent at'),
+        t('Task type'),
+        t('Project name'),
+        t('Task details'),
+        t('Task ID'),
+        t('Points spent'),
+      ]
+    : [
+        expired ? t('Expired at') : t('Received at'),
+        t('Source'),
+        t('Grant details'),
+        t('Effective at'),
+        expired ? t('Original points') : t('Expires at'),
+        ...(expired
+          ? [t('Task type'), t('Project name'), t('Model'), t('Task ID')]
+          : []),
+        expired ? t('Expired points') : t('Points received'),
+      ]
+  return (
+    <table className='w-full table-fixed text-start text-sm max-lg:block'>
+      <thead className='bg-muted/50 text-muted-foreground max-lg:sr-only'>
+        <tr>
+          {headings.map((h, i) => (
+            <th
+              key={h}
+              scope='col'
+              className={`px-3 py-3 text-start font-medium ${
+                i === headings.length - 1 ? 'w-[13%] text-end' : ''
+              }`}
+            >
+              {h}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody className='divide-y max-lg:block'>
+        {items.map((d) => {
+          const id = d.task_id ?? ''
+          const expiresAt =
+            d.source === 'login' && d.expires_at
+              ? d.expires_at - 1
+              : d.expires_at
+          const expiry = expiresAt ? canvasTime(expiresAt) : t('Ops permanent')
+          const cells = spent
+            ? [
+                canvasTime(d.time),
+                tasks[d.task_type ?? ''] || d.task_type,
+                d.project,
+                <div key='spec'>
+                  {d.model}
+                  <p>{d.detail}</p>
+                </div>,
+                /^yh_[0-9]+$/.test(id) ? (
+                  <button
+                    type='button'
+                    key='task'
+                    className='text-primary break-all underline underline-offset-4'
+                    onClick={() => setTask(id)}
+                  >
+                    {id}
+                  </button>
+                ) : (
+                  id
+                ),
+                d.action === 'refund'
+                  ? `${t('Refunded')} +${formatPoints(d.points)}`
+                  : formatPoints(d.points),
+              ]
+            : [
+                canvasTime(d.time),
+                sources[d.source ?? ''] || d.source,
+                d.detail,
+                canvasTime(d.effective_at),
+                expired ? formatPoints(d.original_points) : expiry,
+                ...(expired
+                  ? [
+                      tasks[d.task_type ?? ''] ?? d.task_type,
+                      d.project,
+                      d.model,
+                      d.task_id,
+                    ]
+                  : []),
+                formatPoints(d.points),
+              ]
+          return (
+            <tr key={d.id} className='align-top max-lg:block max-lg:py-3'>
+              {cells.map((value, i) => (
+                <td
+                  key={headings[i]}
+                  className={`px-3 py-4 wrap-anywhere tabular-nums max-lg:flex max-lg:justify-between max-lg:gap-4 max-lg:px-0 max-lg:py-1 max-lg:text-end ${
+                    i === headings.length - 1 ? 'text-end font-semibold' : ''
+                  }`}
+                >
+                  <span className='text-muted-foreground shrink-0 lg:hidden'>
+                    {headings[i]}
+                  </span>
+                  <div className='min-w-0'>
+                    {value || '—'}
+                    {i === 2 && (
+                      <p className='text-muted-foreground mt-1 text-xs'>
+                        {t('Batch ID')} · {d.batch_id}
+                      </p>
+                    )}
+                    {spent && i === 3 && (
+                      <p className='text-muted-foreground mt-1 text-xs'>
+                        {t('Expires at')} · {expiry}
+                      </p>
+                    )}
+                    {spent && i === 4 && (
+                      <p className='text-muted-foreground mt-1 text-xs'>
+                        {t('Record ID')} · {d.record_id}
+                        {d.original_id && (
+                          <>
+                            <br />
+                            {t('Original record')} · {d.original_id}
+                          </>
+                        )}
+                      </p>
+                    )}
+                  </div>
+                </td>
+              ))}
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+}
+
+// 三类积分合计与各分项来自同一次快照。
 export function CanvasDetails() {
   const { t } = useTranslation()
   const [tab, setTab] = useState<Tab>('earned')
@@ -523,7 +576,7 @@ export function CanvasDetails() {
                 </Button>
               </div>
             </div>
-            <dl className='grid grid-cols-2 gap-5 pt-5 sm:grid-cols-5'>
+            <dl className='grid grid-cols-2 gap-5 pt-5 sm:grid-cols-4'>
               {(['total', ...defaultOrder] as const).map((k) => (
                 <div key={k} className='min-w-0 first:max-sm:col-span-2'>
                   <dt className='text-muted-foreground text-sm'>

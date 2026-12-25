@@ -93,7 +93,7 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 				w.Status = "failed"
 				w.Failure = "ledger unavailable"
 				w.NextRetry = now + int64(c.Settings.Data.RetrySeconds)
-				failed = admin
+				failed = true
 			} else {
 				w.Status = "paid"
 				w.PointRecordID = result.Entry.ID

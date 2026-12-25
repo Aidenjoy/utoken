@@ -41,8 +41,8 @@ type CanvasDetail struct {
 func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasDetail, int64, error) {
 	if uid <= 0 || q.From < 0 || q.Until < 0 || q.Until != 0 && q.Until <= q.From ||
 		q.PageSize < 0 || q.PageSize > 100 || q.PageSize > 0 && (q.Page < 1 || q.Page-1 > math.MaxInt/q.PageSize) ||
-		q.Tab != "earned" && q.Tab != "spent" && q.Tab != "expired" || q.Tab != "spent" && (q.TaskType != "" || q.Model != "") ||
-		q.Source != "" && (q.Tab != "expired" || q.Source != "admin" && !slices.Contains(canvasSources, q.Source)) ||
+		q.Tab != "earned" && q.Tab != "spent" && q.Tab != "expired" || q.Tab == "earned" && (q.TaskType != "" || q.Model != "") ||
+		q.Source != "" && (q.Tab != "expired" || !slices.Contains(canvasSources, q.Source)) ||
 		q.TaskType != "" && !slices.Contains(canvasTaskTypes, q.TaskType) || len(q.Model) > 256 {
 		return nil, 0, ErrPointInput
 	}
@@ -52,7 +52,7 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 		Joins("JOIN point_batch_info AS b ON b.id = f.point_batch_id AND b.user_id = r.user_id").
 		Where("r.user_id = ? AND r.deleted = 0 AND f.deleted = 0", uid)
 	query = canvasPointScope(query, uid)
-	columns := "f.id, f.point_batch_id, f.point_record_id, f.delta, f.expired_return, b.expires_at, b.source, r.create_time, r.action, r.debit_record_id, r.task_id, r.task_type, r.project, r.model, r.detail"
+	columns := "f.id, f.point_batch_id, f.point_record_id, f.delta, f.expired_return, b.expires_at, b.source, r.create_time, r.action, COALESCE(r.debit_record_id,CASE WHEN r.action='refund' THEN (SELECT MIN(d.id) FROM point_record d WHERE d.user_id=r.user_id AND d.task_id=r.task_id AND d.action='debit' AND d.deleted=0) END) AS debit_record_id, r.task_id, r.task_type, r.project, r.model, r.detail"
 	switch q.Tab {
 	case "earned":
 		query = query.Where("r.action = ?", "grant")
@@ -63,12 +63,10 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 		if _, err := ApplyPoints(ctx, uid, uid, PointCommand{Action: "balance"}); err != nil {
 			return nil, 0, err
 		}
-		columns = "f.id, f.point_batch_id, f.delta, f.expired_return, b.expires_at, b.source, g.create_time, g.detail, g.amount"
+		columns = "f.id, f.point_batch_id, f.delta, f.expired_return, b.expires_at, b.source, g.create_time, g.detail, g.amount, r.task_type, r.task_id, r.model, r.project"
 		query = query.Joins("JOIN point_record AS g ON g.id = b.point_record_id AND g.user_id = b.user_id").
-			Where("g.action = ? AND g.deleted = 0 AND b.expires_at > 0 AND (r.action = ? OR f.expired_return > 0)", "grant", "expire")
-		if q.Source == "admin" {
-			query = query.Where(manualBatchSource)
-		} else if q.Source != "" {
+			Where("g.action IN ? AND g.deleted = 0 AND b.expires_at > 0 AND (r.action = ? OR f.expired_return > 0)", []string{"grant", "refund"}, "expire")
+		if q.Source != "" {
 			query = query.Where("b.source = ?", q.Source)
 		}
 		if q.From > 0 {
@@ -122,17 +120,21 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 		points := row.Delta
 		switch q.Tab {
 		case "earned":
-			d.Source, d.EffectiveAt = canvasPointSource(row.Source), d.Time
+			d.Source, d.EffectiveAt = row.Source, d.Time
 		case "expired":
 			// 本次到期清零和已过期的原批退回各占一条分录，不能重复统计整笔到账。
-			d.Source, d.EffectiveAt, d.Time, d.ExpiresAt = canvasPointSource(row.Source), d.Time, row.ExpiresAt, 0
+			d.Source, d.EffectiveAt, d.Time, d.ExpiresAt = row.Source, d.Time, row.ExpiresAt, 0
 			d.OriginalPoints = strconv.FormatInt(row.Amount, 10)
+			d.TaskType, d.TaskID, d.Project, d.Model = row.TaskType, row.TaskID, row.Project, row.Model
 			points = row.ExpiredReturn - row.Delta
 		case "spent":
 			d.RecordID = strconv.FormatInt(row.PointRecordID, 10)
 			d.TaskType, d.TaskID, d.Project, d.Model = row.TaskType, row.TaskID, row.Project, row.Model
-			if row.DebitRecordID != 0 {
-				d.Action, d.OriginalID = "refund", strconv.FormatInt(row.DebitRecordID, 10)
+			if row.Action == "refund" || row.Action == "release" || row.Action == "settle" && row.Delta >= 0 {
+				d.Action = "refund"
+				if row.DebitRecordID != 0 {
+					d.OriginalID = strconv.FormatInt(row.DebitRecordID, 10)
+				}
 				points += row.ExpiredReturn
 			} else {
 				d.Action = "debit"

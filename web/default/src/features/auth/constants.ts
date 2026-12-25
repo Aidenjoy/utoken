@@ -25,6 +25,10 @@ import { z } from 'zod'
 export const authSearchSchema = z.object({
   redirect: z.string().optional(),
   invite: z.string().optional(),
+  email: z.string().optional(),
+  token: z.string().optional(),
+  reset: z.union([z.boolean(), z.string()]).optional(),
+  forgot: z.boolean().optional(),
 })
 
 export const loginFormSchema = z.object({
@@ -46,7 +50,8 @@ export const registerFormSchema = z
       .string()
       .min(1, 'Please enter your password')
       .refine(
-        (value) => value.trim().length > 0 && [...value].length >= PASSWORD_MIN_LENGTH,
+        (value) =>
+          value.trim().length > 0 && [...value].length >= PASSWORD_MIN_LENGTH,
         'Password must be at least 8 characters'
       )
       .refine(

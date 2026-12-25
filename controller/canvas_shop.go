@@ -3,6 +3,8 @@ package controller
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
+	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -19,12 +21,15 @@ func (p *canvasProductEdit) UnmarshalJSON(raw []byte) error {
 	if err := common.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	for _, key := range []string{"id", "kind", "cycle", "name", "tag", "rank", "price_cents", "original_cents", "renew_cents", "paid_points", "bonus_points", "valid_years", "period_points", "concurrency", "storage_gb", "models"} {
+	for _, key := range []string{"id", "kind", "cycle", "name", "tag", "rank", "price_cents", "original_cents", "renew_cents", "paid_points", "bonus_points", "period_points", "concurrency", "storage_gb", "models"} {
 		if fields[key] == nil || key != "renew_cents" && bytes.Equal(fields[key], []byte("null")) {
 			return model.ErrPointInput
 		}
 	}
-	for _, key := range []string{"price_yuan", "original_yuan", "renew_yuan", "off_sale", "description"} {
+	if fields["valid_years"] == nil && fields["valid_months"] == nil {
+		return model.ErrPointInput
+	}
+	for _, key := range []string{"valid_months", "valid_years", "price_yuan", "original_yuan", "renew_yuan", "off_sale", "description"} {
 		if bytes.Equal(fields[key], []byte("null")) {
 			return model.ErrPointInput
 		}
@@ -36,6 +41,25 @@ func (p *canvasProductEdit) UnmarshalJSON(raw []byte) error {
 func CanvasShop(action string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx, uid := c.Request.Context(), c.GetInt("id")
+		actor := uid
+		if target := c.Param("user"); target != "" {
+			id, e := strconv.Atoi(target)
+			if e != nil || id < 1 {
+				canvasError(c, model.ErrPointInput)
+				return
+			}
+			uid = id
+			if action == "order" || action == "cancel" {
+				kind, e := model.CanvasOrderForActor(ctx, actor, uid, c.Param("id"))
+				if e != nil {
+					canvasError(c, e)
+					return
+				}
+				if !canPurchaseCanvas(c, kind) {
+					return
+				}
+			}
+		}
 		var store model.CanvasStore
 		if action != "products" && action != "save_products" {
 			store = service.CanvasEpayStore(ctx)
@@ -44,30 +68,44 @@ func CanvasShop(action string) gin.HandlerFunc {
 		var err error
 		switch action {
 		case "shop":
-			result, err = store.ReadCanvasShopCatalog(ctx, uid)
+			var catalog model.CanvasShopCatalog
+			catalog, err = store.ReadCanvasShopCatalog(ctx, uid)
+			if c.Param("user") != "" {
+				catalog.AutoRenew = false
+				catalog.Items = slices.DeleteFunc(catalog.Items, func(o model.CanvasOffer) bool {
+					return o.Kind == "pack" && !c.GetBool("canvas.shop.write") || o.Kind == "plan" && !c.GetBool("canvas.members.write")
+				})
+			}
+			result = catalog
 		case "quote":
 			in := model.CanvasSelection{Revision: -1}
 			if !canvasDecode(c, &in) {
 				return
 			}
-			result, err = store.QuoteCanvasPurchase(ctx, uid, in)
+			if !canPurchaseCanvas(c, in.Kind) {
+				return
+			}
+			result, err = store.QuoteCanvasPurchaseFor(ctx, actor, uid, in)
 		case "create":
-			in := model.CanvasCheckout{CanvasSelection: model.CanvasSelection{Revision: -1}}
+			in := model.CanvasCheckout{CanvasSelection: model.CanvasSelection{Revision: -1}, PayableCents: -1}
 			if !canvasDecode(c, &in) {
+				return
+			}
+			if !canPurchaseCanvas(c, in.Kind) {
 				return
 			}
 			if len(c.Request.Header.Values("Idempotency-Key")) != 1 {
 				canvasError(c, model.ErrPointInput)
 				return
 			}
-			result, err = store.CreateOrder(ctx, uid, c.GetHeader("Idempotency-Key"), in)
+			result, err = store.CreateOrderFor(ctx, actor, uid, c.GetHeader("Idempotency-Key"), in)
 		case "order":
 			result, err = store.ReadCanvasOrder(ctx, uid, c.Param("id"))
 		case "cancel":
 			if !canvasDecode(c, &struct{}{}) {
 				return
 			}
-			result, err = store.CancelOrder(ctx, uid, c.Param("id"))
+			result, err = store.CancelOrderFor(ctx, actor, uid, c.Param("id"))
 		case "renew":
 			var in model.CanvasCancelRenewal
 			if !canvasDecode(c, &in) {
@@ -103,4 +141,45 @@ func CanvasShop(action string) gin.HandlerFunc {
 		}
 		common.ApiSuccess(c, result)
 	}
+}
+
+// CanvasShopRecords 读取指定用户的会员变更或超市购买明细，不提供修改积分的命令。
+func CanvasShopRecords(action string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var filter model.CanvasShopFilter
+		if c.ShouldBindQuery(&filter) != nil {
+			canvasError(c, model.ErrPointInput)
+			return
+		}
+		ctx := c.Request.Context()
+		uid, _ := strconv.Atoi(c.Param("user"))
+		var out any
+		var err error
+		switch action {
+		case "members":
+			out, err = model.CanvasMembers(ctx, filter)
+		case "changes":
+			out, err = model.CanvasMemberChanges(ctx, uid, filter)
+		case "customers":
+			out, err = model.CanvasCustomers(ctx, filter)
+		case "purchases":
+			out, err = model.CanvasPurchases(ctx, uid, filter)
+		default:
+			err = model.ErrPointInput
+		}
+		if err != nil {
+			canvasError(c, err)
+			return
+		}
+		common.ApiSuccess(c, out)
+	}
+}
+
+// canPurchaseCanvas 管理员代购不能借超市权限处理会员订单，反向同理。
+func canPurchaseCanvas(c *gin.Context, kind string) bool {
+	if c.Param("user") == "" || kind == "plan" && c.GetBool("canvas.members.write") || kind == "pack" && c.GetBool("canvas.shop.write") {
+		return true
+	}
+	canvasError(c, model.ErrCanvasForbidden)
+	return false
 }

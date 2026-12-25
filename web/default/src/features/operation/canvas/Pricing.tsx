@@ -1,26 +1,27 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Plus, Search } from 'lucide-react'
+import { Plus, Pencil, MoreHorizontal } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
-import { formatCanvasYuan } from '@/lib/canvas-money'
 
 import { selectClass } from '../lib/schema'
 import { Field } from './Fields'
+import { useModeLabels } from './labels'
+import { dictionaryValues, type Permissions } from './permissions'
 import { PriceEditor } from './PriceEditor'
-import {
-  components,
-  type EditorProps,
-  positiveDecimal,
-  type Price,
-} from './schema'
-
-const pricingRow =
-  'grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 @xl:px-5 @3xl:grid-cols-[minmax(0,1.4fr)_minmax(0,.7fr)_minmax(0,2.4fr)_5rem]'
+import { priceMode } from './pricing-model'
+import { Pager, Rows, size } from './RecordTable'
+import { type EditorProps, positiveDecimal, type Price, modes } from './schema'
 
 const freePrice = z.object({ free_unit_price: positiveDecimal })
 
@@ -73,6 +74,7 @@ function FreePrice(props: EditorProps<'pricing'>) {
         <Field
           label={t('Free point value (CNY per point)')}
           inputMode='decimal'
+          disabled={!props.writable}
           error={
             errors.free_unit_price &&
             t('Enter a positive decimal of up to 40 characters.')
@@ -84,7 +86,7 @@ function FreePrice(props: EditorProps<'pricing'>) {
           size='lg'
           className='max-sm:min-h-11'
           type='submit'
-          disabled={!isDirty}
+          disabled={!props.writable || !isDirty}
         >
           {t('Save changes')}
         </Button>
@@ -93,164 +95,168 @@ function FreePrice(props: EditorProps<'pricing'>) {
   )
 }
 
-// 计价行来自服务端同步目录。筛选只改变可见行，提交时使用原始完整列表。
-export function Pricing(props: EditorProps<'pricing'>) {
+// 先按模型归并全部规格，再筛选和分页。保存使用原始版本，不截断其他页。
+export function Pricing(
+  props: EditorProps<'pricing'> & { permissions: Permissions }
+) {
   const { t } = useTranslation()
-  const { items } = props.data
-  const [search, find] = useState('')
-  const [unit, filter] = useState('')
-  const [editing, edit] = useState<{ row?: Price }>()
-  const units = {
-    million_tokens: t('Per million tokens'),
-    second: t('Per second'),
-    image: t('Per image'),
+  const [editing, setEditing] = useState<{ model: string; revision: number }>()
+  const [page, turn] = useState(1)
+  const [filters, set] = useState<Record<string, string>>({})
+  const titles = useModeLabels(props.permissions)
+  const rows = [...new Map(props.data.items.map((i) => [i.model, i])).values()]
+  const choices: Record<string, string[]> = {
+    tags: dictionaryValues(props.permissions, 'Model Tag'),
+    billing: dictionaryValues(props.permissions, 'Billing Method'),
+    multiplier: [...new Set(rows.map((i) => i.multiplier))],
+    mode: [...modes],
   }
-  const labels = {
-    input: t('Input'),
-    output: t('Output'),
-    cache_read: t('Cache read'),
-    cache_write: t('Cache write'),
-    video_with_input: t('With video input'),
-    video_without_input: t('Without video input'),
+  const labels: Record<string, string> = {
+    tags: t('Tags'),
+    billing: t('Billing method'),
+    multiplier: t('Price multiplier'),
+    mode: t('Pricing mode'),
   }
-  const keyword = search.toLowerCase().trim()
-  const visible = items.filter((row) => {
-    if (
-      keyword &&
-      !`${row.model} ${row.spec}`.toLowerCase().includes(keyword)
-    ) {
-      return false
-    }
-    if (unit === 'missing') return components.every((key) => row[key] === null)
-    return !unit || row.unit === unit
-  })
+  const filtered = rows.filter(
+    (row) =>
+      row.model
+        .toLowerCase()
+        .includes((filters.model ?? '').trim().toLowerCase()) &&
+      (!filters.tags || row.tags?.includes(filters.tags)) &&
+      (!filters.billing || row.billing_method === filters.billing) &&
+      (!filters.multiplier || row.multiplier === filters.multiplier) &&
+      (!filters.mode || priceMode(row) === filters.mode)
+  )
+  // 发布后关闭旧版抽屉，保留列表搜索条件。删除最后一条记录时退到前一页。
+  const current = Math.min(page, Math.max(1, Math.ceil(filtered.length / size)))
+  function edit(model: string) {
+    setEditing({ model, revision: props.data.revision })
+  }
+  function update(k: string, v: string) {
+    turn(1)
+    set({ ...filters, [k]: v })
+  }
+  function remove(row: Price) {
+    props.confirm(
+      {
+        ...props.data,
+        replace: true,
+        items: props.data.items.filter((i) => i.model !== row.model),
+      },
+      {
+        deleteModel: true,
+        description: t('Remove this model and all of its pricing rules?'),
+        rows: [{ label: t('Model ID'), value: row.model }],
+      }
+    )
+  }
   return (
     <>
-      <FreePrice {...props} />
-      <div className='flex flex-wrap items-center gap-3 border-b px-4 py-3 @xl:px-5'>
-        <div className='relative min-w-0 basis-full @2xl:max-w-sm @2xl:flex-[1_1_12rem]'>
-          <Search
-            aria-hidden
-            className='text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2'
-          />
-          <Input
-            type='search'
-            className='h-9 ps-9 max-sm:h-11'
-            aria-label={t('Search models or specifications')}
-            placeholder={t('Search models or specifications')}
-            value={search}
-            onChange={(e) => find(e.target.value)}
-          />
-        </div>
-        <select
-          className={`${selectClass} max-w-48 flex-[1_1_9rem] max-sm:h-11`}
-          aria-label={t('Filter by pricing unit')}
-          value={unit}
-          onChange={(e) => filter(e.target.value)}
-        >
-          <option value=''>{t('All units')}</option>
-          {Object.entries(units).map(([key, title]) => (
-            <option key={key} value={key}>
-              {title}
-            </option>
-          ))}
-          <option value='missing'>{t('Unpriced')}</option>
-        </select>
-        <span
-          className='text-muted-foreground text-sm tabular-nums'
-          role='status'
-        >
-          {visible.length} / {items.length}
-        </span>
-        <Button
-          className='ms-auto max-w-full whitespace-normal max-sm:min-h-11 @max-md:w-full'
-          size='lg'
-          onClick={() => edit({})}
-        >
-          <Plus aria-hidden />
-          {t('Add pricing rule')}
-        </Button>
-      </div>
-      {!visible.length && (
-        <p className='text-muted-foreground p-8 text-center'>
-          {t('No results')}
-        </p>
-      )}
-      {!!visible.length && (
-        <div
-          aria-hidden
-          className={`${pricingRow} bg-muted/60 text-muted-foreground hidden py-2.5 text-xs font-medium @3xl:grid`}
-        >
-          <span>
-            {t('Model ID')} / {t('Specification')}
-          </span>
-          <span>{t('Pricing unit')}</span>
-          <span>{t('Base prices (CNY)')}</span>
-          <span className='text-end'>{t('Actions')}</span>
-        </div>
-      )}
-      <ul className='divide-y'>
-        {visible.map((row) => {
-          const columns = components.filter((key) => row[key] !== null)
-          return (
-            <li
-              className={`${pricingRow} hover:bg-muted/40 grid py-3 text-sm wrap-anywhere tabular-nums transition-colors`}
-              key={JSON.stringify([row.model, row.spec])}
+      <FreePrice key={props.data.revision} {...props} />
+      <div className='flex flex-wrap gap-2 border-b p-4'>
+        <Input
+          type='search'
+          className='min-w-0 flex-[1_1_12rem]'
+          placeholder={t('Search models...')}
+          aria-label={t('Search models...')}
+          onChange={(e) => update('model', e.target.value)}
+        />
+        {Object.entries(choices).map(([key, options]) => (
+          <select
+            className={`${selectClass} max-w-44`}
+            key={key}
+            aria-label={labels[key]}
+            onChange={(e) => update(key, e.target.value)}
+          >
+            <option value=''>+ {labels[key]}</option>
+            {options.map((v) => (
+              <option key={v} value={v}>
+                {key === 'mode' ? titles[v as keyof typeof titles] : v}
+              </option>
+            ))}
+          </select>
+        ))}
+        {props.writable && (
+          <div className='ms-auto flex gap-2'>
+            <Button
+              variant='outline'
+              onClick={() =>
+                props.confirm(props.data, {
+                  reset: true,
+                  description: t(
+                    'Restore default prices and multipliers. Custom models keep their prices and reset to 1×.'
+                  ),
+                  rows: [],
+                })
+              }
             >
-              <div className='min-w-0'>
-                <h3 className='font-medium'>
-                  {row.model}{' '}
-                  <span className='bg-muted ms-1 inline-block max-w-full rounded px-1.5 py-0.5 text-xs'>
-                    <span className='sr-only'>{t('Price multiplier')} </span>
-                    {row.multiplier}×
-                  </span>
-                </h3>
-                <div className='text-muted-foreground mt-0.5 text-xs'>
-                  {row.spec || t('Generic')}
-                  <span className='@3xl:hidden'> · {units[row.unit]}</span>
-                </div>
-              </div>
-              <span className='text-muted-foreground @max-3xl:hidden'>
-                {units[row.unit]}
-              </span>
-              <dl className='grid grid-cols-2 gap-x-3 gap-y-2 @max-3xl:col-span-2 @md:@max-3xl:grid-cols-4 @5xl:grid-cols-4'>
-                {!columns.length && (
-                  <div>
-                    <dt className='sr-only'>{t('Base prices (CNY)')}</dt>
-                    <dd className='text-muted-foreground'>{t('Unpriced')}</dd>
-                  </div>
-                )}
-                {columns.map((column) => (
-                  <div key={column}>
-                    <dt className='text-muted-foreground text-xs'>
-                      {labels[column]}
-                    </dt>
-                    <dd
-                      className='wrap-anywhere tabular-nums'
-                      title={row[column] ?? undefined}
+              {t('Reset prices')}
+            </Button>
+            <Button onClick={() => edit('')}>
+              <Plus aria-hidden />
+              {t('Add model')}
+            </Button>
+          </div>
+        )}
+      </div>
+      <Rows
+        rowKey={(r) => r.model}
+        items={filtered.slice((current - 1) * size, current * size)}
+        empty={t('No models')}
+        columns={[
+          [
+            t('Model name'),
+            (r) => <strong className='font-medium'>{r.model}</strong>,
+          ],
+          [t('Tags'), (r) => r.tags?.join(' · ')],
+          [t('Billing method'), (r) => r.billing_method],
+          [t('Price multiplier'), (r) => `${r.multiplier}×`],
+          [t('Pricing mode'), (r) => titles[priceMode(r)]],
+          [
+            t('Actions'),
+            (r) => (
+              <div className='flex gap-2'>
+                <Button
+                  variant='outline'
+                  aria-label={`${props.writable ? t('Edit') : t('Details')} ${r.model}`}
+                  onClick={() => edit(r.model)}
+                >
+                  {props.writable ? <Pencil aria-hidden /> : t('Details')}
+                </Button>
+                {props.writable && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          variant='ghost'
+                          size='icon'
+                          aria-label={`${t('More actions')} ${r.model}`}
+                        />
+                      }
                     >
-                      {formatCanvasYuan(row[column] ?? '')}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-              <Button
-                variant='outline'
-                className='max-w-full justify-self-end max-sm:min-h-11 @max-3xl:col-start-2 @max-3xl:row-start-1'
-                aria-label={`${t('Edit')} ${row.model} · ${row.spec || t('Generic')}`}
-                onClick={() => edit({ row })}
-              >
-                {t('Edit')}
-              </Button>
-            </li>
-          )
-        })}
-      </ul>
-      {editing && (
+                      <MoreHorizontal aria-hidden />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align='end'>
+                      <DropdownMenuItem
+                        variant='destructive'
+                        onClick={() => remove(r)}
+                      >
+                        {t('Delete')}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </div>
+            ),
+          ],
+        ]}
+      />
+      <Pager total={filtered.length} page={current} turn={turn} />
+      {editing?.revision === props.data.revision && (
         <PriceEditor
           {...props}
-          item={editing.row}
-          close={() => edit(undefined)}
+          model={editing.model}
+          close={() => setEditing(undefined)}
         />
       )}
     </>

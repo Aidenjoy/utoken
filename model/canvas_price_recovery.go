@@ -34,7 +34,7 @@ func (r CompatRequest) ClaimCanvasPoll(ctx context.Context, interval time.Durati
 func (r CompatRequest) CanvasVideoConfig(ctx context.Context) (modelclient.Config, error) {
 	var empty modelclient.Config
 	if r.CanvasTerms == nil || r.Kind != "video" || (r.State != "accepted" && r.State != "review") || r.ServiceID != ChannelServiceID ||
-		!slices.Contains([]string{"480p", "720p", "1080p"}, r.Spec) || r.Spec != r.CanvasTerms.Data.Estimate.Spec || r.Model != r.CanvasTerms.Data.Estimate.Model {
+		!slices.Contains([]string{"", "480p", "720p", "1080p", "4k", "4k-hdr"}, r.Spec) || r.Spec != r.CanvasTerms.Data.Estimate.Spec || r.Model != r.CanvasTerms.Data.Estimate.Model {
 		return empty, ErrOperation
 	}
 	// 步骤1：沿用认证的实时用户及令牌过滤。撤销、换发、限制来源 IP 或已收窄能力均不后台访问。
@@ -60,9 +60,13 @@ func (r CompatRequest) CanvasVideoConfig(ctx context.Context) (modelclient.Confi
 	}
 	// 步骤2：只查询仍未结算的原冻结。复核目录后按提交版本校验原地址，允许同地址换钥。
 	terms := r.CanvasTerms.Data
+	action := "freeze"
+	if len(terms.Prices) > 0 {
+		action = "debit"
+	}
 	var count int64
 	err := DB.WithContext(ctx).Model(&PointRecord{}).Where("user_id=? AND deleted=0", r.UserID).
-		Where("id=? AND task_id=? AND action=? AND amount=?", terms.FreezeRecordID, r.PublicID(), "freeze", terms.Estimate.Points).
+		Where("id=? AND task_id=? AND action=? AND amount=?", terms.FreezeRecordID, r.PublicID(), action, terms.Estimate.Points).
 		Where("NOT EXISTS (SELECT 1 FROM point_record done WHERE done.debit_record_id=?)", terms.FreezeRecordID).Count(&count).Error
 	if err != nil {
 		return empty, err

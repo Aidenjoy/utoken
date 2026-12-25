@@ -20,6 +20,8 @@ func setCreativeRouter(r *gin.Engine) {
 	api.POST("/setup", middleware.AnonymousRequestBodyLimit(), controller.PostSetup)
 	api.POST("/user/login", middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), middleware.TurnstileCheck(), controller.Login)
 	api.POST("/user/register", middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), middleware.TurnstileCheck(), controller.Register)
+	api.POST("/user/verification", middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), controller.CanvasMail)
+	api.POST("/user/reset", middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), controller.CanvasMail)
 	api.POST("/user/logout", controller.Logout)
 
 	// 网页使用自身 Cookie，迁移的受限桌面身份只能读取明确授权的资料。
@@ -50,7 +52,7 @@ func registerPointRoutes(api *gin.RouterGroup) {
 	self.GET("", controller.Points("balance"))
 	self.GET("/history", controller.Points("history"))
 
-	management := api.Group("/operation/points/:user", middleware.UserAuth(), middleware.AuditOperationFailures, middleware.OperationAuth(false))
+	management := api.Group("/operation/points/:user", middleware.UserAuth(), middleware.AuditOperationFailures, middleware.OperationAuth(false), controller.CanvasLegacyScope("accounts"))
 	management.GET("", controller.Points("balance"))
 	management.GET("/history", controller.Points("history"))
 	for _, action := range []string{"grant", "debit", "refund"} {
@@ -74,7 +76,11 @@ func registerOperationRoutes(api *gin.RouterGroup) {
 		user.POST("/"+action, middleware.OperationWrite, middleware.AnonymousRequestBodyLimit(), controller.JoinActivity(action))
 	}
 	admin := api.Group("/operation/admin", middleware.UserAuth(), middleware.AuditOperationFailures, middleware.OperationAuth(false))
-	for _, resource := range []string{"overview", "settings", "activities", "tasks", "users", "versions", "progress", "rewards", "batches", "records", "account"} {
+	admin.GET("/users", controller.CanvasLegacyScope("users"), controller.OperationRead("users", false))
+	for _, resource := range []string{"batches", "records", "account"} {
+		admin.GET("/"+resource, controller.CanvasLegacyScope("accounts"), controller.OperationRead(resource, false))
+	}
+	for _, resource := range []string{"overview", "settings", "activities", "tasks", "versions", "progress", "rewards"} {
 		admin.GET("/"+resource, controller.OperationRead(resource, false))
 	}
 	for _, resource := range []string{"events", "risk", "sweeps"} {

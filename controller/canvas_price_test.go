@@ -114,13 +114,13 @@ func TestCanvasPriceRelay(t *testing.T) {
 	const path = "/v1/images/generations"
 	const body = `{"model":"doubao-seedream-5-5","size":"2K","prompt":"test","n":1}`
 	request("/v1/modelsinfo/canvas?type=image", "", "", 200)
-	request("/v1/chat/completions", "", `{"model":"glm-5.4","messages":[{"role":"user","content":"ok"}]}`, 200)
+	request("/v1/chat/completions", "", `{"model":"glm-5.4","messages":[{"role":"user","content":"ok"}]}`, 400)
 	request(path, "", body, 400)
 	request(path, "one", body, 402)
-	_, err = model.ApplyPoints(ctx, user.Id, user.Id, model.PointCommand{Canvas: true, Action: "grant", Source: "register", RequestKey: "register", Amount: 120, ExpiresAt: time.Now().Unix() + 3600})
+	_, err = model.ApplyPoints(ctx, user.Id, user.Id, model.PointCommand{Canvas: true, Action: "grant", Source: "register", RequestKey: "register", Amount: 2000, ExpiresAt: time.Now().Unix() + 3600})
 	require.NoError(t, err)
 	request(path, "bad", strings.Replace(body, `"n":1`, `"parameters":{"n":2}`, 1), 400)
-	request(path, "many", strings.Replace(body, `"n":1`, `"n":2`, 1), 422)
+	request(path, "many", strings.Replace(body, `"n":1`, `"n":999999`, 1), 400)
 	project = "bad%0Dname"
 	request(path, "one", body, 400)
 	project = url.PathEscape("样片 A+B")
@@ -142,10 +142,10 @@ func TestCanvasPriceRelay(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "settled", image.Status)
 	assert.EqualValues(t, 7, image.ChargedPoints)
-	// 步骤3：无服务端上限时拒绝动态任务。有上限时按原表冻结，低于标准会员的并发限制按用户生效。
+	// 步骤3：动态任务固定预扣 25 万 Token，低于标准会员的并发限制按用户生效。
 	const video = "/v1/video/generations"
 	const payload = `{"model":"doubao-seedance-2.0","duration":5,"prompt":"test","resolution":"720p"}`
-	request(video, "video", payload, 422)
+	request(video, "video", strings.Replace(payload, "720p", "8k", 1), 400)
 	t.Setenv("CANVAS_VIDEO_MAX_TOKENS", "10000")
 	var jobs []string
 	for i := 0; i < 4; i++ {
@@ -160,12 +160,12 @@ func TestCanvasPriceRelay(t *testing.T) {
 	dynamicID := taskNumber(jobs[0])
 	estimate, err := model.ReadCanvasCharge(ctx, user.Id, dynamicID)
 	require.NoError(t, err)
-	require.EqualValues(t, 14, estimate.Estimate.Points)
-	require.EqualValues(t, 10000, estimate.Estimate.Usage.VideoWithoutInput)
+	require.EqualValues(t, 359, estimate.Estimate.Points)
+	require.EqualValues(t, 250000, estimate.Estimate.Usage.VideoWithoutInput)
 	// 已受理任务不能按新上限、前端自报值或缺失的 usage 收取积分。
 	t.Setenv("CANVAS_VIDEO_MAX_TOKENS", "1")
-	const succeeded = `{"id":"task123","status":"succeeded","content":{"video_url":"https://example.invalid/test.mp4"}`
-	for _, suffix := range []string{`}`, `,"usage":{"completion_tokens":10001}}`, `,"usage":{"completion_tokens":3000,"total_tokens":3500}}`} {
+	const succeeded = `{"id":"task123","status":"succeeded","resolution":"720p","content":{"video_url":"https://example.invalid/test.mp4"}`
+	for _, suffix := range []string{`}`, `,"usage":{"completion_tokens":-1}}`, `,"usage":{"completion_tokens":3000,"total_tokens":3500}}`} {
 		terminal.Store(succeeded + suffix)
 		request("/v1/tasks/"+jobs[0], "", "", 503)
 		held, err := model.ReadCanvasCharge(ctx, user.Id, dynamicID)
@@ -183,7 +183,7 @@ func TestCanvasPriceRelay(t *testing.T) {
 	charged, err := model.ReadCanvasCharge(ctx, user.Id, dynamicID)
 	require.NoError(t, err)
 	assert.EqualValues(t, 4, charged.ChargedPoints)
-	assert.EqualValues(t, 10, charged.ReturnedPoints)
+	assert.EqualValues(t, 355, charged.ReturnedPoints)
 	require.NotNil(t, charged.Actual)
 	assert.Equal(t, "0.13800000", charged.Actual.Amount)
 	assert.EqualValues(t, 3000, charged.Actual.Usage.VideoWithoutInput)
@@ -195,8 +195,9 @@ func TestCanvasPriceRelay(t *testing.T) {
 	require.NoError(t, err)
 	for i := range prices.Items {
 		p := &prices.Items[i]
-		if p.Model == "doubao-seedance-2.0" && p.Spec == "720p" {
+		if p.Model == "doubao-seedance-2.0" {
 			value := "0.6"
+			p.Mode = "second"
 			p.Unit, p.Output, p.VideoWithInput, p.VideoWithoutInput = "second", &value, nil, nil
 		}
 	}
@@ -216,7 +217,7 @@ func TestCanvasPriceRelay(t *testing.T) {
 	balance, err := model.ApplyPoints(ctx, user.Id, user.Id, model.PointCommand{Action: "balance"})
 	require.NoError(t, err)
 	assert.Zero(t, balance.Frozen)
-	assert.EqualValues(t, 109, balance.Balance)
+	assert.EqualValues(t, 1989, balance.Balance)
 	// 步骤4：模拟客户端离线。后台只回查有权限且超过一分钟未查询的冻结任务。
 	orphan := taskNumber(request(video, "orphan", payload, 200).Header().Get("X-Task-Id"))
 	require.NotZero(t, orphan)
@@ -234,10 +235,15 @@ func TestCanvasPriceRelay(t *testing.T) {
 	require.NoError(t, db.Model(&model.CompatRequest{}).Where("id=?", revoked).UpdateColumn("update_time", time.Now().Add(-2*time.Minute)).Error)
 	require.Error(t, service.RecoverCanvasVideos(ctx))
 	assert.EqualValues(t, 2, polls.Load())
-	// 步骤5：未授权积分的旧令牌不要求新请求键，也不生成扣费记录。
+	// 步骤5：未授权积分的旧令牌在受管计费开启时不能通过省略项目名绕过扣费。关闭后沿用独立旧协议。
 	legacyToken := 7002
 	require.NoError(t, model.ImportCompatCredential(model.CompatCredential{Kind: "api", Digest: model.CompatDigest("legacy"), UserID: user.Id, TokenID: &legacyToken, ExpiresAt: time.Now().Unix() + 3600}))
 	auth = "Bearer sk-legacy"
+	before := calls.Load()
+	request(path, "", body, 403)
+	request(path, "legacy_key", body, 403)
+	assert.Equal(t, before, calls.Load())
+	t.Setenv("CANVAS_POINTS_BILLING", "false")
 	unmetered := taskNumber(request(path, "", body, 200).Header().Get("X-Task-Id"))
 	require.NotZero(t, unmetered)
 	_, err = model.ReadCanvasCharge(ctx, user.Id, unmetered)

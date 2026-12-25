@@ -1,14 +1,19 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ReceiptText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { readBusiness } from '@/lib/operation-client'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { canvasTime, useCanvasPanel } from '../canvas-api'
-import type { Catalog, Offer } from './api'
+import {
+  canvasTime,
+  useCanvasPanel,
+  type CanvasMembership,
+} from '../canvas-api'
+import { type Catalog, type Offer, shopBase, shopPost } from './api'
 import { OfferCatalog } from './Catalog'
 import { OrderStatus } from './OrderStatus'
 import type { ShopTab } from './pending'
@@ -28,18 +33,30 @@ export function CanvasShop(props: { tab: ShopTab }) {
   ) : null
 }
 
-function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
+export function AccountShop({
+  uid,
+  tab,
+  target,
+  username,
+  membership,
+}: {
+  uid: number
+  tab: ShopTab
+  target?: number
+  username?: string
+  membership?: CanvasMembership
+}) {
   const { t } = useTranslation()
   const panel = useCanvasPanel()
-  const member = panel.data?.membership
-  const checkout = useCheckout(uid)
+  const member = target ? membership : panel.data?.membership
+  const checkout = useCheckout(uid, target)
   const pending = checkout.pending
   const shop = useQuery({
-    queryKey: ['canvas', uid, 'shop'],
+    queryKey: ['canvas', uid, 'shop', target],
     retry: false,
     refetchOnWindowFocus: true,
     queryFn: ({ signal }) =>
-      readBusiness<Catalog>('/api/canvas/shop', {
+      readBusiness<Catalog>(`${shopBase(target)}shop`, {
         signal,
         timeout: 8000,
         skipErrorHandler: true,
@@ -47,10 +64,22 @@ function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
       }),
   })
 
+  const cancel = useMutation({
+    mutationFn: () =>
+      shopPost('membership/cancel', {
+        plan_id: member?.plan_id,
+        expires_at: member?.expires_at,
+      }),
+    onSuccess: () => void panel.refetch(),
+    onError: () =>
+      toast.error(t('Cancellation failed. Refresh the order status.')),
+  })
   // 渲染和选购共用限制。老版会员缺少等级时，仍须获得服务端的升档许可。
   function blockedReason(offer: Offer): string | undefined {
-    if (!member || offer.off_sale) return t('Unavailable for purchase')
-    if (member.status === 'active' && offer.kind === 'plan') {
+    if ((!member && tab === 'plans') || offer.off_sale) {
+      return t('Unavailable for purchase')
+    }
+    if (member?.status === 'active' && offer.kind === 'plan') {
       if (offer.cycle !== member.cycle) {
         return t(
           'Upgrades are only available within your current billing cycle.'
@@ -92,7 +121,8 @@ function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
     month: t('Monthly plan'),
     none: '',
   }
-  const failed = panel.isError || shop.isError
+  const failed = (!target && panel.isError) || shop.isError
+  const ready = !!member || (!!target && tab === 'shop')
   return (
     <div className='@container mx-auto w-full max-w-[95rem] space-y-5 px-4 py-5 sm:p-6 xl:p-8'>
       <header className='flex flex-wrap items-center justify-between gap-3'>
@@ -117,13 +147,15 @@ function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
               {t('Payment under review')} · {review.orderId}
             </Button>
           ))}
-          <Link
-            className='text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex min-h-10 items-center rounded-sm outline-none hover:underline focus-visible:ring-2'
-            to='/rewards'
-            search={{ tab: 'points' }}
-          >
-            {t('Points details')}
-          </Link>
+          {!target && (
+            <Link
+              className='text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex min-h-10 items-center rounded-sm outline-none hover:underline focus-visible:ring-2'
+              to='/rewards'
+              search={{ tab: 'points' }}
+            >
+              {t('Points details')}
+            </Link>
+          )}
         </div>
       </header>
       {tab === 'plans' && member?.status === 'active' && (
@@ -135,12 +167,19 @@ function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
             {t('Valid until {{date}}', { date: canvasTime(member.expires_at) })}
           </span>
           <span className='text-muted-foreground'>
-            {member.auto_renew
-              ? t(
-                  'Automatic renewal is active. The payment provider does not support online cancellation.'
-                )
-              : t('Auto-renewal off')}
+            {member.auto_renew ? t('Auto-renewal on') : t('Auto-renewal off')}
           </span>
+          {!target && member.auto_renew && shop.data?.auto_renew && (
+            <Button
+              variant='outline'
+              disabled={cancel.isPending}
+              onClick={() => {
+                if (window.confirm(t('Cancel auto-renewal?'))) cancel.mutate()
+              }}
+            >
+              {t('Cancel auto-renewal')}
+            </Button>
+          )}
         </div>
       )}
       {checkout.error && !checkout.selection && !checkout.order && (
@@ -162,14 +201,19 @@ function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
           </Button>
         </div>
       )}
-      {!failed && (!shop.data || !member) && (
+      {!failed && (!shop.data || !ready) && (
         <p role='status'>{t('Loading...')}</p>
       )}
-      {!failed && member && shop.data && (
+      {!failed && ready && shop.data && (
         <OfferCatalog
           member={member}
           tab={tab}
-          items={shop.data.items}
+          canRenew={shop.data.auto_renew}
+          items={
+            target && tab === 'plans'
+              ? shop.data.items.filter((o) => !blockedReason(o))
+              : shop.data.items
+          }
           blockedReason={blockedReason}
           onSelect={select}
         />
@@ -177,6 +221,8 @@ function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
       {checkout.selection && (
         <PurchaseConfirm
           uid={uid}
+          target={target}
+          username={username}
           member={member}
           selection={checkout.selection}
           busy={checkout.busy}
@@ -188,7 +234,9 @@ function AccountShop({ uid, tab }: { uid: number; tab: ShopTab }) {
       {checkout.order && (
         <OrderStatus
           uid={uid}
-          panel={panel.data}
+          target={target}
+          username={username}
+          panel={target ? undefined : panel.data}
           offers={shop.data?.items}
           reference={checkout.order}
           busy={checkout.busy}

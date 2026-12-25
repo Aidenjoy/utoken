@@ -22,17 +22,25 @@ func (u *User) IsLocalAccount() bool {
 }
 
 // CreateLocalAccount 只新增普通用户。沿用用户名唯一约束，冲突时绝不认领或覆盖旧账号。
-func CreateLocalAccount(ctx context.Context, username, password string) (*User, error) {
+func CreateLocalAccount(ctx context.Context, username, password string, verify ...CanvasRegistration) (*User, error) {
 	hash, err := localPasswordHash(password)
 	if err != nil {
 		return nil, err
 	}
 	user := &User{Username: strings.ToLower(username), DisplayName: username, Password: hash,
 		Status: common.UserStatusEnabled, Role: common.RoleCommonUser}
+	if len(verify) > 0 {
+		user.Email = verify[0].Email
+	}
 	// 步骤1：沿用建号事务，即使打开 SQL 调试也不输出密码摘要。
 	err = DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(user).Error; err != nil {
 			return err
+		}
+		if len(verify) > 0 {
+			if e := verify[0].verifyRegistration(tx, user); e != nil {
+				return e
+			}
 		}
 		// 步骤2：仅本次新注册可领注册礼。赠分在保存点内失败时回滚该笔，不拒绝用户注册。
 		if CanvasMembershipReady() {
@@ -43,7 +51,10 @@ func CreateLocalAccount(ctx context.Context, username, password string) (*User, 
 		return nil
 	})
 	if err != nil {
-		if isUniqueViolation(err) {
+		if errors.Is(err, ErrInvalidCredentials) {
+			return nil, err
+		}
+		if isUniqueViolation(err) || errors.Is(err, ErrLocalUsernameUnavailable) {
 			return nil, ErrLocalUsernameUnavailable
 		}
 		return nil, ErrDatabase
@@ -56,7 +67,20 @@ func VerifyLocalAccount(ctx context.Context, username, password string) (*User, 
 	var user User
 	username = strings.ToLower(username)
 	db := DB.WithContext(ctx)
-	err := db.Where("username = ?", username).Take(&user).Error
+	var err error
+	if strings.Contains(username, "@") {
+		var users []User
+		err = db.Where("LOWER(email)=?", username).Limit(2).Find(&users).Error
+		if err == nil && len(users) != 1 {
+			return nil, ErrInvalidCredentials
+		}
+		if err == nil {
+			user = users[0]
+			username = user.Username
+		}
+	} else {
+		err = db.Where("username = ?", username).Take(&user).Error
+	}
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrInvalidCredentials

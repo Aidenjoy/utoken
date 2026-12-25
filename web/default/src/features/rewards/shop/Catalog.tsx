@@ -1,17 +1,19 @@
 import { Check, LockKeyhole } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 import { type CanvasMembership, formatPoints } from '../canvas-api'
-import { type Offer, monthlyPrice, pointPrice, yuan } from './api'
+import { type Offer, monthlyPrice, pointPrice, yuan, validity } from './api'
 import type { ShopTab } from './pending'
 
 type CatalogProps = {
+  canRenew?: boolean
   tab: ShopTab
-  member: CanvasMembership
+  member?: CanvasMembership
   items: Offer[]
   blockedReason: (offer: Offer) => string | undefined
   onSelect: (offer: Offer) => void
@@ -103,7 +105,7 @@ function OfferGrid(props: CatalogProps) {
         const blocked = reason !== undefined
         const current =
           plans &&
-          props.member.status === 'active' &&
+          props.member?.status === 'active' &&
           offer.id === props.member.plan_id
         let action = plans ? t('Activate now') : t('Buy now')
         if (offer.upgrade) action = t('Upgrade for the difference')
@@ -182,11 +184,7 @@ function OfferGrid(props: CatalogProps) {
                       price: pointPrice(offer),
                     })}
                   </p>
-                  <p>
-                    {t('Valid for {{years}} years from purchase', {
-                      years: offer.valid_years,
-                    })}
-                  </p>
+                  <p>{validity(offer)}</p>
                 </div>
               )}
               {offer.description && (
@@ -204,10 +202,16 @@ function OfferGrid(props: CatalogProps) {
               <Button
                 type='button'
                 variant={blocked ? 'secondary' : 'default'}
-                disabled={blocked}
+                aria-disabled={blocked}
                 className='disabled:text-muted-foreground h-auto min-h-11 w-full whitespace-normal disabled:opacity-100'
                 onClick={() => {
                   if (!blocked) props.onSelect(offer)
+                  else {
+                    toast.info(reason, {
+                      duration: 3000,
+                      position: 'top-center',
+                    })
+                  }
                 }}
               >
                 {blocked && <LockKeyhole aria-hidden className='size-3.5' />}
@@ -228,16 +232,13 @@ export function OfferCatalog(props: CatalogProps) {
   const listed = props.items.filter((o) => !o.off_sale)
   if (props.tab === 'shop') {
     const packs = listed.filter((o) => o.kind === 'pack')
-    const commonYears =
-      packs.length && packs.every((o) => o.valid_years === packs[0].valid_years)
-        ? packs[0].valid_years
-        : undefined
+    const commonValidity =
+      packs.length > 0 && packs.every((o) => validity(o) === validity(packs[0]))
     return (
       <>
         <p className='text-muted-foreground text-sm'>
           {t('All models · Added to your recharge balance')}
-          {commonYears &&
-            ` · ${t('Valid for {{years}} years', { years: commonYears })}`}
+          {commonValidity && ` · ${validity(packs[0])}`}
         </p>
         <OfferGrid {...props} items={packs} />
         <p className='text-muted-foreground text-sm'>
@@ -259,9 +260,9 @@ export function OfferCatalog(props: CatalogProps) {
     ] as const
   ).filter(([value]) => plans.some((o) => o.cycle === value))
   // 目录刷新后非会员回到首个在售周期。有效会员不允许跨周期，即使原周期全部下架。
-  const active = props.member.status === 'active'
+  const active = props.member?.status === 'active'
   const available = cycles.find(([value]) => value === chosen) ?? cycles[0]
-  const cycle = active ? props.member.cycle : available?.[0]
+  const cycle = active ? props.member?.cycle : available?.[0]
   const offers = plans.filter((o) => o.cycle === cycle)
   return (
     <>
@@ -309,9 +310,10 @@ export function OfferCatalog(props: CatalogProps) {
             'Access for {{days}} days. Each grant is valid for 31 days. Monthly equivalents are for comparison only.',
             { days: offers[0].days }
           )}{' '}
-          {t(
-            'Automatic renewal is unavailable. No recurring charges will be made.'
-          )}
+          {!props.canRenew &&
+            t(
+              'Automatic renewal is unavailable. No recurring charges will be made.'
+            )}
         </p>
       )}
     </>

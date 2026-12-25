@@ -2,7 +2,8 @@
 export function formatCanvasYuan(
   amount: string,
   divisor: number | string = 1,
-  multiplier: string = '1'
+  multiplier: string = '1',
+  precision: 0 | 2 | 3 = 2
 ): string {
   if (
     !/^\d+(?:\.\d+|\/[1-9]\d*)?$/.test(amount) ||
@@ -16,7 +17,10 @@ export function formatCanvasYuan(
   const [whole, fraction = ''] = value.split('.')
   const parts =
     BigInt(denominator) * BigInt(divisor) * 10n ** BigInt(fraction.length)
-  const numerator = BigInt(whole + fraction) * BigInt(multiplier) * 100n
+  const scale = 10n ** BigInt(precision)
+  const numerator = BigInt(whole + fraction) * BigInt(multiplier) * scale
   const cents = (numerator + parts / 2n) / parts
-  return `¥${(cents / 100n).toLocaleString('en-US')}.${String(cents % 100n).padStart(2, '0')}`
+  const integer = (cents / scale).toLocaleString('en-US')
+  const digits = String(cents % scale).padStart(precision, '0')
+  return precision ? `¥${integer}.${digits}` : `¥${integer}`
 }

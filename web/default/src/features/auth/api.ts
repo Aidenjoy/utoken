@@ -55,7 +55,14 @@ export async function register(
 ): Promise<LoginResponse> {
   const res = await api.post<LoginResponse>(
     '/api/user/register',
-    { username: payload.username, password: payload.password },
+    {
+      username: payload.username,
+      password: payload.password,
+      email: payload.email,
+      code: payload.code,
+      invite_code: payload.invite_code,
+      agreement: payload.agreement,
+    },
     { params: { turnstile: payload.turnstile ?? '' } }
   )
   return res.data

@@ -28,7 +28,7 @@ func canvasPaymentCents(amount *big.Rat) int64 {
 
 // amount 校验原始元价和对应收款分的一致性，非法价格不能参与锁价或履约。
 func (p canvasSalePrice) amount() *big.Rat {
-	if p.Cents <= 0 || !validLimits(p.Cents) {
+	if p.Cents < 0 || !validLimits(p.Cents) {
 		return nil
 	}
 	if p.Yuan == "" {
@@ -38,8 +38,8 @@ func (p canvasSalePrice) amount() *big.Rat {
 	if len(whole) > 14 || len(fraction) > 8 {
 		return nil
 	}
-	value, err := canvasMoney(p.Yuan, true)
-	if err != nil || canvasPaymentCents(value) != p.Cents {
+	value, err := canvasMoney(p.Yuan, false)
+	if err != nil || (p.Cents == 0 && value.Sign() != 0) || canvasPaymentCents(value) != p.Cents {
 		return nil
 	}
 	return value
@@ -83,10 +83,21 @@ func (p CanvasOffer) setBatchPrice(cmd *PointCommand) error {
 	if amount == nil || p.TotalPoints <= 0 || !validLimits(p.TotalPoints) || cmd.Amount > p.TotalPoints {
 		return ErrPointConflict
 	}
-	if p.PriceYuan == "" {
+	// 充值卡用该笔实收；会员以合同原价换算。正的极小单价在到账时仍锁定为 0.00000000，计费时跳过。
+	if p.PriceYuan == "" || p.Kind == "pack" {
 		cmd.PriceCents, cmd.PricePoints = p.PriceCents, p.TotalPoints
 	} else {
-		cmd.PriceRatio = amount.Quo(amount, big.NewRat(p.TotalPoints, 1)).RatString()
+		cmd.PriceRatio = canvasBatchRatio(amount, p.TotalPoints)
 	}
 	return nil
+}
+
+// canvasBatchRatio 账本在发放时锁定八位单价，兼容历史订单的分数格式。极小正值保留原比值，到账八位价仍为零。
+func canvasBatchRatio(amount *big.Rat, points int64) string {
+	exact := new(big.Rat).Quo(amount, big.NewRat(points, 1))
+	unit, _ := new(big.Rat).SetString(exact.FloatString(8))
+	if unit.Sign() == 0 {
+		return exact.RatString()
+	}
+	return unit.RatString()
 }

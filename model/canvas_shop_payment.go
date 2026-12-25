@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -45,6 +46,9 @@ func (s CanvasStore) ConfirmPayment(ctx context.Context, f CanvasPaymentFact) er
 			return ErrPointConflict
 		}
 		if !f.Success {
+			if order.Status == "renewing" && order.RenewalFromID != 0 {
+				return failCanvasRenewal(tx, id)
+			}
 			if order.Status != "pending" {
 				return nil
 			}
@@ -76,10 +80,10 @@ func (s CanvasStore) ConfirmPayment(ctx context.Context, f CanvasPaymentFact) er
 		if f.PaidAt == 0 {
 			inTime = order.Status == "pending" && view.ServerTime >= order.CreateTime.Unix() && view.ServerTime < order.ExpiresAt
 		}
-		if !inTime || order.Status != "pending" && order.Status != "expired" ||
-			f.RenewalSigned && (view.Quote.Offer.RenewCents == nil || view.Quote.Offer.Upgrade || hosted) {
+		if !inTime || order.Status != "pending" && order.Status != "expired" && order.Status != "renewing" ||
+			f.RenewalSigned && (!view.Quote.AutoRenew && order.RenewalFromID == 0 || hosted) {
 			status = "review"
-		} else if f.RenewalSigned {
+		} else if order.RenewalFromID > 0 && view.Quote.Offer.RenewCents != nil || f.RenewalSigned && view.Quote.Offer.RenewCents != nil {
 			order.IsAutoRenew = 1
 		}
 		return order.transition(tx, status, "payment", nil)
@@ -111,7 +115,7 @@ func fulfillCanvasOrder(db *gorm.DB, id int64) error {
 		if order.Status != "paid" {
 			return nil
 		}
-		if order.ProviderTradeNo == nil || order.PaidAt <= 0 && order.PaymentProvider != "epay" {
+		if order.PaymentProvider != "free" && (order.ProviderTradeNo == nil || order.PaidAt <= 0 && order.PaymentProvider != "epay") {
 			return ErrPointConflict
 		}
 		view, err := order.view()
@@ -119,7 +123,7 @@ func fulfillCanvasOrder(db *gorm.DB, id int64) error {
 			return err
 		}
 		p := view.Quote.Offer
-		if order.Kind != p.Kind || view.Quote.Currency != "CNY" || p.Upgrade != (view.Quote.UpgradeDetail != nil) ||
+		if (order.PaymentProvider == "free" && (view.Quote.PayableCents != 0 || order.Kind != "plan")) || order.Kind != p.Kind || view.Quote.Currency != "CNY" || p.Upgrade != (view.Quote.UpgradeDetail != nil) ||
 			p.Upgrade && (p.Kind != "plan" || order.UpgradeFromID <= 0) ||
 			!p.Upgrade && (order.UpgradeFromID != 0 || view.Quote.PayableCents != p.PriceCents) {
 			return ErrPointConflict
@@ -127,10 +131,24 @@ func fulfillCanvasOrder(db *gorm.DB, id int64) error {
 		// 步骤2：按付款快照计算到账和原期限，不读取现价，不为赠送金额另开流水。
 		now := tx.NowFunc().In(billingZone)
 		cmd := PointCommand{Canvas: true, Action: "grant", RequestKey: "canvas_buy_" + view.OrderID}
+		var before CanvasMembership
+		event := "open"
+		effective := now
+		if order.PaidAt > 0 && order.PaidAt <= now.Unix() {
+			effective = time.Unix(order.PaidAt, 0).In(billingZone)
+		} else if order.PaidAt == 0 && order.PaymentProvider == "epay" {
+			// 易支付通知无可信付款时刻，按首次持久化的验签成功时刻开始权益。
+			// 重启补偿不延长订阅，也不把收到通知的时刻写成渠道 PaidAt。
+			var receipt canvasOrderFlow
+			if err := tx.Select("create_time").Where("canvas_order_id=? AND status=? AND deleted=0", order.ID, "paid").Order("id").First(&receipt).Error; err != nil {
+				return err
+			}
+			effective = receipt.CreateTime.In(billingZone).Truncate(time.Second)
+		}
 		switch p.Kind {
 		case "pack":
 			cmd.Source, cmd.Amount = "recharge", p.TotalPoints
-			cmd.ExpiresAt = now.AddDate(p.ValidYears, 0, 0).Unix()
+			cmd.ExpiresAt = effective.AddDate(0, p.months(), 0).Unix()
 			cmd.Detail = fmt.Sprintf("%s，充%d，赠%d（赠送金额0元）", p.Name, p.PaidPoints, p.BonusPoints)
 		case "plan":
 			var user User
@@ -147,14 +165,26 @@ func fulfillCanvasOrder(db *gorm.DB, id int64) error {
 			if member.Status == "active" {
 				return order.transition(tx, "review", "system", nil)
 			}
-			// 首次生效与锁定同周期价目在一个事务中，后续升档沿用这一份价目。
-			if err := order.lockPlanPrices(tx, p); err != nil {
-				return err
+			before = member
+			if order.RenewalFromID > 0 {
+				if prior.ID != order.RenewalFromID || prior.IsEnded != 0 {
+					return order.transition(tx, "review", "system", nil)
+				}
+				before, err = prior.membershipSnapshot(tx, prior.MembershipEnd-1)
+				if err != nil {
+					return err
+				}
+				prior.ReplacedByID, prior.IsEnded, prior.IsAutoRenew = order.ID, 1, 0
+				if err := prior.transition(tx, "fulfilled", "system", nil); err != nil {
+					return err
+				}
+				event = "renew"
 			}
-			order.MembershipEnd = now.AddDate(0, 0, p.Days).Unix()
+			order.LockedPrices = &ConfigJSON[map[string]canvasSalePrice]{Data: map[string]canvasSalePrice{p.ID: p.salePrice()}}
+			order.MembershipEnd = effective.AddDate(0, 0, p.Days).Unix()
 			cmd.Source, cmd.Amount = "member", p.PeriodPoints
 			cmd.CanvasModels = p.Models
-			cmd.ExpiresAt = now.AddDate(0, 0, 31).Unix()
+			cmd.ExpiresAt = effective.AddDate(0, 0, 31).Unix()
 			if p.Periods > 1 {
 				order.NextGrantAt = cmd.ExpiresAt
 			}
@@ -163,14 +193,28 @@ func fulfillCanvasOrder(db *gorm.DB, id int64) error {
 			return ErrPointConflict
 		}
 		// 步骤3：仅通过现有账本发放；任一写入异常，外层事务全部回滚并保留 paid。
-		if err := p.setBatchPrice(&cmd); err != nil {
+		var recordID *int64
+		if cmd.Amount > 0 {
+			if err := p.setBatchPrice(&cmd); err != nil {
+				return err
+			}
+			at := tx.Session(&gorm.Session{NowFunc: func() time.Time { return effective }})
+			result, err := ledgerOn(at).Apply(order.UserID, order.UserID, cmd)
+			if err != nil {
+				return err
+			}
+			recordID = &result.Entry.ID
+		}
+		if _, err := ledgerOn(tx).Apply(order.UserID, order.UserID, PointCommand{Action: "balance"}); err != nil {
 			return err
 		}
-		result, err := ledgerOn(tx).Apply(order.UserID, order.UserID, cmd)
-		if err != nil {
+		if err := order.transition(tx, "fulfilled", "system", recordID); err != nil {
 			return err
 		}
-		return order.transition(tx, "fulfilled", "system", &result.Entry.ID)
+		if p.Kind == "plan" {
+			return order.recordMembershipChange(tx, event, before, effective.Unix())
+		}
+		return nil
 	})
 }
 

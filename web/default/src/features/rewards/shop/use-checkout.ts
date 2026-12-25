@@ -19,7 +19,8 @@ import {
 } from './pending'
 
 // 先持久化原意图，再创建订单，最后持久化单号并跳转。恢复时必须由用户明确触发重放。
-export function useCheckout(uid: number) {
+export function useCheckout(operator: number, target?: number) {
+  const uid = target === undefined ? operator : `${operator}:for:${target}`
   const { t } = useTranslation()
   const client = useQueryClient()
   const [selection, setSelection] = useState<Selection>()
@@ -49,7 +50,7 @@ export function useCheckout(uid: number) {
     mutationFn: async (intent: Pending) => {
       const { payment_form, ...order } = await shopPost<
         Order & { payment_form?: PaymentForm }
-      >('orders', intent.checkout, intent.key)
+      >('orders', intent.checkout, intent.key, undefined, target)
       const saved = { ...intent, orderId: order.order_id }
       if (intent.orderId && intent.orderId !== saved.orderId) {
         throw new Error('Mismatched order')
@@ -59,13 +60,17 @@ export function useCheckout(uid: number) {
       }
 
       // 订单响应可能晚于退出登录或离开页面，禁止跨会话弹出收银台。
-      if (!active.current || useAuthStore.getState().auth.user?.id !== uid) {
+      if (
+        !active.current ||
+        useAuthStore.getState().auth.user?.id !== operator
+      ) {
         return
       }
       showOrder(saved)
       if (
         order.status === 'pending' &&
         readPending(uid)?.orderId === order.order_id &&
+        !order.qr_code &&
         !openCashier(order, payment_form)
       ) {
         setError(
@@ -92,7 +97,7 @@ export function useCheckout(uid: number) {
             'The order was rejected. Check your membership and current offers before trying again.'
           )
         )
-        void client.invalidateQueries({ queryKey: ['canvas', uid] })
+        void client.invalidateQueries({ queryKey: ['canvas', operator] })
         return
       }
       showOrder(intent)
@@ -144,7 +149,9 @@ export function useCheckout(uid: number) {
     closeQuote: () => {
       setError('')
       setSelection(undefined)
-      void client.invalidateQueries({ queryKey: ['canvas', uid, 'shop'] })
+      void client.invalidateQueries({
+        queryKey: ['canvas', operator, 'shop', target],
+      })
     },
     reopen: showOrder,
     retry: () => {

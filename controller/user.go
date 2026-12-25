@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -18,9 +19,13 @@ import (
 
 // LoginRequest 登录和注册只接受本站账号，兼容已显式传 local 的页面。
 type LoginRequest struct {
-	Provider json.RawMessage `json:"provider"`
-	Username string          `json:"username"`
-	Password string          `json:"password"`
+	Email      string          `json:"email"`
+	Code       string          `json:"code"`
+	Agreement  bool            `json:"agreement"`
+	InviteCode string          `json:"invite_code"`
+	Provider   json.RawMessage `json:"provider"`
+	Username   string          `json:"username"`
+	Password   string          `json:"password"`
 }
 
 // Login 校验登录入参，将认证结果映射为兼容的会话响应。
@@ -63,6 +68,7 @@ func setupLogin(user *model.User, c *gin.Context) {
 	model.GrantCanvasLoginGift(user.Id)
 	model.UpdateUserLastLoginAt(user.Id)
 	service.RecordLogin(user)
+	model.BindCanvasInvitation(c.Request.Context(), user)
 	c.JSON(http.StatusOK, gin.H{
 		"message": "",
 		"success": true,
@@ -105,7 +111,15 @@ func Register(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
-	user, err := service.RegisterLocal(c.Request.Context(), req.Username, req.Password)
+	var verification []model.CanvasRegistration
+	if common.GetEnvOrDefaultBool("CANVAS_EMAIL_VERIFICATION", true) {
+		if !model.CanvasMembershipReady() || !req.Agreement || len(req.InviteCode) > 128 || len(req.Code) != 6 || utf8.RuneCountInString(req.Password) > 20 || !model.ValidCanvasEmail(model.NormalizeEmail(req.Email)) {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
+		verification = append(verification, model.CanvasRegistration{Email: model.NormalizeEmail(req.Email), Code: req.Code, InviteCode: req.InviteCode})
+	}
+	user, err := service.RegisterLocal(c.Request.Context(), req.Username, req.Password, verification...)
 	switch {
 	case errors.Is(err, model.ErrLocalUsernameUnavailable):
 		common.ApiErrorI18n(c, i18n.MsgUserNameUnavailable)
@@ -115,6 +129,10 @@ func Register(c *gin.Context) {
 		common.SysError("local registration failed")
 		common.ApiErrorI18n(c, i18n.MsgDatabaseError)
 	default:
+		if len(verification) > 0 {
+			common.ApiSuccess(c, nil)
+			return
+		}
 		setupLogin(user, c)
 	}
 }

@@ -32,7 +32,7 @@ import {
 } from './canvas-api'
 import { OrderDialog, SupportDialog } from './PointDialogs'
 
-// 入口常驻，余额只显示实际可用于画布消费的四类积分。原活动的待领取提醒保留。
+// 入口常驻，余额只显示实际可用于画布消费的三类积分。原活动的待领取提醒保留。
 export function WalletLink() {
   const { t } = useTranslation()
   const { data: panel, isError, error, refetch } = useCanvasPanel()

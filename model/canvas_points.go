@@ -23,9 +23,7 @@ var (
 	canvasBaseOrder = []string{"free", "member", "recharge"}
 )
 
-const manualBatchSource = "COALESCE(b.source, '') IN ('', 'manual')"
-
-// CanvasBalance 按四类可消费批次汇总可用余量，人工发放不重复计入免费领取。
+// CanvasBalance 画布三类积分独立汇总，旧字段仅为客户端兼容保留零值。
 type CanvasBalance struct {
 	Total    int64 `json:"total,string"`
 	Free     int64 `json:"free,string"`
@@ -40,61 +38,38 @@ func legacyPointBatches(tx *gorm.DB, uid int) *gorm.DB {
 		Where("(expires_at = 0 OR expires_at > ?) AND (source IS NULL OR source NOT IN ?)", tx.NowFunc().Unix(), canvasSources)
 }
 
-// canvasPointScope 按批次别名 b 统一面板、消费和明细范围。早期无来源的批次也必须有同一用户的发放凭证。
+// canvasPointScope 保持存量手工积分归属原账户，画布仅使用三类明确来源的积分。
 func canvasPointScope(tx *gorm.DB, uid int) *gorm.DB {
-	// manual 也是通用账本的默认来源，只有后台调账会在同一事务写入对应的成功审计。
-	requestID := "'point:' || b.point_record_id"
-	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
-		requestID = "CONCAT('point:', b.point_record_id)"
-	}
-	grant := tx.Session(&gorm.Session{NewDB: true}).Model(&OperationAudit{}).Select("1").
-		Where("request_id = "+requestID).
-		Where("object = ? AND action = ? AND result = ? AND deleted = 0", fmt.Sprint("user/", uid), "grant", "success")
-	return tx.Where("b.user_id = ? AND b.deleted = 0", uid).
-		Where("(b.source IN ? OR ("+manualBatchSource+" AND EXISTS (?)))", canvasSources, grant)
+	return tx.Where("b.user_id=? AND b.deleted=0 AND b.source IN ?", uid, canvasSources)
 }
 
-// canvasPointSource 仅归一化已经过 canvasPointScope 核验的来源，保留数据库中的原始批次。
-func canvasPointSource(source string) string {
-	if source == "" || source == "manual" {
-		return "admin"
-	}
-	return source
-}
-
-// availableCanvasBatches 按统一时点读取有效余额，只有核实过的人工发放允许永久有效。
+// availableCanvasBatches 只选择当前尚未过期的真实余额。
 func availableCanvasBatches(tx *gorm.DB, uid int, now int64) ([]PointBatch, error) {
-	var batches []PointBatch
-	err := canvasPointScope(tx.Table("point_batch_info AS b"), uid).
-		Where("b.remaining > 0 AND (b.expires_at > ? OR (b.expires_at = 0 AND "+manualBatchSource+"))", now).
-		Find(&batches).Error
-	if err != nil {
-		return nil, err
-	}
-	for i := range batches {
-		batches[i].Source = canvasPointSource(batches[i].Source)
-	}
-	return batches, nil
+	var rows []PointBatch
+	err := canvasPointScope(tx.Table("point_batch_info AS b"), uid).Where("b.remaining>0 AND b.expires_at>?", now).Find(&rows).Error
+	return rows, err
 }
 
-// canvasOrder 保留已保存的顺序。三项旧偏好在使用人工积分时自动将其放在最后。
-func (a *PointAccount) canvasOrder(includeAdmin bool) []string {
-	order := slices.Clone(canvasBaseOrder)
-	if a.CanvasOrder != "" {
-		order = strings.Split(a.CanvasOrder, ",")
+// canvasOrder 兼容旧四项偏好，保留三类资产间相对顺序，不重写历史设置。
+func (a *PointAccount) canvasOrder() []string {
+	var out []string
+	for _, key := range strings.Split(a.CanvasOrder, ",") {
+		if slices.Contains(canvasBaseOrder, key) && !slices.Contains(out, key) {
+			out = append(out, key)
+		}
 	}
-	if includeAdmin && !slices.Contains(order, "admin") {
-		order = append(order, "admin")
+	if len(out) != 3 {
+		return slices.Clone(canvasBaseOrder)
 	}
-	return order
+	return out
 }
 
-// canvasCategory 将已核验的批次映射到消费顺序中的四类积分。
+// canvasCategory 将已核验的批次映射到消费顺序中的三类积分。
 func (b PointBatch) canvasCategory() string {
 	switch b.Source {
 	case "register", "login":
 		return "free"
-	case "member", "recharge", "admin":
+	case "member", "recharge":
 		return b.Source
 	}
 	return ""
@@ -114,28 +89,17 @@ func (a *PointAccount) canvasBatches(tx *gorm.DB, now int64) ([]PointBatch, erro
 	if err != nil {
 		return nil, err
 	}
-	order := a.canvasOrder(true)
+	order := a.canvasOrder()
 	slices.SortFunc(batches, func(x, y PointBatch) int {
 		if d := cmp.Compare(slices.Index(order, x.canvasCategory()), slices.Index(order, y.canvasCategory())); d != 0 {
 			return d
 		}
-		if x.Source != y.Source {
-			if x.Source == "login" {
-				return -1
+		// 到期按秒排序，同一秒到期才按实际到账时间和雪花 ID 排序。
+		if x.ExpiresAt != y.ExpiresAt {
+			if x.ExpiresAt == 0 || y.ExpiresAt == 0 {
+				return cmp.Compare(y.ExpiresAt, x.ExpiresAt)
 			}
-			if y.Source == "login" {
-				return 1
-			}
-		}
-		if x.ExpiresAt != y.ExpiresAt && (x.ExpiresAt == 0 || y.ExpiresAt == 0) {
-			return cmp.Compare(y.ExpiresAt, x.ExpiresAt)
-		}
-		// 人工调账可以指定到分钟，其余批次保留原有的同日到账顺序。
-		if x.Source == "admin" && x.ExpiresAt != y.ExpiresAt {
 			return cmp.Compare(x.ExpiresAt, y.ExpiresAt)
-		}
-		if d := cmp.Compare((x.ExpiresAt+8*3600)/86400, (y.ExpiresAt+8*3600)/86400); d != 0 {
-			return d
 		}
 		if d := x.CreateTime.Compare(y.CreateTime); d != 0 {
 			return d
@@ -206,21 +170,20 @@ func CanvasBalanceFor(ctx context.Context, uid int) (CanvasBalance, []string, er
 			b.Member += batch.Remaining
 		case "recharge":
 			b.Recharge += batch.Remaining
-		case "admin":
-			b.Admin += batch.Remaining
+
 		default:
 			return CanvasBalance{}, nil, ErrDatabase
 		}
 		b.Total += batch.Remaining
 	}
-	return b, account.canvasOrder(b.Admin > 0), nil
+	return b, account.canvasOrder(), nil
 }
 
 // SetCanvasOrder 保存本人后续扣款顺序，兼容旧客户端提交的三项排列，已冻结的流水不受影响。
 func SetCanvasOrder(ctx context.Context, uid int, order []string) error {
 	expected := len(canvasBaseOrder)
-	if slices.Contains(order, "admin") {
-		expected++
+	if len(order) == 4 && slices.Contains(order, "admin") {
+		order = slices.DeleteFunc(order, func(key string) bool { return key == "admin" })
 	}
 	if len(order) != expected {
 		return ErrPointInput
@@ -257,15 +220,16 @@ type canvasGifts struct {
 }
 
 type canvasGift struct {
-	Amount    int64 `json:"amount"`
-	ExpiresAt int64 `json:"expires_at"`
+	UnitPrice string `json:"unit_price,omitempty"`
+	Amount    int64  `json:"amount"`
+	ExpiresAt int64  `json:"expires_at"`
 }
 
 func (g canvasGift) grant(tx *gorm.DB, uid int, registration bool) error {
 	if g.Amount == 0 || g.ExpiresAt <= tx.NowFunc().Unix() {
 		return nil
 	}
-	cmd := PointCommand{Action: "grant", Canvas: true, Amount: g.Amount, ExpiresAt: g.ExpiresAt}
+	cmd := PointCommand{Action: "grant", Canvas: true, UnitPrice: g.UnitPrice, Amount: g.Amount, ExpiresAt: g.ExpiresAt}
 	if registration {
 		cmd.RequestKey, cmd.Source, cmd.Detail = "canvas_register", "register", "注册礼"
 	} else {
@@ -333,6 +297,11 @@ func grantCanvasGift(db *gorm.DB, uid int, registration bool, at time.Time) erro
 			gift = canvasGift{Amount: cfg.LoginPoints, ExpiresAt: day.AddDate(0, 0, 1).Unix()}
 		}
 		// 步骤3：账本已回滚到保存点，保留本次资格。配置变更不得改变未到账金额和原截止时刻。
+		pricing, err := canvasPricing(tx)
+		if err != nil {
+			return err
+		}
+		gift.UnitPrice = pricing.FreeUnitPrice
 		if err := gift.grant(tx, uid, registration); err != nil {
 			if errors.Is(err, ErrPointConflict) {
 				return err
@@ -391,11 +360,11 @@ func (l localLedger) clearUpgradeBatch(uid int, batch PointBatch, orderID int64)
 		return err
 	}
 	if current.Source != batch.Source || current.PointRecordID != batch.PointRecordID || current.ExpiresAt != batch.ExpiresAt ||
-		current.PriceCents != batch.PriceCents || current.PricePoints != batch.PricePoints || current.PriceRatio != batch.PriceRatio {
+		current.PriceCents != batch.PriceCents || current.PricePoints != batch.PricePoints || current.PriceRatio != batch.PriceRatio || current.UnitPrice != batch.UnitPrice {
 		return ErrPointConflict
 	}
-	// 步骤2：同单重试只认原凭证。即使积分已用完，也要阻止再次转换或迟到的退款恢复旧批。
-	key := fmt.Sprintf("upgrade:%d", orderID)
+	// 步骤2：同单重试只认原凭证。未用完的批次各写一条独立清零记录。
+	key := fmt.Sprintf("upgrade:%d:%d", orderID, batch.ID)
 	var prior PointRecord
 	lookup := canvasUpgradeRecords(tx, uid).Where("f.point_batch_id = ?", batch.ID).Limit(1).Find(&prior)
 	if lookup.Error != nil {

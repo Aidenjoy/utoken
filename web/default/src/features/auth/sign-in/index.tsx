@@ -24,19 +24,34 @@ import { canRegister } from '@/features/auth/lib/validation'
 import { useStatus } from '@/hooks/use-status'
 
 import { AuthLayout } from '../auth-layout'
+import { PasswordRecovery } from '../components/mail'
 import { UserAuthForm } from './components/user-auth-form'
 
 /** 使用本站账号登录，授权请求仍需用户单独确认。 */
 export function SignIn() {
   const { t } = useTranslation()
-  const { redirect } = useSearch({ from: '/(auth)/sign-in' })
+  const { redirect, reset, forgot, email, token } = useSearch({
+    from: '/(auth)/sign-in',
+  })
   const { status } = useStatus()
   const authorizationPath = getDesktopAuthorizationPath(redirect)
 
+  if (reset || forgot) {
+    return (
+      <PasswordRecovery
+        key={String(reset) + token}
+        email={email}
+        token={token}
+        redirect={redirect}
+        reset={!!reset}
+        register={canRegister(status)}
+      />
+    )
+  }
   return (
     <AuthLayout authorizationPath={authorizationPath}>
       <h1 className='pl-auth__title'>
-        {authorizationPath ? t('Sign in for desktop') : t('Welcome back')}
+        {authorizationPath ? t('Sign in for desktop') : t('Sign in')}
       </h1>
       <p className='pl-auth__lead'>
         {authorizationPath
@@ -45,19 +60,19 @@ export function SignIn() {
             )
           : t('Sign in to continue creating.')}
       </p>
-      <UserAuthForm redirectTo={redirect} />
       {canRegister(status) && (
-        <p className='text-muted-foreground mt-6 text-center text-sm'>
+        <p className='text-muted-foreground mb-5 text-start text-sm'>
           {t("Don't have an account?")}{' '}
           <Link
             to='/sign-up'
             search={{ redirect }}
-            className='text-primary font-semibold underline-offset-4 hover:underline'
+            className='text-primary font-semibold underline underline-offset-4'
           >
             {t('Sign up')}
           </Link>
         </p>
       )}
+      <UserAuthForm redirectTo={redirect} />
     </AuthLayout>
   )
 }

@@ -113,7 +113,7 @@ func TestCanvasPointAllocation(t *testing.T) {
 	for _, b := range batches {
 		order = append(order, b.Remaining)
 	}
-	require.Equal(t, []int64{20, 80, 50, 10, 20, 30}, order)
+	require.Equal(t, []int64{20, 80, 50, 10, 30, 20}, order)
 
 	// 旧账和新账只允许消耗本范围批次。
 	_, err = ApplyPoints(ctx, uid, uid, PointCommand{Action: "debit", Amount: 501, RequestKey: "old_debit"})

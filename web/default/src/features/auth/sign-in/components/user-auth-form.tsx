@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { Link } from '@tanstack/react-router'
 import { ArrowRight, Loader2, LockKeyhole, UserRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
@@ -140,7 +141,7 @@ export function UserAuthForm({
               name='username'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Username')}</FormLabel>
+                  <FormLabel>{t('Username or email')}</FormLabel>
                   <div className='pl-auth__field'>
                     <UserRound
                       className='pointer-events-none absolute start-4 top-1/2 z-10 size-[18px] -translate-y-1/2'
@@ -151,7 +152,7 @@ export function UserAuthForm({
                         autoComplete='section-local username'
                         autoCapitalize='none'
                         spellCheck={false}
-                        placeholder={t('Enter your username')}
+                        placeholder={t('Username or email')}
                         {...field}
                       />
                     </FormControl>
@@ -166,7 +167,16 @@ export function UserAuthForm({
               name='password'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Password')}</FormLabel>
+                  <div className='flex items-center justify-between'>
+                    <FormLabel>{t('Password')}</FormLabel>
+                    <Link
+                      className='text-primary text-xs underline'
+                      to='/sign-in'
+                      search={{ redirect: redirectTo, forgot: true }}
+                    >
+                      {t('Forgot password?')}
+                    </Link>
+                  </div>
                   <div className='pl-auth__field'>
                     <LockKeyhole
                       className='pointer-events-none absolute start-4 top-1/2 z-10 size-[18px] -translate-y-1/2'
@@ -208,7 +218,12 @@ export function UserAuthForm({
           <Button
             type='submit'
             className='pl-auth__primary group mt-1'
-            disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
+            disabled={
+              !form.watch('username').trim() ||
+              !form.watch('password') ||
+              isLoading ||
+              (requiresLegalConsent && !agreedToLegal)
+            }
             aria-busy={isLoading}
           >
             {t('Sign in')}

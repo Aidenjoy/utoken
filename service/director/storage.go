@@ -1,6 +1,7 @@
 package director
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -35,11 +36,18 @@ func storeBytesToTOS(data []byte, filename string, userID, projectID int) (strin
 	if len(data) == 0 {
 		return "", fmt.Errorf("空文件内容")
 	}
-	if _, ok := common.GetTOSUploadConfig(); !ok {
-		return common.SaveUploadLocal(data, filename, userID)
-	}
-	url, _, err := common.UploadBytesToTOS(data, filename, userID, directorBatchID(projectID))
-	return url, err
+	return storeDirectorFile(bytes.NewReader(data), int64(len(data)), filename, userID, projectID)
+}
+
+// storeDirectorFile 远程转存、本地生成和纯上传共用实际文件大小，在任何写入前取得用户额度。
+func storeDirectorFile(reader io.Reader, size int64, filename string, userID, projectID int) (string, error) {
+	return model.StoreCanvasFile(userID, size, func() (string, error) {
+		if _, ok := common.GetTOSUploadConfig(); !ok {
+			return common.SaveUploadLocalReader(reader, filename, userID)
+		}
+		link, _, err := common.UploadReaderToTOS(reader, filename, userID, directorBatchID(projectID))
+		return link, err
+	})
 }
 
 // storeRemoteFileToTOS 下载远程文件并转存到 TOS（防止临时链接过期）；
@@ -66,11 +74,49 @@ func storeRemoteFileToTOS(remoteURL, filename string, userID, projectID int) (st
 	if resp.ContentLength == 0 {
 		return "", fmt.Errorf("空文件内容")
 	}
-	if _, ok := common.GetTOSUploadConfig(); !ok {
-		return common.SaveUploadLocalReader(resp.Body, filename, userID)
+	if !model.CanvasBillingEnabled() {
+		return storeDirectorFile(resp.Body, resp.ContentLength, filename, userID, projectID)
 	}
-	url, _, err := common.UploadReaderToTOS(resp.Body, filename, userID, directorBatchID(projectID))
-	return url, err
+	// 不信任上游 Content-Length。流式计量实际字节，写临时文件避免大视频常驻内存。
+	if resp.ContentLength > 0 {
+		if err := model.CheckCanvasStorage(userID, resp.ContentLength); err != nil {
+			return "", err
+		}
+	}
+	tmp, err := os.CreateTemp("", "canvas-remote-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	buf := make([]byte, 128<<10)
+	var size int64
+	var checked int64
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			size += int64(n)
+			if size-checked >= 32<<20 {
+				if err := model.CheckCanvasStorage(userID, size); err != nil {
+					return "", err
+				}
+				checked = size
+			}
+			if _, err := tmp.Write(buf[:n]); err != nil {
+				return "", err
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return "", readErr
+		}
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	return storeDirectorFile(tmp, size, filename, userID, projectID)
 }
 
 // storeHeaderToTOS 将用户上传的文件转存到 TOS，返回可公开访问的 URL；
@@ -81,13 +127,9 @@ func storeHeaderToTOS(header *multipart.FileHeader, userID, projectID int) (stri
 		return "", err
 	}
 	defer f.Close()
-	if _, ok := common.GetTOSUploadConfig(); !ok {
-		return common.SaveUploadLocalReader(f, header.Filename, userID)
-	}
-	// 统一登记后旧素材仍可能在其他分镜或工程中被引用。同日同名上传必须生成新对象，不能覆盖旧文件。
+	// 统一登记后旧素材仍可能在其他分镜或工程中被引用。同日同名上传不能覆盖旧文件。
 	filename := uuid.NewString() + strings.ToLower(filepath.Ext(header.Filename))
-	url, _, err := common.UploadReaderToTOS(f, filename, userID, directorBatchID(projectID))
-	return url, err
+	return storeDirectorFile(f, header.Size, filename, userID, projectID)
 }
 
 // episodeInfo 由分集 ID 查集号与所属项目 ID

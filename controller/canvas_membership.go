@@ -42,6 +42,8 @@ func canvasError(c *gin.Context, err error) {
 		status, code, message = 400, "INVALID_ARGUMENT", "参数无效"
 	case errors.Is(err, model.ErrCanvasForbidden):
 		status, code, message = 403, "", "需要管理员权限"
+	case errors.Is(err, model.ErrCanvasModelAccess):
+		status, code, message = 403, "MODEL_FORBIDDEN", model.ErrCanvasModelAccess.Error()
 	case errors.Is(err, model.ErrCanvasNotFound):
 		status, code, message = 404, "NOT_FOUND", "记录不存在"
 	case errors.Is(err, model.ErrPointConflict), errors.Is(err, model.ErrRevision):
@@ -75,7 +77,7 @@ func canvasDecode(c *gin.Context, v any) bool {
 		canvasError(c, model.ErrPointInput)
 		return false
 	}
-	if strings.HasPrefix(c.FullPath(), "/api/operation/canvas/") {
+	if strings.HasPrefix(c.FullPath(), "/api/operation/canvas/") && c.FullPath() != "/api/operation/canvas/users" && !strings.HasSuffix(c.FullPath(), "/orders/:id/cancel") {
 		if rev := fields["revision"]; rev == nil || bytes.Equal(rev, []byte("null")) {
 			canvasError(c, model.ErrPointInput)
 			return false
@@ -84,7 +86,7 @@ func canvasDecode(c *gin.Context, v any) bool {
 	return true
 }
 
-// CanvasPanel 汇总本人四类可用积分、消费顺序、订阅权益及当前公开客服信息。
+// CanvasPanel 汇总本人三类可用积分、消费顺序、订阅权益及当前公开客服信息。
 func CanvasPanel(c *gin.Context) {
 	ctx, uid := c.Request.Context(), c.GetInt("id")
 	membership, err := model.ReadCanvasMembership(ctx, uid)
@@ -141,6 +143,7 @@ func CanvasBenefits(c *gin.Context) {
 	}
 	var in struct {
 		Revision             int64  `json:"revision"`
+		NonMemberStorageGB   *int64 `json:"non_member_storage_gb"`
 		NonMemberConcurrency *int64 `json:"non_member_concurrency"`
 		RegisterEnabled      *bool  `json:"register_enabled"`
 		RegisterPoints       int64  `json:"register_points,string"`
@@ -162,6 +165,16 @@ func CanvasBenefits(c *gin.Context) {
 	cfg := model.CanvasBenefits{Revision: in.Revision, RegisterEnabled: *in.RegisterEnabled, RegisterPoints: in.RegisterPoints, RegisterDays: in.RegisterDays,
 		LoginEnabled: *in.LoginEnabled, LoginPoints: in.LoginPoints, Support: model.CanvasSupport{QRURL: *in.Support.QRURL, Email: *in.Support.Email}}
 	// 保留旧管理端提交时未携带的并发配置，原有版本校验仍会拦截并发覆盖。
+	if in.NonMemberStorageGB != nil {
+		cfg.NonMemberStorageGB = *in.NonMemberStorageGB
+	} else {
+		current, err := model.ReadCanvasBenefits(model.DB.WithContext(ctx))
+		if err != nil {
+			canvasError(c, err)
+			return
+		}
+		cfg.NonMemberStorageGB = current.NonMemberStorageGB
+	}
 	if in.NonMemberConcurrency != nil {
 		cfg.NonMemberConcurrency = *in.NonMemberConcurrency
 	} else {
@@ -186,7 +199,7 @@ func CanvasDetails(export bool) gin.HandlerFunc {
 		// 步骤1：仅允许明确支持的筛选项，防止导出时静默丢失筛选范围。
 		q := model.CanvasDetailQuery{Tab: c.DefaultQuery("tab", "earned"), TaskType: c.Query("task_type"), Model: c.Query("model"), Source: c.Query("source")}
 		params := c.Request.URL.Query()
-		if q.Tab != "spent" && (params.Has("task_type") || params.Has("model")) ||
+		if q.Tab == "earned" && (params.Has("task_type") || params.Has("model")) ||
 			params.Has("source") && (q.Tab != "expired" || q.Source == "") {
 			canvasError(c, model.ErrPointInput)
 			return
@@ -237,7 +250,7 @@ func CanvasDetails(export bool) gin.HandlerFunc {
 		case "earned":
 			_ = w.Write([]string{"获取时间", "获取来源", "获取详情", "积分生效时间", "积分到期时间", "积分值"})
 		case "expired":
-			_ = w.Write([]string{"过期时间", "积分来源", "获取详情", "原始获取时间", "原始到账积分", "本次过期积分", "批次编号"})
+			_ = w.Write([]string{"过期时间", "积分来源", "获取详情", "原始获取时间", "原始到账积分", "本次过期积分", "批次编号", "任务类型", "项目名称", "任务 ID", "模型"})
 		case "spent":
 			_ = w.Write([]string{"消耗时间", "任务类型", "项目名称", "任务详情", "任务 ID", "消耗积分", "模型", "操作", "流水 ID", "原流水 ID", "批次 ID", "原到期时间"})
 		}
@@ -264,7 +277,7 @@ func CanvasDetails(export bool) gin.HandlerFunc {
 				}
 				row = []string{timestamp(r.Time), r.Source, r.Detail, timestamp(r.EffectiveAt), expiry, r.Points}
 			case "expired":
-				row = []string{timestamp(r.Time), r.Source, r.Detail, timestamp(r.EffectiveAt), r.OriginalPoints, r.Points, r.BatchID}
+				row = []string{timestamp(r.Time), r.Source, r.Detail, timestamp(r.EffectiveAt), r.OriginalPoints, r.Points, r.BatchID, r.TaskType, r.Project, r.TaskID, r.Model}
 			case "spent":
 				row = []string{timestamp(r.Time), r.TaskType, r.Project, r.Detail, r.TaskID, r.Points, r.Model, r.Action, r.RecordID, r.OriginalID, r.BatchID, expiry}
 			}

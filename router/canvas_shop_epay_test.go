@@ -41,6 +41,7 @@ func fixtureEpaySignature(fields map[string]string) string {
 
 // TestCanvasShopEpayHTTP 经真实路由验证画布与桌面订单分流，只使用隔离站点和本地签名通知。
 func TestCanvasShopEpayHTTP(t *testing.T) {
+	t.Setenv("CANVAS_EMAIL_VERIFICATION", "false")
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "canvas.db")+"?_pragma=busy_timeout(5000)"), &gorm.Config{})
 	require.NoError(t, err)
 	prev := model.DB
@@ -250,7 +251,7 @@ func TestCanvasShopEpayHTTP(t *testing.T) {
 	assert.EqualValues(t, 300, detail.UsedPoints)
 	assert.EqualValues(t, 1200, detail.ClearPoints)
 	assert.EqualValues(t, 4300, detail.BonusPoints)
-	assert.Equal(t, "90.43333333", detail.BatchAmount)
+	assert.Equal(t, "90.43334300", detail.BatchAmount)
 	assert.Equal(t, "0.02103101", detail.UnitPrice)
 
 	// 步骤6：托管表单只收差价。即使验签正确，按进阶版全价通知也不能提前替换会员批次。
@@ -318,4 +319,55 @@ func TestCanvasShopEpayHTTP(t *testing.T) {
 	assert.Equal(t, prior.ExpiresAt, grants[1].ExpiresAt)
 	require.NoError(t, db.Where("user_id = ? AND source = ?", user.Id, "topup").Find(&desktop).Error)
 	assert.Equal(t, batches, desktop)
+
+	// 步骤8：管理端代购同样先付款后入账。会员与超市权限分别校验，回调重复也只增加一条购买记录。
+	const adminBase = "/api/operation/canvas/"
+	target := fmt.Sprint(adminBase, "users/", user.Id)
+	request("GET", adminBase+"members", "", "", 403)
+	request("POST", target+"/orders", buy, "delegated", 403)
+	reg = request("POST", "/api/user/register", `{"username":"shop_clerk","password":"isolated-test-only"}`, "", 200)
+	member = reg.Result().Cookies()[0]
+	operator, err := model.GetUserByUsername("shop_clerk")
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&model.User{}).Where("id=?", operator.Id).Update("role", common.RoleAdminUser).Error)
+	members := request("GET", adminBase+"members?username=epay&status=active&cycle=year&page_size=1", "", "", 200)
+	assert.Contains(t, members.Body.String(), `"total":1`)
+	changes := request("GET", fmt.Sprint(adminBase, "members/", user.Id, "/changes?type=upgrade"), "", "", 200)
+	assert.Contains(t, changes.Body.String(), `"paid_cents":63000`)
+	request("GET", target+"/orders/"+order.OrderID, "", "", 404)
+	access, err := model.ReadCanvasAccess(db)
+	require.NoError(t, err)
+	for i, r := range access.Roles {
+		if r.ID == "admin" {
+			access.Roles[i].Permissions = []string{"shop", "shop.write"}
+		}
+	}
+	require.NoError(t, model.SaveCanvasAccess(t.Context(), operator.Id, access))
+	request("GET", adminBase+"members", "", "", 403)
+	request("POST", target+"/shop/quote", selection, "", 403)
+	request("POST", target+"/orders", plan, "forbidden", 403)
+	offers := request("GET", target+"/shop", "", "", 200)
+	assert.NotContains(t, offers.Body.String(), `"kind":"plan"`)
+	request("POST", target+"/shop/quote", `{"id":"light","kind":"pack","cycle":"once","revision":0}`, "", 200)
+	reply := request("POST", target+"/orders", buy, "delegated", 200)
+	var delegated struct{ Data model.CanvasOrder }
+	require.NoError(t, common.Unmarshal(reply.Body.Bytes(), &delegated))
+	require.NotNil(t, delegated.Data.PaymentForm)
+	assert.False(t, delegated.Data.CanCancel)
+	assert.False(t, delegated.Data.Quote.AutoRenew)
+	assert.Equal(t, "pending", delegated.Data.Status)
+	request("GET", target+"/orders/"+delegated.Data.OrderID, "", "", 200)
+	history := fmt.Sprint(adminBase, "customers/", user.Id, "/purchases?status=available")
+	assert.Contains(t, request("GET", history, "", "", 200).Body.String(), `"total":1`)
+	payment["money"] = "499.00"
+	payment["trade_no"] = "gateway_delegated"
+	payment["out_trade_no"] = "CV" + delegated.Data.OrderID
+	assert.Equal(t, "success", notify("POST", payment, ""))
+	assert.Equal(t, "success", notify("POST", payment, ""))
+	packs := request("GET", history, "", "", 200)
+	assert.Contains(t, packs.Body.String(), `"total":2`)
+	assert.Contains(t, packs.Body.String(), `"actor":"shop_clerk"`)
+	customers := request("GET", adminBase+"customers?username=epay&status=available", "", "", 200)
+	assert.Contains(t, customers.Body.String(), `"balance":"22500"`)
+	request("GET", history+"&page_size=101", "", "", 400)
 }

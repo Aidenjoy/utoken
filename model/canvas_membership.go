@@ -4,12 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
 )
 
 const canvasPeriodSeconds int64 = 31 * 24 * 60 * 60
+
+var ErrCanvasModelAccess = errors.New("当前会员方案不支持该模型")
+
+// allowsModel 非会员和历史空名单继续遵循站点已有的模型权限，受限方案同时校验请求名与真实模型。
+func (m CanvasMembership) allowsModel(name, actual string) bool {
+	return m.Status != "active" || len(m.Models) == 0 || slices.Contains(m.Models, name) && (actual == "" || slices.Contains(m.Models, actual))
+}
 
 // membershipTerm 从已履约快照恢复生效时点。订阅截止不截断最后一批已发积分的 31 天期限。
 func (o canvasOrder) membershipTerm() (CanvasOffer, int64, error) {
@@ -19,10 +27,14 @@ func (o canvasOrder) membershipTerm() (CanvasOffer, int64, error) {
 	}
 	p := view.Quote.Offer
 	periods, days := p.term()
+	// 已售 365/92 天订单按旧合同生效，不因版本升级修改历史截止日。
+	if p.Cycle == "year" && p.Days == 365 || p.Cycle == "quarter" && p.Days == 92 {
+		days = p.Days
+	}
 	if o.Kind != "plan" || p.Kind != o.Kind || periods == 0 || p.Periods != periods || p.Days != days ||
-		p.PeriodPoints < 1 || !validLimits(p.PeriodPoints) || p.TotalPoints != periods*p.PeriodPoints ||
-		!validLimits(p.TotalPoints, p.PriceCents) || p.PriceCents < 1 || (!p.Upgrade && p.PriceCents != view.Quote.PayableCents) ||
-		(p.Upgrade && (o.UpgradeSettlement == nil || o.UpgradeFromID <= 0 || o.LockedPrices == nil || o.LockedPrices.Data[p.ID] != p.salePrice())) ||
+		!validLimits(p.PeriodPoints) || p.TotalPoints != periods*p.PeriodPoints ||
+		!validLimits(p.TotalPoints, p.PriceCents) || p.PeriodPoints > 0 && p.PriceCents < 1 || (!p.Upgrade && p.PriceCents != view.Quote.PayableCents) ||
+		(p.Upgrade && (o.UpgradeSettlement == nil || o.UpgradeFromID <= 0)) ||
 		o.MembershipEnd <= int64(days)*86400 {
 		return CanvasOffer{}, 0, ErrPointConflict
 	}
@@ -32,7 +44,8 @@ func (o canvasOrder) membershipTerm() (CanvasOffer, int64, error) {
 // dueCanvasOrders 后台补偿和本人查询共用到期条件。订阅已截止时，末期的 31 天仍可能尚未结束。
 func dueCanvasOrders(db *gorm.DB, now int64) *gorm.DB {
 	return db.Model(&canvasOrder{}).
-		Where("next_grant_at > 0 AND next_grant_at <= ? AND kind = ? AND status = ? AND deleted = 0", now, "plan", "fulfilled").
+		Where("kind=? AND status=? AND deleted=0 AND COALESCE(replaced_by_id,0)=0 AND COALESCE(is_ended,0)=0", "plan", "fulfilled").
+		Where("(next_grant_at>0 AND next_grant_at<=?) OR (membership_end>0 AND membership_end<=? AND is_auto_renew=0)", now, now).
 		Order("id")
 }
 
@@ -89,7 +102,7 @@ func recoverCanvasPeriods(db *gorm.DB, id, now int64) error {
 	return canvasOrderTx(db, func(tx *gorm.DB) error {
 		var order canvasOrder
 		err := lockForUpdate(tx).Where("id = ? AND deleted = 0", id).First(&order).Error
-		if err != nil || order.Status != "fulfilled" || order.NextGrantAt == 0 || order.NextGrantAt > now {
+		if err != nil || order.Status != "fulfilled" || order.ReplacedByID > 0 || order.IsEnded != 0 || ((order.NextGrantAt == 0 || order.NextGrantAt > now) && (order.MembershipEnd > now || order.IsAutoRenew == 1)) {
 			return err
 		}
 		p, start, err := order.membershipTerm()
@@ -110,17 +123,25 @@ func recoverCanvasPeriods(db *gorm.DB, id, now int64) error {
 				Amount: p.PeriodPoints, CanvasModels: p.Models,
 				ExpiresAt: next + canvasPeriodSeconds, Detail: fmt.Sprintf("%s，第%d期", p.Name, period),
 			}
-			if order.UpgradeSettlement != nil && order.UpgradeSettlement.Data.FutureUnitPrice != "" {
-				cmd.PriceRatio = order.UpgradeSettlement.Data.FutureUnitPrice
-			} else if err := p.setBatchPrice(&cmd); err != nil {
-				return err
-			}
-			result, err := ledgerOn(due).Apply(order.UserID, order.UserID, cmd)
+			before, err := order.membershipSnapshot(tx, next-1)
 			if err != nil {
 				return err
 			}
-			flow := canvasOrderFlow{PointAudit: pointAudit("system"), CanvasOrderID: id, Status: "fulfilled", IsAutoRenew: order.IsAutoRenew, PointRecordID: &result.Entry.ID}
+			flow := canvasOrderFlow{PointAudit: pointAudit("system"), CanvasOrderID: id, Status: "fulfilled", IsAutoRenew: order.IsAutoRenew}
+			if cmd.Amount > 0 {
+				if err := order.periodPrice(p, period, &cmd); err != nil {
+					return err
+				}
+				result, err := ledgerOn(due).Apply(order.UserID, order.UserID, cmd)
+				if err != nil {
+					return err
+				}
+				flow.PointRecordID = &result.Entry.ID
+			}
 			if err := tx.Create(&flow).Error; err != nil {
+				return err
+			}
+			if err := order.recordMembershipChange(tx, "period", before, next); err != nil {
 				return err
 			}
 			next = cmd.ExpiresAt
@@ -132,6 +153,9 @@ func recoverCanvasPeriods(db *gorm.DB, id, now int64) error {
 		if _, err := ledgerOn(tx).Apply(order.UserID, order.UserID, PointCommand{Action: "balance"}); err != nil {
 			return err
 		}
+		if order.MembershipEnd <= now && order.IsAutoRenew == 0 {
+			return order.expireSubscription(tx)
+		}
 		result := tx.Model(&order).Where("next_grant_at = ?", order.NextGrantAt).
 			Updates(map[string]any{"next_grant_at": next, "update_by": "system"})
 		if result.Error != nil {
@@ -142,4 +166,51 @@ func recoverCanvasPeriods(db *gorm.DB, id, now int64) error {
 		}
 		return nil
 	})
+}
+
+// expireSubscription 到期或明确扣款失败才结束订阅，已用完的批次不追加到期流水。
+func (o *canvasOrder) expireSubscription(tx *gorm.DB) error {
+	before, err := o.membershipSnapshot(tx, o.MembershipEnd-1)
+	if err != nil {
+		return err
+	}
+	if _, err := ledgerOn(tx).Apply(o.UserID, o.UserID, PointCommand{Action: "balance"}); err != nil {
+		return err
+	}
+	o.IsEnded, o.IsAutoRenew, o.NextGrantAt = 1, 0, 0
+	if err := o.transition(tx, "fulfilled", "system", nil); err != nil {
+		return err
+	}
+	return o.recordMembershipChange(tx, "expire", before, o.MembershipEnd)
+}
+
+// periodPrice 后续升档期按锁定低档折合价加当期记账差价计算；保留旧版已售订单原批价。
+func (o canvasOrder) periodPrice(p CanvasOffer, period int64, cmd *PointCommand) error {
+	if o.UpgradeSettlement == nil {
+		return p.setBatchPrice(cmd)
+	}
+	snapshot := o.UpgradeSettlement.Data
+	cmd.Detail = fmt.Sprintf("%s，升档第%d期", p.Name, period)
+	if snapshot.FutureBaseAmount == "" {
+		if snapshot.FutureUnitPrice == "" {
+			return p.setBatchPrice(cmd)
+		}
+		cmd.PriceRatio = snapshot.FutureUnitPrice
+		return nil
+	}
+	index := period - (p.Periods - snapshot.Detail.RemainingPeriods + 1)
+	if index < 1 || index >= int64(len(snapshot.Detail.AllocationAmounts)) {
+		return ErrPointConflict
+	}
+	base, e := canvasMoney(snapshot.FutureBaseAmount, false)
+	if e != nil {
+		return e
+	}
+	part, e := canvasMoney(snapshot.Detail.AllocationAmounts[index], false)
+	if e != nil {
+		return e
+	}
+	amount := base.Add(base, part)
+	cmd.PriceRatio = canvasBatchRatio(amount, cmd.Amount)
+	return nil
 }

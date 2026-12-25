@@ -31,7 +31,7 @@ func ValidLocalCredentials(username, password string) bool {
 }
 
 // RegisterLocal 只创建普通账号，保留管理员和历史账号命名空间。
-func RegisterLocal(ctx context.Context, username, password string) (*model.User, error) {
+func RegisterLocal(ctx context.Context, username, password string, verify ...model.CanvasRegistration) (*model.User, error) {
 	username = strings.TrimSpace(username)
 	if !ValidLocalCredentials(username, password) {
 		return nil, model.ErrInvalidCredentials
@@ -40,12 +40,12 @@ func RegisterLocal(ctx context.Context, username, password string) (*model.User,
 	if name == "root" || name == "admin" || name == "system" || strings.HasPrefix(name, "utoken_") {
 		return nil, model.ErrLocalUsernameUnavailable
 	}
-	return model.CreateLocalAccount(ctx, username, password)
+	return model.CreateLocalAccount(ctx, username, password, verify...)
 }
 
 // LoginLocal 使用本站凭据登录，不创建账号或申请模型密钥。
 func LoginLocal(ctx context.Context, username, password string) (*model.User, error) {
-	if !ValidLocalCredentials(username, password) {
+	if !ValidLocalCredentials(username, password) && !(model.ValidCanvasEmail(username) && ValidLocalCredentials("email", password)) {
 		return nil, model.ErrInvalidCredentials
 	}
 	return model.VerifyLocalAccount(ctx, username, password)

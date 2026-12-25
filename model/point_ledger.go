@@ -26,6 +26,7 @@ var (
 type PointCommand struct {
 	// 预览标记只供服务端试算事务关闭成功日志。
 	preview       bool
+	UnitPrice     string
 	Source        string
 	Action        string
 	RequestKey    string
@@ -257,6 +258,21 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 		}
 		batch := PointBatch{Source: cmd.Source, PointAudit: pointAudit(r.CreateBy), UserID: a.UserID, PointRecordID: r.ID, ExpiresAt: r.ExpiresAt,
 			PriceCents: cmd.PriceCents, PricePoints: cmd.PricePoints, PriceRatio: cmd.PriceRatio}
+		if cmd.Canvas {
+			free := cmd.UnitPrice
+			if free == "" && (cmd.Source == "register" || cmd.Source == "login") {
+				pricing, err := canvasPricing(tx)
+				if err != nil {
+					return nil, err
+				}
+				free = pricing.FreeUnitPrice
+			}
+			price, err := canvasUnitPrice(batch, free)
+			if err != nil {
+				return nil, err
+			}
+			batch.UnitPrice = price.FloatString(8)
+		}
 		if len(cmd.CanvasModels) != 0 {
 			batch.CanvasModels = &ConfigJSON[[]string]{Data: cmd.CanvasModels}
 		}
@@ -411,11 +427,41 @@ func (a *PointAccount) post(tx *gorm.DB, r *PointRecord, flows []PointFlow) erro
 		f.PointAudit = pointAudit(r.CreateBy)
 		f.PointRecordID = r.ID
 		// 过期退回和零余额升档只保留分录，避免无变化更新被 MySQL 判为未命中。
-		if f.Delta == 0 && (f.ExpiredReturn > 0 || r.Action == "upgrade") {
+		var b PointBatch
+		if err := lockForUpdate(tx).Where("id=? AND user_id=? AND deleted=0", f.PointBatchID, a.UserID).First(&b).Error; err != nil {
+			return err
+		}
+		if f.Delta < -b.Remaining || f.Delta > math.MaxInt64-b.Remaining {
+			return ErrPointBalance
+		}
+		remaining := b.Remaining + f.Delta
+		f.BatchBalance = &remaining
+		if slices.Contains(canvasSources, b.Source) {
+			sources := []string{b.Source}
+			if b.canvasCategory() == "free" {
+				sources = []string{"register", "login"}
+			}
+			var total int64
+			if err := tx.Model(&PointBatch{}).Where("user_id=? AND source IN ? AND deleted=0", a.UserID, sources).Select("COALESCE(SUM(remaining),0)").Scan(&total).Error; err != nil {
+				return err
+			}
+			total += f.Delta
+			f.CategoryBalance = &total
+		}
+		if f.Delta == 0 {
 			continue
 		}
+		status := "available"
+		if remaining == 0 {
+			status = "used"
+			if r.Action == "expire" {
+				status = "expired"
+			} else if r.Action == "upgrade" {
+				status = "cleared"
+			}
+		}
 		q := tx.Model(&PointBatch{}).Where("id = ? AND user_id = ? AND deleted = 0 AND remaining >= ?", f.PointBatchID, a.UserID, -f.Delta).
-			Updates(map[string]any{"remaining": gorm.Expr("remaining + ?", f.Delta), "update_by": r.CreateBy})
+			Updates(map[string]any{"status": status, "remaining": gorm.Expr("remaining + ?", f.Delta), "update_by": r.CreateBy})
 		if q.Error != nil {
 			return q.Error
 		}

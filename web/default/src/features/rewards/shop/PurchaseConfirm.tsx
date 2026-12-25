@@ -22,11 +22,14 @@ import {
   monthlyPrice,
   shopPost,
   yuan,
+  validity,
 } from './api'
 import type { Pending } from './pending'
 
 type Props = {
   uid: number
+  target?: number
+  username?: string
   selection: Selection
   member?: CanvasMembership
   busy: boolean
@@ -39,6 +42,7 @@ type Props = {
 export function MethodLabel({ method }: { method: string }) {
   const { t } = useTranslation()
 
+  if (method === 'free') return t('No payment required')
   if (method === 'alipay') return t('Alipay')
   if (method === 'wxpay') return t('WeChat Pay')
   if (method === 'qqpay') return t('QQ Wallet')
@@ -96,6 +100,11 @@ export function UpgradeSummary(props: {
           date: canvasTime(d.expires_at),
         })}
       </p>
+      {d.period_difference && (
+        <p>
+          {t('Difference per period')} · {formatCanvasYuan(d.period_difference)}
+        </p>
+      )}
       <details>
         <summary className='cursor-pointer text-sm font-medium'>
           {t('Difference allocation')}
@@ -103,7 +112,8 @@ export function UpgradeSummary(props: {
         <div className='mt-2 space-y-1'>
           <p>
             {t('Period amounts in order')} ·{' '}
-            {d.allocation_cents.map(yuan).join(' / ')}
+            {d.allocation_amounts?.map((value) => `¥${value}`).join(' / ') ??
+              d.allocation_cents?.map(yuan).join(' / ')}
           </p>
           {d.subscription_cents > 0 && (
             <p>
@@ -149,7 +159,7 @@ function QuoteDetails(props: { quote: Quote; member?: CanvasMembership }) {
                 paid: formatPoints(o.paid_points),
                 bonus: formatPoints(o.bonus_points),
               })}{' '}
-              · {t('Valid for {{years}} years', { years: o.valid_years })}
+              · {validity(o)}
             </p>
             <p>
               {t('{{points}} points credited', {
@@ -215,24 +225,31 @@ export function PurchaseConfirm(props: Props) {
 
   const [chosen, setChosen] = useState<string>()
   const query = useQuery({
-    queryKey: ['canvas', props.uid, 'purchase', props.selection],
+    queryKey: ['canvas', props.uid, 'purchase', props.target, props.selection],
     queryFn: ({ signal }) =>
-      shopPost<Quote>('shop/quote', props.selection, undefined, signal),
+      shopPost<Quote>(
+        'shop/quote',
+        props.selection,
+        undefined,
+        signal,
+        props.target
+      ),
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
   const q = query.data
-  const method = chosen ?? q?.methods[0]
+  const methods = q?.payable_cents === 0 ? ['free'] : (q?.methods ?? [])
+  const method = chosen ?? methods[0]
   const valid =
     q &&
     q.currency === 'CNY' &&
-    q.payable_cents > 0 &&
+    q.payable_cents >= 0 &&
     q.offer.purchasable &&
     q.offer.upgrade === !!q.upgrade_detail
   const checkout = () => {
-    if (!valid || !method || !q.methods.includes(method) || props.busy) return
+    if (!valid || !method || !methods.includes(method) || props.busy) return
     props.onSubmit({
       id: q.offer.id,
       kind: q.offer.kind,
@@ -254,7 +271,9 @@ export function PurchaseConfirm(props: Props) {
         className='flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-md'
       >
         <DialogHeader className='shrink-0'>
-          <DialogTitle>{t('Confirm order')}</DialogTitle>
+          <DialogTitle>
+            {t('Confirm order')} {props.username && ` · ${props.username}`}
+          </DialogTitle>
           <DialogDescription>
             {t('Check the offer and payment method before continuing.')}
           </DialogDescription>
@@ -275,9 +294,9 @@ export function PurchaseConfirm(props: Props) {
                 <legend className='mb-2 font-medium'>
                   {t('Payment method')}
                 </legend>
-                {q.methods.length ? (
+                {methods.length ? (
                   <div className='flex flex-wrap gap-2'>
-                    {q.methods.map((m) => (
+                    {methods.map((m) => (
                       <label
                         key={m}
                         className='has-checked:border-primary flex min-h-10 max-w-full cursor-pointer items-center gap-2 rounded-lg border px-3 [overflow-wrap:anywhere]'
@@ -330,7 +349,7 @@ export function PurchaseConfirm(props: Props) {
             disabled={
               !valid ||
               !method ||
-              !q.methods.includes(method) ||
+              !methods.includes(method) ||
               props.busy ||
               query.isFetching
             }

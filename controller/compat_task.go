@@ -87,6 +87,9 @@ func CompatTask(c *gin.Context) {
 		return
 	}
 	defer resp.Body.Close()
+	if r.CanvasTerms != nil && common.GetEnvOrDefaultBool("CANVAS_CHANNEL_PAID_HEADER", false) {
+		r.ChannelPaid = resp.Header.Get("X-Canvas-Channel-Paid")
+	}
 	c.Header("Cache-Control", "private, no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
 	if content {

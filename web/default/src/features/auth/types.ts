@@ -35,6 +35,10 @@ export interface LoginPayload {
 }
 
 export interface RegisterPayload {
+  email?: string
+  code?: string
+  invite_code?: string
+  agreement?: boolean
   username: string
   password: string
   turnstile?: string

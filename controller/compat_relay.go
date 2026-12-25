@@ -240,13 +240,11 @@ func CompatRelay(c *gin.Context) {
 		compatPointRequest(c, p, key, mode == "points")
 		return
 	}
-	// 历史导入方原先只接入图、视频；可信文本上限启用后，不能再以省略幂等键逃避计费。
+	// 受管画布凭据统一计量。省略可选的项目名或渠道参数不得绕过文本计费。
 	authorized, desktop := middleware.CompatCanvasAccess(c)
 	billing := managed && model.CanvasBillingEnabled()
 	projectHeader := c.Request.Header.Values("X-Canvas-Project")
-	text := p.Kind == "text" && (desktop || len(projectHeader) != 0 || common.GetEnvOrDefaultString("CANVAS_TEXT_MAX_INPUT_TOKENS", "") != "" ||
-		common.GetEnvOrDefaultString("CANVAS_TEXT_MAX_OUTPUT_TOKENS", "") != "")
-	metered := billing && authorized && (p.Kind == "image" || p.Kind == "video" || text)
+	metered := billing && authorized && (p.Kind == "image" || p.Kind == "video" || p.Kind == "text")
 	if metered && key == "" {
 		protocolError(c, 400, "invalid_key", "请求幂等键无效")
 		return
@@ -296,7 +294,7 @@ func CompatRelay(c *gin.Context) {
 		protocolError(c, 403, "points_consent_required", "画布积分计费已开启，请重新授权桌面应用")
 		return
 	}
-	if billing && !authorized && len(projectHeader) != 0 {
+	if billing && !authorized {
 		protocolError(c, 403, "points_forbidden", "此令牌未授权画布积分消费")
 		return
 	}
@@ -310,6 +308,8 @@ func CompatRelay(c *gin.Context) {
 	}
 	// 步骤3：保存原入口以便按调用方协议查询，只改出站模型和路径。
 	clientPath := p.Path
+	unspecified := p.Kind == "video" && p.Spec == ""
+	p.CanvasLimits = metered
 	if managed && p.UseChannel(cfg.Model) != nil {
 		common.SysLog(fmt.Sprintf("渠道请求未派发 request=%s path=%s kind=%s", c.GetString(common.RequestIdKey), clientPath, p.Kind))
 		protocolError(c, 400, "unsupported_channel_request", "当前渠道不支持此接口、媒体组合或请求规格")
@@ -318,9 +318,17 @@ func CompatRelay(c *gin.Context) {
 	// 步骤4：只有服务器开启且令牌明确获准的受管渠道请求参与新计费。冻结失败不派发。
 	request := model.CompatRequest{UserID: uid, TokenID: token, RequestHash: hash, Digest: digest, Kind: p.Kind, Model: p.Name, Spec: p.Spec, Path: clientPath, ServiceID: cfg.ServiceID, CredentialVersion: cfg.CredentialVersion}
 	if metered {
+		if unspecified {
+			request.Spec = ""
+		}
+		request.Async = async
 		request.MeterModel = cfg.Model
 		request.MeterProject = project
 		request.Meter, err = p.CanvasMeter()
+		if err == nil && p.Kind == "image" {
+			prompt, _ := p.Fields["prompt"].(string)
+			request.PromptTokens, err = service.CanvasInputTokens(p.Name, prompt)
+		}
 		if err != nil {
 			canvasProtocolError(c, err)
 			return
@@ -339,6 +347,11 @@ func CompatRelay(c *gin.Context) {
 		sendProtocolResult(c, row, false)
 		return
 	}
+	dispatchProtocol(c, row, p, cfg, async, cacheResult)
+}
+
+// dispatchProtocol 只处理成功占用幂等键的新任务，避免同键回放时再次入队。
+func dispatchProtocol(c *gin.Context, row model.CompatRequest, p service.ProtocolInput, cfg modelclient.Config, async, cacheResult bool) {
 	slots := imageSlots
 	if row.CanvasTerms != nil {
 		slots = canvasImageSlots
@@ -533,7 +546,12 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		responses = &service.ChannelResponses{TaskID: row.PublicID(), Model: row.Model, Created: row.CreateTime.Unix()}
 		common.SysLog(fmt.Sprintf("画布文本协议转换 task=%s path=%s upstream=%s stream=%t", row.PublicID(), row.Path, p.Path, p.Stream))
 	}
-	resp, err := modelclient.DoProtocol(ctx, cfg, http.MethodPost, p.Path, p.Body, p.ContentType, row.RequestHash, h)
+	upstreamKey := row.RequestHash
+	if row.CanvasTerms != nil {
+		// 本站请求 ID 同时写入上游幂等头、使用日志与积分流水。客户端的原始键仅用于本地幂等匹配。
+		upstreamKey = row.PublicID()
+	}
+	resp, err := modelclient.DoProtocol(ctx, cfg, http.MethodPost, p.Path, p.Body, p.ContentType, upstreamKey, h)
 	if err != nil {
 		status := upstreamStatus(err)
 		state := "unknown"
@@ -549,103 +567,23 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		return
 	}
 	defer resp.Body.Close()
+	if row.CanvasTerms != nil && common.GetEnvOrDefaultBool("CANVAS_CHANNEL_PAID_HEADER", false) {
+		row.ChannelPaid = resp.Header.Get("X-Canvas-Channel-Paid")
+	}
 	// 步骤2：流式逐行、普通响应整体验证凭证回显，再向客户端交付。
 	typ, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if typ == "text/event-stream" && p.Kind == "text" && c != nil {
-		c.Header("Content-Type", "text/event-stream")
-		c.Header("Cache-Control", "no-cache")
-		c.Header("X-Accel-Buffering", "no")
-		c.Header("X-Task-Id", row.PublicID())
-		scan := bufio.NewScanner(resp.Body)
-		scan.Buffer(make([]byte, 4096), 4<<20)
-		var stream service.CanvasStreamUsage
-		var streamFailure []byte
-		disconnected := false
-		invalid := false
-		for scan.Scan() {
-			if modelclient.ContainsAPIKey(scan.Bytes(), cfg.APIKey) {
-				invalid = true
-				break
-			}
-			// 结算只观察上游原帧，不能从客户端的 Responses 事件反推用量。
-			if row.CanvasTerms != nil {
-				stream.Observe(scan.Bytes())
-			}
-			if disconnected {
-				continue
-			}
-			// 只替换受管渠道的错误帧，计量仍观察原帧，个人服务和正常增量保持原协议。
-			line := scan.Bytes()
-			if data, ok := bytes.CutPrefix(line, []byte("data:")); ok && cfg.ServiceID == model.ChannelServiceID {
-				var packet modelResponseStatus
-				if common.Unmarshal(data, &packet) == nil && packet.Error != nil {
-					detail := packet.failure(data)
-					if responses != nil {
-						streamFailure, invalid = channelTaskMessage(row, "unknown", detail), true
-						break
-					}
-					common.SysLog(fmt.Sprintf("模型流式响应错误 task=%s source_code=%s code=%s", row.PublicID(), detail.SourceCode, detail.Code))
-					safe, _ := common.Marshal(gin.H{"error": detail})
-					line = append([]byte("data: "), safe...)
-				}
-			}
-			if responses != nil {
-				frame, convertErr := responses.Convert(scan.Bytes(), true)
-				if convertErr != nil || modelclient.ContainsAPIKey(frame, cfg.APIKey) {
-					invalid = true
-					break
-				}
-				if len(frame) == 0 {
-					continue
-				}
-				_, err = c.Writer.Write(frame)
-			} else {
-				_, err = fmt.Fprintln(c.Writer, string(line))
-			}
-			if err != nil {
-				// 已受理的计费任务仍读完上游终态，避免客户端断开造成漏结算。
-				if row.CanvasTerms != nil {
-					disconnected = true
-					continue
-				}
-				finish("unknown", 502, "", "", nil)
-				return
-			}
-			c.Writer.Flush()
-		}
-		// 收齐原始流后才发送 Responses 终态，避免异常收尾时先报完成再报失败。
-		if responses != nil && !disconnected && !invalid && scan.Err() == nil {
-			frame, convertErr := responses.FinishStream()
-			if convertErr != nil || modelclient.ContainsAPIKey(frame, cfg.APIKey) {
-				invalid = true
-			} else if _, err = c.Writer.Write(frame); err != nil && row.CanvasTerms == nil {
-				finish("unknown", 502, "", "", nil)
-				return
-			}
-		}
-		if invalid || scan.Err() != nil {
-			if responses != nil {
-				common.SysError("画布文本响应流不完整 task=" + row.PublicID())
-				message := "回复不完整，请勿重复提交"
-				if streamFailure != nil {
-					message = string(streamFailure)
-				}
-				if !c.Writer.Written() {
-					c.Header("Content-Type", "")
-				} else if !disconnected {
-					data, _ := common.Marshal(gin.H{"type": "error", "error": gin.H{"code": "acceptance_unknown", "message": message}})
-					_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", data)
-				}
-				if streamFailure != nil {
-					finish("unknown", 502, "text/plain", "", streamFailure)
-					return
-				}
-			}
+		var complete bool
+		var failure []byte
+		actual, complete, failure = relayTextStream(c, row, cfg, resp, responses)
+		switch {
+		case complete:
+			finish("streamed", 200, "", "", nil)
+		case failure != nil:
+			finish("unknown", 502, "text/plain", "", failure)
+		default:
 			finish("unknown", 502, "", "", nil)
-			return
 		}
-		actual = stream.Actual()
-		finish("streamed", 200, "", "", nil)
 		return
 	}
 	const maxResult = 32 << 20
@@ -666,7 +604,7 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 	if envelope.hasError() {
 		// 保持原有判定。仅计费任务的显式 success=false 触发失败解冻。
 		state := "unknown"
-		if row.CanvasTerms != nil && envelope.Success != nil && !*envelope.Success {
+		if row.CanvasTerms != nil && (envelope.Error != nil || envelope.Success != nil && !*envelope.Success) {
 			state = "failed"
 		}
 		if cfg.ServiceID == model.ChannelServiceID {
@@ -686,16 +624,16 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 			return
 		}
 	} else if p.Kind == "image" {
-		var output struct {
-			Data []struct {
-				URL    string `json:"url"`
-				Base64 string `json:"b64_json"`
-			} `json:"data"`
-		}
-		if common.Unmarshal(result, &output) != nil || len(output.Data) != 1 || strings.TrimSpace(output.Data[0].URL) == "" && strings.TrimSpace(output.Data[0].Base64) == "" {
+		n, e := service.CanvasImageCount(result, row.Meter.Output)
+		if e != nil {
 			finish("unknown", 502, "", "", nil)
 			return
 		}
+		if n == 0 {
+			finish("failed", 502, "", "", nil)
+			return
+		}
+		actual = &model.CanvasUsage{Input: row.Meter.Input, Output: n}
 	}
 	if p.Kind == "video" {
 		// 步骤3：对外只使用本地任务号，实际任务号用于后续归属和身份校验。
@@ -726,4 +664,98 @@ func executeProtocol(c *gin.Context, row model.CompatRequest, p service.Protocol
 		}
 	}
 	finish("success", resp.StatusCode, "application/json", "", result)
+}
+
+// relayTextStream 独立读取原始帧并返回计量结果。客户端断连后受管任务仍须读至上游终态。
+func relayTextStream(c *gin.Context, row model.CompatRequest, cfg modelclient.Config, resp *http.Response, responses *service.ChannelResponses) (*model.CanvasUsage, bool, []byte) {
+	var err error
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("X-Accel-Buffering", "no")
+	c.Header("X-Task-Id", row.PublicID())
+	scan := bufio.NewScanner(resp.Body)
+	scan.Buffer(make([]byte, 4096), 4<<20)
+	var stream service.CanvasStreamUsage
+	var streamFailure []byte
+	disconnected := false
+	invalid := false
+	for scan.Scan() {
+		if modelclient.ContainsAPIKey(scan.Bytes(), cfg.APIKey) {
+			invalid = true
+			break
+		}
+		// 结算只观察上游原帧，不能从客户端的 Responses 事件反推用量。
+		if row.CanvasTerms != nil {
+			stream.Observe(scan.Bytes())
+		}
+		if disconnected {
+			continue
+		}
+		// 只替换受管渠道的错误帧，计量仍观察原帧，个人服务和正常增量保持原协议。
+		line := scan.Bytes()
+		if data, ok := bytes.CutPrefix(line, []byte("data:")); ok && cfg.ServiceID == model.ChannelServiceID {
+			var packet modelResponseStatus
+			if common.Unmarshal(data, &packet) == nil && packet.Error != nil {
+				detail := packet.failure(data)
+				if responses != nil {
+					streamFailure, invalid = channelTaskMessage(row, "unknown", detail), true
+					break
+				}
+				common.SysLog(fmt.Sprintf("模型流式响应错误 task=%s source_code=%s code=%s", row.PublicID(), detail.SourceCode, detail.Code))
+				safe, _ := common.Marshal(gin.H{"error": detail})
+				line = append([]byte("data: "), safe...)
+			}
+		}
+		if responses != nil {
+			frame, convertErr := responses.Convert(scan.Bytes(), true)
+			if convertErr != nil || modelclient.ContainsAPIKey(frame, cfg.APIKey) {
+				invalid = true
+				break
+			}
+			if len(frame) == 0 {
+				continue
+			}
+			_, err = c.Writer.Write(frame)
+		} else {
+			_, err = fmt.Fprintln(c.Writer, string(line))
+		}
+		if err != nil {
+			// 已受理的计费任务仍读完上游终态，避免客户端断开造成漏结算。
+			if row.CanvasTerms != nil {
+				disconnected = true
+				continue
+			}
+			return nil, false, nil
+		}
+		c.Writer.Flush()
+	}
+	// 收齐原始流后才发送 Responses 终态，避免异常收尾时先报完成再报失败。
+	if responses != nil && !disconnected && !invalid && scan.Err() == nil {
+		frame, convertErr := responses.FinishStream()
+		if convertErr != nil || modelclient.ContainsAPIKey(frame, cfg.APIKey) {
+			invalid = true
+		} else if _, err = c.Writer.Write(frame); err != nil && row.CanvasTerms == nil {
+			return nil, false, nil
+		}
+	}
+	if invalid || scan.Err() != nil {
+		if responses != nil {
+			common.SysError("画布文本响应流不完整 task=" + row.PublicID())
+			message := "回复不完整，请勿重复提交"
+			if streamFailure != nil {
+				message = string(streamFailure)
+			}
+			if !c.Writer.Written() {
+				c.Header("Content-Type", "")
+			} else if !disconnected {
+				data, _ := common.Marshal(gin.H{"type": "error", "error": gin.H{"code": "acceptance_unknown", "message": message}})
+				_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", data)
+			}
+			if streamFailure != nil {
+				return nil, false, streamFailure
+			}
+		}
+		return nil, false, nil
+	}
+	return stream.Actual(), true, nil
 }

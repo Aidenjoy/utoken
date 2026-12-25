@@ -35,6 +35,9 @@ func (PointAccount) TableName() string { return "point_account_info" }
 // PointBatch 保存单次发放形成的批次，零到期时间代表永久有效。
 type PointBatch struct {
 	Source string `gorm:"size:24"`
+	// UnitPrice 是到账时锁定的元单价，八位小数。历史批次缺价时不伪造已有流水金额。
+	UnitPrice string `json:"-" gorm:"size:64"`
+	Status    string `json:"-" gorm:"size:16"`
 	PointAudit
 	UserID        int   `gorm:"index:idx_point_batch_info_user_id_expires_at;not null"`
 	ExpiresAt     int64 `gorm:"index:idx_point_batch_info_user_id_expires_at;not null"`
@@ -66,6 +69,7 @@ type PointRecord struct {
 	Detail        string `json:"-" gorm:"size:512"`
 	TaskType      string `json:"-" gorm:"size:16"`
 	TaskID        string `json:"-" gorm:"size:180"`
+	Async         bool   `json:"-"`
 	Project       string `json:"-" gorm:"size:256"`
 	Model         string `json:"-" gorm:"size:256"`
 }
@@ -79,8 +83,12 @@ type PointFlow struct {
 	PointRecordID int64 `json:",string" gorm:"index:idx_point_flow_point_record_id;not null"`
 	PointBatchID  int64 `gorm:"index:idx_point_flow_point_batch_id;not null"`
 	Delta         int64 `json:",string" gorm:"not null"`
-	// 已过期的退回量只留痕，净变动 Delta 为零。
-	ExpiredReturn int64 `json:"-"`
+	// 逐批金额和余额快照。旧版仅留痕的过期退款通过 ExpiredReturn 读取。
+	Due             string `gorm:"size:128" json:"-"`
+	Paid            string `gorm:"size:128" json:"-"`
+	BatchBalance    *int64 `json:"-"`
+	CategoryBalance *int64 `json:"-"`
+	ExpiredReturn   int64  `json:"-"`
 }
 
 // TableName 使用不可覆盖的积分流水表。

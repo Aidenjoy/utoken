@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
 
@@ -71,7 +73,16 @@ func PlaygroundFileUpload(c *gin.Context) {
 	defer c.Request.MultipartForm.RemoveAll()
 	defer file.Close()
 	userID := c.GetInt("id")
-	publicURL, key, err := common.UploadReaderToTOS(file, header.Filename, userID, batchID)
+	var key string
+	publicURL, err := model.StoreCanvasFile(userID, header.Size, func() (string, error) {
+		link, objectKey, e := common.UploadReaderToTOS(file, header.Filename, userID, batchID)
+		key = objectKey
+		return link, e
+	})
+	if errors.Is(err, model.ErrCanvasStorageFull) || errors.Is(err, model.ErrCanvasStorageUnknown) {
+		sourceAssetJSONError(c, http.StatusConflict, "storage_limit", err.Error())
+		return
+	}
 	if err != nil {
 		common.SysError(fmt.Sprintf("[PlaygroundFileUpload] TOS upload failed (user=%d, error=%T)", userID, err))
 		sourceAssetJSONError(c, http.StatusInternalServerError, "internal_error", "failed to upload file to TOS")

@@ -3,13 +3,11 @@ package model
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/pkg/modelclient"
 	"gorm.io/gorm"
 )
@@ -58,100 +56,17 @@ func CanvasTokenLimit(kind, column string) (int64, error) {
 	return int64(limit), nil
 }
 
-// tokenBudget 按最贵的输入分量预留整个输入额度。命中、写入和普通输入互斥，不能重复冻结。
-func (p CanvasPrice) tokenBudget(kind string, requested int64) (CanvasUsage, error) {
-	var budget CanvasUsage
-	if p.Input == nil || p.Output == nil {
-		return budget, ErrCanvasPrice
-	}
-	input, err := CanvasTokenLimit(kind, "INPUT")
-	if err != nil {
-		return budget, err
-	}
-	output, err := CanvasTokenLimit(kind, "OUTPUT")
-	if err != nil {
-		return budget, err
-	}
-	if kind == "text" {
-		if requested <= 0 || requested > output {
-			return budget, ErrPointInput
-		}
-		output = requested
-	}
-	worst := &budget.Input
-	maxPrice := new(big.Rat)
-	for _, column := range []struct {
-		rate  *string
-		count *int64
-	}{{p.Input, &budget.Input}, {p.CacheRead, &budget.CacheRead}, {p.CacheWrite, &budget.CacheWrite}} {
-		if column.rate == nil {
-			continue
-		}
-		value, err := canvasMoney(*column.rate, false)
-		if err != nil {
-			return budget, err
-		}
-		if value.Cmp(maxPrice) > 0 {
-			worst = column.count
-			maxPrice = value
-		}
-	}
-	*worst, budget.Output = input, output
-	return budget, nil
-}
-
 // canvasTerms 与任务共同入库，不在客户端协议中公开单价、冻结流水和利润信息。
 type canvasTerms struct {
+	Async          bool            `json:",omitempty"`
+	ReferenceVideo bool            `json:",omitempty"`
+	Prices         []CanvasPrice   `json:",omitempty"`
+	Parts          []CanvasPortion `json:",omitempty"`
 	Price          CanvasPrice
 	Estimate       CanvasEstimate
 	Batches        []canvasBatchPrice
 	Actual         *CanvasEstimate `json:",omitempty"`
 	FreezeRecordID int64
-}
-
-// profit 按实际使用的付费批次核算收入，免费领取和人工发放的折算价不计入实收。
-func (t canvasTerms) profit(channelPaid string) (string, error) {
-	cost, err := canvasMoney(channelPaid, false)
-	if err != nil {
-		return "", err
-	}
-	bill := t.Estimate
-	if t.Actual != nil {
-		bill = *t.Actual
-	}
-	actual, err := canvasComputedAmount(bill.billingAmount())
-	if err != nil {
-		return "", err
-	}
-	var usedFree bool
-	paid := new(big.Rat)
-	left := bill.Points
-	for _, part := range t.Batches {
-		if left == 0 {
-			break
-		}
-		used := min(left, part.Points)
-		if used <= 0 {
-			return "", ErrPointInput
-		}
-		left -= used
-		if part.Source == "register" || part.Source == "login" || part.Source == "admin" {
-			usedFree = true
-			continue
-		}
-		unit, ok := new(big.Rat).SetString(part.UnitPrice)
-		if !ok || unit.Sign() <= 0 {
-			return "", ErrPointInput
-		}
-		paid.Add(paid, unit.Mul(unit, big.NewRat(used, 1)))
-	}
-	if left != 0 {
-		return "", ErrPointInput
-	}
-	if usedFree {
-		actual = paid
-	}
-	return actual.Sub(actual, cost).FloatString(8), nil
 }
 
 // CanvasCharge 展示本人单镜头任务的冻结、实扣或退回，不接受手动结算。
@@ -164,96 +79,89 @@ type CanvasCharge struct {
 	Actual         *CanvasEstimate `json:"actual,omitempty"`
 }
 
-// freezeCanvasCharge 在受理事务中按可信固定量或服务器指定的可执行 token 上限锁价。
+// freezeCanvasCharge 在任务受理事务中先锁定账户、计算整单，再一次写入预扣流水与任务快照。
 func (r *CompatRequest) freezeCanvasCharge(tx *gorm.DB, usage CanvasUsage) error {
 	if !CanvasMembershipReady() {
 		return ErrDatabase
 	}
-	// 步骤1：先核实价格与可计量上限。未知用量等待确认，不调用上游。
+	if r.ServiceID != ChannelServiceID || r.CredentialVersion > maxSiteChannelVersion {
+		return ErrCanvasPending
+	}
 	cfg, err := canvasPricing(tx)
 	if err != nil {
 		return err
 	}
-	price, err := cfg.rate(r.Model, r.Spec)
-	if err != nil {
-		return err
-	}
-	// 本地别名仍按其配置报价，但不得借别名把实际按 token 结算的模型改按秒冻结。
-	if r.MeterModel != "" && r.MeterModel != r.Model {
-		target, e := cfg.rate(r.MeterModel, r.Spec)
-		if e != nil || target.Unit != price.Unit {
+	// 别名与真实模型必须同一计量模式，先于用户余额判断，避免将配置错误误报成余额不足。
+	if r.MeterModel != "" && r.MeterModel != r.Model && r.Spec != "" {
+		price, e := cfg.rate(r.Model, r.Spec)
+		target, te := cfg.rate(r.MeterModel, r.Spec)
+		if e != nil || te != nil || price.pricingMode() != target.pricingMode() {
 			return ErrCanvasPrice
 		}
 	}
-	if r.ServiceID != ChannelServiceID || r.CredentialVersion > maxSiteChannelVersion || r.Kind != "image" && r.Kind != "video" && r.Kind != "text" {
-		return ErrCanvasPending
-	}
-	detail := fmt.Sprintf("%d秒", usage.Output)
+	pre := usage
 	if r.Kind == "image" {
-		if usage.Output != 1 || usage.Input < 0 || usage.Input > dto.MaxImageN {
-			return ErrPointInput
-		}
-		detail = fmt.Sprintf("输入%d张 · 输出%d张", usage.Input, usage.Output)
-	}
-	if r.Kind == "video" && price.Unit == "million_tokens" {
-		// 输入视频标记只决定计价列。秒数和客户端提交的 token 数都不可作为上限。
-		limit, e := CanvasTokenLimit("video", "")
+		// 图片模型也可以采用 Token 价表。参考图和出图张数不能混入文本 Token。
+		price, e := cfg.rate(r.Model, r.Spec)
 		if e != nil {
 			return e
 		}
-		if usage.Output < 1 || usage.Output > dto.MaxTaskDurationSeconds || usage.Input != 0 || usage.CacheRead != 0 || usage.CacheWrite != 0 ||
-			usage.VideoWithoutInput != 0 || usage.VideoWithInput < 0 || usage.VideoWithInput > 1 {
-			return ErrPointInput
+		if price.pricingMode() == "token" {
+			pre = CanvasUsage{Input: r.PromptTokens}
 		}
-		if usage.VideoWithInput == 1 {
-			usage = CanvasUsage{VideoWithInput: limit}
-		} else {
-			usage = CanvasUsage{VideoWithoutInput: limit}
-		}
-	} else if price.Unit == "million_tokens" {
-		usage, err = price.tokenBudget(r.Kind, usage.Output)
-		if err != nil {
-			return err
-		}
-		if r.Kind == "text" {
-			detail = fmt.Sprintf("文本生成 · 输出上限%d token", usage.Output)
-		}
-	} else if r.Kind == "video" && price.Unit == "second" && usage.VideoWithInput != 0 {
-		return ErrCanvasPending
-	} else if r.Kind == "text" || r.Kind == "image" && price.Unit != "image" || r.Kind == "video" && price.Unit != "second" {
-		return ErrCanvasPrice
 	}
-	// 步骤2：先按订单补发到期权益，再锁定账户和有效批次，避免与定时补发逆序争锁。
+	// 步骤1：按同一时点和会员资格过滤，计算所有能补扣的批次。
 	batches, err := canvasPricingBatches(tx, r.UserID, true)
 	if err != nil {
 		return err
 	}
-	batches = canvasModelBatches(batches, r.Model)
-	terms, err := cfg.estimate(CanvasEstimateRequest{Model: r.Model, Spec: r.Spec, Usage: usage}, batches)
+	terms, err := cfg.precharge(CanvasEstimateRequest{Model: r.Model, Spec: r.Spec, Usage: pre}, canvasModelBatches(batches, r.Model))
 	if err != nil {
 		return err
+	}
+	terms.ReferenceVideo = usage.VideoWithInput > 0
+	terms.Async = r.Async
+	mode := terms.Price.pricingMode()
+	if r.Kind == "video" && (mode != "video_token" && mode != "second" && mode != "second_io") || r.Kind == "image" && mode != "image" && mode != "token" || r.Kind == "text" && mode != "token" || r.Kind != "text" && r.Kind != "video" && r.Kind != "image" {
+		return ErrCanvasPrice
+	}
+	if r.MeterModel != "" && r.MeterModel != r.Model && r.Spec == "" {
+		target, e := cfg.rate(r.MeterModel, terms.Price.Spec)
+		if e != nil || target.pricingMode() != mode {
+			return ErrCanvasPrice
+		}
 	}
 	if !terms.Estimate.Sufficient {
 		return ErrPointBalance
 	}
-	// 步骤3：冻结时账本复核到期余额。过期边界若批次已切换则整体回滚。
-	if r.Spec != "" {
-		detail = r.Spec + " · " + detail
-	}
-	cmd := PointCommand{Canvas: true, Action: "freeze", RequestKey: "canvas_hold_" + r.PublicID(),
-		TaskID: r.PublicID(), TaskType: r.Kind, Model: r.Model, Project: r.MeterProject, Detail: detail,
-		PricedBatches: batches[:len(terms.Batches)], Amount: terms.Estimate.Points}
-	result, err := ledgerOn(tx).Apply(r.UserID, r.UserID, cmd)
-	if err != nil {
+	// 步骤2：直接用各批分配结果过账，避免跳过的高单价批次被按积分总数重复分配。
+	var account PointAccount
+	if err = lockForUpdate(tx).Where("user_id=?", r.UserID).First(&account).Error; err != nil {
 		return err
 	}
-	// 步骤4：与原请求一起写入不可变快照。在途任务和重试都不会重算。
-	terms.FreezeRecordID = result.Entry.ID
-	// 实耗可能把一列预算分散到三列。为分量的额外位数预留空间，避免 MySQL TEXT 结算时截断。
-	final := terms
-	final.Actual = &terms.Estimate
-	raw, err := common.Marshal(final)
-	if err != nil || len(raw) > 65535-64 {
+	detail := fmt.Sprintf("%s · %d秒", terms.Price.Spec, usage.Output)
+	switch r.Kind {
+	case "image":
+		detail = fmt.Sprintf("%s · 输入%d张 · 输出%d张", r.Spec, usage.Input, usage.Output)
+	case "text":
+		detail = fmt.Sprintf("文本生成 · 预扣%d token", terms.Estimate.Usage.Input)
+	}
+	rec := PointRecord{PointAudit: pointAudit(strconv.Itoa(r.UserID)), UserID: r.UserID, Action: "debit", RequestKey: "canvas_hold_" + r.PublicID(), TaskID: r.PublicID(), Async: r.Async, TaskType: r.Kind, Model: r.Model, Project: r.MeterProject, Detail: detail, Amount: terms.Estimate.Points, Delta: -terms.Estimate.Points}
+	rec.CreateTime = tx.NowFunc().UTC()
+	var flows []PointFlow
+	for _, part := range terms.Parts {
+		if part.ExpiresAt > 0 && part.ExpiresAt <= rec.CreateTime.Unix() {
+			return ErrPointConflict
+		}
+		flows = append(flows, PointFlow{PointBatchID: part.BatchID, Delta: -part.Points, Due: part.Due, Paid: part.Paid})
+	}
+	if err = account.post(tx, &rec, flows); err != nil {
+		return err
+	}
+	// 步骤3：金额、批次名单与所有规格一次持久化，给最终实际用量预留空间。
+	terms.FreezeRecordID = rec.ID
+	raw, err := common.Marshal(terms)
+	if err != nil || len(raw) > 65535-2048 {
 		return ErrPointInput
 	}
 	r.CanvasTerms = &ConfigJSON[canvasTerms]{Data: terms}
@@ -266,6 +174,9 @@ func (r CompatRequest) finishCanvasCharge(tx *gorm.DB, success bool, actual ...*
 		return nil
 	}
 	terms := r.CanvasTerms.Data
+	if len(terms.Prices) > 0 {
+		return r.settleCanvas(tx, success, actual...)
+	}
 	cmd := PointCommand{Canvas: true, Action: "release", RequestKey: "canvas_return_" + r.PublicID(), DebitRecordID: terms.FreezeRecordID}
 	if success {
 		if len(actual) > 1 {
@@ -331,11 +242,11 @@ func ReadCanvasCharge(ctx context.Context, uid int, id int64) (CanvasCharge, err
 		return CanvasCharge{}, err
 	}
 	switch rec.Action {
-	case "release":
+	case "release", "refund":
 		out.Status, out.ReturnedPoints = "refunded", terms.Estimate.Points
 	case "settle":
 		out.Status, out.ChargedPoints = "settled", rec.Amount
-		if terms.Price.Unit == "million_tokens" {
+		if terms.Actual != nil {
 			out.Actual = terms.Actual
 		}
 		if rec.Amount < terms.Estimate.Points {

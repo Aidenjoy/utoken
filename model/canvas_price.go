@@ -2,9 +2,12 @@ package model
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"math/big"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/dto"
@@ -13,20 +16,28 @@ import (
 
 // CanvasPrice 保存一组型号和规格的基准元价。nil 代表该分量没有定价，不等价于零。
 type CanvasPrice struct {
-	Model             string  `json:"model"`
-	Spec              string  `json:"spec"`
-	Unit              string  `json:"unit"`
-	Multiplier        string  `json:"multiplier"`
-	Input             *string `json:"input"`
-	Output            *string `json:"output"`
-	CacheRead         *string `json:"cache_read"`
-	CacheWrite        *string `json:"cache_write"`
-	VideoWithInput    *string `json:"video_with_input"`
-	VideoWithoutInput *string `json:"video_without_input"`
+	Mode              string   `json:"mode,omitempty"`
+	Tags              []string `json:"tags,omitempty"`
+	BillingMethod     string   `json:"billing_method,omitempty"`
+	ImageInput        *string  `json:"image_input"`
+	AudioInput        *string  `json:"audio_input"`
+	AudioOutput       *string  `json:"audio_output"`
+	Model             string   `json:"model"`
+	Spec              string   `json:"spec"`
+	Unit              string   `json:"unit"`
+	Multiplier        string   `json:"multiplier"`
+	Input             *string  `json:"input"`
+	Output            *string  `json:"output"`
+	CacheRead         *string  `json:"cache_read"`
+	CacheWrite        *string  `json:"cache_write"`
+	VideoWithInput    *string  `json:"video_with_input"`
+	VideoWithoutInput *string  `json:"video_without_input"`
 }
 
 // CanvasPricing 管理员整组读取、乐观更新，配置版本和任务快照分离。
 type CanvasPricing struct {
+	Replace       bool          `json:"replace,omitempty"`
+	Removed       []string      `json:"removed,omitempty"`
 	Revision      int64         `json:"revision"`
 	FreeUnitPrice string        `json:"free_unit_price"`
 	Items         []CanvasPrice `json:"items"`
@@ -50,12 +61,16 @@ type CanvasRates struct {
 
 // CanvasUsage 记录各列独立计量值。缓存量不再重复计入普通输入。
 type CanvasUsage struct {
-	Input             int64 `json:"input"`
-	Output            int64 `json:"output"`
-	CacheRead         int64 `json:"cache_read"`
-	CacheWrite        int64 `json:"cache_write"`
-	VideoWithInput    int64 `json:"video_with_input"`
-	VideoWithoutInput int64 `json:"video_without_input"`
+	Spec              string `json:"spec,omitempty"`
+	ImageInput        int64  `json:"image_input,omitempty"`
+	AudioInput        int64  `json:"audio_input,omitempty"`
+	AudioOutput       int64  `json:"audio_output,omitempty"`
+	Input             int64  `json:"input"`
+	Output            int64  `json:"output"`
+	CacheRead         int64  `json:"cache_read"`
+	CacheWrite        int64  `json:"cache_write"`
+	VideoWithInput    int64  `json:"video_with_input"`
+	VideoWithoutInput int64  `json:"video_without_input"`
 }
 
 // CanvasEstimateRequest 仅供试算。实际任务使用经服务端转换后的规格和用量。
@@ -108,8 +123,8 @@ func canvasComputedAmount(value string) (*big.Rat, error) {
 }
 
 // columns 保持基准和用量的列顺序一致。
-func (p CanvasPrice) columns() [6]*string {
-	return [6]*string{p.Input, p.Output, p.CacheRead, p.CacheWrite, p.VideoWithInput, p.VideoWithoutInput}
+func (p CanvasPrice) columns() [9]*string {
+	return [9]*string{p.Input, p.Output, p.CacheRead, p.CacheWrite, p.VideoWithInput, p.VideoWithoutInput, p.ImageInput, p.AudioInput, p.AudioOutput}
 }
 
 // validate 防止错误单位把百万 token 当作单个计量，或把缺失分量当作免费。
@@ -122,11 +137,11 @@ func (p CanvasPrice) validate() error {
 	}
 	switch p.Unit {
 	case "image", "second":
-		if p.CacheRead != nil || p.CacheWrite != nil || p.VideoWithInput != nil || p.VideoWithoutInput != nil {
+		if p.ImageInput != nil || p.AudioInput != nil || p.AudioOutput != nil || p.CacheRead != nil || p.CacheWrite != nil || p.VideoWithInput != nil || p.VideoWithoutInput != nil {
 			return ErrPointInput
 		}
 	case "million_tokens":
-		if (p.VideoWithInput != nil || p.VideoWithoutInput != nil) && (p.Input != nil || p.Output != nil || p.CacheRead != nil || p.CacheWrite != nil) {
+		if (p.VideoWithInput != nil || p.VideoWithoutInput != nil) && (p.ImageInput != nil || p.AudioInput != nil || p.AudioOutput != nil || p.Input != nil || p.Output != nil || p.CacheRead != nil || p.CacheWrite != nil) {
 			return ErrPointInput
 		}
 	default:
@@ -177,7 +192,7 @@ func canvasPricingCatalog(ctx context.Context) (CanvasPricing, bool, error) {
 		included[item.Model] = true
 	}
 	for _, item := range channel.catalog("", "").Models {
-		if !included[item.Model] {
+		if !included[item.Model] && !slices.Contains(p.Removed, item.Model) {
 			p.Items = append(p.Items, CanvasPrice{Model: item.Model, Unit: "million_tokens", Multiplier: "1"})
 			included[item.Model] = true
 		}
@@ -210,13 +225,33 @@ func SaveCanvasPricing(ctx context.Context, uid int, p CanvasPricing) (CanvasPri
 	if _, err := canvasMoney(p.FreeUnitPrice, true); err != nil {
 		return CanvasPricing{}, err
 	}
-	if p.Revision < 0 || len(p.Items) == 0 {
+	if p.Revision < 0 || p.Items == nil || len(p.Items) == 0 && !p.Replace {
 		return CanvasPricing{}, ErrPointInput
 	}
 	seen := make(map[[2]string]bool, len(p.Items))
+	models := map[string]CanvasPrice{}
 	for i := range p.Items {
 		item := &p.Items[i]
 		item.Spec = strings.ToLower(item.Spec)
+		if item.Multiplier == "" {
+			item.Multiplier = "1"
+		}
+		mode := item.pricingMode()
+		if item.Mode != "" && item.Mode != mode || len(item.Tags) > 32 || len(item.BillingMethod) > 64 {
+			return CanvasPricing{}, ErrPointInput
+		}
+		if other, ok := models[item.Model]; ok && (mode != other.pricingMode() || item.Multiplier != other.Multiplier || !slices.Equal(other.Tags, item.Tags) || other.BillingMethod != item.BillingMethod) {
+			return CanvasPricing{}, ErrPointInput
+		}
+		for _, tag := range item.Tags {
+			if len(tag) > 128 || strings.TrimSpace(tag) == "" {
+				return CanvasPricing{}, ErrPointInput
+			}
+		}
+		if item.Mode != "" && !item.validTier() {
+			return CanvasPricing{}, ErrPointInput
+		}
+		models[item.Model] = *item
 		key := [2]string{item.Model, item.Spec}
 		if seen[key] || item.validate() != nil {
 			return CanvasPricing{}, ErrPointInput
@@ -230,11 +265,29 @@ func SaveCanvasPricing(ctx context.Context, uid int, p CanvasPricing) (CanvasPri
 	if p.Revision != prior.Revision {
 		return CanvasPricing{}, ErrPointConflict
 	}
+	p.Removed = nil
+	for _, name := range prior.Removed {
+		if _, ok := models[name]; !ok {
+			p.Removed = append(p.Removed, name)
+		}
+	}
+	if p.Replace {
+		catalog, _, e := canvasPricingCatalog(ctx)
+		if e != nil {
+			return CanvasPricing{}, e
+		}
+		for _, item := range catalog.Items {
+			if _, ok := models[item.Model]; !ok && !slices.Contains(p.Removed, item.Model) {
+				p.Removed = append(p.Removed, item.Model)
+			}
+		}
+	}
 	for _, item := range prior.Items {
-		if !seen[[2]string{item.Model, item.Spec}] {
+		if !p.Replace && !seen[[2]string{item.Model, item.Spec}] {
 			return CanvasPricing{}, ErrPointInput
 		}
 	}
+	p.Replace = false
 	if err := saveCanvasConfig(ctx, uid, "pricing", p.Revision, p); err != nil {
 		return CanvasPricing{}, err
 	}
@@ -282,7 +335,7 @@ func (p CanvasPrice) amount(u CanvasUsage) (*big.Rat, error) {
 	}
 	total := new(big.Rat)
 	prices := p.columns()
-	for i, n := range []int64{u.Input, u.Output, u.CacheRead, u.CacheWrite, u.VideoWithInput, u.VideoWithoutInput} {
+	for i, n := range []int64{u.Input, u.Output, u.CacheRead, u.CacheWrite, u.VideoWithInput, u.VideoWithoutInput, u.ImageInput, u.AudioInput, u.AudioOutput} {
 		if n < 0 || n > limit {
 			return nil, ErrPointInput
 		}
@@ -329,7 +382,14 @@ func (e CanvasEstimate) billingAmount() string {
 
 // canvasUnitPrice 人工发放与免费领取共用免费单价，购买批次按原成交快照换算。
 func canvasUnitPrice(batch PointBatch, freePrice string) (*big.Rat, error) {
+	if batch.UnitPrice != "" {
+		return canvasMoney(batch.UnitPrice, false)
+	}
 	if batch.PriceRatio != "" {
+		// 原零元方案经过零元补差后，后续期仍须发放目标档积分。零价批次仅保留到账，扣款时跳过。
+		if batch.PriceRatio == "0" && batch.Source == "member" && batch.PriceCents == 0 && batch.PricePoints == 0 {
+			return new(big.Rat), nil
+		}
 		if (batch.Source != "member" && batch.Source != "recharge") || batch.PriceCents != 0 || batch.PricePoints != 0 ||
 			len(batch.PriceRatio) > maxCanvasPriceRatio || !canvasRatio.MatchString(batch.PriceRatio) {
 			return nil, ErrCanvasPending
@@ -354,6 +414,7 @@ func canvasUnitPrice(batch PointBatch, freePrice string) (*big.Rat, error) {
 
 // canvasBatchPrice 按冻结顺序保留批次标识、积分数和精确元单价。分数形式避免重复舍入。
 type canvasBatchPrice struct {
+	ExpiresAt int64
 	BatchID   int64
 	Source    string
 	Points    int64
@@ -393,52 +454,16 @@ func canvasCost(amount string, batches []canvasBatchPrice) (int64, int, bool, er
 	return 0, 0, false, ErrPointBalance
 }
 
-// estimate 固定报价版本及覆盖本次任务的原始批次单价，实际用量按同一快照结算。
-func (p CanvasPricing) estimate(in CanvasEstimateRequest, batches []PointBatch) (canvasTerms, error) {
-	var terms canvasTerms
-	// 步骤1：固定本次用量与价格版本，新单按原始十进制金额计费。
-	if !validChannelModel(in.Model, nil) || len(in.Spec) > 64 || in.Spec != "" && !validChannelModel(in.Spec, nil) {
-		return terms, ErrPointInput
-	}
-	item, err := p.rate(in.Model, in.Spec)
-	if err != nil {
-		return terms, err
-	}
-	amount, err := item.amount(in.Usage)
-	if err != nil {
-		return terms, err
-	}
-	if len(batches) == 0 {
-		return terms, ErrPointBalance
-	}
-	// 步骤2：不同批次按实付及含赠总分独立换算。仅当实际需要缺价批次时阻止扣款。
-	rates := make([]canvasBatchPrice, len(batches))
-	for i, batch := range batches {
-		price, err := canvasUnitPrice(batch, p.FreeUnitPrice)
-		if err == nil {
-			rates[i] = canvasBatchPrice{BatchID: batch.ID, Source: batch.Source, Points: batch.Remaining, UnitPrice: price.RatString()}
-		}
-	}
-	terms.Estimate = CanvasEstimate{CanvasEstimateRequest: in, Revision: p.Revision, Multiplier: item.Multiplier}
-	terms.Estimate.setAmount(amount, true)
-	points, n, enough, err := canvasCost(terms.Estimate.billingAmount(), rates)
-	if err != nil {
-		return terms, err
-	}
-	// 步骤3：仅保留参与试算的批次和已占用份额，后续结算不重新读取用户次序或现价。
-	terms.Price, terms.Batches = item, rates[:n]
-	left := points
-	for i := range terms.Batches {
-		terms.Batches[i].Points = min(left, rates[i].Points)
-		left -= terms.Batches[i].Points
-	}
-	terms.Estimate.Points, terms.Estimate.Sufficient = points, enough
-	return terms, nil
-}
-
 // QuoteCanvasPoints 按已到期次补发后的有效批次试算，不冻结积分，不接受前端提交的扣分结果。
 func QuoteCanvasPoints(ctx context.Context, uid int, in CanvasEstimateRequest) (CanvasEstimate, error) {
 	tx := DB.WithContext(ctx)
+	member, _, err := canvasMembership(tx, uid, tx.NowFunc().Unix())
+	if err != nil {
+		return CanvasEstimate{}, err
+	}
+	if !member.allowsModel(in.Model, "") {
+		return CanvasEstimate{}, ErrCanvasModelAccess
+	}
 	p, err := canvasPricing(tx)
 	if err != nil {
 		return CanvasEstimate{}, err
@@ -447,6 +472,49 @@ func QuoteCanvasPoints(ctx context.Context, uid int, in CanvasEstimateRequest) (
 	if err != nil {
 		return CanvasEstimate{}, err
 	}
-	terms, err := p.estimate(in, canvasModelBatches(batches, in.Model))
+	terms, err := p.precharge(in, canvasModelBatches(batches, in.Model))
 	return terms.Estimate, err
+}
+
+// auditCanvasPricing 按模型合并不同分辨率。删除保留旧表，增加保留新表，免费单价单独记账。
+func auditCanvasPricing(tx *gorm.DB, user *User, request string, previous, current CanvasPricing) error {
+	old, next := map[string][]CanvasPrice{}, map[string][]CanvasPrice{}
+	names := map[string]bool{}
+	for _, p := range previous.Items {
+		old[p.Model] = append(old[p.Model], p)
+		names[p.Model] = true
+	}
+	for _, p := range current.Items {
+		next[p.Model] = append(next[p.Model], p)
+		names[p.Model] = true
+	}
+	var keys []string
+	for name := range names {
+		if !reflect.DeepEqual(old[name], next[name]) {
+			keys = append(keys, name)
+		}
+	}
+	slices.Sort(keys)
+	for i, name := range keys {
+		action := "edit"
+		if old[name] == nil {
+			action = "add"
+		} else if next[name] == nil {
+			action = "remove"
+		}
+		obj := "canvas/model/" + name
+		if len(obj) > 128 {
+			obj = "canvas/model/" + CompatDigest(name)
+		}
+		if err := auditOperation(tx, user, "canvas.pricing."+action, obj, "", fmt.Sprintf("%s:%d", request, i), old[name], next[name]); err != nil {
+			return err
+		}
+	}
+	if previous.FreeUnitPrice != current.FreeUnitPrice {
+		return auditOperation(tx, user, "canvas.pricing", "canvas/free_unit_price", "", request, previous.FreeUnitPrice, current.FreeUnitPrice)
+	}
+	if len(keys) == 0 {
+		return auditOperation(tx, user, "canvas.pricing", "canvas/pricing", "", request, previous.Revision, current.Revision)
+	}
+	return nil
 }

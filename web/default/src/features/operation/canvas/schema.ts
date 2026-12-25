@@ -1,6 +1,9 @@
 import { z } from 'zod'
 
 import type { OperationRow } from '../OperationDialog'
+import { scopes, type Tab } from './permissions'
+
+export type { Tab } from './permissions'
 
 // 金额与积分保留接口的原始类型，避免把缺失字段当作零提交。
 export const safeInteger = z.number().int().nonnegative()
@@ -47,6 +50,7 @@ export const benefits = z.object({
   login_enabled: z.boolean(),
   login_points: positivePoints,
   non_member_concurrency: safeInteger.min(1).max(4),
+  non_member_storage_gb: safeInteger,
   support: z.object({
     qr_url: qrLink,
     email: z.union([z.literal(''), z.email().max(254)]),
@@ -68,12 +72,13 @@ const product = z.object({
   price_yuan: rawPrice,
   original_yuan: rawPrice,
   renew_yuan: rawPrice,
-  price_cents: safeInteger.positive(),
-  original_cents: safeInteger.positive(),
+  price_cents: safeInteger,
+  original_cents: safeInteger,
   renew_cents: safeInteger.positive().nullable(),
   paid_points: points,
   bonus_points: points,
   valid_years: safeInteger,
+  valid_months: safeInteger.optional(),
   period_points: points,
   rank: safeInteger,
   concurrency: safeInteger,
@@ -109,10 +114,27 @@ export const components = [
   'output',
   'cache_read',
   'cache_write',
+  'image_input',
+  'audio_input',
+  'audio_output',
   'video_with_input',
   'video_without_input',
 ] as const
+export const modes = [
+  'token',
+  'second',
+  'second_io',
+  'video_token',
+  'image',
+] as const
+export type Mode = (typeof modes)[number]
 const price = z.object({
+  mode: z.enum(modes).optional(),
+  tags: z.array(z.string()).optional(),
+  billing_method: z.string().optional(),
+  image_input: decimal.nullable().default(null),
+  audio_input: decimal.nullable().default(null),
+  audio_output: decimal.nullable().default(null),
   model: validModel,
   spec: z.string(),
   unit: z.enum(['image', 'second', 'million_tokens']),
@@ -128,6 +150,8 @@ const price = z.object({
 const pricing = z.object({
   revision: safeInteger,
   free_unit_price: positiveDecimal,
+  replace: z.boolean().optional(),
+  removed: z.array(z.string()).optional(),
   items: z.array(price),
 })
 export const schemas = { benefits, products, pricing }
@@ -141,14 +165,18 @@ export type SettingsReview = {
   rows: OperationRow[]
   description?: string
   remove?: boolean
+  reset?: boolean
+  deleteModel?: boolean
 }
 export type EditorProps<K extends keyof Settings> = {
+  writable: boolean
+  uid: number
   data: Settings[K]
   confirm: (next: Settings[K], summary: SettingsReview) => void
 }
 
-export const canvasTabs = ['benefits', 'packs', 'plans', 'pricing'] as const
-export type Tab = (typeof canvasTabs)[number]
+export const canvasTabs = Object.keys(scopes) as Tab[]
+
 // 复用运营页菜单，用独立角色判断保护新增入口。
 export function isCanvasTab(tab: string): tab is Tab {
   return canvasTabs.some((item) => item === tab)

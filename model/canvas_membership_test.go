@@ -2,10 +2,10 @@ package model
 
 import (
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -16,9 +16,10 @@ func TestCanvasPaidPeriods(t *testing.T) {
 	for _, tc := range []struct {
 		cycle              string
 		cents, days, count int64
-	}{{"year", 56900, 365, 12}, {"quarter", 17900, 92, 3}, {"month", 6600, 31, 1}} {
+	}{{"year", 56900, 372, 12}, {"quarter", 17900, 93, 3}, {"month", 6600, 31, 1}} {
 		t.Run(tc.cycle, func(t *testing.T) {
 			s, uid, admin := canvasShopFixture(t)
+			s.Channel = &renewalTestChannel{facts: make(map[string]CanvasPaymentFact)}
 			ctx := t.Context()
 			in := CanvasCheckout{CanvasSelection: CanvasSelection{ID: "standard", Kind: "plan", Cycle: tc.cycle}, Method: "test_scan", PayableCents: tc.cents}
 			order, err := s.CreateOrder(ctx, uid, "period_buy", in)
@@ -34,7 +35,11 @@ func TestCanvasPaidPeriods(t *testing.T) {
 			assert.False(t, m.AutoRenew)
 			cfg, err := ReadCanvasProducts(ctx)
 			require.NoError(t, err)
-			cfg.Items = slices.DeleteFunc(cfg.Items, func(p CanvasProduct) bool { return p.ID == "standard" || p.ID == "light" })
+			for i, p := range cfg.Items {
+				if p.ID == "standard" || p.ID == "light" {
+					cfg.Items[i].OffSale = true
+				}
+			}
 			_, err = SaveCanvasProducts(ctx, admin, cfg)
 			require.NoError(t, err)
 			for _, sel := range []CanvasSelection{{ID: "standard", Kind: "plan", Cycle: tc.cycle, Revision: 1}, {ID: "light", Kind: "pack", Cycle: "once", Revision: 1}} {
@@ -63,11 +68,7 @@ func TestCanvasPaidPeriods(t *testing.T) {
 			}
 			bal, _, err := CanvasBalanceFor(ctx, uid)
 			require.NoError(t, err)
-			if tc.count > 1 {
-				assert.EqualValues(t, 1500, bal.Member)
-			} else {
-				assert.Zero(t, bal.Member)
-			}
+			assert.Zero(t, bal.Member)
 			until = time.Unix(start+tc.count*31*86400, 0)
 			bal, _, err = CanvasBalanceFor(ctx, uid)
 			require.NoError(t, err)
@@ -110,7 +111,7 @@ func (f *canvasUpgradeFixture) checkout(t *testing.T, id string, cents int64) (C
 	return o, CanvasPaymentFact{OrderID: o.OrderID, Merchant: f.Channel.Merchant(), Method: o.Method, TradeNo: "trade_" + id, Currency: "CNY", Success: true, PaidCents: cents, PaidAt: o.ServerTime}
 }
 
-// TestCanvasUpgradePreview 后台重定价不改开通锁价。实收按期，实际换批按履约时用量，连续升档保留各段已耗金额。
+// TestCanvasUpgradePreview 低档取开通锁价，高档取最新现价。实收按期，实际换批按履约时用量，连续升档保留各段已耗金额。
 func TestCanvasUpgradePreview(t *testing.T) {
 	f := newCanvasUpgradeFixture(t, "month", 6600)
 	ctx := t.Context()
@@ -135,13 +136,13 @@ func TestCanvasUpgradePreview(t *testing.T) {
 	q, err := f.QuoteCanvasPurchase(ctx, f.uid, in)
 	require.NoError(t, err)
 	require.NotNil(t, q.UpgradeDetail)
-	assert.EqualValues(t, 13300, q.PayableCents)
-	assert.EqualValues(t, 19900, q.Offer.PriceCents)
+	assert.EqualValues(t, 15300, q.PayableCents)
+	assert.EqualValues(t, 21900, q.Offer.PriceCents)
 	assert.Equal(t, []string{"test_scan"}, q.Methods)
 	assert.Equal(t, CanvasUpgradeDetail{FromPlanID: "standard", FromPriceCents: 6600, ExpiresAt: end, PeriodEnd: end, RemainingPeriods: 1, RemainingSeconds: canvasPeriodSeconds / 2,
-		ClearPoints: 1500, BonusPoints: 4600, BatchAmount: "199.00000000", UnitPrice: "0.04326087", AllocationCents: []int64{13300}}, *q.UpgradeDetail)
+		ClearPoints: 1500, BonusPoints: 4600, BatchAmount: "219.00002000", UnitPrice: "0.04760870", AllocationCents: []int64{15300}, AllocationAmounts: []string{"153.00000000"}, PeriodDifference: "153.00"}, *q.UpgradeDetail)
 	f.now = f.now.Add(time.Second)
-	o, payment := f.checkout(t, "advanced", 13300)
+	o, payment := f.checkout(t, "advanced", 15300)
 	spend := PointCommand{Canvas: true, Action: "debit", RequestKey: "spend_old", TaskType: "image", TaskID: "test_old", Model: "demo", Amount: 500}
 	debit, err := ApplyPoints(ctx, f.uid, f.uid, spend)
 	require.NoError(t, err)
@@ -159,7 +160,7 @@ func TestCanvasUpgradePreview(t *testing.T) {
 	require.NotNil(t, done.UpgradeResult)
 	actual := *o.Quote.UpgradeDetail
 	actual.UsedPoints, actual.ClearPoints, actual.BonusPoints = 500, 1000, 4100
-	actual.BatchAmount, actual.UnitPrice = "177.00000000", "0.04317073"
+	actual.BatchAmount, actual.UnitPrice = "196.99999800", "0.04804878"
 	assert.Equal(t, actual, *done.UpgradeResult)
 	var batches []PointBatch
 	require.NoError(t, DB.Where("user_id=? AND source=?", f.uid, "member").Order("id").Find(&batches).Error)
@@ -169,11 +170,11 @@ func TestCanvasUpgradePreview(t *testing.T) {
 	assert.EqualValues(t, 1500, batches[0].PricePoints)
 	assert.EqualValues(t, 4100, batches[1].Remaining)
 	assert.Equal(t, end, batches[1].ExpiresAt)
-	assert.Equal(t, "177/4100", batches[1].PriceRatio)
-	// 同一笔 3 元的生成按换批后的单价扣 69 分，不能按低档原价或高档展示价计算。
+	assert.Equal(t, "0.04804878", batches[1].UnitPrice)
+	// 同一笔 3 元的生成按换批后的单价扣 62 分，不能按低档原价或高档展示价计算。
 	estimate, err := QuoteCanvasPoints(ctx, f.uid, CanvasEstimateRequest{Model: "wan3.0-video", Spec: "720p", Usage: CanvasUsage{Output: 5}})
 	require.NoError(t, err)
-	assert.EqualValues(t, 69, estimate.Points)
+	assert.EqualValues(t, 62, estimate.Points)
 	_, err = ApplyPoints(ctx, f.uid, f.uid, PointCommand{Canvas: true, Action: "refund", RequestKey: "late", DebitRecordID: debit.Entry.ID})
 	require.ErrorIs(t, err, ErrPointConflict)
 	spent, count, err := CanvasDetails(ctx, f.uid, CanvasDetailQuery{Tab: "spent"})
@@ -181,15 +182,15 @@ func TestCanvasUpgradePreview(t *testing.T) {
 	require.EqualValues(t, 1, count)
 	require.Len(t, spent, 1)
 	assert.Equal(t, "500", spent[0].Points)
-	// 第二次升档保留标准版已耗 22 元和进阶版已耗 17.70 元。
+	// 第二次升档保留标准版已耗 22 元和进阶版已耗 19.69999980 元。
 	spend.Amount, spend.RequestKey, spend.TaskID = 410, "spend_new", "test_new"
 	_, err = ApplyPoints(ctx, f.uid, f.uid, spend)
 	require.NoError(t, err)
-	pro, next := f.checkout(t, "pro", 45000)
+	pro, next := f.checkout(t, "pro", 46000)
 	require.NotNil(t, pro.Quote.UpgradeDetail)
 	assert.EqualValues(t, 910, pro.Quote.UpgradeDetail.UsedPoints)
 	assert.EqualValues(t, 15390, pro.Quote.UpgradeDetail.BonusPoints)
-	assert.Equal(t, "609.30000000", pro.Quote.UpgradeDetail.BatchAmount)
+	assert.Equal(t, "637.30005390", pro.Quote.UpgradeDetail.BatchAmount)
 	require.NoError(t, f.ConfirmPayment(ctx, next))
 	member, err := ReadCanvasMembership(ctx, f.uid)
 	require.NoError(t, err)
@@ -211,9 +212,9 @@ func TestCanvasUpgradeQuarter(t *testing.T) {
 	require.NotNil(t, d)
 	assert.EqualValues(t, 2, d.RemainingPeriods)
 	assert.Equal(t, []int64{10667, 10666}, d.AllocationCents)
-	assert.Equal(t, "166.33333333", d.BatchAmount)
+	assert.Equal(t, "166.33167600", d.BatchAmount)
 	assert.Equal(t, start.AddDate(0, 0, 62).Unix(), d.PeriodEnd)
-	assert.Equal(t, start.AddDate(0, 0, 92).Unix(), d.ExpiresAt)
+	assert.Equal(t, start.AddDate(0, 0, 93).Unix(), d.ExpiresAt)
 	require.NoError(t, f.ConfirmPayment(ctx, payment))
 	f.now = start.AddDate(0, 0, 92)
 	for range 2 {
@@ -225,10 +226,10 @@ func TestCanvasUpgradeQuarter(t *testing.T) {
 	assert.EqualValues(t, 17900, grants[0].PriceCents)
 	assert.Equal(t, start.AddDate(0, 0, 31).Unix(), grants[0].ExpiresAt)
 	assert.EqualValues(t, 0, grants[1].Remaining)
-	assert.Equal(t, "499/13800", grants[2].PriceRatio)
+	assert.Equal(t, "0.03615906", grants[2].UnitPrice)
 	last := grants[3]
-	assert.EqualValues(t, 49900, last.PriceCents)
-	assert.EqualValues(t, 13800, last.PricePoints)
+	assert.Equal(t, "0.03615906", last.UnitPrice)
+	assert.Equal(t, []string{"106.66500000", "106.66500000"}, d.AllocationAmounts)
 	assert.EqualValues(t, 4600, last.Remaining)
 	assert.Equal(t, start.AddDate(0, 0, 93).Unix(), last.ExpiresAt)
 	_, count, err := CanvasDetails(ctx, f.uid, CanvasDetailQuery{Tab: "expired", Source: "member"})
@@ -236,15 +237,15 @@ func TestCanvasUpgradeQuarter(t *testing.T) {
 	assert.EqualValues(t, 2, count)
 }
 
-// TestCanvasUpgradeNoGrant 当期已耗达到或超过高档额度，补差转摊后续期或记在订阅，不生成零分批次。
+// TestCanvasUpgradeNoGrant 当期已耗达到或超过高档额度，补差仍按含当期平均分摊，不生成零分批次。
 func TestCanvasUpgradeNoGrant(t *testing.T) {
 	for _, tc := range []struct {
 		cycle                         string
 		base, due, used, subscription int64
 		shares                        []int64
 	}{
-		{"quarter", 17900, 32000, 300, 0, []int64{0, 16000, 16000}},
-		{"month", 6600, 13300, 1500, 13300, []int64{0}},
+		{"quarter", 17900, 32000, 300, 0, []int64{10667, 10667, 10666}},
+		{"month", 6600, 13300, 1500, 0, []int64{13300}},
 	} {
 		t.Run(tc.cycle, func(t *testing.T) {
 			f := newCanvasUpgradeFixture(t, tc.cycle, tc.base)
@@ -271,17 +272,17 @@ func TestCanvasUpgradeNoGrant(t *testing.T) {
 			assert.Equal(t, 1500-tc.used, d.ClearPoints)
 			assert.Equal(t, tc.subscription, d.SubscriptionCents)
 			assert.Equal(t, tc.shares, d.AllocationCents)
-			assert.Equal(t, "0.00000000", d.UnitPrice)
+			assert.Empty(t, d.UnitPrice)
 			bal, _, err := CanvasBalanceFor(ctx, f.uid)
 			require.NoError(t, err)
 			assert.Zero(t, bal.Member)
 			f.now = f.now.AddDate(0, 0, 31)
 			require.NoError(t, RecoverCanvasMemberships(ctx))
 			if tc.cycle == "quarter" {
-				// 第二期再次升到高级，前次转摊的 160/3 元须同时保留在本期和末期。
+				// 第二期再次升到高级，前次本期的差价不能转摊到后续期。
 				pro, pay := f.checkout(t, "pro", 73333)
 				require.NotNil(t, pro.Quote.UpgradeDetail)
-				assert.Equal(t, "586.33333333", pro.Quote.UpgradeDetail.BatchAmount)
+				assert.Equal(t, "532.99826400", pro.Quote.UpgradeDetail.BatchAmount)
 				require.NoError(t, f.ConfirmPayment(ctx, pay))
 				f.now = f.now.AddDate(0, 0, 31)
 				require.NoError(t, RecoverCanvasMemberships(ctx))
@@ -292,8 +293,8 @@ func TestCanvasUpgradeNoGrant(t *testing.T) {
 				require.Len(t, batches, 1)
 			} else {
 				require.Len(t, batches, 4)
-				assert.Equal(t, "659/900", batches[1].PriceRatio)
-				assert.Equal(t, "1759/48900", batches[2].PriceRatio)
+				assert.Equal(t, "0.55444444", batches[1].UnitPrice)
+				assert.Equal(t, "0.03269928", batches[2].UnitPrice)
 				assert.Equal(t, batches[2].PriceRatio, batches[3].PriceRatio)
 				assert.EqualValues(t, 16300, batches[3].Remaining)
 			}
@@ -301,7 +302,7 @@ func TestCanvasUpgradeNoGrant(t *testing.T) {
 	}
 }
 
-// TestCanvasUpgradeLegacyPrice 已有订阅缺少开通价目时不从当前价目猜价，不影响原定的发放。
+// TestCanvasUpgradeLegacyPrice 旧订单没有全档价目时仍有本档的开通快照，可以按目标现价升档。
 func TestCanvasUpgradeLegacyPrice(t *testing.T) {
 	f := newCanvasUpgradeFixture(t, "quarter", 17900)
 	ctx := t.Context()
@@ -312,10 +313,11 @@ func TestCanvasUpgradeLegacyPrice(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "standard", member.PlanID)
 	in := CanvasSelection{ID: "advanced", Kind: "plan", Cycle: "quarter"}
-	_, err = f.QuoteCanvasPurchase(ctx, f.uid, in)
-	require.ErrorIs(t, err, ErrCanvasPurchase)
+	quote, err := f.QuoteCanvasPurchase(ctx, f.uid, in)
+	require.NoError(t, err)
+	assert.EqualValues(t, 32000, quote.PayableCents)
 	_, err = f.CreateOrder(ctx, f.uid, "missing_price", CanvasCheckout{CanvasSelection: in, Method: "test_scan", PayableCents: 32000})
-	require.ErrorIs(t, err, ErrCanvasPurchase)
+	require.NoError(t, err)
 	f.now = f.now.AddDate(0, 0, 31)
 	require.NoError(t, RecoverCanvasMemberships(ctx))
 	bal, _, err := CanvasBalanceFor(ctx, f.uid)
@@ -386,4 +388,113 @@ func TestCanvasUpgradePeriodCutoff(t *testing.T) {
 	bal, _, err := CanvasBalanceFor(ctx, f.uid)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1500, bal.Member)
+}
+
+// TestCanvasUpgradeAfterDebit 已实扣的任务可跨升档失败。原批不复活，原单价的独立退回在下次升档时一起清零。
+func TestCanvasUpgradeAfterDebit(t *testing.T) {
+	f := newCanvasUpgradeFixture(t, "month", 6600)
+	ctx := t.Context()
+	require.NoError(t, prepareTables(&CompatRequest{}))
+	row, started, err := BeginCompatRequest(ctx, CompatRequest{UserID: f.uid, TokenID: 123, ServiceID: ChannelServiceID, RequestHash: "video", Digest: "video", Kind: "video", Spec: "720p", Model: "wan3.0-video", Meter: &CanvasUsage{Output: 5}})
+	require.NoError(t, err)
+	require.True(t, started)
+	o, payment := f.checkout(t, "advanced", 13300)
+	require.NotNil(t, o.Quote.UpgradeDetail)
+	require.EqualValues(t, 68, o.Quote.UpgradeDetail.UsedPoints)
+	require.NoError(t, f.ConfirmPayment(ctx, payment))
+	require.NoError(t, row.Finish("failed", 502, "", "", nil))
+	bal, _, err := CanvasBalanceFor(ctx, f.uid)
+	require.NoError(t, err)
+	assert.EqualValues(t, 4600, bal.Member)
+	var batches []PointBatch
+	require.NoError(t, DB.Where("user_id=? AND source=?", f.uid, "member").Order("id").Find(&batches).Error)
+	require.Len(t, batches, 3)
+	assert.Equal(t, "cleared", batches[0].Status)
+	assert.Equal(t, batches[0].UnitPrice, batches[2].UnitPrice)
+	assert.Equal(t, batches[0].ExpiresAt, batches[2].ExpiresAt)
+	assert.EqualValues(t, 68, batches[2].Remaining)
+	pro, next := f.checkout(t, "pro", 45000)
+	require.NotNil(t, pro.Quote.UpgradeDetail)
+	assert.Zero(t, pro.Quote.UpgradeDetail.UsedPoints)
+	assert.EqualValues(t, 4600, pro.Quote.UpgradeDetail.ClearPoints)
+	require.NoError(t, f.ConfirmPayment(ctx, next))
+	bal, _, err = CanvasBalanceFor(ctx, f.uid)
+	require.NoError(t, err)
+	assert.EqualValues(t, 16300, bal.Member)
+	require.NoError(t, DB.Where("user_id=? AND source=?", f.uid, "member").Order("id").Find(&batches).Error)
+	require.Len(t, batches, 4)
+	for _, b := range batches[:3] {
+		assert.Zero(t, b.Remaining)
+		assert.Equal(t, "cleared", b.Status)
+	}
+}
+
+// TestCanvasUpgradeSevenPeriods 对照管理端文档 569 元升 1000 元示例。支付前再次改价不追溯订单。
+func TestCanvasUpgradeSevenPeriods(t *testing.T) {
+	f := newCanvasUpgradeFixture(t, "year", 56900)
+	ctx := t.Context()
+	f.now = f.now.AddDate(0, 0, 5*31)
+	cfg, err := ReadCanvasProducts(ctx)
+	require.NoError(t, err)
+	for i, p := range cfg.Items {
+		if p.ID == "advanced" && p.Cycle == "year" {
+			cfg.Items[i].PriceCents = 100000
+		}
+	}
+	cfg, err = SaveCanvasProducts(ctx, f.admin, cfg)
+	require.NoError(t, err)
+	f.revision = cfg.Revision
+	o, payment := f.checkout(t, "advanced", 25142)
+	d := o.Quote.UpgradeDetail
+	require.NotNil(t, d)
+	assert.Equal(t, "35.92", d.PeriodDifference)
+	assert.Equal(t, []string{"35.91714286", "35.91714286", "35.91714286", "35.91714286", "35.91714286", "35.91714286", "35.91714284"}, d.AllocationAmounts)
+	for i, p := range cfg.Items {
+		if p.ID == "advanced" && p.Cycle == "year" {
+			cfg.Items[i].PriceCents = 119900
+		}
+	}
+	_, err = SaveCanvasProducts(ctx, f.admin, cfg)
+	require.NoError(t, err)
+	require.NoError(t, f.ConfirmPayment(ctx, payment))
+	done, err := f.ReadCanvasOrder(ctx, f.uid, o.OrderID)
+	require.NoError(t, err)
+	assert.Equal(t, "fulfilled", done.Status)
+	require.NotNil(t, done.UpgradeResult)
+	assert.Equal(t, d.AllocationAmounts, done.UpgradeResult.AllocationAmounts)
+	m, err := ReadCanvasMembership(ctx, f.uid)
+	require.NoError(t, err)
+	assert.EqualValues(t, 100000, m.PriceCents)
+	assert.EqualValues(t, 6, m.Period)
+}
+
+// TestCanvasUpgradeHistoricalTerm 旧合同升级仍按原始开通日发放，重复迁移从原始报价恢复检索列。
+func TestCanvasUpgradeHistoricalTerm(t *testing.T) {
+	f := newCanvasUpgradeFixture(t, "quarter", 17900)
+	ctx := t.Context()
+	_, o, err := canvasMembership(DB, f.uid, f.now.Unix())
+	require.NoError(t, err)
+	v, err := o.view()
+	require.NoError(t, err)
+	v.Quote.Offer.Days = 92
+	raw, err := common.Marshal(v.Quote)
+	require.NoError(t, err)
+	end := f.now.AddDate(0, 0, 92).Unix()
+	require.NoError(t, DB.Model(&o).Updates(map[string]any{"cycle": nil, "product_name": nil, "quote_snapshot": string(raw), "membership_end": end}).Error)
+	for range 2 {
+		require.NoError(t, InitCanvasMembership())
+	}
+	matches, err := CanvasMembers(ctx, CanvasShopFilter{Cycle: "quarter", Name: "标准", Username: "shop_user"})
+	require.NoError(t, err)
+	require.Len(t, matches.Items, 1)
+	assert.Equal(t, end, matches.Items[0].Membership.ExpiresAt)
+	_, fact := f.checkout(t, "advanced", 32000)
+	require.NoError(t, f.ConfirmPayment(ctx, fact))
+	f.now = f.now.AddDate(0, 0, 31)
+	require.NoError(t, RecoverCanvasMemberships(ctx))
+	member, err := ReadCanvasMembership(ctx, f.uid)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, member.Period)
+	assert.Equal(t, end, member.ExpiresAt)
+	assert.Equal(t, f.now.AddDate(0, 0, 31).Unix(), member.PeriodEnd)
 }

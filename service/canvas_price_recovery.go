@@ -134,6 +134,9 @@ func recoverCanvasVideo(ctx context.Context, row model.CompatRequest) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if common.GetEnvOrDefaultBool("CANVAS_CHANNEL_PAID_HEADER", false) {
+		row.ChannelPaid = resp.Header.Get("X-Canvas-Channel-Paid")
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, (4<<20)+1))
 	if err != nil || len(body) > 4<<20 || modelclient.ContainsAPIKey(body, cfg.APIKey) {
 		return model.ErrOperation

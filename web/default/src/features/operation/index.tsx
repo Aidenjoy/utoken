@@ -36,7 +36,9 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { Billing } from './Billing'
 import { CanvasSettings } from './canvas'
-import { canvasTabs, isCanvasTab } from './canvas/schema'
+import { canOpen, menuForTab } from './canvas/permissions'
+import { isCanvasTab } from './canvas/schema'
+import { usePermissions } from './canvas/use-permissions'
 import { Channels } from './Channels'
 import { Editor, Field } from './Editor'
 import { Epay } from './Epay'
@@ -77,8 +79,28 @@ const groups: OperationGroup[] = [
   {
     Icon: Gem,
     label: 'Canvas membership and points',
-    items: [...canvasTabs],
+    items: [
+      'benefits',
+      'packs',
+      'plans',
+      'pricing',
+      'accounts',
+      'members',
+      'customers',
+    ],
     system: false,
+  },
+  {
+    Icon: ReceiptText,
+    label: 'Usage logs',
+    items: ['usage'],
+    system: false,
+  },
+  {
+    Icon: UsersRound,
+    label: 'Accounts and permissions',
+    items: ['directory', 'access'],
+    system: true,
   },
   {
     Icon: Wallet,
@@ -125,7 +147,6 @@ type OperationProps = {
 // 积分账户只随本条浏览历史保存。切换用户、角色或页面后销毁旧的确认单，防止误操作。
 export function Operations(props: OperationProps) {
   const uid = useAuthStore((s) => s.auth.user?.id) ?? 0
-  const [deniedFor, deny] = useState<number>()
   const target = useLocation({
     select: (location) => location.state.operationAccount,
   })
@@ -139,8 +160,6 @@ export function Operations(props: OperationProps) {
       key={JSON.stringify([uid, props.role, props.requestedTab, selected])}
       uid={uid}
       selected={selected}
-      denied={deniedFor === uid}
-      onDenied={() => deny(uid)}
     />
   )
 }
@@ -152,18 +171,17 @@ function OperationWorkspace({
   initialStatus,
   uid,
   selected,
-  denied,
-  onDenied,
 }: OperationProps & {
   uid: number
   selected: string
-  denied: boolean
-  onDenied: () => void
 }) {
   const { t } = useTranslation()
   const { legacyModels, isPending } = useDirectorSettings()
   const navigate = useNavigate({ from: '/operation' })
-  const canConfigureCanvas = !denied && (role === 10 || role === 100)
+  const permissions = usePermissions(uid)
+  const access = permissions.isError ? undefined : permissions.data
+  const canReadUsers = canOpen(access, 'directory')
+  const canReadAccounts = canOpen(access, 'accounts')
   const refreshing = useIsFetching({ queryKey: ['operation', uid] }) > 0
   const open = (tab: string) =>
     void navigate({ search: tab === 'overview' ? {} : { tab } })
@@ -210,32 +228,81 @@ function OperationWorkspace({
     plans: t('Membership tiers'),
     pricing: t('Model pricing'),
     statistics: t('Campaign budgets'),
+    accounts: t('User balances'),
+    members: t('Members'),
+    customers: t('Store customers'),
+    directory: t('User management'),
+    access: t('Access and dictionaries'),
+    usage: t('Usage logs'),
+  }
+  const sortedMenus = new Map<string, number>()
+  for (const key of Object.keys(tabLabels)) {
+    if (!isCanvasTab(key)) continue
+    const menu = menuForTab(access, key)
+    if (!menu) continue
+    sortedMenus.set(key, menu.sort)
+    if (
+      menu.route ||
+      (key !== 'plans' && key !== 'packs' && !menu.id.startsWith('menu_'))
+    ) {
+      tabLabels[key] = menu.name
+    }
   }
   const visible = groups
     .map(({ items: tabs, ...group }) => ({
       ...group,
-      items: tabs.filter((k) => {
-        if (isCanvasTab(k)) return canConfigureCanvas
-        if (!legacyModels && ['price', 'service', 'policy'].includes(k)) {
-          return false
-        }
-        if (
-          [
-            'settings',
-            'channels',
-            'epay',
-            'permissions',
-            'audit',
-            'policy',
-          ].includes(k)
-        ) {
-          return role === 100
-        }
-        if (['events', 'risk', 'sweeps'].includes(k)) return role >= 10
-        return true
-      }),
+      items: tabs
+        .filter((k) => {
+          if (isCanvasTab(k)) {
+            return canOpen(access, k)
+          }
+          // 旧积分账户和用户权限管理共用画布权限，不能通过历史收藏链接绕开。
+          if (k === 'users') return canReadUsers
+          if (k === 'points') return canReadAccounts
+          if (k === 'permissions') return role === 100 && canReadUsers
+          if (!legacyModels && ['price', 'service', 'policy'].includes(k)) {
+            return false
+          }
+          if (['settings', 'channels', 'epay', 'audit', 'policy'].includes(k)) {
+            return role === 100
+          }
+          if (['events', 'risk', 'sweeps'].includes(k)) return role >= 10
+          return true
+        })
+        .sort(
+          (a, b) =>
+            (sortedMenus.get(a) ?? Number.MAX_SAFE_INTEGER) -
+            (sortedMenus.get(b) ?? Number.MAX_SAFE_INTEGER)
+        ),
     }))
     .filter((g) => g.items.length > 0)
+  if (
+    requestedTab &&
+    (isCanvasTab(requestedTab) ||
+      ['users', 'points', 'permissions'].includes(requestedTab)) &&
+    !visible.some((g) => g.items.includes(requestedTab))
+  ) {
+    return (
+      <WorkspaceLayout
+        sidebar={
+          <OperationSidebar groups={visible} active={visible[0]} role={role} />
+        }
+      >
+        <div className='space-y-3 p-6'>
+          <p role='status'>
+            {permissions.isLoading
+              ? t('Loading...')
+              : t('You no longer have permission to manage canvas settings.')}
+          </p>
+          {permissions.isError && (
+            <Button onClick={() => void permissions.refetch()}>
+              {t('Retry')}
+            </Button>
+          )}
+        </div>
+      </WorkspaceLayout>
+    )
+  }
   const active =
     visible.find((g) => requestedTab && g.items.includes(requestedTab)) ??
     visible[0]
@@ -335,13 +402,15 @@ function OperationWorkspace({
             {tab === 'channels' && role === 100 && (
               <Channels key={uid} uid={uid} />
             )}
-            {canvas && canConfigureCanvas && (
+            {canvas && access && (
               <CanvasSettings
-                key={`${uid}:${tab}`}
+                key={`${uid}:${tab}:${canOpen(access, tab, true)}`}
+                role={role}
+                permissions={access}
                 uid={uid}
                 tab={tab}
                 onDenied={() => {
-                  onDenied()
+                  void permissions.refetch()
                   open('overview')
                   toast.error(
                     t(
@@ -405,11 +474,16 @@ function OperationWorkspace({
                       {...p}
                       resource='users'
                       permissions={tab === 'permissions'}
-                      pick={(user) =>
-                        void navigate({
-                          search: { tab: 'points' },
-                          state: { operationAccount: { operator: uid, user } },
-                        })
+                      pick={
+                        canReadAccounts
+                          ? (user) =>
+                              void navigate({
+                                search: { tab: 'points' },
+                                state: {
+                                  operationAccount: { operator: uid, user },
+                                },
+                              })
+                          : undefined
                       }
                     />
                   )}

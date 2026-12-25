@@ -70,9 +70,9 @@ func TestCanvasShopCards(t *testing.T) {
 		name                                       string
 		paid, gift, total, price, original, saving int64
 	}{
-		{"重度创作", 90000, 90000, 180000, 5999, 11999, 6000}, {"无忧创作", 225000, 225000, 450000, 14999, 29999, 15000},
 		{"轻量尝鲜", 7500, 3750, 11250, 499, 749, 250}, {"日常创作", 15000, 7500, 22500, 999, 1499, 500},
 		{"项目启动", 30000, 15000, 45000, 1999, 2999, 1000}, {"高频创作", 45000, 22500, 67500, 2999, 4499, 1500},
+		{"重度创作", 90000, 90000, 180000, 5999, 11999, 6000}, {"无忧创作", 225000, 225000, 450000, 14999, 29999, 15000},
 	} {
 		p := catalog.Items[i]
 		assert.Equal(t, want.name, p.Name)
@@ -94,7 +94,7 @@ func TestCanvasShopCards(t *testing.T) {
 		assert.Equal(t, []int64{5, 8, 11, 20, 30}[i%5], p.Concurrency)
 		assert.Equal(t, []int64{10, 20, 30, 50, 60}[i%5], p.StorageGB)
 		assert.Equal(t, []string{"year", "quarter", "month"}[i/5], p.Cycle)
-		assert.Equal(t, []int{365, 92, 31}[i/5], p.Days)
+		assert.Equal(t, []int{372, 93, 31}[i/5], p.Days)
 		assert.Equal(t, []int64{12, 3, 1}[i/5]*p.PeriodPoints, p.TotalPoints)
 		assert.Equal(t, []int64{want.price * 100, want.original * 100, want.saving * 100, want.monthly * 100}, []int64{p.PriceCents, p.OriginalCents, p.SavingCents, p.MonthlyCents})
 		assert.Equal(t, want.unit, p.UnitPrice)
@@ -105,6 +105,80 @@ func TestCanvasShopCards(t *testing.T) {
 			assert.Equal(t, want.renew*100, *p.RenewCents)
 		}
 	}
+}
+
+// TestCanvasShopLegacyProducts 旧价目可逐周期读取，改名、恢复整档状态并重新发布后保留历史和逐卡审计。
+func TestCanvasShopLegacyProducts(t *testing.T) {
+	store, uid, admin := canvasShopFixture(t)
+	store.Channel = &renewalTestChannel{}
+	ctx := t.Context()
+	legacy := defaultCanvasProducts()
+	renew := int64(1699900)
+	for i, item := range legacy {
+		switch {
+		case item.ID == "heavy":
+			legacy[i].Name = "无忧创作"
+		case item.ID == "standard" && item.Cycle == "month":
+			legacy[i].OffSale = true
+		case item.ID == "supreme" && item.Cycle == "year":
+			legacy[i].RenewCents = &renew
+		}
+	}
+	raw, err := common.Marshal(legacy)
+	require.NoError(t, err)
+	row := CanvasConfig{PointAudit: pointAudit("legacy"), Scope: "products", Revision: 1, Content: string(raw)}
+	require.NoError(t, DB.Create(&row).Error)
+	require.NoError(t, InitCanvasMembership())
+
+	cfg, err := ReadCanvasProducts(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, cfg.Revision)
+	catalog, err := store.ReadCanvasShopCatalog(ctx, uid)
+	require.NoError(t, err)
+	require.Len(t, catalog.Items, 20)
+	selection := CanvasSelection{ID: "standard", Kind: "plan", Cycle: "month", Revision: 1}
+	_, err = store.QuoteCanvasPurchase(ctx, uid, selection)
+	require.ErrorIs(t, err, ErrCanvasNotFound)
+	selection.Cycle = "year"
+	q, err := store.QuoteCanvasPurchase(ctx, uid, selection)
+	require.NoError(t, err)
+	assert.True(t, q.AutoRenew)
+	selection.ID = "supreme"
+	q, err = store.QuoteCanvasPurchase(ctx, uid, selection)
+	require.NoError(t, err)
+	assert.Nil(t, q.Offer.RenewCents)
+	assert.False(t, q.AutoRenew)
+
+	_, err = SaveCanvasProducts(ctx, admin, cfg)
+	require.ErrorIs(t, err, ErrPointInput)
+	for i, p := range cfg.Items {
+		if p.ID == "heavy" {
+			cfg.Items[i].Name = "重度创作"
+		}
+	}
+	_, err = SaveCanvasProducts(ctx, admin, cfg)
+	require.ErrorIs(t, err, ErrPointInput)
+	for i, p := range cfg.Items {
+		if p.ID == "standard" {
+			cfg.Items[i].OffSale = true
+		}
+	}
+	saved, err := SaveCanvasProducts(ctx, admin, cfg)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, saved.Revision)
+	var old CanvasConfig
+	require.NoError(t, DB.First(&old, row.ID).Error)
+	assert.Equal(t, string(raw), old.Content)
+	var removal OperationAudit
+	require.NoError(t, DB.Where("action=? AND object=?", "canvas.products.remove", "canvas/pack/heavy").First(&removal).Error)
+	assert.Contains(t, removal.Previous, "无忧创作")
+	for i, p := range saved.Items {
+		if p.ID == "supreme" && p.Cycle == "year" {
+			saved.Items[i].RenewCents = &renew
+		}
+	}
+	_, err = SaveCanvasProducts(ctx, admin, saved)
+	require.ErrorIs(t, err, ErrPointInput)
 }
 
 // TestCanvasShopConfig 检查增编权限、版本、整档下架、跨周期约束、溢出和普通支付资格。
@@ -136,6 +210,7 @@ func TestCanvasShopConfig(t *testing.T) {
 	for _, i := range []int{6, 11, 16} {
 		p := in.Items[i]
 		p.ID, p.Name, p.Rank = "new_plan", "自定义会员", 6
+		p.Models = []string{"wan3.0-video"}
 		in.Items = append(in.Items, p)
 	}
 	_, err = SaveCanvasProducts(ctx, admin, CanvasProducts{Items: in.Items[:24]})
@@ -200,7 +275,7 @@ func TestCanvasShopPayment(t *testing.T) {
 	in.PayableCents--
 	cfg, err := ReadCanvasProducts(ctx)
 	require.NoError(t, err)
-	cfg.Items[2].PriceCents, cfg.Items[2].BonusPoints, cfg.Items[2].ValidYears = 55000, 0, 1
+	cfg.Items[0].PriceCents, cfg.Items[0].BonusPoints, cfg.Items[0].ValidYears = 55000, 0, 1
 	_, err = SaveCanvasProducts(ctx, admin, cfg)
 	require.NoError(t, err)
 	replay, err := s.CreateOrder(ctx, uid, "buy", in)
@@ -261,6 +336,7 @@ func TestCanvasShopPayment(t *testing.T) {
 // TestCanvasShopRecovery 付款后故障不落半笔账，重启可履约一次，会员解约不丢失已购权益。
 func TestCanvasShopRecovery(t *testing.T) {
 	s, uid, admin := canvasShopFixture(t)
+	s.Channel = &renewalTestChannel{facts: make(map[string]CanvasPaymentFact)}
 	ctx := t.Context()
 	in := CanvasCheckout{CanvasSelection: CanvasSelection{ID: "advanced", Kind: "plan", Cycle: "month"}, Method: "test_scan", PayableCents: 19900}
 	// 待支付的充值卡不能占用会员名额，反向也不互相阻塞。
