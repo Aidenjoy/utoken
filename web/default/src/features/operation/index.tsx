@@ -183,7 +183,15 @@ function OperationWorkspace({
         applySystemTitle(data.Name)
         await client.invalidateQueries({ queryKey: ['status'], exact: true })
       } else {
-        await refresh()
+        const updates = [refresh()]
+        // 以确认单提交的目标账号为准，手输本人 ID 调账也要同步更新顶栏和明细。
+        if (action.startsWith(`/api/operation/points/${uid}/`)) {
+          updates.push(
+            client.invalidateQueries({ queryKey: ['canvas', uid] }),
+            client.invalidateQueries({ queryKey: ['rewards', uid] })
+          )
+        }
+        await Promise.all(updates)
         markSaved((v) => v + 1)
       }
       setReview(undefined)

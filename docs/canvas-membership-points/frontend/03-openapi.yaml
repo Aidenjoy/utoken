@@ -208,7 +208,7 @@ paths:
       - 身份与积分
       summary: 【已开发，可联调】面板与客服
       operationId: getApiCanvasPoints
-      description: U01–03、08、09、14、18。登录、履约、改序、取消续费和扣退终态后重读。 仅新来源可用分，不含冻结、旧钱包或未知批次。失效时刻不含在有效期内。非会员和已过期用户并发取当前配置，默认 4。
+      description: U01–03、08、09、14、18。登录、履约、调账、改序、取消续费和扣退终态后重读。可用积分含免费领取、会员、充值和人工发放，排除冻结、过期及来源未经确认的批次。人工发放余额大于零或已保存四项顺序时，order 返回四项。其他情况下 order 返回三项，省略的 admin 排在最后。失效时刻不含在有效期内。非会员和已过期用户并发取当前配置，默认 4。
       parameters: []
       responses:
         '400':
@@ -275,6 +275,7 @@ paths:
                         free: '100'
                         member: '0'
                         recharge: '0'
+                        admin: '0'
                       membership:
                         status: none
                         plan_id: ''
@@ -304,6 +305,7 @@ paths:
                         free: '100'
                         member: '1500'
                         recharge: '0'
+                        admin: '0'
                       membership:
                         status: active
                         plan_id: standard
@@ -333,6 +335,7 @@ paths:
                         free: '0'
                         member: '0'
                         recharge: '0'
+                        admin: '0'
                       membership:
                         status: none
                         plan_id: ''
@@ -362,6 +365,7 @@ paths:
                         free: '100'
                         member: '1500'
                         recharge: '11250'
+                        admin: '0'
                       membership:
                         status: active
                         plan_id: standard
@@ -391,6 +395,7 @@ paths:
                         free: '100'
                         member: '4600'
                         recharge: '11250'
+                        admin: '0'
                       membership:
                         status: active
                         plan_id: advanced
@@ -420,6 +425,7 @@ paths:
                         free: '100'
                         member: '16300'
                         recharge: '11250'
+                        admin: '0'
                       membership:
                         status: active
                         plan_id: pro
@@ -449,6 +455,7 @@ paths:
                         free: '100'
                         member: '32800'
                         recharge: '11250'
+                        admin: '0'
                       membership:
                         status: active
                         plan_id: deluxe
@@ -478,6 +485,7 @@ paths:
                         free: '100'
                         member: '92000'
                         recharge: '11250'
+                        admin: '0'
                       membership:
                         status: active
                         plan_id: supreme
@@ -507,6 +515,7 @@ paths:
                         free: '0'
                         member: '0'
                         recharge: '0'
+                        admin: '0'
                       membership:
                         status: expired
                         plan_id: standard
@@ -536,6 +545,7 @@ paths:
                         free: '100'
                         member: '0'
                         recharge: '11250'
+                        admin: '0'
                       membership:
                         status: none
                         plan_id: ''
@@ -645,7 +655,8 @@ paths:
           - login
           - member
           - recharge
-          description: 注册、登录、会员、超市
+          - admin
+          description: 注册、登录、会员、超市、人工发放
         description: 只限 expired，其余页勿传
         required: false
         in: query
@@ -790,7 +801,7 @@ paths:
       - 身份与积分
       summary: 【已开发，可联调】按筛选下载
       operationId: getApiCanvasPointsExport
-      description: U07。三页签均按当前筛选导出全部，不改变列表。 同一分类与筛选的完整 CSV，移除分页，文件名 points-{tab}.csv。失败返回 JSON。获取按到账，消费按发生，过期按到期时间筛选。
+      description: U07。三页签均按当前筛选导出全部，不改变列表。 同一分类与筛选的完整 CSV，移除分页，文件名 points-{tab}.csv。永久有效的批次在到期时间列显示“永久”。失败返回 JSON。获取按到账，消费按发生，过期按到期时间筛选。
       parameters:
       - name: tab
         schema:
@@ -851,7 +862,8 @@ paths:
           - login
           - member
           - recharge
-          description: 注册、登录、会员、超市
+          - admin
+          description: 注册、登录、会员、超市、人工发放
         description: 只限 expired，其余页勿传
         required: false
         in: query
@@ -913,7 +925,7 @@ paths:
       - 身份与积分
       summary: 【已开发，可联调】排序与重置
       operationId: putApiCanvasPointsOrder
-      description: U08。保存失败回退原顺序，成功重读面板。 按完整顺序覆盖。相同顺序幂等，恢复时发送默认数组。仅影响后续任务。
+      description: U08。默认依次扣 free、member、recharge、admin。提交四项的任意完整排列，每项仅限一次。兼容只含 free、member、recharge 的完整排列，省略的 admin 排在最后。仅影响后续任务。保存失败回退原顺序，成功重读面板。
       parameters:
       - name: X-Operation
         schema:
@@ -986,6 +998,7 @@ paths:
                     data:
                       order:
                       - recharge
+                      - admin
                       - member
                       - free
                 default:
@@ -997,6 +1010,7 @@ paths:
                       - free
                       - member
                       - recharge
+                      - admin
       requestBody:
         required: true
         content:
@@ -1010,10 +1024,12 @@ paths:
                   - free
                   - member
                   - recharge
+                  - admin
               custom:
                 value:
                   order:
                   - recharge
+                  - admin
                   - member
                   - free
       x-frontend-task: U08
@@ -9877,22 +9893,30 @@ components:
           properties:
             language:
               type: string
+    PointOrder:
+      description: 四类积分的完整消费顺序。兼容不含 admin 的三项顺序，此时人工发放积分排在最后。
+      oneOf:
+      - type: array
+        items:
+          type: string
+          enum: [free, member, recharge, admin]
+        uniqueItems: true
+        minItems: 4
+        maxItems: 4
+      - type: array
+        items:
+          type: string
+          enum: [free, member, recharge]
+        uniqueItems: true
+        minItems: 3
+        maxItems: 3
     Preference:
       type: object
       required:
       - order
       properties:
         order:
-          type: array
-          items:
-            type: string
-            enum:
-            - free
-            - member
-            - recharge
-          uniqueItems: true
-          minItems: 3
-          maxItems: 3
+          $ref: '#/components/schemas/PointOrder'
     Membership:
       type: object
       required:
@@ -9950,10 +9974,11 @@ components:
       - free
       - member
       - recharge
+      - admin
       properties:
         total:
           type: string
-          description: 三类可用余额之和
+          description: 四类可用余额之和（free + member + recharge + admin）
           pattern: ^[0-9]+$
         free:
           type: string
@@ -9966,6 +9991,10 @@ components:
         recharge:
           type: string
           description: 超市充值含赠
+          pattern: ^[0-9]+$
+        admin:
+          type: string
+          description: 人工发放积分，按免费积分单价抵扣。仅计入有后台成功发放凭证的人工批次，先用限时积分，永久积分最后用。
           pattern: ^[0-9]+$
     Support:
       type: object
@@ -9998,16 +10027,7 @@ components:
         support:
           $ref: '#/components/schemas/Support'
         order:
-          type: array
-          items:
-            type: string
-            enum:
-            - free
-            - member
-            - recharge
-          uniqueItems: true
-          minItems: 3
-          maxItems: 3
+          $ref: '#/components/schemas/PointOrder'
         zone:
           type: string
         server_time:
@@ -10020,7 +10040,6 @@ components:
       - id
       - time
       - batch_id
-      - expires_at
       - points
       - source
       - detail
@@ -10037,7 +10056,7 @@ components:
         expires_at:
           type: integer
           format: int64
-          description: Unix 秒
+          description: 到期 Unix 秒，永久有效时省略
         points:
           type: string
           description: 整数积分字符串
@@ -10049,6 +10068,7 @@ components:
           - login
           - member
           - recharge
+          - admin
         detail:
           type: string
         effective_at:
@@ -10064,7 +10084,6 @@ components:
       - id
       - time
       - batch_id
-      - expires_at
       - points
       - action
       - task_type
@@ -10086,7 +10105,7 @@ components:
         expires_at:
           type: integer
           format: int64
-          description: Unix 秒
+          description: 到期 Unix 秒，永久有效时省略
         points:
           type: string
           description: 正数，方向读取 action
@@ -11142,7 +11161,8 @@ components:
           - login
           - member
           - recharge
-          description: 注册、登录、会员、超市
+          - admin
+          description: 注册、登录、会员、超市、人工发放
         detail:
           type: string
           description: 原始获取详情

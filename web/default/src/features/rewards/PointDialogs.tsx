@@ -89,7 +89,10 @@ export function OrderDialog({
   const names = usePointLabels()
   const client = useQueryClient()
   const uid = useAuthStore((s) => s.auth.user?.id)
-  const [order, setOrder] = useState<Category[]>(panel.order)
+  // 旧账户只保存三项，也允许用户在首次收到人工积分前设置它的扣费位置。
+  const [order, setOrder] = useState<Category[]>(() =>
+    panel.order.includes('admin') ? panel.order : [...panel.order, 'admin']
+  )
   const [editing, edit] = useState(false)
   const notes = {
     free: t(
@@ -97,6 +100,9 @@ export function OrderDialog({
     ),
     member: t('Membership points expire 31 days after each grant.'),
     recharge: t('Each top-up has its own expiry date.'),
+    admin: t(
+      'Points use the free rate and expire on the date set by the admin, if any.'
+    ),
   }
   const save = useMutation({
     mutationFn: async () => {
@@ -130,7 +136,7 @@ export function OrderDialog({
         if (!open && !save.isPending) onClose()
       }}
     >
-      <DialogContent className='max-h-[90dvh] overflow-y-auto'>
+      <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-lg'>
         <DialogHeader>
           <div className='flex flex-wrap items-center justify-between gap-1 pe-7'>
             <DialogTitle>{t('Point usage order')}</DialogTitle>

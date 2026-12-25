@@ -17,17 +17,21 @@ import (
 )
 
 var (
-	canvasSources      = []string{"register", "login", "member", "recharge"}
-	canvasTaskTypes    = []string{"image", "video", "text", "audio", "batch"}
-	canvasDefaultOrder = []string{"free", "member", "recharge"}
+	// 画布直接发放的来源与运营调账分开校验，避免影响原账本的人工扣减和退回。
+	canvasSources   = []string{"register", "login", "member", "recharge"}
+	canvasTaskTypes = []string{"image", "video", "text", "audio", "batch"}
+	canvasBaseOrder = []string{"free", "member", "recharge"}
 )
 
-// CanvasBalance 仅投影画布来源批次的可用余量。旧活动、人工与历史充值仍留在原钱包。
+const manualBatchSource = "COALESCE(b.source, '') IN ('', 'manual')"
+
+// CanvasBalance 按四类可消费批次汇总可用余量，人工发放不重复计入免费领取。
 type CanvasBalance struct {
 	Total    int64 `json:"total,string"`
 	Free     int64 `json:"free,string"`
 	Member   int64 `json:"member,string"`
 	Recharge int64 `json:"recharge,string"`
+	Admin    int64 `json:"admin,string"`
 }
 
 // legacyPointBatches 统一旧钱包展示、报价和冻结的可用范围，保留无来源的历史批次。
@@ -36,20 +40,61 @@ func legacyPointBatches(tx *gorm.DB, uid int) *gorm.DB {
 		Where("(expires_at = 0 OR expires_at > ?) AND (source IS NULL OR source NOT IN ?)", tx.NowFunc().Unix(), canvasSources)
 }
 
-// canvasOrder 返回账户自定义顺序，空值兼容旧账户。
-func (a *PointAccount) canvasOrder() []string {
-	if a.CanvasOrder == "" {
-		return slices.Clone(canvasDefaultOrder)
+// canvasPointScope 按批次别名 b 统一面板、消费和明细范围。早期无来源的批次也必须有同一用户的发放凭证。
+func canvasPointScope(tx *gorm.DB, uid int) *gorm.DB {
+	// manual 也是通用账本的默认来源，只有后台调账会在同一事务写入对应的成功审计。
+	requestID := "'point:' || b.point_record_id"
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		requestID = "CONCAT('point:', b.point_record_id)"
 	}
-	return strings.Split(a.CanvasOrder, ",")
+	grant := tx.Session(&gorm.Session{NewDB: true}).Model(&OperationAudit{}).Select("1").
+		Where("request_id = "+requestID).
+		Where("object = ? AND action = ? AND result = ? AND deleted = 0", fmt.Sprint("user/", uid), "grant", "success")
+	return tx.Where("b.user_id = ? AND b.deleted = 0", uid).
+		Where("(b.source IN ? OR ("+manualBatchSource+" AND EXISTS (?)))", canvasSources, grant)
 }
 
-// canvasCategory 只归类画布明确写入的来源，不依据金额或有效期猜测旧批次用途。
+// canvasPointSource 仅归一化已经过 canvasPointScope 核验的来源，保留数据库中的原始批次。
+func canvasPointSource(source string) string {
+	if source == "" || source == "manual" {
+		return "admin"
+	}
+	return source
+}
+
+// availableCanvasBatches 按统一时点读取有效余额，只有核实过的人工发放允许永久有效。
+func availableCanvasBatches(tx *gorm.DB, uid int, now int64) ([]PointBatch, error) {
+	var batches []PointBatch
+	err := canvasPointScope(tx.Table("point_batch_info AS b"), uid).
+		Where("b.remaining > 0 AND (b.expires_at > ? OR (b.expires_at = 0 AND "+manualBatchSource+"))", now).
+		Find(&batches).Error
+	if err != nil {
+		return nil, err
+	}
+	for i := range batches {
+		batches[i].Source = canvasPointSource(batches[i].Source)
+	}
+	return batches, nil
+}
+
+// canvasOrder 保留已保存的顺序。三项旧偏好在使用人工积分时自动将其放在最后。
+func (a *PointAccount) canvasOrder(includeAdmin bool) []string {
+	order := slices.Clone(canvasBaseOrder)
+	if a.CanvasOrder != "" {
+		order = strings.Split(a.CanvasOrder, ",")
+	}
+	if includeAdmin && !slices.Contains(order, "admin") {
+		order = append(order, "admin")
+	}
+	return order
+}
+
+// canvasCategory 将已核验的批次映射到消费顺序中的四类积分。
 func (b PointBatch) canvasCategory() string {
 	switch b.Source {
 	case "register", "login":
 		return "free"
-	case "member", "recharge":
+	case "member", "recharge", "admin":
 		return b.Source
 	}
 	return ""
@@ -63,14 +108,13 @@ func canvasModelBatches(batches []PointBatch, model string) []PointBatch {
 	})
 }
 
-// canvasBatches 与实际扣减共用账户锁和分配规则。同一到期自然日优先使用更早到账的批次。
+// canvasBatches 在账户锁内按偏好排序，永久批次排在同类限时批次之后。
 func (a *PointAccount) canvasBatches(tx *gorm.DB, now int64) ([]PointBatch, error) {
-	var batches []PointBatch
-	err := lockForUpdate(tx).Where("user_id=? AND deleted=0 AND source IN ? AND remaining>0 AND expires_at>?", a.UserID, canvasSources, now).Find(&batches).Error
+	batches, err := availableCanvasBatches(lockForUpdate(tx), a.UserID, now)
 	if err != nil {
 		return nil, err
 	}
-	order := a.canvasOrder()
+	order := a.canvasOrder(true)
 	slices.SortFunc(batches, func(x, y PointBatch) int {
 		if d := cmp.Compare(slices.Index(order, x.canvasCategory()), slices.Index(order, y.canvasCategory())); d != 0 {
 			return d
@@ -82,6 +126,13 @@ func (a *PointAccount) canvasBatches(tx *gorm.DB, now int64) ([]PointBatch, erro
 			if y.Source == "login" {
 				return 1
 			}
+		}
+		if x.ExpiresAt != y.ExpiresAt && (x.ExpiresAt == 0 || y.ExpiresAt == 0) {
+			return cmp.Compare(y.ExpiresAt, x.ExpiresAt)
+		}
+		// 人工调账可以指定到分钟，其余批次保留原有的同日到账顺序。
+		if x.Source == "admin" && x.ExpiresAt != y.ExpiresAt {
+			return cmp.Compare(x.ExpiresAt, y.ExpiresAt)
 		}
 		if d := cmp.Compare((x.ExpiresAt+8*3600)/86400, (y.ExpiresAt+8*3600)/86400); d != 0 {
 			return d
@@ -140,8 +191,8 @@ func CanvasBalanceFor(ctx context.Context, uid int) (CanvasBalance, []string, er
 			return b, nil, err
 		}
 	}
-	var batches []PointBatch
-	if err := db.Select("source", "remaining").Where("user_id=? AND deleted=0 AND source IN ? AND remaining>0 AND expires_at>?", uid, canvasSources, db.NowFunc().Unix()).Find(&batches).Error; err != nil {
+	batches, err := availableCanvasBatches(db.Select("source", "remaining"), uid, db.NowFunc().Unix())
+	if err != nil {
 		return b, nil, err
 	}
 	for _, batch := range batches {
@@ -155,20 +206,26 @@ func CanvasBalanceFor(ctx context.Context, uid int) (CanvasBalance, []string, er
 			b.Member += batch.Remaining
 		case "recharge":
 			b.Recharge += batch.Remaining
+		case "admin":
+			b.Admin += batch.Remaining
 		default:
 			return CanvasBalance{}, nil, ErrDatabase
 		}
 		b.Total += batch.Remaining
 	}
-	return b, account.canvasOrder(), nil
+	return b, account.canvasOrder(b.Admin > 0), nil
 }
 
-// SetCanvasOrder 用完整排列覆盖本人后续扣款顺序，幂等重试不更改已冻结流水。
+// SetCanvasOrder 保存本人后续扣款顺序，兼容旧客户端提交的三项排列，已冻结的流水不受影响。
 func SetCanvasOrder(ctx context.Context, uid int, order []string) error {
-	if len(order) != len(canvasDefaultOrder) {
+	expected := len(canvasBaseOrder)
+	if slices.Contains(order, "admin") {
+		expected++
+	}
+	if len(order) != expected {
 		return ErrPointInput
 	}
-	for _, category := range canvasDefaultOrder {
+	for _, category := range canvasBaseOrder {
 		if !slices.Contains(order, category) {
 			return ErrPointInput
 		}

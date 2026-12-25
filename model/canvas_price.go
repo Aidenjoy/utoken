@@ -327,7 +327,7 @@ func (e CanvasEstimate) billingAmount() string {
 	return e.Amount
 }
 
-// canvasUnitPrice 高精度商品与升档使用原始分数单价，历史批次沿用收款分与含赠总分。
+// canvasUnitPrice 人工发放与免费领取共用免费单价，购买批次按原成交快照换算。
 func canvasUnitPrice(batch PointBatch, freePrice string) (*big.Rat, error) {
 	if batch.PriceRatio != "" {
 		if (batch.Source != "member" && batch.Source != "recharge") || batch.PriceCents != 0 || batch.PricePoints != 0 ||
@@ -342,7 +342,7 @@ func canvasUnitPrice(batch PointBatch, freePrice string) (*big.Rat, error) {
 		return unit, nil
 	}
 	switch batch.Source {
-	case "register", "login":
+	case "register", "login", "admin":
 		return canvasMoney(freePrice, true)
 	case "member", "recharge":
 		if batch.PriceCents > 0 && batch.PricePoints > 0 {

@@ -84,7 +84,7 @@ func canvasDecode(c *gin.Context, v any) bool {
 	return true
 }
 
-// CanvasPanel 汇总本人三类可用积分、消费顺序、订阅权益及当前公开客服信息。
+// CanvasPanel 汇总本人四类可用积分、消费顺序、订阅权益及当前公开客服信息。
 func CanvasPanel(c *gin.Context) {
 	ctx, uid := c.Request.Context(), c.GetInt("id")
 	membership, err := model.ReadCanvasMembership(ctx, uid)
@@ -253,16 +253,20 @@ func CanvasDetails(export bool) gin.HandlerFunc {
 		}
 		for _, r := range rows {
 			var row []string
+			expiry := timestamp(r.ExpiresAt)
+			if r.ExpiresAt == 0 {
+				expiry = "永久"
+			}
 			switch q.Tab {
 			case "earned":
 				if r.Source == "login" && r.ExpiresAt > 0 {
-					r.ExpiresAt--
+					expiry = timestamp(r.ExpiresAt - 1)
 				}
-				row = []string{timestamp(r.Time), r.Source, r.Detail, timestamp(r.EffectiveAt), timestamp(r.ExpiresAt), r.Points}
+				row = []string{timestamp(r.Time), r.Source, r.Detail, timestamp(r.EffectiveAt), expiry, r.Points}
 			case "expired":
 				row = []string{timestamp(r.Time), r.Source, r.Detail, timestamp(r.EffectiveAt), r.OriginalPoints, r.Points, r.BatchID}
 			case "spent":
-				row = []string{timestamp(r.Time), r.TaskType, r.Project, r.Detail, r.TaskID, r.Points, r.Model, r.Action, r.RecordID, r.OriginalID, r.BatchID, timestamp(r.ExpiresAt)}
+				row = []string{timestamp(r.Time), r.TaskType, r.Project, r.Detail, r.TaskID, r.Points, r.Model, r.Action, r.RecordID, r.OriginalID, r.BatchID, expiry}
 			}
 			for j, v := range row {
 				// 项目名等自由文本不能让电子表格把一行解析成公式。

@@ -17,7 +17,7 @@ export type CanvasMembership = {
   models: string[]
 }
 
-export const defaultOrder = ['free', 'member', 'recharge'] as const
+export const defaultOrder = ['free', 'member', 'recharge', 'admin'] as const
 export type Category = (typeof defaultOrder)[number]
 export type CanvasPanel = {
   balance: Record<Category | 'total', string>
@@ -60,11 +60,13 @@ export function formatPoints(value?: string) {
   return value ? BigInt(value).toLocaleString() : '—'
 }
 
+// 顶栏、明细和扣费顺序共用四类积分名称，人工发放与免费领取分别展示。
 export function usePointLabels() {
   const { t } = useTranslation()
   return {
     free: t('Free points'),
     member: t('Membership points'),
     recharge: t('General top-up points'),
+    admin: t('Admin-granted points'),
   }
 }

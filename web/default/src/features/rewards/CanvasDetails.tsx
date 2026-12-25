@@ -25,7 +25,6 @@ import { formatCanvasYuan } from '@/lib/canvas-money'
 import { readBusiness } from '@/lib/operation-client'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { useRewards, type Wallet } from './api'
 import {
   canvasTime,
   defaultOrder,
@@ -207,6 +206,7 @@ function Records({ tab }: { tab: Tab }) {
     register: t('Registration gift'),
     member: t('Membership'),
     recharge: t('Points top-up'),
+    admin: t('Admin-granted points'),
   }
   const tasks: Record<string, string> = {
     image: t('Image generation'),
@@ -354,6 +354,13 @@ function Records({ tab }: { tab: Tab }) {
             <tbody className='divide-y max-lg:block'>
               {data.items?.map((d) => {
                 const id = d.task_id ?? ''
+                const expiresAt =
+                  d.source === 'login' && d.expires_at
+                    ? d.expires_at - 1
+                    : d.expires_at
+                const expiry = expiresAt
+                  ? canvasTime(expiresAt)
+                  : t('Ops permanent')
                 const cells = spent
                   ? [
                       canvasTime(d.time),
@@ -381,15 +388,10 @@ function Records({ tab }: { tab: Tab }) {
                   : [
                       canvasTime(d.time),
                       sources[d.source ?? ''] || d.source,
-                      d.detail,
+                      d.detail ||
+                        (d.source === 'admin' && t('Manual adjustment')),
                       canvasTime(d.effective_at),
-                      expired
-                        ? formatPoints(d.original_points)
-                        : canvasTime(
-                            d.source === 'login' && d.expires_at
-                              ? d.expires_at - 1
-                              : d.expires_at
-                          ),
+                      expired ? formatPoints(d.original_points) : expiry,
                       formatPoints(d.points),
                     ]
                 return (
@@ -413,7 +415,7 @@ function Records({ tab }: { tab: Tab }) {
                           )}
                           {spent && i === 3 && (
                             <p className='text-muted-foreground mt-1 text-xs'>
-                              {t('Expires at')} · {canvasTime(d.expires_at)}
+                              {t('Expires at')} · {expiry}
                             </p>
                           )}
                           {spent && i === 4 && (
@@ -473,14 +475,13 @@ function Records({ tab }: { tab: Tab }) {
   )
 }
 
-// 三类金额来自同一次快照，原活动及尚未归类的账户记录继续走原账本。
+// 四类积分来自同一次快照。人工发放与原账本共用批次，避免在这里重复展示余额。
 export function CanvasDetails() {
   const { t } = useTranslation()
   const [tab, setTab] = useState<Tab>('earned')
   const [dialog, setDialog] = useState<'support' | 'order'>()
   const { data: panel, isError, refetch } = useCanvasPanel()
   const names = usePointLabels()
-  const { data: wallet } = useRewards<Wallet>('wallet')
   const titles = {
     earned: t('Received'),
     spent: t('Spent'),
@@ -496,12 +497,6 @@ export function CanvasDetails() {
             to='/rewards'
             search={{ tab: 'ledger' }}
           >
-            {wallet?.LegacyBalance && wallet.LegacyBalance !== '0' && (
-              <>
-                {t('Previous account points')}{' '}
-                {formatPoints(wallet.LegacyBalance)} ·{' '}
-              </>
-            )}
             {t('All balances and account history')} →
           </Link>
         </div>
@@ -528,9 +523,9 @@ export function CanvasDetails() {
                 </Button>
               </div>
             </div>
-            <dl className='grid grid-cols-2 gap-5 pt-5 sm:grid-cols-4'>
+            <dl className='grid grid-cols-2 gap-5 pt-5 sm:grid-cols-5'>
               {(['total', ...defaultOrder] as const).map((k) => (
-                <div key={k}>
+                <div key={k} className='min-w-0 first:max-sm:col-span-2'>
                   <dt className='text-muted-foreground text-sm'>
                     {k === 'total' ? t('Available points') : names[k]}
                   </dt>

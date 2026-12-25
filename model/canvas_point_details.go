@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/QuantumNous/new-api/common"
 )
 
 // CanvasDetailQuery 限定本人流水，左闭右开 Unix 秒区间，PageSize 为 0 时导出全量。
@@ -40,7 +42,7 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 	if uid <= 0 || q.From < 0 || q.Until < 0 || q.Until != 0 && q.Until <= q.From ||
 		q.PageSize < 0 || q.PageSize > 100 || q.PageSize > 0 && (q.Page < 1 || q.Page-1 > math.MaxInt/q.PageSize) ||
 		q.Tab != "earned" && q.Tab != "spent" && q.Tab != "expired" || q.Tab != "spent" && (q.TaskType != "" || q.Model != "") ||
-		q.Source != "" && (q.Tab != "expired" || !slices.Contains(canvasSources, q.Source)) ||
+		q.Source != "" && (q.Tab != "expired" || q.Source != "admin" && !slices.Contains(canvasSources, q.Source)) ||
 		q.TaskType != "" && !slices.Contains(canvasTaskTypes, q.TaskType) || len(q.Model) > 256 {
 		return nil, 0, ErrPointInput
 	}
@@ -48,7 +50,8 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 	query := DB.WithContext(ctx).Table("point_record AS r").
 		Joins("JOIN point_flow AS f ON f.point_record_id = r.id").
 		Joins("JOIN point_batch_info AS b ON b.id = f.point_batch_id AND b.user_id = r.user_id").
-		Where("r.user_id = ? AND r.deleted = 0 AND b.deleted = 0 AND f.deleted = 0 AND b.source IN ?", uid, canvasSources)
+		Where("r.user_id = ? AND r.deleted = 0 AND f.deleted = 0", uid)
+	query = canvasPointScope(query, uid)
 	columns := "f.id, f.point_batch_id, f.point_record_id, f.delta, f.expired_return, b.expires_at, b.source, r.create_time, r.action, r.debit_record_id, r.task_id, r.task_type, r.project, r.model, r.detail"
 	switch q.Tab {
 	case "earned":
@@ -63,7 +66,9 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 		columns = "f.id, f.point_batch_id, f.delta, f.expired_return, b.expires_at, b.source, g.create_time, g.detail, g.amount"
 		query = query.Joins("JOIN point_record AS g ON g.id = b.point_record_id AND g.user_id = b.user_id").
 			Where("g.action = ? AND g.deleted = 0 AND b.expires_at > 0 AND (r.action = ? OR f.expired_return > 0)", "grant", "expire")
-		if q.Source != "" {
+		if q.Source == "admin" {
+			query = query.Where(manualBatchSource)
+		} else if q.Source != "" {
 			query = query.Where("b.source = ?", q.Source)
 		}
 		if q.From > 0 {
@@ -80,11 +85,16 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 	if q.Model != "" {
 		query = query.Where("r.model = ?", q.Model)
 	}
+	// SQLite 的历史人工发放按本地偏移存为文本，和 UTC 赠礼混排、筛选前需统一时区。
+	createdAt, bound := "r.create_time", "?"
+	if q.Tab == "earned" && common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		createdAt, bound = "datetime(r.create_time)", "datetime(?)"
+	}
 	if q.Tab != "expired" && q.From > 0 {
-		query = query.Where("r.create_time >= ?", time.Unix(q.From, 0).UTC())
+		query = query.Where(createdAt+" >= "+bound, time.Unix(q.From, 0).UTC())
 	}
 	if q.Tab != "expired" && q.Until > 0 {
-		query = query.Where("r.create_time < ?", time.Unix(q.Until, 0).UTC())
+		query = query.Where(createdAt+" < "+bound, time.Unix(q.Until, 0).UTC())
 	}
 	var count int64
 	if err := query.Count(&count).Error; err != nil {
@@ -100,7 +110,7 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 		CreateTime                                                                              time.Time
 	}
 	if q.Tab != "expired" {
-		query = query.Order("r.create_time DESC, r.id DESC, f.id")
+		query = query.Order(createdAt + " DESC, r.id DESC, f.id")
 	}
 	err := query.Select(columns).Scan(&rows).Error
 	if err != nil {
@@ -112,10 +122,10 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 		points := row.Delta
 		switch q.Tab {
 		case "earned":
-			d.Source, d.EffectiveAt = row.Source, d.Time
+			d.Source, d.EffectiveAt = canvasPointSource(row.Source), d.Time
 		case "expired":
 			// 本次到期清零和已过期的原批退回各占一条分录，不能重复统计整笔到账。
-			d.Source, d.EffectiveAt, d.Time, d.ExpiresAt = row.Source, d.Time, row.ExpiresAt, 0
+			d.Source, d.EffectiveAt, d.Time, d.ExpiresAt = canvasPointSource(row.Source), d.Time, row.ExpiresAt, 0
 			d.OriginalPoints = strconv.FormatInt(row.Amount, 10)
 			points = row.ExpiredReturn - row.Delta
 		case "spent":

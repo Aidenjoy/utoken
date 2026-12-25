@@ -8,8 +8,8 @@
 | GET /api/points/history | 登录 | 本人汇总流水 |
 | GET /api/operation/points/:user | 运营、管理员、超管 | 指定用户余额 |
 | GET /api/operation/points/:user/history | 同上 | 指定用户汇总流水 |
-| POST /api/operation/points/:user/grant | 管理员、超管 | 发放 |
-| POST /api/operation/points/:user/debit | 管理员、超管 | 人工扣减旧钱包积分 |
+| POST /api/operation/points/:user/grant | 管理员、超管 | 发放人工积分，画布按免费单价扣费，默认最后使用 |
+| POST /api/operation/points/:user/debit | 管理员、超管 | 扣减人工发放等原账本可扣批次，不扣注册、登录、会员和积分超市批次 |
 | POST /api/operation/points/:user/refund | 管理员、超管 | 按扣减单一次退回 |
 
 请求为 application/json，示例依次为发放、扣减、退回。退回使用扣减响应中的 entry.id。

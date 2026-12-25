@@ -109,7 +109,7 @@ type canvasTerms struct {
 	FreezeRecordID int64
 }
 
-// profit 只接受可信对账来源提供的渠道实收元数。未回传实收时不以零代替。
+// profit 按实际使用的付费批次核算收入，免费领取和人工发放的折算价不计入实收。
 func (t canvasTerms) profit(channelPaid string) (string, error) {
 	cost, err := canvasMoney(channelPaid, false)
 	if err != nil {
@@ -135,7 +135,7 @@ func (t canvasTerms) profit(channelPaid string) (string, error) {
 			return "", ErrPointInput
 		}
 		left -= used
-		if part.Source == "register" || part.Source == "login" {
+		if part.Source == "register" || part.Source == "login" || part.Source == "admin" {
 			usedFree = true
 			continue
 		}
