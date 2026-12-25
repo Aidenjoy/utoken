@@ -17,7 +17,13 @@ def tool_env(tmp):
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "TMPDIR": str(tmp),
            "GOWORK": "off", "GOENV": "off", "GOFLAGS": "-mod=readonly -buildvcs=false", "GOTOOLCHAIN": "local",
            "GOPROXY": "off", "GOSUMDB": "off", "CI": "1", "LANG": "en_US.UTF-8", "TZ": "Asia/Shanghai"}
-    cache, mods = subprocess.check_output(["go", "env", "GOCACHE", "GOMODCACHE"], text=True).splitlines()
+    # 查询本机缓存时也禁止自动下载工具链，只有这一步需要原用户的缓存位置。
+    cache_env = dict(env, HOME=str(Path.home()))
+    for name in ("GOCACHE", "GOMODCACHE", "GOPATH", "XDG_CACHE_HOME"):
+        if name in os.environ:
+            cache_env[name] = os.environ[name]
+    cache, mods = subprocess.check_output(["go", "env", "GOCACHE", "GOMODCACHE"],
+                                          env=cache_env, text=True).splitlines()
     env["GOMODCACHE"] = mods
     try:
         with tempfile.TemporaryFile(dir=cache):

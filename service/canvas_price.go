@@ -1,12 +1,14 @@
 package service
 
 import (
+	"encoding/base64"
 	"fmt"
-	"github.com/QuantumNous/new-api/dto"
+	"io"
 	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 )
 
@@ -114,9 +116,13 @@ func CanvasVideoUsage(r model.CompatRequest, raw []byte) *model.CanvasUsage {
 			return nil
 		}
 		usage := &model.CanvasUsage{Output: *result.Duration, Spec: result.Resolution}
+		// 输入秒数只对应提交时的参考视频。缺失或凭空增加的输入均不能作为收费凭据。
 		if result.InputDuration != nil {
 			usage.Input = *result.InputDuration
-		} else if r.CanvasTerms.Data.ReferenceVideo && (r.CanvasTerms.Data.Price.Input != nil || r.CanvasTerms.Data.Price.Mode == "second_io") {
+		}
+		terms := &r.CanvasTerms.Data
+		separateInput := terms.Price.Input != nil || terms.Price.Mode == "second_io"
+		if separateInput && (usage.Input < 0 || !terms.ReferenceVideo && usage.Input != 0 || terms.ReferenceVideo && result.InputDuration == nil) {
 			return nil
 		}
 		return usage
@@ -146,13 +152,31 @@ func CanvasImageCount(raw []byte, requested int64) (int64, error) {
 	}
 	var succeeded int64
 	for _, item := range reply.Data {
-		result := strings.TrimSpace(item.URL) != "" || strings.TrimSpace(item.Base64) != ""
+		link, encoded := strings.TrimSpace(item.URL), strings.TrimSpace(item.Base64)
+		result := link != "" || encoded != ""
 		if result == (item.Error != nil) {
 			return 0, model.ErrCanvasPending
 		}
-		if result {
-			succeeded++
+		if !result {
+			continue
 		}
+		// 只校验返回格式，不请求图片地址。流式校验内嵌数据，避免额外分配整张图片。
+		if channelMediaURL(link, "image", false) {
+			if !strings.HasPrefix(link, "data:") {
+				succeeded++
+				continue
+			}
+			_, encoded, _ = strings.Cut(link, ";base64,")
+		}
+		encoding := base64.StdEncoding
+		if !strings.HasSuffix(encoded, "=") {
+			encoding = base64.RawStdEncoding
+		}
+		decoder := base64.NewDecoder(encoding, strings.NewReader(encoded))
+		if n, err := io.Copy(io.Discard, decoder); err != nil || n == 0 {
+			return 0, model.ErrCanvasPending
+		}
+		succeeded++
 	}
 	return succeeded, nil
 }

@@ -28,8 +28,20 @@ func (p CanvasPrice) pricingMode() string {
 	}
 }
 
+// hasSecondOutputPrice 按秒计费的规格必须有正输出价，零输入价仍表示参考视频免费。
+func (p CanvasPrice) hasSecondOutputPrice() bool {
+	if p.Output == nil {
+		return false
+	}
+	_, err := canvasMoney(*p.Output, true)
+	return err == nil
+}
+
 // validTier 只允许当前模式对应的规格和价格通道。
 func (p CanvasPrice) validTier() bool {
+	if p.Unit == "second" && !p.hasSecondOutputPrice() {
+		return false
+	}
 	switch p.pricingMode() {
 	case "image":
 		return slices.Contains([]string{"", "1.5k", "2k", "3k"}, p.Spec) && p.Output != nil

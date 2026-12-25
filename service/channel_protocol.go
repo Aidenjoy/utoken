@@ -292,6 +292,7 @@ func (p ProtocolInput) channelVideo(model string) (map[string]any, error) {
 	}
 	// 步骤2：只保留一条请求的一组数量和媒体。禁止共享账号下的草稿 ID 或回调地址。
 	req := ChannelVideoRequest{Model: model, canvasLimits: p.CanvasLimits}
+	var durationSet bool
 	var images []string
 	var mode string
 	for key, value := range fields {
@@ -311,6 +312,9 @@ func (p ProtocolInput) channelVideo(model string) (map[string]any, error) {
 			case "mode":
 				mode = s
 			default:
+				if p.CanvasLimits && req.Resolution != "" {
+					return nil, errProtocol
+				}
 				req.Resolution = s
 			}
 		case "n":
@@ -318,9 +322,11 @@ func (p ProtocolInput) channelVideo(model string) (map[string]any, error) {
 				return nil, errProtocol
 			}
 		case "duration", "seconds":
-			if req.Duration != 0 {
+			// 画布允许显式传 0 表示使用默认时长，不能用字段值判重。
+			if durationSet {
 				return nil, errProtocol
 			}
+			durationSet = true
 			req.Duration, err = strconv.Atoi(fmt.Sprint(value))
 			if req.Duration < -1 || !p.CanvasLimits && req.Duration < 1 {
 				return nil, errProtocol

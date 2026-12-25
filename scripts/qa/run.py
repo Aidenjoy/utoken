@@ -136,6 +136,7 @@ def suite(report, tmp, env, installed, dist):
                 assert len(measurements) >= 3 and all(item["renderMs"] <= 2000 for item in measurements)
             complete = report.check("浏览器登录、调序、下载、商品、会员、权限、使用日志", browser)
             report.check("浏览器变更与后台成功审计逐项核对", test.browser_audit, complete)
+            report.check("视频时长与零价校验、异常图片待核和重放", test.meter_evidence)
         report.check("进程重启、迁移重入与跨期清零", lambda: test.recovery(dist), hasattr(test, "interrupted"))
         report.check("账本、流水、批次及订单一致性", test.consistency)
 

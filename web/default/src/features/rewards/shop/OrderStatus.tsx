@@ -84,8 +84,9 @@ export function OrderStatus(props: OrderProps) {
     props.target === undefined ? props.uid : `${props.uid}:for:${props.target}`
   const orderId = reference.orderId
   const pending = 'key' in reference ? reference : undefined
+  const queryKey = ['canvas-order', uid, orderId] as const
   const query = useQuery({
-    queryKey: ['canvas-order', uid, orderId],
+    queryKey,
     enabled: !!orderId,
     queryFn: ({ signal }) =>
       readBusiness<Order>(`${shopBase(props.target)}orders/${orderId}`, {
@@ -119,12 +120,20 @@ export function OrderStatus(props: OrderProps) {
         undefined,
         props.target
       ),
-    onSuccess: () => void query.refetch(),
-    onError: () =>
-      toast.error(t('Cancellation failed. Refresh the order status.')),
+    onSuccess: async (result) => {
+      // 取消接口已返回最新订单。先中止在途查单，避免晚到的待付款快照覆盖终态。
+      await client.cancelQueries({ queryKey, exact: true })
+      client.setQueryData(queryKey, result)
+    },
+    onError: async () => {
+      toast.error(t('Cancellation failed. Refresh the order status.'))
+      // 请求失败时关单结果未知，重新查单结束前不能恢复付款入口。
+      await query.refetch()
+    },
   })
   const order = query.data
   const status = order?.status
+  const busy = props.busy || cancel.isPending
   const { refetch } = query
   const remaining = useCountdown(order, query.dataUpdatedAt, refetch)
   const done =
@@ -172,17 +181,16 @@ export function OrderStatus(props: OrderProps) {
     cancelled: t('Order cancelled'),
   }
   const close = () => {
-    if (props.busy) return
+    if (busy) return
     if (status === 'expired' && order) {
       if (pending) clearPending(uid, pending.key)
       else syncReview(uid, order)
     }
     props.onClose()
   }
-  const canPay =
-    pending &&
-    (!orderId || (status === 'pending' && remaining > 0)) &&
-    !query.isError
+  // 查单失败时 React Query 会保留上次的数据。旧快照只能用于核对商品和金额。
+  const payable =
+    status === 'pending' && remaining > 0 && !query.isError && !cancel.isPending
   const offer = order?.quote.offer
   const method = order?.method ?? pending?.checkout.method
   const amount = order?.quote.payable_cents ?? pending?.checkout.payable_cents
@@ -194,18 +202,20 @@ export function OrderStatus(props: OrderProps) {
       }}
     >
       <DialogContent
-        showCloseButton={!props.busy}
+        showCloseButton={!busy}
         className='max-h-[90dvh] overflow-y-auto sm:max-w-md'
       >
         <DialogHeader>
           <DialogTitle
-            className='flex items-center gap-2 pe-6 leading-snug'
+            className='flex items-center gap-2 pe-6 leading-snug wrap-anywhere'
             aria-live='polite'
           >
             {status === 'fulfilled' && (
               <CircleCheck className='size-5 shrink-0 text-emerald-600' />
             )}
-            {status ? titles[status] : t('Order status')}{' '}
+            {status && (status !== 'pending' || payable)
+              ? titles[status]
+              : t('Order status')}{' '}
             {props.username && ` · ${props.username}`}
           </DialogTitle>
           <DialogDescription className='break-all'>
@@ -216,10 +226,13 @@ export function OrderStatus(props: OrderProps) {
                 )}
           </DialogDescription>
         </DialogHeader>
-        {orderId && query.isPending && (
-          <p role='status'>{t('Checking order…')}</p>
-        )}
-        {orderId && query.isError && (
+        {orderId &&
+          (query.isPending ||
+            cancel.isPending ||
+            (status === 'pending' && remaining === 0 && query.isFetching)) && (
+            <p role='status'>{t('Checking order…')}</p>
+          )}
+        {orderId && query.isError && !cancel.isPending && (
           <p role='alert' className='text-destructive'>
             {t('Could not check the order. Refresh before paying again.')}
           </p>
@@ -233,7 +246,7 @@ export function OrderStatus(props: OrderProps) {
             <strong className='text-xl tabular-nums'>{yuan(amount)}</strong>
           </p>
         )}
-        {status === 'pending' && order?.qr_code && remaining > 0 && (
+        {payable && order?.qr_code && (
           <>
             <div className='mx-auto bg-white p-3'>
               <QRCodeSVG
@@ -262,11 +275,7 @@ export function OrderStatus(props: OrderProps) {
             </p>
           </>
         )}
-        {status === 'pending' &&
-          order?.qr_code &&
-          remaining === 0 &&
-          query.isFetching && <p role='status'>{t('Checking order…')}</p>}
-        {status === 'pending' && !order?.qr_code && (
+        {payable && !order?.qr_code && (
           <>
             <p className='flex flex-wrap items-center justify-between gap-2 border-y py-3'>
               {t('Time left to pay')}{' '}
@@ -342,7 +351,7 @@ export function OrderStatus(props: OrderProps) {
         {props.panel && (!done || status === 'expired') && (
           <Button
             variant='link'
-            className='w-fit px-0'
+            className='w-fit px-0 max-sm:min-h-11'
             onClick={() => setSupport(true)}
           >
             {t('Contact support')}
@@ -354,24 +363,24 @@ export function OrderStatus(props: OrderProps) {
             onClose={() => setSupport(false)}
           />
         )}
-        <DialogFooter className='sm:flex-wrap'>
-          <Button variant='outline' onClick={close} disabled={props.busy}>
+        <DialogFooter className='max-sm:*:min-h-11 sm:flex-wrap'>
+          <Button variant='outline' onClick={close} disabled={busy}>
             {t('Close')}
           </Button>
           {orderId && status !== 'fulfilled' && (
             <Button
               variant='outline'
-              disabled={props.busy || query.isFetching}
+              disabled={busy || query.isFetching}
               onClick={() => void refetch({ cancelRefetch: false })}
             >
               <RefreshCw className={query.isFetching ? 'animate-spin' : ''} />
               {t('Refresh status')}
             </Button>
           )}
-          {order?.can_cancel && status === 'pending' && (
+          {payable && order?.can_cancel && (
             <Button
               variant='outline'
-              disabled={props.busy || cancel.isPending}
+              disabled={busy}
               onClick={() => {
                 if (window.confirm(t('Cancel this order?'))) cancel.mutate()
               }}
@@ -379,11 +388,8 @@ export function OrderStatus(props: OrderProps) {
               {t('Cancel order')}
             </Button>
           )}
-          {canPay && !order?.qr_code && (
-            <Button
-              disabled={props.busy || query.isFetching}
-              onClick={props.onRetry}
-            >
+          {pending && (!orderId || payable) && !order?.qr_code && (
+            <Button disabled={busy || query.isFetching} onClick={props.onRetry}>
               {orderId ? t('Reopen cashier') : t('Retry original order')}
             </Button>
           )}

@@ -218,6 +218,9 @@ func ReadCanvasRates(ctx context.Context) (CanvasRates, error) {
 				break
 			}
 		}
+		if item.Unit == "second" {
+			priced = item.hasSecondOutputPrice()
+		}
 		rates.Items = append(rates.Items, CanvasRate{Tags: item.Tags, BillingMethod: item.BillingMethod, Mode: item.pricingMode(), Priced: priced, Unit: item.Unit, Model: item.Model, Spec: item.Spec, Multiplier: item.Multiplier})
 	}
 	return rates, nil
@@ -259,9 +262,10 @@ func SaveCanvasPricing(ctx context.Context, uid int, p CanvasPricing) (CanvasPri
 			}
 		}
 		if !item.validTier() {
-			// 旧版未保存模式，可原样保留历史规格或重置倍率。新增及改价不能靠省略模式绕过校验。
-			if item.Mode != "" || !slices.ContainsFunc(prior.Items, func(old CanvasPrice) bool {
-				return old.Mode == "" && old.Model == item.Model && old.Spec == item.Spec &&
+			// 历史无模式规格和停用的秒价可以原样保留，不能新增或借改价启用无效档位。
+			if !slices.ContainsFunc(prior.Items, func(old CanvasPrice) bool {
+				return old.Mode == item.Mode && (old.Mode == "" || old.Unit == "second" && !old.hasSecondOutputPrice()) &&
+					old.Model == item.Model && old.Spec == item.Spec &&
 					old.pricingMode() == mode && reflect.DeepEqual(old.columns(), item.columns())
 			}) {
 				return CanvasPricing{}, ErrPointInput
@@ -340,6 +344,10 @@ func (p CanvasPrice) amount(u CanvasUsage) (*big.Rat, error) {
 	case "image":
 		limit = dto.MaxImageN
 	case "second":
+		// 预扣和终态可能命中不同分辨率，历史锁价中的空价或零价也不能结算。
+		if !p.hasSecondOutputPrice() {
+			return nil, ErrCanvasPrice
+		}
 		limit = dto.MaxTaskDurationSeconds
 	}
 	total := new(big.Rat)

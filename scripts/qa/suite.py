@@ -13,7 +13,7 @@ import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from isolated import instance
-from mock.channels import notice
+from mock.channels import notice, sign
 
 POINTS, ADMIN = "/api/canvas/points", "/api/operation/canvas/"
 IMAGE = {"model":"doubao-seedream-5-5", "size":"2K", "prompt":"test", "n":1}
@@ -79,8 +79,8 @@ class Integration:
         report.check("五种计价模式、规格和预扣金额", self.prices)
         report.check("目录与周期默认值", self.catalog)
         image = report.check("双实例重复生成、免费批次与利润", self.image)
-        report.check("管理员日志筛选、只读、禁越权", self.logs, image)
-        pack = report.check("易支付签名、错金额、双实例重复通知", self.pack)
+        report.check("渠道请求号、实收与积分流水对账，管理员日志筛选和只读限制", self.logs, image)
+        pack = report.check("易支付错签、有效签名错金额、双实例并发通知与履约后重放", self.pack)
         report.check("并发消费、同键回放与余额同步", self.concurrent, pack)
         report.check("聊天实际用量与同键重放", self.chat, pack)
         report.check("回查断网、视频实际用量、逆序退差、终态重放", self.video, pack)
@@ -218,9 +218,18 @@ class Integration:
         assert charge["status"]=="settled" and charge["charged_points"]=="7"
 
     def logs(self):
+        """核对 A273、A274。以模拟上游实收记录对照同步生成的本站请求号、日志和积分流水。"""
         logs = api(self.two,ADMIN+"usage?username=qa_mem&model=doubao-seedream&page_size=1",self.admin)
         assert logs["total"]==1
         row = logs["items"][0]
+        assert re.fullmatch(r"yh_[0-9]+", self.image_id)
+        assert row["request_id"] == self.image_id and not row["task_id"]
+        assert self.mock.receipts == [(row["request_id"], row["channel_paid"])]
+        flows = api(self.one, ADMIN + f"accounts/{self.uid}/flows?source=debit", self.admin)
+        assert flows["total"] == 1
+        debit = flows["items"][0]
+        assert debit["request_id"] == self.image_id and not debit["task_id"]
+        assert int(debit["points"]) == -int(row["points"])
         assert row["points"]=="7" and row["due"]=="0.23000000" and row["paid"]=="0.22400000",row
         assert row["channel_paid"]=="0.01000000" and row["profit"]=="-0.01000000",row
         request(self.one,ADMIN+"usage",method="DELETE",cookie=self.admin,status=(404,405))
@@ -238,13 +247,20 @@ class Integration:
         return request(host,"/api/user/epay/notify", form=payment)[1]
 
     def pack(self):
+        """分别验证签名和金额，确认并发通知及事后重放只给原订单入账一次。"""
         oid, payment = self.checkout("light",49900,"pack_first")
-        assert self.notify(self.one,dict(payment,money="10.00"))==b"fail"
+        assert self.notify(self.one, dict(payment, sign="0" * 32)) == b"fail"
+        wrong_amount = dict(payment, money="499.01")
+        wrong_amount["sign"] = sign(wrong_amount)
+        assert self.notify(self.two, wrong_amount) == b"fail"
+        assert api(self.one, "/api/canvas/orders/" + oid, self.member)["status"] == "pending"
         assert self.panel()["balance"]["recharge"]=="0"
         assert parallel(lambda h:self.notify(h,payment), [self.one,self.two])==[b"success"]*2
         assert self.panel(self.two)["balance"]["recharge"]=="11250"
         order=api(self.two,"/api/canvas/orders/"+oid,self.member)
         assert order["status"]=="fulfilled" and not order.get("payment_form")
+        assert self.notify(self.one, payment) == b"success"
+        assert self.panel(self.two)["balance"]["recharge"] == "11250"
         request(self.one,"/api/canvas/orders/"+oid,cookie=self.admin,status=(404,))
 
     def concurrent(self):
@@ -347,12 +363,16 @@ class Integration:
         assert len({row["batch_id"] for row in first["items"] + last["items"]}) == 21
 
     def interruption(self):
+        """在收款已落库后中断积分履约，记录补单前的实际充值余额。"""
         oid,payment=self.checkout("light",49900,"recovery_pack")
+        self.before_recovery = int(self.panel()["balance"]["recharge"])
         with self.db() as db:
             db.execute("CREATE TRIGGER qa_failure BEFORE INSERT ON point_flow BEGIN SELECT RAISE(ABORT,'QA interrupted'); END")
             try:
                 assert self.notify(self.one,payment)==b"fail"
                 assert db.execute("SELECT status FROM canvas_order_record WHERE id=?",(oid,)).fetchone()==("paid",)
+                assert not db.execute("SELECT id FROM point_record WHERE user_id=? AND request_key=?",
+                                      (self.uid, "canvas_buy_" + oid)).fetchone()
             finally:
                 db.execute("DROP TRIGGER qa_failure")
         self.interrupted = oid
@@ -395,14 +415,23 @@ class Integration:
         assert max(timings) <= 2000 and cpu <= 80 and ram * 100 / memory <= 80
 
     def recovery(self, dist):
+        """验证重启按原订单补发一批，重复启动不重复入账，会员到期不影响该批充值。"""
         with instance(self.tmp,13,dist,self.mock,clock=32*86400) as (host,_):
             order=api(host,"/api/canvas/orders/"+self.interrupted,self.member)
             assert order["status"]=="fulfilled"
             panel=self.panel(host)
             assert panel["membership"]["period"]==2 and panel["balance"]["member"]=="4600",panel
-            assert int(panel["balance"]["recharge"])>=11250
+            assert int(panel["balance"]["recharge"]) == self.before_recovery + 11250
         with instance(self.tmp,14,dist,self.mock,clock=32*86400) as (host,_):
             assert self.panel(host)["balance"]==panel["balance"]
+            with self.db() as db:
+                grants = db.execute(
+                    "SELECT r.user_id,r.request_key,r.delta,b.user_id,b.source,b.remaining "
+                    "FROM canvas_order_flow f LEFT JOIN point_record r ON r.id=f.point_record_id "
+                    "LEFT JOIN point_batch_info b ON b.point_record_id=r.id "
+                    "WHERE f.canvas_order_id=? AND f.status='fulfilled'", (self.interrupted,)
+                ).fetchall()
+                assert grants == [(self.uid, "canvas_buy_" + self.interrupted, 11250, self.uid, "recharge", 11250)]
         with instance(self.tmp,15,dist,self.mock,clock=373*86400) as (host,_):
             ended=self.panel(host)
             assert ended["membership"]["status"]=="expired" and ended["balance"]["member"]=="0"
@@ -431,6 +460,56 @@ class Integration:
         for obj in ("canvas/pack/qa_browser_pack", "canvas/plan/qa_browser_plan"):
             toggles = [a for a, key, *_ in rows if key == obj and a in ("canvas.products.unlist", "canvas.products.list")]
             assert toggles == ["canvas.products.unlist", "canvas.products.list", "canvas.products.unlist"], obj
+
+    def meter_evidence(self):
+        """浏览器完成后在临时库切换视频计价。仅消耗当期会员积分，不动重启补单的充值余额。"""
+        api(self.one, POINTS + "/order", self.member, method="PUT", body={"order": ["member", "free", "recharge"]})
+        # 步骤1：按秒双价不能启用零输出价，错误请求不得发布部分配置。
+        path = ADMIN + "pricing"
+        original = api(self.one, path, self.admin)
+        prices = [r for r in original["items"] if r["model"] != VIDEO["model"]]
+        tier = dict(model=VIDEO["model"], spec="720p", mode="second_io", unit="second", multiplier="1",
+                    input="0.3", output="0.6", cache_read=None, cache_write=None, video_with_input=None,
+                    video_without_input=None)
+        update = dict(original, replace=True, items=prices + [tier, dict(tier, spec="480p", output="0.000")])
+        request(self.one, path, method="PUT", cookie=self.admin, body=update, status=(400,))
+        assert api(self.two, path, self.admin) == original
+        update["items"].pop()
+        api(self.one, path, self.admin, method="PUT", body=update)
+        before = self.panel()["balance"]
+        for key, body in (("duration_alias", dict(VIDEO, duration=0, seconds=6)),
+                          ("size_alias", dict(VIDEO, size="480p"))):
+            request(self.one, "/v1/video/generations", token=True, body=body, key=key, status=(400,))
+        assert self.panel(self.two)["balance"] == before
+        # 步骤2：纯文生视频不接受额外输入时长。等待同一任务可信终态，核对只结一次。
+        task, upstream = self.start_video("seconds_evidence")
+        result = dict(status="succeeded", resolution="720p", duration=5, content={"video_url":"https://qa.invalid/test.mp4"})
+        self.mock.tasks[upstream] = dict(result, usage={"input_seconds":1, "output_seconds":5})
+        request(self.two, "/v1/tasks/" + task, token=True, status=(503,))
+        held = api(self.one, POINTS + "/charges/" + task, self.member)
+        assert held["status"] == "review" and held["estimate"]["amount"] == "3.00000000"
+        assert api(self.one, ADMIN + "usage?task_id=" + task, self.admin)["total"] == 0
+        self.mock.tasks[upstream] = dict(result, usage={"input_seconds":0, "output_seconds":5})
+        for host in (self.one, self.two):
+            request(host, "/v1/tasks/" + task, token=True)
+        logs = api(self.two, ADMIN + "usage?task_id=" + task, self.admin)
+        assert logs["total"] == 1 and logs["items"][0]["due"] == "3.00000000"
+        # 步骤3：逐张结果格式无效只保留预扣。同键重放不再派发，也不写成功或退款日志。
+        image_path = "/v1/images/generations"
+        default_result = self.mock.image_result
+        try:
+            for key, item in (("invalid_url", {"url":"not-a-url"}), ("invalid_data", {"b64_json":"!"})):
+                self.mock.image_result = {"data":[item]}
+                calls = self.mock.calls[image_path]
+                first, _ = request(self.one, image_path, body=IMAGE, token=True, key=key, status=(502,))
+                task = first.getheader("X-Task-Id")
+                replay, _ = request(self.two, image_path, body=IMAGE, token=True, key=key, status=(202,))
+                assert task and replay.getheader("X-Task-Id") == task and self.mock.calls[image_path] == calls + 1
+                assert api(self.two, POINTS + "/charges/" + task, self.member)["status"] == "review"
+                assert api(self.one, ADMIN + "usage?request_id=" + task, self.admin)["total"] == 0
+        finally:
+            self.mock.image_result = default_result
+        assert self.panel()["balance"]["recharge"] == before["recharge"]
 
     def consistency(self):
         with self.db() as db:

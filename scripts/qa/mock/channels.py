@@ -71,9 +71,12 @@ class Upstream(BaseHTTPRequestHandler):
         pass
 
     def reply(self, obj, cost=None):
+        """记录模拟渠道实际收到的本站请求号和回传实收，不保存凭据或请求正文。"""
         raw = json.dumps(obj).encode()
         self.send_response(200)
         if cost is not None:
+            with self.server.lock:
+                self.server.receipts.append((self.headers.get("Idempotency-Key"), cost))
             self.send_header("X-Canvas-Channel-Paid", cost)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
@@ -100,6 +103,7 @@ class Upstream(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
+        """只处理固定的回环生成路径，图片响应可在同一验收进程中切换以复核计量异常。"""
         size = int(self.headers.get("Content-Length", "0"))
         if not 0 < size < 100000:
             self.send_error(400)
@@ -109,7 +113,7 @@ class Upstream(BaseHTTPRequestHandler):
             self.server.calls[self.path] += 1
             count = self.server.calls[self.path]
         if self.path == "/v1/images/generations" and data["model"] == "doubao-seedream-5-5":
-            return self.reply({"data": [{"url": "https://qa.invalid/test.png"}]}, "0.01000000")
+            return self.reply(self.server.image_result, "0.01000000")
         if self.path == "/v1/chat/completions":
             return self.reply({"choices": [{"message": {"content": "qa"}}], "usage": {
                 "prompt_tokens": 800, "completion_tokens": 200, "total_tokens": 1000}})
@@ -129,6 +133,8 @@ def channels():
         mail.daemon_threads = True
         http.disconnect = None
         http.lock, http.calls, http.tasks = threading.Lock(), collections.Counter(), {}
+        http.receipts = []
+        http.image_result = {"data": [{"url": "https://qa.invalid/test.png"}]}
         for server in (http, mail):
             server.address = "127.0.0.1:%d" % server.server_port if server is http else "127.0.0.1:%d" % server.server_address[1]
             threading.Thread(target=server.serve_forever, daemon=True).start()

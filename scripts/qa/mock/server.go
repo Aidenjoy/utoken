@@ -150,7 +150,7 @@ func main() {
 		}
 		if strings.HasPrefix(path, "/api/") {
 			switch {
-			case c.Request.Method == "GET" && (path == "/api/status" || path == "/api/setup" || path == "/api/director/settings" || path == "/api/canvas/permissions"):
+			case c.Request.Method == "GET" && (path == "/api/status" || path == "/api/setup" || path == "/api/director/settings" || path == "/api/canvas/permissions" || path == "/api/creative/models"):
 				return
 			case path == "/api/user/login" || path == "/api/user/logout" || path == "/api/user/register" || path == "/api/user/self" || path == "/api/user/verification" || path == "/api/user/reset" || path == "/api/user/epay/notify":
 				return

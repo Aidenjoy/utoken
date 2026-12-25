@@ -130,6 +130,16 @@ async function exercise(browser, user, target, width) {
       await dialog.waitFor({state:'hidden'})
       await require('./user-browser.cjs')(page, url, snap)
       await require('./qr-browser.cjs')(page, url, snap, false)
+      if (width === 1440) {
+        // U171：在 Web 工作台核对实际授权选项和倍率，不触发生成。
+        await page.goto(url + '/viral-hero/hero-design')
+        const model = page.getByRole('combobox', { name: '图片模型', exact: true })
+        await model.filter({ hasText: /doubao-seedream-5-5.*1×/ }).waitFor()
+        await model.click()
+        await page.getByRole('option', { name: /doubao-seedream-5-5.*1×/ }).waitFor()
+        await snap('workbench-rate')
+        await page.keyboard.press('Escape')
+      }
       for (const tab of ['usage', 'customers']) {
         await page.goto(url + '/operation?tab=' + tab)
         await page.waitForURL(/forbidden/)
