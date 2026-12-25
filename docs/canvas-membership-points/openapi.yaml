@@ -3,8 +3,8 @@ info:
   title: 画布会员与积分
   version: 2.0.0
   description: >-
-    本站账号使用网页登录会话，桌面宿主使用 PKCE 与授权的模型密钥。只有开启 CANVAS_POINTS_BILLING
-    的受管画布请求进入积分链路。开始时预扣，终态按实际计量结算，返回积分不延长批次。管理员接口按账号等级和动态权限校验，同源写请求附 X-Operation。示例不代表开通正式支付、存储或模型渠道。
+    本站账号使用网页登录会话，桌面宿主使用 PKCE 与授权的模型密钥。受管渠道的文本、图片和视频统一按积分计费。
+    旧桌面凭据未获扣分授权时须重新授权。历史未计费任务不补扣。开始时预扣，终态按实际计量结算，返回积分不延长批次。管理员接口按账号等级和动态权限校验，同源写请求附 X-Operation。示例不代表开通正式支付、存储或模型渠道。
 servers:
   - url: http://localhost:3001
     description: 本机示例，使用隔离后端实际端口
@@ -1407,7 +1407,7 @@ paths:
         - 模型与计费
       summary: 【已开发，可联调】规格倍率
       operationId: getApiCanvasPointsRates
-      description: U19。billing_enabled 表示当前为受管渠道且服务端开启积分计费。按模型与规格匹配，再找可识别的像素档位，最后找空规格。缺倍率展示 1。priced 仅表示存在基准价，调用权限查目录，实际计费以受理为准。
+      description: U19。billing_enabled 表示当前是否为受管渠道。按模型与规格匹配，再找可识别的像素档位，最后找空规格。缺倍率展示 1。priced 仅表示存在基准价，调用权限查目录，实际计费以受理为准。
       parameters:
         - name: include_metadata
           in: query
@@ -1539,7 +1539,7 @@ paths:
       operationId: postVImagesGenerations
       summary: 【已开发，可联调】宿主提交图片生成
       description: >-
-        受管渠道且具备画布扣分授权时要求 Idempotency-Key。同键同参数复用原请求，不同参数返回 409。预扣不足返回 402。渠道可信用量缺失时待核对。成功时逆序退差或仅按原名单补扣，未付尾差不计收入。按 Token 使用
+        受管渠道提交新任务须有画布扣分授权并携带 Idempotency-Key。同键同参数复用原请求，不同参数返回 409。预扣不足返回 402。渠道可信用量缺失时待核对。成功时逆序退差或仅按原名单补扣，未付尾差不计收入。按 Token 使用
         max(输入,500) 加请求中指定的最大输出，以输入单价预扣。按秒缺少时长、0 或 -1 按五秒，输入输出双价只预扣最多 45 秒输出。视频 Token 按对应变体 25
         万预扣。按张统计参考与生成图。仅视频缺分辨率时按对应变体最高单价预扣。图片与普通 Token 缺规格使用通用价。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
         受管图片按请求张数核对逐张结果。缺项、无有效图片地址或 Base64 内容、同张同时返回结果和错误，均保留预扣待核。
@@ -1970,7 +1970,7 @@ paths:
             type: string
             maxLength: 180
             minLength: 1
-          description: 受管计费时每次生成必传一个键，1–180 字节，首尾无空白。同用户同令牌下，同键同参取原任务，异参 409。
+          description: 受管渠道每次生成必传一个键，1–180 字节，首尾无空白。同用户同令牌下，同键同参取原任务，异参 409。
           required: true
           in: header
           example: shot_001
@@ -2018,7 +2018,7 @@ paths:
       operationId: postVVideoGenerations
       summary: 【已开发，可联调】宿主提交视频
       description: >-
-        受管渠道且具备画布扣分授权时要求 Idempotency-Key。同键同参数复用原请求，不同参数返回 409。预扣不足返回 402。渠道可信用量缺失时待核对。成功时逆序退差或仅按原名单补扣，未付尾差不计收入。按 Token 使用
+        受管渠道提交新任务须有画布扣分授权并携带 Idempotency-Key。同键同参数复用原请求，不同参数返回 409。预扣不足返回 402。渠道可信用量缺失时待核对。成功时逆序退差或仅按原名单补扣，未付尾差不计收入。按 Token 使用
         max(输入,500) 加请求中指定的最大输出，以输入单价预扣。按秒缺少时长、0 或 -1 按五秒，输入输出双价只预扣最多 45 秒输出。视频 Token 按对应变体 25
         万预扣。按张统计参考与生成图。仅视频缺分辨率时按对应变体最高单价预扣。图片与普通 Token 缺规格使用通用价。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
         受管视频不可同时传 duration 和 seconds，也不可同时传 resolution 和 size。按秒计价须有正输出价。双价模式下，无参考视频却返回非零输入秒数时保留预扣待核。
@@ -2445,7 +2445,7 @@ paths:
             type: string
             maxLength: 180
             minLength: 1
-          description: 受管计费时每次生成必传一个键，1–180 字节，首尾无空白。同用户同令牌下，同键同参取原任务，异参 409。
+          description: 受管渠道每次生成必传一个键，1–180 字节，首尾无空白。同用户同令牌下，同键同参取原任务，异参 409。
           required: true
           in: header
           example: video_001
@@ -3251,7 +3251,7 @@ paths:
       summary: 【已开发，可联调】宿主提交文本与流式回复
       operationId: postVChatCompletions
       description: >-
-        受管渠道且具备画布扣分授权时要求 Idempotency-Key。同键同参数复用原请求，不同参数返回 409。预扣不足返回 402。渠道可信用量缺失时待核对。成功时逆序退差或仅按原名单补扣，未付尾差不计收入。按 Token 使用
+        受管渠道提交新任务须有画布扣分授权并携带 Idempotency-Key。同键同参数复用原请求，不同参数返回 409。预扣不足返回 402。渠道可信用量缺失时待核对。成功时逆序退差或仅按原名单补扣，未付尾差不计收入。按 Token 使用
         max(输入,500) 加请求中指定的最大输出，以输入单价预扣。按秒缺少时长、0 或 -1 按五秒，输入输出双价只预扣最多 45 秒输出。视频 Token 按对应变体 25
         万预扣。按张统计参考与生成图。仅视频缺分辨率时按对应变体最高单价预扣。图片与普通 Token 缺规格使用通用价。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
       security:
@@ -3262,7 +3262,7 @@ paths:
             type: string
             maxLength: 180
             minLength: 1
-          description: 受管计费时每次生成必传一个键，1–180 字节，首尾无空白。同用户同令牌下，同键同参取原任务，异参 409。
+          description: 受管渠道每次生成必传一个键，1–180 字节，首尾无空白。同用户同令牌下，同键同参取原任务，异参 409。
           required: true
           in: header
           example: chat_001
@@ -3374,7 +3374,7 @@ paths:
       summary: 【已开发，可联调】宿主提交 Responses 文本与流式回复
       operationId: postVResponses
       description: >-
-        受管渠道且具备画布扣分授权时要求 Idempotency-Key。同键同参数复用原请求，不同参数返回 409。预扣不足返回 402。渠道可信用量缺失时待核对。成功时逆序退差或仅按原名单补扣，未付尾差不计收入。按 Token 使用
+        受管渠道提交新任务须有画布扣分授权并携带 Idempotency-Key。同键同参数复用原请求，不同参数返回 409。预扣不足返回 402。渠道可信用量缺失时待核对。成功时逆序退差或仅按原名单补扣，未付尾差不计收入。按 Token 使用
         max(输入,500) 加请求中指定的最大输出，以输入单价预扣。按秒缺少时长、0 或 -1 按五秒，输入输出双价只预扣最多 45 秒输出。视频 Token 按对应变体 25
         万预扣。按张统计参考与生成图。仅视频缺分辨率时按对应变体最高单价预扣。图片与普通 Token 缺规格使用通用价。金额八位小数，逐批四舍五入到整数。没有批次结清则不受理。
       security:
@@ -3457,8 +3457,8 @@ paths:
       summary: 【已开发，可联调】工作台通用图片生成
       operationId: postPgImagesGenerations
       description: >-
-        U19–20。通用图片入口，不在此重复归档。本人同源登录。以下积分规则适用于本站受管渠道且 CANVAS_POINTS_BILLING 开启时，旧桌面派生会话不自动获准扣分。个人服务沿用原调用。按张收取参考图和单张输出费用。按
-        token 须配置 CANVAS_IMAGE_MAX_INPUT_TOKENS 和 CANVAS_IMAGE_MAX_OUTPUT_TOKENS，缺上限返回 422 rule_pending。成功按可信 usage 实结。收到 202
+        U19–20。通用图片入口，不在此重复归档。本人同源登录。本站受管渠道统一按积分计费。旧桌面派生会话不自动获准扣分。个人服务沿用原调用。按张收取参考图和单张输出费用。按
+        token 计费时按提示词估算预扣，成功后按可信 usage 结算。收到 202
         按 Retry-After 用原路径、原键和原参数重查。status_url 需要模型密钥，不适用工作台。凭 X-Task-Id 查本人 charges。
       security:
         - Session: []
@@ -3549,9 +3549,8 @@ paths:
       summary: 【已开发，可联调】工作台按模块生成并归档
       operationId: postPgWorkbenchGenerations
       description: >-
-        U19–20。仅独立创作库注册，按 module 归档。归档失败仍返回成图，勿重复生成。本人同源登录。以下积分规则适用于本站受管渠道且 CANVAS_POINTS_BILLING
-        开启时，旧桌面派生会话不自动获准扣分。个人服务沿用原调用。按张收取参考图和单张输出费用。按 token 须配置 CANVAS_IMAGE_MAX_INPUT_TOKENS 和
-        CANVAS_IMAGE_MAX_OUTPUT_TOKENS，缺上限返回 422 rule_pending。成功按可信 usage 实结。收到 202 按 Retry-After 用原路径、原键和原参数重查。status_url
+        U19–20。仅独立创作库注册，按 module 归档。归档失败仍返回成图，勿重复生成。本人同源登录。本站受管渠道统一按积分计费。
+        旧桌面派生会话不自动获准扣分。个人服务沿用原调用。按张收取参考图和单张输出费用。按 token 计费时按提示词估算预扣，成功后按可信 usage 结算。收到 202 按 Retry-After 用原路径、原键和原参数重查。status_url
         需要模型密钥，不适用工作台。凭 X-Task-Id 查本人 charges。
       security:
         - Session: []
@@ -6172,7 +6171,7 @@ components:
             $ref: '#/components/schemas/Rate'
         billing_enabled:
           type: boolean
-          description: 要求 CANVAS_POINTS_BILLING 与受管渠道模式同时开启。不能据此推断令牌授权、上限或上游可用性。
+          description: 受管渠道为 true，个人渠道为 false。不能据此推断令牌授权、上限或上游可用性。
     Usage:
       type: object
       required:

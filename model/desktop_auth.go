@@ -130,9 +130,10 @@ func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, no
 			return err
 		}
 		account = user
+		// 新授权码只在用户确认扣分后签发，旧会话和密钥不自动扩权。
 		session := CompatCredential{
 			PointAudit: pointAudit(actor), Kind: creativeDesktopKind, UserID: user.Id,
-			Digest: tokenDigest, ExpiresAt: expiresAt, AllowPoints: CanvasBillingEnabled(),
+			Digest: tokenDigest, ExpiresAt: expiresAt, AllowPoints: true,
 		}
 		if err := tx.Create(&session).Error; err != nil {
 			return err

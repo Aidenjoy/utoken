@@ -121,21 +121,27 @@ func (session *CompatCredential) desktopModelKey(tx *gorm.DB, now int64) (string
 	return "sk-" + raw, nil
 }
 
-// historicalTaskKind 只识别旧版本站签发的原始权限，限制历史任务的查询、去重和后台结算。
-func (row CompatCredential) historicalTaskKind() string {
+// allowsHistoricalTask 按原凭证核对任务类型。按编号查询时类型暂为空，取回原任务后再核验。
+func (row CompatCredential) allowsHistoricalTask(kind string) bool {
+	if row.AllowIPs != "" || row.ModelLimits != "" {
+		return false
+	}
+	if row.Kind == desktopAPIKind {
+		return !row.AllowPoints && row.IsDesktopModelKey() && (kind == "" || slices.Contains(channelKinds, kind))
+	}
 	if row.LegacyOwnerID != 0 || row.Kind != desktopHistoryKind || row.ID <= 0 || row.TokenID == nil || int64(*row.TokenID) != row.ID ||
-		row.ServiceCode != strconv.Itoa(ChannelServiceID) || row.IsVideo4K != 0 || row.AllowIPs != "" || row.ModelLimits != "" {
-		return ""
+		row.ServiceCode != strconv.Itoa(ChannelServiceID) || row.IsVideo4K != 0 {
+		return false
 	}
 	switch {
 	case row.KeyType == "language" && row.VideoModel == "":
-		return modelclient.CategoryText
+		return kind == "" || kind == modelclient.CategoryText
 	case row.KeyType == "image" && row.VideoModel == "":
-		return modelclient.CategoryImage
+		return kind == "" || kind == modelclient.CategoryImage
 	case row.KeyType == "video" && row.VideoModel == channelVideoModel:
-		return modelclient.CategoryVideo
+		return kind == "" || kind == modelclient.CategoryVideo
 	}
-	return ""
+	return false
 }
 
 // DesktopHistoryRequest 在通用 Key 未命中时按任务号或原幂等键查找本人旧任务。只读复用，保留原归属和结算方式。
@@ -149,9 +155,12 @@ func (row CompatCredential) DesktopHistoryRequest(ctx context.Context, id int64,
 	db := compatDB().WithContext(ctx)
 	query := db.Select("id, token_id, kind, service_code, model_limits, video_model, key_type, is_video_4k, allow_ips, create_time, is_allow_points").
 		Where("user_id = ? AND utoken_user_id = 0 AND service_code = ? AND deleted = 0", row.UserID, row.ServiceCode).
-		Where("kind = ? AND expires_at > ?", desktopHistoryKind, time.Now().Unix())
-	if !row.AllowPoints {
-		query = query.Where("is_allow_points = ?", false)
+		Where("expires_at > ?", time.Now().Unix())
+	if row.AllowPoints {
+		// 重新授权会换发通用密钥。用原幂等键重试时必须先查本人未授权扣分时的任务。
+		query = query.Where("(kind = ? OR (kind = ? AND key_type = ? AND is_allow_points = ?))", desktopHistoryKind, desktopAPIKind, desktopUniversal, false)
+	} else {
+		query = query.Where("kind = ? AND is_allow_points = ?", desktopHistoryKind, false)
 	}
 	if err := query.Find(&history).Error; err != nil {
 		return empty, false, err
@@ -161,8 +170,7 @@ func (row CompatCredential) DesktopHistoryRequest(ctx context.Context, id int64,
 	hashes := make([]string, 0, len(history))
 	for i := range history {
 		old := &history[i]
-		category := old.historicalTaskKind()
-		if category == "" || kind != "" && category != kind {
+		if !old.allowsHistoricalTask(kind) {
 			continue
 		}
 		eligible[*old.TokenID] = old
@@ -190,7 +198,7 @@ func (row CompatCredential) DesktopHistoryRequest(ctx context.Context, id int64,
 	old, ok := eligible[request.TokenID]
 	if !ok || request.CreateTime.Before(old.CreateTime) || !slices.Contains(channelKinds, request.Kind) ||
 		id <= 0 && request.RequestHash != CompatRequestHash(row.UserID, request.TokenID, key) ||
-		request.Kind != old.historicalTaskKind() ||
+		!old.allowsHistoricalTask(request.Kind) ||
 		old.VideoModel != "" && old.VideoModel != request.Model ||
 		!old.AllowPoints && request.CanvasTerms != nil {
 		// 命中旧幂等键但归属不一致时禁止按新请求派发，避免重复扣费。

@@ -14,7 +14,6 @@ import (
 // TestCanvasStorageReservation 上传在途、独立托管、素材登记和登记回滚都只占一份存储空间。
 func TestCanvasStorageReservation(t *testing.T) {
 	_, uid, admin := canvasShopFixture(t)
-	t.Setenv("CANVAS_POINTS_BILLING", "true")
 	require.NoError(t, prepareTables(&SourceAsset{}))
 	const gb int64 = 1 << 30
 	link, err := StoreCanvasFile(uid, 2*gb, func() (string, error) {
@@ -65,7 +64,6 @@ func TestCanvasStorageReservation(t *testing.T) {
 // TestCanvasStorageLegacyLocal 只在临时上传目录核实历史文件的真实大小，用户 B 的文件不能冲减或占用用户 A 额度。
 func TestCanvasStorageLegacyLocal(t *testing.T) {
 	_, uid, other := canvasShopFixture(t)
-	t.Setenv("CANVAS_POINTS_BILLING", "true")
 	t.Chdir(t.TempDir())
 	require.NoError(t, prepareTables(&SourceAsset{}))
 	payload := []byte("owned file")
@@ -84,7 +82,6 @@ func TestCanvasStorageLegacyLocal(t *testing.T) {
 // TestCanvasStorageConcurrent 独立连接争用同一账户的最后 2GB 额度，只有取得预留的一方进入上传。
 func TestCanvasStorageConcurrent(t *testing.T) {
 	_, uid, _ := canvasShopFixture(t)
-	t.Setenv("CANVAS_POINTS_BILLING", "true")
 	require.NoError(t, prepareTables(&SourceAsset{}))
 	results := make(chan error, 2)
 	for i := range 2 {
@@ -107,7 +104,6 @@ func TestCanvasStorageConcurrent(t *testing.T) {
 // TestCanvasStorageUnknown 不访问外链或对象存储，大小不明的本人历史原件必须先核实。
 func TestCanvasStorageUnknown(t *testing.T) {
 	_, uid, _ := canvasShopFixture(t)
-	t.Setenv("CANVAS_POINTS_BILLING", "true")
 	t.Setenv("TOS_ACCESS_KEY", "isolated")
 	t.Setenv("TOS_SECRET_KEY", "isolated")
 	t.Setenv("TOS_BUCKET", "mock")

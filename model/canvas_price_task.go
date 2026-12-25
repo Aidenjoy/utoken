@@ -12,11 +12,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// CanvasBillingEnabled 控制受管渠道新任务准入。已冻结的任务按快照结算，不受开关切换影响。
-func CanvasBillingEnabled() bool {
-	return common.GetEnvOrDefaultBool("CANVAS_POINTS_BILLING", false)
-}
-
 // canvasImageClass 对齐工作台 lib/image-size.ts 的像素预算和 8 像素取整。
 // 只识别能还原的规格。4K 非方图会受最长边 4096 限制，原尺寸仍为发往渠道的实际参数。
 func canvasImageClass(spec string) string {

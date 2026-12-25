@@ -74,9 +74,6 @@ func storeRemoteFileToTOS(remoteURL, filename string, userID, projectID int) (st
 	if resp.ContentLength == 0 {
 		return "", fmt.Errorf("空文件内容")
 	}
-	if !model.CanvasBillingEnabled() {
-		return storeDirectorFile(resp.Body, resp.ContentLength, filename, userID, projectID)
-	}
 	// 不信任上游 Content-Length。流式计量实际字节，写临时文件避免大视频常驻内存。
 	if resp.ContentLength > 0 {
 		if err := model.CheckCanvasStorage(userID, resp.ContentLength); err != nil {

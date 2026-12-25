@@ -28,15 +28,9 @@ const (
 	desktopAuthPath = "/api/desktop-auth/authorize"
 	desktopCodeTTL  = 60
 	desktopTokenTTL = 90 * 24 * 60 * 60
+	// 固定使用含积分授权的作用域，旧版未同意扣分的表单和授权码不能换取新凭证。
+	desktopGrantScope = "desktop-local-canvas-points-v3"
 )
-
-// desktopGrantScope 隔离旧版授权码，授权期间计费规则变化时须重新征得同意。
-func desktopGrantScope() string {
-	if model.CanvasBillingEnabled() {
-		return "desktop-local-canvas-points-v3"
-	}
-	return "desktop-local-v3"
-}
 
 var (
 	desktopRedirectPattern = regexp.MustCompile(`^http://127\.0\.0\.1:([1-9][0-9]{0,4})/desktop-auth/callback$`)
@@ -138,7 +132,7 @@ func desktopWebUser(c *gin.Context) (*model.User, string) {
 func (a desktopAuthorization) csrf(cookie string) string {
 	mac := hmac.New(sha256.New, []byte(common.SessionSecret))
 	values := url.Values{
-		"purpose": {desktopGrantScope()}, "session": {cookie}, "client_id": {a.ClientID},
+		"purpose": {desktopGrantScope}, "session": {cookie}, "client_id": {a.ClientID},
 		"redirect_uri": {a.RedirectURI}, "state": {a.State}, "challenge": {a.Challenge},
 	}
 	mac.Write([]byte(values.Encode()))
@@ -154,7 +148,7 @@ var desktopAuthorizationPage = template.Must(template.New("desktop-authorization
 type desktopConsentView struct {
 	Username, DisplayName, Initial, SystemName, AuthorizePath, SignInPath, RefreshPath string
 	Authorization                                                                      desktopAuthorization
-	Denied, CanvasBilling                                                              bool
+	Denied                                                                             bool
 }
 
 // DesktopAuthorize 显示原生网页登录和手动授权页。GET 不签发授权码，不改变网页会话。
@@ -192,7 +186,7 @@ func DesktopAuthorize(c *gin.Context) {
 	signInPath := "/sign-in?" + url.Values{"redirect": {refreshPath}}.Encode()
 	var output strings.Builder
 	err := desktopAuthorizationPage.Execute(&output, desktopConsentView{
-		Username: username, DisplayName: displayName, Initial: initial, CanvasBilling: model.CanvasBillingEnabled(),
+		Username: username, DisplayName: displayName, Initial: initial,
 		SystemName:    common.GetEnvOrDefaultString("CREATIVE_SITE_NAME", systemName),
 		AuthorizePath: desktopAuthPath, SignInPath: signInPath, RefreshPath: refreshPath, Authorization: a,
 	})
@@ -232,7 +226,7 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 		code := desktopRandom()
 		now := time.Now().Unix()
 		err := model.CreateDesktopAuthCode(&model.DesktopAuthCode{
-			Digest: model.CompatDigest(desktopGrantScope() + ":" + code), UserID: user.Id, ClientID: a.ClientID, RedirectURI: a.RedirectURI,
+			Digest: model.CompatDigest(desktopGrantScope + ":" + code), UserID: user.Id, ClientID: a.ClientID, RedirectURI: a.RedirectURI,
 			Challenge: a.Challenge, ExpiresAt: now + desktopCodeTTL,
 		}, now)
 		if errors.Is(err, model.ErrInvalidCredentials) {
@@ -263,7 +257,7 @@ func DesktopExchange(c *gin.Context) {
 	hash := sha256.Sum256([]byte(v.Get("code_verifier")))
 	token := desktopRandom()
 	now := time.Now().Unix()
-	grant, err := model.ExchangeDesktopAuthCode(model.CompatDigest(desktopGrantScope()+":"+v.Get("code")), desktopClientID, v.Get("redirect_uri"),
+	grant, err := model.ExchangeDesktopAuthCode(model.CompatDigest(desktopGrantScope+":"+v.Get("code")), desktopClientID, v.Get("redirect_uri"),
 		base64.RawURLEncoding.EncodeToString(hash[:]), now, model.CompatDigest(token), now+desktopTokenTTL)
 	if errors.Is(err, model.ErrInvalidCredentials) {
 		desktopOAuthError(c, http.StatusBadRequest, "invalid_grant")

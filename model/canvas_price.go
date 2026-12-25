@@ -180,7 +180,7 @@ func ReadCanvasPricing(ctx context.Context) (CanvasPricing, error) {
 	return p, err
 }
 
-// canvasPricingCatalog 同一份已发布目录决定倍率展示与受管渠道计费开关。
+// canvasPricingCatalog 返回已发布价目及渠道是否受管，受管渠道统一按画布积分计费。
 func canvasPricingCatalog(ctx context.Context) (CanvasPricing, bool, error) {
 	p, err := canvasPricing(DB.WithContext(ctx))
 	if err != nil {
@@ -200,7 +200,7 @@ func canvasPricingCatalog(ctx context.Context) (CanvasPricing, bool, error) {
 			included[item.Model] = true
 		}
 	}
-	return p, CanvasBillingEnabled() && channel.Managed(), nil
+	return p, channel.Managed(), nil
 }
 
 // ReadCanvasRates 公开标签、计价模式、规格、单位和倍率，不返回渠道价格。目录有型号而基准全空时不承诺可计价。

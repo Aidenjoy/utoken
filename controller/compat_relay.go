@@ -192,7 +192,7 @@ func CompatRelay(c *gin.Context) {
 			return
 		}
 	}
-	// 步骤1。渠道与计费模式均由本站配置决定。
+	// 步骤1。本站受管渠道统一扣画布积分，客户端不能指定计费模式或报价。
 	channel, err := model.ReadChannel(c.Request.Context())
 	if err != nil {
 		protocolError(c, 503, "channel_unavailable", "渠道配置暂不可用")
@@ -240,12 +240,8 @@ func CompatRelay(c *gin.Context) {
 		compatPointRequest(c, p, key, mode == "points")
 		return
 	}
-	// 受管画布凭据统一计量。省略可选的项目名或渠道参数不得绕过文本计费。
 	authorized, desktop := middleware.CompatCanvasAccess(c)
-	billing := managed && model.CanvasBillingEnabled()
-	projectHeader := c.Request.Header.Values("X-Canvas-Project")
-	metered := billing && authorized && (p.Kind == "image" || p.Kind == "video" || p.Kind == "text")
-	if metered && key == "" {
+	if managed && authorized && key == "" {
 		protocolError(c, 400, "invalid_key", "请求幂等键无效")
 		return
 	}
@@ -257,9 +253,11 @@ func CompatRelay(c *gin.Context) {
 	}
 	uid, token := c.GetInt("id"), c.GetInt("token_id")
 	hash := model.CompatRequestHash(uid, token, key)
-	digest := model.CompatDigest(strings.Join([]string{p.Path, c.Param("id"), p.Digest, c.GetHeader("X-Model-Service-Id"), c.GetHeader("Anthropic-Version"), c.GetHeader("Anthropic-Beta"), c.GetHeader("OpenAI-Beta")}, "\x00"))
+	baseDigest := model.CompatDigest(strings.Join([]string{p.Path, c.Param("id"), p.Digest, c.GetHeader("X-Model-Service-Id"), c.GetHeader("Anthropic-Version"), c.GetHeader("Anthropic-Beta"), c.GetHeader("OpenAI-Beta")}, "\x00"))
+	digest := baseDigest
 	// 项目名只作本人流水的展示快照，不参与定价、授权或上游请求。未传时沿用旧幂等摘要。
 	var project string
+	projectHeader := c.Request.Header.Values("X-Canvas-Project")
 	if authorized && len(projectHeader) != 0 {
 		project, err = url.PathUnescape(projectHeader[0])
 		if len(projectHeader) != 1 || err != nil || len(project) > 256 || !utf8.ValidString(project) ||
@@ -267,11 +265,15 @@ func CompatRelay(c *gin.Context) {
 			protocolError(c, 400, "invalid_project", "画布项目名称无效")
 			return
 		}
-		digest = model.CompatDigest(digest + "\x00" + project)
+		digest = model.CompatDigest(baseDigest + "\x00" + project)
 	}
 	prior, found, lookupErr := model.LookupCompatRequest(c.Request.Context(), uid, token, hash)
 	if lookupErr == nil && !found && desktop && c.GetHeader("Idempotency-Key") != "" {
 		prior, found, lookupErr = middleware.CompatDesktopHistory(c, 0, p.Kind, key)
+		// 旧凭证没有扣分权限时不记录项目名。换钥重试只复用原始参数完全一致的旧任务。
+		if found && prior.CanvasTerms == nil && prior.Digest == baseDigest {
+			digest = baseDigest
+		}
 	}
 	if lookupErr != nil {
 		protocolError(c, 503, "request_lookup", "暂时无法查询请求")
@@ -290,11 +292,11 @@ func CompatRelay(c *gin.Context) {
 		return
 	}
 	// 只拦截旧授权的新派发。已受理任务仍允许用原凭证重查，防止切换权限时丢失在途结果。
-	if billing && desktop && !authorized {
+	if managed && desktop && !authorized {
 		protocolError(c, 403, "points_consent_required", "画布积分计费已开启，请重新授权桌面应用")
 		return
 	}
-	if billing && !authorized {
+	if managed && !authorized {
 		protocolError(c, 403, "points_forbidden", "此令牌未授权画布积分消费")
 		return
 	}
@@ -309,15 +311,14 @@ func CompatRelay(c *gin.Context) {
 	// 步骤3：保存原入口以便按调用方协议查询，只改出站模型和路径。
 	clientPath := p.Path
 	unspecified := p.Kind == "video" && p.Spec == ""
-	p.CanvasLimits = metered
 	if managed && p.UseChannel(cfg.Model) != nil {
 		common.SysLog(fmt.Sprintf("渠道请求未派发 request=%s path=%s kind=%s", c.GetString(common.RequestIdKey), clientPath, p.Kind))
 		protocolError(c, 400, "unsupported_channel_request", "当前渠道不支持此接口、媒体组合或请求规格")
 		return
 	}
-	// 步骤4：只有服务器开启且令牌明确获准的受管渠道请求参与新计费。冻结失败不派发。
+	// 步骤4：所有受管请求按实际出站参数计量，计量或预扣失败均不派发。
 	request := model.CompatRequest{UserID: uid, TokenID: token, RequestHash: hash, Digest: digest, Kind: p.Kind, Model: p.Name, Spec: p.Spec, Path: clientPath, ServiceID: cfg.ServiceID, CredentialVersion: cfg.CredentialVersion}
-	if metered {
+	if managed {
 		if unspecified {
 			request.Spec = ""
 		}

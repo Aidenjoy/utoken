@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -58,7 +59,7 @@ func CompatRequestHash(uid, token int, key string) string {
 	return CompatDigest(strconv.Itoa(uid) + "/" + strconv.Itoa(token) + "/" + key)
 }
 
-// BeginCompatRequest 在同一事务登记受理和可选冻结。重复提交只能获取原来的处理状态。
+// BeginCompatRequest 在同一事务登记请求并预扣受管渠道积分。重复提交只返回原任务。
 func BeginCompatRequest(ctx context.Context, r CompatRequest) (CompatRequest, bool, error) {
 	db := DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard})
 	r.PointAudit = pointAudit(strconv.Itoa(r.UserID))
@@ -66,6 +67,11 @@ func BeginCompatRequest(ctx context.Context, r CompatRequest) (CompatRequest, bo
 	err := db.Transaction(func(tx *gorm.DB) error {
 		if e := tx.Create(&r).Error; e != nil {
 			return e
+		}
+		// 受管新任务缺少计量时回滚受理，避免新增入口漏传用量后免费派发。
+		if r.ServiceID == ChannelServiceID && r.Meter == nil {
+			common.SysError("受管模型缺少积分计量，拒绝派发 task=" + r.PublicID())
+			return ErrCanvasPending
 		}
 		if r.Meter != nil {
 			// 步骤1：只对新计费请求按用户串行准入。已登记的重试直接复用原任务，不再占名额。
@@ -106,6 +112,9 @@ func BeginCompatRequest(ctx context.Context, r CompatRequest) (CompatRequest, bo
 			return prior, false, ErrPointConflict
 		}
 		return prior, false, nil
+	}
+	if r.CanvasTerms != nil {
+		common.SysLog(fmt.Sprintf("画布积分预扣成功 task=%s kind=%s points=%d", r.PublicID(), r.Kind, r.CanvasTerms.Data.Estimate.Points))
 	}
 	return r, true, nil
 }

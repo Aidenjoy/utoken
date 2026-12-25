@@ -76,9 +76,7 @@
           在充值功能开放时发起支付
         </li>
       </ul>
-      {{if .CanvasBilling}}
       <p class="consent-billing">生成图片、视频和文本时，桌面应用可<strong>冻结并扣除你的画布积分</strong>。生成失败时，积分按原有效期退回。</p>
-      {{end}}
 
       <form method="post" action="{{.AuthorizePath}}">
         <input type="hidden" name="response_type" value="code">

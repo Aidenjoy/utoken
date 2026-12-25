@@ -50,7 +50,6 @@ func database(t *testing.T) (*model.User, *model.User) {
 
 // TestCanvasStorageAdmission 模拟云端存储对象登记、重复引用与来源重试，保证容量守恒。
 func TestCanvasStorageAdmission(t *testing.T) {
-	t.Setenv("CANVAS_POINTS_BILLING", "true")
 	t.Setenv("TOS_BUCKET", "fixture")
 	t.Setenv("TOS_ENDPOINT", "https://qa.invalid")
 	t.Setenv("TOS_ACCESS_KEY", "qa-only")
@@ -80,7 +79,6 @@ func TestCanvasStorageAdmission(t *testing.T) {
 
 // TestCanvasStorageLocalFile 只从真实本地文件状态恢复缺失的大小，不能授予其他用户访问权。
 func TestCanvasStorageLocalFile(t *testing.T) {
-	t.Setenv("CANVAS_POINTS_BILLING", "true")
 	other, u := database(t)
 	payload := []byte("isolated-image-object")
 	raw, err := common.SaveUploadLocal(payload, "img.jpg", u.Id)

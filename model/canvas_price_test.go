@@ -167,10 +167,11 @@ func TestCanvasPriceVideoReload(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 100, balance.Balance)
 	assert.Zero(t, balance.Frozen)
-	in.Meter = nil
-	in.RequestHash = "legacy"
-	legacy, _, err := BeginCompatRequest(ctx, in)
-	require.NoError(t, err)
+	// 历史未计费任务已在库中，不能再通过新任务入口创建。
+	legacy := in
+	legacy.PointAudit = pointAudit("legacy")
+	legacy.Meter, legacy.RequestHash, legacy.State = nil, "legacy", "running"
+	require.NoError(t, DB.Create(&legacy).Error)
 	require.NoError(t, legacy.Finish("accepted", 200, "application/json", "old", nil))
 	_, err = legacy.CompleteVideo(ctx, []byte(`{"status":"completed"}`))
 	require.NoError(t, err)

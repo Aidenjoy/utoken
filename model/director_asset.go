@@ -98,7 +98,7 @@ func (a *DirectorAsset) Update(fields map[string]any) error {
 	raw, replaced := out["source_url"].(string)
 	if shared {
 		raw, replaced = out["url"].(string)
-		if !replaced || !CanvasBillingEnabled() || !CanvasMembershipReady() {
+		if !replaced || !CanvasMembershipReady() {
 			return DirectorSources(DB).Where("id=? AND user_id=?", a.ID, a.UserID).Updates(out).Error
 		}
 	} else if !replaced {

@@ -48,7 +48,7 @@ func (r CompatRequest) CanvasVideoConfig(ctx context.Context) (modelclient.Confi
 	authorized, _ := credential.CanvasAccess()
 	switch credential.Kind {
 	case desktopHistoryKind:
-		authorized = credential.AllowPoints && credential.historicalTaskKind() == "video"
+		authorized = credential.AllowPoints && credential.allowsHistoricalTask("video")
 	case "api":
 		authorized = authorized && (credential.KeyType == "" || credential.KeyType == "video")
 	}

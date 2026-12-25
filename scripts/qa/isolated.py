@@ -51,7 +51,7 @@ def instance(tmp, node, dist, upstream=None, clock=0):
         "POINTS_EPAY_PID": "fixture", "POINTS_EPAY_KEY": "isolated-signing-fixture",
         "POINTS_EPAY_ADDRESS": "https://pay.example.invalid", "POINTS_EPAY_PUBLIC_URL": "https://site.example.invalid",
         "POINTS_EPAY_METHODS": "test_form", "POINTS_EPAY_PRICES": '{"200":125}',
-        "CANVAS_POINTS_BILLING": "true", "TZ": "Asia/Shanghai", "HOME": str(tmp), "TMPDIR": str(tmp),
+        "TZ": "Asia/Shanghai", "HOME": str(tmp), "TMPDIR": str(tmp),
     }
     if upstream:
         env.update(CANVAS_SMTP_ADDR=upstream.mail.address, CANVAS_SMTP_FROM="qa@example.invalid",

@@ -93,7 +93,7 @@ func ChannelVideoResult(r model.CompatRequest, raw []byte) ([]byte, string, bool
 
 // RecoverCanvasVideos 在启动后和定时补偿时恢复已受理的冻结视频。只发 GET，不重提生成。
 func RecoverCanvasVideos(ctx context.Context) error {
-	// 关闭新提交计费后，已经冻结的任务仍须按受理快照回查并完成结算。
+	// 已预扣的任务按受理时的快照回查并结算，不使用最新价目。
 	if !model.CanvasMembershipReady() {
 		return nil
 	}

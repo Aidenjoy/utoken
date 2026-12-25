@@ -45,7 +45,6 @@ func TestCanvasDesktopWorkbench(t *testing.T) {
 		}
 	}))
 	defer upstream.Close()
-	t.Setenv("CANVAS_POINTS_BILLING", "true")
 	t.Setenv("CREATIVE_MODEL_ALLOW_LOOPBACK", "true")
 	t.Setenv("CRYPTO_SECRET", "local-workbench-qa-only")
 	setup, login := constant.Setup, common.PasswordLoginEnabled

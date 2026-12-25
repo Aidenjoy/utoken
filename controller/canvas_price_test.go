@@ -42,7 +42,6 @@ func newCanvasRelayFixture(t *testing.T) *canvasRelayFixture {
 	old, secret := model.DB, common.CryptoSecret
 	t.Cleanup(func() { model.DB, common.CryptoSecret = old, secret; conn.Close() })
 	t.Setenv("CREATIVE_MODEL_ALLOW_LOOPBACK", "true")
-	t.Setenv("CANVAS_POINTS_BILLING", "true")
 	t.Setenv("CANVAS_VIDEO_MAX_TOKENS", "")
 	t.Setenv("CRYPTO_SECRET", "price-test-secret")
 	t.Setenv("YUNDASHI_API_KEY", "")
@@ -283,19 +282,15 @@ func TestCanvasPriceRelay(t *testing.T) {
 	require.NoError(t, db.Model(&model.CompatRequest{}).Where("id=?", revoked).UpdateColumn("update_time", time.Now().Add(-2*time.Minute)).Error)
 	require.Error(t, service.RecoverCanvasVideos(ctx))
 	assert.EqualValues(t, 2, polls.Load())
-	// 步骤5：未授权积分的旧令牌在受管计费开启时不能通过省略项目名绕过扣费。关闭后沿用独立旧协议。
+	// 步骤5：未授权积分的旧令牌不能通过省略项目名或请求键绕过扣费。
 	legacyToken := 7002
 	require.NoError(t, model.ImportCompatCredential(model.CompatCredential{Kind: "api", Digest: model.CompatDigest("legacy"), UserID: user.Id, TokenID: &legacyToken, ExpiresAt: time.Now().Unix() + 3600}))
 	f.auth = "Bearer sk-legacy"
 	before := calls.Load()
-	request(path, "", body, 403)
+	denied := request(path, "", body, 403)
 	request(path, "legacy_key", body, 403)
 	assert.Equal(t, before, calls.Load())
-	t.Setenv("CANVAS_POINTS_BILLING", "false")
-	unmetered := taskNumber(request(path, "", body, 200).Header().Get("X-Task-Id"))
-	require.NotZero(t, unmetered)
-	_, err = model.ReadCanvasCharge(ctx, user.Id, unmetered)
-	require.ErrorIs(t, err, model.ErrCanvasNotFound)
+	assert.Empty(t, denied.Header().Get("X-Task-Id"))
 }
 
 // TestCanvasRelayMeterEvidence 验证图片缺项不退款、明确失败可退款，视频矛盾计量需等同一任务补齐。

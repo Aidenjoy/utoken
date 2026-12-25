@@ -18,7 +18,7 @@ var ErrCanvasStorageFull = errors.New("云端存储空间不足，请先释放�
 
 // CheckCanvasStorage 在文件写入前预检。登记时仍需在用户锁内按最新权益和已登记文件复核。
 func CheckCanvasStorage(uid int, incoming int64) error {
-	if !CanvasBillingEnabled() || incoming == 0 {
+	if incoming == 0 {
 		return nil
 	}
 	if !CanvasMembershipReady() {
@@ -139,17 +139,18 @@ func canvasStorageAdmission(tx *gorm.DB, uid int, raw string, incoming int64) (i
 
 // admitCanvasSource 在登记事务中串行化本人新增文件。同键重放沿用原登记，即使后来降档也不重复占用。
 func admitCanvasSource(tx *gorm.DB, s *SourceAsset, o AssetOrigin) error {
-	if !CanvasBillingEnabled() || s.SourceURL == "" {
+	if s.SourceURL == "" {
 		return nil
 	}
-	if !CanvasMembershipReady() {
-		return ErrDatabase
-	}
+	// 纯外链没有本站存储占用，登记时无需读取会员额度。
 	if s.FileSize == 0 && !strings.HasPrefix(s.SourceURL, "/api/local-file/") {
 		cfg, configured := common.GetTOSUploadConfig()
 		if !configured || !strings.HasPrefix(s.SourceURL, "https://"+cfg.Bucket+".") {
 			return nil
 		}
+	}
+	if !CanvasMembershipReady() {
+		return ErrDatabase
 	}
 	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
 		// 首句取得 SQLite 写事务，不更新用户内容。
@@ -196,9 +197,6 @@ func canvasObjectDigest(raw string) string {
 
 // StoreCanvasFile 先在数据库锁内为本次新文件预留空间，再执行回调。上传失败释放预留，中断时保守保留待核实的占用。
 func StoreCanvasFile(uid int, size int64, upload func() (string, error)) (string, error) {
-	if !CanvasBillingEnabled() {
-		return upload()
-	}
 	if !CanvasMembershipReady() {
 		return "", ErrDatabase
 	}

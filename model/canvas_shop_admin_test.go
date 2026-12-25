@@ -385,7 +385,6 @@ func TestCanvasShopEntitlements(t *testing.T) {
 	s, uid, admin := canvasShopFixture(t)
 	ctx := t.Context()
 	require.NoError(t, prepareTables(&CompatRequest{}, &SourceAsset{}))
-	t.Setenv("CANVAS_POINTS_BILLING", "true")
 	cfg, err := ReadCanvasProducts(ctx)
 	require.NoError(t, err)
 	for i, p := range cfg.Items {
