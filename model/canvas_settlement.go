@@ -72,8 +72,8 @@ func canvasDecimalValue(s string) *big.Rat {
 	return v
 }
 
-// reverseCanvasRefund 按最后扣款批次优先退应付，舍入为零也记录该段金额。
-func reverseCanvasRefund(parts []CanvasPortion, difference *big.Rat) ([]CanvasPortion, []CanvasPortion) {
+// reverseCanvasRefund 逆序分配应退差额，返回保留和退回的明细。keepOne 仅在正金额文本结算时保留整单最后一分。
+func reverseCanvasRefund(parts []CanvasPortion, difference *big.Rat, keepOne bool) ([]CanvasPortion, []CanvasPortion) {
 	kept := slices.Clone(parts)
 	var refunds []CanvasPortion
 	for i := len(kept) - 1; i >= 0 && difference.Sign() > 0; i-- {
@@ -87,6 +87,10 @@ func reverseCanvasRefund(parts []CanvasPortion, difference *big.Rat) ([]CanvasPo
 			unit := canvasDecimalValue(part.UnitPrice)
 			n, _ := strconv.ParseInt(new(big.Rat).Quo(difference, unit).FloatString(0), 10, 64)
 			refund.Points = min(n, part.Points)
+			// 首批最后退。应付仍为正时，避免差额舍入后把整单已扣的积分全部退光。
+			if keepOne && i == 0 && part.Points > 0 {
+				refund.Points = min(refund.Points, part.Points-1)
+			}
 			refund.Due = difference.FloatString(8)
 			refund.Paid = new(big.Rat).Mul(unit, big.NewRat(refund.Points, 1)).FloatString(8)
 			part.Points -= refund.Points
@@ -129,7 +133,7 @@ func (a *PointAccount) returnCanvasPortion(tx *gorm.DB, debit PointRecord, part 
 	return nil
 }
 
-// settleCanvas 由赢得任务终态更新的事务调用；先核对原扣款，再调整余额和写入使用日志。
+// settleCanvas 按受理快照和终态用量结算，成功时补扣或退差，明确失败时原路全退，异常回滚整笔事务。
 func (r CompatRequest) settleCanvas(tx *gorm.DB, success bool, actual ...*CanvasUsage) error {
 	t := r.CanvasTerms.Data
 	var usage *CanvasUsage
@@ -166,8 +170,21 @@ func (r CompatRequest) settleCanvas(tx *gorm.DB, success bool, actual ...*Canvas
 	rec := PointRecord{PointAudit: pointAudit("system"), Action: "settle", UserID: r.UserID, RequestKey: "canvas_settle_" + r.PublicID(), DebitRecordID: &debit.ID, TaskID: debit.TaskID, Async: debit.Async, TaskType: r.Kind, Model: r.Model, Project: debit.Project, Detail: debit.Detail}
 	rec.CreateTime = now
 	parts := slices.Clone(t.Parts)
-	diff := new(big.Rat).Sub(canvasDecimalValue(final.Amount), canvasDecimalValue(t.Estimate.Amount))
+	finalAmount := canvasDecimalValue(final.Amount)
+	diff := new(big.Rat).Sub(finalAmount, canvasDecimalValue(t.Estimate.Amount))
 	var flows []PointFlow
+	// 文本已付的一分先抵扣实际应付的增加额，不能把这部分再换算成第二分。
+	if success && t.TextMinimum && diff.Sign() > 0 && len(parts) == 1 && parts[0].Points == 1 {
+		due := canvasDecimalValue(parts[0].Due)
+		covered := new(big.Rat).Sub(canvasDecimalValue(parts[0].Paid), due)
+		if covered.Sign() > 0 {
+			if covered.Cmp(diff) > 0 {
+				covered.Set(diff)
+			}
+			parts[0].Due = due.Add(due, covered).FloatString(8)
+			diff.Sub(diff, covered)
+		}
+	}
 	// 步骤2：补扣只读取原名单当前余量，退款与到期同事务，不能加回到升级后的新套餐。
 	if !success || diff.Sign() < 0 {
 		diff.Neg(diff)
@@ -175,7 +192,8 @@ func (r CompatRequest) settleCanvas(tx *gorm.DB, success bool, actual ...*Canvas
 			diff = canvasDecimalValue(t.Estimate.Amount)
 			rec.Action = "refund"
 		}
-		kept, returns := reverseCanvasRefund(parts, diff)
+		keepOne := success && t.TextMinimum && finalAmount.Sign() > 0
+		kept, returns := reverseCanvasRefund(parts, diff, keepOne)
 		for _, part := range returns {
 			if err := account.returnCanvasPortion(tx, debit, part, now); err != nil {
 				return err

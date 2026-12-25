@@ -471,7 +471,7 @@ func canvasCost(amount string, batches []canvasBatchPrice) (int64, int, bool, er
 	return 0, 0, false, ErrPointBalance
 }
 
-// QuoteCanvasPoints 按已到期次补发后的有效批次试算，不冻结积分，不接受前端提交的扣分结果。
+// QuoteCanvasPoints 按本人有效批次和服务端模型类型试算，返回预扣金额、积分及是否足额，不冻结积分。
 func QuoteCanvasPoints(ctx context.Context, uid int, in CanvasEstimateRequest) (CanvasEstimate, error) {
 	tx := DB.WithContext(ctx)
 	member, _, err := canvasMembership(tx, uid, tx.NowFunc().Unix())
@@ -490,7 +490,20 @@ func QuoteCanvasPoints(ctx context.Context, uid int, in CanvasEstimateRequest) (
 		return CanvasEstimate{}, err
 	}
 	terms, err := p.precharge(in, canvasModelBatches(batches, in.Model))
-	return terms.Estimate, err
+	if err != nil {
+		return terms.Estimate, err
+	}
+	// 图片也能按 Token 计价。只在整单舍入为零时核对已同步的文本目录，不能依据可编辑标签判断。
+	if terms.Price.pricingMode() == "token" && terms.Estimate.Points == 0 {
+		channel, err := ReadChannel(ctx)
+		if err != nil {
+			return CanvasEstimate{}, err
+		}
+		if channel.target("text", in.Model) != "" {
+			terms.applyTextMinimum()
+		}
+	}
+	return terms.Estimate, nil
 }
 
 // auditCanvasPricing 按模型合并不同分辨率。删除保留旧表，增加保留新表，免费单价单独记账。

@@ -294,3 +294,23 @@ func (t canvasTerms) actualCharge(u CanvasUsage) (CanvasEstimate, error) {
 	out.Amount = amount.FloatString(8)
 	return out, nil
 }
+
+// applyTextMinimum 为文本试算和预扣共用最低一分规则。只补齐整单舍入为零的情况，不能放行部分扣款或无可用批次的请求。
+func (t *canvasTerms) applyTextMinimum() {
+	t.TextMinimum = true
+	if t.Estimate.Sufficient || t.Estimate.Points != 0 || canvasDecimalValue(t.Estimate.Amount).Sign() <= 0 {
+		return
+	}
+	// 沿用原消费顺序和单价，保留实际应付金额用于结算和对账。
+	for _, b := range t.Batches {
+		if b.Points <= 0 || canvasDecimalValue(b.UnitPrice).Sign() <= 0 {
+			continue
+		}
+		t.Parts = []CanvasPortion{{
+			BatchID: b.BatchID, Category: PointBatch{Source: b.Source}.canvasCategory(), ExpiresAt: b.ExpiresAt,
+			Points: 1, UnitPrice: b.UnitPrice, Due: t.Estimate.Amount, Paid: b.UnitPrice,
+		}}
+		t.Estimate.Points, t.Estimate.Sufficient = 1, true
+		return
+	}
+}

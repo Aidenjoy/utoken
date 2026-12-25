@@ -274,23 +274,24 @@ class Integration:
         assert before-int(self.panel(self.two)["balance"]["total"])==14
 
     def chat(self):
+        """核对小额文本最低一分和同键重放后的实际用量。"""
         path = "/v1/chat/completions"
         body = {"model":"glm-5.4","messages":[{"role":"user","content":"local mock"}],"max_tokens":512}
-        # (500 + 512) × 8 / 1M 元在每一批都舍入为零，不能派发也不能扣款。
-        initial = self.panel()["balance"]
-        request(self.one,path,body=body,token=True,key="chat_no_batch",status=(402,))
-        assert self.mock.calls[path] == 0 and self.panel(self.two)["balance"] == initial
+        # 预扣 0.008096 元，实际 0.012 元，已付的一分覆盖差额。
+        initial = int(self.panel()["balance"]["total"])
+        request(self.one,path,body=body,token=True,key="chat_minimum")
+        assert self.mock.calls[path] == 1 and int(self.panel(self.two)["balance"]["total"]) == initial - 1
         body["max_tokens"] = 4096
         first, raw = request(self.one,path,body=body,token=True,key="chat")
         task = first.getheader("X-Task-Id")
         assert task and json.loads(raw)["choices"][0]["message"]["content"]=="qa"
         second,_ = request(self.two,path,body=body,token=True,key="chat",status=(200,410))
-        assert second.getheader("X-Task-Id")==task and self.mock.calls[path]==1
+        assert second.getheader("X-Task-Id")==task and self.mock.calls[path]==2
         rows = api(self.two, ADMIN+"usage?request_id="+task, self.admin)
         assert rows["total"] == 1, rows
         log = rows["items"][0]
         assert not log["task_id"] and log["request_id"] == task, log
-        assert log["due"] == "0.01200000" and log["prepaid"] == "0.03676800", log
+        assert log["due"] == "0.01200000" and log["prepaid"] == "0.03676800" and log["points"] == "1", log
 
     def start_video(self,key):
         res,_=request(self.one,"/v1/video/generations",token=True,body=VIDEO,key=key)

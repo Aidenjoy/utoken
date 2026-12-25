@@ -55,6 +55,7 @@ func CanvasTokenLimit(kind, column string) (int64, error) {
 type canvasTerms struct {
 	Async          bool            `json:",omitempty"`
 	ReferenceVideo bool            `json:",omitempty"`
+	TextMinimum    bool            `json:",omitempty"` // 仅新文本任务锁定最低一分，历史快照仍按原规则结算。
 	Prices         []CanvasPrice   `json:",omitempty"`
 	Parts          []CanvasPortion `json:",omitempty"`
 	Price          CanvasPrice
@@ -74,7 +75,7 @@ type CanvasCharge struct {
 	Actual         *CanvasEstimate `json:"actual,omitempty"`
 }
 
-// freezeCanvasCharge 在任务受理事务中先锁定账户、计算整单，再一次写入预扣流水与任务快照。
+// freezeCanvasCharge 按实际请求类型和计量锁定预扣与结算规则，任一环节失败均由受理事务回滚。
 func (r *CompatRequest) freezeCanvasCharge(tx *gorm.DB, usage CanvasUsage) error {
 	if !CanvasMembershipReady() {
 		return ErrDatabase
@@ -124,6 +125,13 @@ func (r *CompatRequest) freezeCanvasCharge(tx *gorm.DB, usage CanvasUsage) error
 		target, e := cfg.rate(r.MeterModel, terms.Price.Spec)
 		if e != nil || target.pricingMode() != mode {
 			return ErrCanvasPrice
+		}
+	}
+	if r.Kind == "text" {
+		roundedToZero := terms.Estimate.Points == 0
+		terms.applyTextMinimum()
+		if roundedToZero && terms.Estimate.Sufficient {
+			common.SysLog(fmt.Sprintf("画布文本最低预扣试算 task=%s amount=%s points=%d", r.PublicID(), terms.Estimate.Amount, terms.Estimate.Points))
 		}
 	}
 	if !terms.Estimate.Sufficient {

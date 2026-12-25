@@ -90,7 +90,7 @@ func TestCanvasMixedRounding(t *testing.T) {
 	assert.Equal(t, "0.64000000", parts[0].Paid)
 	assert.Equal(t, "0.36000000", parts[1].Due)
 	assert.Equal(t, "0.35000000", parts[1].Paid)
-	kept, refunds := reverseCanvasRefund(parts, canvasDecimalValue("0.38"))
+	kept, refunds := reverseCanvasRefund(parts, canvasDecimalValue("0.38"), false)
 	require.Len(t, kept, 1)
 	require.Len(t, refunds, 2)
 	assert.EqualValues(t, 2, refunds[0].BatchID)
