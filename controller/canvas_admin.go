@@ -26,7 +26,7 @@ func CanvasUsageLogs(c *gin.Context) {
 }
 
 // CanvasLegacyScope 旧运营入口也可查看同一账户和用户。启用画布后必须遵循相同的撤权结果。
-// 调账只针对原有独立运营权益，仍由账本禁止写入画布三类余额。
+// 人工发放经审计后单独计入画布，调账不能直接改动赠送、会员和充值批次。
 func CanvasLegacyScope(key string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !model.CanvasMembershipReady() {

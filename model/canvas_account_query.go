@@ -9,7 +9,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// CanvasAccountView 只展示画布三类可用批次，不把通用账本的手工调账当作画布充值。
+// CanvasAccountView 按本人面板相同的四类口径展示可用批次与扣费顺序。
 type CanvasAccountView struct {
 	ID       int           `json:"id"`
 	Username string        `json:"username"`
@@ -40,28 +40,36 @@ func CanvasAccounts(ctx context.Context, q CanvasAdminFilter) (CanvasAdminPage[C
 	for i, r := range rows {
 		ids = append(ids, r.ID)
 		positions[r.ID] = i
-		account := PointAccount{CanvasOrder: r.CanvasOrder}
-		out.Items = append(out.Items, CanvasAccountView{ID: r.ID, Username: r.Username, Order: account.canvasOrder()})
+		out.Items = append(out.Items, CanvasAccountView{ID: r.ID, Username: r.Username})
 	}
 	var totals []struct {
 		UserID int
 		Source string
 		Points int64
 	}
-	if err := db.Model(&PointBatch{}).Select("user_id,source,SUM(remaining) AS points").Where("user_id IN ? AND remaining>0 AND expires_at>? AND source IN ? AND deleted=0", ids, db.NowFunc().Unix(), canvasSources).Group("user_id,source").Scan(&totals).Error; err != nil {
+	if err := canvasPointScope(db.Table("point_batch_info AS b")).
+		Select("b.user_id,b.source,SUM(b.remaining) AS points").
+		Where("b.user_id IN ? AND b.remaining>0 AND "+canvasBatchValid, ids, db.NowFunc().Unix()).
+		Group("b.user_id,b.source").Scan(&totals).Error; err != nil {
 		return out, err
 	}
 	for _, r := range totals {
 		balance := &out.Items[positions[r.UserID]].Balance
-		switch r.Source {
+		switch canvasPointSource(r.Source) {
 		case "member":
 			balance.Member += r.Points
 		case "recharge":
 			balance.Recharge += r.Points
+		case "admin":
+			balance.Admin += r.Points
 		default:
 			balance.Free += r.Points
 		}
 		balance.Total += r.Points
+	}
+	for i, r := range rows {
+		account := PointAccount{CanvasOrder: r.CanvasOrder}
+		out.Items[i].Order = account.canvasOrder(out.Items[i].Balance.Admin > 0)
 	}
 	return out, nil
 }
@@ -96,18 +104,18 @@ func CanvasAccountEntries(ctx context.Context, uid int, flows bool, q CanvasAdmi
 	db := DB.WithContext(ctx)
 	now := db.NowFunc().Unix()
 	// 步骤1：只连接该用户有效的发放凭证，区分到期清零和耗尽。
-	rows := canvasPointScope(db.Table("point_batch_info AS b"), uid).
+	rows := canvasPointScope(db.Table("point_batch_info AS b")).Where("b.user_id=?", uid).
 		Joins("JOIN users AS u ON u.id=b.user_id").
 		Joins("JOIN point_record AS g ON g.id=b.point_record_id AND g.user_id=b.user_id AND g.deleted=0")
-	source := "CASE WHEN g.action='refund' THEN 'refund' WHEN b.source='member' AND g.detail LIKE '%，升档第%' THEN 'upgrade_grant' ELSE b.source END"
-	status := "CASE WHEN b.remaining>0 AND b.expires_at>? THEN 'available' WHEN b.remaining>0 OR b.status='expired' THEN 'expired' WHEN b.status='cleared' THEN 'cleared' WHEN COALESCE(b.status,'')='' AND EXISTS (SELECT 1 FROM point_flow z JOIN point_record x ON x.id=z.point_record_id WHERE z.point_batch_id=b.id AND x.action='expire') THEN 'expired' ELSE 'used' END"
-	columns := "b.id AS batch_id,b.unit_price,b.price_ratio,b.price_points,b.price_cents,b.source AS origin,b.expires_at,u.username,CASE WHEN b.source IN ('login','register') THEN 'free' ELSE b.source END AS category,"
+	source := "CASE WHEN " + manualBatchSource + " THEN 'admin' WHEN g.action='refund' THEN 'refund' WHEN b.source='member' AND g.detail LIKE '%，升档第%' THEN 'upgrade_grant' ELSE b.source END"
+	status := "CASE WHEN b.remaining>0 AND " + canvasBatchValid + " THEN 'available' WHEN b.remaining>0 OR b.status='expired' THEN 'expired' WHEN b.status='cleared' THEN 'cleared' WHEN COALESCE(b.status,'')='' AND EXISTS (SELECT 1 FROM point_flow z JOIN point_record x ON x.id=z.point_record_id WHERE z.point_batch_id=b.id AND x.action='expire') THEN 'expired' ELSE 'used' END"
+	columns := "b.id AS batch_id,b.unit_price,b.price_ratio,b.price_points,b.price_cents,b.source AS origin,b.expires_at,u.username,CASE WHEN " + manualBatchSource + " THEN 'admin' WHEN b.source IN ('login','register') THEN 'free' ELSE b.source END AS category,"
 	if flows {
 		rows = rows.Joins("JOIN point_flow AS f ON f.point_batch_id=b.id AND f.deleted=0").Joins("JOIN point_record AS r ON r.id=f.point_record_id AND r.user_id=b.user_id AND r.deleted=0")
 		columns += "f.id,f.delta AS points,f.category_balance,f.batch_balance AS remaining,f.due,f.paid,r.create_time,r.task_id AS request_id,CASE WHEN r.task_type='video' OR r.async THEN r.task_id ELSE '' END AS task_id,r.model,CASE WHEN r.action='expire' THEN 'expired' WHEN r.action IN ('grant','refund','release') OR (r.action='settle' AND f.delta>=0) THEN 'earned' ELSE 'spent' END AS action,CASE WHEN r.action='grant' THEN " + source + " WHEN r.action='expire' THEN 'expire' WHEN r.action='upgrade' THEN 'upgrade' WHEN r.action IN ('refund','release') OR (r.action='settle' AND f.delta>=0) THEN 'refund' ELSE 'debit' END AS source"
 		rows = rows.Select(columns)
 	} else {
-		rows = rows.Select(columns+"b.id,g.amount AS points,g.create_time,CASE WHEN b.expires_at<=? THEN 0 ELSE b.remaining END AS remaining,"+source+" AS source,"+status+" AS status", now, now)
+		rows = rows.Select(columns+"b.id,g.amount AS points,g.create_time,CASE WHEN "+canvasBatchValid+" THEN b.remaining ELSE 0 END AS remaining,"+source+" AS source,"+status+" AS status", now, now)
 	}
 	// 步骤2：包一层派生表，避免不同方言在 WHERE 中引用列别名产生差异。
 	query := db.Table("(?) AS entries", rows)

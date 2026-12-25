@@ -363,7 +363,7 @@ paths:
         - 身份与积分
       summary: 【已开发，可联调】面板与客服
       operationId: getApiCanvasPoints
-      description: 免费、会员订购、通用充值三类可用余额。到期时间采用左闭右开区间，后台普通调账无法改变画布余额。
+      description: 免费、会员订购、通用充值和通过审计的人工发放四类可用余额。到期时刻不计入有效期，永久人工批次无到期日。
       parameters: []
       responses:
         '200':
@@ -497,7 +497,8 @@ paths:
               - login
               - member
               - recharge
-            description: 注册、登录、会员、超市
+              - admin
+            description: 注册、登录、会员、超市、人工发放
           description: 只限 expired，其余页勿传
           required: false
           in: query
@@ -620,7 +621,8 @@ paths:
               - login
               - member
               - recharge
-            description: 注册、登录、会员、超市
+              - admin
+            description: 注册、登录、会员、超市、人工发放
           description: 只限 expired，其余页勿传
           required: false
           in: query
@@ -669,7 +671,7 @@ paths:
         - 身份与积分
       summary: 【已开发，可联调】排序与重置
       operationId: putApiCanvasPointsOrder
-      description: 三类完整排序。恢复默认提交 free、member、recharge。兼容旧四项输入，读取统一返回三项。
+      description: 默认顺序为 free、member、recharge、admin。兼容旧三项顺序，省略的 admin 最后使用。
       parameters:
         - name: X-Operation
           schema:
@@ -5187,16 +5189,22 @@ components:
             language:
               type: string
     PointOrder:
-      type: array
-      items:
-        type: string
-        enum:
-          - free
-          - member
-          - recharge
-      uniqueItems: true
-      minItems: 3
-      maxItems: 3
+      description: 每类一次。兼容不含 admin 的三项顺序，人工发放默认最后使用。
+      oneOf:
+        - type: array
+          items:
+            type: string
+            enum: [free, member, recharge, admin]
+          uniqueItems: true
+          minItems: 4
+          maxItems: 4
+        - type: array
+          items:
+            type: string
+            enum: [free, member, recharge]
+          uniqueItems: true
+          minItems: 3
+          maxItems: 3
     Preference:
       type: object
       required:
@@ -5295,7 +5303,7 @@ components:
       properties:
         total:
           type: string
-          description: 三类可用余额之和
+          description: 四类可用余额之和
           pattern: ^[0-9]+$
         free:
           type: string
@@ -5311,7 +5319,7 @@ components:
           pattern: ^[0-9]+$
         admin:
           type: string
-          description: 兼容字段，固定为 0
+          description: 通过发放审计的人工积分，按免费单价扣费
           pattern: ^[0-9]+$
     Support:
       type: object
@@ -5385,6 +5393,7 @@ components:
             - register
             - member
             - recharge
+            - admin
         detail:
           type: string
         effective_at:
@@ -6654,6 +6663,7 @@ components:
             - register
             - member
             - recharge
+            - admin
         detail:
           type: string
           description: 原始获取详情
@@ -7468,6 +7478,7 @@ components:
             - free
             - member
             - recharge
+            - admin
         source:
           type: string
         action:

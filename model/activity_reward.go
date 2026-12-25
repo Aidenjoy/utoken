@@ -127,7 +127,7 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 	return w, err
 }
 
-// AdjustPoints 人工调账必须经管理员确认，审计失败则撤销本次记账。
+// AdjustPoints 仅在授权调账入口为人工发放锁定画布免费单价，审计失败则撤销本次记账。
 func AdjustPoints(ctx context.Context, actor *User, userID int, cmd PointCommand, reason string, confirm bool) (PointResult, error) {
 	var result PointResult
 	// 手工调账不得抢占活动、消费和支付履约的幂等键，尤其是尚未回调的旧充值单。
@@ -140,6 +140,7 @@ func AdjustPoints(ctx context.Context, actor *User, userID int, cmd PointCommand
 		if err := operationActor(tx, actor, 10); err != nil {
 			return err
 		}
+		cmd.adminGrant = cmd.Action == "grant" && CanvasMembershipReady()
 		var err error
 		result, err = ledgerOn(tx).Apply(userID, actor.Id, cmd)
 		if err != nil {

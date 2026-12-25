@@ -25,7 +25,9 @@ var (
 // PointCommand 为受信调用方提供用户级幂等指令。读请求使用 balance 或 history。
 type PointCommand struct {
 	// 预览标记只供服务端试算事务关闭成功日志。
-	preview       bool
+	preview bool
+	// 仅用于授权调账时锁价，批次能否消费仍需核对实际发放审计。
+	adminGrant    bool
 	UnitPrice     string
 	Source        string
 	Action        string
@@ -245,7 +247,7 @@ func (l localLedger) Apply(userID, actorID int, cmd PointCommand) (PointResult, 
 	return result, nil
 }
 
-// allocate 根据原始发放、临期优先扣减或原路退回生成批次分配；退回不延长有效期。
+// allocate 对赠送、人工发放和购买批次锁价，按消费顺序分配扣款，原路退回不延长有效期。
 func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, now int64) ([]PointFlow, error) {
 	var flows []PointFlow
 	switch r.Action {
@@ -258,16 +260,20 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 		}
 		batch := PointBatch{Source: cmd.Source, PointAudit: pointAudit(r.CreateBy), UserID: a.UserID, PointRecordID: r.ID, ExpiresAt: r.ExpiresAt,
 			PriceCents: cmd.PriceCents, PricePoints: cmd.PricePoints, PriceRatio: cmd.PriceRatio}
-		if cmd.Canvas {
+		if cmd.Canvas || cmd.adminGrant {
+			priced := batch
+			if cmd.adminGrant {
+				priced.Source = "admin"
+			}
 			free := cmd.UnitPrice
-			if free == "" && (cmd.Source == "register" || cmd.Source == "login") {
+			if cmd.adminGrant || free == "" && priced.canvasCategory() == "free" {
 				pricing, err := canvasPricing(tx)
 				if err != nil {
 					return nil, err
 				}
 				free = pricing.FreeUnitPrice
 			}
-			price, err := canvasUnitPrice(batch, free)
+			price, err := canvasUnitPrice(priced, free)
 			if err != nil {
 				return nil, err
 			}
@@ -409,7 +415,7 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 	return flows, nil
 }
 
-// post 在同一事务落账，账户、批次、操作记录和流水任一写入失败均回滚。
+// post 在同一事务更新账户、批次及分类余额快照，操作记录和流水任一写入失败均回滚。
 func (a *PointAccount) post(tx *gorm.DB, r *PointRecord, flows []PointFlow) error {
 	if r.Delta < -a.Balance || r.Delta > math.MaxInt64-a.Balance {
 		return ErrPointBalance
@@ -436,13 +442,20 @@ func (a *PointAccount) post(tx *gorm.DB, r *PointRecord, flows []PointFlow) erro
 		}
 		remaining := b.Remaining + f.Delta
 		f.BatchBalance = &remaining
+		var category *gorm.DB
 		if slices.Contains(canvasSources, b.Source) {
 			sources := []string{b.Source}
 			if b.canvasCategory() == "free" {
 				sources = []string{"register", "login"}
 			}
+			category = tx.Model(&PointBatch{}).Where("user_id=? AND source IN ? AND deleted=0", a.UserID, sources)
+		} else if (b.Source == "manual" || b.Source == "") && b.UnitPrice != "" && CanvasMembershipReady() {
+			// 新发放的审计在本事务稍后写入。只加已核验的存量和本次变化，不能合并其他通用入账。
+			category = canvasPointScope(tx.Table("point_batch_info AS b")).Where("b.user_id=? AND "+manualBatchSource, a.UserID)
+		}
+		if category != nil {
 			var total int64
-			if err := tx.Model(&PointBatch{}).Where("user_id=? AND source IN ? AND deleted=0", a.UserID, sources).Select("COALESCE(SUM(remaining),0)").Scan(&total).Error; err != nil {
+			if err := category.Select("COALESCE(SUM(remaining),0)").Scan(&total).Error; err != nil {
 				return err
 			}
 			total += f.Delta

@@ -203,11 +203,13 @@ func (s CanvasStore) RecoverSubscriptions(ctx context.Context) error {
 			break
 		}
 	}
-	// 过期用户即使未再次登录，也要写清零流水。只扫描画布来源，避免处理独立钱包。
+	// 过期用户即使未再次登录也要写清零流水，永久人工批次不参与清算。
 	var cursor int
 	for {
 		var users []int
-		err := db.Model(&PointBatch{}).Distinct("user_id").Where("user_id>? AND deleted=0 AND remaining>0 AND expires_at>0 AND expires_at<=? AND source IN ?", cursor, now, canvasSources).Order("user_id").Limit(100).Pluck("user_id", &users).Error
+		err := canvasPointScope(db.Table("point_batch_info AS b")).Distinct("b.user_id").
+			Where("b.user_id>? AND b.remaining>0 AND b.expires_at>0 AND b.expires_at<=?", cursor, now).
+			Order("b.user_id").Limit(100).Pluck("b.user_id", &users).Error
 		if err != nil {
 			return errors.Join(faults, err)
 		}

@@ -291,20 +291,22 @@ func (row CanvasConfig) auditSnapshot() (any, error) {
 	}
 }
 
-// backfillCanvasUnitPrices 仅补历史空值，免费积分按到账时已生效的版本还原，购买积分只取原合同。
+// backfillCanvasUnitPrices 仅补画布批次的空单价，赠送及已核实的人工发放按到账时免费价还原，购买积分只取原合同。
 // 不改旧流水、历史价格或审计时间。多实例重复执行时用空值条件防止覆盖已经锁定的单价。
 func backfillCanvasUnitPrices(db *gorm.DB) error {
 	const missing = "(unit_price IS NULL OR unit_price='')"
-	var cursor int64
+	var cursor, adminCount int64
 	for {
 		var rows []PointBatch
-		if err := db.Where("deleted=0 AND source IN ? AND id>? AND "+missing, canvasSources, cursor).Order("id").Limit(200).Find(&rows).Error; err != nil {
+		if err := canvasPointScope(db.Table("point_batch_info AS b")).
+			Where("b.id>? AND "+missing, cursor).Order("b.id").Limit(200).Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, b := range rows {
 			cursor = b.ID
 			var free string
-			if b.Source == "register" || b.Source == "login" {
+			b.Source = canvasPointSource(b.Source)
+			if b.canvasCategory() == "free" || b.Source == "admin" {
 				var history CanvasConfig
 				err := db.Select("content,revision").Where("scope=? AND deleted=0 AND (create_time<? OR (create_time=? AND id<=?))", "pricing", b.CreateTime, b.CreateTime, b.ID).Order("revision DESC").Limit(1).Find(&history).Error
 				if err != nil {
@@ -324,11 +326,18 @@ func backfillCanvasUnitPrices(db *gorm.DB) error {
 				common.SysError(fmt.Sprintf("legacy canvas unit price unavailable batch=%d", b.ID))
 				continue
 			}
-			if err := db.Model(&PointBatch{}).Where("id=? AND "+missing, b.ID).UpdateColumn("unit_price", price.FloatString(8)).Error; err != nil {
-				return err
+			updated := db.Model(&PointBatch{}).Where("id=? AND "+missing, b.ID).UpdateColumn("unit_price", price.FloatString(8))
+			if updated.Error != nil {
+				return updated.Error
+			}
+			if b.Source == "admin" {
+				adminCount += updated.RowsAffected
 			}
 		}
 		if len(rows) < 200 {
+			if adminCount > 0 {
+				common.SysLog(fmt.Sprintf("画布人工积分历史单价补齐 batches=%d", adminCount))
+			}
 			return nil
 		}
 	}

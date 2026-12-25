@@ -86,7 +86,7 @@ func canvasDecode(c *gin.Context, v any) bool {
 	return true
 }
 
-// CanvasPanel 汇总本人三类可用积分、消费顺序、订阅权益及当前公开客服信息。
+// CanvasPanel 汇总本人四类可用积分、消费顺序、订阅权益及当前公开客服信息。
 func CanvasPanel(c *gin.Context) {
 	ctx, uid := c.Request.Context(), c.GetInt("id")
 	membership, err := model.ReadCanvasMembership(ctx, uid)
