@@ -16,6 +16,9 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 )
 
+// 本轮独立 Redis 实例内再划出专用逻辑库，默认 DB 0 不接收模拟账目或缓存。
+const loadtestRedisDB = 1
+
 // storage 只在空私有目录启动本次数据库。没有外部 DSN、清库或复用已有数据的路径。
 func (r *run) storage(c *ChildConfig) error {
 	c.DBPath = filepath.Join(r.temp, "relay.db")
@@ -93,7 +96,7 @@ func (r *run) storage(c *ChildConfig) error {
 		return e
 	}
 	r.observed = append(r.observed, newProcess("redis", p.cmd.Process.Pid))
-	r.redis = redis.NewClient(&redis.Options{Network: "unix", Addr: c.RedisSocket, MaxRetries: -1, DialTimeout: time.Second, ReadTimeout: time.Second})
+	r.redis = redis.NewClient(&redis.Options{Network: "unix", Addr: c.RedisSocket, DB: loadtestRedisDB, MaxRetries: -1, DialTimeout: time.Second, ReadTimeout: time.Second})
 	for deadline := time.Now().Add(6 * time.Second); r.redis.Ping(r.ctx).Err() != nil; {
 		if time.Now().After(deadline) {
 			return errors.New("隔离 Redis 启动超时")
@@ -106,7 +109,20 @@ func (r *run) storage(c *ChildConfig) error {
 		case <-time.After(80 * time.Millisecond):
 		}
 	}
-	r.s.Environment = append(r.s.Environment, "Redis 独立进程，禁用 TCP 与持久化")
+	// 监控端只读核对实际目录和初始键数，节点连接还会按运行 ID 独立复核。
+	cfg, err := r.redis.ConfigGet(r.ctx, "dir").Result()
+	if err != nil || len(cfg) != 2 {
+		return errors.New("独立 Redis 目录不可核验")
+	}
+	expected, e1 := os.Stat(r.temp)
+	actual, e2 := os.Stat(fmt.Sprint(cfg[1]))
+	if e1 != nil || e2 != nil || !os.SameFile(expected, actual) {
+		return errors.New("拒绝连接其他 Redis 数据目录")
+	}
+	if count, err := r.redis.DBSize(r.ctx).Result(); err != nil || count != 0 {
+		return errors.New("拒绝复用已有 Redis 逻辑库或无法核验初始状态")
+	}
+	r.s.Environment = append(r.s.Environment, "Redis 独立进程，专用 DB 1，禁用 TCP 与持久化，临时内存上限 256 MiB")
 	return nil
 }
 
@@ -130,6 +146,11 @@ func (r *run) databases(s *Sample) error {
 			k, v, _ := strings.Cut(line, ":")
 			if n, e := strconv.ParseInt(v, 10, 64); e == nil {
 				values[k] = n
+			}
+		}
+		for _, key := range []string{"used_memory", "connected_clients", "blocked_clients", "instantaneous_ops_per_sec", "keyspace_hits", "keyspace_misses"} {
+			if _, ok := values[key]; !ok {
+				return errors.New("独立 Redis 状态不全")
 			}
 		}
 		s.RedisMB = values["used_memory"] >> 20
@@ -161,7 +182,19 @@ func (r *run) databases(s *Sample) error {
 		}
 		v[k] = n
 	}
-	if rows.Err() != nil || len(v) != 8 {
+	if rows.Err() != nil {
+		return errors.New("独立 MySQL 状态不全")
+	}
+	// 部分 MySQL 8 实例只在 InnoDB 指标表中提供死锁累计值，不用缺省零值冒充实测。
+	if _, ok := v["Innodb_deadlocks"]; !ok {
+		var count int64
+		err := r.mysql.QueryRowContext(ctx, "SELECT `COUNT` FROM information_schema.INNODB_METRICS WHERE NAME = 'lock_deadlocks' AND STATUS = 'enabled'").Scan(&count)
+		if err != nil {
+			return errors.New("独立 MySQL 死锁监控不可用")
+		}
+		v["Innodb_deadlocks"] = count
+	}
+	if len(v) != 8 {
 		return errors.New("独立 MySQL 状态不全")
 	}
 	now := time.Now()

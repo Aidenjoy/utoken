@@ -24,6 +24,7 @@ var reportHTML string
 type reportData struct {
 	Summary
 	Capacity capacity
+	Plan     businessPlan
 	Budgets  []budget
 }
 
@@ -37,6 +38,7 @@ type reportSection struct {
 
 // reportTable 行列保留独立文本单元，网页模板负责自动转义。
 type reportTable struct {
+	Lines   []string
 	Title   string
 	Headers []string
 	Rows    [][]string
@@ -58,7 +60,8 @@ func writeReports(s Summary) error {
 		return fmt.Errorf("报告 raw 目录无效")
 	}
 	// 步骤1、保存审计与原始数据，避免渲染失败导致观测丢失。
-	data := reportData{s, s.analyzeCapacity(), s.budgets()}
+	data := reportData{Summary: s, Capacity: s.analyzeCapacity(), Budgets: s.budgets()}
+	data.Plan = s.plan(data.Capacity)
 	// 绝对路径可能包含本机账号，仅在写文件时使用。
 	data.Directory = ""
 	if err := s.writeJSON("summary.json", data); err != nil {
@@ -71,36 +74,46 @@ func writeReports(s Summary) error {
 	if err := s.writeMetrics(); err != nil {
 		return err
 	}
-	var costs bytes.Buffer
-	w := csv.NewWriter(&costs)
-	if err := w.Write(strings.Fields("servers daily_requests infrastructure per_10k daily_revenue monthly_revenue upstream fees expenses profit margin_pct break_even_daily incremental_daily server_cost")); err != nil {
+	if err := s.writeRows("cost-analysis.csv", data.Plan.Servers); err != nil {
 		return err
 	}
-	for _, b := range data.Budgets {
-		row := []string{strconv.Itoa(b.Servers), strconv.Itoa(b.Daily)}
-		for _, v := range []float64{b.Infrastructure, b.Per10K, b.DailyRevenue, b.Revenue, b.Upstream, b.Fees, b.Expenses, b.Profit} {
-			row = append(row, fmt.Sprintf("%.4f", v))
+	if err := s.writeRows("decisions.csv", data.Plan.Decisions); err != nil {
+		return err
+	}
+	if err := s.writeRows("raw/quotes.csv", s.Pricing.Quotes); err != nil {
+		return err
+	}
+	if len(data.Budgets) > 0 {
+		var costs bytes.Buffer
+		w := csv.NewWriter(&costs)
+		if err := w.Write(strings.Fields("servers daily_requests infrastructure per_10k daily_revenue monthly_revenue upstream fees expenses profit margin_pct break_even_daily incremental_daily server_cost")); err != nil {
+			return err
 		}
-		for _, v := range []*float64{b.Margin, b.BreakEvenDaily, b.ExtraDaily} {
-			if v == nil {
-				row = append(row, "")
-			} else {
-				row = append(row, fmt.Sprintf("%.4f", *v))
+		for _, b := range data.Budgets {
+			row := []string{strconv.Itoa(b.Servers), strconv.Itoa(b.Daily)}
+			for _, v := range []float64{b.Infrastructure, b.Per10K, b.DailyRevenue, b.Revenue, b.Upstream, b.Fees, b.Expenses, b.Profit} {
+				row = append(row, fmt.Sprintf("%.4f", v))
+			}
+			for _, v := range []*float64{b.Margin, b.BreakEvenDaily, b.ExtraDaily} {
+				if v == nil {
+					row = append(row, "")
+				} else {
+					row = append(row, fmt.Sprintf("%.4f", *v))
+				}
+			}
+			row = append(row, fmt.Sprintf("%.4f", s.Costs.Server))
+			if err := w.Write(row); err != nil {
+				return err
 			}
 		}
-		row = append(row, fmt.Sprintf("%.4f", s.Costs.Server))
-		if err := w.Write(row); err != nil {
+		w.Flush()
+		if err := w.Error(); err != nil {
+			return err
+		}
+		if err := s.writeFile("profit-analysis.csv", costs.Bytes()); err != nil {
 			return err
 		}
 	}
-	w.Flush()
-	if err := w.Error(); err != nil {
-		return err
-	}
-	if err := s.writeFile("cost-analysis.csv", costs.Bytes()); err != nil {
-		return err
-	}
-
 	// 步骤2、同一批表格派生普通报告和管理简报，HTML 额外渲染内联曲线。
 	p := data.page()
 	if err := s.writeFile("executive-summary.md", p.markdown(true)); err != nil {
@@ -117,7 +130,22 @@ func writeReports(s Summary) error {
 	if err := t.Execute(&out, p); err != nil {
 		return err
 	}
-	return s.writeFile("report.html", out.Bytes())
+	if err := s.writeFile("report.html", out.Bytes()); err != nil {
+		return err
+	}
+	// 步骤3、Word 复用相同的摘要、决策、容量和技术表，避免多种格式各算一遍。
+	var tables []reportTable
+	for _, section := range p.Sections {
+		if len(section.Notes) > 0 {
+			tables = append(tables, reportTable{Title: section.Title, Lines: section.Notes})
+		}
+		for _, table := range section.Tables {
+			if len(table.Rows) > 0 {
+				tables = append(tables, table)
+			}
+		}
+	}
+	return writeWord(s, tables)
 }
 
 // writeFile 在所属目录原子替换单个报告，重放时不会跟随旧文件的符号链接。
@@ -190,6 +218,26 @@ func (s Summary) writeMetrics() error {
 	return s.writeFile("raw/stages.csv", stage.Bytes())
 }
 
+// writeRows 复用采样 CSV 的列名、空值和防公式注入规则。
+func (s Summary) writeRows(name string, rows any) error {
+	var b bytes.Buffer
+	w := csv.NewWriter(&b)
+	v := reflect.ValueOf(rows)
+	if err := csvRecord(w, nil, reflect.Zero(v.Type().Elem()).Interface(), true); err != nil {
+		return err
+	}
+	for i := 0; i < v.Len(); i++ {
+		if err := csvRecord(w, nil, v.Index(i).Interface(), false); err != nil {
+			return err
+		}
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		return err
+	}
+	return s.writeFile(name, b.Bytes())
+}
+
 // csvRecord 按 Go 字段顺序写表头或值，嵌套采样另表存储，防止文本被电子表格解释为公式。
 func csvRecord(w *csv.Writer, row []string, record any, header bool) error {
 	v := reflect.ValueOf(record)
@@ -201,6 +249,13 @@ func csvRecord(w *csv.Writer, row []string, record any, header bool) error {
 		if header {
 			row = append(row, v.Type().Field(i).Name)
 			continue
+		}
+		if f.Kind() == reflect.Pointer {
+			if f.IsNil() {
+				row = append(row, "")
+				continue
+			}
+			f = f.Elem()
 		}
 		value := fmt.Sprint(f.Interface())
 		if f.Kind() == reflect.String {
@@ -230,7 +285,7 @@ func csvText(s string) string {
 // history 查找最近一次混合比例、模拟参数、模式及拓扑相同的历史，只比较相同阶梯。
 func (s Summary) history() reportSection {
 	section := reportSection{ID: "history", Title: "历史对照"}
-	if !s.Isolated || !s.Audit.Passed {
+	if !s.Completed || !s.Cleaned || !s.Isolated || !s.Audit.Passed {
 		section.Notes = []string{"本轮隔离或账务证据不完整，已排除历史对照。"}
 		return section
 	}
@@ -253,14 +308,14 @@ func (s Summary) history() reportSection {
 		var prev struct {
 			SharedHost                             bool
 			RunID, Started, Commit, Mode, Topology string
-			Isolated                               bool
+			Isolated, Cleaned, Completed           bool
 			Audit                                  Audit
 			MockConfig                             MockConfig
 			Rate                                   int
 			Mix                                    map[string]int
 			Stages                                 []Stage
 		}
-		if common.Unmarshal(b, &prev) != nil || !prev.Isolated || !prev.Audit.Passed || prev.RunID == "" || prev.RunID == s.RunID || prev.SharedHost != s.SharedHost || prev.Topology != s.Topology || prev.Mode != s.Mode || prev.Rate != s.Rate || prev.MockConfig != s.MockConfig || !maps.Equal(prev.Mix, s.Mix) {
+		if common.Unmarshal(b, &prev) != nil || !prev.Completed || !prev.Cleaned || !prev.Isolated || !prev.Audit.Passed || prev.RunID == "" || prev.RunID == s.RunID || prev.SharedHost != s.SharedHost || prev.Topology != s.Topology || prev.Mode != s.Mode || prev.Rate != s.Rate || prev.MockConfig != s.MockConfig || !maps.Equal(prev.Mix, s.Mix) {
 			continue
 		}
 		for _, now := range s.Stages {
@@ -290,10 +345,7 @@ func (p reportPage) markdown(brief bool) []byte {
 	var out bytes.Buffer
 	title, sections := "压力测试报告", p.Sections
 	if brief {
-		title, sections = "容量与预算简报", p.Brief
-		if p.Mode == "单机容量" {
-			title = "单机容量测试简报"
-		}
+		title, sections = "接单与扩容简报", p.Brief
 	}
 	fmt.Fprintf(&out, "# UToken %s\n\n- %s 至 %s\n- %s · %s\n- 结束原因 %s\n\n", title, p.Started, p.Finished, p.Mode, p.Topology, html.EscapeString(p.Stop))
 	for _, section := range sections {

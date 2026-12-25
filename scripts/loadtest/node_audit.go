@@ -260,7 +260,7 @@ func (l *nodeLedger) reconcile(s *NodeStats) error {
 		case "tts-1":
 			needed = 120 // 16 字符 × 7.5，PCM 输出倍率为零
 		case "sora-2":
-			needed = 400 // 4 秒 × 100
+			needed = l.config.Mock.VideoSeconds * 100 // 本次隔离渠道固定每秒 100 模拟额度
 			if row.Type == model.LogTypeConsume {
 				video += row.N
 			}
@@ -321,7 +321,7 @@ func (l *nodeLedger) reconcile(s *NodeStats) error {
 		}
 	}
 	// 步骤3：核验异步终态，失败必须已全退，成功任务保留且只保留一笔模拟费用。
-	if err := a.matchTasks(s.Tasks); err != nil {
+	if err := a.matchTasks(s.Tasks, l.config.Mock.VideoSeconds*100); err != nil {
 		return err
 	}
 	if video != s.Tasks || a.TaskRefunds != s.Failed {
@@ -336,7 +336,7 @@ func (l *nodeLedger) reconcile(s *NodeStats) error {
 
 // matchTasks 用公开任务号关联预扣和退款，用上游任务号识别重复提交。聚合在测试库内完成，
 // 避免长稳测试结束时一次读入全部媒体任务或对每个任务扫描一遍日志。
-func (a *Audit) matchTasks(total int) error {
+func (a *Audit) matchTasks(total, videoQuota int) error {
 	if total == 0 {
 		return nil
 	}
@@ -358,7 +358,7 @@ func (a *Audit) matchTasks(total int) error {
 		Joins("LEFT JOIN (?) AS ledger ON ledger.user_id = t.user_id AND ledger.public_id = t.task_id", rows).
 		Select("COUNT(DISTINCT t.task_id) AS public, COUNT(DISTINCT "+upstreamID+") AS upstream, "+
 			"COUNT(CASE WHEN ledger.charges = 1 AND ((t.status = ? AND t.quota = ? AND ledger.entries = 1) OR "+
-			"(t.status = ? AND t.quota = 0 AND ledger.entries = 2)) THEN 1 END) AS matched", model.TaskStatusSuccess, 400, model.TaskStatusFailure).
+			"(t.status = ? AND t.quota = 0 AND ledger.entries = 2)) THEN 1 END) AS matched", model.TaskStatusSuccess, videoQuota, model.TaskStatusFailure).
 		Scan(&counts).Error
 	if err != nil {
 		return err

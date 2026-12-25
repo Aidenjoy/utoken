@@ -10,7 +10,7 @@
 | `sse` | 同一路径，启用 `stream` 和 `stream_options.include_usage` | [流式转发](../../relay/channel/openai/helper.go)、[SSE 写出](../../relay/helper/common.go) | 检查内容帧数、结束原因、模拟上游的 usage 帧和 `[DONE]`。网关补发的结束标记无法掩盖上游提前断流 |
 | `image` | `POST /v1/images/generations`，`dall-e-3`，一张 1024×1024 | [图片计费](../../relay/image_handler.go)、[图片响应](../../relay/channel/openai/relay_image.go) | Base64 可解码，图片标识与字节数正确 |
 | `audio` | `POST /v1/audio/speech`，`tts-1`，16 字符输入，PCM | [语音响应与时长推算](../../relay/channel/openai/audio.go) | 返回音频类型及指定字节数 |
-| `video` | `POST /v1/videos`，`sora-2`，4 秒，720×1280，multipart 上传 `input_reference` | [视频路由](../../router/video-router.go)、[Sora 适配器](../../relay/channel/task/sora/adaptor.go) | 上游收到指定长度的文件和提交参数，客户端取得公开任务号 |
+| `video` | `POST /v1/videos`，`sora-2`，`mock.video_seconds` 秒（默认 4），720×1280，multipart 上传 `input_reference` | [视频路由](../../router/video-router.go)、[Sora 适配器](../../relay/channel/task/sora/adaptor.go) | 上游收到指定长度的文件和提交参数，客户端取得公开任务号 |
 | 视频查询、下载 | `GET /v1/videos/:task_id` 和 `GET /v1/videos/:task_id/content` | [任务查询](../../relay/relay_task.go)、[上游轮询](../../service/task_polling.go)、[下载代理](../../controller/video_proxy.go) | 任务到达 completed，下载的视频标识和字节数正确。失败任务不下载 |
 
 一次视频业务操作包含提交、每隔 100 ms 的客户端状态查询以及成功后的下载。任务号由本站生成，上游任务号只用于隔离节点和 Mock 之间的通信。主节点每隔 100 ms 触发一次 `RunTaskPollingOnce`，读取上游结果后通过 `ApplyUpstreamTaskResult` 进行状态条件更新及结算或退款。客户端读取本地任务快照。该部署使用加速轮询并关闭渠道轮询间的默认休眠，异步吞吐受此设置影响。
@@ -25,7 +25,7 @@
 4. 冒烟独立检查无效令牌、一次上游 503 后换渠道成功、一次上游 400 后退回预扣，以及视频已受理后异步失败的退款。上游错误计数包含这些预期注入，不能直接充当正式业务错误率。视频提交成功与异步任务最终成功是两种口径。
 5. 节点复用 [GORM 连接池初始化](../../model/main.go)，主库及日志均在本次临时库中。可选的 Redis 使用本次私有套接字。生产 [实例上报](../../service/system_instance.go)、[心跳](../../service/cluster_heartbeat.go) 和 [缓存广播](../../model/cache_broadcast.go) 依赖真实部署状态。工具不订阅生产广播，不写生产心跳，不据此发现或加压其他节点。
 
-现有 Nginx 或 ALB 的规则、权重和目标组无法仅凭源码核实。直接双实例模式由客户端按 HTTP 请求轮询实例，视频的多次 HTTP 请求可能由不同节点处理。报告中的节点业务分布按提交请求计。只有经登记并验证的隔离入口实际返回两台独立主机的有效回执，才有双机入口测试证据。
+现有 Nginx 或 ALB 的规则、权重和目标组无法仅凭源码核实。直接双实例模式由客户端按 HTTP 请求轮询实例，视频的多次 HTTP 请求可能由不同节点处理。提交与查询分别轮转，报告中的节点业务分布按提交请求计。只有经登记并验证的隔离入口实际返回两台独立主机的有效回执，才有双机入口测试证据。
 
 ## 调整 Mock
 
@@ -46,6 +46,7 @@ mock:
 | `tokens_per_sec` | 200，1–10000 | SSE 基准速度，每帧一个模拟输出 Token，实际速度还受调度、网关缓冲和传输影响 |
 | `input_tokens` / `output_tokens` | 32 / 12，分别为 1–65536 和 1–4096 | 文本及 SSE 上游报告用量。网关自行估算预扣，计入消息格式开销的预估值可与最终用量不同 |
 | `file_bytes` | 16384，32–4194304 | 单个媒体文件字节数。Base64、请求头及表单边界会额外占用流量 |
+| `video_seconds` | 4，1–3600 | Sora 表单计费秒数，Mock 与模拟预扣及任务退款对账使用相同数量 |
 | `task_ms` | 80，0–60000 | 视频提交后到模拟终态的等待，另加上游轮询、数据库写入和客户端查询耗时 |
 | `error_pct` | 0，0–100 | 正式请求每次上游提交独立抽样，重试可能再次命中。状态查询和下载不随机注入 |
 | `fault` | 缺省 `random` | 可选 `"429"`、`"500"`、`"502"`、`"503"`、`"504"`、`timeout`、`disconnect`、`interrupt`、`task`、`channel` |

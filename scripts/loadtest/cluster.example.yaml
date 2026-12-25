@@ -1,0 +1,45 @@
+# 复制到 scripts/loadtest/cluster.local.yaml，仅在发起机配置。
+# 保留空白会拒绝启动。必须是事先获授权的 SSH 主机和两台专用 Linux 主机。
+ssh_peer: ""
+peer_project: ""       # 第二台机器上的项目绝对路径
+node_port: 19361       # 两台均须空闲，只监听 127.0.0.1
+dedicated_hosts: false # 两台均已摘流或专用时才改为 true
+mysql: true
+redis: required
+duration: 15s
+timeout: 30s
+users: 64
+limits:
+  max_concurrency: 100
+  cpu: 85
+  p95_ms: 5000
+  errors: 1
+safety: 0.7
+mix: {text: 45, sse: 25, image: 12, audio: 10, video: 8}
+mix_source: 配置假设，未使用生产明细
+mock:
+  mode: fast
+  delay_ms: 12
+  input_tokens: 32
+  output_tokens: 12
+  video_seconds: 4
+  task_ms: 80
+costs:
+  database: 860
+  redis: 180
+  server: 85
+  current_servers: 2
+  shared_qps: {mysql: 0, redis: 0, alb: 0, network: 0, async: 0}
+pricing:
+  # snapshot: scripts/loadtest/pricing.local.json
+  # cny_per_unit: 1    # 核对实际汇率
+  # quota_per_unit: 500000
+  group: default
+  verified: false
+planning:
+  # existing_daily_cny: 0   # 仅确认无存量时才填 0
+  # new_daily_cny: 1500
+  peak_factor: 3
+  mix_verified: false
+  production_equivalent: false
+  equivalence_basis: ""

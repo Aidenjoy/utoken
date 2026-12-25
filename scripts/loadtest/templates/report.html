@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>UToken 压力测试报告 · {{.Started}}</title>
+<title>UToken 接单与扩容报告 · {{.Started}}</title>
 <style>
 :root{--ink:#17283e;--muted:#475b70;--paper:#fff;--line:#d9e1ea;--light:#f2f6fb;--blue:#1e4cb8;--green:#00736b;--warn:#904500;color-scheme:light}
 *{box-sizing:border-box}
@@ -44,6 +44,15 @@ th:first-child,td:first-child{text-align:left}
 th{background:var(--light);color:var(--muted);font-weight:600}
 tr:hover td{background:var(--light)}
 tr td:first-child{font-weight:600}
+#decision li:first-child{color:var(--ink);font-size:1rem;font-weight:600}
+#decision ul{padding:0;list-style:none}
+#decision li+li{margin-top:6px}
+#decision td:nth-child(2){font-weight:600;color:var(--warn)}
+#decision td:nth-child(2).yes{color:var(--green)}
+#decision td:nth-child(7),#pricing td:last-child{white-space:normal;min-width:10em;max-width:22em;text-align:left;overflow-wrap:anywhere}
+th:first-child,td:first-child{position:sticky;left:0;background:var(--light)}
+caption{position:sticky;left:0;width:fit-content}
+@media print{th:first-child,td:first-child,caption{position:static}#decision td:nth-child(7),#pricing td:last-child{min-width:0}}
 .charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 40px;margin:18px 0}
 figure{min-width:0}
 .legend{display:flex;gap:6px 20px;flex-wrap:wrap;font-size:.87rem;min-height:24px;margin-top:4px}
@@ -64,11 +73,11 @@ footer{padding:24px 0 48px}
 </head>
 <body>
 <header id="top">
-<div class="heading"><h1>UToken 压力测试报告</h1>
-<div class="links"><a href="executive-summary.md">管理简报</a><a href="metrics.csv">监控数据</a><a href="cost-analysis.csv">成本明细</a></div></div>
+<div class="heading"><h1>UToken 接单与扩容报告</h1>
+<div class="links"><a href="executive-summary.md">管理简报</a><a href="report.docx">Word 报告</a><a href="decisions.csv">决策明细</a><a href="cost-analysis.csv">成本明细</a></div></div>
 <p class="period"><time datetime="{{.Started}}">{{.Started}}</time><span>至 <time datetime="{{.Finished}}">{{.Finished}}</time></span><span>{{.Mode}} · {{.Topology}}</span></p>
 <p class="stop">结束原因　{{.Stop}}</p>
-<nav aria-label="报告目录"><a href="#capacity">实测容量</a><a href="#requests">请求详情</a><a href="#resources">资源监控</a><a href="#audit">隔离与对账</a><a href="#scaling">扩容预测</a><a href="#costs">预算</a><a href="#history">历史对照</a></nav>
+<nav aria-label="报告目录">{{range .Sections}}<a href="#{{.ID}}">{{.Title}}</a>{{end}}</nav>
 </header>
 <main>
 {{range .Sections}}
@@ -93,13 +102,13 @@ footer{padding:24px 0 48px}
 <div class="scroll" tabindex="0" role="region" aria-label="{{.Title}}">
 <table><caption>{{.Title}}</caption>
 <thead><tr>{{range .Headers}}<th scope="col">{{.}}</th>{{end}}</tr></thead>
-<tbody>{{range .Rows}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody>
+<tbody>{{range .Rows}}<tr>{{range .}}<td{{if eq . "可以"}} class="yes"{{end}}>{{.}}</td>{{end}}</tr>{{end}}</tbody>
 </table>
 </div>
 {{end}}{{end}}
 </section>
 {{end}}
 </main>
-<footer class="links"><a href="#top">返回顶部</a><a href="summary.json">原始快照</a><a href="raw/stages.csv">各阶段指标</a><a href="raw/processes.csv">进程采样</a><a href="consistency.json">计费核对明细</a></footer>
+<footer class="links"><a href="#top">返回顶部</a><a href="metrics.csv">监控数据</a><a href="raw/quotes.csv">模型明细</a><a href="summary.json">原始快照</a><a href="raw/stages.csv">各阶段指标</a><a href="raw/processes.csv">进程采样</a><a href="consistency.json">计费核对明细</a></footer>
 </body>
 </html>

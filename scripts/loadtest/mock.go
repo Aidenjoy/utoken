@@ -16,6 +16,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 )
 
 // MockConfig 仅配置协议数据、时间和故障，不接受地址、文件名或外部凭据。
@@ -27,6 +28,7 @@ type MockConfig struct {
 	InputTokens  int     `yaml:"input_tokens"`
 	OutputTokens int     `yaml:"output_tokens"`
 	FileBytes    int     `yaml:"file_bytes"`
+	VideoSeconds int     `yaml:"video_seconds"`
 	TaskMS       int     `yaml:"task_ms"`
 	TimeoutMS    int     `yaml:"timeout_ms"`
 	ErrorPct     float64 `yaml:"error_pct"`
@@ -38,7 +40,7 @@ type MockConfig struct {
 func defaultMock() MockConfig {
 	return MockConfig{
 		Mode: "fast", DelayMS: 12, FirstTokenMS: 20, TokensPerSec: 200,
-		InputTokens: 32, OutputTokens: 12, FileBytes: 16384, TaskMS: 80,
+		InputTokens: 32, OutputTokens: 12, FileBytes: 16384, VideoSeconds: 4, TaskMS: 80,
 		TimeoutMS: 5000, Fault: "random", RecoveryMS: 3000,
 	}
 }
@@ -51,7 +53,7 @@ func (m MockConfig) validate() error {
 		m.DelayMS < 0 || m.DelayMS > 30000 || m.FirstTokenMS < 0 || m.FirstTokenMS > 30000 ||
 		m.TokensPerSec < 1 || m.TokensPerSec > 10000 || m.InputTokens < 1 || m.InputTokens > 65536 ||
 		m.OutputTokens < 1 || m.OutputTokens > 4096 || m.FileBytes < 32 || m.FileBytes > 4<<20 ||
-		m.TaskMS < 0 || m.TaskMS > 60000 || m.TimeoutMS < 1 || m.TimeoutMS > 60000 {
+		m.VideoSeconds < 1 || m.VideoSeconds > relaycommon.MaxTaskDurationSeconds || m.TaskMS < 0 || m.TaskMS > 60000 || m.TimeoutMS < 1 || m.TimeoutMS > 60000 {
 		return errors.New("mock 模式、故障类型或数值超出范围")
 	}
 	return nil
@@ -285,7 +287,7 @@ func (m *mockProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if video {
 		if r.ParseMultipartForm(int64(cfg.FileBytes)+65536) != nil || r.FormValue("model") != "sora-2" ||
-			r.FormValue("seconds") != "4" || r.FormValue("size") != "720x1280" {
+			r.FormValue("seconds") != strconv.Itoa(cfg.VideoSeconds) || r.FormValue("size") != "720x1280" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}

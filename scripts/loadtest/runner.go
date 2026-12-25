@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"slices"
-
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -99,6 +98,7 @@ func (h histogram) quantiles(n int) (float64, float64, float64) {
 // aggregate 累加业务请求和流式指标，下载与轮询归属于最初的业务请求。
 type aggregate struct {
 	Stage
+	node1OK, node2OK                 bool
 	lat                              histogram
 	first, stream, extra, video      time.Duration
 	busy                             time.Duration
@@ -149,6 +149,8 @@ func (a *aggregate) add(x Result) {
 		return
 	}
 	a.Success++
+	a.node1OK = a.node1OK || x.Node == "node1"
+	a.node2OK = a.node2OK || x.Node == "node2"
 	if x.Upstream > 0 && x.Duration >= x.Upstream {
 		a.extra += x.Duration - x.Upstream
 		a.extraCount++
@@ -326,17 +328,17 @@ loop:
 				m := r.s.Samples[len(r.s.Samples)-1]
 				if elapsed := time.Since(start); elapsed >= nextProgress {
 					fmt.Printf("  已用 %.0f 秒 · 在途 %d · %.2f QPS · 错误 %d · CPU %.1f%% · 内存 %.1f%% · 连接池 %.1f%%\n",
-						elapsed.Seconds(), m.Active, float64(a.Success)/elapsed.Seconds(), a.Errors, m.CPU, m.Memory, m.PeakPool)
+						elapsed.Seconds(), m.Active, float64(a.Success)/elapsed.Seconds(), a.Errors, max(m.CPU, m.PeerCPU), max(m.Memory, m.PeerMemory), m.PeakPool)
 					nextProgress += 15 * time.Second
 				}
-				if m.CPU >= r.cfg.Limits.CPU*0.95 || m.PeakPool >= r.cfg.Limits.Pool*0.95 {
+				if max(m.CPU, m.PeerCPU) >= r.cfg.Limits.CPU*0.95 || m.PeakPool >= r.cfg.Limits.Pool*0.95 {
 					pressure++
 				} else {
 					pressure = 0
 				}
 				if (pressure >= 2 || m.PeakPool >= r.cfg.Limits.Pool) && !draining.Swap(true) {
 					// 接近硬保护时先停止新请求，让已预扣的操作有机会完成。
-					a.Reason = fmt.Sprintf("接近资源保护线，CPU %.1f%%，连接池 %.1f%%", m.CPU, m.PeakPool)
+					a.Reason = fmt.Sprintf("接近资源保护线，CPU %.1f%%，连接池 %.1f%%", max(m.CPU, m.PeerCPU), m.PeakPool)
 				}
 			}
 			if a.Total > seen {
@@ -410,8 +412,10 @@ loop:
 	}
 	if err == nil {
 		switch {
-		case topology == "cluster" && a.Total >= 2 && (a.Nodes["node1"] == 0 || a.Nodes["node2"] == 0):
-			err = errors.New("未取得两个隔离节点的处理回执，停止集群加压")
+		case (topology == "cluster" && a.Total >= 2 || topology == "recovery") && (!a.node1OK || !a.node2OK):
+			err = errors.New("未取得两个隔离节点的成功业务回执，停止集群加压")
+		case topology == "failover" && (!a.node1OK || a.HTTPNodes["node2"] > 0):
+			err = errors.New("摘除后未确认由 node1 独立处理业务")
 		case a.Total == 0:
 			err = errors.New("未产生样本")
 		case name == "smoke" && (a.Errors > 0 || a.Total != len(smoke) || r.s.Mock.ChannelSwitches == 0 || r.s.Mock.Uploads == 0 || r.s.Mock.Downloads == 0):
@@ -437,7 +441,7 @@ loop:
 	return a.Stage, err
 }
 
-// schedule 从单连接起步，分离单用户、突发、阶梯、双节点与故障摘除样本。
+// schedule 从单连接起步，分离单用户、突发、阶梯、双节点、故障及恢复样本。
 func (r *run) schedule() error {
 	one := []string{r.nodes[0].base}
 	both := slices.Clone(one)
@@ -456,8 +460,29 @@ func (r *run) schedule() error {
 	if e := r.audit(); e != nil {
 		return e
 	}
+	if len(r.nodes) == 2 {
+		r.s.Limits = append(r.s.Limits, "多节点 HTTP 并发取各节点积分之和计算均值。峰值列只取最忙节点峰值，不累加异步采样的瞬时值。")
+	}
 	if r.opt.Capacity {
-		return r.capacitySweep(one)
+		// 步骤1、同一轮、同一工作负载分别搜索单机和双机的可持续并发。
+		if err := r.capacitySweep("single", one, r.s.Search); err != nil || len(r.nodes) == 1 {
+			return err
+		}
+		single, ok := r.s.confirmed()
+		if !ok || !r.nodes[1].remote || r.mysql == nil || r.redis == nil {
+			return errors.New("双机容量测试缺少单机复测、远端节点或共享隔离存储证据")
+		}
+		r.s.Search.Cluster = &CapacitySearch{DrainVerified: true}
+		if err := r.capacitySweep("cluster", both, r.s.Search.Cluster); err != nil {
+			return err
+		}
+		cluster, ok := r.s.confirmedTopology("cluster")
+		if !ok {
+			return errors.New("缺少有效双机复测")
+		}
+		// 步骤2、故障时只用已复测单机的安全负载，恢复后回到双机已验证的目标档位。
+		safe := max(1, int(math.Floor(float64(single.Concurrency)*r.cfg.Safety)))
+		return r.exerciseFailover(one, both, safe, cluster, r.cfg.Duration)
 	}
 	steps := []int{1, 2, 5, 10}
 	if r.opt.Quick {
@@ -480,7 +505,7 @@ func (r *run) schedule() error {
 	}
 	topologies := []string{"single"}
 	if len(r.nodes) > 1 {
-		topologies = append(topologies, "cluster", "failover")
+		topologies = append(topologies, "cluster")
 	}
 	safeN := steps[len(steps)-1]
 	for _, topology := range topologies {
@@ -488,25 +513,8 @@ func (r *run) schedule() error {
 		if topology == "cluster" {
 			bases = both
 		}
-		if topology == "failover" {
-			cl, t := r.clientFor([]string{r.nodes[1].base})
-			q, _ := http.NewRequestWithContext(r.ctx, "POST", localOrigin+"/_withdraw", nil)
-			resp, e := cl.Do(q)
-			if e != nil {
-				return errors.New("未取得隔离节点摘除回执")
-			}
-			resp.Body.Close()
-			t.CloseIdleConnections()
-			if resp.StatusCode != 503 || resp.Header.Get("X-Loadtest-Node") != "node2" {
-				return errors.New("隔离节点未停止接入")
-			}
-			r.s.Limits = append(r.s.Limits, "故障阶段已让隔离 node2 拒绝业务并验证 503，仅向剩余节点发压，不修改 ALB，不模拟健康检查切换时间。")
-		}
 		var prev Stage
 		for _, n := range steps {
-			if topology == "failover" && n != safeN {
-				continue
-			}
 			st, e := r.stage(topology, "step", n, d, bases)
 			if e != nil {
 				return e
@@ -528,11 +536,64 @@ func (r *run) schedule() error {
 				return e
 			}
 		}
-		if r.opt.Stability && ((len(r.nodes) == 1 && topology == "single") || topology == "cluster") {
-			if _, e := r.stage(topology, "stability", max(1, prev.Concurrency), r.cfg.Stability, bases); e != nil {
+		if r.opt.Stability {
+			st, e := r.stage(topology, "stability", max(1, prev.Concurrency), r.cfg.Stability, bases)
+			if e != nil {
 				return e
 			}
+			prev = st
 		}
+		if topology == "cluster" {
+			return r.exerciseFailover(one, both, safeN, prev, d)
+		}
+	}
+	return nil
+}
+
+// exerciseFailover 只改变本轮 node2 的接入开关，用独立探针验证拒绝和恢复，最后再验证两端实际业务。
+func (r *run) exerciseFailover(one, both []string, safe int, baseline Stage, duration time.Duration) error {
+	r.s.Limits = append(r.s.Limits, "故障通过隔离 node2 主动返回 503 模拟。故障阶段直连 node1，恢复后重新走双节点入口。不修改 ALB，未测试 ALB 自动摘除时间。")
+	client, transport := r.clientFor([]string{r.nodes[1].base})
+	defer transport.CloseIdleConnections()
+	for _, action := range []string{"/_withdraw", "/_restore"} {
+		status := http.StatusServiceUnavailable
+		if action == "/_restore" {
+			status = http.StatusNoContent
+		}
+		for _, path := range []string{action, "/_probe"} {
+			req, _ := http.NewRequestWithContext(r.ctx, http.MethodPost, localOrigin+path, nil)
+			resp, err := client.Do(req)
+			if err != nil {
+				return errors.New("隔离节点故障或恢复控制请求失败")
+			}
+			resp.Body.Close()
+			if resp.StatusCode != status || resp.Header.Get("X-Loadtest-Node") != "node2" {
+				return errors.New("隔离节点故障或恢复状态不符合预期")
+			}
+		}
+		if action == "/_withdraw" {
+			st, err := r.stage("failover", "step", safe, duration, one)
+			if err != nil {
+				return err
+			}
+			if !st.Stable {
+				return errors.New("摘除后的单机业务未达标")
+			}
+			r.s.Evidence = append(r.s.Evidence, fmt.Sprintf("node2 拒绝接入，签名探针返回 503。node1 独立完成 %d 笔业务。", st.Success))
+		}
+	}
+	st, err := r.stage("recovery", "step", baseline.Concurrency, duration, both)
+	if err != nil {
+		return err
+	}
+	if !st.Stable || baseline.QPS <= 0 {
+		return errors.New("恢复后的双机业务未达标")
+	}
+	r.s.Evidence = append(r.s.Evidence, fmt.Sprintf("node2 恢复后探针返回 204。两端均成功处理业务，同档吞吐恢复至故障前的 %.1f%%（%.2f → %.2f QPS）。", 100*st.QPS/baseline.QPS, baseline.QPS, st.QPS))
+	if r.opt.Capacity && st.QPS < 0.9*baseline.QPS {
+		last := &r.s.Stages[len(r.s.Stages)-1]
+		last.Stable, last.Reason = false, "恢复吞吐不足双机复测值的 90%"
+		return errors.New(last.Reason)
 	}
 	return nil
 }

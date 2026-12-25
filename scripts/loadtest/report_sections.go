@@ -12,20 +12,25 @@ import (
 func (d reportData) page() reportPage {
 	s, c := d.Summary, d.Capacity
 	p := reportPage{s.Started, s.Finished, s.Mode, s.Topology, s.Stop, nil, nil}
+	p.Brief = d.management()
+	p.Sections = slices.Clone(p.Brief)
+	if s.Mode == "离线测算" {
+		return p
+	}
 	// 步骤1、优先解释结果适用范围，只有实测两端均处理请求才展示双实例结果。
 	overview := reportSection{ID: "capacity", Title: "隔离环境的容量下限", Charts: s.stageCharts()}
-	observations := reportTable{Title: "达标阶梯与安全折算", Headers: strings.Fields("拓扑 峰值并发 成功QPS 对应并发 安全并发 安全QPS 安全日量 安全月量")}
-	overview.Notes = append(overview.Notes, "本次只评估隔离实例，线上两台服务器的容量和最大稳定 QPS 未验证。")
-	if !s.Isolated || !s.Audit.Passed {
-		overview.Notes = append(overview.Notes, "隔离或计费核对未通过，已停止容量折算、扩容预测和历史对照。")
+	observations := reportTable{Title: "达标阶梯与安全折算", Headers: strings.Fields("拓扑 峰值并发 成功QPS 对应并发 安全并发 安全QPS HTTP/s")}
+	overview.Notes = append(overview.Notes, "实测仅代表本次隔离环境，业务安全容量见接单决策。")
+	if !s.Isolated || !s.Audit.Passed || !s.Cleaned {
+		overview.Notes = append(overview.Notes, "隔离、清理或计费核对未通过，已停止容量折算、扩容预测和历史对照。")
 	} else if len(s.Stages) > 0 {
 		overview.Notes = append(overview.Notes, "隔离与模拟额度核对均通过。实际出站次数、预扣和净额见隔离与对账。")
 	}
-	for _, o := range []observed{c.Single, c.Cluster, c.Failover} {
+	for _, o := range []observed{c.Single, c.Cluster, c.Failover, c.Recovery} {
 		if o.QPS <= 0 {
 			continue
 		}
-		observations.Rows = append(observations.Rows, []string{topologyName(o.Topology), strconv.Itoa(o.Peak), metric(o.QPS), strconv.Itoa(o.PeakAtQPS), strconv.Itoa(o.SafeConcurrency), metric(o.SafeQPS), fmt.Sprintf("%.0f", o.SafeQPS*86400), fmt.Sprintf("%.0f", o.SafeQPS*86400*30)})
+		observations.Rows = append(observations.Rows, []string{topologyName(o.Topology), strconv.Itoa(o.Peak), metric(o.QPS), strconv.Itoa(o.PeakAtQPS), strconv.Itoa(o.SafeConcurrency), metric(o.SafeQPS), metric(o.RPS)})
 		if o.Knee != "" {
 			overview.Notes = append(overview.Notes, topologyName(o.Topology)+"出现性能拐点信号。"+o.Knee+"。安全容量采用拐点之前的达标阶段。")
 		}
@@ -33,88 +38,26 @@ func (d reportData) page() reportPage {
 	if len(observations.Rows) == 0 && s.Isolated && s.Audit.Passed {
 		overview.Notes = append(overview.Notes, "未取得达标的阶梯或稳定性样本，无法折算安全容量。")
 	}
-	if len(observations.Rows) > 0 && c.Single.Knee == "" && c.Cluster.Knee == "" {
+	if s.Search == nil && len(observations.Rows) > 0 && c.Single.Knee == "" && c.Cluster.Knee == "" {
 		overview.Notes = append(overview.Notes, "未确认性能拐点。只统计达标阶梯的实际峰值并发和最高成功 QPS，两者可来自不同阶段。")
 	}
 	if len(observations.Rows) > 0 {
-		overview.Notes = append(overview.Notes, fmt.Sprintf("安全值按 %.1f%% 折算，并发向下取整。日量和月量假设持续 24 小时和 30 天满载。曲线含未达标阶段，表格排除未达标阶段。", 100*s.Safety))
+		overview.Notes = append(overview.Notes, fmt.Sprintf("安全值按 %.1f%% 折算，并发向下取整。HTTP/s 是同档实测吞吐。曲线含未达标阶段，表格排除未达标阶段。", 100*s.Safety))
 	}
 	overview.Tables = []reportTable{observations}
-	// 步骤2、管理简报独立列出决策依据和不可得信息，避免把压测上限当成线上承诺。
-	brief := reportSection{Title: "决策摘要", Tables: overview.Tables}
-	dual := "未取得双实例达标样本。"
-	if c.Cluster.QPS > 0 {
-		dual = fmt.Sprintf("隔离双实例达标阶段峰值并发为 %d，成功吞吐下限 %.2f QPS。", c.Cluster.Peak, c.Cluster.QPS)
-	}
-	warning := "缺少双实例基线，不能设置双实例业务预警线。"
-	if c.Cluster.QPS > 0 {
-		warning = fmt.Sprintf("本次双实例的演算预警线为 %.2f QPS。线上需先验证等效环境。", c.Cluster.SafeQPS)
-	}
-	increment := "未取得预测基线。"
-	if len(c.Forecast) > 0 {
-		f := c.Forecast[0]
-		increment = fmt.Sprintf("扩至 %d 台时预计增量 %+.2f QPS。其余增量见预测表。", f.Servers, f.Increment)
-	}
-	bottleneck := "缺少持续饱和或对照证据，主瓶颈未确认。"
-	if len(c.Evidence) > 1 {
-		bottleneck = c.Evidence[1]
-	}
-	brief.Notes = []string{
-		"线上两台服务器的实际并发未验证。" + dual,
-		"最大稳定 QPS 未确认。阶梯结果仅代表本轮达标下限。",
-		warning + "建议连续 5 分钟超过经验证的安全线时评估扩容，同时核对尾延迟、错误率和共享资源。",
-		increment, bottleneck,
-		"不同规模的收入、支出和利润见双节点预算表。价格和请求量全部是假设。",
-		fmt.Sprintf("并发和成功 QPS 来自达标样本。安全容量按 %.1f%% 折算，新增节点容量与收益均为预测。", s.Safety*100),
+	// 步骤2、容量模式必须分别报告独立复测，不能将故障或恢复样本作为扩容依据。
+	if s.Search == nil && len(observations.Rows) > 0 {
+		overview.Notes = append(overview.Notes, "普通阶梯和快速模式只作诊断，其安全折算不用于接单。")
 	}
 	if s.Search != nil {
-		overview.Title = "单机容量测试结果"
-		overview.Notes = []string{s.capacityVerdict()}
-		if !s.Isolated || !s.Audit.Passed {
-			overview.Notes = append(overview.Notes, "隔离或模拟计费证据不足，本轮数据不能用于容量决策。")
-		}
-		if st, ok := s.confirmed(); ok {
-			overview.Title = fmt.Sprintf("单机复测达标 · %d 并发 · %.2f QPS", st.Concurrency, st.QPS)
-			if s.Search.FirstRejected > st.Concurrency {
-				overview.Notes = append(overview.Notes, fmt.Sprintf("升至 %d 并发时触发停止条件。结果只适用于本次负载与保护阈值。", s.Search.FirstRejected))
-			} else {
-				overview.Notes = append(overview.Notes, "未测到更高档位失效，已通过的并发只代表本轮承载下限。")
-			}
-			overview.Notes = append(overview.Notes, fmt.Sprintf("按 %.0f%% 折算，规划参考值为 %d 业务并发、%.2f QPS。两项分别折算，未经线上验证。", 100*s.Safety, c.Single.SafeConcurrency, c.Single.SafeQPS))
-		}
-		var best, highest Stage
-		for _, st := range s.Stages {
-			if st.Name == "step" && st.Stable && st.QPS > best.QPS {
-				best = st
-			}
-			if st.Name == "step" && st.Total > 0 && st.Peak > highest.Peak {
-				highest = st
+		overview.Title = s.Mode + "复测"
+		overview.Notes = append(overview.Notes, s.capacityVerdict(), "单、双机容量各自使用同一档的持续复测结果。故障、恢复仅作切换验证。未测到更高档位失效时，只能确认下限。")
+		for _, search := range []*CapacitySearch{s.Search, s.Search.Cluster} {
+			if search != nil && search.Reason != "" {
+				overview.Notes = append(overview.Notes, search.Reason)
 			}
 		}
-		if best.QPS > 0 && s.Isolated && s.Audit.Passed {
-			overview.Notes = append(overview.Notes, fmt.Sprintf("最高尝试 %d 业务并发。短时达标阶梯中，%d 并发时吞吐最高，%.2f QPS，持续 %.1f 秒，P95 %.1f ms。", highest.Peak, best.Peak, best.QPS, best.Seconds, best.P95))
-		}
-		if len(s.Environment) > 0 {
-			overview.Notes = append(overview.Notes, s.Environment[0])
-		}
-		for _, line := range s.Environment {
-			if strings.HasPrefix(line, "SQLite ") || strings.HasPrefix(line, "MySQL ") {
-				overview.Notes = append(overview.Notes, fmt.Sprintf("使用独立 %s 和同机模拟上游（%s）。结果不含线上负载均衡、生产数据库或真实模型耗时。", strings.Fields(line)[0], s.MockConfig.Mode))
-			}
-		}
-		observations.Title = "复测结果与安全折算"
-		overview.Tables = []reportTable{observations}
-		brief = overview
 	}
-	scale := reportSection{ID: "scaling", Title: "扩容预测与触发条件", Notes: []string{warning, "建议连续 5 分钟超过已验证安全线时评估扩容。若连接池、Redis、网络或任务队列先达到保护阈值，应先处理共享瓶颈再复测。"}}
-	scale.Notes = append(scale.Notes, c.Assumptions...)
-	forward := reportTable{Title: "假设同规格扩容", Headers: strings.Fields("节点数 预测QPS 每增一台ΔQPS 安全QPS 安全日量 安全月量")}
-	for _, f := range c.Forecast {
-		forward.Rows = append(forward.Rows, []string{strconv.Itoa(f.Servers), metric(f.QPS), fmt.Sprintf("%+.2f", f.Increment), metric(f.SafeQPS), fmt.Sprintf("%.0f", f.SafeDaily), fmt.Sprintf("%.0f", f.SafeMonthly)})
-	}
-	scale.Tables = []reportTable{forward}
-	cost := d.costSection()
-	p.Brief = []reportSection{brief, {Title: "两台服务器的月度预算假设", Tables: cost.Tables[:1]}, scale}
 	// 步骤3、单独展示计费、环境、限制和故障证据。无数据时不给通过结论。
 	status := func(ok bool) string {
 		if ok {
@@ -152,16 +95,9 @@ func (d reportData) page() reportPage {
 	env.Notes = append(env.Notes, s.Environment...)
 	env.Notes = append(env.Notes, s.Limits...)
 	requests := s.requestsSection()
-	p.Sections = []reportSection{overview, requests, d.resourceSection(), audit, scale, cost, s.history(), env}
-	if s.Search != nil {
-		brief.Notes = append(slices.Clone(brief.Notes),
-			fmt.Sprintf("测试负载为文本 %d%%、流式 %d%%、图片 %d%%、视频 %d%%、音频 %d%%。", s.Mix["text"], s.Mix["sse"], s.Mix["image"], s.Mix["video"], s.Mix["audio"]),
-			fmt.Sprintf("错误率需低于 %.2f%%，P95 低于 %.0f ms。复测的平均在途业务数和成功吞吐量需分别达到目标并发和同档短测吞吐的 90%%。", s.Thresholds.Errors, s.Thresholds.P95MS),
-			audit.Notes[0])
-		if len(c.Evidence) > 0 {
-			brief.Notes = append(brief.Notes, c.Evidence[0])
-		}
-		p.Brief = []reportSection{brief, {Title: "加压过程", Tables: requests.Tables[:2]}}
+	p.Sections = append(p.Sections, overview, requests, d.resourceSection(), audit, s.history(), env)
+	if len(d.Budgets) > 0 {
+		p.Sections = append(p.Sections, d.costSection())
 	}
 	return p
 }
@@ -173,7 +109,7 @@ func (s Summary) requestsSection() reportSection {
 		r.Notes = append(r.Notes, fmt.Sprintf("配置目标为每秒 %d 次。实际调度目标见各阶段到达率列，0 表示固定并发。", s.Rate))
 	}
 	main := reportTable{Title: "阶段吞吐与延迟", Headers: strings.Fields("阶段 并发上限 峰值 到达率 秒 成功/总计 成功率 QPS RPS RPM P50 P95 P99 结果")}
-	inflight := reportTable{Title: "单机实际并发", Headers: strings.Fields("阶段 目标业务并发 平均在途业务 峰值在途业务 平均处理HTTP 峰值处理HTTP")}
+	inflight := reportTable{Title: "网关实际并发", Headers: strings.Fields("阶段 目标业务并发 平均在途业务 峰值在途业务 平均处理HTTP 单节点峰值HTTP")}
 	stream := reportTable{Title: "流式与异步", Headers: strings.Fields("阶段 并发 流式数 首Token Token/s 断流率 轮询次数 视频成功/总数 视频成功率 视频均时 中转开销估计")}
 	errs := reportTable{Title: "传输与重试", Headers: strings.Fields("阶段 并发 HTTP状态分布 错误率 超时率 重试数 传输MiB 场景分布")}
 	balance := reportTable{Title: "双实例首个请求的处理分布", Headers: strings.Fields("阶段 并发 节点1 节点2 节点1占比 判断")}
@@ -191,7 +127,7 @@ func (s Summary) requestsSection() reportSection {
 		if st.Reason != "" {
 			r.Notes = append(r.Notes, fmt.Sprintf("%s，并发 %s。%s", label, n, st.Reason))
 		}
-		if s.Search != nil && st.HTTPPeak > 0 && st.Name != "smoke" {
+		if st.HTTPPeak > 0 && st.Name != "smoke" {
 			inflight.Rows = append(inflight.Rows, []string{label, n, metric(st.MeanActive), strconv.Itoa(st.Peak), metric(st.MeanHTTP), strconv.Itoa(st.HTTPPeak)})
 		}
 		main.Rows = append(main.Rows, []string{label, n, strconv.Itoa(st.Peak), strconv.Itoa(st.Rate), metric(st.Seconds), fmt.Sprintf("%d/%d", st.Success, st.Total), percentage(st.Success, st.Total), metric(st.QPS), metric(st.RPS), metric(st.RPM), metric(st.P50), metric(st.P95), metric(st.P99), state})
@@ -204,7 +140,7 @@ func (s Summary) requestsSection() reportSection {
 			kinds = append(kinds, fmt.Sprintf("%s×%d", k, st.Kinds[k]))
 		}
 		errs.Rows = append(errs.Rows, []string{label, n, strings.Join(codes, "  "), percentage(st.Errors, st.Total), percentage(st.Timeouts, st.Total), fmt.Sprint(st.Retries), metric(float64(st.Bytes) / (1 << 20)), strings.Join(kinds, "  ")})
-		if st.Topology == "cluster" {
+		if st.Topology == "cluster" || st.Topology == "recovery" {
 			a, b := st.Nodes["node1"], st.Nodes["node2"]
 			result := "样本不足"
 			if a+b >= 20 {
@@ -234,7 +170,7 @@ func percentage(n, total int) string {
 // costSection 用日均请求量的半量、配置值与两倍演示收入弹性。
 func (d reportData) costSection() reportSection {
 	c := d.Costs
-	s := reportSection{ID: "costs", Title: "离线成本与收益假设", Notes: []string{
+	s := reportSection{ID: "profit", Title: "可选收益情景（独立口径，不用于接单）", Notes: []string{
 		"全部金额以元计，月按 30 天计算。单价来自配置或示例假设。预算按需求量测算，超过折算容量的需求未必能实现。",
 		fmt.Sprintf("新增一台每月固定支出 %.2f 元。图片每张、视频每秒、音频每秒的理论采购成本依次为 %.6f、%.6f、%.6f 元。", c.Server, c.Image.Cost, c.Video.Cost, c.Audio.Cost),
 		"月支出含基础设施、理论模型成本、支付手续费与其他支出。增量日单为抵扣新增一台月费所需的日均请求增量。缺少正边际贡献时无有限回本点。"}}

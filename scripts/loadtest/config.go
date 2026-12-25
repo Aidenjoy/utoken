@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -16,6 +17,9 @@ import (
 
 // Config 只描述压测资源及上限，不接受任意数据库地址或模型 BaseURL。
 type Config struct {
+	Dedicated bool           `yaml:"dedicated_hosts"`
+	Pricing   PricingConfig  `yaml:"pricing"`
+	Planning  PlanningConfig `yaml:"planning"`
 	Steps     []int          `yaml:"steps"`
 	Duration  time.Duration  `yaml:"duration"`
 	Stability time.Duration  `yaml:"stability"`
@@ -56,6 +60,7 @@ type Limits struct {
 
 // Options 为本次运行选择拓扑和时长，不能用参数覆盖白名单。
 type Options struct {
+	Plan                                                                bool
 	Quick, Full, Single, Cluster, Stability, ReportOnly, Peer, Capacity bool
 	Config, Target, Report                                              string
 }
@@ -64,9 +69,10 @@ type Options struct {
 func parseOptions() (Options, error) {
 	var o Options
 	f := flag.NewFlagSet("bash scripts/loadtest/run.sh", flag.ExitOnError)
+	f.BoolVar(&o.Plan, "plan", false, "仅从本地价格和配置离线测算，不启动任何压测进程")
 	f.BoolVar(&o.Quick, "quick", false, "快速验证全部业务，低并发短阶梯")
 	f.BoolVar(&o.Full, "full", false, "仅对通过隔离校验的专用实例运行配置阶梯")
-	f.BoolVar(&o.Capacity, "capacity", false, "仅在已摘流的单机探测容量，自动升压并复测，保留资源和业务保护")
+	f.BoolVar(&o.Capacity, "capacity", false, "专用单机或 --cluster 双机容量探测，自动升压并复测")
 	f.BoolVar(&o.Single, "single", false, "仅运行单节点")
 	f.BoolVar(&o.Cluster, "cluster", false, "单节点、双节点对照与摘除节点验证")
 	f.BoolVar(&o.Stability, "stability", false, "按配置持续测试 30m / 1h / 2h / 4h")
@@ -76,11 +82,16 @@ func parseOptions() (Options, error) {
 	f.StringVar(&o.Report, "report", "", "报告目录名")
 	f.BoolVar(&o.Peer, "peer", false, "内部 SSH 隔离节点入口")
 	f.Parse(os.Args[1:])
+	if o.Plan && (o.Quick || o.Full || o.ReportOnly || o.Cluster || o.Single || o.Peer || o.Capacity || o.Stability || o.Target != "") {
+		return o, errors.New("--plan 只允许 --config")
+	}
 	if o.Capacity {
-		if o.Quick || o.Full || o.Cluster || o.ReportOnly || o.Peer || o.Target != "" {
-			return o, errors.New("--capacity 只允许本机单实例，可配合 --config 和 --stability")
+		if o.Quick || o.Full || o.ReportOnly || o.Peer || !o.Cluster && o.Target != "" {
+			return o, errors.New("--capacity 只可组合 --single 或 --cluster、--config 和 --stability，双机可指定已登记的 --target")
 		}
-		o.Single = true
+		if !o.Cluster {
+			o.Single = true
+		}
 	}
 	if f.NArg() != 0 || o.Single && o.Cluster || o.Quick && (o.Full || o.Stability) || o.Full && o.Stability || o.Report != "" && !o.ReportOnly {
 		return o, errors.New("参数冲突，请查看 --help")
@@ -93,7 +104,7 @@ func readConfig(o Options) (Config, error) {
 	c := Config{
 		Steps:    []int{10, 50, 100, 200, 500, 1000, 2000, 3000, 5000, 10000},
 		Duration: 5 * time.Second, Stability: 30 * time.Minute, Timeout: 15 * time.Second, Users: 8,
-		Safety: 0.7, Redis: "auto", Mock: defaultMock(), Costs: defaultCosts(),
+		Safety: 0.7, Redis: "auto", Mock: defaultMock(), Costs: defaultCosts(), Planning: defaultPlanning(),
 		Limits: Limits{CPU: 85, Memory: 94, DiskFreeMB: 1024, Pool: 95, RedisMS: 100, Errors: 5, P95MS: 5000, Pending: 100, ToolCPU: 180, ToolRSS: 768, Network: 100, BusinessMS: 1000, Max: 50},
 	}
 	if o.Capacity {
@@ -121,8 +132,16 @@ func readConfig(o Options) (Config, error) {
 	if err := c.Costs.validate(); err != nil {
 		return c, err
 	}
-	if o.Capacity && (c.Rate != 0 || c.Primary != "" || c.Peer != "" || c.Target != "" || c.NodePort != 0 || c.Mock.ErrorPct != 0) {
+	if o.Capacity && o.Cluster {
+		if !c.Dedicated || c.Peer == "" || !c.MySQL || c.Redis != "required" || c.Rate != 0 || c.Mock.ErrorPct != 0 {
+			return c, errors.New("双机容量要求 dedicated_hosts: true、ssh_peer、mysql: true、redis: required、固定并发和无随机故障")
+		}
+	} else if o.Capacity && (c.Rate != 0 || c.Primary != "" || c.Peer != "" || c.Target != "" || c.NodePort != 0 || c.Mock.ErrorPct != 0) {
 		return c, errors.New("单机容量测试仅允许随机回环端口、固定并发和无故障模拟，请移除 SSH、target、node_port、rate 或故障配置")
+	}
+	c.MixSource = strings.TrimSpace(c.MixSource)
+	if c.Planning.MixVerified && (c.Mix == nil || c.MixSource == "" || c.MixSource == "配置假设，未使用生产明细") {
+		return c, errors.New("确认业务比例需显式填写 mix 和 mix_source")
 	}
 	if c.Mix == nil {
 		c.Mix = defaultMix
@@ -136,6 +155,15 @@ func readConfig(o Options) (Config, error) {
 	}
 	if total != 100 {
 		return c, errors.New("mix 之和必须为 100")
+	}
+	if c.Planning.Reference != nil && !o.Plan {
+		return c, errors.New("外部容量参考只用于 --plan，不与本轮压测合并")
+	}
+	if err := c.Planning.validate(); err != nil {
+		return c, err
+	}
+	if err := c.Pricing.prepare(c.Mix, c.Mock); err != nil {
+		return c, err
 	}
 	if c.MixSource == "" {
 		c.MixSource = "配置假设，未使用生产明细"
@@ -162,8 +190,8 @@ func readConfig(o Options) (Config, error) {
 		}
 		last = n
 	}
-	if o.Target != "" && o.Target != c.Target {
-		return c, errors.New("拒绝未登记目标，未发出任何请求")
+	if !o.Plan && o.Target != c.Target {
+		return c, errors.New("专用入口必须通过 --target 与配置双重确认，未发出任何请求")
 	}
 	if c.Target != "" {
 		u, e := url.Parse(c.Target)

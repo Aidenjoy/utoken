@@ -52,6 +52,18 @@ const (
 
 var videoRoute = regexp.MustCompile(`^/v1/videos/[A-Za-z0-9_-]+(/content)?$`)
 
+// dialMock 将身份探测和所有上游请求固定到本次 Mock，远端只经已核验的 SSH 私有套接字。
+func (c ChildConfig) dialMock(ctx context.Context, _ string, addr string) (net.Conn, error) {
+	if c.MockURL != "http://"+addr {
+		return nil, errors.New("拒绝非本次 Mock 的连接")
+	}
+	dialer := net.Dialer{Timeout: time.Second}
+	if c.Remote {
+		return dialer.DialContext(ctx, "unix", peerSocket(c.RunID, "mock"))
+	}
+	return dialer.DialContext(ctx, "tcp4", addr)
+}
+
 // scenarioRoute 在网关入口及上游出口双向约束协议，避免开放管理、代理及其他供应商路径。
 func scenarioRoute(req *http.Request) bool {
 	if req.URL.RawQuery != "" || req.URL.RawPath != "" || req.URL.Opaque != "" {
@@ -152,7 +164,7 @@ func nodeHandler(c ChildConfig) (http.Handler, func(bool) (NodeStats, error), er
 				m.blocked.Add(1)
 				return nil, errors.New("拒绝非 Mock 连接")
 			}
-			return (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp4", m.host)
+			return c.dialMock(ctx, network, addr)
 		},
 	}
 	http.DefaultTransport = m
@@ -191,7 +203,7 @@ func nodeHandler(c ChildConfig) (http.Handler, func(bool) (NodeStats, error), er
 		}
 	}
 	if c.RedisSocket != "" {
-		common.RDB = redis.NewClient(&redis.Options{Network: "unix", Addr: c.RedisSocket, PoolSize: 10, DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second})
+		common.RDB = redis.NewClient(&redis.Options{Network: "unix", Addr: c.RedisSocket, DB: loadtestRedisDB, PoolSize: 10, DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second})
 		if err := common.RDB.Ping(context.Background()).Err(); err != nil {
 			return nil, nil, err
 		}

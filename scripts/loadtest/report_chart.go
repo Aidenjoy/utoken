@@ -96,11 +96,11 @@ func (s Summary) stageCharts() []chart {
 	}
 	for _, name := range []string{"single", "cluster"} {
 		q, l := series{Label: topologyName(name)}, series{Label: topologyName(name)}
-		if s.Search != nil {
+		if s.Search != nil && s.Search.Cluster == nil {
 			q.Label, l.Label = "短测（含未达标档）", "短测（含未达标档）"
 		}
 		for _, st := range stages {
-			if st.Topology != name || (st.Name != "step" && st.Name != "stability") || st.Total == 0 {
+			if st.Topology != name || st.Name != "step" || st.Total == 0 {
 				continue
 			}
 			q.Values = append(q.Values, point{float64(st.Concurrency), st.QPS})
@@ -115,17 +115,20 @@ func (s Summary) stageCharts() []chart {
 // resourceCharts 按实际运行秒数绘制主机、共享连接池、缓存和积压曲线。
 func (s Summary) resourceCharts() []chart {
 	cpu, mem := series{Label: "CPU"}, series{Label: "内存"}
+	net, remote := series{Label: "发起机"}, series{Label: "远端最大值"}
 	pool, redis, queue := series{Label: "使用率"}, series{Label: "PING"}, series{Label: "待处理"}
 	for _, m := range s.Samples {
-		cpu.Values = append(cpu.Values, point{m.Seconds, m.CPU})
-		mem.Values = append(mem.Values, point{m.Seconds, m.Memory})
+		net.Values = append(net.Values, point{m.Seconds, m.NetMB})
+		remote.Values = append(remote.Values, point{m.Seconds, m.PeerNetMB})
+		cpu.Values = append(cpu.Values, point{m.Seconds, max(m.CPU, m.PeerCPU)})
+		mem.Values = append(mem.Values, point{m.Seconds, max(m.Memory, m.PeerMemory)})
 		usage := -1.0
 		if m.DBMax > 0 {
-			usage = 100 * float64(m.DBInUse) / float64(m.DBMax)
+			usage = max(m.PeakPool, 100*float64(m.DBInUse)/float64(m.DBMax))
 		}
 		pool.Values = append(pool.Values, point{m.Seconds, usage})
 		redis.Values = append(redis.Values, point{m.Seconds, m.RedisMS})
 		queue.Values = append(queue.Values, point{m.Seconds, float64(m.Pending)})
 	}
-	return []chart{plot("主机资源 · %", "秒", cpu, mem), plot("数据库连接池 · %", "秒", pool), plot("Redis 响应 · ms", "秒", redis), plot("异步任务积压 · 个", "秒", queue)}
+	return []chart{plot("主机资源最大值 · %", "秒", cpu, mem), plot("网络收发 · MiB/s", "秒", net, remote), plot("数据库连接池 · %", "秒", pool), plot("Redis 响应 · ms", "秒", redis), plot("异步任务积压 · 个", "秒", queue)}
 }

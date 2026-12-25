@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,11 +26,16 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/shirou/gopsutil/disk"
+	sysnet "github.com/shirou/gopsutil/net"
 )
 
 // snapshot 通过受保护的回环接口返回本次子进程的运行证据。
 type snapshot struct {
 	RunID, Name string
+	HostProof   string
+	Budget      int
+	NetBytes    int64
 	Process     Process
 	CPU, Memory float64
 	Node        NodeStats
@@ -40,9 +46,32 @@ type snapshot struct {
 type child struct {
 	remote     bool
 	name, base string
+	hostProof  string
+	netBytes   int64
+	netTime    time.Time
 	cmd        *exec.Cmd
 	pipe       io.WriteCloser
 	done       chan struct{}
+}
+
+// peerReady 只识别本次远端监听器就绪的签名，丢弃 SSH 输出，不把日志或凭据带入报告。
+type peerReady struct {
+	proof, tail string
+	done        chan struct{}
+}
+
+// Write 保留不到一个签名长度的尾部，兼容 SSH 把回执拆成多次写入。
+func (p *peerReady) Write(data []byte) (int, error) {
+	if p.proof != "" {
+		chunk := p.tail + string(data)
+		if strings.Contains(chunk, p.proof) {
+			p.proof, p.tail = "", ""
+			close(p.done)
+		} else {
+			p.tail = chunk[max(0, len(chunk)-len(p.proof)+1):]
+		}
+	}
+	return len(data), nil
 }
 
 // randomID 返回不可预测的十六进制 ID，用于本次回环身份和模拟凭据。
@@ -72,19 +101,25 @@ type guardedTransport struct {
 	mu              sync.Mutex
 	statuses, nodes map[string]int
 	http.RoundTripper
-	run   *run
-	bases []string
-	next  atomic.Uint64
+	run         *run
+	bases       []string
+	next, reads atomic.Uint64
 }
 
 // RoundTrip 将已知场景转交给本次实例，验签失败时中断所有流量。
 func (t *guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	r := t.run
-	if req.URL.Scheme != "http" || req.URL.Host != "loadtest.invalid" || (!strings.HasPrefix(req.URL.Path, "/v1/") && req.URL.Path != "/_probe" && req.URL.Path != "/_withdraw") || req.URL.RawQuery != "" {
+	control := req.URL.Path == "/_probe" || req.URL.Path == "/_withdraw" || req.URL.Path == "/_restore"
+	if req.URL.Scheme != "http" || req.URL.Host != "loadtest.invalid" || !control && !scenarioRoute(req) || req.URL.RawQuery != "" {
 		r.cancel(errors.New("请求目的地未通过隔离检查"))
 		return nil, errors.New("隔离拒绝")
 	}
-	base := t.bases[(t.next.Add(1)-1)%uint64(len(t.bases))]
+	// 提交和轮询分别轮转，纯视频场景不能因为轮询次数的奇偶性把所有任务都提交给同一端。
+	cursor := &t.next
+	if req.Method == http.MethodGet {
+		cursor = &t.reads
+	}
+	base := t.bases[(cursor.Add(1)-1)%uint64(len(t.bases))]
 	q := req.Clone(req.Context())
 	scheme, host, _ := strings.Cut(base, "://")
 	q.URL.Scheme, q.URL.Host, q.Host = scheme, host, host
@@ -106,7 +141,13 @@ func (t *guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		return nil, err
 	}
 	name := resp.Header.Get("X-Loadtest-Node")
-	if (name != "node1" && name != "node2") || !hmac.Equal([]byte(resp.Header.Get("X-Loadtest-Proof")), []byte(sign(r.secret, nonce, name))) {
+	valid := false
+	for _, p := range r.nodes {
+		if p.name == name && (base == p.base || base == r.cfg.Target) {
+			valid = true
+		}
+	}
+	if !valid || resp.StatusCode/100 == 3 || !hmac.Equal([]byte(resp.Header.Get("X-Loadtest-Proof")), []byte(sign(r.secret, nonce, name))) {
 		resp.Body.Close()
 		r.cancel(errors.New("入口未返回本次隔离节点签名"))
 		return nil, errors.New("非本次隔离节点")
@@ -119,7 +160,7 @@ func (t *guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 }
 
 // serveChild 从父进程私有管道取得配置，管道断开、信号或父进程退出时终止。
-func serveChild(peer bool) error {
+func serveChild(peer bool) (err error) {
 	input := bufio.NewReaderSize(io.LimitReader(os.Stdin, 128<<10), 64<<10)
 	line, err := input.ReadBytes('\n')
 	var c ChildConfig
@@ -136,7 +177,7 @@ func serveChild(peer bool) error {
 		if !c.Remote || (c.Name != "node1" && c.Name != "node2") || c.MySQLSocket != peerSocket(c.RunID, "mysql") || c.RedisSocket != "" && c.RedisSocket != peerSocket(c.RunID, "redis") || c.Port < 1024 {
 			return errors.New("远端版本或隔离条件不符")
 		}
-		for _, p := range []string{c.RedisSocket, c.MySQLSocket} {
+		for _, p := range []string{c.RedisSocket, c.MySQLSocket, peerSocket(c.RunID, "mock")} {
 			if p == "" {
 				continue
 			}
@@ -144,12 +185,20 @@ func serveChild(peer bool) error {
 			if e != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm()&0077 != 0 {
 				return errors.New("远端套接字不是私有转发")
 			}
-			defer os.Remove(p)
+			defer func() {
+				if e := os.Remove(p); e != nil && !os.IsNotExist(e) {
+					err = errors.Join(err, errors.New("SSH 转发套接字清理失败"))
+				}
+			}()
 		}
 		if c.Commit == "" || git("rev-parse", "HEAD") != c.Commit {
 			return errors.New("远端版本不符")
 		}
-		remoteHost = &run{cfg: Config{Limits: c.Limits, Mock: c.Mock}, control: localClient(3 * time.Second)}
+		// 远端同样要求全程摘流，使用远端自己的资源预算约束控制端升压。
+		remoteHost = &run{ctx: ctx, cfg: Config{Limits: c.Limits, Mock: c.Mock}, opt: Options{Capacity: c.Capacity}, control: localClient(3 * time.Second)}
+		if c.Capacity {
+			remoteHost.s.Search = &CapacitySearch{}
+		}
 		if e := remoteHost.preflight(); e != nil {
 			return e
 		}
@@ -157,11 +206,12 @@ func serveChild(peer bool) error {
 		if e != nil {
 			return e
 		}
-		defer os.RemoveAll(dir)
+		defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 		if e = os.Chdir(dir); e != nil {
 			return e
 		}
 		os.Clearenv()
+		runtime.GOMAXPROCS(2)
 		for _, item := range childEnv(c, dir) {
 			k, v, _ := strings.Cut(item, "=")
 			os.Setenv(k, v)
@@ -187,6 +237,7 @@ func serveChild(peer bool) error {
 		}
 		// 在向回环地址发送任何业务数据或认证信息前证明对端是本次 Mock。
 		check := run{id: c.RunID, secret: c.Secret, control: localClient(3 * time.Second)}
+		check.control.Transport.(*http.Transport).DialContext = c.dialMock
 		_, err = check.stats(&child{name: "mock", base: c.MockURL}, false)
 		check.control.CloseIdleConnections()
 		if err != nil {
@@ -199,6 +250,11 @@ func serveChild(peer bool) error {
 	}
 	var withdrawn atomic.Bool
 	var nextHealth atomic.Int64
+	// 同一轮内比较 Linux 内核启动标识的签名，不记录原始标识，也不能跨轮次追踪机器。
+	var hostProof string
+	if id, e := os.ReadFile("/proc/sys/kernel/random/boot_id"); e == nil && len(id) > 0 {
+		hostProof = sign(c.Secret, "kernel", string(id))
+	}
 	usage := newProcess(c.Name, os.Getpid())
 	meter := &countingListener{Listener: ln}
 	mux := http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
@@ -208,15 +264,26 @@ func serveChild(peer bool) error {
 				return
 			}
 			w.Header().Set("X-Loadtest-Proof", sign(c.Secret, q.Header.Get("X-Loadtest-Nonce"), c.Name))
-			s := snapshot{RunID: c.RunID, Name: c.Name, Process: usage.read()}
+			s := snapshot{RunID: c.RunID, Name: c.Name, Process: usage.read(), HostProof: hostProof, NetBytes: -1}
 			s.Process.InBytes = meter.in.Load()
 			s.Process.OutBytes = meter.out.Load()
 			s.CPU, s.Memory = utilization()
-			if now := time.Now().Unix(); remoteHost != nil && now >= nextHealth.Load() {
-				nextHealth.Store(now + 5)
-				if remoteHost.health() != nil {
-					http.Error(w, "remote health check failed", 503)
+			if remoteHost != nil {
+				s.Budget = remoteHost.cap
+				if c.Capacity && remoteHost.checkDrained() != nil {
+					http.Error(w, "remote drain check failed", 503)
 					return
+				}
+				if xs, e := sysnet.IOCounters(false); e == nil && len(xs) > 0 {
+					s.NetBytes = int64(xs[0].BytesRecv + xs[0].BytesSent)
+				}
+				if now := time.Now().Unix(); now >= nextHealth.Load() {
+					nextHealth.Store(now + 5)
+					usage, e := disk.Usage(".")
+					if e != nil || usage.Free>>20 < uint64(c.Limits.DiskFreeMB) || remoteHost.health() != nil {
+						http.Error(w, "remote health check failed", 503)
+						return
+					}
 				}
 			}
 			if mock != nil {
@@ -248,6 +315,11 @@ func serveChild(peer bool) error {
 			if path == "/_withdraw" && c.Name == "node2" {
 				withdrawn.Store(true)
 			}
+			if path == "/_restore" && c.Name == "node2" {
+				withdrawn.Store(false)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			if withdrawn.Load() {
 				w.WriteHeader(503)
 				return
@@ -268,6 +340,9 @@ func serveChild(peer bool) error {
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 32768}
 	go func() { <-ctx.Done(); srv.Close() }()
+	if peer {
+		fmt.Println(sign(c.Secret, "ready", c.RunID, c.Name))
+	}
 	err = srv.Serve(meter)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
@@ -288,13 +363,17 @@ func childEnv(c ChildConfig, dir string) []string {
 func (r *run) startChild(c ChildConfig, remote bool) (*child, error) {
 	var cmd *exec.Cmd
 	var base string
+	var ready *peerReady
 	if remote {
 		c.Remote = true
+		c.Capacity = r.opt.Capacity
 		var err error
 		cmd, base, err = r.sshCommand(&c)
 		if err != nil {
 			return nil, err
 		}
+		ready = &peerReady{proof: sign(c.Secret, "ready", c.RunID, c.Name), done: make(chan struct{})}
+		cmd.Stdout = ready
 	} else {
 		ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: c.Port})
 		if err != nil {
@@ -332,6 +411,16 @@ func (r *run) startChild(c ChildConfig, remote bool) (*child, error) {
 	limit := time.Now().Add(40 * time.Second)
 	if remote {
 		limit = time.Now().Add(5 * time.Minute)
+		// SSH 转发可早于远端进程就绪。先证明本次节点已占用端口，不能向原端口上的其他服务探测。
+		select {
+		case <-ready.done:
+		case <-p.done:
+			return nil, fmt.Errorf("%s 未确认就绪，请检查 SSH 转发、端口、版本及隔离环境", c.Name)
+		case <-r.ctx.Done():
+			return nil, context.Cause(r.ctx)
+		case <-time.After(time.Until(limit)):
+			return nil, fmt.Errorf("%s 等待 SSH 启动签名超时", c.Name)
+		}
 	}
 	for time.Now().Before(limit) {
 		select {
@@ -340,7 +429,21 @@ func (r *run) startChild(c ChildConfig, remote bool) (*child, error) {
 		case <-r.ctx.Done():
 			return nil, context.Cause(r.ctx)
 		case <-time.After(100 * time.Millisecond):
-			if _, e := r.stats(p, false); e == nil {
+			if s, e := r.stats(p, false); e == nil {
+				p.hostProof = s.HostProof
+				if remote {
+					if s.Budget < 1 {
+						return nil, errors.New("远端资源预算无法核验")
+					}
+					p.netBytes, p.netTime = s.NetBytes, time.Now()
+					r.cap = min(r.cap, s.Budget)
+				}
+				if c.Name == "node2" && (remote || r.nodes[0].remote) {
+					if p.hostProof == "" || r.nodes[0].hostProof == "" || p.hostProof == r.nodes[0].hostProof {
+						return nil, errors.New("两台 SSH 测试节点无法证明运行于不同 Linux 内核，拒绝作为双机发压")
+					}
+					r.s.Evidence = append(r.s.Evidence, fmt.Sprintf("已核验两个隔离实例位于不同 Linux 内核，合并各机保护预算后并发上限 %d。", r.cap))
+				}
 				return p, nil
 			}
 		}
@@ -398,7 +501,10 @@ func (r *run) sshCommand(c *ChildConfig) (*exec.Cmd, string, error) {
 	addr := local.Addr().String()
 	local.Close()
 	mock := strings.TrimPrefix(c.MockURL, "http://")
-	args := []string{"-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "-L", addr + ":127.0.0.1:" + strconv.Itoa(c.Port), "-R", mock + ":" + mock}
+	// 只在远端反向监听本轮私有 Unix 套接字，避免 GatewayPorts 配置将 Mock 暴露到公网。
+	args := []string{"-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ExitOnForwardFailure=yes",
+		"-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
+		"-L", addr + ":127.0.0.1:" + strconv.Itoa(c.Port), "-R", peerSocket(c.RunID, "mock") + ":" + mock}
 	for service, path := range map[string]*string{"mysql": &c.MySQLSocket, "redis": &c.RedisSocket} {
 		if *path == "" {
 			continue

@@ -6,28 +6,29 @@ import (
 	"strings"
 )
 
-// CostConfig 是完全离线的预算假设，用元计价，与网关额度、渠道和计费逻辑无关。
+// CostConfig 的四项基础设施参数用于接单决策。旧收益分析仅在显式填写时单独输出。
 type CostConfig struct {
-	Server        float64     `yaml:"server"`
-	Database      float64     `yaml:"database"`
-	Redis         float64     `yaml:"redis"`
-	ALB           float64     `yaml:"alb"`
-	Network       float64     `yaml:"network"`
-	Storage       float64     `yaml:"storage"`
-	Other         float64     `yaml:"other"`
-	TrafficPerGB  float64     `yaml:"traffic_per_gb"`
-	MBPerRequest  float64     `yaml:"mb_per_request"`
-	PaymentRate   float64     `yaml:"payment_rate"`
-	DailyRequests int         `yaml:"daily_requests"`
-	InputTokens   int         `yaml:"input_tokens"`
-	OutputTokens  int         `yaml:"output_tokens"`
-	VideoSeconds  float64     `yaml:"video_seconds"`
-	AudioSeconds  float64     `yaml:"audio_seconds"`
-	TextModels    []textPrice `yaml:"text_models"`
-	Image         unitPrice   `yaml:"image"`
-	Video         unitPrice   `yaml:"video"`
-	Audio         unitPrice   `yaml:"audio"`
-	SharedQPS     sharedCaps  `yaml:"shared_qps"`
+	CurrentServers int         `yaml:"current_servers"`
+	Server         float64     `yaml:"server"`
+	Database       float64     `yaml:"database"`
+	Redis          float64     `yaml:"redis"`
+	ALB            float64     `yaml:"alb"`
+	Network        float64     `yaml:"network"`
+	Storage        float64     `yaml:"storage"`
+	Other          float64     `yaml:"other"`
+	TrafficPerGB   float64     `yaml:"traffic_per_gb"`
+	MBPerRequest   float64     `yaml:"mb_per_request"`
+	PaymentRate    float64     `yaml:"payment_rate"`
+	DailyRequests  int         `yaml:"daily_requests"`
+	InputTokens    int         `yaml:"input_tokens"`
+	OutputTokens   int         `yaml:"output_tokens"`
+	VideoSeconds   float64     `yaml:"video_seconds"`
+	AudioSeconds   float64     `yaml:"audio_seconds"`
+	TextModels     []textPrice `yaml:"text_models"`
+	Image          unitPrice   `yaml:"image"`
+	Video          unitPrice   `yaml:"video"`
+	Audio          unitPrice   `yaml:"audio"`
+	SharedQPS      sharedCaps  `yaml:"shared_qps"`
 }
 
 // textPrice 按流量权重描述文本模型每百万 Token 的输入和输出价格。
@@ -53,21 +54,23 @@ type sharedCaps struct {
 	Async   float64 `yaml:"async"`
 }
 
-// defaultCosts 返回虚构的示例预算，供演示敏感性分析，不能用于实际采购。
+// defaultCosts 采用当前阿里云每月实际费用，基础设施基线由同一公式计算。
 func defaultCosts() CostConfig {
-	return CostConfig{
-		Server: 500, Database: 400, Redis: 100, ALB: 80, Network: 50, Storage: 50, Other: 100,
-		TrafficPerGB: 0.5, MBPerRequest: 0.2, PaymentRate: 0.006, DailyRequests: 20000,
-		InputTokens: 500, OutputTokens: 200, VideoSeconds: 5, AudioSeconds: 10,
-		TextModels: []textPrice{{"demo", 100, unitPrice{2, 4}, unitPrice{8, 16}}},
-		Image:      unitPrice{0.1, 0.2}, Video: unitPrice{0.08, 0.15}, Audio: unitPrice{0.001, 0.003},
-	}
+	return CostConfig{Server: 85, Database: 860, Redis: 180, CurrentServers: 2}
+}
+
+// monthly 只计未升级的共享资源及指定台数的应用服务器，避免重复叠加旧版示例费用。
+func (c CostConfig) monthly(n int) float64 {
+	return c.Database + c.Redis + float64(n)*c.Server
 }
 
 // validate 拦截计价口径不合理或可能让报告溢出的配置。
 func (c CostConfig) validate() error {
-	if c.DailyRequests < 1 || c.DailyRequests > 1e9 || c.PaymentRate >= 1 || c.InputTokens < 0 || c.OutputTokens < 0 ||
-		c.InputTokens > 1e9 || c.OutputTokens > 1e9 || c.VideoSeconds <= 0 || c.AudioSeconds <= 0 {
+	if c.CurrentServers < 1 || c.CurrentServers > 20 {
+		return errors.New("costs.current_servers 必须在 1 至 20 之间")
+	}
+	if c.DailyRequests < 0 || c.DailyRequests > 1e9 || c.PaymentRate >= 1 || c.InputTokens < 0 || c.OutputTokens < 0 ||
+		c.InputTokens > 1e9 || c.OutputTokens > 1e9 || c.DailyRequests > 0 && (c.VideoSeconds <= 0 || c.AudioSeconds <= 0) {
 		return errors.New("请检查 costs 的日单量、手续费、Token 或时长")
 	}
 	caps := c.SharedQPS
@@ -82,7 +85,7 @@ func (c CostConfig) validate() error {
 		weight += p.Weight
 		values = append(values, p.Input.Cost, p.Input.Sale, p.Output.Cost, p.Output.Sale)
 	}
-	if weight != 100 {
+	if c.DailyRequests > 0 && weight != 100 {
 		return errors.New("costs.text_models 权重合计应为 100")
 	}
 	for _, x := range values {
@@ -104,6 +107,9 @@ type budget struct {
 func (s Summary) budgets() []budget {
 	// 步骤1、文本和流式请求按相同模型组合，图片按单张，音视频按时长。
 	c := s.Costs
+	if c.DailyRequests == 0 {
+		return nil
+	}
 	text := float64(s.Mix["text"]+s.Mix["sse"]) / 100
 	image := float64(s.Mix["image"]) / 100
 	video := float64(s.Mix["video"]) * c.VideoSeconds / 100

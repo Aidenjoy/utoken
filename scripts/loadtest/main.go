@@ -102,7 +102,15 @@ func replay(name string) error {
 			continue
 		}
 		var s Summary
-		if common.Unmarshal(b, &s) != nil || s.RunID == "" || s.Costs.validate() != nil {
+		if common.Unmarshal(b, &s) != nil || s.RunID == "" {
+			return errors.New("报告输入不完整")
+		}
+		if s.Costs.CurrentServers == 0 && len(s.Planning.Daily) == 0 {
+			// 旧快照不携带真实基线和报价，禁止将其中的示例成本当作当前采购价。
+			s.Costs, s.Planning = defaultCosts(), defaultPlanning()
+			s.Limits = append(s.Limits, "旧快照仅保留隔离观测，接单测算采用当前基础设施默认价。")
+		}
+		if s.Costs.validate() != nil || s.Planning.validate() != nil || !(s.Safety > 0 && s.Safety <= 1) {
 			return errors.New("报告输入不完整")
 		}
 		s.Directory = dir
@@ -150,9 +158,12 @@ func execute(o Options) (err error) {
 	if e := os.Mkdir(filepath.Join(dir, "raw"), 0700); e != nil {
 		return e
 	}
-	r.s = Summary{Thresholds: cfg.Limits, RunID: r.id, Started: r.start.Format(time.RFC3339), Branch: git("branch", "--show-current"), Commit: git("rev-parse", "HEAD"), Mode: "安全", Topology: "本地单实例", Directory: dir, Safety: cfg.Safety, Mix: cfg.Mix, Costs: cfg.Costs, MockConfig: cfg.Mock, Rate: cfg.Rate}
+	r.s = Summary{Pricing: cfg.Pricing, Planning: cfg.Planning, MixSource: cfg.MixSource, DualHost: cfg.Peer != "" && !o.Single, Thresholds: cfg.Limits, RunID: r.id, Started: r.start.Format(time.RFC3339), Branch: git("branch", "--show-current"), Commit: git("rev-parse", "HEAD"), Mode: "安全", Topology: "本地单实例", Directory: dir, Safety: cfg.Safety, Mix: cfg.Mix, Costs: cfg.Costs, MockConfig: cfg.Mock, Rate: cfg.Rate}
 	if o.Capacity {
 		r.s.Mode = "单机容量"
+		if o.Cluster {
+			r.s.Mode = "双机容量"
+		}
 		r.s.Search = &CapacitySearch{}
 	} else if o.Quick {
 		r.s.Mode = "快速"
@@ -176,6 +187,15 @@ func execute(o Options) (err error) {
 	if cfg.Target != "" {
 		r.s.Topology += " · 已登记 HTTPS 入口"
 	}
+	if o.Plan {
+		r.s.Mode, r.s.Topology, r.s.DualHost = "离线测算", "未发压", false
+		r.s.Finished, r.s.Stop = time.Now().Format(time.RFC3339), "仅计算需求与预算，未连接网关、存储或模型"
+		if err := writeReports(r.s); err != nil {
+			return err
+		}
+		fmt.Println("报告", filepath.Join(dir, "report.html"))
+		return nil
+	}
 	fmt.Printf("UToken · %s · %s · %s · %s\n", r.id, r.s.Mode, r.s.Topology, dir)
 	// 步骤1、报告必须等清理结束才写入，避免提前宣称成功。
 	defer func() {
@@ -194,13 +214,20 @@ func execute(o Options) (err error) {
 			cleanup = errors.Join(cleanup, os.RemoveAll(r.temp))
 		}
 		r.s.Cleaned = cleanup == nil
+		r.s.Completed = err == nil && cleanup == nil
 		err = errors.Join(err, cleanup)
 		r.s.Finished = time.Now().Format(time.RFC3339)
 		r.s.Stop = "计划完成，未继续加压"
-		if o.Capacity && r.s.Search.Reason != "" {
-			r.s.Stop = r.s.Search.Reason
-			if st, ok := r.s.confirmed(); ok {
-				r.s.Stop = fmt.Sprintf("%d 并发复测通过。%s", st.Concurrency, r.s.Stop)
+		if o.Capacity {
+			search, topology := r.s.Search, "single"
+			if search.Cluster != nil {
+				search, topology = search.Cluster, "cluster"
+			}
+			if search.Reason != "" {
+				r.s.Stop = search.Reason
+			}
+			if st, ok := r.s.confirmedTopology(topology); ok {
+				r.s.Stop = fmt.Sprintf("%s %d 并发复测通过。%s", topologyName(topology), st.Concurrency, r.s.Stop)
 			}
 		}
 		if err != nil {
@@ -216,6 +243,9 @@ func execute(o Options) (err error) {
 		fmt.Println("报告", filepath.Join(dir, "report.html"))
 	}()
 	// 步骤2、在启动模拟服务和任何业务请求前核验主机余量。
+	if o.Capacity && o.Cluster && runtime.GOOS != "linux" {
+		return errors.New("双机容量模式仅支持 Linux 专用主机")
+	}
 	if err = r.preflight(); err != nil {
 		return err
 	}
@@ -347,7 +377,7 @@ func (r *run) preflight() error {
 			return e
 		}
 		r.lastHealth = time.Now()
-		r.s.Environment = append(r.s.Environment, "本机现有业务 /api/status 可用，每 5 秒只读抽查。")
+		r.s.Environment = append(r.s.Environment, "本机现有业务 /healthz 可用，每 5 秒只读抽查。")
 	} else {
 		if !errors.Is(e, syscall.ECONNREFUSED) {
 			return errors.New("现有服务监听状态无法确认，取消压测")
@@ -355,7 +385,7 @@ func (r *run) preflight() error {
 		r.port = 0
 		r.s.Limits = append(r.s.Limits, "声明端口未发现本机业务监听，仅监测主机和独立实例。")
 	}
-	r.s.SharedHost = r.port != 0 || r.cfg.Primary != "" || r.cfg.Peer != ""
+	r.s.SharedHost = r.port != 0 || !r.opt.Capacity && (r.cfg.Primary != "" || r.cfg.Peer != "")
 	for key, present := range declared {
 		if present || os.Getenv(key) != "" {
 			r.s.SharedHost = true

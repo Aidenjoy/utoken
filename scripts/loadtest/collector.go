@@ -170,7 +170,7 @@ func hostIO() (int64, int64, int) {
 	return netBytes, diskBytes, tcp
 }
 
-// health 对已发现的本机业务端口只读检查公开状态，不提供鉴权或读取业务明细。
+// health 只访问根路由的进程健康探针，避开 /api 分组内会更新 Redis 的限流中间件。
 func (r *run) health() error {
 	if r.port == 0 {
 		return nil
@@ -183,18 +183,16 @@ func (r *run) health() error {
 		transport.DialContext = r.drain.dialProbe
 		transport.DisableKeepAlives = true
 	}
-	resp, e := client.Get(fmt.Sprintf("http://127.0.0.1:%d/api/status", r.port))
+	resp, e := client.Get(fmt.Sprintf("http://127.0.0.1:%d/healthz", r.port))
 	if e != nil {
 		return errors.New("本机业务健康检查中断")
 	}
 	defer resp.Body.Close()
 	var status struct {
-		Success bool `json:"success"`
-		Data    struct {
-			Start int64 `json:"start_time"`
-		} `json:"data"`
+		Success bool  `json:"success"`
+		Start   int64 `json:"start_time"`
 	}
-	if resp.StatusCode != 200 || common.DecodeJson(io.LimitReader(resp.Body, 2<<20), &status) != nil || !status.Success || status.Data.Start <= 0 {
+	if resp.StatusCode != 200 || common.DecodeJson(io.LimitReader(resp.Body, 4096), &status) != nil || !status.Success || status.Start <= 0 {
 		return errors.New("本机业务状态异常或端口身份不明")
 	}
 	if float64(time.Since(start))/1e6 > r.cfg.Limits.BusinessMS {
@@ -211,7 +209,7 @@ func (r *run) sample(label string) error {
 		}
 	}
 	now := time.Now()
-	s := Sample{PeerCPU: -1, PeerMemory: -1, At: now.Format(time.RFC3339Nano), Stage: label, Seconds: now.Sub(r.start).Seconds(), Active: int(r.active.Load()), Connections: int(r.conns.Load()), DiskMB: -1, NetMB: -1, Load: -1}
+	s := Sample{PeerCPU: -1, PeerMemory: -1, PeerNetMB: -1, At: now.Format(time.RFC3339Nano), Stage: label, Seconds: now.Sub(r.start).Seconds(), Active: int(r.active.Load()), Connections: int(r.conns.Load()), DiskMB: -1, NetMB: -1, Load: -1}
 	s.CPU, s.Memory = utilization()
 	if x, e := load.Avg(); e == nil {
 		s.Load = x.Load1
@@ -254,17 +252,23 @@ func (r *run) sample(label string) error {
 			}
 			continue
 		}
-		if p.name == "node2" && r.cfg.Peer != "" || p.name == "node1" && r.cfg.Primary != "" {
-			if x.CPU < 0 || x.Memory < 0 || x.CPU >= r.cfg.Limits.CPU || x.Memory >= r.cfg.Limits.Memory {
-				return errors.New("远端主机资源不足或监控不可用")
+		if p.remote {
+			netMB := -1.0
+			stamp := time.Now()
+			if x.NetBytes >= p.netBytes && p.netBytes >= 0 && stamp.After(p.netTime) {
+				netMB = float64(x.NetBytes-p.netBytes) / stamp.Sub(p.netTime).Seconds() / (1 << 20)
+			}
+			p.netBytes, p.netTime = x.NetBytes, stamp
+			if x.CPU < 0 || x.Memory < 0 || r.opt.Capacity && netMB < 0 {
+				return errors.New("远端主机资源监控不可用")
 			}
 			s.PeerCPU, s.PeerMemory = max(s.PeerCPU, x.CPU), max(s.PeerMemory, x.Memory)
+			s.PeerNetMB = max(s.PeerNetMB, netMB)
 		}
 		a := x.Node
-		if len(r.nodes) == 1 {
-			// 多节点的局部峰值不一定同时发生，不能相加。
-			s.HTTPPeak, s.HTTPBusyNS = a.HTTPPeak, a.HTTPBusyNS
-		}
+		// 独立时钟下只能叠加累计处理时间。瞬时值取最忙节点峰值作为下限。
+		s.HTTPPeak = max(s.HTTPPeak, a.HTTPPeak)
+		s.HTTPBusyNS += a.HTTPBusyNS
 		if a.DBMax <= 0 {
 			return errors.New("节点缺少连接池上限")
 		}
@@ -289,12 +293,14 @@ func (r *run) sample(label string) error {
 	switch {
 	case s.Blocked > 0:
 		return errors.New("检测到非白名单上游请求，已阻断")
-	case s.CPU < 0 || s.Memory < 0 || s.DBMax <= 0:
+	case s.CPU < 0 || s.Memory < 0 || s.DBMax <= 0 || r.opt.Capacity && label != "preflight" && s.NetMB < 0:
 		return errors.New("关键系统或连接池监控缺失")
 	case s.CPU >= l.CPU || s.Memory >= l.Memory:
 		return fmt.Errorf("主机保护，CPU %.1f%%、内存 %.1f%%", s.CPU, s.Memory)
-	case s.NetMB >= l.Network:
-		return fmt.Errorf("网络流量 %.1f MiB/s 达到阈值", s.NetMB)
+	case s.PeerCPU >= l.CPU || s.PeerMemory >= l.Memory:
+		return fmt.Errorf("远端保护，CPU %.1f%%、内存 %.1f%%", s.PeerCPU, s.PeerMemory)
+	case max(s.NetMB, s.PeerNetMB) >= l.Network:
+		return fmt.Errorf("网络流量 %.1f MiB/s 达到阈值", max(s.NetMB, s.PeerNetMB))
 	case s.Pending >= l.Pending:
 		return fmt.Errorf("积压任务 %d 达到阈值", s.Pending)
 	case s.PeakPool >= l.Pool:

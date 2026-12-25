@@ -4,6 +4,7 @@ import "time"
 
 // ChildConfig 只通过私有管道传入本次实例，禁止写入报告。
 type ChildConfig struct {
+	Capacity                                                       bool
 	Limits                                                         Limits
 	Remote                                                         bool
 	RunID, Secret, MockURL, DBPath, RedisSocket, MySQLSocket, Name string
@@ -24,6 +25,11 @@ type Result struct {
 
 // Summary 为可离线重放的脱敏报告输入，速率按秒，延迟按毫秒，比例按百分数。
 type Summary struct {
+	Pricing                                                                   PricingConfig
+	Planning                                                                  PlanningConfig
+	MixSource                                                                 string
+	Completed                                                                 bool
+	DualHost                                                                  bool
 	Search                                                                    *CapacitySearch `json:",omitempty"`
 	SharedHost                                                                bool
 	Thresholds                                                                Limits
@@ -59,6 +65,7 @@ type Stage struct {
 
 // Sample 同步采集系统、独立进程和共享存储。资源用量负数表示缺测。
 type Sample struct {
+	PeerNetMB                                                                                                       float64
 	PeakPool                                                                                                        float64
 	At, Stage                                                                                                       string
 	Seconds, CPU, Memory, Load, NetMB, DiskMB, RedisMS, RedisOPS, RedisHit                                          float64

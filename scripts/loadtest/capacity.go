@@ -7,34 +7,35 @@ import (
 	"time"
 )
 
-// CapacitySearch 记录单机探测边界。预算由资源和配置决定，只有独立复测通过才输出持续承载量。
+// CapacitySearch 分开记录单机和双机的探测边界，只有独立复测通过才输出持续承载量。
 type CapacitySearch struct {
+	Cluster                            *CapacitySearch `json:",omitempty"`
 	DrainVerified                      bool
 	Budget, ProbePassed, FirstRejected int
 	HoldSeconds                        int
 	Reason                             string
 }
 
-// capacitySweep 仅对通过本机核验、签名挑战及冒烟对账的单个隔离实例升压。
+// capacitySweep 只测试已通过核验、签名挑战及对账的隔离节点。双机从头升压，单机档位不参与计算。
 // 接近保护线时结束探测。硬保护、失去监控或业务连接恢复时立即退出，不重试。
-func (r *run) capacitySweep(bases []string) error {
-	search := r.s.Search
-	if !search.DrainVerified || len(bases) != 1 || bases[0] != r.nodes[0].base || !r.s.Isolated || !r.s.Audit.Passed {
-		return errors.New("单机容量探测缺少隔离证据")
+func (r *run) capacitySweep(topology string, bases []string, search *CapacitySearch) error {
+	if !search.DrainVerified || !r.s.Isolated || !r.s.Audit.Passed {
+		return errors.New("容量探测缺少隔离证据")
 	}
 	hold := 2 * time.Minute
 	if r.opt.Stability {
 		hold = r.cfg.Stability
 	}
 	search.HoldSeconds = int(hold.Seconds())
-	fmt.Printf("单机容量探测 · 每档 %s · 复测 %s · 资源预算最多 %d 并发 · 不限制每秒业务数\n", r.cfg.Duration, hold, r.cap)
+	search.Budget = r.cap
+	fmt.Printf("%s容量探测 · 每档 %s · 复测 %s · 资源预算最多 %d 并发 · 不限制每秒业务数\n", topologyName(topology), r.cfg.Duration, hold, r.cap)
 	// 步骤1、从一项在途业务起步。根据刚完成的实际资源占用控制下一次增量。
 	var accepted []Stage
 	var reference Stage
 	n := 1
 	for {
 		start := len(r.s.Samples)
-		st, err := r.stage("single", "step", n, r.cfg.Duration, bases)
+		st, err := r.stage(topology, "step", n, r.cfg.Duration, bases)
 		if err != nil {
 			return err
 		}
@@ -71,7 +72,7 @@ func (r *run) capacitySweep(bases []string) error {
 		}
 		var cpu, pool float64
 		for _, m := range r.s.Samples[start:] {
-			cpu, pool = max(cpu, m.CPU), max(pool, m.PeakPool)
+			cpu, pool = max(cpu, m.CPU, m.PeerCPU), max(pool, m.PeakPool)
 		}
 		peak := max(cpu/r.cfg.Limits.CPU, pool/r.cfg.Limits.Pool)
 		if peak >= 0.9 {
@@ -101,12 +102,13 @@ func (r *run) capacitySweep(bases []string) error {
 	fmt.Println(search.Reason)
 	for i := len(accepted) - 1; i >= 0; i-- {
 		base := accepted[i]
-		st, err := r.stage("single", "confirm", base.Concurrency, hold, bases)
+		st, err := r.stage(topology, "stability", base.Concurrency, hold, bases)
 		if err != nil {
 			return err
 		}
 		if st.sustained(search.HoldSeconds) && st.QPS >= base.QPS*0.9 {
-			return nil
+			r.s.Evidence = append(r.s.Evidence, fmt.Sprintf("%s独立复测通过。%d 并发、%.2f QPS、%.0f 秒。%s", topologyName(topology), st.Peak, st.QPS, st.Seconds, search.Reason))
+			return r.audit()
 		}
 		last := &r.s.Stages[len(r.s.Stages)-1]
 		last.Stable = false
@@ -125,19 +127,36 @@ func (r *run) capacitySweep(bases []string) error {
 
 // sustained 要求复测阶段确实维持过目标负载，排除只有瞬时峰值或少数慢请求的情况。
 func (st Stage) sustained(seconds int) bool {
-	return st.Name == "confirm" && st.Topology == "single" && st.Stable && seconds > 0 && st.Seconds >= float64(seconds) &&
+	return (st.Name == "stability" || st.Name == "confirm") && (st.Topology == "single" || st.Topology == "cluster" && st.Nodes["node1"] > 0 && st.Nodes["node2"] > 0) &&
+		st.Stable && seconds > 0 && st.Seconds >= float64(seconds) &&
 		st.Success >= max(30, 2*st.Concurrency) && st.Peak == st.Concurrency && st.MeanActive >= 0.9*float64(st.Concurrency) && st.HTTPPeak > 0
 }
 
-// confirmed 返回独立复测的原始样本，排除中断、隔离异常、未达到并发或时长的阶段。
+// confirmed 保留原单机报告和历史回放入口。
 func (s Summary) confirmed() (Stage, bool) {
-	if s.Search == nil || !s.Search.DrainVerified || !s.Isolated || !s.Audit.Passed || len(s.Stages) == 0 {
+	return s.confirmedTopology("single")
+}
+
+// confirmedTopology 只接受同一拓扑、同一档位的短测和长稳配对，避免故障或恢复阶段覆盖复测结果。
+func (s Summary) confirmedTopology(topology string) (Stage, bool) {
+	search := s.Search
+	if search != nil && topology == "cluster" {
+		search = search.Cluster
+	}
+	if search == nil || !search.DrainVerified || !s.Isolated || !s.Audit.Passed {
 		return Stage{}, false
 	}
-	st := s.Stages[len(s.Stages)-1]
-	for _, base := range s.Stages {
-		if base.Name == "step" && base.Stable && base.Concurrency == st.Concurrency && base.QPS > 0 {
-			return st, st.sustained(s.Search.HoldSeconds) && st.QPS >= base.QPS*0.9
+	probes := make(map[int]float64)
+	for _, st := range s.Stages {
+		if st.Topology != topology || !st.Stable {
+			continue
+		}
+		if st.Name == "step" {
+			probes[st.Concurrency] = st.QPS
+			continue
+		}
+		if qps := probes[st.Concurrency]; qps > 0 && st.sustained(search.HoldSeconds) && st.QPS >= qps*0.9 {
+			return st, true
 		}
 	}
 	return Stage{}, false
@@ -145,9 +164,13 @@ func (s Summary) confirmed() (Stage, bool) {
 
 // capacityVerdict 为命令行、网页和管理简报提供相同口径，明确分开业务并发、网关并发与吞吐。
 func (s Summary) capacityVerdict() string {
-	st, ok := s.confirmed()
-	if !ok {
-		return "单机持续并发未确认。请查看停止原因、各档实测和隔离对账结果。"
+	topology := "single"
+	if s.Search != nil && s.Search.Cluster != nil {
+		topology = "cluster"
 	}
-	return fmt.Sprintf("单机复测通过的最高档为 %d 并发，持续 %.0f 秒，每秒成功完成 %.2f 笔业务。P95 %.1f ms，错误率 %.2f%%。平均在途业务 %.2f 笔，网关同时处理的 HTTP 请求平均 %.2f 个、峰值 %d 个。", st.Peak, st.Seconds, st.QPS, st.P95, st.ErrorPct, st.MeanActive, st.MeanHTTP, st.HTTPPeak)
+	st, ok := s.confirmedTopology(topology)
+	if !ok {
+		return topologyName(topology) + "持续并发未确认。请查看停止原因、各档实测和隔离对账结果。"
+	}
+	return fmt.Sprintf("%s复测通过的最高档为 %d 并发，持续 %.0f 秒，每秒成功完成 %.2f 笔业务。P95 %.1f ms，错误率 %.2f%%。平均在途业务 %.2f 笔，网关同时处理的 HTTP 请求平均 %.2f 个、单节点峰值 %d 个。", topologyName(topology), st.Peak, st.Seconds, st.QPS, st.P95, st.ErrorPct, st.MeanActive, st.MeanHTTP, st.HTTPPeak)
 }

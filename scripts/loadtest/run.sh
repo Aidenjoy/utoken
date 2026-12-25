@@ -10,6 +10,8 @@ if [[ -r /proc/meminfo && "$*" != *--report-only* && "$*" != *--help* ]]; then
 fi
 dir=scripts/loadtest/.cache
 mkdir -p "$dir"
+# 只用预置工具链和依赖，不在压测窗口拉取模块或使用私有 VCS。
+export GOPROXY=off GONOPROXY=none GOVCS='*:off' GOTOOLCHAIN=local
 # 限制首次构建的并发度，避免在业务机上抢占所有核心。
 GOMAXPROCS=2 nice -n 10 go build -p 2 -mod=readonly -o "$dir/loadtest" ./scripts/loadtest
 exec "$dir/loadtest" "$@"

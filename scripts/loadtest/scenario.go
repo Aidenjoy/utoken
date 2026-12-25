@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,7 +55,7 @@ func doScenario(ctx context.Context, client *http.Client, base, token, kind stri
 		if name == "videofail" {
 			directive = name
 		}
-		data, contentType, err = videoUpload(cfg.FileBytes, directive+"|"+id)
+		data, contentType, err = videoUpload(cfg.FileBytes, cfg.VideoSeconds, directive+"|"+id)
 	default:
 		result.Error = "未定义场景"
 		return result
@@ -209,10 +210,10 @@ func (r *Result) readStream(body io.ReadCloser, start time.Time, cfg MockConfig)
 }
 
 // videoUpload 按 Sora 适配器的 multipart 协议放入模拟参考图，避免请求未实现的 /v1/files 或真实对象存储。
-func videoUpload(size int, prompt string) ([]byte, string, error) {
+func videoUpload(size, seconds int, prompt string) ([]byte, string, error) {
 	var buf bytes.Buffer
 	form := multipart.NewWriter(&buf)
-	for _, field := range [][2]string{{"model", "sora-2"}, {"prompt", prompt}, {"seconds", "4"}, {"size", "720x1280"}} {
+	for _, field := range [][2]string{{"model", "sora-2"}, {"prompt", prompt}, {"seconds", strconv.Itoa(seconds)}, {"size", "720x1280"}} {
 		if err := form.WriteField(field[0], field[1]); err != nil {
 			return nil, "", err
 		}
