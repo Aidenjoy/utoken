@@ -244,3 +244,27 @@ func (r CompatRequest) CompleteVideo(ctx context.Context, body []byte, actual ..
 	}
 	return prior.Result, nil
 }
+
+// ResolveLegacyCanvasResponse 按本人令牌和旧画布请求摘要查重，返回可复用的任务或新一轮受理用的请求哈希。
+func ResolveLegacyCanvasResponse(ctx context.Context, uid, tokenID int, digest string) (CompatRequest, string, error) {
+	// 步骤1：只查同一受管入口的最近一轮。受理未知或计量待核对时，不因超时再次派发。
+	var last CompatRequest
+	db := compatDB().WithContext(ctx)
+	result := db.Where("user_id=? AND token_id=? AND service_id=? AND path=? AND digest=? AND deleted=0",
+		uid, tokenID, ChannelServiceID, "/v1/responses", digest).
+		Order("create_time DESC, id DESC").Limit(1).Find(&last)
+	if result.Error != nil {
+		return CompatRequest{}, "", result.Error
+	}
+	if result.RowsAffected != 0 && last.State != "failed" {
+		// 无客户端键时无法区分重试和主动重新生成。成功后短时防重，已明确失败的任务允许立即重提。
+		finished := last.State == "success" || last.State == "streamed"
+		if !finished || db.NowFunc().Before(last.UpdateTime.Add(30*time.Second)) {
+			return last, last.RequestHash, nil
+		}
+	}
+	// 步骤2：同一轮并发提交从相同的上一笔编号派生键，依靠受理事务的唯一约束只预扣一次。
+	// NUL 不能出现在 HTTP 请求头中，避免与客户端显式键冲突。
+	key := "\x00legacy-responses/" + digest + "/" + strconv.FormatInt(last.ID, 10)
+	return CompatRequest{}, CompatRequestHash(uid, tokenID, key), nil
+}

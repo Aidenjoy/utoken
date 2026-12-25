@@ -184,7 +184,7 @@ func protocolConfig(c *gin.Context, p *service.ProtocolInput, channel bool) (mod
 	return cfg, true
 }
 
-// CompatRelay 用本地令牌授权和去重，受管渠道不接受客户端切换计费模式或指定价格。
+// CompatRelay 校验本地令牌和生成请求，复用已受理任务，仅为新任务预扣并派发。
 func CompatRelay(c *gin.Context) {
 	for _, h := range []string{"Idempotency-Key", "X-Billing-Mode", "X-Model-Service-Id", "X-Price-Code", "X-Points-Quote", "Content-Type"} {
 		if len(c.Request.Header.Values(h)) > 1 {
@@ -215,6 +215,7 @@ func CompatRelay(c *gin.Context) {
 	}
 	key := c.GetHeader("Idempotency-Key")
 	if len(key) > 180 || strings.TrimSpace(key) != key || points && key == "" {
+		common.SysLog(fmt.Sprintf("模型请求幂等键无效 request=%s path=%s bytes=%d", c.GetString(common.RequestIdKey), c.FullPath(), len(key)))
 		protocolError(c, 400, "invalid_key", "请求幂等键无效")
 		return
 	}
@@ -241,18 +242,17 @@ func CompatRelay(c *gin.Context) {
 		return
 	}
 	authorized, desktop := middleware.CompatCanvasAccess(c)
-	if managed && authorized && key == "" {
+	// 仅兼容已同意扣分的旧画布未发送请求头的情况。显式空键仍按原协议拒绝。
+	legacyResponses := managed && authorized && desktop && p.Path == "/v1/responses" && len(c.Request.Header.Values("Idempotency-Key")) == 0
+	if managed && authorized && key == "" && !legacyResponses {
+		common.SysLog(fmt.Sprintf("受管模型请求缺少幂等键 request=%s path=%s desktop=%t", c.GetString(common.RequestIdKey), p.Path, desktop))
 		protocolError(c, 400, "invalid_key", "请求幂等键无效")
 		return
 	}
 	// 步骤2：使用客户端原始协议和本地模型名判定重试，轮换密钥不改变已受理请求的身份。
 	async := p.Kind == "image" && strings.Contains(strings.ToLower(c.GetHeader("Prefer")), "respond-async")
-	cacheResult := key != "" || async || p.Kind == "video"
-	if key == "" {
-		key = rand.Text()
-	}
+	cacheResult := key != "" || legacyResponses || async || p.Kind == "video"
 	uid, token := c.GetInt("id"), c.GetInt("token_id")
-	hash := model.CompatRequestHash(uid, token, key)
 	baseDigest := model.CompatDigest(strings.Join([]string{p.Path, c.Param("id"), p.Digest, c.GetHeader("X-Model-Service-Id"), c.GetHeader("Anthropic-Version"), c.GetHeader("Anthropic-Beta"), c.GetHeader("OpenAI-Beta")}, "\x00"))
 	digest := baseDigest
 	// 项目名只作本人流水的展示快照，不参与定价、授权或上游请求。未传时沿用旧幂等摘要。
@@ -267,15 +267,30 @@ func CompatRelay(c *gin.Context) {
 		}
 		digest = model.CompatDigest(baseDigest + "\x00" + project)
 	}
-	prior, found, lookupErr := model.LookupCompatRequest(c.Request.Context(), uid, token, hash)
-	if lookupErr == nil && !found && desktop && c.GetHeader("Idempotency-Key") != "" {
-		prior, found, lookupErr = middleware.CompatDesktopHistory(c, 0, p.Kind, key)
+	var prior model.CompatRequest
+	var hash string
+	var found bool
+	if legacyResponses {
+		// 兼容请求与显式键请求使用不同摘要，避免相同参数误命中另一轮主动生成。
+		digest = model.CompatDigest("legacy-responses\x00" + digest)
+		prior, hash, err = model.ResolveLegacyCanvasResponse(c.Request.Context(), uid, token, digest)
+		found = prior.ID != 0
+	} else {
+		if key == "" {
+			key = rand.Text()
+		}
+		hash = model.CompatRequestHash(uid, token, key)
+		prior, found, err = model.LookupCompatRequest(c.Request.Context(), uid, token, hash)
+	}
+	if err == nil && !found && desktop && c.GetHeader("Idempotency-Key") != "" {
+		prior, found, err = middleware.CompatDesktopHistory(c, 0, p.Kind, key)
 		// 旧凭证没有扣分权限时不记录项目名。换钥重试只复用原始参数完全一致的旧任务。
 		if found && prior.CanvasTerms == nil && prior.Digest == baseDigest {
 			digest = baseDigest
 		}
 	}
-	if lookupErr != nil {
+	if err != nil {
+		common.SysError(fmt.Sprintf("模型请求查重失败 request=%s path=%s legacy=%t", c.GetString(common.RequestIdKey), p.Path, legacyResponses))
 		protocolError(c, 503, "request_lookup", "暂时无法查询请求")
 		return
 	}
@@ -287,6 +302,9 @@ func CompatRelay(c *gin.Context) {
 		if !allowedProtocolTask(c, prior) {
 			protocolError(c, 403, "model_forbidden", "无权调用模型")
 			return
+		}
+		if legacyResponses {
+			common.SysLog(fmt.Sprintf("旧画布文本复用任务 request=%s task=%s state=%s", c.GetString(common.RequestIdKey), prior.PublicID(), prior.State))
 		}
 		sendProtocolResult(c, prior, false)
 		return
@@ -336,6 +354,9 @@ func CompatRelay(c *gin.Context) {
 		}
 	}
 	row, created, err := model.BeginCompatRequest(c.Request.Context(), request)
+	if legacyResponses && err == nil {
+		common.SysLog(fmt.Sprintf("旧画布文本请求受理 request=%s task=%s created=%t", c.GetString(common.RequestIdKey), row.PublicID(), created))
+	}
 	if !created {
 		if errors.Is(err, model.ErrPointConflict) {
 			protocolError(c, 409, "request_conflict", "同一幂等键的参数不同")
