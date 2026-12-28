@@ -6,7 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// 只注册已核对的协议。不可将未匹配的路径或调用方提供的 URL 透传给服务端凭证。
+// registerCompatRoutes 只注册已核对的协议。不可将未匹配的路径或调用方提供的 URL 透传给服务端凭证。
 func registerCompatRoutes(r *gin.Engine, api *gin.RouterGroup) {
 	registerCompatAssets(r, api)
 	desktop := api.Group("/desktop-auth")
@@ -24,11 +24,11 @@ func registerCompatRoutes(r *gin.Engine, api *gin.RouterGroup) {
 		c.Next()
 	})
 	auth.GET("/authorize", controller.DesktopAuthorize)
-	auth.POST("/authorize", middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), controller.DesktopAuthorizeDecision)
-	auth.POST("/token", middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), controller.DesktopExchange)
+	auth.POST("/authorize", middleware.DesktopAuthRateLimit("authorize"), middleware.AnonymousRequestBodyLimit(), controller.DesktopAuthorizeDecision)
+	auth.POST("/token", middleware.DesktopAuthRateLimit("token"), middleware.AnonymousRequestBodyLimit(), controller.DesktopExchange)
 	auth.GET("/me", middleware.CompatDesktopAuth(), controller.DesktopProfile)
 	auth.POST("/revoke", middleware.CompatDesktopAuth(), controller.DesktopRevoke)
-	desktop.POST("/session", middleware.CriticalRateLimit(), middleware.CompatDesktopAuth(), controller.CompatDesktopSession)
+	desktop.POST("/session", middleware.DesktopAuthRateLimit("session"), middleware.CompatDesktopAuth(), controller.CompatDesktopSession)
 	desktop.GET("/balance", middleware.CompatDesktopOrUserAuth(), controller.CompatDesktopBalance)
 	desktop.GET("/topup/info", middleware.CompatDesktopAuth(), controller.CompatTopUpInfo)
 	desktop.POST("/pay", middleware.CriticalRateLimit(), middleware.CompatDesktopAuth(), middleware.AnonymousRequestBodyLimit(), controller.CompatRequestEpay)

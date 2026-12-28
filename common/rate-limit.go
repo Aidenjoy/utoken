@@ -1,9 +1,43 @@
 package common
 
 import (
+	"fmt"
 	"sync"
 	"time"
 )
+
+// AuthRateLimitConfig 定义一组登录接口的阈值，组内每个接口按 IP 独立计数。
+type AuthRateLimitConfig struct {
+	Enabled  bool
+	Requests int
+	Duration int64 // 秒
+}
+
+var (
+	WebAuthRateLimit     AuthRateLimitConfig
+	DesktopAuthRateLimit AuthRateLimitConfig
+)
+
+// loadAuthRateLimit 按环境变量前缀读取登录限流，未指定的项沿用部署原有的敏感接口配置。
+func loadAuthRateLimit(prefix string) AuthRateLimitConfig {
+	cfg := AuthRateLimitConfig{
+		Enabled:  GetEnvOrDefaultBool(prefix+"_ENABLE", CriticalRateLimitEnable),
+		Requests: GetEnvOrDefault(prefix, CriticalRateLimitNum),
+		Duration: int64(GetEnvOrDefault(prefix+"_DURATION", int(CriticalRateLimitDuration))),
+	}
+	if cfg.Requests <= 0 {
+		SysError(fmt.Sprintf("invalid %s=%d, using 20", prefix, cfg.Requests))
+		cfg.Requests = 20
+	}
+	// 超过计数键的保留时间会使 Redis 和内存计数在窗口结束前被清理。
+	maxDuration := int64(RateLimitKeyExpirationDuration / time.Second)
+	if cfg.Duration <= 0 || cfg.Duration > maxDuration {
+		SysError(fmt.Sprintf("invalid %s_DURATION=%d, using %d", prefix, cfg.Duration, maxDuration))
+		cfg.Duration = maxDuration
+	}
+	SysLog(fmt.Sprintf("auth rate limit config rule=%s enabled=%t limit=%d window_seconds=%d", prefix, cfg.Enabled, cfg.Requests, cfg.Duration))
+	return cfg
+}
 
 type InMemoryRateLimiter struct {
 	store              map[string]*[]int64

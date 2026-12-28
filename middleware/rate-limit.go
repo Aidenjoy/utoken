@@ -18,6 +18,15 @@ var defNext = func(c *gin.Context) {
 	c.Next()
 }
 
+// rejectIPRateLimit 记录命中的规则和路由模板，使用请求 ID 关联访问日志，避免记录凭证和查询参数。
+func rejectIPRateLimit(c *gin.Context, mark string, maxRequestNum int, duration int64) {
+	common.SysLog(fmt.Sprintf("rate limit exceeded rule=%s method=%s route=%s limit=%d window_seconds=%d request_id=%s",
+		mark, c.Request.Method, c.FullPath(), maxRequestNum, duration, c.GetString(common.RequestIdKey)))
+	c.Status(http.StatusTooManyRequests)
+	c.Abort()
+}
+
+// redisRateLimiter 根据规则标识和客户端 IP 共享 Redis 计数，超出窗口内的次数时终止请求。
 func redisRateLimiter(c *gin.Context, maxRequestNum int, duration int64, mark string) {
 	ctx := context.Background()
 	rdb := common.RDB
@@ -53,8 +62,7 @@ func redisRateLimiter(c *gin.Context, maxRequestNum int, duration int64, mark st
 		// See: https://stackoverflow.com/questions/50970900/why-is-time-since-returning-negative-durations-on-windows
 		if int64(nowTime.Sub(oldTime).Seconds()) < duration {
 			rdb.Expire(ctx, key, common.RateLimitKeyExpirationDuration)
-			c.Status(http.StatusTooManyRequests)
-			c.Abort()
+			rejectIPRateLimit(c, mark, maxRequestNum, duration)
 			return
 		} else {
 			rdb.LPush(ctx, key, time.Now().Format(timeFormat))
@@ -64,12 +72,11 @@ func redisRateLimiter(c *gin.Context, maxRequestNum int, duration int64, mark st
 	}
 }
 
+// memoryRateLimiter 在未启用 Redis 时使用相同的规则标识和客户端 IP 在进程内计数。
 func memoryRateLimiter(c *gin.Context, maxRequestNum int, duration int64, mark string) {
 	key := mark + c.ClientIP()
 	if !inMemoryRateLimiter.Request(key, maxRequestNum, duration) {
-		c.Status(http.StatusTooManyRequests)
-		c.Abort()
-		return
+		rejectIPRateLimit(c, mark, maxRequestNum, duration)
 	}
 }
 
@@ -106,6 +113,24 @@ func CriticalRateLimit() func(c *gin.Context) {
 		return rateLimitFactory(common.CriticalRateLimitNum, common.CriticalRateLimitDuration, "CT")
 	}
 	return defNext
+}
+
+// WebAuthRateLimit 按路由注册时指定的操作隔离网页登录、注册、验证码和密码重置次数。
+func WebAuthRateLimit(action string) gin.HandlerFunc {
+	cfg := common.WebAuthRateLimit
+	if !cfg.Enabled {
+		return defNext
+	}
+	return rateLimitFactory(cfg.Requests, cfg.Duration, "web_"+action)
+}
+
+// DesktopAuthRateLimit 分开计算授权、换码和恢复会话，避免上一步用完下一步的额度。
+func DesktopAuthRateLimit(action string) gin.HandlerFunc {
+	cfg := common.DesktopAuthRateLimit
+	if !cfg.Enabled {
+		return defNext
+	}
+	return rateLimitFactory(cfg.Requests, cfg.Duration, "desktop_"+action)
 }
 
 // userRateLimitFactory creates a rate limiter keyed by authenticated user ID

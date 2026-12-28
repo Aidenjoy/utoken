@@ -18,10 +18,10 @@ func setCreativeRouter(r *gin.Engine) {
 	api.GET("/user-agreement", controller.GetUserAgreement)
 	api.GET("/privacy-policy", controller.GetPrivacyPolicy)
 	api.POST("/setup", middleware.AnonymousRequestBodyLimit(), controller.PostSetup)
-	api.POST("/user/login", middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), middleware.TurnstileCheck(), controller.Login)
-	api.POST("/user/register", middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), middleware.TurnstileCheck(), controller.Register)
-	api.POST("/user/verification", middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), controller.CanvasMail)
-	api.POST("/user/reset", middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), controller.CanvasMail)
+	api.POST("/user/login", middleware.WebAuthRateLimit("login"), middleware.AnonymousRequestBodyLimit(), middleware.TurnstileCheck(), controller.Login)
+	api.POST("/user/register", middleware.WebAuthRateLimit("register"), middleware.AnonymousRequestBodyLimit(), middleware.TurnstileCheck(), controller.Register)
+	api.POST("/user/verification", middleware.WebAuthRateLimit("verification"), middleware.AnonymousRequestBodyLimit(), controller.CanvasMail)
+	api.POST("/user/reset", middleware.WebAuthRateLimit("reset"), middleware.AnonymousRequestBodyLimit(), controller.CanvasMail)
 	api.POST("/user/logout", controller.Logout)
 
 	// 网页使用自身 Cookie，迁移的受限桌面身份只能读取明确授权的资料。

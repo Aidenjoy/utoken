@@ -26,6 +26,7 @@ func printHelp() {
 	fmt.Println("Usage: creative-server [--port <port>] [--log-dir <log directory>] [--version] [--help]")
 }
 
+// InitEnv 在加载部署环境后初始化服务配置，路由注册时读取生效的限流规则。
 func InitEnv() {
 	flag.Parse()
 
@@ -111,6 +112,8 @@ func InitEnv() {
 	CriticalRateLimitEnable = GetEnvOrDefaultBool("CRITICAL_RATE_LIMIT_ENABLE", true)
 	CriticalRateLimitNum = GetEnvOrDefault("CRITICAL_RATE_LIMIT", 20)
 	CriticalRateLimitDuration = int64(GetEnvOrDefault("CRITICAL_RATE_LIMIT_DURATION", 20*60))
+	WebAuthRateLimit = loadAuthRateLimit("WEB_AUTH_RATE_LIMIT")
+	DesktopAuthRateLimit = loadAuthRateLimit("DESKTOP_AUTH_RATE_LIMIT")
 	CreativeChannelOnly = GetEnvOrDefaultBool("CREATIVE_CHANNEL_ONLY", true)
 	initConstantEnv()
 }
