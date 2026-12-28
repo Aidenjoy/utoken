@@ -51,7 +51,7 @@ type desktopTokenView struct {
 	TokenType   string            `json:"token_type"`
 	ExpiresIn   int               `json:"expires_in"`
 	User        compatSessionView `json:"user"`
-	APIKey      string            `json:"api_key,omitempty"`
+	APIKey      string            `json:"api_key"`
 }
 
 // desktopParameters 限定请求参数数量及唯一性，禁止表单重复参数或查询串覆盖提交值。
@@ -243,7 +243,7 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 	c.Redirect(http.StatusSeeOther, a.RedirectURI+"?"+params.Encode())
 }
 
-// DesktopExchange 根据 PKCE 验证串兑换本人桌面凭证和身份，换码成功后附带本站积分。
+// DesktopExchange 校验 PKCE 后同时返回本人登录令牌、模型密钥、身份和本站积分。
 func DesktopExchange(c *gin.Context) {
 	// 步骤1。严格限定参数及授权类型，拒绝回调地址替换或非 PKCE 请求。
 	v, ok := desktopParameters(c, 5)
@@ -263,7 +263,7 @@ func DesktopExchange(c *gin.Context) {
 		desktopOAuthError(c, http.StatusBadRequest, "invalid_grant")
 		return
 	}
-	if err != nil || grant == nil || grant.User == nil {
+	if err != nil || grant == nil || grant.User == nil || grant.APIKey == "" {
 		common.SysError("desktop token exchange unavailable")
 		desktopOAuthError(c, http.StatusInternalServerError, "server_error")
 		return

@@ -2,7 +2,6 @@ package model
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -53,32 +52,12 @@ func (row CompatCredential) CanvasAccess() (authorized, desktop bool) {
 	return row.Kind == "api" && row.AllowPoints && row.ServiceCode == "", false
 }
 
-// desktopModelKey 在账号行锁内按账号和扣分授权签发一把本站通用 Key，渠道不可用时仍允许登录。
+// desktopModelKey 在账号行锁内复用或签发本站通用 Key。渠道可用性由目录和模型请求实时校验。
 func (session *CompatCredential) desktopModelKey(tx *gorm.DB, now int64) (string, error) {
 	if session.LegacyOwnerID != 0 {
 		return "", ErrInvalidCredentials
 	}
-	// 步骤1。只读本地目录，至少有一种可调用能力才签发，不在登录事务中访问上游。
-	channel, err := readChannel(tx)
-	if err != nil {
-		if !errors.Is(err, ErrChannelConfig) && !errors.Is(err, ErrOperation) {
-			return "", err
-		}
-		common.SysError(fmt.Sprintf("desktop model key unavailable user=%d stage=channel", session.UserID))
-		return "", nil
-	}
-	if !channel.Enabled || !channel.HasKey || !modelclient.CompatEndpoint(channel.BaseURL) {
-		return "", nil
-	}
-	available := slices.ContainsFunc(channelKinds, func(kind string) bool {
-		catalog := channel.Catalogs[kind]
-		return catalog.CredentialVersion > 0 && len(catalog.Models) > 0 && channel.target(kind, catalog.Models[0]) != ""
-	})
-	if !available {
-		return "", nil
-	}
-
-	// 步骤2。重登和上游换钥复用相同授权范围的用户 Key，不把旧授权升级成可扣费授权。
+	// 步骤1。重登和上游换钥复用相同授权范围的用户 Key，不把旧授权升级成可扣费授权。
 	var row CompatCredential
 	result := lockForUpdate(tx).Where("user_id = ? AND utoken_user_id = 0 AND kind = ? AND key_type = ?",
 		session.UserID, desktopAPIKind, desktopUniversal).
@@ -89,13 +68,14 @@ func (session *CompatCredential) desktopModelKey(tx *gorm.DB, now int64) (string
 	if result.RowsAffected == 1 {
 		raw, err := decryptModelKey(row.EncryptedModelKey)
 		if err != nil || !row.IsDesktopModelKey() || raw == "" || CompatDigest(raw) != row.Digest {
+			// 旧任务和幂等记录绑定原令牌编号，校验失败时回滚换码，不能另发一把绕过校验。
 			common.SysError(fmt.Sprintf("desktop model key unavailable user=%d stage=reuse", session.UserID))
-			return "", nil
+			return "", ErrOperation
 		}
 		return "sk-" + raw, nil
 	}
 
-	// 步骤3。凭证独立于 90 天登录会话，密文只供重登复用，日常鉴权只查摘要。
+	// 步骤2。凭证独立于 90 天登录会话，密文只供重登复用，日常鉴权只查摘要。
 	raw, err := common.GenerateKey()
 	if err != nil {
 		return "", err

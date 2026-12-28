@@ -90,7 +90,7 @@ func CreateDesktopAuthCode(code *DesktopAuthCode, now int64) error {
 	}))
 }
 
-// DesktopGrant 保存同一次换码确认的本站身份和可选模型密钥。
+// DesktopGrant 保存同一次换码确认的本站身份和必需的用户模型密钥。
 type DesktopGrant struct {
 	User   *User  `json:"-"`
 	APIKey string `json:"-"`
@@ -138,8 +138,13 @@ func ExchangeDesktopAuthCode(digest, clientID, redirectURI, challenge string, no
 		if err := tx.Create(&session).Error; err != nil {
 			return err
 		}
+		// 步骤4。会话和模型密钥必须一起签发，失败时一并回滚会话与授权码核销。
 		key, err = session.desktopModelKey(tx, now)
-		return err
+		if err != nil || key == "" {
+			common.SysError("desktop authorization user=" + actor + " model_key=false")
+			return ErrDatabase
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, desktopAuthError(err)

@@ -17,7 +17,7 @@ paths:
         - 身份与积分
       operationId: exchangeDesktopCode
       summary: 【改造接口，可联调】桌面换码与通用模型密钥
-      description: 网页授权通过并核对回环 state 后，60 秒内用一次性授权码换取登录令牌。本站根据授权和渠道可用性签发通用模型密钥。站点渠道密钥始终不下发。只接受五个表单字段，不允许查询串或重复参数。禁止记录请求或响应中的凭证。
+      description: 网页授权通过并核对回环 state 后，60 秒内用一次性授权码换取登录令牌和本站用户通用模型密钥。渠道未启用或目录未同步不影响签发。可用模型以查询时的渠道目录为准。站点渠道密钥始终不下发。只接受五个表单字段，不允许查询串或重复参数。禁止记录请求或响应中的凭证。
       security: []
       requestBody:
         required: true
@@ -58,13 +58,14 @@ paths:
                   example: abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG
       responses:
         '200':
-          description: 登录成功。无可用模型凭证时省略 api_key。
+          description: 换码成功，同时返回 access_token 和非空 api_key。
           content:
             application/json:
               schema:
                 type: object
                 required:
                   - access_token
+                  - api_key
                   - token_type
                   - expires_in
                   - user
@@ -93,6 +94,8 @@ paths:
                     description: 登录令牌有效秒数。
                   api_key:
                     type: string
+                    minLength: 4
+                    pattern: '^sk-.+$'
                     description: 本站为当前用户签发的通用模型密钥。文本、图片、视频和任务查询共用。
                   user:
                     type: object
@@ -124,7 +127,7 @@ paths:
                         description: 兼容字段，返回空串
               examples:
                 available:
-                  summary: 本站账号已配置模型
+                  summary: 桌面授权换码成功
                   value:
                     access_token: <登录令牌>
                     token_type: Bearer
@@ -137,21 +140,6 @@ paths:
                       status: 1
                       group: ''
                     api_key: sk-<本站用户通用密钥>
-                    points: 120
-                    frozen_points: 0
-                sessionOnly:
-                  summary: 本站账号当前无模型密钥
-                  value:
-                    access_token: <登录令牌>
-                    token_type: Bearer
-                    expires_in: 7776000
-                    user:
-                      id: 42
-                      username: demo
-                      display_name: 演示
-                      role: 1
-                      status: 1
-                      group: ''
                     points: 120
                     frozen_points: 0
         '400':
@@ -175,7 +163,7 @@ paths:
         '429':
           description: 请求过于频繁。
         '500':
-          description: 服务暂时无法换码。
+          description: 服务暂时无法换码。模型密钥校验或签发失败时回滚本次换码，不返回登录令牌。
           content:
             application/json:
               schema:

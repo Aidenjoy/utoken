@@ -13,7 +13,7 @@
 | 接口 | 身份及范围 |
 | --- | --- |
 | `GET /api/desktop-auth/authorize`、`POST /api/desktop-auth/authorize` | 本站网页登录后，由本人确认授权。服务端复核会话、同源及 CSRF，授权码一次有效，60 秒过期。 |
-| `POST /api/desktop-auth/token` | 表单换码时校验客户端、回调地址和 PKCE S256。成功返回 `access_token`、`token_type`、`expires_in`、`user` 及[本站积分](WALLET.md)。Bearer 有效期 90 天。可用渠道有模型时可附带独立的 `api_key`。 |
+| `POST /api/desktop-auth/token` | 表单换码时校验客户端、回调地址和 PKCE S256。成功返回 `access_token`、非空的 `api_key`、`token_type`、`expires_in`、`user` 及[本站积分](WALLET.md)。登录令牌有效期 90 天。本站用户模型密钥独立于渠道状态签发，校验或签发失败则回滚换码并返回 500。 |
 | `GET /api/desktop-auth/me`、`POST /api/desktop-auth/session` | 只接受本站授权的登录 Bearer。仅授予普通用户角色。派生 Cookie 每次复核凭证，不能进入运营后台、代签授权或延长有效期。历史本站受限授权仍按原清单放行。 |
 | `POST /api/desktop-auth/revoke` | 撤销当前登录 Bearer 及其派生 Cookie，成功返回 204。独立模型 Key 须单独撤销。 |
 | `POST /api/token/:tokenID/access-key` | 本站 Cookie 只能读取本人有效且符合 IP 范围的导入 API 令牌的 AK/SK。其他用户、过期或不存在的令牌统一返回 404。 |
