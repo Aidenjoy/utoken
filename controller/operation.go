@@ -148,20 +148,32 @@ type userSummary struct {
 	LastLoginAt           int64
 }
 
-// operationPage 对固定表分页，只接收参数化查询条件。
-func operationPage[T any](q *gorm.DB, page int) (any, error) {
-	var rows []T
-	var count int64
-	if err := q.Count(&count).Error; err != nil {
+// operationPageView 保留原始字段和总数，用户名索引仅用于当前页展示。
+type operationPageView[T any] struct {
+	Rows      []T
+	Total     int64
+	Usernames map[int]string `json:",omitempty"`
+}
+
+// operationPage 先用原权限和过滤条件取页，再批量解析该页关联的账号。
+func operationPage[T any](q *gorm.DB, page int, userDB *gorm.DB) (any, error) {
+	var result operationPageView[T]
+	if err := q.Count(&result.Total).Error; err != nil {
 		return nil, err
 	}
-	if err := q.Order("id DESC").Offset((page - 1) * 50).Limit(50).Find(&rows).Error; err != nil {
+	if err := q.Order("id DESC").Offset((page - 1) * 50).Limit(50).Find(&result.Rows).Error; err != nil {
 		return nil, err
 	}
-	return struct {
-		Rows  []T
-		Total int64
-	}{rows, count}, nil
+	if userDB == nil {
+		return result, nil
+	}
+	ids := operationUserIDs{}
+	for _, row := range result.Rows {
+		ids.collectRecord(row)
+	}
+	names, err := ids.usernames(userDB)
+	result.Usernames = names
+	return result, err
 }
 
 // OperationRead 分开本人和运营查询，任何本人查询都忽略外部用户 ID。
@@ -191,6 +203,20 @@ func OperationRead(resource string, self bool) gin.HandlerFunc {
 			common.ApiError(c, model.ErrOperation)
 			return
 		}
+		// 用户目录和积分账户各自沿用原路由权限。联想不调用会触发到期清算的 AccountSummary。
+		if name, lookup := c.GetQuery("username"); lookup && !self && uid == 0 && (resource == "users" || resource == "account") {
+			var options []operationUserOption
+			// 短名优先，即使匹配超过 20 人也能选到完整输入的用户名。
+			err = operationUserFilter(db, strings.TrimSpace(name)).Select("id", "username").
+				Order("LENGTH(username), id DESC").Limit(20).Find(&options).Error
+			operationResponse(c, options, err)
+			return
+		}
+		// 本人记录不开放其他账号查询。运营记录仅解析当前页包含的账号。
+		var userDB *gorm.DB
+		if !self {
+			userDB = db
+		}
 		var data any
 		q := db
 		if uid > 0 {
@@ -201,6 +227,12 @@ func OperationRead(resource string, self bool) gin.HandlerFunc {
 		}
 		if status := c.Query("status"); status != "" {
 			q = q.Where("status=?", status)
+		}
+		if name := strings.TrimSpace(c.Query("username")); !self && name != "" {
+			switch resource {
+			case "records", "batches", "progress", "rewards", "events", "risk":
+				q = q.Where("user_id IN (?)", operationUserFilter(db, name))
+			}
 		}
 		switch resource {
 		case "ledger", "participations":
@@ -216,7 +248,19 @@ func OperationRead(resource string, self bool) gin.HandlerFunc {
 		case "wallet":
 			data, err = model.UserWallet(ctx, uid)
 		case "account":
-			data, err = model.AccountSummary(ctx, uid, c.GetInt("id"))
+			// 按选定的账号编号读取当前用户名，历史跳转不复用改名前的显示名称。
+			var account struct {
+				model.PointSummary
+				Username string
+			}
+			err = db.Model(&model.User{}).Select("username").Where("id = ?", uid).Take(&account.Username).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				err = model.ErrOperation
+			}
+			if err == nil {
+				account.PointSummary, err = model.AccountSummary(ctx, uid, c.GetInt("id"))
+				data = account
+			}
 		case "overview":
 			data, err = model.Overview(ctx)
 		case "site":
@@ -246,6 +290,38 @@ func OperationRead(resource string, self bool) gin.HandlerFunc {
 				data = list
 			}
 		case "users":
+			// 批量粘贴按用户名精确匹配，纯数字用户名也不能当作本地编号。
+			if names, ok := c.GetQueryArray("names"); ok {
+				if len(names) > 100 {
+					common.ApiError(c, model.ErrOperation)
+					return
+				}
+				var options []operationUserOption
+				err = db.Model(&model.User{}).Select("id", "username").Where("username IN ?", names).Find(&options).Error
+				data = options
+				break
+			}
+			// 名单可由运营人员手填，只允许在用户目录原有授权下按批次解析，不能借活动历史绕过目录权限。
+			if raw, ok := c.GetQuery("ids"); ok {
+				ids := operationUserIDs{}
+				parts := strings.Split(raw, ",")
+				if len(parts) > 200 {
+					common.ApiError(c, model.ErrOperation)
+					return
+				}
+				for _, part := range parts {
+					id, parseErr := strconv.Atoi(part)
+					if parseErr != nil || id <= 0 {
+						common.ApiError(c, model.ErrOperation)
+						return
+					}
+					ids.add(id)
+				}
+				var result struct{ Usernames map[int]string }
+				result.Usernames, err = ids.usernames(db)
+				data = result
+				break
+			}
 			query := db.Model(&model.User{})
 			if uid != 0 {
 				query = query.Where("id=?", uid)
@@ -253,18 +329,20 @@ func OperationRead(resource string, self bool) gin.HandlerFunc {
 			if name := c.Query("q"); name != "" {
 				query = query.Where("username LIKE ? OR display_name LIKE ?", "%"+name+"%", "%"+name+"%")
 			}
-			data, err = operationPage[userSummary](query, page)
+			data, err = operationPage[userSummary](query, page, nil)
 		case "versions":
-			data, err = operationPage[model.ActivityVersion](q.Model(&model.ActivityVersion{}), page)
+			data, err = operationPage[model.ActivityVersion](q.Model(&model.ActivityVersion{}), page, userDB)
 		case "progress":
-			data, err = operationPage[model.Participation](q.Model(&model.Participation{}), page)
+			data, err = operationPage[model.Participation](q.Model(&model.Participation{}), page, userDB)
 		case "rewards":
-			data, err = operationPage[model.Reward](q.Model(&model.Reward{}), page)
+			data, err = operationPage[model.Reward](q.Model(&model.Reward{}), page, userDB)
 		case "events":
-			data, err = operationPage[model.ActivityEvent](q.Model(&model.ActivityEvent{}), page)
+			data, err = operationPage[model.ActivityEvent](q.Model(&model.ActivityEvent{}), page, userDB)
 		case "audit":
 			// 超管按操作人、动作、对象或请求号跨页查找，不检索含敏感业务信息的快照。
 			query := db.Model(&model.OperationAudit{})
+			// 仅超管审计保留已注销用户的名称，选择器与普通名单不能再选中这类账号。
+			auditUsers := db.Unscoped().Session(&gorm.Session{})
 			search, result := strings.TrimSpace(c.Query("q")), c.Query("result")
 			if len(search) > 512 || (result != "" && result != "success" && result != "failed") {
 				common.ApiError(c, model.ErrOperation)
@@ -276,20 +354,26 @@ func OperationRead(resource string, self bool) gin.HandlerFunc {
 			if search != "" {
 				pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(search) + "%"
 				filter := db.Where("action LIKE ? ESCAPE '!' OR object LIKE ? ESCAPE '!' OR request_id LIKE ? ESCAPE '!'", pattern, pattern, pattern)
+				// 只查操作者与 user/ 前缀的目标账号，不读取审计快照中的个人信息。
+				object := "'user/' || id"
+				if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+					object = "CONCAT('user/', id)"
+				}
+				filter = filter.Or("actor_id IN (?) OR object IN (?)", operationUserFilter(auditUsers, search), operationUserFilter(auditUsers, search).Select(object))
 				if actor, e := strconv.ParseInt(search, 10, 32); e == nil && actor >= 0 {
 					filter = filter.Or("actor_id = ?", actor)
 				}
 				query = query.Where(filter)
 			}
-			data, err = operationPage[model.OperationAudit](query, page)
+			data, err = operationPage[model.OperationAudit](query, page, auditUsers)
 		case "risk":
-			data, err = operationPage[model.OperationRisk](q.Model(&model.OperationRisk{}).Where("reason<>''"), page)
+			data, err = operationPage[model.OperationRisk](q.Model(&model.OperationRisk{}).Where("reason<>''"), page, userDB)
 		case "sweeps":
-			data, err = operationPage[model.OperationSweep](db.Model(&model.OperationSweep{}), page)
+			data, err = operationPage[model.OperationSweep](db.Model(&model.OperationSweep{}), page, nil)
 		case "batches":
-			data, err = operationPage[model.PointBatch](q.Model(&model.PointBatch{}), page)
+			data, err = operationPage[model.PointBatch](q.Model(&model.PointBatch{}), page, userDB)
 		case "records":
-			data, err = operationPage[model.PointRecord](q.Model(&model.PointRecord{}), page)
+			data, err = operationPage[model.PointRecord](q.Model(&model.PointRecord{}), page, userDB)
 		case "checkin":
 			var list []model.ActivityView
 			list, err = model.ActivityList(ctx, uid)

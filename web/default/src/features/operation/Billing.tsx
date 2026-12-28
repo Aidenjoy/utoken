@@ -11,9 +11,12 @@ import { cn } from '@/lib/utils'
 
 import { BillingOrders } from './BillingOrders'
 import { type Row, useOperation, write } from './lib/api'
+import { changedKeys, fieldValue, operationUsername } from './lib/review'
 import { selectClass } from './lib/schema'
+import { useListUsernames } from './lib/use-list-usernames'
 import type { OperationRow } from './OperationDialog'
 import { useOperationConfirm } from './use-operation-confirm'
+import { UserListField } from './UserListField'
 
 const base = '/api/operation/billing/'
 type Props = {
@@ -22,8 +25,10 @@ type Props = {
   uid: number
   refresh: () => Promise<void>
 }
+// 历史版本的创建人名称只用于展示，不随编辑表单提交。
 type Entry = Row & {
   ID: string
+  CreatorName?: string
   Code: string
   Revision: number
   Models?: { Data: string[] }
@@ -33,6 +38,14 @@ type Entry = Row & {
   Status: string
   Model?: string
   Service?: string
+}
+// 计费策略返回单个版本，服务和价目接口均返回版本列表。
+type PolicySettings = { Policy: { Data: Row }; Revision: number }
+
+function isPolicySettings(
+  data: Entry[] | PolicySettings | undefined
+): data is PolicySettings {
+  return !!data && !Array.isArray(data)
 }
 const serviceFields = [
   'Code',
@@ -155,15 +168,16 @@ export function Billing(p: Props) {
   return <Configuration key={p.tab} {...p} />
 }
 
-// Configuration never stores the secret in component state, mutation cache or confirmation text.
+// 配置名单按版本保存本地选择，预览和确认仅显示用户名。密钥不进入组件状态和确认内容。
 function Configuration({ tab, role, uid, refresh }: Props) {
   const { t } = useTranslation()
   const { confirm, dialog } = useOperationConfirm()
   const policy = tab === 'policy'
   const services = tab === 'service'
-  const list = useOperation<
-    Entry[] | { Policy: { Data: Row }; Revision: number }
-  >(base + (policy ? 'settings' : tab + 's'), uid)
+  const list = useOperation<Entry[] | PolicySettings>(
+    base + (policy ? 'settings' : tab + 's'),
+    uid
+  )
   const directory = useOperation<Entry[]>(`${base}services`, uid)
   const [edit, setEdit] = useState<Entry>()
   const [busy, setBusy] = useState(false)
@@ -174,14 +188,26 @@ function Configuration({ tab, role, uid, refresh }: Props) {
     capability: string
     unit: string
   }>({ business: 'director', capability: 'image', unit: 'call' })
+  const data = list.data
+  const settings = isPolicySettings(data) ? data : undefined
+  const [audience, setAudience] = useState<{
+    revision: number
+    ids: number[]
+  }>()
+  const currentUsers = (settings?.Policy.Data.Users ?? []) as number[]
+  const users =
+    audience && audience.revision === settings?.Revision
+      ? audience.ids
+      : currentUsers
+  const directoryUsers = useListUsernames(currentUsers, users)
+  const { names } = directoryUsers
   const { business, capability, unit } = pricing
   const canvas = tab === 'price' && business === 'canvas'
   if (list.error || directory.error) {
     return <p role='alert'>{t('Records unavailable')}</p>
   }
-  if (!list.data || !directory.data) return <p>{t('Loading...')}</p>
-  const rows = Array.isArray(list.data) ? list.data : []
-  const settings = Array.isArray(list.data) ? undefined : list.data
+  if (!data || !directory.data) return <p>{t('Loading...')}</p>
+  const rows = Array.isArray(data) ? data : []
   const values: Row = settings?.Policy.Data ?? edit ?? {}
   const codes = [...new Set(directory.data.map((s) => s.Code))]
   const models =
@@ -237,7 +263,11 @@ function Configuration({ tab, role, uid, refresh }: Props) {
       return (value as Entry['Models'])?.Data?.join(', ') || t('None')
     }
     if (k === 'Users' || k === 'BlockedModels') {
-      if (Array.isArray(value) && value.length) return value.join(', ')
+      if (Array.isArray(value) && value.length) {
+        return k === 'Users'
+          ? fieldValue(k, value, undefined, names)
+          : value.join(', ')
+      }
       return k === 'Users' ? t('All users') : t('None')
     }
     if (switches.has(k)) return value ? t('On') : t('Off')
@@ -251,6 +281,7 @@ function Configuration({ tab, role, uid, refresh }: Props) {
   // 预览和保存使用同一份价格参数，确认摘要仅接收可展示字段，密钥只在保存时发送。
   async function submit(form: HTMLFormElement, preview: boolean) {
     if (busy) return
+    if (policy && (directoryUsers.loading || directoryUsers.failed)) return
     const fd = new FormData(form)
     const row: Row = {}
     for (const k of fields) {
@@ -258,13 +289,14 @@ function Configuration({ tab, role, uid, refresh }: Props) {
       if (k === 'Key') continue
       if (numbers.has(k)) row[k] = Number(v)
       else if (switches.has(k)) row[k] = fd.has(k)
-      else if (['Users', 'Models', 'BlockedModels'].includes(k)) {
+      else if (k === 'Users') row[k] = users
+      else if (['Models', 'BlockedModels'].includes(k)) {
         const items = v
           .split(/[,，]/)
           .map((x) => x.trim())
           .filter(Boolean)
         if (k === 'Models') row[k] = { Data: items }
-        else row[k] = k === 'Users' ? items.map(Number) : items
+        else row[k] = items
       } else row[k] = v
     }
     setBusy(true)
@@ -290,7 +322,12 @@ function Configuration({ tab, role, uid, refresh }: Props) {
         }
         const value = displayValue(k, row[k])
         const before = k in values ? displayValue(k, values[k]) : undefined
-        if (before === value && !summaryFields.has(k)) continue
+        // 同人数换人、账号已注销或目录不可用时，显示文案相同也不能丢掉名单变更。
+        if (k === 'Users') {
+          if (!changedKeys({ Users: currentUsers }, { Users: users }).length) {
+            continue
+          }
+        } else if (before === value && !summaryFields.has(k)) continue
         summary.push({ label: fieldLabel(k), value, before })
       }
       let title = t('Save model pricing?')
@@ -375,6 +412,19 @@ function Configuration({ tab, role, uid, refresh }: Props) {
             if (k === 'Models') value = edit?.Models?.Data
             if (Array.isArray(value)) value = value.join(',')
             const label = fieldLabel(k)
+            if (k === 'Users' && settings) {
+              return (
+                <UserListField
+                  key={k}
+                  label={label}
+                  ids={users}
+                  lookup={directoryUsers}
+                  onChange={(ids) =>
+                    setAudience({ revision: settings.Revision, ids })
+                  }
+                />
+              )
+            }
             if (single && k === 'Maximum') value = 1
             if (switches.has(k)) {
               return (
@@ -534,9 +584,14 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                 {t('Cancel')}
               </Button>
             )}
-            <Button type='submit' disabled={busy}>
+            <Button
+              type='submit'
+              disabled={busy || directoryUsers.loading || directoryUsers.failed}
+            >
               <Save aria-hidden />
-              {t('Save configuration')}
+              {directoryUsers.loading
+                ? t('Loading...')
+                : t('Save configuration')}
             </Button>
           </div>
         </form>
@@ -602,7 +657,8 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                       })}
                   </dl>
                   <p className='text-muted-foreground text-xs'>
-                    {String(r.CreateTime)} · {String(r.CreateBy)}
+                    {String(r.CreateTime)} · {t('Ops CreateBy')}{' '}
+                    {r.CreatorName || operationUsername(r.CreateBy)}
                   </p>
                 </details>
               </div>

@@ -1,6 +1,8 @@
 import { t } from 'i18next'
 
-import type { Fields, Row } from './api'
+import { timeZoneLabel } from '@/lib/time-zone'
+
+import type { Fields, Row, Usernames } from './api'
 import { options } from './schema'
 
 // 用于展示的原值和操作对象与写入参数分开，避免把选中行一并提交。
@@ -28,8 +30,31 @@ export function changedKeys(previous: Row, next: Row) {
   })
 }
 
-// 同一个阶梯字段在连续签到按天数生效，在邀请活动按人数生效。
+// 只有这些字段存储本地用户编号，订单、活动和流水等编号不参与映射。
+export const userFields = new Set([
+  'UserID',
+  'user_id',
+  'CreateBy',
+  'UpdateBy',
+  'ActorID',
+  'InviterID',
+])
+
+// 仅解析标识字段，已经是用户名的值（包括纯数字用户名）不再二次转换。
+export function operationUsername(id: unknown, names?: Usernames): string {
+  if (id == null || id === '') return '—'
+  if (id === 'system' || id === 0 || id === '0') return t('System')
+  const key = String(id)
+  if (!/^\d+$/.test(key)) return key
+  return names?.[key] || t('Unknown user')
+}
+
+// 账号列使用业务名称，其他列保留各自的编号语义。
 export function fieldLabel(key: string, kind?: unknown) {
+  if (['UserID', 'user_id', 'Username', 'username'].includes(key)) {
+    return t('Username')
+  }
+  if (key === 'Users') return t('Selected users')
   if (key === 'Tiers' && kind === 'streak') return t('Streak rewards by day')
   if (key === 'Enabled') return t('Status')
   if (key === 'Categories') return t('Enabled categories')
@@ -40,7 +65,8 @@ export function fieldLabel(key: string, kind?: unknown) {
 export function fieldValue(
   key: string,
   value: unknown,
-  kind?: unknown
+  kind?: unknown,
+  names?: Usernames
 ): string {
   if (
     key === 'Audience' &&
@@ -51,7 +77,24 @@ export function fieldValue(
   if (value == null || value === '') {
     return key === 'Source' ? t('Ops any') : '—'
   }
+  if (key === 'Zone') return timeZoneLabel(String(value))
+  if (key === 'ActorRole' && value === 0) return t('System')
+  if (userFields.has(key)) {
+    return operationUsername(value, names)
+  }
+  if (
+    key === 'Object' &&
+    typeof value === 'string' &&
+    /^user\/\d+$/.test(value)
+  ) {
+    return operationUsername(value.slice(5), names)
+  }
   if (Array.isArray(value)) {
+    if (key === 'Users' || key === 'Blacklist') {
+      if (!value.length) return '—'
+      if (!names) return t('{{count}} selected', { count: value.length })
+      return value.map((id) => operationUsername(id, names)).join(', ')
+    }
     const childKey = { Roles: 'Role', Categories: 'Category' }[key] ?? ''
     return value.map((v) => fieldValue(childKey, v)).join(', ') || '—'
   }
@@ -103,7 +146,7 @@ export function fieldValue(
 }
 
 // 切换参与范围时，旧名单即使内容未改，也需要展示本次实际生效的对象。
-export function changeRows(previous: Row, next: Row) {
+export function changeRows(previous: Row, next: Row, names?: Usernames) {
   const keys = new Set(changedKeys(previous, next))
   if (keys.has('Audience') || keys.has('Kind')) {
     if (next.Audience === 'users' || next.Kind === 'targeted') keys.add('Users')
@@ -111,8 +154,8 @@ export function changeRows(previous: Row, next: Row) {
   }
   return [...keys].map((key) => ({
     label: fieldLabel(key, next[key] ? next.Kind : previous.Kind),
-    before: fieldValue(key, previous[key], previous.Kind),
-    value: fieldValue(key, next[key], next.Kind),
+    before: fieldValue(key, previous[key], previous.Kind, names),
+    value: fieldValue(key, next[key], next.Kind, names),
   }))
 }
 

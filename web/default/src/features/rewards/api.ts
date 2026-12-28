@@ -83,9 +83,14 @@ export type Benefit = {
   }
 }
 
-// Display an absolute time in the configured zone, or browser time for ledger records.
+// 活动按配置时区显示，流水沿用浏览器时区。旧浏览器无法识别新时区时显式标注 UTC。
 export function instant(seconds: number, timeZone?: string) {
-  return seconds
-    ? new Date(seconds * 1000).toLocaleString(undefined, { timeZone })
-    : '—'
+  if (!seconds) return '—'
+  const date = new Date(seconds * 1000)
+  try {
+    return date.toLocaleString(undefined, { timeZone })
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return `${date.toLocaleString(undefined, { timeZone: 'UTC' })} UTC`
+  }
 }

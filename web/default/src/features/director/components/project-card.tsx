@@ -37,7 +37,7 @@ import type { DirectorCategory, DirectorProjectWithStats } from '../types'
 interface ProjectCardProps {
   project: DirectorProjectWithStats
   category: DirectorCategory
-  showOwner?: boolean // 管理员视图：显示归属用户 ID 与用户名
+  showOwner?: boolean // 管理员视图：显示归属用户名
   onEdit: (project: DirectorProjectWithStats) => void
   onDelete: (project: DirectorProjectWithStats) => void
 }
@@ -122,8 +122,8 @@ export function ProjectCard(props: ProjectCardProps) {
         {props.showOwner && (
           <div className='text-muted-foreground flex items-center gap-1 text-xs'>
             <UserRound aria-hidden='true' className='size-3 shrink-0' />
-            <span className='truncate'>
-              #{project.userId} {project.username}
+            <span className='truncate' title={project.username}>
+              {project.username || t('Unknown user')}
             </span>
           </div>
         )}

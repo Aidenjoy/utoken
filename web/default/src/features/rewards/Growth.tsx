@@ -32,6 +32,7 @@ type Summary = {
 }
 type History = {
   Total: number
+  Usernames?: Record<string, string>
   Rows: {
     ID: string
     UserID: number
@@ -208,8 +209,11 @@ export function Growth() {
           {new Date(r.CreateTime).toLocaleDateString()} ·{' '}
           {history === 'invites' ? (
             <>
-              #{r.UserID} · {t(`Growth ${r.Status}`)} · {t('Growth Expected')}{' '}
-              {r.Expected} · {t('Growth Paid')} {r.Paid} {r.RewardStatus}
+              {records.data?.Usernames?.[r.UserID] || t('Unknown user')} ·{' '}
+              {t(`Growth ${r.Status}`)} · {t('Growth Expected')} {r.Expected} ·{' '}
+              {t('Growth Paid')} {r.Paid}{' '}
+              {r.RewardStatus &&
+                t(`Ops ${r.RewardStatus}`, { defaultValue: r.RewardStatus })}
             </>
           ) : (
             <>

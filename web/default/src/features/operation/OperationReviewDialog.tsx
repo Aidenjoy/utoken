@@ -7,11 +7,13 @@ import {
   fieldValue,
   type OperationReview,
 } from './lib/review'
+import { useListUsernames } from './lib/use-list-usernames'
 import {
   OperationDialog,
   type OperationRow,
   type ReviewOptions,
 } from './OperationDialog'
+import { UserLookupStatus } from './UserListField'
 
 // 确认前按动作展示生效对象及规则，展示用的原值和提案不随表单提交。
 export function OperationReviewDialog({
@@ -29,6 +31,14 @@ export function OperationReviewDialog({
 }) {
   const { t } = useTranslation()
   const { action, body, previous, code, proposal } = review
+  const lookup = useListUsernames(
+    previous?.Users,
+    action === 'risk' && previous?.Blacklist,
+    (body.Rule as Row | undefined)?.Users,
+    action === 'risk' && (body.Settings as Row | undefined)?.Blacklist,
+    proposal?.Users
+  )
+  const { names } = lookup
   const points = /^\/api\/operation\/points\/(\d+)\/(grant|debit|refund)$/.exec(
     action
   )
@@ -49,11 +59,11 @@ export function OperationReviewDialog({
   const add = (key: string, value: unknown, kind?: unknown) =>
     rows.push({
       label: fieldLabel(key, kind),
-      value: fieldValue(key, value, kind),
+      value: fieldValue(key, value, kind, names),
     })
 
   if (points) {
-    add('UserID', points[1])
+    add('Username', previous?.Username)
     if (verb === 'refund') {
       add('DebitRecordID', body.debit_record_id)
     } else {
@@ -70,9 +80,8 @@ export function OperationReviewDialog({
       value: String(body.Name),
     })
   } else if (body.Settings) {
-    rows.push(...changeRows(previous ?? {}, body.Settings as Row))
+    rows.push(...changeRows(previous ?? {}, body.Settings as Row, names))
   } else if (action === 'role') {
-    add('UserID', body.UserID)
     add('Username', previous?.Username)
     rows.push(...changeRows({ Role: previous?.Role }, { Role: body.Role }))
   } else if (['event', 'retry', 'approve', 'cancel'].includes(action)) {
@@ -80,7 +89,7 @@ export function OperationReviewDialog({
       label: t(action === 'event' ? 'Ops events' : 'Ops rewards'),
       value: `#${body.ID}`,
     })
-    for (const key of ['UserID', 'ActivityID', 'Amount', 'Status']) {
+    for (const key of ['Username', 'ActivityID', 'Amount', 'Status']) {
       if (previous?.[key] != null) add(key, previous[key])
     }
   } else {
@@ -91,7 +100,7 @@ export function OperationReviewDialog({
     if (action !== 'copy' && (previous || next !== rule)) {
       const current = previous ?? rule
       if (current.Name === next.Name) add('Name', current.Name)
-      rows.push(...changeRows(current, next))
+      rows.push(...changeRows(current, next, names))
     } else {
       const keys = ['Name', 'Kind', 'Audience']
       if (rule.Kind === 'targeted' || rule.Audience === 'users') {
@@ -121,6 +130,7 @@ export function OperationReviewDialog({
         if (rule.Expiry === 'date') add('ExpireAt', rule.ExpireAt)
         if (rule.Start) add('Start', rule.Start)
         if (rule.End) add('End', rule.End)
+        if (rule.Zone) add('Zone', rule.Zone)
         // 启停由动作决定，随请求发送的 Rule 仍是当前快照。
         if (action === 'enable' || action === 'disable') {
           rows.push(
@@ -154,6 +164,7 @@ export function OperationReviewDialog({
         'reject',
       ].includes(verb)}
       busy={busy}
+      disabled={lookup.loading || lookup.failed}
       error={error}
       rows={rows}
       fields={fields}
@@ -164,6 +175,8 @@ export function OperationReviewDialog({
           ...(action === 'copy' ? { Code: data.get('Code') } : {}),
         })
       }
-    />
+    >
+      <UserLookupStatus lookup={lookup} />
+    </OperationDialog>
   )
 }

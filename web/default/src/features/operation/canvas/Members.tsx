@@ -233,7 +233,10 @@ export function Members(props: {
             columns={[
               [t('Time'), (r) => canvasTime(r.time)],
               [t('Change type'), (r) => events[r.type]],
-              [t('Actor'), (r) => r.actor],
+              [
+                t('Actor'),
+                (r) => (r.actor === 'system' ? t('System') : r.actor),
+              ],
               [t('Before change'), (r) => r.before.name || status.none],
               [t('After change'), (r) => r.after.name || status.none],
               [
@@ -364,7 +367,10 @@ export function Customers(props: { uid: number; writable: boolean }) {
               [t('Expires at'), (r) => canvasTime(r.expires_at)],
               [t('Remaining points'), (r) => formatPoints(r.remaining)],
               [t('Remaining amount'), (r) => amount(r.remaining_amount)],
-              [t('Actor'), (r) => r.actor],
+              [
+                t('Actor'),
+                (r) => (r.actor === 'system' ? t('System') : r.actor),
+              ],
             ]}
           />
         </RecordDialog>

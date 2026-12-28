@@ -35,7 +35,7 @@ interface AssetCardProps {
   sceneLabel: (key: string) => string
   projectText: (id?: number | null) => string
   showOrigin?: boolean
-  showOwner?: boolean // 管理员视图：显示归属用户 ID 与用户名
+  showOwner?: boolean // 管理员视图：显示归属用户名
   onDelete: (asset: DirectorAsset) => void
 }
 
@@ -118,8 +118,8 @@ export function AssetCard(props: AssetCardProps) {
         {props.showOwner && (
           <div className='text-muted-foreground flex items-center gap-1 text-xs'>
             <UserRound aria-hidden='true' className='size-3 shrink-0' />
-            <span className='truncate'>
-              #{asset.userId} {asset.username}
+            <span className='truncate' title={asset.username}>
+              {asset.username || t('Unknown user')}
             </span>
           </div>
         )}

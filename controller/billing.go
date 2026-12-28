@@ -146,7 +146,7 @@ type personalOrder struct {
 	Created                                              time.Time
 }
 
-// BillingRead 按会话确定归属。渠道直调不向旧客户端提供可下单的价目。
+// BillingRead 按会话确定归属，只有管理查询按结果批量补充用户名，不改变账单快照。
 func BillingRead(resource string, self bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
@@ -187,19 +187,51 @@ func BillingRead(resource string, self bool) gin.HandlerFunc {
 			err = cfg.Load(db)
 			data = cfg
 		case "services":
-			var rows []model.PlatformService
-			err = db.Order("id DESC").Find(&rows).Error
-			if c.GetInt("role") != 100 {
-				for i := range rows {
+			// 服务版本仅补充创建人名称，凭证信息沿用原角色限制。
+			type serviceView struct {
+				model.PlatformService
+				CreatorName string `gorm:"-"`
+			}
+			var rows []serviceView
+			if err = db.Model(&model.PlatformService{}).Order("id DESC").Find(&rows).Error; err != nil {
+				break
+			}
+			ids := operationUserIDs{}
+			for i := range rows {
+				ids.addCreator(rows[i].CreateBy)
+				if c.GetInt("role") != 100 {
 					rows[i].Account = ""
 					rows[i].BaseURL = ""
 					rows[i].Hint = ""
 				}
 			}
+			var names map[int]string
+			names, err = ids.usernames(db)
+			for i := range rows {
+				id, _ := strconv.Atoi(rows[i].CreateBy)
+				rows[i].CreatorName = names[id]
+			}
 			data = rows
 		case "prices":
-			var rows []model.ModelPrice
-			err = db.Order("id DESC").Find(&rows).Error
+			// 价目仅在管理列表中附加创建人，订单使用的原价格结构不变。
+			type priceView struct {
+				model.ModelPrice
+				CreatorName string `gorm:"-"`
+			}
+			var rows []priceView
+			if err = db.Model(&model.ModelPrice{}).Order("id DESC").Find(&rows).Error; err != nil {
+				break
+			}
+			ids := operationUserIDs{}
+			for i := range rows {
+				ids.addCreator(rows[i].CreateBy)
+			}
+			var names map[int]string
+			names, err = ids.usernames(db)
+			for i := range rows {
+				id, _ := strconv.Atoi(rows[i].CreateBy)
+				rows[i].CreatorName = names[id]
+			}
 			data = rows
 		case "orders":
 			if !model.BillingReady() && !db.Migrator().HasTable(&model.ConsumeOrder{}) {
@@ -217,6 +249,9 @@ func BillingRead(resource string, self bool) gin.HandlerFunc {
 			} else {
 				// 对账只需消费快照，不查询用户提示词、签名媒体链接或文本产物。
 				q = q.Omit("Prompt", "Results")
+				if name := strings.TrimSpace(c.Query("username")); name != "" {
+					q = q.Where("user_id IN (?)", operationUserFilter(db, name))
+				}
 			}
 			for _, k := range []string{"model", "service", "status", "upstream"} {
 				if v := c.Query(k); v != "" {
@@ -288,12 +323,26 @@ func BillingRead(resource string, self bool) gin.HandlerFunc {
 						err = db.Where("object=? AND result=?", "order/"+strconv.FormatInt(rows[0].ID, 10), "success").Order("id").Find(&audit).Error
 					}
 				}
+				if err != nil {
+					break
+				}
+				// 订单归属和处理人可能不同，只解析本页实际出现的账号。
+				ids := operationUserIDs{}
+				for i := range rows {
+					ids.add(rows[i].UserID)
+				}
+				for i := range audit {
+					ids.add(audit[i].ActorID)
+				}
+				var names map[int]string
+				names, err = ids.usernames(db)
 				data = struct {
-					Rows  []model.ConsumeOrder
-					Total int64
-					Logs  []model.ConsumeLog
-					Audit []model.OperationAudit
-				}{rows, total, logs, audit}
+					Rows      []model.ConsumeOrder
+					Total     int64
+					Logs      []model.ConsumeLog
+					Audit     []model.OperationAudit
+					Usernames map[int]string
+				}{rows, total, logs, audit, names}
 			}
 		default:
 			err = model.ErrOperation

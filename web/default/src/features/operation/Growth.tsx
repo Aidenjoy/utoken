@@ -201,10 +201,11 @@ export function Growth({
         >
           {tab !== 'vouchers' && (
             <Input
-              name='user'
-              type='number'
-              aria-label={t('Growth UserID')}
-              placeholder={t('Growth UserID')}
+              name='username'
+              type='search'
+              aria-label={t('Username')}
+              placeholder={t('Username')}
+              maxLength={64}
               className='h-9 min-w-24 flex-1 max-sm:h-10 @2xl:w-32'
             />
           )}
@@ -280,7 +281,11 @@ export function Growth({
       <OperationTable
         rows={rows}
         fields={fields}
-        heading={(key) => t(`Growth ${key}`, { defaultValue: key })}
+        heading={(key) =>
+          key === 'UserID'
+            ? t('Username')
+            : t(`Growth ${key}`, { defaultValue: key })
+        }
         cell={(key, row) => {
           const value = row[key]
           if (key === 'Status' && tab === 'invites') {
@@ -289,7 +294,12 @@ export function Growth({
           if (key === 'Status' && tab === 'vouchers') {
             return t(value === 'enabled' ? 'On' : 'Off')
           }
-          return fieldValue(key === 'RewardStatus' ? 'Status' : key, value)
+          return fieldValue(
+            key === 'RewardStatus' ? 'Status' : key,
+            value,
+            undefined,
+            query.data?.Usernames
+          )
         }}
         page={page}
         turn={go}

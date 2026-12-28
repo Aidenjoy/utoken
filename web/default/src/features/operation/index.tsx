@@ -59,6 +59,7 @@ import {
   type ReviewAction,
 } from './lib/review'
 import { categories, selectClass } from './lib/schema'
+import { DirectoryOperator, useListUsernames } from './lib/use-list-usernames'
 import { OperationRows } from './OperationDialog'
 import { OperationReviewDialog } from './OperationReviewDialog'
 import { OperationSidebar, type OperationGroup } from './OperationSidebar'
@@ -66,6 +67,7 @@ import { type Actions, Points, Records } from './Records'
 import { SiteName } from './SiteName'
 import { Smtp } from './Smtp'
 import { Summary } from './Summary'
+import { UserLookupStatus } from './UserListField'
 
 const billingTabs = ['orders', 'price', 'service', 'policy']
 const growthTabs = ['invites', 'vouchers', 'redeemed', 'growth']
@@ -203,7 +205,7 @@ function OperationWorkspace({
         await client.invalidateQueries({ queryKey: ['status'], exact: true })
       } else {
         const updates = [refresh()]
-        // 以确认单提交的目标账号为准，手输本人 ID 调账也要同步更新顶栏和明细。
+        // 以确认单提交的目标账号为准，选中本人账号调账也要同步更新顶栏和明细。
         if (action.startsWith(`/api/operation/points/${uid}/`)) {
           updates.push(
             client.invalidateQueries({ queryKey: ['canvas', uid] }),
@@ -385,7 +387,7 @@ function OperationWorkspace({
               </nav>
             )}
           </header>
-          <div className='min-w-0'>
+          <DirectoryOperator value={canReadUsers ? uid : 0}>
             {review && (
               <OperationReviewDialog
                 review={review}
@@ -524,7 +526,7 @@ function OperationWorkspace({
                   )}
                 </>
               )}
-          </div>
+          </DirectoryOperator>
         </div>
       </div>
     </WorkspaceLayout>
@@ -551,6 +553,13 @@ function Campaigns(
         .includes(search.toLowerCase())
   )
   const current = Math.min(page, Math.max(0, Math.ceil(rows.length / 12) - 1))
+  const visible = rows.slice(current * 12, current * 12 + 12)
+  // 仅待审提案在列表里展示名单，其余活动等打开编辑器或详情后再解析。
+  const proposals = useListUsernames(
+    ...visible.flatMap((a) =>
+      a.Proposal?.Data ? [a.Rule.Data.Users, a.Proposal.Data.Users] : []
+    )
+  )
   if (editing && editing.stamp === p.saved) {
     return (
       <Editor
@@ -634,7 +643,8 @@ function Campaigns(
           {t('No results')}
         </p>
       )}
-      {rows.slice(current * 12, current * 12 + 12).map((a) => {
+      <UserLookupStatus lookup={proposals} />
+      {visible.map((a) => {
         const r = a.Rule.Data
         const buttons: string[] = []
         // 审批沿用活动当前开关。待审期间的独立启停不属于提案差异。
@@ -715,7 +725,9 @@ function Campaigns(
               {proposal && (
                 <div className='bg-muted w-full rounded-lg p-3 text-sm'>
                   <strong>{t('Pending changes')}</strong>
-                  <OperationRows rows={changeRows(r, proposal)} />
+                  <OperationRows
+                    rows={changeRows(r, proposal, proposals.names)}
+                  />
                 </div>
               )}
               {!proposal &&
@@ -772,23 +784,7 @@ function Campaigns(
                 ))}
               </div>
             </div>
-            <details>
-              <summary className='cursor-pointer text-sm'>
-                {t('Details')}
-              </summary>
-              <dl className='mt-3 grid gap-2 @lg:grid-cols-3'>
-                {Object.entries(r).map(([k, v]) => (
-                  <div key={k} className='text-sm break-words'>
-                    <dt className='text-muted-foreground'>
-                      {fieldLabel(k, r.Kind)}
-                    </dt>
-                    <dd className='wrap-anywhere'>
-                      {fieldValue(k, v, r.Kind)}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </details>
+            <CampaignDetails rule={r} />
           </article>
         )
       })}
@@ -824,6 +820,7 @@ function Settings(p: Actions & { risk: boolean; config: Config }) {
   const { t } = useTranslation()
   const [v, set] = useState(p.config.Settings.Data)
   const active = (v.Categories ?? []) as string[]
+  const lookup = useListUsernames(p.risk && v.Blacklist)
   const sections = p.risk
     ? [{ title: t('Ops risk'), keys: ['UserRate', 'IPRate', 'Blacklist'] }]
     : [
@@ -873,7 +870,13 @@ function Settings(p: Actions & { risk: boolean; config: Config }) {
             )}
           >
             {keys.map((k) => (
-              <Field key={k} name={k} values={v} onChange={set} />
+              <Field
+                key={k}
+                name={k}
+                values={v}
+                lookup={lookup}
+                onChange={set}
+              />
             ))}
           </div>
         </section>
@@ -917,5 +920,30 @@ function Settings(p: Actions & { risk: boolean; config: Config }) {
         </Button>
       </div>
     </form>
+  )
+}
+
+// 折叠状态下不请求指定用户名单，展开后按当前规则解析，避免预取整页历史受众。
+function CampaignDetails({ rule }: { rule: Campaign['Rule']['Data'] }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const lookup = useListUsernames(open && rule.Users)
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className='cursor-pointer text-sm'>{t('Details')}</summary>
+      <UserLookupStatus lookup={lookup} />
+      <dl className='mt-3 grid gap-2 @lg:grid-cols-3'>
+        {Object.entries(rule).map(([k, v]) => (
+          <div key={k} className='text-sm break-words'>
+            <dt className='text-muted-foreground'>
+              {fieldLabel(k, rule.Kind)}
+            </dt>
+            <dd className='wrap-anywhere'>
+              {fieldValue(k, v, rule.Kind, lookup.names)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
   )
 }

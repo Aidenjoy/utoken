@@ -5,6 +5,7 @@ import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { timeZoneLabel } from '@/lib/time-zone'
 
 import { RewardStatus } from './Actions'
 import { useRewards, instant, type Benefit } from './api'
@@ -37,7 +38,8 @@ function Calendar({ item }: { item: Benefit }) {
   return (
     <div className='space-y-2'>
       <p className='text-xs'>
-        {t('Consecutive days')} · {item.Streak} · {item.Rule.Zone}
+        {t('Consecutive days')} · {item.Streak} ·{' '}
+        {timeZoneLabel(item.Rule.Zone)}
       </p>
       <div className='grid grid-cols-7 gap-1'>
         {Array.from({ length: 7 }, (_, i) => {
@@ -123,7 +125,8 @@ function ActivityCard({
         )}
         {!!(r.Start || r.End) && (
           <p>
-            {instant(r.Start, r.Zone)} – {instant(r.End, r.Zone)} ({r.Zone})
+            {instant(r.Start, r.Zone)} – {instant(r.End, r.Zone)} (
+            {timeZoneLabel(r.Zone)})
           </p>
         )}
       </div>

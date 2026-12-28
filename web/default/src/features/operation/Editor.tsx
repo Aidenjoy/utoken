@@ -1,16 +1,19 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ArrowLeft, ClipboardList } from 'lucide-react'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ROLE } from '@/lib/roles'
+import { timeZoneLabel } from '@/lib/time-zone'
 
 import type { Campaign, Config, Fields } from './lib/api'
 import {
   changeRows,
   changedKeys,
+  fieldLabel,
   fieldValue,
   type ReviewAction,
 } from './lib/review'
@@ -21,7 +24,9 @@ import {
   sections,
   selectClass,
 } from './lib/schema'
+import { type UserLookup, useListUsernames } from './lib/use-list-usernames'
 import { OperationRows } from './OperationDialog'
+import { UserListField } from './UserListField'
 
 // Dates are entered as ISO instants in the browser timezone and converted to Unix seconds.
 function dateInput(value: number) {
@@ -32,19 +37,23 @@ function dateInput(value: number) {
     .slice(0, 16)
 }
 
-// Render a controlled, typed configuration field.
+// 配置与活动编辑共用表单。名单和时区显示本地化名称，保存时保留原字段类型。
 export function Field({
   name,
   values,
+  lookup,
   onChange,
   locked = false,
 }: {
   name: string
   values: Fields
+  lookup: UserLookup
   onChange: (v: Fields) => void
   locked?: boolean
 }) {
   const { t } = useTranslation()
+  const [editingZone, setEditingZone] = useState(false)
+  const zoneId = useId()
   const v = values[name]
   const set = (next: Fields[string]) => {
     const update = { ...values, [name]: next }
@@ -84,9 +93,7 @@ export function Field({
     onChange(update)
   }
   const label =
-    name === 'Tiers' && values.Kind === 'streak'
-      ? t('Streak rewards by day')
-      : t(`Ops ${name}`)
+    name === 'Enabled' ? t('Ops Enabled') : fieldLabel(name, values.Kind)
   if (typeof v === 'boolean') {
     return (
       <label className='flex min-h-9 cursor-pointer items-center gap-2 self-end text-sm font-medium max-sm:min-h-10'>
@@ -117,22 +124,91 @@ export function Field({
         ))}
       </select>
     )
-  } else if (['Users', 'Roles', 'Blacklist'].includes(name)) {
-    control = (
-      <Input
-        key={name}
-        placeholder={t('Comma separated IDs')}
-        defaultValue={Array.isArray(v) ? v.join(',') : ''}
-        pattern='[0-9,， ]*'
-        onChange={(e) =>
-          set(
-            e.target.value
-              .split(/[,， ]+/)
-              .filter(Boolean)
-              .map(Number)
-          )
-        }
+  } else if (name === 'Zone') {
+    // 常用时区直接选择，已有的其他时区也保留原值。仅主动选择自定义时输入 IANA 标识。
+    const zone = String(v ?? '')
+    const zones = new Map<string, string>()
+    for (const preset of [
+      'Asia/Shanghai',
+      'Asia/Urumqi',
+      'Asia/Hong_Kong',
+      'Asia/Macau',
+      'Asia/Taipei',
+      'UTC',
+    ]) {
+      zones.set(timeZoneLabel(preset), preset)
+    }
+    // 同一时区的历史别名沿用原值，不因打开表单就改写配置。
+    if (zone && !editingZone) zones.set(timeZoneLabel(zone), zone)
+    return (
+      <div className='grid min-w-0 gap-1.5 text-sm font-medium'>
+        <label htmlFor={zoneId}>{label}</label>
+        <select
+          id={zoneId}
+          className={`${selectClass} max-sm:h-10`}
+          disabled={locked}
+          value={editingZone ? '' : zone}
+          onChange={(e) => {
+            setEditingZone(!e.target.value)
+            // 切到自定义时清空预设名称，避免把城市拼音当作需要录入的文案。
+            set(e.target.value)
+          }}
+        >
+          {[...zones].map(([label, z]) => (
+            <option key={z} value={z}>
+              {label}
+            </option>
+          ))}
+          <option value=''>{t('Custom time zone (IANA)')}</option>
+        </select>
+        {(editingZone || !zone) && !locked && (
+          <Input
+            required
+            aria-label={t('Custom time zone (IANA)')}
+            placeholder='Europe/Paris'
+            value={zone}
+            onChange={(e) => set(e.target.value)}
+          />
+        )}
+      </div>
+    )
+  } else if (name === 'Users' || name === 'Blacklist') {
+    return (
+      <UserListField
+        label={label}
+        ids={(v ?? []) as number[]}
+        lookup={lookup}
+        onChange={set}
       />
+    )
+  } else if (name === 'Roles') {
+    // 活动只接受四种账户角色。展示名称，提交后端原有的角色值。
+    const roles = (v ?? []) as number[]
+    return (
+      <fieldset className='col-span-full min-w-0 text-sm'>
+        <legend className='mb-1.5 font-medium'>{t('Role')}</legend>
+        <div className='flex flex-wrap gap-x-5 gap-y-1'>
+          {[ROLE.USER, ROLE.USER_MANAGER, ROLE.ADMIN, ROLE.SUPER_ADMIN].map(
+            (role) => (
+              <label className='flex min-h-9 items-center gap-2' key={role}>
+                <input
+                  type='checkbox'
+                  checked={roles.includes(role)}
+                  disabled={locked}
+                  onChange={(event) =>
+                    set(
+                      event.target.checked
+                        ? [...roles, role]
+                        : roles.filter((id) => id !== role)
+                    )
+                  }
+                />
+                {fieldValue('Role', role)}
+              </label>
+            )
+          )}
+        </div>
+      </fieldset>
     )
   } else if (['Start', 'End', 'ExpireAt'].includes(name)) {
     control = (
@@ -208,6 +284,7 @@ export function Editor({
       Code: item?.Code ?? '',
     },
   })
+  const lookup = useListUsernames(item?.Rule.Data.Users, rule.Users)
   const changed = item ? changedKeys(item.Rule.Data, rule) : []
   const name = watch('Name')
   const rewardOnly =
@@ -354,6 +431,7 @@ export function Editor({
                       key={k}
                       name={k}
                       values={rule}
+                      lookup={lookup}
                       onChange={set}
                       locked={
                         !!item &&
@@ -398,7 +476,11 @@ export function Editor({
           {item && (!!changed.length || name !== rule.Name) && (
             <div className='max-h-48 overflow-auto'>
               <OperationRows
-                rows={changeRows(item.Rule.Data, { ...rule, Name: name })}
+                rows={changeRows(
+                  item.Rule.Data,
+                  { ...rule, Name: name },
+                  lookup.names
+                )}
               />
             </div>
           )}

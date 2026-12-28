@@ -227,7 +227,7 @@ export function Directory(props: {
         }
         columns={[
           [
-            'ID',
+            t('Username'),
             (u) => (
               <label className='flex items-center gap-2'>
                 {props.writable && !u.deleted && u.role < props.role && (
@@ -244,11 +244,10 @@ export function Directory(props: {
                     }
                   />
                 )}
-                {u.id}
+                <span className='min-w-0 wrap-anywhere'>{u.username}</span>
               </label>
             ),
           ],
-          [t('Username'), (u) => u.username],
           [
             t('Status'),
             (u) => (

@@ -11,9 +11,11 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 
-import type { Row } from './lib/api'
-import { auditAction, fieldLabel, fieldValue } from './lib/review'
+import type { Row, Usernames } from './lib/api'
+import { auditAction, fieldLabel, fieldValue, userFields } from './lib/review'
+import { useListUsernames } from './lib/use-list-usernames'
 import { OperationRows, type OperationRow } from './OperationDialog'
+import { UserLookupStatus } from './UserListField'
 
 const labels: Record<string, string> = {
   KeyReplaced: 'Set new key',
@@ -64,11 +66,33 @@ function snapshot(raw: unknown): unknown {
   }
 }
 
+// 只跟随已知的规则和配置容器，避免把金额、历史版本、角色或业务单号当作用户。
+function snapshotUsers(value: unknown): number[] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+  const ids: number[] = []
+  for (const [key, field] of Object.entries(value)) {
+    if (userFields.has(key) && /^\d+$/.test(String(field))) {
+      ids.push(Number(field))
+    } else if (
+      (key === 'Users' || key === 'Blacklist') &&
+      Array.isArray(field)
+    ) {
+      for (const id of field) ids.push(Number(id))
+    } else if (
+      ['Rule', 'Proposal', 'Data', 'Policy', 'Settings'].includes(key)
+    ) {
+      ids.push(...snapshotUsers(field))
+    }
+  }
+  return ids
+}
+
 // 同一条记录中并排核对前后值，整表定价优先呈现改动项。只在打开时展开快照。
 function auditRows(
   before: unknown,
   after: unknown,
   name: string,
+  names?: Usernames,
   path = '',
   all = false,
   beforeKind?: unknown,
@@ -105,6 +129,8 @@ function auditRows(
         ? t(labels[key])
         : fieldLabel(key, right.Kind ?? left.Kind)
       if (key === 'items') label = ''
+      // 用户管理快照已有 username，避免在详情重复显示内部账号编号。
+      if (key === 'id' && ('username' in right || 'username' in left)) return []
       if (list) {
         const item = (right[key] ?? left[key]) as Row | undefined
         label = [
@@ -121,6 +147,7 @@ function auditRows(
         Object.hasOwn(left, key) ? left[key] : undefined,
         Object.hasOwn(right, key) ? right[key] : undefined,
         key,
+        names,
         [path, label].filter(Boolean).join(' / '),
         all,
         left.Kind,
@@ -135,34 +162,49 @@ function auditRows(
   const value =
     name === 'KeyReplaced' && after === true
       ? t('Replaced')
-      : fieldValue(field, after, afterKind)
+      : fieldValue(field, after, afterKind, names)
   if (before === undefined) return [{ label: path, value }]
-  const previous = fieldValue(field, before, beforeKind)
-  if (!all && previous === value && Array.isArray(after)) return []
+  const previous = fieldValue(field, before, beforeKind, names)
+  // 同人数的名单仍可能换人，不能用加载中或无权限时的计数来判断差异。
+  if (
+    !all &&
+    Array.isArray(after) &&
+    Array.isArray(before) &&
+    before.length === after.length &&
+    before.every((item, i) => item === after[i])
+  ) {
+    return []
+  }
   return [{ label: path, before: previous, value }]
 }
 
-// 详情保留操作者、原请求号和历史备注。未提交的失败请求只有错误信息，不虚构变更。
-function RecordBody(props: { row: Row; audit: boolean }) {
+// 仅打开详情时批量读取快照涉及的用户。列表的操作人和对象沿用该页已有映射。
+function RecordBody(props: { row: Row; audit: boolean; names?: Usernames }) {
   const { t } = useTranslation()
   const [all, setAll] = useState(false)
   const row = props.row
+  let before = props.audit ? snapshot(row.Previous) : undefined
+  const after = snapshot(props.audit ? row.Current : row.Rule)
+  const lookup = useListUsernames(snapshotUsers(before), snapshotUsers(after))
+  const { names } = lookup
+  const lookupStatus = <UserLookupStatus lookup={lookup} />
   if (!props.audit) {
-    const rule = snapshot(row.Rule)
     const rows = auditRows(
       undefined,
-      rule,
+      after,
       'Rule',
-      typeof rule === 'object' ? '' : t('Ops Rule')
+      names,
+      typeof after === 'object' ? '' : t('Ops Rule')
     )
     return rows.length ? (
-      <OperationRows rows={rows} />
+      <>
+        {lookupStatus}
+        <OperationRows rows={rows} />
+      </>
     ) : (
       <p>{t('Records unavailable')}</p>
     )
   }
-  let before = snapshot(row.Previous)
-  const after = snapshot(row.Current)
   const action = String(row.Action)
   let name = 'Status'
   if (action === 'role' || action === 'bootstrap') name = 'Role'
@@ -187,7 +229,7 @@ function RecordBody(props: { row: Row; audit: boolean }) {
     'RequestID',
   ].map((key) => ({
     label: fieldLabel(key),
-    value: fieldValue(key, row[key]),
+    value: fieldValue(key, row[key], undefined, props.names),
   }))
   if (row.Reason) {
     info.push({
@@ -203,10 +245,18 @@ function RecordBody(props: { row: Row; audit: boolean }) {
   if (action === 'issue') label = t('Generate vouchers')
   const structured = after !== null && typeof after === 'object'
   const adjustment = ['grant', 'debit', 'refund'].includes(action)
-  const changes = auditRows(before, after, name, structured ? '' : label, all)
+  const changes = auditRows(
+    before,
+    after,
+    name,
+    names,
+    structured ? '' : label,
+    all
+  )
   return (
     <div className='space-y-4'>
       <OperationRows rows={info} />
+      {lookupStatus}
       {structured && !adjustment && (
         <label className='flex items-center gap-2 text-sm'>
           <input
@@ -223,7 +273,11 @@ function RecordBody(props: { row: Row; audit: boolean }) {
 }
 
 // 运营审计与活动版本共用可滚动详情框，列表只挂载触发按钮。
-export function RecordDetails(props: { row: Row; audit: boolean }) {
+export function RecordDetails(props: {
+  row: Row
+  audit: boolean
+  names?: Usernames
+}) {
   const { t } = useTranslation()
   return (
     <Dialog>
@@ -231,7 +285,7 @@ export function RecordDetails(props: { row: Row; audit: boolean }) {
         {t('Details')}
         <span className='sr-only'>
           {props.audit
-            ? ` ${auditAction(String(props.row.Action))} · ${props.row.Object}`
+            ? ` ${auditAction(String(props.row.Action))} · ${fieldValue('Object', props.row.Object, undefined, props.names)}`
             : ` ${t('Ops Revision')} ${props.row.Revision}`}
         </span>
       </DialogTrigger>

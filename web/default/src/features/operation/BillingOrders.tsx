@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
 import { type Row, useOperation, write } from './lib/api'
+import { auditAction, operationUsername } from './lib/review'
 import { selectClass } from './lib/schema'
 import { useOperationConfirm } from './use-operation-confirm'
 
@@ -41,9 +42,16 @@ type Order = {
     }
   }
 }
-type Orders = { Rows: Order[]; Total: number; Logs: Row[]; Audit: Row[] }
+// 管理订单及其操作日志共享当页用户名，提交决策仍只使用订单编号。
+type Orders = {
+  Rows: Order[]
+  Total: number
+  Logs: Row[]
+  Audit: Row[]
+  Usernames?: Record<string, string>
+}
 
-// BillingOrders keeps irreversible decisions behind a second confirmation and a server-side state check.
+// 订单按用户名筛选，复核时显示同一份用户名，实际结算仍须后端校验订单状态。
 export function BillingOrders(p: {
   role: number
   uid: number
@@ -56,6 +64,10 @@ export function BillingOrders(p: {
   const [page, go] = useState(1)
   const q = useOperation<Orders>(`${base}orders?page=${page}&${filters}`, p.uid)
   const data = q.data
+  const filterLabels: Record<string, string> = {
+    username: t('Username'),
+    business: t('Billing Business'),
+  }
   // 重查或从缓存切换到订单详情时，表单回显当前结果对应的本地时间与筛选条件。
   const criteria = new URLSearchParams(filters)
   for (const name of ['from', 'until']) {
@@ -97,7 +109,10 @@ export function BillingOrders(p: {
       destructive: action !== 'query',
       rows: [
         { label: t('Order number'), value: order.ID },
-        { label: t('Billing user'), value: order.UserID },
+        {
+          label: t('Username'),
+          value: operationUsername(order.UserID, data?.Usernames),
+        },
         { label: t('Model'), value: order.Model },
         { label: t('Billing Points'), value: order.Points },
       ],
@@ -155,7 +170,7 @@ export function BillingOrders(p: {
         }}
       >
         {[
-          'user',
+          'username',
           'id',
           'upstream',
           'business',
@@ -175,7 +190,7 @@ export function BillingOrders(p: {
                 : '@3xl:col-span-4'
             )}
           >
-            {k === 'business' ? t('Billing Business') : t(`Billing ${k}`)}
+            {filterLabels[k] ?? t(`Billing ${k}`)}
             {k === 'business' ? (
               <select
                 name={k}
@@ -257,8 +272,8 @@ export function BillingOrders(p: {
                   </span>
                 </div>
                 <p>
-                  {t('Billing user')} {o.UserID} · {o.Service} v
-                  {o.CredentialVersion}
+                  {t('Username')} {operationUsername(o.UserID, data.Usernames)}{' '}
+                  · {o.Service} v{o.CredentialVersion}
                   {o.Upstream && <> · {o.Upstream}</>}
                 </p>
                 <p className='text-muted-foreground text-xs leading-5'>
@@ -330,7 +345,8 @@ export function BillingOrders(p: {
           ))}
           {data.Audit?.map((a) => (
             <p key={String(a.ID)} className='px-4 py-3 text-sm sm:px-5'>
-              {String(a.ActorID)} · {String(a.Action)} ·{' '}
+              {operationUsername(a.ActorID, data.Usernames)} ·{' '}
+              {auditAction(String(a.Action))} ·{' '}
               {a.Reason ? `${String(a.Reason)} · ` : ''}
               {String(a.Current)}
             </p>

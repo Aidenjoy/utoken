@@ -1,5 +1,7 @@
 import { useTranslation } from 'react-i18next'
 
+import { timeZoneLabel } from '@/lib/time-zone'
+
 import { instant, type Benefit } from './api'
 
 // Show the configured conditions without deriving monetary value or inventing default awards.
@@ -24,7 +26,8 @@ export function Rules({ rule: r }: { rule: Benefit['Rule'] }) {
             : t(`Ops ${r.Audience}`)}
         </p>
         <p>
-          {t(`Ops ${r.Kind}`)} · {t(`Ops ${r.Period}`)} × {r.Target} · {r.Zone}
+          {t(`Ops ${r.Kind}`)} · {t(`Ops ${r.Period}`)} × {r.Target} ·{' '}
+          {timeZoneLabel(r.Zone)}
         </p>
         {r.Kind === 'return' && (
           <p>

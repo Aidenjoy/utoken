@@ -24,13 +24,16 @@ export type Campaign = {
   Remaining: number
 }
 export type Config = { Revision: number; Settings: { Data: Fields } }
-export type Page = { Rows: Row[]; Total: number }
+// 名称只属于当前页，原始账号编号仍用于关联和提交。
+export type Usernames = Record<string, string>
+export type Page = { Rows: Row[]; Total: number; Usernames?: Usernames }
 
 const base = '/api/operation/admin/'
 
 // Queries are scoped to the operator so protected data never crosses logins.
-export function useOperation<T>(resource: string, uid: number) {
+export function useOperation<T>(resource: string, uid: number, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['operation', uid, resource],
     queryFn: ({ signal }) =>
       readBusiness<T>(resource.startsWith('/') ? resource : base + resource, {

@@ -16,9 +16,17 @@ import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 
 import { type Page, type Row, useOperation } from './lib/api'
-import { auditAction, fieldValue, type ReviewAction } from './lib/review'
+import {
+  auditAction,
+  fieldLabel,
+  fieldValue,
+  operationUsername,
+  type ReviewAction,
+  userFields,
+} from './lib/review'
 import { recordStatuses, selectClass } from './lib/schema'
 import { RecordDetails } from './RecordDetails'
+import { UserPicker } from './UserPicker'
 
 export type Actions = {
   uid: number
@@ -28,7 +36,7 @@ export type Actions = {
 }
 const assignableRoles: number[] = [ROLE.USER, ROLE.USER_MANAGER, ROLE.ADMIN]
 const columns: Record<string, string[]> = {
-  users: ['ID', 'Username', 'DisplayName', 'Role', 'Status', 'LastLoginAt'],
+  users: ['Username', 'DisplayName', 'Role', 'Status', 'LastLoginAt'],
   rewards: [
     'ID',
     'ActivityID',
@@ -80,16 +88,16 @@ const columns: Record<string, string[]> = {
   ],
   sweeps: ['CreateTime', 'Processed', 'Failed', 'Status'],
   batches: [
-    'ID',
     'UserID',
+    'ID',
     'Remaining',
     'ExpiresAt',
     'PointRecordID',
     'CreateTime',
   ],
   records: [
-    'ID',
     'UserID',
+    'ID',
     'Action',
     'Delta',
     'Balance',
@@ -121,6 +129,7 @@ const wrapFields = new Set([
   'Object',
   'Username',
   'DisplayName',
+  ...userFields,
 ])
 
 // 共用运营记录布局。窄栏中把列头放回每条记录内，保留全部字段和操作。
@@ -186,7 +195,9 @@ export function OperationTable({
                         'px-4 py-3 whitespace-nowrap @max-2xl/list:grid @max-2xl/list:grid-cols-[minmax(0,35%)_minmax(0,1fr)] @max-2xl/list:items-baseline @max-2xl/list:gap-3 @max-2xl/list:p-0 @max-2xl/list:text-end @max-2xl/list:wrap-anywhere @max-2xl/list:whitespace-normal',
                         numericFields.has(k) && 'text-end',
                         wrapFields.has(k) &&
-                          '@2xl/list:max-w-64 @2xl/list:min-w-28 @2xl/list:wrap-anywhere @2xl/list:whitespace-normal'
+                          '@2xl/list:max-w-64 @2xl/list:min-w-28 @2xl/list:wrap-anywhere @2xl/list:whitespace-normal',
+                        (k === 'Username' || userFields.has(k)) &&
+                          '@2xl/list:min-w-32'
                       )}
                     >
                       <span
@@ -265,6 +276,7 @@ export function Records(
     resource: string
     activity?: string
     user?: string
+    username?: string
     pick?: (id: string) => void
     permissions?: boolean
     initialStatus?: string
@@ -291,17 +303,30 @@ export function Records(
   const params = new URLSearchParams({ page: String(page) })
   if (p.activity) params.set('activity', p.activity)
   if (p.user) params.set('user', p.user)
+  if (p.username) params.set('username', p.username)
   if (p.resource === 'users' && q) params.set('q', q)
   if (auditSearch) params.set('q', auditSearch)
   if (filter) params.set(audit ? 'result' : 'status', filter)
   const query = useOperation<Page>(`${p.resource}?${params}`, p.uid)
+  const names = query.data?.Usernames
   const rows = query.data?.Rows ?? []
+  const keyword = q.trim().toLowerCase()
+  // 本页搜索同时匹配已展示的名称和原始业务字段，保留按流水号查找的能力。
   const visible = rows.filter(
     (r) =>
+      !keyword ||
       audit ||
       p.resource === 'users' ||
-      JSON.stringify(r).toLowerCase().includes(q.toLowerCase())
+      JSON.stringify(r).toLowerCase().includes(keyword) ||
+      columns[p.resource].some((key) =>
+        fieldValue(key, r[key], undefined, names)
+          .toLowerCase()
+          .includes(keyword)
+      )
   )
+  const reviewRow = (r: Row) => ({
+    previous: { ...r, Username: operationUsername(r.UserID, names) },
+  })
   const hasActions =
     !!p.pick || (p.role >= 10 && ['rewards', 'events'].includes(p.resource))
   const render = (key: string, row: Row) => {
@@ -341,7 +366,7 @@ export function Records(
       )
     }
     if (key === 'Details' || key === 'Rule') {
-      return <RecordDetails row={row} audit={audit} />
+      return <RecordDetails row={row} audit={audit} names={names} />
     }
     if (audit && key === 'Action') {
       const code = String(v)
@@ -384,7 +409,7 @@ export function Records(
         </span>
       )
     }
-    return fieldValue(key, v)
+    return fieldValue(key, v, undefined, names)
   }
   return (
     <section className='bg-card min-w-0 overflow-hidden rounded-xl border'>
@@ -467,9 +492,12 @@ export function Records(
         <OperationTable
           rows={visible}
           fields={columns[p.resource]}
-          heading={(k) =>
-            k === 'Details' ? t('Details') : t(`Ops ${k}`, { defaultValue: k })
-          }
+          heading={(k) => {
+            if (k === 'Details') return t('Details')
+            if (k === 'ID' && p.resource === 'records') return t('Record ID')
+            if (k === 'ID' && p.resource === 'batches') return t('Batch ID')
+            return fieldLabel(k)
+          }}
           cell={render}
           page={page}
           turn={setPage}
@@ -496,9 +524,7 @@ export function Records(
                           variant={a === 'approve' ? 'default' : 'outline'}
                           disabled={p.busy}
                           key={a}
-                          onClick={() =>
-                            p.save(a, { ID: r.ID }, { previous: r })
-                          }
+                          onClick={() => p.save(a, { ID: r.ID }, reviewRow(r))}
                         >
                           {t(`Ops ${a}`)}
                         </Button>
@@ -513,7 +539,7 @@ export function Records(
                             p.save(
                               p.resource === 'events' ? 'event' : 'retry',
                               { ID: r.ID },
-                              { previous: r }
+                              reviewRow(r)
                             )
                           }
                         >
@@ -530,37 +556,74 @@ export function Records(
   )
 }
 
-// 请求标识与一次调账绑定。取消、失败后重试沿用原标识，成功后须显式新建。
+// 筛选只访问只读列表。明确选中后才查询账户，避免联想输入触发余额清算。
 export function Points(p: Actions & { user: string; saved: number }) {
   const { t } = useTranslation()
-  const [user, set] = useState(p.user)
+  const [user, setUser] = useState(() =>
+    /^[1-9]\d*$/.test(p.user) && Number.isSafeInteger(Number(p.user))
+      ? p.user
+      : ''
+  )
+  const [search, setSearch] = useState('')
   const [view, show] = useState('records')
-  const valid = /^[1-9]\d*$/.test(user) && Number.isSafeInteger(Number(user))
+  const keyword = useDebounce(search.trim(), 300)
+  const account = useOperation<Record<string, string>>(
+    `account?user=${user}`,
+    p.uid,
+    !!user
+  )
+  const username = account.isError ? undefined : account.data?.Username
   return (
     <div className='space-y-4'>
       <div className='bg-card rounded-xl border px-4 sm:px-5'>
-        <div className='flex flex-wrap items-center gap-x-5 gap-y-2 py-4'>
-          <label className='flex flex-wrap items-center gap-2 text-sm font-medium'>
+        <div className='flex flex-wrap items-center gap-x-3 gap-y-2 py-4'>
+          <label
+            htmlFor='point-account'
+            className='flex min-h-8 items-center gap-2 text-sm font-medium max-sm:order-first'
+          >
             <UserRound aria-hidden className='text-muted-foreground size-4' />
-            {t('Ops UserID')}
-            <Input
-              className='h-9 w-44 flex-1 tabular-nums max-sm:h-10'
-              inputMode='numeric'
-              value={user}
-              onChange={(e) => set(e.target.value.trim())}
-              aria-invalid={!!user && !valid}
-            />
+            {t('Username')}
           </label>
-          {!valid && (
+          <UserPicker
+            id='point-account'
+            uid={p.uid}
+            resource='account'
+            search={search}
+            selected={username ? { id: Number(user), username } : null}
+            onSearch={(text) => {
+              setUser('')
+              setSearch(text)
+            }}
+            onSelect={(item) => {
+              setUser(String(item.id))
+              setSearch(item.username)
+            }}
+          />
+          {(user || search) && (
+            <Button
+              variant='ghost'
+              className='max-sm:order-first max-sm:ms-auto'
+              size='sm'
+              onClick={() => {
+                setUser('')
+                setSearch('')
+              }}
+            >
+              {t('Clear filters')}
+            </Button>
+          )}
+          {!user && (
             <p className='text-muted-foreground text-sm'>
-              {t('Enter a valid user ID to view the account.')}
+              {t('Select a username to view the account.')}
             </p>
           )}
+          {account.isLoading && <p role='status'>{t('Loading...')}</p>}
+          {account.isError && <p role='alert'>{account.error.message}</p>}
         </div>
-        {valid && <Balance uid={p.uid} user={user} />}
+        {username && account.data && <Balance data={account.data} />}
       </div>
-      {p.role === ROLE.SUPER_ADMIN && valid && (
-        <Adjustment {...p} user={user} key={user} />
+      {p.role === ROLE.SUPER_ADMIN && user && username && (
+        <Adjustment {...p} user={user} username={username} key={user} />
       )}
       <div className='bg-muted inline-flex max-w-full flex-wrap gap-1 rounded-lg p-1'>
         {['records', 'batches'].map((x) => (
@@ -575,15 +638,21 @@ export function Points(p: Actions & { user: string; saved: number }) {
           </Button>
         ))}
       </div>
-      {(!user || valid) && (
-        <Records {...p} user={user} key={view + user} resource={view} />
-      )}
+      <Records
+        {...p}
+        user={user}
+        username={user ? undefined : keyword}
+        key={JSON.stringify([view, user, user ? '' : keyword])}
+        resource={view}
+      />
     </div>
   )
 }
 
 // 同一次调账沿用请求标识，按操作类型提交金额或原扣减记录，复核后生效。
-function Adjustment(p: Actions & { user: string; saved: number }) {
+function Adjustment(
+  p: Actions & { user: string; username: string; saved: number }
+) {
   const { t } = useTranslation()
   const [action, choose] = useState('grant')
   const [request, key] = useState(operationRequestId)
@@ -622,7 +691,9 @@ function Adjustment(p: Actions & { user: string; saved: number }) {
           body.expires_at =
             new Date(String(data.get('expires'))).getTime() / 1000
         }
-        p.save(`/api/operation/points/${p.user}/${action}`, body)
+        p.save(`/api/operation/points/${p.user}/${action}`, body, {
+          previous: { Username: p.username },
+        })
       }}
     >
       <h2 className='font-semibold'>{t('Point adjustment')}</h2>
@@ -675,14 +746,13 @@ function Adjustment(p: Actions & { user: string; saved: number }) {
   )
 }
 
-// Balance reads only the selected account.
-function Balance({ uid, user }: { uid: number; user: string }) {
+// 只展示账户汇总指标，用户名已在上方选择器中显示。
+function Balance({ data }: { data: Record<string, string> }) {
   const { t } = useTranslation()
-  const q = useOperation<Record<string, string>>(`account?user=${user}`, uid)
-  if (!q.data) return <p>{q.error?.message ?? t('Loading...')}</p>
+  const { Username: _username, ...balances } = data
   return (
     <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-4 border-t py-4'>
-      {Object.entries(q.data).map(([key, value]) => (
+      {Object.entries(balances).map(([key, value]) => (
         <div className='min-w-0' key={key}>
           <span className='text-muted-foreground text-sm'>
             {t(`Account ${key}`)}
