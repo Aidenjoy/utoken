@@ -4,6 +4,7 @@ module github.com/QuantumNous/new-api
 go 1.25.1
 
 require (
+	github.com/Azure/go-ntlmssp v0.1.1
 	github.com/abema/go-mp4 v1.4.1
 	github.com/bytedance/gopkg v0.1.3
 	github.com/gin-contrib/gzip v0.0.6

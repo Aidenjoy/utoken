@@ -94,8 +94,11 @@ func registerOperationRoutes(api *gin.RouterGroup) {
 	}
 	admin.GET("/audit", middleware.RootOperation, controller.OperationRead("audit", false))
 	admin.GET("/site", middleware.RootOperation, controller.OperationRead("site", false))
+	admin.GET("/smtp", middleware.RootOperation, controller.GetOperationSMTP)
 	admin.GET("/channel", middleware.RootOperation, controller.GetOperationChannel)
 	admin.Use(middleware.OperationWrite, middleware.AnonymousRequestBodyLimit())
+	admin.POST("/smtp", middleware.RootOperation, controller.UpdateOperationSMTP)
+	admin.POST("/smtp/test", middleware.RootOperation, middleware.CriticalRateLimit(), controller.TestOperationSMTP)
 	admin.POST("/channel", middleware.RootOperation, controller.UpdateOperationChannel("save"))
 	admin.POST("/channel/models", middleware.RootOperation, controller.UpdateOperationChannel("sync"))
 	admin.POST("/channel/clear", middleware.RootOperation, controller.UpdateOperationChannel("clear"))

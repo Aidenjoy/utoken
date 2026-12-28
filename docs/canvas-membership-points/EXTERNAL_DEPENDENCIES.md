@@ -26,8 +26,10 @@
 ## 邮箱、账号和站点身份
 
 - [本站登录注册](../../controller/user.go) 受站点初始化、密码登录、站点注册及密码注册开关限制。`CANVAS_EMAIL_VERIFICATION` 默认开启。用户注册要求有效邮箱、协议同意、六位验证码和合法本站凭据。未配置邮件时不要对外开放依赖邮件验证的注册与重置入口。
-- [SMTP](../../service/canvas_mail.go) 使用 `CANVAS_SMTP_ADDR`（主机和端口）、`CANVAS_SMTP_FROM`、按中继要求配置 `CANVAS_SMTP_USER` 和 `CANVAS_SMTP_PASSWORD`。外部地址的 465 端口使用直接 TLS，其余端口需支持 STARTTLS，最低 TLS 1.2 并验证证书。纯回环明文仅用于隔离模拟。正式发件域名、投递资质、退信和邮箱可达性需由邮件服务验证。
-- `CANVAS_PUBLIC_URL` 使用可信 HTTPS 站点根地址，重置链接指向 `/sign-in`。为重置页面和接口关闭缓存，禁止采集带令牌的查询串和响应内容。`POST /api/user/verification` 处理 `register` 或 `reset`，`POST /api/user/reset` 消费一次性重置凭证。验证码及令牌默认有效 10 分钟，同邮箱同用途有 60 秒重发间隔。网络失败时仍需等待重发窗口。历史重复邮箱、未绑定邮箱、被停用的账户及非本站账号须先处理归属。
+- 超管在「运营控制台 → 系统设置 → 邮件发送（SMTP）」查看来源、保存配置和试发。保存需要固定的 `CRYPTO_SECRET` 或 `SESSION_SECRET`，整份配置加密保存在本站 `options` 表。修改服务器、端口、加密方式或账号后需要重新输入授权码。测试仅使用已生效的配置，无需签发验证码。中继接受邮件后仍需核实实际收件。
+- [配置读取顺序](../../model/operation_smtp.go) 为本站超管保存的配置、部署环境变量、本站库已有的原站 `SMTPServer`、`SMTPPort`、`SMTPFrom`、`SMTPAccount`、`SMTPToken` 等选项。各来源独立使用，解密失败不降级。使用独立数据库时不会跨库取密钥。环境变量为 `CANVAS_SMTP_ADDR`（主机和端口）、`CANVAS_SMTP_FROM`、`CANVAS_SMTP_USER` 和 `CANVAS_SMTP_PASSWORD`，修改后需重启或重建容器。
+- [发信通道](../../service/smtp.go) 默认对 465 使用直接 TLS，其余外部端口使用 STARTTLS，可通过 `CANVAS_SMTP_SSL` 指定。外部中继最低 TLS 1.2 并验证证书，支持 PLAIN、LOGIN 和 NTLM，`CANVAS_SMTP_FORCE_LOGIN=true` 强制使用 LOGIN。后台配置仅支持公网中继，可信私网中继由部署环境指定，纯回环明文仅用于隔离模拟。
+- 忘记密码还需在生效的邮件配置中填写可信 HTTPS 站点根地址（环境变量为 `CANVAS_PUBLIC_URL`），重置链接指向 `/sign-in`。为重置页面和接口关闭缓存，禁止采集带令牌的查询串和响应内容。`POST /api/user/verification` 处理 `register` 或 `reset`，`POST /api/user/reset` 消费一次性重置凭证。验证码及令牌默认有效 10 分钟，同邮箱同用途有 60 秒重发间隔。网络失败时仍需等待重发窗口。历史重复邮箱、未绑定邮箱、被停用的账户及非本站账号须先处理归属。
 - 站点名称、图标、公司、协议及隐私展示沿用 `CREATIVE_SITE_NAME`、`CREATIVE_LOGO_URL`、`CREATIVE_COMPANY_NAME`、`CREATIVE_USER_AGREEMENT`、`CREATIVE_PRIVACY_POLICY` 等既有设置。客服邮箱和二维码在画布赠送配置维护。部署方需确认文案、联系人及图片地址有权对外使用，替换不适用的初始值。
 - 管理端账号角色、菜单与按钮按基础账号角色和实时绑定共同判断。需保留一个可登录的本站超管，先在隔离副本核验用户创建、编辑、状态变更、权限撤回、删除资格与拒绝审计。旧账号转换参见 [管理员交接](../operation/DEPLOYMENT.md)。
 

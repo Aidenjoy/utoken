@@ -64,6 +64,7 @@ import { OperationReviewDialog } from './OperationReviewDialog'
 import { OperationSidebar, type OperationGroup } from './OperationSidebar'
 import { type Actions, Points, Records } from './Records'
 import { SiteName } from './SiteName'
+import { Smtp } from './Smtp'
 import { Summary } from './Summary'
 
 const billingTabs = ['orders', 'price', 'service', 'policy']
@@ -397,7 +398,10 @@ function OperationWorkspace({
               />
             )}
             {tab === 'settings' && role === 100 && (
-              <SiteName key={uid} {...p} />
+              <>
+                <SiteName key={uid} {...p} />
+                <Smtp key={uid} uid={uid} />
+              </>
             )}
             {tab === 'channels' && role === 100 && (
               <Channels key={uid} uid={uid} />

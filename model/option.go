@@ -13,7 +13,7 @@ import (
 var optionSyncMu sync.Mutex
 
 // Option 保存创作平台的站点级配置。
-// 支付及上游渠道配置单独加密读取，不参与通用站点配置的加载。
+// 支付、邮件及上游渠道凭据单独读取，不参与通用站点配置的加载。
 type Option struct {
 	Key   string `json:"key" gorm:"primaryKey"`
 	Value string `json:"value"`
@@ -38,7 +38,8 @@ func loadOptionsFromDatabase() {
 	optionSyncMu.Lock()
 	defer optionSyncMu.Unlock()
 	var options []Option
-	if err := DB.Not(&Option{Key: epayOption}).Not(&Option{Key: channelOption}).Find(&options).Error; err != nil {
+	if err := DB.Not(&Option{Key: epayOption}).Not(&Option{Key: channelOption}).
+		Not(&Option{Key: smtpOption}).Not(&Option{Key: "SMTPToken"}).Find(&options).Error; err != nil {
 		common.SysError("failed to load options: " + err.Error())
 		return
 	}
