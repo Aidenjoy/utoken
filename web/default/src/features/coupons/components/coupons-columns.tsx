@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 
+import { LongText } from '@/components/long-text'
 import { StatusBadge } from '@/components/status-badge'
 import { TableId } from '@/components/table-id'
 import {
@@ -49,15 +50,37 @@ export function useCouponsColumns(): ColumnDef<Coupon>[] {
       accessorKey: 'user_id',
       header: t('User'),
       meta: { mobileTitle: true },
-      cell: ({ row }) => (
-        <StatusBadge
-          label={t('User {{id}}', { id: row.getValue('user_id') as number })}
-          variant='neutral'
-          copyable={false}
-          className='-ml-1.5'
-        />
-      ),
-      size: 120,
+      cell: ({ row }) => {
+        const coupon = row.original
+        if (!coupon.username) {
+          return (
+            <StatusBadge
+              label={t('User {{id}}', { id: coupon.user_id })}
+              variant='neutral'
+              copyable={false}
+              className='-ml-1.5'
+            />
+          )
+        }
+        return (
+          <div className='flex min-w-[160px] flex-col gap-1'>
+            <LongText className='max-w-[180px] font-medium'>
+              {coupon.username}
+            </LongText>
+            {coupon.display_name && coupon.display_name !== coupon.username && (
+              <LongText className='text-muted-foreground max-w-[180px] text-xs'>
+                {coupon.display_name}
+              </LongText>
+            )}
+            {coupon.user_remark && (
+              <LongText className='max-w-[180px] text-xs text-emerald-600 dark:text-emerald-400'>
+                {coupon.user_remark}
+              </LongText>
+            )}
+          </div>
+        )
+      },
+      size: 220,
     },
     {
       accessorKey: 'status',

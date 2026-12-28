@@ -33,6 +33,10 @@ export interface Coupon {
   revoked_at: number
   created_at: number
   updated_at: number
+  /** Owner display info, filled in by the admin list; empty when the user is gone. */
+  username?: string
+  display_name?: string
+  user_remark?: string
 }
 
 export interface CouponRecord {

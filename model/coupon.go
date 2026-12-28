@@ -36,6 +36,11 @@ type Coupon struct {
 	RevokedAt   int64  `json:"revoked_at" gorm:"bigint;default:0"`
 	CreatedAt   int64  `json:"created_at" gorm:"bigint"`
 	UpdatedAt   int64  `json:"updated_at" gorm:"bigint"`
+	// 以下三项是所属用户的展示信息，管理端列表返回时回填，不落库。
+	// 用户已不存在时保持空串，前端回落为「用户 ID」。
+	Username    string `json:"username" gorm:"-"`
+	DisplayName string `json:"display_name" gorm:"-"`
+	UserRemark  string `json:"user_remark" gorm:"-"`
 }
 
 func (c *Coupon) BeforeCreate(tx *gorm.DB) error {
@@ -410,8 +415,47 @@ func ListCoupons(userId int, status string, pageInfo *common.PageInfo) error {
 		Find(&coupons).Error; err != nil {
 		return err
 	}
+	if err := attachCouponUsers(coupons); err != nil {
+		return err
+	}
 	pageInfo.Total = int(total)
 	pageInfo.Items = coupons
+	return nil
+}
+
+// attachCouponUsers 为管理端列表批量回填所属用户的用户名、昵称与备注，
+// 一次查询完成映射；用户已不存在时对应券保持空串。
+func attachCouponUsers(coupons []Coupon) error {
+	userIds := make([]int, 0, len(coupons))
+	seen := make(map[int]bool, len(coupons))
+	for _, coupon := range coupons {
+		if coupon.UserId <= 0 || seen[coupon.UserId] {
+			continue
+		}
+		seen[coupon.UserId] = true
+		userIds = append(userIds, coupon.UserId)
+	}
+	if len(userIds) == 0 {
+		return nil
+	}
+	var users []User
+	if err := DB.Select("id, username, display_name, remark").
+		Where("id IN ?", userIds).Find(&users).Error; err != nil {
+		return err
+	}
+	byId := make(map[int]*User, len(users))
+	for i := range users {
+		byId[users[i].Id] = &users[i]
+	}
+	for i := range coupons {
+		user := byId[coupons[i].UserId]
+		if user == nil {
+			continue
+		}
+		coupons[i].Username = user.Username
+		coupons[i].DisplayName = user.DisplayName
+		coupons[i].UserRemark = user.Remark
+	}
 	return nil
 }
 
