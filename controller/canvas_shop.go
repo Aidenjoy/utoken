@@ -184,3 +184,38 @@ func canPurchaseCanvas(c *gin.Context, kind string) bool {
 	canvasError(c, model.ErrCanvasForbidden)
 	return false
 }
+
+// CanvasPurchaseHistory 仅接受分页参数。积分订阅按本人已到账批次查，购买记录按本人订单查。
+func CanvasPurchaseHistory(pointsOnly bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		for key, values := range c.Request.URL.Query() {
+			if len(values) != 1 || key != "page" && key != "page_size" {
+				canvasError(c, model.ErrPointInput)
+				return
+			}
+		}
+		page, e1 := strconv.Atoi(c.DefaultQuery("page", "1"))
+		size, e2 := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+		if e1 != nil || e2 != nil || page < 1 || size < 1 {
+			canvasError(c, model.ErrPointInput)
+			return
+		}
+		ctx, uid := c.Request.Context(), c.GetInt("id")
+		filter := model.CanvasShopFilter{Page: page, PageSize: size}
+		if pointsOnly {
+			rows, err := model.CanvasPointPurchases(ctx, uid, filter)
+			if err != nil {
+				canvasError(c, err)
+				return
+			}
+			common.ApiSuccess(c, rows)
+			return
+		}
+		rows, err := model.CanvasOrderHistory(ctx, uid, filter)
+		if err != nil {
+			canvasError(c, err)
+			return
+		}
+		common.ApiSuccess(c, rows)
+	}
+}

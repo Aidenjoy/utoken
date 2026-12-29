@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { isAxiosError } from 'axios'
 import {
   Bell,
+  CalendarRange,
   ChevronRight,
   CirclePlus,
   Gem,
@@ -185,6 +186,16 @@ export function WalletLink() {
                   {t('Point usage order')}
                   <ChevronRight />
                 </button>
+                <Link
+                  className={action}
+                  to='/rewards'
+                  search={{ tab: 'subscriptions' }}
+                  onClick={() => setOpen(false)}
+                >
+                  <CalendarRange aria-hidden />
+                  {t('Subscription management')}
+                  <ChevronRight aria-hidden />
+                </Link>
                 <button
                   type='button'
                   className={action}

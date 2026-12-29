@@ -115,6 +115,7 @@ type CanvasMembership struct {
 	Periods       int64    `json:"periods"`
 	Period        int64    `json:"period"`
 	PeriodEnd     int64    `json:"period_end"`
+	TestQuota     bool     `json:"test_quota,omitempty"`
 }
 
 // defaultCanvasProducts 对照原表 72、85、89、92。会员按年、季、月展示，空白模型列不推导权限。

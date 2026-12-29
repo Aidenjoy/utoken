@@ -22,6 +22,7 @@ export type CanvasMembership = {
   period: number
   periods: number
   period_end: number
+  test_quota?: boolean
 }
 
 export const defaultOrder = ['free', 'member', 'recharge', 'admin'] as const

@@ -210,6 +210,7 @@ func (order canvasOrder) membershipSnapshot(tx *gorm.DB, now int64) (CanvasMembe
 		return out, err
 	}
 	out.PlanID, out.Name, out.Cycle, out.ExpiresAt = p.ID, p.Name, p.Cycle, order.MembershipEnd
+	out.TestQuota = order.PaymentProvider == canvasTestMethod
 	out.Periods, out.PeriodPoints = p.Periods, p.PeriodPoints
 	out.Period = min(p.Periods, 1+max(int64(0), now-start)/canvasPeriodSeconds)
 	out.PeriodEnd = start + out.Period*canvasPeriodSeconds

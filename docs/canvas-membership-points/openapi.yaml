@@ -497,6 +497,41 @@ paths:
                 $ref: '#/components/schemas/Error'
       x-frontend-task: U01–03、08、09、14、18
       x-readiness: 已开发，可联调
+  /api/canvas/points/purchases:
+    get:
+      tags: [购买与会员]
+      summary: 本人积分订阅
+      operationId: getCanvasPointPurchases
+      description: 已到账的积分超市订单按到账时间倒序，每笔充赠合并一行。档位、价格和月数取成交快照，状态与到期时间取原批次。
+      parameters:
+        - $ref: '#/components/parameters/PurchasePage'
+        - $ref: '#/components/parameters/PurchasePageSize'
+      responses:
+        '200':
+          description: 本人积分批次
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  message: { type: string }
+                  data:
+                    type: object
+                    required: [page, page_size, total, items]
+                    properties:
+                      page: { type: integer }
+                      page_size: { type: integer }
+                      total: { type: integer, format: int64 }
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/PointPurchase' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '503': { $ref: '#/components/responses/E503' }
   /api/canvas/points/details:
     get:
       tags:
@@ -944,6 +979,40 @@ paths:
       x-frontend-task: U13、15–16
       x-readiness: 已开发，可联调
   /api/canvas/orders:
+    get:
+      tags: [购买与会员]
+      summary: 本人购买记录
+      operationId: getCanvasOrderHistory
+      description: 会员与积分订单按交易时间倒序，包含升档前的订单及未付款订单。只读，不触发渠道查单、补发或关单。
+      parameters:
+        - $ref: '#/components/parameters/PurchasePage'
+        - $ref: '#/components/parameters/PurchasePageSize'
+      responses:
+        '200':
+          description: 本人订单摘要
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, data]
+                properties:
+                  success: { type: boolean, enum: [true] }
+                  message: { type: string }
+                  data:
+                    type: object
+                    required: [page, page_size, total, items]
+                    properties:
+                      page: { type: integer }
+                      page_size: { type: integer }
+                      total: { type: integer, format: int64 }
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/OrderSummary' }
+        '400': { $ref: '#/components/responses/E400' }
+        '401': { $ref: '#/components/responses/E401' }
+        '403': { $ref: '#/components/responses/E403' }
+        '429': { $ref: '#/components/responses/E429' }
+        '503': { $ref: '#/components/responses/E503' }
     post:
       tags:
         - 购买与会员
@@ -5171,6 +5240,15 @@ paths:
         '503':
           $ref: '#/components/responses/E503'
 components:
+  parameters:
+    PurchasePage:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 1000000, default: 1 }
+    PurchasePageSize:
+      name: page_size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
   securitySchemes:
     Session:
       type: apiKey
@@ -5327,6 +5405,37 @@ components:
       properties:
         order:
           $ref: '#/components/schemas/PointOrder'
+    PointPurchase:
+      type: object
+      required: [order_id, name, paid_points, bonus_points, total_points, paid_cents, original_cents, paid_at, valid_months, expires_at, status]
+      properties:
+        order_id: { type: string }
+        name: { type: string }
+        paid_points: { type: string }
+        bonus_points: { type: string }
+        total_points: { type: string, description: 充值与赠送积分之和 }
+        paid_cents: { type: integer, format: int64, description: 实付分 }
+        original_cents: { type: integer, format: int64, description: 成交时的划线价分 }
+        paid_at: { type: integer, format: int64, description: 到账 Unix 秒 }
+        valid_months: { type: integer }
+        expires_at: { type: integer, format: int64, description: 积分到期 Unix 秒 }
+        status:
+          type: string
+          enum: [available, used, expired]
+          description: 已用完的批次到期仍为 used，只有到期时有剩余的批次变为 expired。
+        test_quota: { type: boolean, default: false }
+    OrderSummary:
+      type: object
+      required: [order_id, time, kind, cycle, name, amount_cents, status]
+      properties:
+        order_id: { type: string }
+        time: { type: integer, format: int64, description: 付款 Unix 秒。无渠道时间时取首次收款凭证时间，未付款取建单时间。 }
+        kind: { type: string, enum: [plan, pack] }
+        cycle: { type: string, enum: [year, quarter, month, once] }
+        name: { type: string, description: 订单快照中的档位名称 }
+        amount_cents: { type: integer, format: int64, description: 订单金额分，升档按补差金额，测试额度为零 }
+        status: { type: string, enum: [pending, renewing, paid, fulfilled, review, expired, failed, cancelled] }
+        test_quota: { type: boolean, default: false }
     Membership:
       type: object
       required:
@@ -5407,6 +5516,7 @@ components:
         period_end:
           type: integer
           format: int64
+        test_quota: { type: boolean, default: false, description: 由后台免付发放的测试会员 }
     Balance:
       type: object
       required:
