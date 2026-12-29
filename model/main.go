@@ -642,6 +642,7 @@ func backfillLogDiscountOriginalQuota() error {
 	return nil
 }
 
+// migrateClickHouseLogDB 兼容新建和既有 ClickHouse 日志表，按需补列并同步保留期限。
 func migrateClickHouseLogDB() error {
 	ttlDays := clickHouseLogTTLDays()
 	if err := LOG_DB.Exec(clickHouseLogCreateTableSQL(ttlDays)).Error; err != nil {
@@ -657,6 +658,9 @@ func migrateClickHouseLogDB() error {
 		return err
 	}
 	if err := LOG_DB.Exec("ALTER TABLE logs ADD COLUMN IF NOT EXISTS balance_quota Int32 DEFAULT 0").Error; err != nil {
+		return err
+	}
+	if err := LOG_DB.Exec("ALTER TABLE logs ADD COLUMN IF NOT EXISTS client_request_id String DEFAULT ''").Error; err != nil {
 		return err
 	}
 	return syncClickHouseLogTTL(ttlDays)
@@ -685,6 +689,7 @@ func clickHouseLogTTLClause(ttlDays int) string {
 	return "\nTTL " + expression
 }
 
+// clickHouseLogCreateTableSQL 生成与既有日志兼容的建表语句，ttlDays 为日志保留天数。
 func clickHouseLogCreateTableSQL(ttlDays int) string {
 	return fmt.Sprintf(`
 CREATE TABLE IF NOT EXISTS logs (
@@ -711,6 +716,7 @@ CREATE TABLE IF NOT EXISTS logs (
 	ip String DEFAULT '',
 	request_id String DEFAULT '',
 	upstream_request_id String DEFAULT '',
+	client_request_id String DEFAULT '',
 	other String DEFAULT ''
 )
 ENGINE = MergeTree()

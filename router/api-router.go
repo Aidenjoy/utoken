@@ -27,12 +27,14 @@ var userReadPermissions = []authz.Permission{
 	authz.MenuOperationsWorkbench,
 }
 
+// SetApiRouter 注册管理和用户 API，创作站对账使用独立鉴权，不计入全局 API 限流。
 func SetApiRouter(router *gin.Engine) {
 	apiRouter := router.Group("/api")
 	apiRouter.Use(middleware.RouteTag("api"))
 	apiRouter.Use(gzip.Gzip(gzip.DefaultCompression))
 	apiRouter.Use(middleware.BodyStorageCleanup()) // 清理请求体存储
 	apiRouter.GET("/creative/balance", middleware.CreativeBalanceRateLimit(), controller.CreativeBalance)
+	apiRouter.GET("/usage/cost", middleware.DisableCache(), middleware.UsageCostAuth(), controller.GetUsageCost)
 	apiRouter.Use(middleware.GlobalAPIRateLimit())
 	anonymousRequestBodyLimit := middleware.AnonymousRequestBodyLimit()
 	{

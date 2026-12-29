@@ -81,11 +81,12 @@ type Log struct {
 	ChannelId         int    `json:"channel" gorm:"index"`
 	ChannelName       string `json:"channel_name" gorm:"->"`
 	ChannelInfo       string `json:"channel_info" gorm:"->"`
-	TokenId           int    `json:"token_id" gorm:"default:0;index"`
+	TokenId           int    `json:"token_id" gorm:"default:0;index;index:idx_logs_token_id_client_request_id,priority:1"`
 	Group             string `json:"group" gorm:"index"`
 	Ip                string `json:"ip" gorm:"index;default:''"`
 	RequestId         string `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
 	UpstreamRequestId string `json:"upstream_request_id,omitempty" gorm:"type:varchar(128);index:idx_logs_upstream_request_id;default:''"`
+	ClientRequestId   string `json:"-" gorm:"type:varchar(32);index:idx_logs_token_id_client_request_id,priority:2"`
 	Other             string `json:"other"`
 	// UpstreamPromptTokens/UpstreamCompletionTokens 记录上游真实 token 用量，
 	// 供渠道账单中心与上游对账。0 表示未单独记录，真实值回退
@@ -211,6 +212,7 @@ func StripAdminOnlyLogFields(logs []*Log) {
 		logs[i].ChannelInfo = ""
 		logs[i].TokenId = 0
 		logs[i].UpstreamRequestId = ""
+		logs[i].ClientRequestId = ""
 		logs[i].UpstreamPromptTokens = 0
 		logs[i].UpstreamCompletionTokens = 0
 		logs[i].Content = sanitizeUserLogContent(logs[i].Content)
@@ -614,6 +616,7 @@ func backfillUserCouponQuotaUsed() error {
 	return DB.Save(&opt).Error
 }
 
+// RecordConsumeLog 按用户及本次调用的计费结果写入消费日志，创作站请求号仅用于对账。
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
 	if !common.LogConsumeEnabled {
 		return
@@ -666,6 +669,13 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		CacheHit:                 params.CacheHit,
 		UpstreamPromptTokens:     params.UpstreamPromptTokens,
 		UpstreamCompletionTokens: params.UpstreamCompletionTokens,
+	}
+	// 仅在原消费行保存获授权的单个请求号，不覆盖网关计费幂等号，也不拒绝其他调用。
+	if c.Request != nil {
+		ids := c.Request.Header.Values("Idempotency-Key")
+		if len(ids) == 1 && common.ValidUsageCostRequestID(ids[0]) && common.UsageCostTokenAllowed(params.TokenId) {
+			log.ClientRequestId = ids[0]
+		}
 	}
 	log.FundingSource, log.TestQuota = resolveLogFunding(params.FundingSource, params.Other, params.Quota, params.TestQuota)
 	log.splitSubscriptionCharge()
