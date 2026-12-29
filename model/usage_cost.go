@@ -2,157 +2,92 @@ package model
 
 import (
 	"context"
+	"errors"
+	"os"
+	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
-// usageCostSnapshot 仅解读原日志的实收和任务标识。用指针区分缺失快照与实际零成本。
-type usageCostSnapshot struct {
-	IsTask   bool   `json:"is_task"`
-	TaskID   string `json:"task_id"`
-	CacheHit bool   `json:"cache_hit"`
-	Admin    struct {
-		Paid *int64 `json:"upstream_paid_quota"`
-	} `json:"admin_info"`
+// UsageCostQuery 按创作站请求号或原消费时间（Unix 秒）查询，账号和令牌只取自鉴权结果。
+type UsageCostQuery struct {
+	ClientRequestIDs []string `form:"client_request_id" binding:"max=100"`
+	StartTimestamp   int64    `form:"start_timestamp" binding:"min=0,max=9999999999"`
+	EndTimestamp     int64    `form:"end_timestamp" binding:"min=0,max=9999999999"`
+	Page             int      `form:"p,default=1" binding:"min=1"`
+	PageSize         int      `form:"page_size,default=20" binding:"min=1,max=100"`
 }
 
-// UsageCostRecord 关联一笔原始消费、任务终态和整单冲销，仅供服务层生成对账结果。
-type UsageCostRecord struct {
-	ClientRequestID string
-	RequestID       string
-	ModelName       string
-	CreatedAt       int64
-	Other           string             `json:"-"`
-	Snapshot        usageCostSnapshot  `gorm:"-"`
-	Refund          *usageCostSnapshot `gorm:"-"`
-	TaskStatus      TaskStatus         `gorm:"-"`
-	Conflict        bool               `gorm:"-"`
-}
-
-// GetUsageCostRecords 以认证账号和令牌为边界，按原消费行分页，批量核对跨页重复号和跨日退款。
-func GetUsageCostRecords(ctx context.Context, userID, tokenID int, q dto.UsageCostQuery) ([]UsageCostRecord, int64, error) {
-	if userID <= 0 || tokenID <= 0 {
-		return nil, 0, ErrTokenInvalid
+// ValidUsageCostRequestID 只认创作站的 yh_ 加正整数，避免存入其他客户端的幂等键。
+func ValidUsageCostRequestID(value string) bool {
+	digits, ok := strings.CutPrefix(value, "yh_")
+	if !ok || len(digits) > 19 {
+		return false
 	}
-	// 步骤1。差额结算不是新的渠道消费。独立 ClickHouse 日志表没有 task_settle 列。
-	scope := LOG_DB.WithContext(ctx).Model(&Log{}).Where("user_id = ? AND token_id = ?", userID, tokenID)
+	id, err := strconv.ParseInt(digits, 10, 64)
+	return err == nil && id > 0 && strconv.FormatInt(id, 10) == digits
+}
+
+// usageCostTokenAllowed 仅为显式授权的渠道令牌记录请求号和开放实收查询。
+func usageCostTokenAllowed(tokenID int) bool {
+	for _, value := range strings.Split(os.Getenv("USAGE_COST_TOKEN_IDS"), ",") {
+		if tokenID > 0 && strings.TrimSpace(value) == strconv.Itoa(tokenID) {
+			return true
+		}
+	}
+	return false
+}
+
+// UsageCostToken 只读校验渠道 Key 和用户状态，额度耗尽仍可查询，密钥不进 SQL 日志。
+func UsageCostToken(ctx context.Context, key string) (*Token, error) {
+	var token Token
+	err := DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).
+		Select("tokens.id, tokens.user_id, tokens."+commonKeyCol+", tokens.allow_ips").
+		Joins("JOIN users ON users.id = tokens.user_id AND users.deleted_at IS NULL AND users.status = ?", common.UserStatusEnabled).
+		Where("tokens."+commonKeyCol+" = ? AND tokens.status IN ?", key, []int{common.TokenStatusEnabled, common.TokenStatusExhausted}).
+		Where("(tokens.expired_time = -1 OR tokens.expired_time > ?)", common.GetTimestamp()).
+		Take(&token).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrDatabase
+	}
+	// 数据库比较可能忽略大小写，必须再核对完整密钥。
+	if err != nil || token.Key != key || token.UserId <= 0 || !usageCostTokenAllowed(token.Id) {
+		return nil, ErrTokenInvalid
+	}
+	token.Clean()
+	return &token, nil
+}
+
+// ListUsageCosts 仅查该 Key 的原消费行，差额结算不重复列出，不关联其他账表。
+func ListUsageCosts(ctx context.Context, token *Token, q UsageCostQuery) ([]Log, int64, error) {
+	tx := LOG_DB.WithContext(ctx).Model(&Log{}).
+		Where("user_id = ? AND token_id = ? AND type = ?", token.UserId, token.Id, LogTypeConsume)
 	order := "created_at DESC, id DESC"
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		scope = scope.Where("position(other, ?) = 0", `"actual_quota":`)
+		// ClickHouse 日志表没有 task_settle 列，差额行在 other 中记录 actual_quota。
+		tx = tx.Where("position(other, ?) = 0", `"actual_quota":`)
 		order = clickHouseLogOrder("")
 	} else {
-		scope = scope.Where("(task_settle IS NULL OR task_settle = ?)", false)
+		tx = tx.Where("(task_settle IS NULL OR task_settle = ?)", false)
 	}
-	scope = scope.Session(&gorm.Session{})
-	page := scope.Where("type = ?", LogTypeConsume)
 	if len(q.ClientRequestIDs) > 0 {
-		page = page.Where("client_request_id IN ?", q.ClientRequestIDs)
+		tx = tx.Where("client_request_id IN ?", q.ClientRequestIDs)
 	}
 	if q.StartTimestamp > 0 {
-		page = page.Where("created_at >= ?", q.StartTimestamp)
+		tx = tx.Where("created_at >= ?", q.StartTimestamp)
 	}
 	if q.EndTimestamp > 0 {
-		page = page.Where("created_at <= ?", q.EndTimestamp)
+		tx = tx.Where("created_at <= ?", q.EndTimestamp)
 	}
 	var total int64
-	if err := page.Count(&total).Error; err != nil {
+	if err := tx.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	var rows []UsageCostRecord
-	err := page.Select("client_request_id", "request_id", "model_name", "created_at", "other").
+	var rows []Log
+	err := tx.Select("client_request_id", "request_id", "model_name", "created_at", "other").
 		Order(order).Limit(q.PageSize).Offset((q.Page - 1) * q.PageSize).Find(&rows).Error
-	if err != nil {
-		return nil, 0, err
-	}
-
-	// 步骤2。页外同号也算冲突，不能只判断本页。退款和任务查询均只使用已授权日志中的编号。
-	var clientIDs, requestIDs, taskIDs []string
-	for i := range rows {
-		row := &rows[i]
-		if row.ClientRequestID != "" {
-			clientIDs = append(clientIDs, row.ClientRequestID)
-		}
-		if err := common.UnmarshalJsonStr(row.Other, &row.Snapshot); err != nil {
-			row.Snapshot = usageCostSnapshot{}
-		}
-		row.Other = ""
-		if row.Snapshot.TaskID != "" {
-			taskIDs = append(taskIDs, row.Snapshot.TaskID)
-			if row.RequestID != "" {
-				requestIDs = append(requestIDs, row.RequestID)
-			}
-		}
-	}
-	conflicts := make(map[string]bool)
-	if len(clientIDs) > 0 {
-		var duplicates []string
-		err = scope.Where("type = ? AND client_request_id IN ?", LogTypeConsume, clientIDs).
-			Group("client_request_id").Having("COUNT(*) > 1").Pluck("client_request_id", &duplicates).Error
-		if err != nil {
-			return nil, 0, err
-		}
-		for _, id := range duplicates {
-			conflicts[id] = true
-		}
-	}
-
-	// 步骤3。任务在主库，日志可在独立库。任务状态仅用于判断能否结算，不读任务表的金额。
-	statuses := make(map[string]TaskStatus)
-	if len(taskIDs) > 0 {
-		var tasks []struct {
-			TaskID      string
-			Status      TaskStatus
-			PrivateData string
-		}
-		err = DB.WithContext(ctx).Model(&Task{}).Select("task_id", "status", "private_data").
-			Where("user_id = ? AND task_id IN ?", userID, taskIDs).Find(&tasks).Error
-		if err != nil {
-			return nil, 0, err
-		}
-		for _, task := range tasks {
-			var owner struct {
-				TokenID int `json:"token_id"`
-			}
-			if common.UnmarshalJsonStr(task.PrivateData, &owner) != nil || owner.TokenID != tokenID {
-				continue
-			}
-			if _, duplicate := statuses[task.TaskID]; duplicate {
-				statuses[task.TaskID] = ""
-				continue
-			}
-			statuses[task.TaskID] = task.Status
-		}
-	}
-	// 步骤4。整单冲销沿用原网关请求号，不能受消费日期过滤，也不能跨任务串账。
-	refunds := make(map[string]*usageCostSnapshot)
-	if len(requestIDs) > 0 {
-		var logs []Log
-		err = scope.Select("request_id", "other").Where("type = ? AND request_id IN ?", LogTypeRefund, requestIDs).Find(&logs).Error
-		if err != nil {
-			return nil, 0, err
-		}
-		for _, log := range logs {
-			var refund usageCostSnapshot
-			if _, duplicate := refunds[log.RequestId]; duplicate || common.UnmarshalJsonStr(log.Other, &refund) != nil {
-				refunds[log.RequestId] = nil
-				continue
-			}
-			refunds[log.RequestId] = &refund
-		}
-	}
-	for i := range rows {
-		row := &rows[i]
-		row.Conflict = conflicts[row.ClientRequestID]
-		row.TaskStatus = statuses[row.Snapshot.TaskID]
-		if refund, found := refunds[row.RequestID]; found {
-			if refund == nil || refund.TaskID != row.Snapshot.TaskID {
-				row.Conflict = true
-				continue
-			}
-			row.Refund = refund
-		}
-	}
-	return rows, total, nil
+	return rows, total, err
 }

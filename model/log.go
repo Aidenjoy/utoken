@@ -673,7 +673,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	// 仅在原消费行保存获授权的单个请求号，不覆盖网关计费幂等号，也不拒绝其他调用。
 	if c.Request != nil {
 		ids := c.Request.Header.Values("Idempotency-Key")
-		if len(ids) == 1 && common.ValidUsageCostRequestID(ids[0]) && common.UsageCostTokenAllowed(params.TokenId) {
+		if len(ids) == 1 && ValidUsageCostRequestID(ids[0]) && usageCostTokenAllowed(params.TokenId) {
 			log.ClientRequestId = ids[0]
 		}
 	}

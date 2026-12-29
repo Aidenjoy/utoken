@@ -34,7 +34,7 @@ func SetApiRouter(router *gin.Engine) {
 	apiRouter.Use(gzip.Gzip(gzip.DefaultCompression))
 	apiRouter.Use(middleware.BodyStorageCleanup()) // 清理请求体存储
 	apiRouter.GET("/creative/balance", middleware.CreativeBalanceRateLimit(), controller.CreativeBalance)
-	apiRouter.GET("/usage/cost", middleware.DisableCache(), middleware.UsageCostAuth(), controller.GetUsageCost)
+	apiRouter.GET("/usage/cost", middleware.DisableCache(), controller.GetUsageCost)
 	apiRouter.Use(middleware.GlobalAPIRateLimit())
 	anonymousRequestBodyLimit := middleware.AnonymousRequestBodyLimit()
 	{
