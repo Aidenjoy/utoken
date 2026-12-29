@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 
 import { BillingOrders } from './BillingOrders'
 import { type Row, useOperation, write } from './lib/api'
+import { billingSpec } from './lib/billing-labels'
 import { changedKeys, fieldValue, operationUsername } from './lib/review'
 import { selectClass } from './lib/schema'
 import { useListUsernames } from './lib/use-list-usernames'
@@ -258,7 +259,12 @@ function Configuration({ tab, role, uid, refresh }: Props) {
   }
 
   // 将已提交版本和待保存配置按相同口径展示，保留空名单和立即生效的业务含义。
-  function displayValue(k: string, value: unknown): string {
+  function displayValue(
+    k: string,
+    value: unknown,
+    kind: unknown = capability
+  ): string {
+    if (k === 'Spec') return billingSpec(kind, value)
     if (k === 'Models') {
       return (value as Entry['Models'])?.Data?.join(', ') || t('None')
     }
@@ -272,8 +278,10 @@ function Configuration({ tab, role, uid, refresh }: Props) {
     }
     if (switches.has(k)) return value ? t('On') : t('Off')
     if (k === 'Effective' && !value) return t('Immediately')
-    if (choices[k] && k !== 'Spec') {
-      return value ? t(`Billing ${value}`) : t('Text prompt only')
+    if (choices[k]) {
+      return value
+        ? t(`Billing ${value}`, { defaultValue: String(value) })
+        : t('Text prompt only')
     }
     return String(value ?? '—')
   }
@@ -321,7 +329,10 @@ function Configuration({ tab, role, uid, refresh }: Props) {
           continue
         }
         const value = displayValue(k, row[k])
-        const before = k in values ? displayValue(k, values[k]) : undefined
+        const before =
+          k in values
+            ? displayValue(k, values[k], values.Capability)
+            : undefined
         // 同人数换人、账号已注销或目录不可用时，显示文案相同也不能丢掉名单变更。
         if (k === 'Users') {
           if (!changedKeys({ Users: currentUsers }, { Users: users }).length) {
@@ -495,17 +506,11 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                       }
                     }}
                   >
-                    {options[k].map((x) => {
-                      let text = x
-                      if (choices[k] && k !== 'Spec') {
-                        text = x ? t(`Billing ${x}`) : t('Text prompt only')
-                      }
-                      return (
-                        <option key={x} value={x}>
-                          {text}
-                        </option>
-                      )
-                    })}
+                    {options[k].map((x) => (
+                      <option key={x} value={x}>
+                        {displayValue(k, x)}
+                      </option>
+                    ))}
                   </select>
                 ) : (
                   <Input
@@ -627,7 +632,7 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                 <p className='text-muted-foreground'>
                   {services
                     ? `${String(r.Name)} ${String(r.Hint)}`
-                    : `${t(`Billing ${r.Business}`)} · ${String(r.CanvasMode || r.Capability)} · ${String(r.Model)} · ${String(r.Spec)} · ${String(
+                    : `${t(`Billing ${r.Business}`)} · ${displayValue('Capability', r.CanvasMode || r.Capability)} · ${String(r.Model)} · ${billingSpec(r.Capability, r.Spec)} · ${String(
                         r.Price
                       )} / ${t(`Billing ${r.Unit}`)}`}
                 </p>
@@ -642,10 +647,7 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                     )
                       .filter((k) => k !== 'Key')
                       .map((k) => {
-                        let text = String(r[k] ?? '')
-                        if (k === 'Models') {
-                          text = r.Models?.Data?.join(', ') ?? ''
-                        }
+                        const text = displayValue(k, r[k], r.Capability)
                         return (
                           <div key={k}>
                             <dt className='text-muted-foreground text-xs'>

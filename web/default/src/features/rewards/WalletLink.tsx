@@ -25,14 +25,14 @@ import {
 import { useRewards, type Wallet } from './api'
 import {
   canvasTime,
-  defaultOrder,
   formatPoints,
+  pointCategories,
   useCanvasPanel,
   usePointLabels,
 } from './canvas-api'
 import { OrderDialog, SupportDialog } from './PointDialogs'
 
-// 入口常驻，余额只显示实际可用于画布消费的三类积分。原活动的待领取提醒保留。
+// 入口常驻，余额按面板返回的积分分类展示。原活动的待领取提醒保留。
 export function WalletLink() {
   const { t } = useTranslation()
   const { data: panel, isError, error, refetch } = useCanvasPanel()
@@ -153,7 +153,7 @@ export function WalletLink() {
                     {total}
                   </dd>
                 </div>
-                {defaultOrder.map((k) => (
+                {pointCategories(panel.order).map((k) => (
                   <div key={k} className='flex justify-between gap-2'>
                     <dt className='text-muted-foreground'>{labels[k]}</dt>
                     <dd className='break-all tabular-nums'>

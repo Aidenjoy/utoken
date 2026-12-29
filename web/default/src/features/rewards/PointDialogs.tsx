@@ -19,8 +19,8 @@ import { useAuthStore } from '@/stores/auth-store'
 import {
   type CanvasPanel,
   type Category,
-  defaultOrder,
   formatPoints,
+  pointCategories,
   usePointLabels,
 } from './canvas-api'
 
@@ -89,10 +89,8 @@ export function OrderDialog({
   const names = usePointLabels()
   const client = useQueryClient()
   const uid = useAuthStore((s) => s.auth.user?.id)
-  // 排序仅包含当前画布账本的三类积分。
-  const [order, setOrder] = useState<Category[]>(() =>
-    panel.order.filter((k) => defaultOrder.includes(k))
-  )
+  // 从服务端的完整顺序开始调整，保留旧账户的三项偏好。
+  const [order, setOrder] = useState<Category[]>(panel.order)
   const [editing, edit] = useState(false)
   const notes = {
     free: t(
@@ -100,6 +98,9 @@ export function OrderDialog({
     ),
     member: t('Membership points expire 31 days after each grant.'),
     recharge: t('Each top-up has its own expiry date.'),
+    admin: t(
+      'Points use the free rate and expire on the date set by the admin, if any.'
+    ),
   }
   const save = useMutation({
     mutationFn: async () => {
@@ -142,7 +143,7 @@ export function OrderDialog({
               size='sm'
               disabled={save.isPending}
               onClick={() => {
-                setOrder([...defaultOrder])
+                setOrder(pointCategories(panel.order))
                 edit(true)
               }}
             >

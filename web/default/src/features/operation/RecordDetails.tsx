@@ -11,15 +11,63 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 
+import { dictionaryTypeLabel, permissionLabel } from './canvas/labels'
 import type { Row, Usernames } from './lib/api'
-import { auditAction, fieldLabel, fieldValue, userFields } from './lib/review'
+import { billingSpec } from './lib/billing-labels'
+import {
+  auditAction,
+  auditReason,
+  fieldLabel,
+  fieldValue,
+  userFields,
+} from './lib/review'
 import { useListUsernames } from './lib/use-list-usernames'
 import { OperationRows, type OperationRow } from './OperationDialog'
 import { UserLookupStatus } from './UserListField'
 
 const labels: Record<string, string> = {
   KeyReplaced: 'Set new key',
+  BaseURL: 'Base URL',
+  ModelMapping: 'Model mapping',
+  Catalogs: 'Model catalogs',
+  Models: 'Available models',
+  Remark: 'Remark',
+  HasKey: 'Key configured',
+  NeedsKey: 'Set new key',
+  SyncedAt: 'Last synced',
+  PreviousSource: 'Source',
+  Address: 'Epay endpoint',
+  Merchant: 'Epay merchant ID',
+  PublicURL: 'Public site URL',
+  CallbackURL: 'Callback base URL (optional)',
+  Methods: 'Payment methods',
+  Prices: 'Price tiers',
+  Deleted: 'Deleted',
+  InputTokens: 'Verified input tokens',
+  OutputTokens: 'Verified output tokens',
+  Settled: 'Billing Settled',
+  Returned: 'Billing Returned',
+  text: 'Language model',
+  image: 'Image model',
+  video: 'Video Model',
   id: 'Ops ID',
+  roles: 'Role',
+  role: 'Role',
+  status: 'Status',
+  deleted: 'Deleted',
+  menus: 'Menus',
+  permissions: 'Permissions',
+  permission: 'Permission',
+  dictionaries: 'Dictionaries',
+  route: 'Route',
+  type: 'Type',
+  sort: 'Sort order',
+  icon: 'Icon',
+  enabled: 'Status',
+  value: 'Data value',
+  remark: 'Remark',
+  created_at: 'Created at',
+  last_login_at: 'Last login',
   action: 'Ops Action',
   amount: 'Point amount',
   delta: 'Ops Delta',
@@ -34,10 +82,18 @@ const labels: Record<string, string> = {
   login_points: 'Daily points',
   non_member_concurrency:
     'Concurrent tasks for non-members and expired members',
-  email: 'Support email',
+  non_member_storage_gb: 'Storage (GB)',
+  support: 'Contact support',
+  email: 'Email',
   qr_url: 'Support QR code',
   free_unit_price: 'Free point value (CNY per point)',
   model: 'Model ID',
+  mode: 'Pricing mode',
+  tags: 'Tags',
+  billing_method: 'Billing method',
+  image_input: 'Image input',
+  audio_input: 'Audio input',
+  audio_output: 'Audio output',
   spec: 'Specification',
   unit: 'Pricing unit',
   multiplier: 'Price multiplier',
@@ -48,12 +104,222 @@ const labels: Record<string, string> = {
   video_with_input: 'With video input',
   video_without_input: 'Without video input',
   name: 'Name',
+  kind: 'Type',
+  cycle: 'Billing cycle',
+  once: 'One-time purchase',
+  year: 'Annual plan',
+  quarter: 'Quarterly plan',
+  month: 'Monthly plan',
+  tag: 'Tier tagline',
+  description: 'Product description',
+  original_yuan: 'Original price (CNY)',
+  renew_yuan: 'Renewal price (CNY)',
+  rank: 'Rank',
+  valid_years: 'Validity in years',
+  valid_months: 'Validity in months',
+  concurrency: 'Concurrency',
+  storage_gb: 'Storage (GB)',
+  models: 'Available models',
   price_cents: 'Price (CNY fen)',
   price_yuan: 'Current price (CNY)',
   paid_points: 'Paid points',
   bonus_points: 'Bonus points',
   period_points: 'Points per period',
   off_sale: 'Off sale',
+  offer: 'Order details',
+  total_points: 'Total points',
+  days: 'Validity in days',
+  unit_price: 'Unit price',
+  monthly_amount: 'Monthly equivalent',
+  reason: 'Ops Reason',
+  upgrade: 'Upgrade membership',
+  methods: 'Payment methods',
+  auto_renew: 'Auto-renewal',
+  upgrade_detail: 'Upgrade membership',
+  period_end: 'Period expiry',
+  batch_amount: 'Batch amount',
+  allocation_amounts: 'Period amounts in order',
+  period_difference: 'Difference per period',
+}
+
+// 币种、精度和单位沿用快照，不能把分为单位的历史数值展示成元。
+function auditFieldLabel(key: string, kind: unknown, billing?: boolean) {
+  // 计费配置与活动规则都有 Code、Mode 等字段，含义分别跟随原业务表单。
+  if (billing) {
+    if (key === 'Mode') return t('Pricing mode')
+    if (key === 'Hint') return t('Growth Hint')
+    return t(`Billing ${key}`, {
+      defaultValue: Object.hasOwn(labels, key)
+        ? t(labels[key])
+        : fieldLabel(key, kind),
+    })
+  }
+  if (Object.hasOwn(labels, key)) return t(labels[key])
+  switch (key) {
+    case 'Evidence':
+      return t('Reconciliation reference')
+    case 'CredentialVersion':
+      return t('Credential version')
+    case 'PasswordChanged':
+    case 'password_changed':
+      return t('Password changed')
+    case 'Compliance':
+      return t('Payment compliance')
+    case 'requests':
+      return t('Request count')
+    case 'currency':
+      return t('Currency')
+    case 'exact_unit_price':
+      return `${t('Unit price')} · ${t('Original values')}`
+    case 'remaining_periods':
+      return t('Remaining periods')
+    case 'remaining_seconds':
+      return t('Remaining seconds')
+    case 'periods':
+      return t('Number of periods')
+    case 'clear_points':
+      return t('Cleared points')
+    case 'used_points':
+      return t('Points used')
+    case 'from_plan_id':
+      return t('Original plan')
+    case 'upgrade_unit_ratio':
+      return t('Base price ratio')
+    case 'payable_ratio':
+      return t('Payment ratio')
+    case 'purchasable':
+      return t('Available for purchase')
+  }
+  if (key.endsWith('_cents')) {
+    const cents = {
+      original_cents: t('Original price'),
+      renew_cents: t('Renewal price'),
+      saving_cents: t('Discount'),
+      monthly_cents: t('Monthly equivalent'),
+      payable_cents: t('Amount due'),
+      from_price_cents: t('Original plan'),
+      allocation_cents: t('Period amounts in order'),
+      subscription_cents: t('Membership'),
+    }[key]
+    if (cents) return `${cents} (${t('CNY fen')})`
+  }
+  return fieldLabel(key, kind)
+}
+
+const auditValues: Record<string, Record<string, string>> = {
+  methods: {
+    free: 'No payment required',
+    alipay: 'Alipay',
+    wxpay: 'WeChat Pay',
+    qqpay: 'QQ Wallet',
+  },
+  roles: { member: 'Ops role1', operator: 'Ops role5', admin: 'Ops role10' },
+  status: { '1': 'Enabled', '2': 'Disabled' },
+  Status: { enabled: 'Enabled', disabled: 'Disabled', on: 'On', off: 'Off' },
+  kind: { pack: 'Point packs', plan: 'Membership tiers' },
+  cycle: {
+    once: 'One-time purchase',
+    year: 'Annual plan',
+    quarter: 'Quarterly plan',
+    month: 'Monthly plan',
+  },
+  mode: {
+    token: 'Per token',
+    second: 'Seconds by resolution',
+    second_io: 'Input/output seconds by resolution',
+    video_token: 'Tokens by resolution',
+    image: 'Input/output images',
+  },
+  unit: {
+    million_tokens: 'Per million tokens',
+    second: 'Per second',
+    image: 'Per image',
+  },
+  PreviousSource: {
+    database: 'Database',
+    environment: 'Environment variables',
+    legacy: 'Legacy settings',
+    none: 'None',
+  },
+}
+
+type AuditView = {
+  all?: boolean
+  raw?: boolean
+  order?: boolean
+  billing?: boolean
+  modelMapping?: boolean
+}
+
+// 原值视图也要经过字段脱敏与用户名解析，不能直接展示整份 JSON 快照。
+function auditValue(
+  key: string,
+  value: unknown,
+  view: AuditView,
+  parent?: Row,
+  names?: Usernames
+): string {
+  if (
+    value == null ||
+    value === '' ||
+    userFields.has(key) ||
+    key === 'Users' ||
+    key === 'Blacklist'
+  ) {
+    return fieldValue(key, value, parent?.Kind, names)
+  }
+  if (view.raw) {
+    return Array.isArray(value) ? value.join(', ') || '—' : String(value)
+  }
+  if (view.order && key === 'Status') {
+    return t(`Order ${value}`, { defaultValue: String(value) })
+  }
+  if (view.billing) {
+    if (key === 'Spec') return billingSpec(parent?.Capability, value)
+    if (
+      [
+        'Mode',
+        'Business',
+        'Capability',
+        'CanvasMode',
+        'Unit',
+        'Status',
+      ].includes(key)
+    ) {
+      return t(`Billing ${value}`, { defaultValue: String(value) })
+    }
+  }
+  if (key === 'role') return fieldValue('Role', value)
+  if (
+    Array.isArray(value) &&
+    ['permissions', 'roles', 'methods', 'Methods'].includes(key)
+  ) {
+    return (
+      value.map((v) => auditValue(key.toLowerCase(), v, view)).join(' · ') ||
+      '—'
+    )
+  }
+  if (key === 'permission' || key === 'permissions') {
+    return permissionLabel(String(value))
+  }
+  if (
+    Object.hasOwn(auditValues, key) &&
+    Object.hasOwn(auditValues[key], String(value))
+  ) {
+    return t(auditValues[key][String(value)])
+  }
+  if (key === 'type') {
+    if (parent && 'permission' in parent && 'route' in parent) {
+      if (value === 'menu') return t('Menu')
+      if (value === 'button') return t('Button')
+    }
+    return dictionaryTypeLabel(String(value))
+  }
+  if (key === 'KeyReplaced' && value === true) return t('Replaced')
+  if (['created_at', 'last_login_at', 'SyncedAt', 'period_end'].includes(key)) {
+    return value ? new Date(Number(value) * 1000).toLocaleString() : '—'
+  }
+  return fieldValue(key, value, parent?.Kind, names)
 }
 
 // 兼容调账前的纯数字余额、配置 JSON 和早期字符串。大整数不经 JS Number 转换。
@@ -94,14 +360,14 @@ function auditRows(
   name: string,
   names?: Usernames,
   path = '',
-  all = false,
-  beforeKind?: unknown,
-  afterKind?: unknown
+  view: AuditView = {},
+  beforeParent?: Row,
+  afterParent?: Row
 ): OperationRow[] {
   if (
-    !all &&
+    !view.all &&
     before === after &&
-    (name !== 'Audience' || beforeKind === afterKind)
+    (name !== 'Audience' || beforeParent?.Kind === afterParent?.Kind)
   ) {
     return []
   }
@@ -125,12 +391,19 @@ function auditRows(
     const keys = new Set([...Object.keys(left), ...Object.keys(right)])
     const list = Array.isArray(before) || Array.isArray(after)
     return [...keys].flatMap((key) => {
-      let label = Object.hasOwn(labels, key)
-        ? t(labels[key])
-        : fieldLabel(key, right.Kind ?? left.Kind)
-      if (key === 'items') label = ''
+      let label =
+        view.raw || name === 'ModelMapping'
+          ? key
+          : auditFieldLabel(key, right.Kind ?? left.Kind, view.billing)
+      if (!view.raw && name !== 'ModelMapping' && key === 'items') label = ''
       // 用户管理快照已有 username，避免在详情重复显示内部账号编号。
-      if (key === 'id' && ('username' in right || 'username' in left)) return []
+      if (
+        name !== 'ModelMapping' &&
+        key === 'id' &&
+        ('username' in right || 'username' in left)
+      ) {
+        return []
+      }
       if (list) {
         const item = (right[key] ?? left[key]) as Row | undefined
         label = [
@@ -138,7 +411,7 @@ function auditRows(
           item?.model,
           item?.spec,
           item?.name,
-          item?.cycle,
+          item?.cycle && auditValue('cycle', item.cycle, view),
         ]
           .filter(Boolean)
           .join(' · ')
@@ -149,25 +422,24 @@ function auditRows(
         key,
         names,
         [path, label].filter(Boolean).join(' / '),
-        all,
-        left.Kind,
-        right.Kind
+        name === 'ModelMapping' ? { ...view, modelMapping: true } : view,
+        left,
+        right
       )
     })
   }
-  const field =
-    { expires_at: 'ExpiresAt', create_time: 'CreateTime', action: 'Action' }[
-      name
-    ] ?? name
-  const value =
-    name === 'KeyReplaced' && after === true
-      ? t('Replaced')
-      : fieldValue(field, after, afterKind, names)
+  // 模型别名可能恰好与时间、权限等字段同名，脱敏后只展示原始映射。
+  const field = view.modelMapping
+    ? ''
+    : ({ expires_at: 'ExpiresAt', create_time: 'CreateTime', action: 'Action' }[
+        name
+      ] ?? name)
+  const value = auditValue(field, after, view, afterParent, names)
   if (before === undefined) return [{ label: path, value }]
-  const previous = fieldValue(field, before, beforeKind, names)
+  const previous = auditValue(field, before, view, beforeParent, names)
   // 同人数的名单仍可能换人，不能用加载中或无权限时的计数来判断差异。
   if (
-    !all &&
+    !view.all &&
     Array.isArray(after) &&
     Array.isArray(before) &&
     before.length === after.length &&
@@ -182,6 +454,7 @@ function auditRows(
 function RecordBody(props: { row: Row; audit: boolean; names?: Usernames }) {
   const { t } = useTranslation()
   const [all, setAll] = useState(false)
+  const [raw, setRaw] = useState(false)
   const row = props.row
   let before = props.audit ? snapshot(row.Previous) : undefined
   const after = snapshot(props.audit ? row.Current : row.Rule)
@@ -216,9 +489,9 @@ function RecordBody(props: { row: Row; audit: boolean; names?: Usernames }) {
     typeof after === 'object' &&
     typeof before !== 'object'
   ) {
-    before = action.startsWith('billing_')
-      ? { Status: before }
-      : { balance: before }
+    if (action === 'smtp') before = { Revision: before }
+    else if (action.startsWith('billing_')) before = { Status: before }
+    else before = { balance: before }
   }
   const info = [
     'ActorID',
@@ -229,20 +502,30 @@ function RecordBody(props: { row: Row; audit: boolean; names?: Usernames }) {
     'RequestID',
   ].map((key) => ({
     label: fieldLabel(key),
-    value: fieldValue(key, row[key], undefined, props.names),
+    value:
+      raw && key === 'Object' && !String(row[key]).startsWith('user/')
+        ? String(row[key])
+        : fieldValue(key, row[key], undefined, props.names),
   }))
+  if (raw) info.unshift({ label: t('Operation code'), value: action })
   if (row.Reason) {
     info.push({
       label:
         row.Result === 'failed' && after == null
           ? t('Ops Failure')
           : t('Ops Reason'),
-      value: String(row.Reason),
+      value: raw ? String(row.Reason) : auditReason(row),
     })
   }
   let label = fieldLabel(name)
   if (action === 'site') label = t('Site name')
   if (action === 'issue') label = t('Generate vouchers')
+  if (action === 'canvas.pricing') {
+    label =
+      row.Object === 'canvas/free_unit_price'
+        ? t('Free point value (CNY per point)')
+        : t('Ops Revision')
+  }
   const structured = after !== null && typeof after === 'object'
   const adjustment = ['grant', 'debit', 'refund'].includes(action)
   const changes = auditRows(
@@ -251,22 +534,41 @@ function RecordBody(props: { row: Row; audit: boolean; names?: Usernames }) {
     name,
     names,
     structured ? '' : label,
-    all
+    {
+      all,
+      raw,
+      billing: ['billing_price', 'billing_policy', 'billing_service'].includes(
+        action
+      ),
+      order:
+        action.startsWith('billing_') &&
+        String(row.Object).startsWith('order/'),
+    }
   )
   return (
     <div className='space-y-4'>
       <OperationRows rows={info} />
       {lookupStatus}
-      {structured && !adjustment && (
-        <label className='flex items-center gap-2 text-sm'>
+      <div className='flex flex-wrap gap-x-5 gap-y-1 text-sm'>
+        {structured && !adjustment && (
+          <label className='flex min-h-9 items-center gap-2'>
+            <input
+              type='checkbox'
+              checked={all}
+              onChange={(e) => setAll(e.target.checked)}
+            />
+            {t('View all')}
+          </label>
+        )}
+        <label className='flex min-h-9 items-center gap-2'>
           <input
             type='checkbox'
-            checked={all}
-            onChange={(e) => setAll(e.target.checked)}
+            checked={raw}
+            onChange={(e) => setRaw(e.target.checked)}
           />
-          {t('View all')}
+          {t('Original values')}
         </label>
-      )}
+      </div>
       {!!changes.length && <OperationRows rows={changes} />}
     </div>
   )

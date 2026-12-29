@@ -61,7 +61,41 @@ export function fieldLabel(key: string, kind?: unknown) {
   return t(`Ops ${key}`, { defaultValue: key })
 }
 
-// 定向福利始终核对用户名单，即使未叠加新老用户或角色筛选。
+// 只转换已知事件和风控结果，用户填写的说明和第三方标识原样保留。
+const recordLabels: Record<string, Record<string, () => string>> = {
+  Kind: {
+    USER_LOGIN: () => t('Sign in'),
+    USER_CHECK_IN: () => t('Ops checkin'),
+    IMAGE_GENERATION_SUCCESS: () => t('Image generation finished'),
+    VIDEO_GENERATION_SUCCESS: () => t('Video generation finished'),
+    CANVAS_GENERATION_SUCCESS: () => t('Canvas generation finished'),
+  },
+  RiskReason: {
+    blacklist: () => t('Ops Blacklist'),
+    user_rate: () => t('User rate limit exceeded'),
+    ip_rate: () => t('IP rate limit exceeded'),
+    bind_rejected: () => t('Invitation binding rejected'),
+    check_rejected: () => t('Voucher validation rejected'),
+    redeem_rejected: () => t('Voucher redemption rejected'),
+  },
+  Failure: {
+    'event processing failed': () => t('Event processing failed'),
+    'ledger unavailable': () => t('Point ledger unavailable'),
+  },
+}
+
+// 仅翻译对应操作自动写入的原因，人工备注即使与某个风控代码同名也原样展示。
+export function auditReason(row: Row) {
+  if (row.Action === 'billing_cancel' && row.Reason === 'user cancellation') {
+    return t('Cancelled by user')
+  }
+  if (row.Action === 'bootstrap' && row.Reason === 'offline bootstrap') {
+    return t('Initialize super administrator')
+  }
+  return String(row.Reason ?? '')
+}
+
+// 以字段语义格式化表格和审批值。定向福利始终核对用户名单。
 export function fieldValue(
   key: string,
   value: unknown,
@@ -82,12 +116,14 @@ export function fieldValue(
   if (userFields.has(key)) {
     return operationUsername(value, names)
   }
-  if (
-    key === 'Object' &&
-    typeof value === 'string' &&
-    /^user\/\d+$/.test(value)
-  ) {
-    return operationUsername(value.slice(5), names)
+  if (typeof value === 'string') {
+    if (key === 'Object') return auditObject(value, names)
+    if (
+      Object.hasOwn(recordLabels, key) &&
+      Object.hasOwn(recordLabels[key], value)
+    ) {
+      return recordLabels[key][value]()
+    }
   }
   if (Array.isArray(value)) {
     if (key === 'Users' || key === 'Blacklist') {
@@ -160,18 +196,46 @@ export function changeRows(previous: Row, next: Row, names?: Usernames) {
 }
 
 const actions: Record<string, string> = {
+  'account.reset': 'Reset password',
+  'user.create': 'Add user',
+  'user.edit': 'Edit user',
+  'user.roles': 'Set roles',
+  'user.bind': 'Bind email',
+  'user.delete': 'Delete user',
+  'user.status': 'Set status',
+  'canvas.access': 'Manage roles, menus and dictionaries',
+  'canvas.users': 'Manage users',
   'canvas.benefits': 'Gifts and support',
   'canvas.pricing': 'Model pricing',
+  'canvas.pricing.add': 'Add model pricing',
+  'canvas.pricing.edit': 'Edit model pricing',
+  'canvas.reset': 'Reset prices',
   'canvas.products': 'Canvas membership and points',
+  'canvas.products.add': 'Add',
+  'canvas.products.edit': 'Edit',
+  'canvas.products.remove': 'Delete',
+  'canvas.products.list': 'Relist',
+  'canvas.products.unlist': 'Take off sale',
+  'canvas.purchase': 'Confirm order',
+  'canvas.purchase.cancel': 'Cancel order',
+  'canvas.orders': 'Confirm order',
+  'canvas.quote': 'Order details',
+  'canvas.cancel': 'Cancel order',
   'channel.save': 'Channel settings',
   'channel.sync': 'Fetch models',
   'channel.clear': 'Clear channel',
+  'channel.sync.text': 'Language model',
+  'channel.sync.video': 'Video Model',
+  'channel.sync.image': 'Image model',
+  billing_cancel: 'Cancel order',
   billing_refund: 'Billing refund',
   billing_query: 'Billing query',
   billing_settle: 'Billing settle',
   billing_price: 'Ops price',
   billing_policy: 'Ops policy',
   billing_service: 'Ops service',
+  smtp: 'Outgoing mail (SMTP)',
+  test: 'Send test email',
   epay: 'Epay gateway',
   issue: 'Generate vouchers',
   allow: 'Enable voucher',
@@ -180,9 +244,68 @@ const actions: Record<string, string> = {
 
 // 服务端动作码保持可检索，表格与详情共用后台已有的业务名称。
 export function auditAction(action: string) {
-  if (action.startsWith('channel.sync.')) {
-    return `${t('Fetch models')} · ${action.slice('channel.sync.'.length)}`
+  if (action === 'account.local') return t('Convert to local account')
+  if (action.startsWith('channel.sync.') && Object.hasOwn(actions, action)) {
+    return `${t('Fetch models')} · ${t(actions[action])}`
+  }
+  if (action === 'bootstrap') return t('Initialize super administrator')
+  if (action === 'channel.init') return t('Initialize channel')
+  if (action === 'channel.upgrade') return t('Upgrade channel credentials')
+  if (action === 'canvas.pricing.remove') {
+    return `${t('Model pricing')} · ${t('Delete')}`
+  }
+  if (action.startsWith('canvas.products.') && Object.hasOwn(actions, action)) {
+    return `${t('Canvas membership and points')} · ${t(actions[action])}`
   }
   if (Object.hasOwn(actions, action)) return t(actions[action])
   return fieldValue('Action', action)
+}
+
+// 识别审计中固定的业务对象和前缀，仅翻译类型，后缀保留可检索的业务编号。
+const auditObjects: Record<string, string> = {
+  global: 'System Settings',
+  'admin/channel': 'Channel settings',
+  'admin/channel/models': 'Model catalogs',
+  'admin/channel/clear': 'Channel settings',
+  'admin/smtp/test': 'Outgoing mail (SMTP)',
+  SystemName: 'Site name',
+  CreativeSMTPV1: 'Outgoing mail (SMTP)',
+  CreativePointsEpayV1: 'Epay gateway',
+  CreativeUpstreamChannelV1: 'Channel settings',
+  'canvas/access': 'Access and dictionaries',
+  'canvas/benefits': 'Gifts and support',
+  'canvas/pricing': 'Model pricing',
+  'canvas/pricing/reset': 'Reset prices',
+  'canvas/products': 'Canvas membership and points',
+  'canvas/free_unit_price': 'Free point value (CNY per point)',
+  'canvas/model': 'Model',
+  'canvas/pack': 'Point packs',
+  'canvas/plan': 'Membership tiers',
+  'canvas/users': 'User management',
+  'billing/service': 'Ops service',
+  'billing/price': 'Ops price',
+  'billing/policy': 'Ops policy',
+  'billing/epay': 'Epay gateway',
+  activity: 'Ops ActivityID',
+  order: 'Order number',
+  event: 'Ops events',
+  reward: 'Ops rewards',
+  batch: 'Batch ID',
+  voucher: 'Growth VoucherID',
+}
+
+// 将审计对象解析为业务名称，保留自定义标识及具体单号。
+function auditObject(value: string, names?: Usernames) {
+  if (/^user\/\d+$/.test(value)) return operationUsername(value.slice(5), names)
+  if (Object.hasOwn(auditObjects, value)) return t(auditObjects[value])
+  if (value.startsWith('admin/')) {
+    return auditAction(value.split('/').at(-1) ?? value)
+  }
+  const nested = value.startsWith('canvas/') || value.startsWith('billing/')
+  const prefix = value
+    .split('/')
+    .slice(0, nested ? 2 : 1)
+    .join('/')
+  if (!Object.hasOwn(auditObjects, prefix)) return value
+  return `${t(auditObjects[prefix])} · ${value.slice(prefix.length + 1)}`
 }

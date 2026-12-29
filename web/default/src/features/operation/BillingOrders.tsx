@@ -8,8 +8,15 @@ import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
 import { type Row, useOperation, write } from './lib/api'
-import { auditAction, operationUsername } from './lib/review'
+import { billingSpec, orderIssue } from './lib/billing-labels'
+import {
+  auditAction,
+  auditReason,
+  fieldValue,
+  operationUsername,
+} from './lib/review'
 import { selectClass } from './lib/schema'
+import { RecordDetails } from './RecordDetails'
 import { useOperationConfirm } from './use-operation-confirm'
 
 const base = '/api/operation/billing/'
@@ -18,6 +25,7 @@ type Order = {
   Status: string
   UserID: number
   Model: string
+  Capability: string
   Points: number
   InputTokens: number
   OutputTokens: number
@@ -277,10 +285,19 @@ export function BillingOrders(p: {
                   {o.Upstream && <> · {o.Upstream}</>}
                 </p>
                 <p className='text-muted-foreground text-xs leading-5'>
-                  {t(`Billing ${o.Terms.Data.Business}`)}{' '}
-                  {o.Terms.Data.CanvasMode} · {o.Terms.Data.Code} v
-                  {o.Terms.Data.Revision} · {o.Terms.Data.Spec} · {o.Quantity} ·{' '}
-                  {o.Terms.Data.Price} / {t(`Billing ${o.Terms.Data.Unit}`)}
+                  {t(`Billing ${o.Terms.Data.Business}`)}
+                  {o.Terms.Data.CanvasMode && (
+                    <>
+                      {' '}
+                      ·{' '}
+                      {t(`Billing ${o.Terms.Data.CanvasMode}`, {
+                        defaultValue: o.Terms.Data.CanvasMode,
+                      })}
+                    </>
+                  )}{' '}
+                  · {o.Terms.Data.Code} v{o.Terms.Data.Revision} ·{' '}
+                  {billingSpec(o.Capability, o.Terms.Data.Spec)} · {o.Quantity}{' '}
+                  · {o.Terms.Data.Price} / {t(`Billing ${o.Terms.Data.Unit}`)}
                 </p>
                 {o.Terms.Data.Unit === 'token' && (
                   <p className='text-muted-foreground text-xs leading-5'>
@@ -291,7 +308,9 @@ export function BillingOrders(p: {
                   </p>
                 )}
                 {o.Issue && (
-                  <p className='text-destructive text-sm'>{o.Issue}</p>
+                  <p className='text-destructive text-sm'>
+                    {orderIssue(o.Issue)}
+                  </p>
                 )}
               </div>
               <div className='space-y-3'>
@@ -339,17 +358,23 @@ export function BillingOrders(p: {
           ))}
           {data.Logs?.map((l) => (
             <p key={String(l.ID)} className='px-4 py-3 text-sm sm:px-5'>
-              {String(l.CreateTime)} · {t(`Order ${l.Status}`)} ·{' '}
-              {String(l.Issue)}
+              {fieldValue('CreateTime', l.CreateTime)} ·{' '}
+              {t(`Order ${l.Status}`)}
+              {l.Issue ? ` · ${orderIssue(String(l.Issue))}` : null}
             </p>
           ))}
           {data.Audit?.map((a) => (
-            <p key={String(a.ID)} className='px-4 py-3 text-sm sm:px-5'>
-              {operationUsername(a.ActorID, data.Usernames)} ·{' '}
-              {auditAction(String(a.Action))} ·{' '}
-              {a.Reason ? `${String(a.Reason)} · ` : ''}
-              {String(a.Current)}
-            </p>
+            <div
+              key={String(a.ID)}
+              className='flex flex-wrap items-center gap-2 px-4 py-3 text-sm sm:px-5'
+            >
+              <span>
+                {operationUsername(a.ActorID, data.Usernames)} ·{' '}
+                {auditAction(String(a.Action))}
+                {a.Reason ? ` · ${auditReason(a)}` : null}
+              </span>
+              <RecordDetails audit row={a} names={data.Usernames} />
+            </div>
           ))}
           {!data.Rows.length && (
             <p

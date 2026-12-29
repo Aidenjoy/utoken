@@ -23,12 +23,13 @@ import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import { formatCanvasYuan } from '@/lib/canvas-money'
 import { readBusiness } from '@/lib/operation-client'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
   canvasTime,
-  defaultOrder,
   formatPoints,
+  pointCategories,
   useCanvasPanel,
   usePointLabels,
 } from './canvas-api'
@@ -208,6 +209,7 @@ function Records({ tab }: { tab: Tab }) {
     register: t('Registration gift'),
     member: t('Membership'),
     recharge: t('Points top-up'),
+    admin: t('Admin-granted points'),
   }
   const tasks: Record<string, string> = {
     image: t('Image generation'),
@@ -397,6 +399,12 @@ function PointRecordsTable({
   const { t } = useTranslation()
   const spent = tab === 'spent'
   const expired = tab === 'expired'
+  // 只翻译图片工作台写入的完整模块标识，保留其他项目名称的原文。
+  const workbenchProjects = new Map([
+    ['try-on', t('Model Styling')],
+    ['viral-hero', t('Viral Hero Image')],
+    ['viral-design', t('Viral Design')],
+  ])
   const headings = spent
     ? [
         t('Spent at'),
@@ -439,6 +447,10 @@ function PointRecordsTable({
           const id = d.task_id ?? ''
           // 历史任务仍可查账，已下线的类型归入其他，无关联任务时保留空值。
           const taskType = d.task_type ? (tasks[d.task_type] ?? t('Other')) : ''
+          const project =
+            d.task_type === 'image' && d.project
+              ? (workbenchProjects.get(d.project) ?? d.project)
+              : d.project
           const expiresAt =
             d.source === 'login' && d.expires_at
               ? d.expires_at - 1
@@ -455,7 +467,7 @@ function PointRecordsTable({
             ? [
                 canvasTime(d.time),
                 taskType,
-                d.project,
+                project,
                 taskDetails,
                 /^yh_[0-9]+$/.test(id) ? (
                   <button
@@ -475,13 +487,11 @@ function PointRecordsTable({
               ]
             : [
                 canvasTime(d.time),
-                sources[d.source ?? ''] || d.source,
-                d.detail,
+                d.source ? (sources[d.source] ?? t('Other')) : '',
+                d.detail || (d.source === 'admin' && t('Manual adjustment')),
                 canvasTime(d.effective_at),
                 expired ? formatPoints(d.original_points) : expiry,
-                ...(expired
-                  ? [taskType, d.project, taskDetails, d.task_id]
-                  : []),
+                ...(expired ? [taskType, project, taskDetails, d.task_id] : []),
                 formatPoints(d.points),
               ]
           return (
@@ -530,13 +540,15 @@ function PointRecordsTable({
   )
 }
 
-// 三类积分合计与各分项来自同一次快照。
+// 积分合计与各分项来自同一次快照，人工发放按服务端返回的类别展示。
 export function CanvasDetails() {
   const { t } = useTranslation()
   const [tab, setTab] = useState<Tab>('earned')
   const [dialog, setDialog] = useState<'support' | 'order'>()
   const { data: panel, isError, refetch } = useCanvasPanel()
   const names = usePointLabels()
+  const categories = pointCategories(panel?.order ?? [])
+  const hasAdmin = categories.includes('admin')
   const titles = {
     earned: t('Received'),
     spent: t('Spent'),
@@ -578,9 +590,20 @@ export function CanvasDetails() {
                 </Button>
               </div>
             </div>
-            <dl className='grid grid-cols-2 gap-5 pt-5 sm:grid-cols-4'>
-              {(['total', ...defaultOrder] as const).map((k) => (
-                <div key={k} className='min-w-0 first:max-sm:col-span-2'>
+            <dl
+              className={cn(
+                'grid grid-cols-2 gap-5 pt-5',
+                hasAdmin ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
+              )}
+            >
+              {(['total', ...categories] as const).map((k) => (
+                <div
+                  key={k}
+                  className={cn(
+                    'min-w-0',
+                    hasAdmin && 'first:max-sm:col-span-2'
+                  )}
+                >
                   <dt className='text-muted-foreground text-sm'>
                     {k === 'total' ? t('Available points') : names[k]}
                   </dt>

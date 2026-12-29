@@ -19,6 +19,7 @@ import { operationRequestId, readBusiness } from '@/lib/operation-client'
 import { selectClass } from '../lib/schema'
 import { OperationDialog } from '../OperationDialog'
 import { Field } from './Fields'
+import { dictionaryTypeLabel, permissionLabel } from './labels'
 import {
   canOpen,
   scopes,
@@ -50,30 +51,6 @@ const sourceTypes = new Set([
   'Consume Source',
   'Expire Source',
 ])
-
-// 角色和菜单共用权限名称，表单回填与提交始终使用服务端原始标识。
-function usePermissionLabel() {
-  const { t } = useTranslation()
-  const labels: Record<string, string> = {
-    benefits: t('View gift and support settings'),
-    'benefits.write': t('Edit gift and support settings'),
-    products: t('View point packs and membership plans'),
-    'products.write': t('Edit point packs and membership plans'),
-    pricing: t('View model pricing'),
-    'pricing.write': t('Edit model pricing'),
-    usage: t('View usage logs'),
-    accounts: t('View user point balances'),
-    members: t('View members'),
-    'members.write': t('Buy or upgrade memberships for users'),
-    shop: t('View store customers'),
-    'shop.write': t('Buy point packs for users'),
-    users: t('View users'),
-    'users.write': t('Manage users'),
-    access: t('View roles, menus and dictionaries'),
-    'access.write': t('Manage roles, menus and dictionaries'),
-  }
-  return (permission: string) => labels[permission] ?? permission
-}
 
 // 角色、菜单、字典使用同一服务端版本。提交失败保留修改，不重复应用旧版本。
 export function AccessEditor(props: { uid: number; writable: boolean }) {
@@ -287,18 +264,19 @@ function AccessTable(props: {
   remove: (item: Item) => void
 }) {
   const { t } = useTranslation()
-  const permissionLabel = usePermissionLabel()
   const [query, set] = useState('')
   const [kind, filter] = useState('')
   const [page, turn] = useState(1)
+  const typeQuery = kind.trim().toLowerCase()
   const filtered = props.items.filter(
     (i) =>
       ('value' in i ? i.value : i.name)
         .toLowerCase()
         .includes(query.trim().toLowerCase()) &&
-      (!kind ||
+      (!typeQuery ||
         ('type' in i &&
-          i.type.toLowerCase().includes(kind.trim().toLowerCase())))
+          (i.type.toLowerCase().includes(typeQuery) ||
+            dictionaryTypeLabel(i.type).toLowerCase().includes(typeQuery))))
   )
   const current = Math.min(page, Math.max(1, Math.ceil(filtered.length / size)))
   const columns: Column<Item>[] = [
@@ -337,7 +315,14 @@ function AccessTable(props: {
   }
   if (props.group === 'items' || props.group === 'dictionaries') {
     columns.push(
-      [t('Type'), (r) => ('value' in r ? r.id : (r as Dictionary).type)],
+      [
+        props.group === 'items' ? t('Ops ID') : t('Type'),
+        (r) => {
+          if ('value' in r) return r.id
+          const type = (r as Dictionary).type
+          return <span title={type}>{dictionaryTypeLabel(type)}</span>
+        },
+      ],
       [t('Remark'), (r) => (r as Dictionary).remark]
     )
   }
@@ -445,12 +430,13 @@ function AccessForm(props: {
   onSubmit: (item: Item) => void
 }) {
   const { t } = useTranslation()
-  const permissionLabel = usePermissionLabel()
   const row = props.row
   const menu = row as Menu | undefined
   const role = row as Role | undefined
   const dict = row as Dictionary | undefined
   const item = row as DictionaryItem | undefined
+  const [customType, setCustomType] = useState<string>()
+  const typeLabel = dictionaryTypeLabel(dict?.type ?? '')
   return (
     <form
       className={
@@ -495,7 +481,8 @@ function AccessForm(props: {
             ...common,
             ...order,
             name,
-            type: read('type'),
+            // 未改动内置类型时沿用原始标识，避免仅修改名称就打断字典引用。
+            type: dict && read('type') === typeLabel ? dict.type : read('type'),
             items: dict?.items ?? [],
           })
         }
@@ -537,7 +524,9 @@ function AccessForm(props: {
           name='type'
           required
           readOnly={!!dict && sourceTypes.has(dict.type)}
-          defaultValue={dict?.type}
+          title={dict?.type}
+          value={customType ?? typeLabel}
+          onChange={(e) => setCustomType(e.target.value)}
         />
       )}
       {(props.group === 'dictionaries' || props.group === 'items') && (

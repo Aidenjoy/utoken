@@ -24,15 +24,22 @@ export type CanvasMembership = {
   period_end: number
 }
 
-export const defaultOrder = ['free', 'member', 'recharge'] as const
+export const defaultOrder = ['free', 'member', 'recharge', 'admin'] as const
 export type Category = (typeof defaultOrder)[number]
 export type CanvasPanel = {
-  balance: Record<Category | 'total', string>
+  balance: Record<Exclude<Category, 'admin'> | 'total', string> & {
+    admin?: string
+  }
   membership: CanvasMembership
   support: { qr_url: string; email: string }
   order: Category[]
   zone: string
   server_time: number
+}
+
+// 面板有人工余额或保存过四项偏好时才返回 admin。分项展示和恢复默认均沿用本账户的类别。
+export function pointCategories(order: Category[]): Category[] {
+  return defaultOrder.filter((category) => order.includes(category))
 }
 
 // 顶栏、明细和收银台共享同一账号的服务端快照。
@@ -67,12 +74,13 @@ export function formatPoints(value?: string) {
   return value ? BigInt(value).toLocaleString() : '—'
 }
 
-// 顶栏、明细和扣费顺序共用三类积分名称。
+// 顶栏、明细和扣费顺序共用积分名称，人工发放与免费领取分别展示。
 export function usePointLabels() {
   const { t } = useTranslation()
   return {
     free: t('Free points'),
     member: t('Membership points'),
     recharge: t('General top-up points'),
+    admin: t('Admin-granted points'),
   }
 }

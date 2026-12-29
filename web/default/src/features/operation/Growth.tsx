@@ -19,7 +19,7 @@ import type { OperationRow } from './OperationDialog'
 import { OperationTable } from './Records'
 import { useOperationConfirm } from './use-operation-confirm'
 
-// Keep reporting separate from the versioned campaign editor.
+// 邀请和兑换码的筛选与列表共用状态名称，查询仍提交服务端的状态码。
 export function Growth({
   tab,
   uid,
@@ -161,6 +161,14 @@ export function Growth({
     )
   }
   const rows = query.data.Rows ?? []
+  const statuses: Record<string, string> =
+    tab === 'invites'
+      ? {
+          pending: t('Growth pending'),
+          valid: t('Growth valid'),
+          expired: t('Growth expired'),
+        }
+      : { enabled: t('Enabled'), disabled: t('Disabled') }
   const fields = [...new Set(rows.flatMap((row) => Object.keys(row)))].filter(
     (k) =>
       !['Deleted', 'UpdateBy', 'CreateBy', 'NextCheck', 'UpdateTime'].includes(
@@ -210,29 +218,18 @@ export function Growth({
             />
           )}
           {tab !== 'redeemed' && (
-            <>
-              <Input
-                name='status'
-                list='growth-filter-status'
-                aria-label={t('Growth Status')}
-                placeholder={t('Growth Status')}
-                className='h-9 min-w-24 flex-1 max-sm:h-10 @2xl:w-32'
-              />
-              <datalist id='growth-filter-status'>
-                {tab === 'invites' ? (
-                  ['pending', 'valid', 'expired'].map((status) => (
-                    <option key={status} value={status}>
-                      {t(`Growth ${status}`)}
-                    </option>
-                  ))
-                ) : (
-                  <>
-                    <option value='enabled'>{t('On')}</option>
-                    <option value='disabled'>{t('Off')}</option>
-                  </>
-                )}
-              </datalist>
-            </>
+            <select
+              name='status'
+              aria-label={t('Growth Status')}
+              className={`${selectClass} min-w-24 flex-1 max-sm:h-10 @2xl:w-32`}
+            >
+              <option value=''>{t('All statuses')}</option>
+              {Object.entries(statuses).map(([code, label]) => (
+                <option key={code} value={code}>
+                  {label}
+                </option>
+              ))}
+            </select>
           )}
           <Button type='submit' className='h-9 max-sm:h-10'>
             <Search aria-hidden />
@@ -288,11 +285,8 @@ export function Growth({
         }
         cell={(key, row) => {
           const value = row[key]
-          if (key === 'Status' && tab === 'invites') {
-            return t(`Growth ${value}`, { defaultValue: String(value) })
-          }
-          if (key === 'Status' && tab === 'vouchers') {
-            return t(value === 'enabled' ? 'On' : 'Off')
+          if (key === 'Status' && tab !== 'redeemed') {
+            return statuses[String(value)] ?? String(value)
           }
           return fieldValue(
             key === 'RewardStatus' ? 'Status' : key,

@@ -368,9 +368,9 @@ module.exports = async function verifyDirectory(page, origin, snap) {
   await exact('QA 新建字典', table).waitFor()
   await drop(row('QA 新建字典'))
   for (const [type, value] of [
-    ['Arrival Source', '注册礼'],
-    ['Consume Source', '生成消耗'],
-    ['Expire Source', '到期清零'],
+    ['到账来源', '注册礼'],
+    ['消耗来源', '生成消耗'],
+    ['过期来源', '到期清零'],
   ]) {
     const source = row(type)
     await source.waitFor()

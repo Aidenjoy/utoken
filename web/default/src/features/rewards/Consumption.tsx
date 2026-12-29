@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
+import { billingSpec } from '@/features/operation/lib/billing-labels'
 import { useOperationConfirm } from '@/features/operation/use-operation-confirm'
 import { api } from '@/lib/api'
 import { operationRequestId } from '@/lib/operation-client'
@@ -91,7 +92,7 @@ export function Consumption({ compact = false }: { compact?: boolean }) {
         >
           <div className='flex flex-wrap justify-between gap-3'>
             <strong>
-              {o.Model} · {o.Spec}
+              {o.Model} · {billingSpec(o.Capability, o.Spec)}
             </strong>
             <span className='font-medium'>{t(`Order ${o.Status}`)}</span>
           </div>
@@ -132,7 +133,7 @@ export function Consumption({ compact = false }: { compact?: boolean }) {
                       { label: t('Order number'), value: o.ID },
                       {
                         label: t('Ops Model'),
-                        value: `${o.Model} · ${o.Spec}`,
+                        value: `${o.Model} · ${billingSpec(o.Capability, o.Spec)}`,
                       },
                       { label: t('Billing Points'), value: o.Points },
                     ],

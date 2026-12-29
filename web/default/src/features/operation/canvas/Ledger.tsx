@@ -6,6 +6,7 @@ import {
   canvasTime,
   type CanvasPanel,
   type Category,
+  defaultOrder,
   formatPoints,
   usePointLabels,
 } from '@/features/rewards/canvas-api'
@@ -64,6 +65,13 @@ type Log = {
   channel_paid: string | null
   profit: string | null
   details: Batch[]
+}
+
+// 人工批次可永久有效，其他缺少到期时间的历史记录仍显示空值。
+function batchExpiry(row: Batch, permanent: string): string {
+  return row.category === 'admin' && row.expires_at === 0
+    ? permanent
+    : canvasTime(row.expires_at)
 }
 
 // 每行只显示一次渠道实收和利润。按锁定价格和批次展开，禁止用当前配置重算。
@@ -195,10 +203,10 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
             rowKey={(r) => r.batch_id}
             columns={[
               [t('Batch ID'), (r) => r.batch_id],
-              [t('Category'), (r) => labels[r.category]],
+              [t('Category'), (r) => labels[r.category] ?? t('Other')],
               [t('Points'), (r) => formatPoints(r.points)],
               [t('Unit price'), (r) => amount(r.unit_price)],
-              [t('Expires at'), (r) => canvasTime(r.expires_at)],
+              [t('Expires at'), (r) => batchExpiry(r, t('Ops permanent'))],
               [t('Batch amount due'), (r) => amount(r.due)],
               [t('Batch amount paid'), (r) => amount(r.paid)],
             ]}
@@ -220,10 +228,9 @@ export function Accounts(props: {
   const [selected, select] = useState<{ row: Account; flows: boolean }>()
   const [action, setAction] = useState('')
   const [usage, inspect] = useState<Entry>()
-  const categories = ['free', 'member', 'recharge'] as const
   const columns: Column<Account>[] = [
     [t('User'), (r) => r.username],
-    ...categories.map(
+    ...defaultOrder.map(
       (k): Column<Account> => [labels[k], (r) => formatPoints(r.balance[k])]
     ),
     [t('Total'), (r) => formatPoints(r.balance.total)],
@@ -244,6 +251,7 @@ export function Accounts(props: {
     login: t('Daily sign-in gift'),
     recharge: t('Points store'),
     member: t('Membership grant'),
+    admin: labels.admin,
     upgrade_grant: t('Upgrade grant'),
     refund: t('Failure refund'),
     debit: t('Generation charge'),
@@ -264,7 +272,9 @@ export function Accounts(props: {
   }
   const flows = selected?.flows
   const names = [
-    ...(flows ? (groups[action] ?? Object.keys(sources)) : groups.earned),
+    ...(flows
+      ? (groups[action] ?? Object.values(groups).flat())
+      : groups.earned),
   ]
   // 固定来源用后端字典项 ID 对齐，切换语言不会改变业务排序。
   const sourceIds = Object.fromEntries(
@@ -277,6 +287,8 @@ export function Accounts(props: {
       props.sourceOrder.indexOf(sourceIds[a]) -
       props.sourceOrder.indexOf(sourceIds[b])
   )
+  // 人工发放不在内置来源字典中，单独附在到账来源后，避免挤占原有字典项 ID。
+  if (!flows || !action || action === 'earned') names.push('admin')
   const source = {
     key: 'source',
     title: t('Source'),
@@ -284,8 +296,8 @@ export function Accounts(props: {
   }
   const common: Column<Entry>[] = [
     [t('Batch ID'), (r) => r.batch_id],
-    [t('Category'), (r) => labels[r.category]],
-    [t('Source'), (r) => sources[r.source] ?? r.source],
+    [t('Category'), (r) => labels[r.category] ?? t('Other')],
+    [t('Source'), (r) => sources[r.source] ?? t('Other')],
   ]
   return (
     <>
@@ -297,7 +309,7 @@ export function Accounts(props: {
           ...columns,
           [
             t('Point usage order'),
-            (r) => r.order.map((k) => labels[k]).join(' → '),
+            (r) => r.order.map((k) => labels[k] ?? t('Other')).join(' → '),
           ],
           [
             t('Details'),
@@ -348,7 +360,7 @@ export function Accounts(props: {
                       key: 'category',
                       title: t('Category'),
                       choices: Object.fromEntries(
-                        categories.map((k) => [k, labels[k]])
+                        defaultOrder.map((k) => [k, labels[k]])
                       ),
                     },
                     source,
@@ -378,7 +390,10 @@ export function Accounts(props: {
                     [t('Unit price'), (r) => amount(r.unit_price)],
                     [t('Batch amount due'), (r) => amount(r.due)],
                     [t('Batch amount paid'), (r) => amount(r.paid)],
-                    [t('Expires at'), (r) => canvasTime(r.expires_at)],
+                    [
+                      t('Expires at'),
+                      (r) => batchExpiry(r, t('Ops permanent')),
+                    ],
                     [t('Upstream request ID'), (r) => r.request_id],
                     [t('Task ID'), (r) => r.task_id],
                     [t('Created at'), (r) => canvasTime(r.time)],
@@ -402,7 +417,10 @@ export function Accounts(props: {
                     [t('Remaining amount'), (r) => amount(r.remaining_amount)],
                     [t('Unit price'), (r) => amount(r.unit_price)],
                     [t('Effective time'), (r) => canvasTime(r.time)],
-                    [t('Expires at'), (r) => canvasTime(r.expires_at)],
+                    [
+                      t('Expires at'),
+                      (r) => batchExpiry(r, t('Ops permanent')),
+                    ],
                     [t('Created at'), (r) => canvasTime(r.time)],
                   ]
             }

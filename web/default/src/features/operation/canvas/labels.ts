@@ -1,7 +1,54 @@
+import { t } from 'i18next'
 import { useTranslation } from 'react-i18next'
 
 import type { Permissions } from './permissions'
 import { modes } from './schema'
+
+// 权限名称按显示时的语言解析，角色、菜单和审计共用服务端的原始标识。
+const permissionLabels: Record<string, () => string> = {
+  benefits: () => t('View gift and support settings'),
+  'benefits.write': () => t('Edit gift and support settings'),
+  products: () => t('View point packs and membership plans'),
+  'products.write': () => t('Edit point packs and membership plans'),
+  pricing: () => t('View model pricing'),
+  'pricing.write': () => t('Edit model pricing'),
+  usage: () => t('View usage logs'),
+  accounts: () => t('View user point balances'),
+  members: () => t('View members'),
+  'members.write': () => t('Buy or upgrade memberships for users'),
+  shop: () => t('View store customers'),
+  'shop.write': () => t('Buy point packs for users'),
+  users: () => t('View users'),
+  'users.write': () => t('Manage users'),
+  access: () => t('View roles, menus and dictionaries'),
+  'access.write': () => t('Manage roles, menus and dictionaries'),
+}
+
+export function permissionLabel(permission: string) {
+  return Object.hasOwn(permissionLabels, permission)
+    ? permissionLabels[permission]()
+    : permission
+}
+
+// 只翻译系统内置类型，自定义类型始终沿用管理员输入的内容。
+export function dictionaryTypeLabel(type: string) {
+  switch (type) {
+    case 'Model Tag':
+      return t('Model tags')
+    case 'Billing Method':
+      return t('Billing method')
+    case 'Pricing Mode':
+      return t('Pricing mode')
+    case 'Arrival Source':
+      return t('Credit source')
+    case 'Consume Source':
+      return t('Consumption source')
+    case 'Expire Source':
+      return t('Expiry source')
+    default:
+      return type
+  }
+}
 
 // 日志须保留八位精度和负号。空字段不按零处理。
 export function amount(v?: string | null) {

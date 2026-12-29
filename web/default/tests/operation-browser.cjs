@@ -125,7 +125,7 @@ module.exports = async function verifyCanvasManagement(page, origin, snap) {
   await button('字典管理').click()
   await page
     .getByRole('row')
-    .filter({ hasText: 'Model Tag' })
+    .filter({ hasText: '模型标签' })
     .getByRole('button', { name: '字典项管理' })
     .click()
   await dialog.getByRole('button', { name: '添加', exact: true }).click()

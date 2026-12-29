@@ -311,6 +311,14 @@ export function Records(
   const names = query.data?.Usernames
   const rows = query.data?.Rows ?? []
   const keyword = q.trim().toLowerCase()
+  // 风控原因是系统枚举，其他记录的同名字段可包含人工备注。
+  const recordValue = (key: string, value: unknown) =>
+    fieldValue(
+      p.resource === 'risk' && key === 'Reason' ? 'RiskReason' : key,
+      value,
+      undefined,
+      names
+    )
   // 本页搜索同时匹配已展示的名称和原始业务字段，保留按流水号查找的能力。
   const visible = rows.filter(
     (r) =>
@@ -319,9 +327,7 @@ export function Records(
       p.resource === 'users' ||
       JSON.stringify(r).toLowerCase().includes(keyword) ||
       columns[p.resource].some((key) =>
-        fieldValue(key, r[key], undefined, names)
-          .toLowerCase()
-          .includes(keyword)
+        recordValue(key, r[key]).toLowerCase().includes(keyword)
       )
   )
   const reviewRow = (r: Row) => ({
@@ -329,6 +335,7 @@ export function Records(
   })
   const hasActions =
     !!p.pick || (p.role >= 10 && ['rewards', 'events'].includes(p.resource))
+  // 主列使用业务名称，操作码在详情中按需查看，事件和风控原值保留在提示里。
   const render = (key: string, row: Row) => {
     const v = row[key]
     if (key === 'Role' && p.permissions && p.role === ROLE.SUPER_ADMIN) {
@@ -370,17 +377,7 @@ export function Records(
     }
     if (audit && key === 'Action') {
       const code = String(v)
-      const action = auditAction(code)
-      return (
-        <>
-          {action}
-          {action !== code && (
-            <span className='text-muted-foreground block text-xs wrap-anywhere'>
-              {code}
-            </span>
-          )}
-        </>
-      )
+      return <span title={code}>{auditAction(code)}</span>
     }
     if (audit && key === 'Result' && v === 'failed') {
       return <span className='text-destructive'>{t('Ops failed')}</span>
@@ -409,7 +406,11 @@ export function Records(
         </span>
       )
     }
-    return fieldValue(key, v, undefined, names)
+    const text = recordValue(key, v)
+    if (['Reason', 'Failure', 'Kind'].includes(key) && v && text !== v) {
+      return <span title={String(v)}>{text}</span>
+    }
+    return text
   }
   return (
     <section className='bg-card min-w-0 overflow-hidden rounded-xl border'>
@@ -494,6 +495,10 @@ export function Records(
           fields={columns[p.resource]}
           heading={(k) => {
             if (k === 'Details') return t('Details')
+            if (k === 'Kind' && p.resource === 'events') return t('Type')
+            if (k === 'Attempts' && p.resource === 'events') {
+              return t('Attempt count')
+            }
             if (k === 'ID' && p.resource === 'records') return t('Record ID')
             if (k === 'ID' && p.resource === 'batches') return t('Batch ID')
             return fieldLabel(k)
