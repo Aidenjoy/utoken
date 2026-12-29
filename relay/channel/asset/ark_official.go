@@ -81,6 +81,7 @@ func normalizeAssetEndpoint(raw string) (string, error) {
 func (p *ArkOfficialProtocol) Upload(req UploadRequest) (*UploadResult, error) {
 	groupID := strings.TrimSpace(p.cfg.Settings.AssetGroupID)
 	createdGroupID := ""
+	createdGroupName := ""
 	// “default” 不是火山合法的素材组 ID（组 ID 形如 group-xxxx），视同未配置走自动建组
 	if groupID == "" || groupID == "default" {
 		var err error
@@ -89,6 +90,7 @@ func (p *ArkOfficialProtocol) Upload(req UploadRequest) (*UploadResult, error) {
 			return nil, fmt.Errorf("auto-create default asset group failed: %w", err)
 		}
 		createdGroupID = groupID
+		createdGroupName = arkDefaultAssetGroupName
 	}
 	body, err := common.Marshal(map[string]any{
 		"GroupId":     groupID,
@@ -111,10 +113,11 @@ func (p *ArkOfficialProtocol) Upload(req UploadRequest) (*UploadResult, error) {
 		return nil, fmt.Errorf("ark official CreateAsset returned empty asset id")
 	}
 	return &UploadResult{
-		AssetID:        result.ID,
-		GroupID:        groupID,
-		ProjectName:    p.cfg.Settings.AssetProjectName,
-		CreatedGroupID: createdGroupID,
+		AssetID:          result.ID,
+		GroupID:          groupID,
+		ProjectName:      p.cfg.Settings.AssetProjectName,
+		CreatedGroupID:   createdGroupID,
+		CreatedGroupName: createdGroupName,
 	}, nil
 }
 

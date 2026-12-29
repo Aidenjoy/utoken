@@ -82,6 +82,7 @@ func qihoo360AssetEndpoint(baseURL string) string {
 func (p *Qihoo360Protocol) Upload(req UploadRequest) (*UploadResult, error) {
 	groupID := strings.TrimSpace(p.cfg.Settings.AssetGroupID)
 	createdGroupID := ""
+	createdGroupName := ""
 	if groupID == "" {
 		var err error
 		groupID, err = p.CreateAssetGroup(qihoo360DefaultAssetGroupName, "auto-created by new-api", "AIGC", p.projectName)
@@ -89,12 +90,14 @@ func (p *Qihoo360Protocol) Upload(req UploadRequest) (*UploadResult, error) {
 			return nil, fmt.Errorf("auto-create default asset group failed: %w", err)
 		}
 		createdGroupID = groupID
+		createdGroupName = qihoo360DefaultAssetGroupName
 	}
 	result, err := p.CreateAssetInGroup(groupID, req.URL, req.AssetType, req.Name, p.projectName)
 	if err != nil {
 		return nil, err
 	}
 	result.CreatedGroupID = createdGroupID
+	result.CreatedGroupName = createdGroupName
 	return result, nil
 }
 

@@ -34,6 +34,8 @@ type UploadResult struct {
 	// CreatedGroupID 渠道未配置 asset_group_id 时自动创建的默认素材组 ID，
 	// 非空时调用方应回写渠道配置以便后续复用。
 	CreatedGroupID string
+	// CreatedGroupName 与 CreatedGroupID 配套的上游组名，供调用方在本地登记该组时使用。
+	CreatedGroupName string
 }
 
 // QueryResult 上游素材状态查询返回（Status 已归一化为 model.AssetStatus*）。

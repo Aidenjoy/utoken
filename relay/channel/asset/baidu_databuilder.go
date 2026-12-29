@@ -76,6 +76,7 @@ func newBaiduDataBuilderProtocol(cfg ChannelConfig) (*BaiduDataBuilderProtocol, 
 func (p *BaiduDataBuilderProtocol) Upload(req UploadRequest) (*UploadResult, error) {
 	groupID := strings.TrimSpace(p.cfg.Settings.AssetGroupID)
 	createdGroupID := ""
+	createdGroupName := ""
 	if groupID == "" {
 		var err error
 		groupID, err = p.CreateAssetGroup(baiduDefaultAssetGroupName, "auto-created by new-api", "AIGC", p.projectName)
@@ -83,12 +84,14 @@ func (p *BaiduDataBuilderProtocol) Upload(req UploadRequest) (*UploadResult, err
 			return nil, fmt.Errorf("auto-create default asset group failed: %w", err)
 		}
 		createdGroupID = groupID
+		createdGroupName = baiduDefaultAssetGroupName
 	}
 	result, err := p.CreateAssetInGroup(groupID, req.URL, req.AssetType, req.Name, p.projectName)
 	if err != nil {
 		return nil, err
 	}
 	result.CreatedGroupID = createdGroupID
+	result.CreatedGroupName = createdGroupName
 	return result, nil
 }
 

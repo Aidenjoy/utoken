@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // 火山方舟官方兼容素材库 API（1:1）：POST /?Action=<Action>&Version=2024-01-01。
@@ -678,6 +679,27 @@ func arkCreateAsset(c *gin.Context, action, region string, userId int, body []by
 		// 未指定组时用上游返回的 GroupId（可能为空）。
 		if res.GroupID != "" {
 			groupID = res.GroupID
+		}
+		// 上游为本次请求自动新建的组必须同步登记到本地，否则素材引用的组在
+		// ListAssetGroups/GetAssetGroup 里查不到，DeleteAssetGroup 也无法级联清理。
+		// 只登记本次自动创建的组：渠道预置的 asset_group_id 是管理员共享组，登记给单个
+		// 用户会让他能通过 DeleteAssetGroup 删掉其他用户共用的上游组。
+		if res.CreatedGroupID != "" {
+			if _, err := model.GetAssetGroupByUserAndGroupID(userId, res.CreatedGroupID); errors.Is(err, gorm.ErrRecordNotFound) {
+				group := &model.AssetGroup{
+					UserID:      userId,
+					ChannelID:   channel.Id,
+					GroupID:     res.CreatedGroupID,
+					Name:        res.CreatedGroupName,
+					GroupType:   model.AssetGroupTypeDefault,
+					ProjectName: res.ProjectName,
+				}
+				// 登记失败不阻断素材落库：素材已在上游创建成功，丢弃会让用户既拿不到
+				// 素材也拿不到组；缺口由存量回填脚本补齐。
+				if err := group.Insert(); err != nil {
+					common.SysError(fmt.Sprintf("[ArkAsset] register auto-created asset group failed (user=%d, channel=%d, group=%s): %v", userId, channel.Id, res.CreatedGroupID, err))
+				}
+			}
 		}
 	}
 

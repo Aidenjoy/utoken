@@ -846,3 +846,71 @@ func TestRelayArkAssetAction_CreateAssetTransientFailureReturns503(t *testing.T)
 	require.NoError(t, db.Model(&model.Asset{}).Count(&count).Error)
 	assert.Zero(t, count, "上游没受理时不得落本地素材记录")
 }
+
+// TestRelayArkAssetAction_CreateAssetRegistersAutoCreatedGroup 无 GroupId 创建素材时，上游为
+// 本次请求自动新建的组必须同步登记到本地，否则素材引用的组在 ListAssetGroups/GetAssetGroup
+// 里查不到、DeleteAssetGroup 也无法级联清理；重复登记必须幂等。渠道预置的共享组不得登记给
+// 单个用户——否则该用户能通过 DeleteAssetGroup 删掉其他用户共用的上游组。
+func TestRelayArkAssetAction_CreateAssetRegistersAutoCreatedGroup(t *testing.T) {
+	db := setupArkAssetControllerDB(t)
+
+	var assetSeq atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"group-auto"}}`))
+		case "CreateAsset":
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"ResponseMetadata":{},"Result":{"Id":"asset-%d"}}`, assetSeq.Add(1))))
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+
+	const userID = 2100
+
+	newChannel := func(channelID int, groupID string) {
+		settings, err := common.Marshal(dto.ChannelOtherSettings{
+			AssetUploadProtocol: dto.AssetUploadProtocolArkOfficial,
+			AssetAK:             "AKLT-test",
+			AssetSK:             "sk-test-secret",
+			AssetGroupID:        groupID,
+			AssetEndpoint:       srv.URL,
+		})
+		require.NoError(t, err)
+		require.NoError(t, db.Create(&model.Channel{
+			Id: channelID, Name: fmt.Sprintf("ark-%d", channelID), Status: common.ChannelStatusEnabled,
+			OtherSettings: string(settings),
+		}).Error)
+	}
+	createAsset := func(channelID int) {
+		ctx, rec := newArkAssetContext(t, arkActionCreateAsset, userID, map[string]any{
+			"URL": "https://example.com/a.jpg", "AssetType": "Image", "Name": "a",
+		})
+		ctx.Set("token_channel_id", channelID)
+		RelayArkAssetAction(ctx)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	}
+
+	// 渠道未预置素材组：两次上传各自在上游建组，这里让上游返回同一个组 ID 以验证本地登记幂等。
+	newChannel(91, "")
+	createAsset(91)
+	createAsset(91)
+
+	group, err := model.GetAssetGroupByUserAndGroupID(userID, "group-auto")
+	require.NoError(t, err)
+	assert.Equal(t, "new-api-assets", group.Name)
+	assert.Equal(t, model.AssetGroupTypeDefault, group.GroupType)
+	assert.Equal(t, 91, group.ChannelID)
+
+	var groupCount int64
+	require.NoError(t, db.Model(&model.AssetGroup{}).Where("user_id = ?", userID).Count(&groupCount).Error)
+	assert.Equal(t, int64(1), groupCount, "重复登记必须幂等")
+
+	// 渠道预置的共享组不得登记给单个用户。
+	newChannel(92, "group-shared")
+	createAsset(92)
+
+	_, err = model.GetAssetGroupByUserAndGroupID(userID, "group-shared")
+	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+}

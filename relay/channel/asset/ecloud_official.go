@@ -49,6 +49,7 @@ const (
 func (p *EcloudOfficialProtocol) Upload(req UploadRequest) (*UploadResult, error) {
 	groupID := strings.TrimSpace(p.cfg.Settings.AssetGroupID)
 	createdGroupID := ""
+	createdGroupName := ""
 	if groupID == "" {
 		var err error
 		groupID, err = p.CreateAssetGroup(ecloudDefaultAssetGroupName, "", "AIGC", "")
@@ -56,12 +57,14 @@ func (p *EcloudOfficialProtocol) Upload(req UploadRequest) (*UploadResult, error
 			return nil, fmt.Errorf("auto-create default asset group failed: %w", err)
 		}
 		createdGroupID = groupID
+		createdGroupName = ecloudDefaultAssetGroupName
 	}
 	result, err := p.CreateAssetInGroup(groupID, req.URL, req.AssetType, req.Name, p.cfg.Settings.AssetProjectName)
 	if err != nil {
 		return nil, err
 	}
 	result.CreatedGroupID = createdGroupID
+	result.CreatedGroupName = createdGroupName
 	return result, nil
 }
 
