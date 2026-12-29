@@ -242,8 +242,8 @@ const actions: Record<string, string> = {
   block: 'Disable voucher',
 }
 
-// 服务端动作码保持可检索，表格与详情共用后台已有的业务名称。
-export function auditAction(action: string) {
+// 模块内的日志已显示业务名称，只显示具体操作。全站审计保留业务前缀。
+export function auditAction(action: string, scoped = false) {
   if (action === 'account.local') return t('Convert to local account')
   if (action.startsWith('channel.sync.') && Object.hasOwn(actions, action)) {
     return `${t('Fetch models')} · ${t(actions[action])}`
@@ -255,6 +255,7 @@ export function auditAction(action: string) {
     return `${t('Model pricing')} · ${t('Delete')}`
   }
   if (action.startsWith('canvas.products.') && Object.hasOwn(actions, action)) {
+    if (scoped) return t(actions[action])
     return `${t('Canvas membership and points')} · ${t(actions[action])}`
   }
   if (Object.hasOwn(actions, action)) return t(actions[action])

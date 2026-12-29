@@ -8,7 +8,9 @@ import {
   ArrowLeft,
   RefreshCw,
   LayoutDashboard,
+  Coins,
   Gem,
+  Store,
   Gift,
   ReceiptText,
   ShieldCheck,
@@ -72,7 +74,7 @@ import { UserLookupStatus } from './UserListField'
 
 const billingTabs = ['orders', 'price', 'service', 'policy']
 const growthTabs = ['invites', 'vouchers', 'redeemed', 'growth']
-// 分组与入口顺序独立于权限。旧模型接管后只显示订单，隐藏的子页不能通过 URL 打开。
+// 三个业务组沿用原 tab 和权限。每组独立过滤和排序，旧收藏链接仍直达原页面。
 const groups: OperationGroup[] = [
   {
     Icon: LayoutDashboard,
@@ -81,17 +83,21 @@ const groups: OperationGroup[] = [
     system: false,
   },
   {
+    Icon: Coins,
+    label: 'Canvas points',
+    items: ['accounts', 'benefits', 'pricing'],
+    system: false,
+  },
+  {
     Icon: Gem,
-    label: 'Canvas membership and points',
-    items: [
-      'benefits',
-      'packs',
-      'plans',
-      'pricing',
-      'accounts',
-      'members',
-      'customers',
-    ],
+    label: 'Membership management',
+    items: ['plans', 'members'],
+    system: false,
+  },
+  {
+    Icon: Store,
+    label: 'Points store',
+    items: ['packs', 'customers'],
     system: false,
   },
   {
@@ -329,6 +335,14 @@ function OperationWorkspace({
           <header className='mb-5 flex flex-wrap items-center gap-x-4 gap-y-2'>
             <h1 className='min-w-0 flex-1 text-xl font-semibold tracking-tight wrap-anywhere @2xl:text-2xl'>
               {t(active.label)}
+              {active.items.length === 1 &&
+                canvas &&
+                tabLabels[tab] !== t(active.label) && (
+                  <span className='text-muted-foreground'>
+                    {' '}
+                    · {tabLabels[tab]}
+                  </span>
+                )}
             </h1>
             {!canvas && config.data && (
               <span className='text-muted-foreground flex items-center gap-2 text-xs @2xl:text-sm'>
@@ -818,7 +832,7 @@ function Campaigns(
   )
 }
 
-// Settings changes are versioned and do not overwrite child campaign switches.
+// 系统设置只改变活动分类的准入条件，画布首登礼由独立的赠送配置管理。
 function Settings(p: Actions & { risk: boolean; config: Config }) {
   const { t } = useTranslation()
   const [v, set] = useState(p.config.Settings.Data)
@@ -898,6 +912,9 @@ function Settings(p: Actions & { risk: boolean; config: Config }) {
                 <input
                   className='accent-primary size-4 shrink-0'
                   type='checkbox'
+                  aria-describedby={
+                    k === 'login' ? 'login-campaign-hint' : undefined
+                  }
                   checked={active.includes(k)}
                   onChange={(e) =>
                     set({
@@ -912,6 +929,14 @@ function Settings(p: Actions & { risk: boolean; config: Config }) {
               </label>
             ))}
           </div>
+          <p
+            id='login-campaign-hint'
+            className='text-muted-foreground mt-2 text-sm leading-relaxed'
+          >
+            {t(
+              'Daily login enables the campaign category only. Eligible campaigns can reward users separately from the canvas sign-in gift.'
+            )}
+          </p>
         </fieldset>
       )}
       <div className='flex justify-end py-4'>

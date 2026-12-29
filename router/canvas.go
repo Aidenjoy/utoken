@@ -21,6 +21,7 @@ func registerCanvasRoutes(api *gin.RouterGroup) {
 
 // registerCanvasMembershipRoutes 新账本与存量画布历史分开注册，无客户端发分、确认收款或结算入口。
 func registerCanvasMembershipRoutes(api *gin.RouterGroup) {
+	registerCanvasExports(api)
 	self := api.Group("/canvas", middleware.UserAuth(), controller.CanvasAccess)
 	self.GET("/permissions", controller.CanvasAccessSettings)
 	self.GET("/points", controller.CanvasPanel)
@@ -40,7 +41,9 @@ func registerCanvasMembershipRoutes(api *gin.RouterGroup) {
 
 	admin := api.Group("/operation/canvas", middleware.UserAuth(), middleware.AuditOperationFailures, middleware.OperationAuth(false), controller.CanvasAccess, controller.CanvasAdminScope)
 	admin.GET("/benefits", controller.CanvasBenefits)
+	admin.GET("/benefits/audit", controller.CanvasConfigAudit)
 	admin.GET("/products", controller.CanvasShop("products"))
+	admin.GET("/products/audit", controller.CanvasConfigAudit)
 	admin.GET("/pricing", controller.CanvasPrice("pricing"))
 	admin.GET("/accounts", controller.CanvasAccountRead)
 	admin.GET("/accounts/:id/batches", controller.CanvasAccountRead)

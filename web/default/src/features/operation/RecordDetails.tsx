@@ -125,7 +125,7 @@ const labels: Record<string, string> = {
   paid_points: 'Paid points',
   bonus_points: 'Bonus points',
   period_points: 'Points per period',
-  off_sale: 'Off sale',
+  off_sale: 'Sale status',
   offer: 'Order details',
   total_points: 'Total points',
   days: 'Validity in days',
@@ -274,6 +274,7 @@ function auditValue(
   if (view.raw) {
     return Array.isArray(value) ? value.join(', ') || '—' : String(value)
   }
+  if (key === 'off_sale') return value ? t('Off sale') : t('On sale')
   if (view.order && key === 'Status') {
     return t(`Order ${value}`, { defaultValue: String(value) })
   }
@@ -427,9 +428,13 @@ function auditRows(
           .filter(Boolean)
           .join(' · ')
       }
+      // 商品在售时后端省略 off_sale，只有整个商品不存在时才应显示空值。
+      const sale = !view.raw && key === 'off_sale'
+      const oldValue = Object.hasOwn(left, key) ? left[key] : undefined
+      const newValue = Object.hasOwn(right, key) ? right[key] : undefined
       return auditRows(
-        Object.hasOwn(left, key) ? left[key] : undefined,
-        Object.hasOwn(right, key) ? right[key] : undefined,
+        sale && left.kind ? !!oldValue : oldValue,
+        sale && right.kind ? !!newValue : newValue,
         key,
         names,
         [path, label].filter(Boolean).join(' / '),
@@ -461,8 +466,15 @@ function auditRows(
   return [{ label: path, before: previous, value }]
 }
 
-// 仅打开详情时批量读取快照涉及的用户。列表的操作人和对象沿用该页已有映射。
-function RecordBody(props: { row: Row; audit: boolean; names?: Usernames }) {
+type RecordDetailProps = {
+  row: Row
+  audit: boolean
+  names?: Usernames
+  moduleTitle?: string
+}
+
+// 打开详情时批量读取快照涉及的用户，操作人和时间标签沿用所在列表的口径。
+function RecordBody(props: RecordDetailProps) {
   const { t } = useTranslation()
   const [all, setAll] = useState(false)
   const [raw, setRaw] = useState(false)
@@ -512,7 +524,10 @@ function RecordBody(props: { row: Row; audit: boolean; names?: Usernames }) {
     'Result',
     'RequestID',
   ].map((key) => ({
-    label: fieldLabel(key),
+    label:
+      props.moduleTitle && key === 'CreateTime'
+        ? t('Operation time')
+        : fieldLabel(key),
     value:
       raw && key === 'Object' && !String(row[key]).startsWith('user/')
         ? String(row[key])
@@ -586,28 +601,27 @@ function RecordBody(props: { row: Row; audit: boolean; names?: Usernames }) {
 }
 
 // 运营审计与活动版本共用可滚动详情框，列表只挂载触发按钮。
-export function RecordDetails(props: {
-  row: Row
-  audit: boolean
-  names?: Usernames
-}) {
+export function RecordDetails(props: RecordDetailProps) {
   const { t } = useTranslation()
+  const action = auditAction(String(props.row.Action), !!props.moduleTitle)
+  const title =
+    props.moduleTitle && props.moduleTitle !== action
+      ? `${props.moduleTitle} · ${action}`
+      : action
   return (
     <Dialog>
       <DialogTrigger render={<Button size='sm' variant='outline' />}>
         {t('Details')}
         <span className='sr-only'>
           {props.audit
-            ? ` ${auditAction(String(props.row.Action))} · ${fieldValue('Object', props.row.Object, undefined, props.names)}`
+            ? ` ${title} · ${fieldValue('Object', props.row.Object, undefined, props.names)}`
             : ` ${t('Ops Revision')} ${props.row.Revision}`}
         </span>
       </DialogTrigger>
       <DialogContent className='min-w-0 sm:max-w-xl'>
         <DialogHeader>
           <DialogTitle className='pe-6 wrap-anywhere'>
-            {props.audit
-              ? auditAction(String(props.row.Action))
-              : t('Ops Rule')}
+            {props.audit ? title : t('Ops Rule')}
           </DialogTitle>
         </DialogHeader>
         <div className='max-h-[65dvh] min-w-0 overflow-auto overscroll-contain pe-1 wrap-anywhere'>

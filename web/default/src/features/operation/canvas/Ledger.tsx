@@ -166,6 +166,7 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
       <RecordTable<Log>
         uid={props.uid}
         path='usage'
+        exportScope={{ kind: 'usage' }}
         initial={{ request_id: props.request, task_id: props.task }}
         filters={[
           { key: 'model', title: t('Model name') },
@@ -207,6 +208,7 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
                 {t('Details')}
               </Button>
             ),
+            'sticky',
           ],
         ]}
       />
@@ -340,7 +342,7 @@ export function Accounts(props: {
     member: t('Membership grant'),
     admin: labels.admin,
     upgrade_grant: t('Upgrade grant'),
-    refund: t('Failure refund'),
+    refund: t('Ops refund'),
     debit: t('Generation charge'),
     adjustment: t('Point adjustment'),
     upgrade: t('Upgrade clearance'),
@@ -394,6 +396,7 @@ export function Accounts(props: {
       <RecordTable<Account>
         uid={props.uid}
         path='accounts?with_sources=true'
+        exportScope={{ kind: 'accounts' }}
         initial={
           props.initialUsername
             ? { username: props.initialUsername }
@@ -448,6 +451,10 @@ export function Accounts(props: {
           <RecordTable<Entry>
             uid={props.uid}
             path={`accounts/${selected.row.id}${flows ? '/flows' : '/batches'}`}
+            exportScope={{
+              kind: flows ? 'flows' : 'batches',
+              account_id: selected.row.id,
+            }}
             onFilter={(key, value) => {
               if (key === 'action' || !key) setAction(value)
             }}
@@ -511,6 +518,7 @@ export function Accounts(props: {
                             {t('Usage logs')}
                           </Button>
                         ),
+                      props.canReadUsage ? 'sticky' : undefined,
                     ],
                   ]
                 : [

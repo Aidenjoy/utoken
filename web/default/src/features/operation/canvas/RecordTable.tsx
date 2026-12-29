@@ -12,8 +12,10 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { readBusiness } from '@/lib/operation-client'
+import { cn } from '@/lib/utils'
 
 import { selectClass } from '../lib/schema'
+import { ExportTasks, type ExportScope } from './ExportTasks'
 
 export type Filter = {
   key: string
@@ -21,7 +23,11 @@ export type Filter = {
   choices?: Record<string, string>
   time?: boolean
 }
-export type Column<T> = [string, (row: T, index: number) => ReactNode]
+export type Column<T> = [
+  string,
+  (row: T, index: number) => ReactNode,
+  'sticky'?,
+]
 export type Page<T> = { items: T[]; total: number }
 export const base = '/api/operation/canvas/'
 export const size = 20
@@ -99,11 +105,15 @@ export function Rows<T>(props: {
       <table className='block w-full text-start text-sm tabular-nums @3xl/list:table'>
         <thead className='bg-muted/60 text-muted-foreground text-xs @max-3xl/list:sr-only'>
           <tr>
-            {props.columns.map(([title]) => (
+            {props.columns.map(([title, , sticky]) => (
               <th
                 key={title}
                 scope='col'
-                className='px-3 py-3 text-start font-medium whitespace-nowrap'
+                className={cn(
+                  'px-3 py-3 text-start font-medium whitespace-nowrap',
+                  sticky &&
+                    '@3xl/list:bg-muted @3xl/list:sticky @3xl/list:end-0'
+                )}
               >
                 {title}
               </th>
@@ -116,10 +126,14 @@ export function Rows<T>(props: {
               key={keys[i]}
               className='hover:bg-muted/40 grid gap-2 p-4 @3xl/list:table-row'
             >
-              {props.columns.map(([title, cell]) => (
+              {props.columns.map(([title, cell, sticky]) => (
                 <td
                   key={title}
-                  className='grid grid-cols-[minmax(0,35%)_minmax(0,1fr)] items-baseline gap-3 wrap-anywhere @3xl/list:table-cell @3xl/list:px-3 @3xl/list:py-3'
+                  className={cn(
+                    'grid grid-cols-[minmax(0,35%)_minmax(0,1fr)] items-baseline gap-3 wrap-anywhere @3xl/list:table-cell @3xl/list:px-3 @3xl/list:py-3',
+                    sticky &&
+                      '@3xl/list:bg-card @3xl/list:sticky @3xl/list:end-0'
+                  )}
                 >
                   <span className='text-muted-foreground text-xs @3xl/list:hidden'>
                     {title}
@@ -137,12 +151,13 @@ export function Rows<T>(props: {
   )
 }
 
-// 只按提交的条件查询，按当前页数据决定可见列。筛选和展示共用北京时间。
+// 查询和导出只用已提交的筛选条件，草稿和分页位置不改变导出范围。
 export function RecordTable<T>(props: {
   uid: number
   path: string
   columns: Column<T>[] | ((items: T[]) => Column<T>[])
   filters: Filter[]
+  exportScope?: ExportScope
   empty?: string
   initial?: Record<string, string | undefined>
   actions?: (rows: T[]) => ReactNode
@@ -155,6 +170,7 @@ export function RecordTable<T>(props: {
     props.initial ?? {}
   )
   const [error, setError] = useState(false)
+  const [unapplied, setUnapplied] = useState(false)
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['operation', props.uid, props.path, params, page],
     queryFn: ({ signal }) =>
@@ -173,6 +189,9 @@ export function RecordTable<T>(props: {
     <section className='bg-card min-w-0 overflow-hidden rounded-xl border'>
       <form
         className='flex flex-wrap items-end gap-3 border-b p-4 text-sm max-sm:[&_input]:text-base'
+        onChange={() => {
+          if (props.exportScope) setUnapplied(true)
+        }}
         onSubmit={(e) => {
           e.preventDefault()
           const form = new FormData(e.currentTarget)
@@ -185,9 +204,11 @@ export function RecordTable<T>(props: {
           }
           const invalid =
             Number(values.from ?? values.start_time) >
-            Number(values.until ?? values.end_time)
+              Number(values.until ?? values.end_time) ||
+            (!!values.from && values.from === values.until)
           setError(invalid)
           if (invalid) return
+          setUnapplied(false)
           turn(1)
           apply(values)
           props.onPage?.()
@@ -196,6 +217,7 @@ export function RecordTable<T>(props: {
           turn(1)
           apply(props.initial ?? {})
           setError(false)
+          setUnapplied(false)
           props.onPage?.()
           props.onFilter?.('', '')
         }}
@@ -239,6 +261,21 @@ export function RecordTable<T>(props: {
             {t('Reset')}
           </Button>
         </div>
+        {props.exportScope && (
+          <ExportTasks
+            uid={props.uid}
+            scope={props.exportScope}
+            params={params}
+            disabled={
+              unapplied || error || isLoading || isError || !data?.total
+            }
+          />
+        )}
+        {unapplied && !error && (
+          <p role='status' className='text-muted-foreground w-full'>
+            {t('Apply your filters with Search before exporting.')}
+          </p>
+        )}
         {error && (
           <p role='alert' className='text-destructive w-full'>
             {t('Start time must precede end time.')}

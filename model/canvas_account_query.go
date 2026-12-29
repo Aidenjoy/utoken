@@ -21,7 +21,7 @@ type CanvasAccountView struct {
 	Order       []string       `json:"order"`
 }
 
-// CanvasAccounts 先按用户分页，再批量汇总当页有效余额。WithSources 开启时按同一时点拆分来源。
+// CanvasAccounts 先按用户分页或导出游标取数，再批量汇总有效余额。WithSources 开启时拆分来源。
 func CanvasAccounts(ctx context.Context, q CanvasAdminFilter) (CanvasAdminPage[CanvasAccountView], error) {
 	// 步骤1：先对用户分页，保留尚未建账或没有可用积分的用户。
 	out := CanvasAdminPage[CanvasAccountView]{Items: []CanvasAccountView{}}
@@ -30,7 +30,11 @@ func CanvasAccounts(ctx context.Context, q CanvasAdminFilter) (CanvasAdminPage[C
 	if q.Username != "" {
 		users = users.Where("u.username LIKE ?", "%"+q.Username+"%")
 	}
-	if err := users.Count(&out.Total).Error; err != nil {
+	if q.exportBefore != nil {
+		if *q.exportBefore > 0 {
+			users = users.Where("u.id < ?", *q.exportBefore)
+		}
+	} else if err := users.Count(&out.Total).Error; err != nil {
 		return out, err
 	}
 	var rows []struct {
@@ -135,7 +139,7 @@ type CanvasAccountEntry struct {
 	Paid            string `json:"paid"`
 }
 
-// CanvasAccountEntries 两种视图共用真实发放和用户归属，按批次或分录分页。客户端不能提交 SQL 列名。
+// CanvasAccountEntries 两种视图共用真实发放和用户归属，列表按时间分页，导出按批次或分录主键取数。
 func CanvasAccountEntries(ctx context.Context, uid int, flows bool, q CanvasAdminFilter) (CanvasAdminPage[CanvasAccountEntry], error) {
 	out := CanvasAdminPage[CanvasAccountEntry]{Items: []CanvasAccountEntry{}}
 	db := DB.WithContext(ctx)
@@ -182,7 +186,13 @@ func CanvasAccountEntries(ctx context.Context, uid int, flows bool, q CanvasAdmi
 	if q.Category != "" {
 		query = query.Where("category=?", q.Category)
 	}
-	if err := query.Session(&gorm.Session{}).Count(&out.Total).Error; err != nil {
+	order := createdAt + " DESC,id DESC"
+	if q.exportBefore != nil {
+		order = "id DESC"
+		if *q.exportBefore > 0 {
+			query = query.Where("id < ?", *q.exportBefore)
+		}
+	} else if err := query.Session(&gorm.Session{}).Count(&out.Total).Error; err != nil {
 		return out, err
 	}
 	var result []struct {
@@ -191,7 +201,7 @@ func CanvasAccountEntries(ctx context.Context, uid int, flows bool, q CanvasAdmi
 		Origin, PriceRatio      string
 		PriceCents, PricePoints int64
 	}
-	if err := query.Order(createdAt + " DESC,id DESC").Offset((q.Page - 1) * q.PageSize).Limit(q.PageSize).Scan(&result).Error; err != nil {
+	if err := query.Order(order).Offset((q.Page - 1) * q.PageSize).Limit(q.PageSize).Scan(&result).Error; err != nil {
 		return out, err
 	}
 	for _, r := range result {

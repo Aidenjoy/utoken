@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { validity, yuan } from '@/features/rewards/shop/api'
 import { formatCanvasYuan } from '@/lib/canvas-money'
 
+import { ConfigHistory } from './ConfigHistory'
 import { tierDiscount, yuan as decimalYuan } from './product-form'
 import { PackEditor, PlanEditor } from './ProductEditor'
 import { Rows, Pager, size, type Column } from './RecordTable'
@@ -207,9 +208,9 @@ export function Products(
               {titles[k]}
             </Button>
           ))}
+        <ConfigHistory uid={props.uid} kind={props.kind} />
         {props.writable && (
           <Button
-            className='ms-auto'
             disabled={editing === ''}
             onClick={() => {
               turn(1)

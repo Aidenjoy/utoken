@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // CanvasUsageLogs 仅允许后台读取生成日志，金额和批次均来自同一终态快照。
@@ -157,4 +158,51 @@ func CanvasAccountRead(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, result)
+}
+
+// canvasConfigAuditRow 仅提供配置操作人、时间、动作和已脱敏的变更快照，复用运营审计详情展示。
+type canvasConfigAuditRow struct {
+	ID                 int64 `json:",string"`
+	CreateTime         time.Time
+	ActorID, ActorRole int
+	Action, Object     string
+	Previous, Current  string
+	Result             string
+	RequestID          string
+}
+
+// CanvasConfigAudit 在当前功能的读取权限下分页查看配置历史，不开放超管的全站审计查询。
+func CanvasConfigAudit(c *gin.Context) {
+	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if err != nil || page < 1 || page > 1000000 {
+		canvasError(c, model.ErrPointInput)
+		return
+	}
+
+	// 步骤1：按已鉴权的路由限定实际生效的变更。失败记录和整组价目快照仍由超管查询。
+	db := model.DB.WithContext(c.Request.Context())
+	query := db.Model(&model.OperationAudit{}).Where("deleted = 0 AND result = ?", "success")
+	switch c.FullPath() {
+	case "/api/operation/canvas/benefits/audit":
+		query = query.Where("action = ? AND object = ?", "canvas.benefits", "canvas/benefits")
+	case "/api/operation/canvas/products/audit":
+		kind := c.Query("kind")
+		if kind != "pack" && kind != "plan" {
+			canvasError(c, model.ErrPointInput)
+			return
+		}
+		actions := []string{"canvas.products.add", "canvas.products.edit", "canvas.products.remove", "canvas.products.list", "canvas.products.unlist"}
+		query = query.Where("action IN ? AND object LIKE ?", actions, "canvas/"+kind+"/%")
+	default:
+		canvasError(c, model.ErrCanvasForbidden)
+		return
+	}
+
+	// 步骤2：仅批量解析本页操作者，已注销账号不再返回用户名。
+	data, err := operationPage[canvasConfigAuditRow](query, page, db)
+	if err != nil {
+		canvasError(c, err)
+		return
+	}
+	common.ApiSuccess(c, data)
 }

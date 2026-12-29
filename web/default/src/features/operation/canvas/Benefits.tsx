@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useBlocker } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 
 import type { OperationRow } from '../OperationDialog'
+import { ConfigHistory } from './ConfigHistory'
 import { Field } from './Fields'
 import { benefits, type EditorProps, qrLink } from './schema'
 
@@ -37,6 +38,7 @@ function Preview(props: { url: string }) {
 // 注册礼、每日首登和客服同组发布，关闭开关仍保留金额和期限。
 export function Benefits(props: EditorProps<'benefits'>) {
   const { t } = useTranslation()
+  const hintId = useId()
   const {
     register,
     control,
@@ -144,25 +146,26 @@ export function Benefits(props: EditorProps<'benefits'>) {
     props.confirm(next, { rows, description: notes.join(' ') })
   })
   return (
-    <form noValidate onSubmit={submit}>
+    <form noValidate onSubmit={submit} className='divide-y'>
+      <header className='flex flex-wrap items-center gap-2 p-4 @xl:px-5'>
+        <h2 className='font-semibold'>{t('Gifts and support')}</h2>
+        <span className='text-muted-foreground text-xs'>
+          v{props.data.revision}
+        </span>
+        <ConfigHistory uid={props.uid} kind='benefits' />
+        <Button
+          className='max-sm:min-h-11'
+          size='lg'
+          type='submit'
+          disabled={!props.writable || !isDirty}
+        >
+          {t('Save changes')}
+        </Button>
+      </header>
       <fieldset
         disabled={!props.writable}
         className='min-w-0 divide-y wrap-anywhere'
       >
-        <header className='flex flex-wrap items-center gap-2 p-4 @xl:px-5'>
-          <h2 className='font-semibold'>{t('Gifts and support')}</h2>
-          <span className='text-muted-foreground text-xs'>
-            v{props.data.revision}
-          </span>
-          <Button
-            className='ms-auto max-sm:min-h-11'
-            size='lg'
-            type='submit'
-            disabled={!isDirty}
-          >
-            {t('Save changes')}
-          </Button>
-        </header>
         {gifts.map(({ kind, title, points }) => {
           const key = `${kind}_points` as const
           return (
@@ -176,19 +179,32 @@ export function Benefits(props: EditorProps<'benefits'>) {
                     render={({ field }) => (
                       <Switch
                         aria-label={title}
+                        aria-describedby={`${hintId}-${kind}`}
                         checked={field.value}
                         onCheckedChange={field.onChange}
                       />
                     )}
                   />
                 </div>
-                <p className='text-muted-foreground text-sm leading-relaxed'>
-                  {kind === 'register'
-                    ? t('Granted once per new account.')
-                    : t(
-                        'Granted on first sign-in each day. Expires at midnight Beijing time.'
+                <div
+                  id={`${hintId}-${kind}`}
+                  className='text-muted-foreground space-y-1.5 text-sm leading-relaxed'
+                >
+                  <p>
+                    {kind === 'register'
+                      ? t('Granted once per new account.')
+                      : t(
+                          'Granted on first sign-in each day. Expires at midnight Beijing time.'
+                        )}
+                  </p>
+                  {kind === 'login' && (
+                    <p>
+                      {t(
+                        'This gift is independent of daily login campaigns. Users can receive both rewards.'
                       )}
-                </p>
+                    </p>
+                  )}
+                </div>
               </div>
               <div className={grid}>
                 <Field

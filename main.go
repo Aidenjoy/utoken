@@ -67,6 +67,13 @@ func main() {
 	if err := startCreativeWorkers(); err != nil {
 		common.FatalLog(err)
 	}
+	// 取得执行器租约后再接管遗留任务，退出时须先停止写入私有文件。
+	exportCtx, stopExports := context.WithCancel(context.Background())
+	exportsDone := make(chan struct{})
+	go func() {
+		defer close(exportsDone)
+		service.RunCanvasExports(exportCtx)
+	}()
 
 	// Initialize HTTP server
 	server := gin.New()
@@ -131,11 +138,17 @@ func main() {
 	shutdownTimeout := time.Duration(common.GetEnvOrDefault("SHUTDOWN_TIMEOUT_SECONDS", 120)) * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
+	stopExports()
 	if err := srv.Shutdown(ctx); err != nil {
 		common.SysError(fmt.Sprintf("server forced to shutdown: %v", err))
 	}
-	// 主动释放执行器租约，让替代实例无需等待 TTL 即可接管并恢复队列。
-	ReleaseCreativeLease()
+	// 旧进程仍在写文件时不能提前交接。若超时退出，替代实例按原有机制等待租约到期。
+	select {
+	case <-exportsDone:
+		ReleaseCreativeLease()
+	case <-ctx.Done():
+		common.SysError("shutdown deadline reached before executor lease handoff")
+	}
 	common.SysLog("server exited")
 }
 
@@ -221,6 +234,8 @@ func InitResources() error {
 	} else {
 		if err := model.InitCanvasMembership(); err != nil {
 			common.SysError("canvas membership unavailable: " + err.Error())
+		} else if err := model.InitCanvasExports(); err != nil {
+			common.SysError("canvas exports unavailable: " + err.Error())
 		}
 		service.StartOperations()
 		service.StartBilling()

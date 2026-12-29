@@ -73,7 +73,7 @@ func canvasDecimalValue(s string) *big.Rat {
 	return v
 }
 
-// reverseCanvasRefund 逆序分配应退差额，返回保留和退回的明细。keepOne 仅在正金额文本结算时保留整单最后一分。
+// reverseCanvasRefund 逆序分配应退差额，返回保留和退回的明细。keepOne 为正金额文本或测试额度保留最后一分。
 func reverseCanvasRefund(parts []CanvasPortion, difference *big.Rat, keepOne bool) ([]CanvasPortion, []CanvasPortion) {
 	kept := slices.Clone(parts)
 	var refunds []CanvasPortion
@@ -197,7 +197,9 @@ func (r CompatRequest) settleCanvas(tx *gorm.DB, success bool, actual ...*Canvas
 			diff = canvasDecimalValue(t.Estimate.Amount)
 			rec.Action = "refund"
 		}
-		keepOne := success && t.TextMinimum && finalAmount.Sign() > 0
+		// 与预扣的最小单位一致，退差舍入不能让仍有正金额的测试消费变成零积分。
+		testFirst := len(parts) > 0 && parts[0].PointSource == "test"
+		keepOne := success && finalAmount.Sign() > 0 && (t.TextMinimum || testFirst)
 		kept, returns := reverseCanvasRefund(parts, diff, keepOne)
 		for _, part := range returns {
 			if err := account.returnCanvasPortion(tx, debit, part, now); err != nil {
@@ -352,6 +354,8 @@ type CanvasAdminFilter struct {
 	Action      string `form:"action"`
 	Email       string `form:"email"`
 	WithSources bool   `form:"with_sources"`
+	// 仅导出使用游标。首批为 0，不给不同宽度的用户主键传入 64 位上界。
+	exportBefore *int64
 }
 
 // Valid 检查后台页面参数，避免偏移量溢出。
@@ -365,7 +369,7 @@ type CanvasAdminPage[T any] struct {
 	Total int64 `json:"total"`
 }
 
-// ListCanvasUsage 按后台条件分页查询，旧快照仅在返回时补齐来源，不修改存量日志。
+// ListCanvasUsage 按后台条件分页查询，导出时按主键分批读取。旧快照仅在返回时补齐来源。
 func ListCanvasUsage(ctx context.Context, q CanvasAdminFilter) (CanvasAdminPage[CanvasUsageView], error) {
 	out := CanvasAdminPage[CanvasUsageView]{Items: []CanvasUsageView{}}
 	db := DB.WithContext(ctx).Model(&CanvasUsageLog{}).Where("deleted=0")
@@ -386,15 +390,24 @@ func ListCanvasUsage(ctx context.Context, q CanvasAdminFilter) (CanvasAdminPage[
 	if q.Until > 0 {
 		db = db.Where("create_time<?", time.Unix(q.Until, 0).UTC())
 	}
-	if err := db.Count(&out.Total).Error; err != nil {
+	order := "create_time DESC,id DESC"
+	if q.exportBefore != nil {
+		order = "id DESC"
+		if *q.exportBefore > 0 {
+			db = db.Where("id < ?", *q.exportBefore)
+		}
+	} else if err := db.Count(&out.Total).Error; err != nil {
 		return out, err
 	}
 	var rows []CanvasUsageLog
-	if err := db.Order("create_time DESC,id DESC").Offset((q.Page - 1) * q.PageSize).Limit(q.PageSize).Find(&rows).Error; err != nil {
+	if err := db.Order(order).Offset((q.Page - 1) * q.PageSize).Limit(q.PageSize).Find(&rows).Error; err != nil {
 		return out, err
 	}
 	for _, row := range rows {
 		view := row.Snapshot.Data
+		if q.exportBefore != nil {
+			view.ID = strconv.FormatInt(row.ID, 10)
+		}
 		if view.PointSource == "" {
 			view.resolvePointSource()
 		}

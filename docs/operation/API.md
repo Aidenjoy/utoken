@@ -31,6 +31,13 @@
 ## 二期补充（优先于一期示例）
 运营写请求必须携带同源 Session、Content-Type application/json、X-Operation: 1。管理命令用 RequestID（1 至 60 位字母数字、下划线或短横线）。活动编辑和状态操作带 ID（字符串）、Revision（整数）。管理端重复请求号将回滚，冲突先重新读取。人工调账必须提供 confirm=true，同一次调账重试复用原 request_key。旧客户端仍可传 Reason（人工调账为 reason，最多 500 字节）。省略原因不影响权限、确认、版本及核账凭证校验。
 
+### 画布积分导出与配置记录
+
+- 导出路径为 `/api/operation/canvas/exports/:kind`，类型为 `accounts`、`batches`、`flows` 或 `usage`。要求对应列表的读取权限，写请求沿用同源 JSON 和 `X-Operation: 1`。
+- `POST` 创建异步 CSV 任务，查询参数沿用列表筛选，导出全部匹配记录。批次、流水须传 `account_id`。同一人同类型同时只允许一个未结束任务。
+- `GET` 分页查询本人的同类任务。路径追加 `/:id/download` 后用 `GET` 下载完成后 24 小时内的文件，追加 `/:id/delete` 后用 `POST` 删除已结束任务。服务进程须能写入 `data/canvas-exports`，多实例需共享此目录。
+- `GET /api/operation/canvas/benefits/audit` 查询赠送与客服记录。`GET /api/operation/canvas/products/audit` 用 `kind=pack` 查询积分超市商品，`kind=plan` 查询会员套餐。按对应配置读取权限返回成功变更，`page` 从 1 开始。失败及历史整组配置记录由超管在全局审计中查询。
+
 ### 审计
 
 - 超管通过 `GET /api/operation/admin/audit` 分页查询，`q` 匹配操作人 ID、动作码、操作对象或请求号，`result` 可选 `success` 或 `failed`。按 ID 倒序，每页 50 条。

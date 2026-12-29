@@ -74,6 +74,8 @@ func (ids operationUserIDs) collectRecord(record any) {
 		ids.add(row.UserID)
 	case model.ActivityVersion:
 		ids.addCreator(row.CreateBy)
+	case canvasConfigAuditRow:
+		ids.add(row.ActorID)
 	case model.OperationAudit:
 		ids.add(row.ActorID)
 		if raw, ok := strings.CutPrefix(row.Object, "user/"); ok {
