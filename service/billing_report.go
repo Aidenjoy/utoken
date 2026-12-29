@@ -13,18 +13,22 @@ import (
 	"github.com/QuantumNous/new-api/setting/billing_report_setting"
 )
 
-// 月度账单邮件：每月按自然月（配置时区）把账期内全部使用日志导出为一份 Excel
-// 附件（.xlsx，列口径与使用日志页/异步导出对齐），正文按日志类型汇总原价、费用、
-// 渠道应收、渠道实收，发送给财务收件人。通过系统任务框架执行：任务行即发送历史，
-// active_key 去重避免并发重复触发；同一账期已成功发送过则跳过（除非显式重发）。
+// 月度账单邮件：每月按自然月（配置时区）把账期内消耗类型日志导出为一份 Excel
+// 附件（.xlsx，列口径与使用日志页/异步导出对齐），正文按日志类型汇总费用、
+// 渠道实收与利润（费用 − 渠道实收），发送给财务收件人。通过系统任务框架执行：
+// 任务行即发送历史，active_key 去重避免并发重复触发；同一账期已成功发送过则跳过
+// （除非显式重发）。
 
 const (
 	BillingReportTriggerSchedule = "schedule"
 	BillingReportTriggerManual   = "manual"
 )
 
-// sendBillingReportEmail 是测试替身：默认走真实 SMTP 附件发送。
-var sendBillingReportEmail = common.SendEmailWithAttachments
+// sendBillingReportEmail 是测试替身：默认走真实 SMTP 附件发送；发件人显示名固定为
+// 云大师（不随站点 SystemName 变化）。
+var sendBillingReportEmail = func(subject, receiver, content string, attachments []common.EmailAttachment) error {
+	return common.SendEmailWithSenderName(billingReportBrand, subject, receiver, content, attachments)
+}
 
 // billingReportRetryDelays 是 SMTP 投递失败后的重试间隔；第一条为首次尝试前的等待。
 var billingReportRetryDelays = []time.Duration{0, 2 * time.Second, 5 * time.Second}
@@ -226,51 +230,51 @@ func billingReportMonthTitle(label string, loc *time.Location) string {
 	return label
 }
 
-// billingReportSubject 邮件主题：<站点名>月度账单<年份><月份>，如「云大师月度账单2025年1月」。
+// billingReportBrand 账单标题固定前缀（不随站点 SystemName 变化，避免出现
+// 默认的「New API」）。
+const billingReportBrand = "云大师"
+
+// billingReportSubject 邮件主题：月度账单<年份><月份>，如「云大师月度账单2025年1月」。
 func billingReportSubject(label string, loc *time.Location) string {
-	return fmt.Sprintf("%s月度账单%s", common.SystemName, billingReportMonthTitle(label, loc))
+	return fmt.Sprintf("%s月度账单%s", billingReportBrand, billingReportMonthTitle(label, loc))
 }
 
 func renderBillingReportHTML(label string, start, end time.Time, stats []BillingReportTypeStat, loc *time.Location) string {
 	monthTitle := billingReportMonthTitle(label, loc)
-	name := html.EscapeString(common.SystemName)
 	zone := loc.String()
 	periodStart := start.Format("2006-01-02 15:04:05")
 	periodEnd := end.Add(-time.Second).Format("2006-01-02 15:04:05")
 
 	var builder strings.Builder
 	builder.WriteString(`<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;font-size:14px;color:#1f2937;line-height:1.6">`)
-	builder.WriteString(fmt.Sprintf(`<h2 style="margin:0 0 8px;font-size:18px">%s月度账单（%s）</h2>`, name, html.EscapeString(monthTitle)))
+	builder.WriteString(fmt.Sprintf(`<h2 style="margin:0 0 8px;font-size:18px">%s月度账单（%s）</h2>`, billingReportBrand, html.EscapeString(monthTitle)))
 	builder.WriteString(fmt.Sprintf(`<p style="margin:0 0 16px;color:#4b5563">统计区间：%s ~ %s（%s）</p>`, periodStart, periodEnd, html.EscapeString(zone)))
 	builder.WriteString(buildBillingReportTypeTable(stats))
-	builder.WriteString(fmt.Sprintf(`<p style="margin:16px 0 0;color:#4b5563">明细见附件：usage-logs-%s.xlsx（账期内全部使用日志，按时间、类型、用户逐条列出，并含原价、折扣、费用、渠道官方价、渠道折扣、渠道应收、优惠状态、渠道实收、利润）。</p>`, label))
+	builder.WriteString(fmt.Sprintf(`<p style="margin:16px 0 0;color:#4b5563">明细见附件：usage-logs-%s.xlsx（账期内全部消耗类型日志，按时间、类型、用户逐条列出，并含原价、折扣、费用、渠道官方价、渠道折扣、渠道应收、优惠状态、渠道实收、利润）。用户实际支付费用=原价×折扣，渠道应收=渠道官方价×渠道折扣，渠道应收根据优惠情况得到渠道实收，利润=费用-渠道实收。</p>`, label))
 	builder.WriteString(`</div>`)
 	return builder.String()
 }
 
-// buildBillingReportTypeTable 邮件正文的类型汇总表：每个使用日志类型的原价、费用、
-// 渠道应收、渠道实收，末尾附合计行；金额统一按人民币（¥）格式化。
+// buildBillingReportTypeTable 邮件正文的类型汇总表：每个使用日志类型的费用、
+// 渠道实收与利润（费用 − 渠道实收），末尾附合计行；金额统一按人民币（¥）格式化。
 func buildBillingReportTypeTable(stats []BillingReportTypeStat) string {
 	amount := func(quota int64) string { return billingReportFormatQuota(quota) }
 	cell := `<td style="padding:4px 10px;text-align:right">%s</td>`
 	var builder strings.Builder
-	builder.WriteString(`<h3 style="margin:16px 0 8px;font-size:15px">使用日志类型汇总</h3>`)
 	builder.WriteString(`<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;border-color:#d1d5db;font-size:13px;min-width:520px">`)
-	builder.WriteString(`<tr style="background:#f9fafb"><th style="padding:4px 10px;text-align:left">类型</th><th style="padding:4px 10px;text-align:right">日志条数</th><th style="padding:4px 10px;text-align:right">原价</th><th style="padding:4px 10px;text-align:right">费用</th><th style="padding:4px 10px;text-align:right">渠道应收</th><th style="padding:4px 10px;text-align:right">渠道实收</th></tr>`)
+	builder.WriteString(`<tr style="background:#f9fafb"><th style="padding:4px 10px;text-align:left">类型</th><th style="padding:4px 10px;text-align:right">日志条数</th><th style="padding:4px 10px;text-align:right">费用</th><th style="padding:4px 10px;text-align:right">渠道实收</th><th style="padding:4px 10px;text-align:right">利润</th></tr>`)
 	for _, stat := range stats {
 		builder.WriteString(fmt.Sprintf(`<tr><td style="padding:4px 10px">%s</td><td style="padding:4px 10px;text-align:right">%d</td>`, html.EscapeString(stat.Label), stat.Count))
-		builder.WriteString(fmt.Sprintf(cell, html.EscapeString(amount(stat.OriginalQuota))))
 		builder.WriteString(fmt.Sprintf(cell, html.EscapeString(amount(stat.CostQuota))))
-		builder.WriteString(fmt.Sprintf(cell, html.EscapeString(amount(stat.ReceivableQuota))))
 		builder.WriteString(fmt.Sprintf(cell, html.EscapeString(amount(stat.PaidQuota))))
+		builder.WriteString(fmt.Sprintf(cell, html.EscapeString(amount(stat.ProfitQuota))))
 		builder.WriteString(`</tr>`)
 	}
 	total := billingReportUsageTotal(stats)
 	builder.WriteString(fmt.Sprintf(`<tr style="background:#f9fafb;font-weight:600"><td style="padding:4px 10px">%s</td><td style="padding:4px 10px;text-align:right">%d</td>`, html.EscapeString(total.Label), total.Count))
-	builder.WriteString(fmt.Sprintf(cell, html.EscapeString(amount(total.OriginalQuota))))
 	builder.WriteString(fmt.Sprintf(cell, html.EscapeString(amount(total.CostQuota))))
-	builder.WriteString(fmt.Sprintf(cell, html.EscapeString(amount(total.ReceivableQuota))))
 	builder.WriteString(fmt.Sprintf(cell, html.EscapeString(amount(total.PaidQuota))))
+	builder.WriteString(fmt.Sprintf(cell, html.EscapeString(amount(total.ProfitQuota))))
 	builder.WriteString(`</tr></table>`)
 	return builder.String()
 }

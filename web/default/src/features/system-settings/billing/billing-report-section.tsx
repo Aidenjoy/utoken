@@ -111,7 +111,7 @@ function taskStatusLabel(status: BillingReportTask['status']): string {
 /**
  * 月度账单邮件设置：收件人、发送日/时间/时区，以及手动发送入口。
  * 后端每月按自然月把账期内全部使用日志导出为 Excel 附件，正文按日志类型汇总
- * 原价、费用、渠道应收、渠道实收，发给财务收件人。
+ * 费用、渠道实收与利润（费用 − 渠道实收），发给财务收件人。
  */
 export function BillingReportSection(props: {
   defaultValues: BillingReportDefaults
@@ -255,7 +255,7 @@ export function BillingReportSection(props: {
                     </FormLabel>
                     <FormDescription>
                       {t(
-                        'On the configured day each month, email the previous month billing CSV files to the finance recipients'
+                        'On the configured day each month, email the previous month usage logs Excel file and type summary to the finance recipients'
                       )}
                     </FormDescription>
                   </SettingsSwitchContent>

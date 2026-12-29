@@ -108,6 +108,7 @@ export type BillingReportTypeStat = {
   cost_quota: number
   receivable_quota: number
   paid_quota: number
+  profit_quota: number
 }
 
 export type BillingReportTaskResult = {

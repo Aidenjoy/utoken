@@ -16,10 +16,11 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-// 月度账单使用日志附件与按类型汇总：账期内全部使用日志（不限类型）导出为
-// Excel（.xlsx，逐条列出时间、类型、用户、原价、折扣、费用、渠道官方价、
-// 渠道折扣、渠道应收、渠道实收、利润与优惠状态），同一遍扫描同时累计每个
-// 日志类型的原价、费用、渠道应收、渠道实收，供邮件正文表格使用。
+// 月度账单使用日志附件与按类型汇总：账期内的消耗类型日志（logs.type =
+// LogTypeConsume，不含充值/退款/登录等其他类型）导出为 Excel（.xlsx，逐条列出
+// 时间、类型、用户、原价、折扣、费用、渠道官方价、渠道折扣、渠道应收、渠道实收、
+// 利润与优惠状态），同一遍扫描同时累计每个日志类型的费用、渠道实收与利润，供
+// 邮件正文表格使用。
 //
 // 金额口径（与使用日志页、异步导出一致）：
 //   - 费用：logs.quota，退款行取负冲销（订阅抵扣行 quota=0，费用为 0）；
@@ -48,6 +49,8 @@ type BillingReportTypeStat struct {
 	CostQuota       int64  `json:"cost_quota"`
 	ReceivableQuota int64  `json:"receivable_quota"`
 	PaidQuota       int64  `json:"paid_quota"`
+	// ProfitQuota 利润 = 费用 − 渠道实收，仅计有渠道快照的计费行（与附件「利润」列同口径）。
+	ProfitQuota int64 `json:"profit_quota"`
 }
 
 // usageLogTypeLabel 使用日志类型中文名（与前端使用日志页类型筛选文案一致）。
@@ -275,6 +278,11 @@ func (a *billingReportUsageAccumulator) add(record usageLogExportRecord) {
 		stat.PaidQuota += int64(record.paid)
 		a.total.ReceivableQuota += int64(record.receivable)
 		a.total.PaidQuota += int64(record.paid)
+		if usageLogBillingType(log) {
+			profit := int64(record.costQuota - record.paid)
+			stat.ProfitQuota += profit
+			a.total.ProfitQuota += profit
+		}
 	}
 }
 
@@ -299,9 +307,9 @@ func (a *billingReportUsageAccumulator) stats() []BillingReportTypeStat {
 	return result
 }
 
-// buildBillingReportUsageWorkbook 扫描账期内全部使用日志（所有类型），生成 Excel
-// 附件字节与按类型汇总。分批扫描（500 行/批 + 批间 50ms）与异步导出口径一致，
-// 流式写入 StreamWriter；行数超过上限时报错，避免大账期拖垮任务与邮件网关。
+// buildBillingReportUsageWorkbook 扫描账期内的消耗类型日志（仅 LogTypeConsume），
+// 生成 Excel 附件字节与按类型汇总。分批扫描（500 行/批 + 批间 50ms）与异步导出
+// 口径一致，流式写入 StreamWriter；行数超过上限时报错，避免大账期拖垮任务与邮件网关。
 func buildBillingReportUsageWorkbook(ctx context.Context, start, end time.Time, loc *time.Location) ([]byte, []BillingReportTypeStat, int, error) {
 	file := excelize.NewFile()
 	defer func() { _ = file.Close() }()
@@ -357,6 +365,7 @@ func buildBillingReportUsageWorkbook(ctx context.Context, start, end time.Time, 
 	}
 
 	filter := model.LogListFilter{
+		LogType:        model.LogTypeConsume,
 		StartTimestamp: start.Unix(),
 		EndTimestamp:   end.Unix() - 1,
 	}
@@ -418,6 +427,7 @@ func billingReportUsageTotal(stats []BillingReportTypeStat) BillingReportTypeSta
 		total.CostQuota += stat.CostQuota
 		total.ReceivableQuota += stat.ReceivableQuota
 		total.PaidQuota += stat.PaidQuota
+		total.ProfitQuota += stat.ProfitQuota
 	}
 	return total
 }

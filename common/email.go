@@ -122,17 +122,27 @@ func buildAttachmentPart(attachment EmailAttachment, boundary string) string {
 		boundary, contentType, disposition, encodeBase64Lines(attachment.Data))
 }
 
-func buildMultipartEmail(receiver, encodedSubject, messageID string, content string, attachments []EmailAttachment) []byte {
+// formatFromHeader 生成 From 头：显示名去 CR/LF 防注入，非 ASCII 名称按 RFC 2047
+// 编码，保证「云大师」等中文发件人名称在各类邮件客户端正常显示。
+func formatFromHeader(fromName string) string {
+	name := strings.TrimSpace(sanitizeHeaderValue(fromName))
+	if name == "" {
+		name = SystemName
+	}
+	return fmt.Sprintf("%s <%s>", mime.QEncoding.Encode("utf-8", name), SMTPFrom)
+}
+
+func buildMultipartEmail(senderName, receiver, encodedSubject, messageID string, content string, attachments []EmailAttachment) []byte {
 	boundary := "newapi-" + GetRandomString(24)
 	var builder strings.Builder
 	builder.WriteString(fmt.Sprintf("To: %s\r\n"+
-		"From: %s <%s>\r\n"+
+		"From: %s\r\n"+
 		"Subject: %s\r\n"+
 		"Date: %s\r\n"+
 		"Message-ID: %s\r\n"+
 		"MIME-Version: 1.0\r\n"+
 		"Content-Type: multipart/mixed; boundary=\"%s\"\r\n\r\n",
-		sanitizeHeaderValue(receiver), SystemName, SMTPFrom, encodedSubject,
+		sanitizeHeaderValue(receiver), formatFromHeader(senderName), encodedSubject,
 		time.Now().Format(time.RFC1123Z), messageID, boundary))
 	builder.WriteString(fmt.Sprintf("--%s\r\n"+
 		"Content-Type: text/html; charset=UTF-8\r\n"+
@@ -153,6 +163,13 @@ func SendEmail(subject string, receiver string, content string) error {
 // SendEmailWithAttachments 发送 HTML 正文并携带附件（multipart/mixed）。
 // 无附件时保持与历史一致的单一 text/html 报文，避免影响既有收件端行为。
 func SendEmailWithAttachments(subject string, receiver string, content string, attachments []EmailAttachment) error {
+	return SendEmailWithSenderName(SystemName, subject, receiver, content, attachments)
+}
+
+// SendEmailWithSenderName 同 SendEmailWithAttachments，但显式指定发件人显示名
+// （如月度账单固定使用「云大师」，不随站点 SystemName 变化）；显示名留空时回退
+// SystemName。
+func SendEmailWithSenderName(senderName string, subject string, receiver string, content string, attachments []EmailAttachment) error {
 	if SMTPFrom == "" { // for compatibility
 		SMTPFrom = SMTPAccount
 	}
@@ -167,14 +184,14 @@ func SendEmailWithAttachments(subject string, receiver string, content string, a
 	var mail []byte
 	if len(attachments) == 0 {
 		mail = []byte(fmt.Sprintf("To: %s\r\n"+
-			"From: %s <%s>\r\n"+
+			"From: %s\r\n"+
 			"Subject: %s\r\n"+
 			"Date: %s\r\n"+
 			"Message-ID: %s\r\n"+ // 添加 Message-ID 头
 			"Content-Type: text/html; charset=UTF-8\r\n\r\n%s\r\n",
-			sanitizeHeaderValue(receiver), SystemName, SMTPFrom, encodedSubject, time.Now().Format(time.RFC1123Z), id, content))
+			sanitizeHeaderValue(receiver), formatFromHeader(senderName), encodedSubject, time.Now().Format(time.RFC1123Z), id, content))
 	} else {
-		mail = buildMultipartEmail(receiver, encodedSubject, id, content, attachments)
+		mail = buildMultipartEmail(senderName, receiver, encodedSubject, id, content, attachments)
 	}
 	auth := getSMTPAuth()
 	addr := fmt.Sprintf("%s:%d", SMTPServer, SMTPPort)

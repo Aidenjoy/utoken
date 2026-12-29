@@ -293,49 +293,49 @@ func TestSendBillingReportGeneratesAttachmentsAndDeduplicates(t *testing.T) {
 	assert.Equal(t, startUnix, result.PeriodStart)
 	assert.Equal(t, endUnix-1, result.PeriodEnd)
 	assert.Equal(t, []string{"finance@example.com", "billing@example.com"}, result.Recipients)
-	assert.Equal(t, 7, result.LogCount, "账期内全部类型日志共 7 条")
+	assert.Equal(t, 5, result.LogCount, "只导出账期内消耗类型日志 5 条（退款/登录不包含）")
 	assert.True(t, result.Sent)
 	assert.Empty(t, result.Skipped)
 
-	require.Len(t, result.TypeStats, 3, "消耗/退款/登录三种类型，按类型值升序")
-	consumeStat, refundStat, loginStat := result.TypeStats[0], result.TypeStats[1], result.TypeStats[2]
+	require.Len(t, result.TypeStats, 1, "仅消耗一种类型")
+	consumeStat := result.TypeStats[0]
 	assert.Equal(t, "消耗", consumeStat.Label)
 	assert.Equal(t, 5, consumeStat.Count)
 	assert.Equal(t, int64(17700), consumeStat.OriginalQuota, "12000+0(订阅不计)+3000+2000+700")
 	assert.Equal(t, int64(15700), consumeStat.CostQuota, "10000+0+3000+2000+700")
 	assert.Equal(t, int64(5300), consumeStat.ReceivableQuota, "5000+300（历史行应收回退实收）")
 	assert.Equal(t, int64(4300), consumeStat.PaidQuota, "4000+300")
-	assert.Equal(t, "退款", refundStat.Label)
-	assert.Equal(t, 1, refundStat.Count)
-	assert.Equal(t, int64(-12000), refundStat.OriginalQuota)
-	assert.Equal(t, int64(-10000), refundStat.CostQuota)
-	assert.Equal(t, int64(-5000), refundStat.ReceivableQuota)
-	assert.Equal(t, int64(-4000), refundStat.PaidQuota)
-	assert.Equal(t, "登录", loginStat.Label)
-	assert.Equal(t, 1, loginStat.Count)
-	assert.Zero(t, loginStat.OriginalQuota)
-	assert.Zero(t, loginStat.CostQuota)
-	assert.Zero(t, loginStat.ReceivableQuota)
-	assert.Zero(t, loginStat.PaidQuota)
+	assert.Equal(t, int64(6400), consumeStat.ProfitQuota, "(10000-4000)+(700-300)，仅计有快照计费行")
 
 	require.Len(t, *sent, 1)
 	mail := (*sent)[0]
 	assert.Equal(t, "finance@example.com; billing@example.com", mail.receiver)
-	assert.Equal(t, "New API月度账单2025年1月", mail.subject)
-	assert.Contains(t, mail.content, "使用日志类型汇总")
-	assert.Contains(t, mail.content, "¥0.03540000", "消耗原价合计 17700 quota")
+	assert.Equal(t, "云大师月度账单2025年1月", mail.subject)
+	assert.Contains(t, mail.content, "云大师月度账单（2025年1月）")
+	assert.NotContains(t, mail.content, "New API", "账单标题固定为云大师，不随站点名变化")
+	assert.NotContains(t, mail.content, "使用日志类型汇总", "正文不再展示汇总小标题")
+	assert.Contains(t, mail.content, ">费用</th>")
+	assert.Contains(t, mail.content, ">渠道实收</th>")
+	assert.Contains(t, mail.content, ">利润</th>")
+	assert.NotContains(t, mail.content, ">原价</th>", "正文只汇总费用、渠道实收与利润")
+	assert.NotContains(t, mail.content, ">渠道应收</th>")
 	assert.Contains(t, mail.content, "¥0.03140000", "消耗费用合计 15700 quota")
-	assert.Contains(t, mail.content, "¥0.01060000", "消耗渠道应收合计 5300 quota")
 	assert.Contains(t, mail.content, "¥0.00860000", "消耗渠道实收合计 4300 quota")
-	assert.Contains(t, mail.content, "¥0.01140000", "合计原价/费用 5700 quota")
+	assert.Contains(t, mail.content, "¥0.01280000", "消耗利润合计 6400 quota")
+	assert.NotContains(t, mail.content, "退款", "正文只汇总消耗类型")
+	assert.NotContains(t, mail.content, "登录", "正文只汇总消耗类型")
+	assert.NotContains(t, mail.content, "¥0.03540000", "正文不再汇总原价")
+	assert.NotContains(t, mail.content, "¥0.01060000", "正文不再汇总渠道应收")
 	assert.Contains(t, mail.content, "usage-logs-2025-01.xlsx")
+	assert.Contains(t, mail.content, "账期内全部消耗类型日志")
+	assert.Contains(t, mail.content, "用户实际支付费用=原价×折扣，渠道应收=渠道官方价×渠道折扣，渠道应收根据优惠情况得到渠道实收，利润=费用-渠道实收")
 	require.Len(t, mail.attachments, 1)
 
 	attachment := mail.attachments[0]
 	assert.Equal(t, "usage-logs-2025-01.xlsx", attachment.Filename)
 	assert.Equal(t, billingReportXLSXContentType, attachment.ContentType)
 	rows := readBillingReportXLSX(t, attachment.Data)
-	require.Len(t, rows, 8, "表头 + 账期内 7 条日志（账期外两条不得导出）")
+	require.Len(t, rows, 6, "表头 + 账期内 5 条消耗日志（退款/登录/账期外行不得导出）")
 	assert.Equal(t, []string{
 		"时间", "类型", "用户",
 		"原价(¥)", "折扣", "费用(¥)", "渠道官方价(¥)", "渠道折扣",
@@ -366,13 +366,12 @@ func TestSendBillingReportGeneratesAttachmentsAndDeduplicates(t *testing.T) {
 	assert.Contains(t, in[9], "余额抵扣")
 	assert.Equal(t, []string{"0.00800000", "0.01200000"}, in[10:12])
 
-	// 退款行：原价/费用/快照金额均取负，利润=费用−实收（-10000−(-4000)）。
-	refund := byTime[timeKey(2)]
-	require.NotNil(t, refund)
-	assert.Equal(t, "退款", refund[1])
-	assert.Equal(t, []string{"-0.02400000", "80%", "-0.02000000", "-0.01200000", "80%", "-0.01000000"}, refund[3:9])
-	assert.Contains(t, refund[9], "余额回补")
-	assert.Equal(t, []string{"-0.00800000", "-0.01200000"}, refund[10:12])
+	// 退款行与登录行不属于消耗类型，附件中不得出现。
+	assert.NotContains(t, byTime, timeKey(2), "退款日志不导出")
+	assert.NotContains(t, byTime, timeKey(7), "登录日志不导出")
+	for _, row := range rows[1:] {
+		assert.Equal(t, "消耗", row[1], "附件只包含消耗类型日志")
+	}
 
 	// 订阅行：原价与折扣留空，费用为 0，无快照列留空、优惠状态 —。
 	sub := byTime[timeKey(3)]
@@ -409,14 +408,6 @@ func TestSendBillingReportGeneratesAttachmentsAndDeduplicates(t *testing.T) {
 	assert.Equal(t, []string{"0.00140000", "100%", "0.00140000", "", "", "0.00060000"}, legacy[3:9])
 	assert.Equal(t, "无", legacy[9])
 	assert.Equal(t, []string{"0.00060000", "0.00080000"}, legacy[10:12])
-
-	// 登录行：原价/折扣/费用/渠道列留空。
-	login := byTime[timeKey(7)]
-	require.NotNil(t, login)
-	assert.Equal(t, "登录", login[1])
-	assert.Equal(t, []string{"", "", "", "", "", ""}, login[3:9])
-	assert.Equal(t, "—", login[9])
-	assert.Equal(t, []string{"", ""}, login[10:12])
 
 	// 同账期再次触发（未勾选重发）应跳过且不再发信。
 	skippedTask := claimAndRunBillingReportTask(t, BillingReportPayload{
@@ -530,27 +521,37 @@ func TestRenderBillingReportHTMLIncludesSummary(t *testing.T) {
 	t.Cleanup(func() { common.SystemName = savedSystemName })
 
 	stats := []BillingReportTypeStat{
-		{Type: model.LogTypeConsume, Label: "消耗", Count: 3, OriginalQuota: 12000, CostQuota: 10000, ReceivableQuota: 5000, PaidQuota: 4000},
-		{Type: model.LogTypeRefund, Label: "退款<x>", Count: 1, OriginalQuota: -2000, CostQuota: -2000, ReceivableQuota: -1000, PaidQuota: -800},
+		{Type: model.LogTypeConsume, Label: "消耗", Count: 3, OriginalQuota: 12000, CostQuota: 10000, ReceivableQuota: 5000, PaidQuota: 4000, ProfitQuota: 6000},
+		{Type: model.LogTypeRefund, Label: "退款<x>", Count: 1, OriginalQuota: -2000, CostQuota: -2000, ReceivableQuota: -1000, PaidQuota: -800, ProfitQuota: -1200},
 	}
 	body := renderBillingReportHTML("2025-01", start, end, stats, loc)
 
 	assert.Contains(t, body, "2025年1月")
-	assert.Contains(t, body, "&lt;New API&gt;月度账单（2025年1月）")
+	assert.Contains(t, body, "云大师月度账单（2025年1月）")
+	assert.NotContains(t, body, "New API", "账单标题固定为云大师，不随站点 SystemName 变化")
 	assert.Contains(t, body, "2025-01-01 00:00:00 ~ 2025-01-31 23:59:59")
-	assert.Contains(t, body, "使用日志类型汇总")
+	assert.NotContains(t, body, "使用日志类型汇总", "正文不再展示汇总小标题")
 	assert.Contains(t, body, "消耗")
 	assert.Contains(t, body, "退款&lt;x&gt;", "类型名必须转义后再嵌入 HTML")
-	assert.Contains(t, body, "¥0.02400000", "消耗原价 12000 quota")
+	assert.Contains(t, body, ">费用</th>")
+	assert.Contains(t, body, ">渠道实收</th>")
+	assert.Contains(t, body, ">利润</th>")
+	assert.NotContains(t, body, ">原价</th>", "正文只汇总费用、渠道实收与利润")
+	assert.NotContains(t, body, ">渠道应收</th>")
 	assert.Contains(t, body, "¥0.02000000", "消耗费用 10000 quota")
-	assert.Contains(t, body, "¥0.01000000", "消耗渠道应收 5000 quota")
 	assert.Contains(t, body, "¥0.00800000", "消耗渠道实收 4000 quota")
-	assert.Contains(t, body, "¥-0.00400000", "退款原价/费用带负号")
-	assert.Contains(t, body, "¥-0.00200000", "退款渠道应收带负号")
+	assert.Contains(t, body, "¥0.01200000", "消耗利润 6000 quota")
+	assert.Contains(t, body, "¥-0.00400000", "退款费用带负号")
 	assert.Contains(t, body, "¥-0.00160000", "退款渠道实收带负号")
+	assert.Contains(t, body, "¥-0.00240000", "退款利润带负号")
 	assert.Contains(t, body, "合计")
-	assert.Contains(t, body, "¥0.02000000")
+	assert.Contains(t, body, "¥0.01600000", "合计费用 8000 quota")
+	assert.Contains(t, body, "¥0.00640000", "合计渠道实收 3200 quota")
+	assert.Contains(t, body, "¥0.00960000", "合计利润 4800 quota")
 	assert.Contains(t, body, "usage-logs-2025-01.xlsx")
+	assert.Contains(t, body, "用户实际支付费用=原价×折扣，渠道应收=渠道官方价×渠道折扣，渠道应收根据优惠情况得到渠道实收，利润=费用-渠道实收")
+	assert.NotContains(t, body, "¥0.02400000", "正文不再汇总原价")
+	assert.NotContains(t, body, "¥0.01000000", "正文不再汇总渠道应收")
 	assert.NotContains(t, body, "充值流水汇总")
 	assert.NotContains(t, body, "用户剩余额度汇总")
 }

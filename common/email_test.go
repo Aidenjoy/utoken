@@ -589,6 +589,7 @@ func TestSendEmailWithAttachmentsEmitsMultipartMessage(t *testing.T) {
 	select {
 	case message := <-server.messages:
 		require.Contains(t, message, "MIME-Version: 1.0")
+		require.Contains(t, message, "From: New API <sender@example.com>")
 		require.Contains(t, message, "Content-Type: multipart/mixed; boundary=\"newapi-")
 		require.Contains(t, message, "Content-Type: text/html; charset=UTF-8")
 		require.Contains(t, message, "<p>body</p>")
@@ -601,6 +602,34 @@ func TestSendEmailWithAttachmentsEmitsMultipartMessage(t *testing.T) {
 		require.Contains(t, message, encodeBase64Lines(attachments[0].Data))
 		require.Contains(t, message, encodeBase64Lines(attachments[1].Data))
 		require.Regexp(t, "--newapi-[A-Za-z0-9]+--\r\n$", message)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SMTP DATA")
+	}
+}
+
+func TestSendEmailWithSenderNameEncodesChineseDisplayName(t *testing.T) {
+	server := newFakeSMTPServer(t)
+	defer server.close()
+	withSMTPSettings(t)
+
+	SMTPServer = server.host
+	SMTPPort = server.port
+	SMTPSSLEnabled = false
+	SMTPStartTLSEnabled = false
+	SMTPInsecureSkipVerify = false
+	SMTPForceAuthLogin = false
+	SMTPAccount = "sender@example.com"
+	SMTPFrom = "sender@example.com"
+	SMTPToken = "secret"
+	SystemName = "New API"
+
+	require.NoError(t, SendEmailWithSenderName("云大师", "月度账单", "finance@example.com", "<p>body</p>", nil))
+
+	select {
+	case message := <-server.messages:
+		require.Contains(t, message, "From: =?utf-8?q?=E4=BA=91=E5=A4=A7=E5=B8=88?= <sender@example.com>")
+		require.NotContains(t, message, "From: New API", "显式发件人显示名优先于站点 SystemName")
+		require.NotContains(t, message, "multipart/mixed", "无附件时仍为单一 text/html 报文")
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for SMTP DATA")
 	}
