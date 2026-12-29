@@ -27,6 +27,7 @@ func registerCompatRoutes(r *gin.Engine, api *gin.RouterGroup) {
 	auth.POST("/authorize", middleware.DesktopAuthRateLimit("authorize"), middleware.AnonymousRequestBodyLimit(), controller.DesktopAuthorizeDecision)
 	auth.POST("/token", middleware.DesktopAuthRateLimit("token"), middleware.AnonymousRequestBodyLimit(), controller.DesktopExchange)
 	auth.GET("/me", middleware.CompatDesktopAuth(), controller.DesktopProfile)
+	auth.GET("/models", middleware.CompatDesktopAuth(), controller.DesktopModels)
 	auth.POST("/revoke", middleware.CompatDesktopAuth(), controller.DesktopRevoke)
 	desktop.POST("/session", middleware.DesktopAuthRateLimit("session"), middleware.CompatDesktopAuth(), controller.CompatDesktopSession)
 	desktop.GET("/balance", middleware.CompatDesktopOrUserAuth(), controller.CompatDesktopBalance)

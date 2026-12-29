@@ -17,7 +17,7 @@ paths:
         - 身份与积分
       operationId: exchangeDesktopCode
       summary: 【改造接口，可联调】桌面换码与通用模型密钥
-      description: 网页授权通过并核对回环 state 后，60 秒内用一次性授权码换取登录令牌和本站用户通用模型密钥。渠道未启用或目录未同步不影响签发。可用模型以查询时的渠道目录为准。站点渠道密钥始终不下发。只接受五个表单字段，不允许查询串或重复参数。禁止记录请求或响应中的凭证。
+      description: 网页授权通过并核对回环 state 后，60 秒内用一次性授权码换取登录令牌和本站用户通用模型密钥。渠道未启用或目录未同步不影响签发。用登录令牌访问 GET /api/desktop-auth/models 查询当前会员可用模型。站点渠道密钥始终不下发。只接受五个表单字段，不允许查询串或重复参数。禁止记录请求或响应中的凭证。
       security: []
       requestBody:
         required: true
@@ -99,6 +99,7 @@ paths:
                     description: 本站为当前用户签发的通用模型密钥。文本、图片、视频和任务查询共用。
                   user:
                     type: object
+                    description: GET /api/desktop-auth/me 和 POST /api/desktop-auth/session 的 data 返回相同的会员字段。
                     required:
                       - id
                       - username
@@ -106,6 +107,8 @@ paths:
                       - role
                       - status
                       - group
+                      - is_member
+                      - membership
                     properties:
                       id:
                         type: integer
@@ -125,6 +128,12 @@ paths:
                       group:
                         type: string
                         description: 兼容字段，返回空串
+                      is_member:
+                        type: boolean
+                        nullable: true
+                        description: 有效会员为 true，未开通或已过期为 false。会员服务未就绪或读取失败时两个会员字段均为 null，不影响登录。
+                      membership:
+                        $ref: '#/components/schemas/DesktopMembership'
               examples:
                 available:
                   summary: 桌面授权换码成功
@@ -139,6 +148,13 @@ paths:
                       role: 1
                       status: 1
                       group: ''
+                      is_member: true
+                      membership:
+                        plan_id: standard
+                        name: 标准版
+                        rank: 1
+                        cycle: month
+                        expires_at: 1800579600
                     api_key: sk-<本站用户通用密钥>
                     points: 120
                     frozen_points: 0
@@ -177,6 +193,90 @@ paths:
                       - server_error
               example:
                 error: server_error
+  /api/desktop-auth/models:
+    get:
+      tags:
+        - 模型与计费
+      operationId: getDesktopModels
+      summary: 按桌面用户当前会员权益查询模型
+      description: >-
+        按本人当前有效的已履约订单快照筛选统一渠道已开放的模型。仅有积分、无有效会员或会员名单为空时返回全部开放模型。
+        名单非空时取交集，别名和实际型号须同时在名单内。没有匹配项、渠道未启用或未同步时 models 为空数组。
+        积分余额不影响目录，生成仍使用 api_key 并校验授权和计费条件。
+      security:
+        - DesktopToken: []
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [all, text, image, video]
+            default: all
+      responses:
+        '200':
+          description: 本人会员状态和符合所选类型的模型。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message, data]
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    required: [is_member, membership, models]
+                    properties:
+                      is_member:
+                        type: boolean
+                      membership:
+                        $ref: '#/components/schemas/DesktopMembership'
+                      models:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, type, service_id]
+                          properties:
+                            id:
+                              type: string
+                              description: 调用时使用的模型标识，含有效别名。
+                            type:
+                              type: string
+                              enum: [text, image, video]
+                            service_id:
+                              type: integer
+                              description: 本站统一渠道编号。
+              example:
+                success: true
+                message: ''
+                data:
+                  is_member: false
+                  membership: null
+                  models:
+                    - id: doubao-seedream-5-5
+                      type: image
+                      service_id: 2147483647
+        '400':
+          description: invalid_type，模型类型无效。
+        '401':
+          description: invalid_token，登录令牌缺失、无效或已过期。
+        '429':
+          description: 请求过于频繁。
+        '500':
+          description: server_error，凭证查询失败。
+        '503':
+          description: 会员或渠道目录暂不可用，不返回未过滤的模型。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error:
+                    type: string
+                    enum: [membership_unavailable, catalog_unavailable]
   /api/user/register:
     post:
       tags:
@@ -5080,7 +5180,34 @@ components:
       description: 桌面使用换码响应中的 api_key。不可传入 access_token 或站点渠道密钥。
       type: http
       scheme: bearer
+    DesktopToken:
+      description: 使用桌面换码返回的 access_token。
+      type: http
+      scheme: bearer
   schemas:
+    DesktopMembership:
+      type: object
+      nullable: true
+      description: 当前有效的会员档位。未开通或已过期时为 null。
+      required: [plan_id, name, rank, cycle, expires_at]
+      properties:
+        plan_id:
+          type: string
+          description: 会员方案标识。
+        name:
+          type: string
+          description: 会员档位名称。
+        rank:
+          type: integer
+          format: int64
+          description: 会员等级。
+        cycle:
+          type: string
+          enum: [month, quarter, year]
+        expires_at:
+          type: integer
+          format: int64
+          description: 会员到期时间，Unix 秒。
     Error:
       type: object
       required:

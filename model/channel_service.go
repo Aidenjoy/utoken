@@ -144,3 +144,24 @@ func (r channelRecord) directorConfig(userID int, capability string) (modelclien
 		return modelclient.Config{}, ErrChannelModel
 	}
 }
+
+// DesktopModel 仅公开桌面调用需要的模型标识、能力和服务编号。
+type DesktopModel struct {
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	ServiceID int    `json:"service_id"`
+}
+
+// DesktopModels 在统一渠道已开放的目录内按会员权益筛选，category 为空时包含所有类型。
+func (v ChannelView) DesktopModels(member CanvasMembership, category string) []DesktopModel {
+	catalog := v.catalog(category, "")
+	models := make([]DesktopModel, 0, len(catalog.Models))
+	for _, item := range catalog.Models {
+		// 与任务受理共用准入规则，别名和实际型号必须同时满足非空的会员名单。
+		if !member.allowsModel(item.Model, v.ModelMapping[item.Model]) {
+			continue
+		}
+		models = append(models, DesktopModel{ID: item.Model, Type: item.Category, ServiceID: item.ServiceID})
+	}
+	return models
+}

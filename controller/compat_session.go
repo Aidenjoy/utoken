@@ -11,8 +11,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// compatSessionView 只返回原接口的展示字段，ID 为本地用户 ID，运营角色和分组不随桌面凭证下发。
+// compatSessionView 返回本站账号和当前会员档位，运营角色和分组不随桌面凭证下发。
 type compatSessionView struct {
+	desktopMembershipView
 	ID          int    `json:"id"`
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
@@ -21,7 +22,7 @@ type compatSessionView struct {
 	Group       string `json:"group"`
 }
 
-// CompatDesktopSession 以有效桌面凭证重建 Cookie，不消费或续期授权，也不触发网页登录奖励。
+// CompatDesktopSession 以有效桌面凭证重建 Cookie 并返回最新身份，不续期授权或触发网页登录奖励。
 func CompatDesktopSession(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Desktop-Theme", "default")
@@ -40,8 +41,7 @@ func CompatDesktopSession(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "server_error"})
 		return
 	}
-	common.ApiSuccess(c, compatSessionView{ID: userID, Username: c.GetString("username"), DisplayName: c.GetString("display_name"),
-		Role: common.RoleCommonUser, Status: common.UserStatusEnabled})
+	common.ApiSuccess(c, desktopUserView(c.Request.Context(), userID, c.GetString("username"), c.GetString("display_name")))
 }
 
 // compatAccessKeyView 仅用于本人读取本地令牌的专属 AK/SK，不复用模型或云存储凭证。

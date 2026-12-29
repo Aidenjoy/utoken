@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -243,7 +244,7 @@ func DesktopAuthorizeDecision(c *gin.Context) {
 	c.Redirect(http.StatusSeeOther, a.RedirectURI+"?"+params.Encode())
 }
 
-// DesktopExchange 校验 PKCE 后同时返回本人登录令牌、模型密钥、身份和本站积分。
+// DesktopExchange 校验 PKCE 后返回本人登录令牌、模型密钥、身份、会员档位和本站积分。
 func DesktopExchange(c *gin.Context) {
 	// 步骤1。严格限定参数及授权类型，拒绝回调地址替换或非 PKCE 请求。
 	v, ok := desktopParameters(c, 5)
@@ -268,25 +269,29 @@ func DesktopExchange(c *gin.Context) {
 		desktopOAuthError(c, http.StatusInternalServerError, "server_error")
 		return
 	}
-	// 步骤3。换码提交后再查积分，不记录授权材料和余额。
+	// 步骤3。换码提交后再查积分和会员，查询异常不丢失已签发的凭证。
 	user := grant.User
 	common.SysLog(fmt.Sprintf("desktop authorization user=%d model_key=%t", user.Id, grant.APIKey != ""))
-	balances := readDesktopBalances(c.Request.Context(), user.Id)
+	ctx := c.Request.Context()
 	c.JSON(http.StatusOK, desktopTokenView{
-		desktopBalances: balances,
+		desktopBalances: readDesktopBalances(ctx, user.Id),
 		AccessToken:     token, TokenType: "Bearer", ExpiresIn: desktopTokenTTL,
-		User: desktopUserView(user.Id, user.Username, user.DisplayName), APIKey: grant.APIKey,
+		User: desktopUserView(ctx, user.Id, user.Username, user.DisplayName), APIKey: grant.APIKey,
 	})
 }
 
-// desktopUserView 只向桌面端下发普通用户身份，不携带运营角色、模型密钥及支付配置。
-func desktopUserView(id int, username, displayName string) compatSessionView {
-	return compatSessionView{ID: id, Username: username, DisplayName: displayName, Role: common.RoleCommonUser, Status: common.UserStatusEnabled}
+// desktopUserView 按已认证的本站账号读取会员档位，始终只下发普通用户角色。
+func desktopUserView(ctx context.Context, id int, username, displayName string) compatSessionView {
+	return compatSessionView{
+		ID: id, Username: username, DisplayName: displayName,
+		Role: common.RoleCommonUser, Status: common.UserStatusEnabled,
+		desktopMembershipView: desktopMembershipInfo(readDesktopMembership(ctx, id)),
+	}
 }
 
-// DesktopProfile 返回当前有效桌面凭证对应的本地用户。
+// DesktopProfile 返回当前桌面凭证对应的本地用户和最新会员档位。
 func DesktopProfile(c *gin.Context) {
-	common.ApiSuccess(c, desktopUserView(c.GetInt("id"), c.GetString("username"), c.GetString("display_name")))
+	common.ApiSuccess(c, desktopUserView(c.Request.Context(), c.GetInt("id"), c.GetString("username"), c.GetString("display_name")))
 }
 
 // DesktopRevoke 只撤销认证中间件核实的本人当前授权，同时使其派生的桌面 Cookie 失效。
@@ -321,4 +326,84 @@ func desktopAuthorizationDenied(c *gin.Context, userID int, stage string) {
 		}
 	}
 	desktopOAuthError(c, http.StatusForbidden, "access_denied")
+}
+
+// desktopPlanView 只展示当前生效的会员方案，不向桌面端下发订单价格或完整模型名单。
+type desktopPlanView struct {
+	PlanID    string `json:"plan_id"`
+	Name      string `json:"name"`
+	Rank      int64  `json:"rank"`
+	Cycle     string `json:"cycle"`
+	ExpiresAt int64  `json:"expires_at"`
+}
+
+// desktopMembershipView 供登录、会话和模型目录共用。is_member 为 null 表示会员状态未知。
+type desktopMembershipView struct {
+	IsMember   *bool            `json:"is_member"`
+	Membership *desktopPlanView `json:"membership"`
+}
+
+// readDesktopMembership 按本人账号读取已履约的会员快照，服务不可用时返回 nil，避免误判为非会员。
+func readDesktopMembership(ctx context.Context, uid int) *model.CanvasMembership {
+	if !model.CanvasMembershipReady() {
+		return nil
+	}
+	member, err := model.ReadCanvasMembership(ctx, uid)
+	if err != nil {
+		common.SysError(fmt.Sprintf("desktop membership unavailable user=%d error=%T", uid, err))
+		return nil
+	}
+	return &member
+}
+
+// desktopMembershipInfo 只展示有效档位，已过期订单保留的历史方案不能作为当前会员返回。
+func desktopMembershipInfo(member *model.CanvasMembership) desktopMembershipView {
+	if member == nil {
+		return desktopMembershipView{}
+	}
+	active := member.Status == "active"
+	view := desktopMembershipView{IsMember: &active}
+	if active {
+		view.Membership = &desktopPlanView{
+			PlanID: member.PlanID, Name: member.Name, Rank: member.Rank, Cycle: member.Cycle, ExpiresAt: member.ExpiresAt,
+		}
+	}
+	return view
+}
+
+// DesktopModels 根据桌面登录凭证查询本人当前会员可选的渠道模型，type 可按能力筛选。
+func DesktopModels(c *gin.Context) {
+	// 步骤1。仅允许筛选模型类型，账号和会员档位由服务端确定。
+	category := strings.ToLower(strings.TrimSpace(c.DefaultQuery("type", "all")))
+	switch category {
+	case "all":
+		category = ""
+	case "text", "image", "video":
+	default:
+		desktopOAuthError(c, http.StatusBadRequest, "invalid_type")
+		return
+	}
+
+	// 步骤2。每次读取当前权益。只有明确查到非会员或方案不限模型时才允许返回完整目录。
+	ctx, uid := c.Request.Context(), c.GetInt("id")
+	member := readDesktopMembership(ctx, uid)
+	if member == nil {
+		desktopOAuthError(c, http.StatusServiceUnavailable, "membership_unavailable")
+		return
+	}
+	channel, err := model.ReadChannel(ctx)
+	if err != nil {
+		common.SysError(fmt.Sprintf("desktop model catalog unavailable user=%d error=%T", uid, err))
+		desktopOAuthError(c, http.StatusServiceUnavailable, "catalog_unavailable")
+		return
+	}
+
+	// 步骤3。用同一份会员快照生成身份和模型列表，避免切换档位时两者不一致。
+	common.ApiSuccess(c, struct {
+		desktopMembershipView
+		Models []model.DesktopModel `json:"models"`
+	}{
+		desktopMembershipView: desktopMembershipInfo(member),
+		Models:                channel.DesktopModels(*member, category),
+	})
 }
