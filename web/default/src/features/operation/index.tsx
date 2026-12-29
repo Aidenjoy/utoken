@@ -39,7 +39,10 @@ import { useAuthStore } from '@/stores/auth-store'
 import { Billing } from './Billing'
 import { CanvasSettings } from './canvas'
 import { canOpen, menuForTab } from './canvas/permissions'
-import { PointAdjustment } from './canvas/PointAdjustment'
+import {
+  type AdjustmentTarget,
+  PointAdjustment,
+} from './canvas/PointAdjustment'
 import { isCanvasTab } from './canvas/schema'
 import { usePermissions } from './canvas/use-permissions'
 import { Channels } from './Channels'
@@ -196,7 +199,7 @@ function OperationWorkspace({
   const refresh = () => client.invalidateQueries({ queryKey: ['operation'] })
   const config = useOperation<Config>('settings', uid)
   const [review, setReview] = useState<OperationReview>()
-  const [adjusting, setAdjusting] = useState<{ id: number; username: string }>()
+  const [adjusting, setAdjusting] = useState<AdjustmentTarget>()
   const mutation = useMutation({
     mutationFn: ({ action, body }: { action: string; body: Row }) =>
       write(action, body, true),

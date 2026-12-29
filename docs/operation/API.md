@@ -31,6 +31,12 @@
 ## 二期补充（优先于一期示例）
 运营写请求必须携带同源 Session、Content-Type application/json、X-Operation: 1。管理命令用 RequestID（1 至 60 位字母数字、下划线或短横线）。活动编辑和状态操作带 ID（字符串）、Revision（整数）。管理端重复请求号将回滚，冲突先重新读取。人工调账必须提供 confirm=true，同一次调账重试复用原 request_key。旧客户端仍可传 Reason（人工调账为 reason，最多 500 字节）。省略原因不影响权限、确认、版本及核账凭证校验。
 
+### 画布积分调账
+
+- 启用画布后，以上发放和扣减接口仅限具备积分余额管理权限的超管。请求须指定 `source` 为 `register`（注册礼）或 `login`（每日登录礼）。发放必须提供未来的 `expires_at`，扣减不传到期时间。两项操作均只针对该赠礼的测试额度。
+- `GET /api/operation/canvas/accounts?with_sources=true&page=1&page_size=20` 在每条账户记录中返回 `test_grants.register`、`test_grants.login`，均为十进制整数字符串。它们是当前可扣数，已包含在 `test_balance.free` 中。批次与流水保留原 `point_source` 编码，余额管理界面将 `test` 显示为测试额度，将 `gift`、`user` 显示为正式额度。
+- 扣减时以锁定后的有效批次为准，余额不足时返回 `success=false`，`message` 提示所选赠礼和实际可扣数。整笔回滚，不跨来源扣减。
+
 ### 画布积分导出与配置记录
 
 - 导出路径为 `/api/operation/canvas/exports/:kind`，类型为 `accounts`、`batches`、`flows` 或 `usage`。要求对应列表的读取权限，写请求沿用同源 JSON 和 `X-Operation: 1`。

@@ -19,6 +19,7 @@ import {
 
 import { OperationRows } from '../OperationDialog'
 import { amount, useChannels } from './labels'
+import type { AdjustmentTarget } from './PointAdjustment'
 import { RecordDialog, RecordTable, Rows, type Column } from './RecordTable'
 import { type Price, components } from './schema'
 
@@ -47,13 +48,12 @@ type Entry = Batch & {
   amount: string
   remaining_amount: string
 }
-type Account = Pick<CanvasPanel, 'balance' | 'order'> & {
-  id: number
-  username: string
-  test_balance?: CanvasPanel['balance']
-  user_balance?: CanvasPanel['balance']
-  gift_balance?: CanvasPanel['balance']
-}
+type Account = AdjustmentTarget &
+  Pick<CanvasPanel, 'balance' | 'order'> & {
+    test_balance?: CanvasPanel['balance']
+    user_balance?: CanvasPanel['balance']
+    gift_balance?: CanvasPanel['balance']
+  }
 type Log = {
   id: string
   point_source: string
@@ -89,42 +89,34 @@ function usePointSourceLabels(): Record<string, string> {
   }
 }
 
-// 分项和合计都按列表的同一份快照展示，不按客户端的当前余额反推历史来源。
-function BalanceBreakdown(props: {
-  row: Account
-  category: Category | 'total'
-  title: string
-}) {
+// 只有免费积分可展开。正式额度合并同一快照中的非测试余额，保留整数精度。
+function FreePointBalance({ row }: { row: Account }) {
   const { t } = useTranslation()
-  const origins = usePointSourceLabels()
-  const { row, category, title } = props
-  const value = formatPoints(row.balance[category])
+  const title = t('Free points')
+  const value = formatPoints(row.balance.free)
   if (!row.test_balance || !row.user_balance || !row.gift_balance) return value
+  const standard = BigInt(row.user_balance.free) + BigInt(row.gift_balance.free)
   return (
     <Popover>
       <PopoverTrigger
-        aria-label={`${row.username} · ${title} · ${value} · ${t('Point source')}`}
+        aria-label={`${row.username} · ${title} · ${value} · ${t('Quota source')}`}
         className='hover:text-primary focus-visible:ring-ring decoration-muted-foreground/60 min-h-7 min-w-6 cursor-pointer rounded-sm text-start underline decoration-dotted underline-offset-4 outline-none hover:decoration-solid focus-visible:ring-2'
       >
         {value}
       </PopoverTrigger>
-      <PopoverContent className='w-64 max-w-[90vw] p-3'>
+      <PopoverContent className='w-80 max-w-[90vw] p-3'>
         <PopoverTitle className='wrap-anywhere'>
           {row.username} · {title}
         </PopoverTitle>
         <OperationRows
           rows={[
             {
-              label: origins.test,
-              value: formatPoints(row.test_balance[category]),
+              label: t('Test quota'),
+              value: formatPoints(row.test_balance.free),
             },
             {
-              label: origins.user,
-              value: formatPoints(row.user_balance[category]),
-            },
-            {
-              label: origins.gift,
-              value: formatPoints(row.gift_balance[category]),
+              label: t('Standard quota'),
+              value: formatPoints(standard.toString()),
             },
           ]}
         />
@@ -292,17 +284,21 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
   )
 }
 
-// 业务调账由工作台按权限开放。批次和流水分页独立，跳转到使用日志时沿用原关联标识。
+// 余额管理按测试和正式额度展示批次、流水，保留原到账来源用于筛选与追溯。
 export function Accounts(props: {
   uid: number
   canReadUsage: boolean
   sourceOrder: string[]
   initialUsername?: string
-  onAdjust?: (user: { id: number; username: string }) => void
+  onAdjust?: (user: AdjustmentTarget) => void
 }) {
   const { t } = useTranslation()
   const labels = usePointLabels()
-  const origins = usePointSourceLabels()
+  const quotaSources: Record<string, string> = {
+    test: t('Test quota'),
+    user: t('Standard quota'),
+    gift: t('Standard quota'),
+  }
   const [selected, select] = useState<{ row: Account; flows: boolean }>()
   const [action, setAction] = useState('')
   const [usage, inspect] = useState<Entry>()
@@ -319,7 +315,12 @@ export function Accounts(props: {
       ...keys.map(
         (k): Column<Account> => [
           titles[k],
-          (r) => <BalanceBreakdown row={r} category={k} title={titles[k]} />,
+          (r) =>
+            k === 'free' ? (
+              <FreePointBalance row={r} />
+            ) : (
+              formatPoints(r.balance[k])
+            ),
         ]
       ),
     ]
@@ -387,7 +388,7 @@ export function Accounts(props: {
   }
   const common: Column<Entry>[] = [
     [t('Batch ID'), (r) => r.batch_id],
-    [t('Point source'), (r) => origins[r.point_source] ?? '—'],
+    [t('Quota source'), (r) => quotaSources[r.point_source] ?? '—'],
     [t('Category'), (r) => labels[r.category] ?? t('Other')],
     [t('Source'), (r) => sources[r.source] ?? t('Other')],
   ]
@@ -414,12 +415,7 @@ export function Accounts(props: {
             (r) => (
               <div className='flex flex-wrap gap-2'>
                 {props.onAdjust && (
-                  <Button
-                    variant='outline'
-                    onClick={() =>
-                      props.onAdjust?.({ id: r.id, username: r.username })
-                    }
-                  >
+                  <Button variant='outline' onClick={() => props.onAdjust?.(r)}>
                     {t('Point adjustment')}
                   </Button>
                 )}

@@ -10,15 +10,22 @@ import (
 	"gorm.io/gorm"
 )
 
-// CanvasAccountView 保留本人面板的总余额和扣费顺序，后台可同时查看各积分来源的分类余额。
+// CanvasTestGrants 仅汇总调账可扣的有效测试赠礼，两种来源不能互相抵扣。
+type CanvasTestGrants struct {
+	Register int64 `json:"register,string"`
+	Login    int64 `json:"login,string"`
+}
+
+// CanvasAccountView 保留总余额和扣费顺序，后台可同时查看分类余额和各赠礼可扣的测试额度。
 type CanvasAccountView struct {
-	ID          int            `json:"id"`
-	Username    string         `json:"username"`
-	Balance     CanvasBalance  `json:"balance"`
-	TestBalance *CanvasBalance `json:"test_balance,omitempty"`
-	UserBalance *CanvasBalance `json:"user_balance,omitempty"`
-	GiftBalance *CanvasBalance `json:"gift_balance,omitempty"`
-	Order       []string       `json:"order"`
+	ID          int               `json:"id"`
+	Username    string            `json:"username"`
+	Balance     CanvasBalance     `json:"balance"`
+	TestBalance *CanvasBalance    `json:"test_balance,omitempty"`
+	UserBalance *CanvasBalance    `json:"user_balance,omitempty"`
+	GiftBalance *CanvasBalance    `json:"gift_balance,omitempty"`
+	TestGrants  *CanvasTestGrants `json:"test_grants,omitempty"`
+	Order       []string          `json:"order"`
 }
 
 // CanvasAccounts 先按用户分页或导出游标取数，再批量汇总有效余额。WithSources 开启时拆分来源。
@@ -52,6 +59,7 @@ func CanvasAccounts(ctx context.Context, q CanvasAdminFilter) (CanvasAdminPage[C
 		item := CanvasAccountView{ID: r.ID, Username: r.Username}
 		if q.WithSources {
 			item.TestBalance, item.UserBalance, item.GiftBalance = &CanvasBalance{}, &CanvasBalance{}, &CanvasBalance{}
+			item.TestGrants = &CanvasTestGrants{}
 		}
 		out.Items = append(out.Items, item)
 	}
@@ -83,6 +91,13 @@ func CanvasAccounts(ctx context.Context, q CanvasAdminFilter) (CanvasAdminPage[C
 		switch batch.canvasPointOrigin() {
 		case "test":
 			balance = item.TestBalance
+			// 与调账扣减条件一致，会员、充值和历史人工批次均不能计入可扣赠礼。
+			switch r.Source {
+			case "register":
+				item.TestGrants.Register += r.Points
+			case "login":
+				item.TestGrants.Login += r.Points
+			}
 		case "user":
 			balance = item.UserBalance
 		case "gift":

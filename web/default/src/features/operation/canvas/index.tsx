@@ -16,6 +16,7 @@ import { Directory } from './Directory'
 import { Accounts, Usage } from './Ledger'
 import { Members, Customers } from './Members'
 import { canOpen, type Permissions } from './permissions'
+import type { AdjustmentTarget } from './PointAdjustment'
 import { Pricing } from './Pricing'
 import { Products } from './Products'
 import {
@@ -32,7 +33,7 @@ type Props = {
   permissions: Permissions
   tab: Tab
   initialUsername?: string
-  onAdjust?: (user: { id: number; username: string }) => void
+  onAdjust?: (user: AdjustmentTarget) => void
   onDenied: () => void
 }
 

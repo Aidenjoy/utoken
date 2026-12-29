@@ -64,7 +64,7 @@ export function OperationReviewDialog({
   if (points) {
     add('Username', previous?.Username)
     rows.push(
-      { label: t('Point source'), value: t('Test quota') },
+      { label: t('Quota source'), value: t('Test quota') },
       { label: t('Point category'), value: t('Free points') },
       {
         label: t('Source'),

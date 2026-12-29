@@ -22,6 +22,20 @@ var (
 	pointKey         = regexp.MustCompile("^[a-z0-9_-]{1,64}$")
 )
 
+// testQuotaShortfall 携带持锁时所选赠礼的可扣数，供调账确认页提示余额变化。
+type testQuotaShortfall struct {
+	gift      string
+	available int64
+}
+
+// Error 说明当前可扣上限，避免将其他赠礼或正式额度误认为可用余额。
+func (e testQuotaShortfall) Error() string {
+	return fmt.Sprintf("%s测试额度不足，当前可扣 %d 积分。不能扣减正式额度或其他赠礼的积分。", e.gift, e.available)
+}
+
+// Unwrap 保留原有余额不足的错误分类和 HTTP 业务失败响应。
+func (e testQuotaShortfall) Unwrap() error { return ErrPointBalance }
+
 // PointCommand 为受信调用方提供用户级幂等指令。读请求使用 balance 或 history。
 type PointCommand struct {
 	// 预览标记只供服务端试算事务关闭成功日志。
@@ -252,7 +266,7 @@ func (l localLedger) Apply(userID, actorID int, cmd PointCommand) (PointResult, 
 	return result, nil
 }
 
-// allocate 对赠送、人工发放和购买批次锁价，按消费顺序分配扣款，原路退回不延长有效期。
+// allocate 对发放批次锁价，按指令分配扣款或原路退回，调账不足时返回该赠礼实际可扣数。
 func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, now int64) ([]PointFlow, error) {
 	var flows []PointFlow
 	switch r.Action {
@@ -293,7 +307,8 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 		r.Delta = r.Amount
 		flows = append(flows, PointFlow{PointBatchID: batch.ID, Delta: r.Amount})
 	case "debit", "freeze":
-		if r.Amount > a.Balance {
+		// 调账即使超过账户总额也要先核对所选赠礼，才能报告实际可扣数。
+		if !cmd.testQuota && r.Amount > a.Balance {
 			return nil, ErrPointBalance
 		}
 		var batches []PointBatch
@@ -331,7 +346,12 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 				break
 			}
 		}
-		if left != 0 {
+		if cmd.testQuota && left != 0 {
+			available := r.Amount - left
+			common.SysLog(fmt.Sprintf("test quota debit declined user=%d actor=%s source=%s requested=%d available=%d", a.UserID, r.CreateBy, cmd.Source, r.Amount, available))
+			return nil, testQuotaShortfall{gift: cmd.Detail, available: available}
+		}
+		if left != 0 || r.Amount > a.Balance {
 			return nil, ErrPointBalance
 		}
 		r.Delta = -r.Amount
