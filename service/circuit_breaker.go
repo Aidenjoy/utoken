@@ -6,7 +6,36 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/types"
 )
+
+// ShouldCountTowardUserCircuitBreaker 判断一个错误是否应计入用户级视频熔断。
+//
+// 用户级熔断的后果是永久封号，因此只有上游侧故障才计数：
+//   - 上游 5xx / 网络错误 / 超时 → 计入
+//   - 上游 4xx（参数非法、内容审核未过、模型不存在、鉴权失败、限流）→ 不计入：
+//     这些错误源于请求本身或渠道配置，正常开发时的参数试错不代表异常调用。
+//     渠道侧问题由渠道熔断（ShouldCountTowardCircuitBreaker）负责。
+//   - 本地生成的类型化错误（额度不足、预扣失败、重复 requestId）→ 不计入，
+//     沿用 IsRecordErrorLog / SkipRetry 既有口径。
+//
+// 必须按状态码而非错误码判定：任务提交把上游非 200 统一包成
+// bad_response_status_code，错误码层面无法区分「参数非法」与「渠道故障」。
+func ShouldCountTowardUserCircuitBreaker(err *types.NewAPIError) bool {
+	if err == nil || !types.IsRecordErrorLog(err) {
+		return false
+	}
+	if types.IsSkipRetryError(err) {
+		return false
+	}
+	switch err.GetErrorCode() {
+	case types.ErrorCodeInsufficientUserQuota,
+		types.ErrorCodeInvalidRequest,
+		types.ErrorCodePreConsumeTokenQuotaFailed:
+		return false
+	}
+	return err.StatusCode/100 == 5
+}
 
 // 视频模型熔断：以固定窗口统计每个用户的上游错误次数，达到阈值即自动禁用该用户。
 // 计数放在 Redis 中，服务器集群各节点共享同一窗口；窗口到期自动清零重新计时。

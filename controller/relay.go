@@ -469,10 +469,11 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		model.RecordErrorLog(c, userId, channelError.ChannelId, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
 	}
 
-	// 熔断：仅统计视频模型的上游错误（processChannelError 仅对非本地/上游错误触达）。
-	// 独立于 ErrorLogEnabled（默认关闭），否则默认部署下熔断永不计数；保留 IsRecordErrorLog
-	// 以沿用「哪些上游错误值得计入」的既有口径。1 分钟窗口内累计达阈值即自动禁用该用户。
-	if types.IsRecordErrorLog(err) && c.GetInt("relay_mode") == relayconstant.RelayModeVideoSubmit {
+	// 熔断：仅统计视频模型的上游故障（processChannelError 仅对非本地/上游错误触达）。
+	// 独立于 ErrorLogEnabled（默认关闭），否则默认部署下熔断永不计数；判定走
+	// ShouldCountTowardUserCircuitBreaker，上游 4xx（参数非法、审核未过、限流）一律不计，
+	// 否则正常开发时的参数试错会在 1 分钟内把账号永久封禁。1 分钟窗口内累计达阈值即禁用该用户。
+	if service.ShouldCountTowardUserCircuitBreaker(err) && c.GetInt("relay_mode") == relayconstant.RelayModeVideoSubmit {
 		service.RecordVideoTaskError(c.GetInt("id"))
 	}
 }

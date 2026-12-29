@@ -1,11 +1,14 @@
 package service
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -70,6 +73,52 @@ func TestAutoDisableUserGuards(t *testing.T) {
 			var reloaded model.User
 			require.NoError(t, model.DB.First(&reloaded, "id = ?", tt.userId).Error)
 			assert.Equal(t, tt.expectStatus, reloaded.Status)
+		})
+	}
+}
+
+// TestShouldCountTowardUserCircuitBreaker 锁定用户级熔断的计数口径：只有上游 5xx
+// （渠道侧故障）才计入，上游 4xx 与本地类型化错误一律不计。任务提交把上游非 200 统一
+// 包成 bad_response_status_code，因此只能按状态码判定——参数试错被误封正是这条契约
+// 缺失时的后果。
+func TestShouldCountTowardUserCircuitBreaker(t *testing.T) {
+	upstream := func(statusCode int) *types.NewAPIError {
+		return types.NewOpenAIError(errors.New("upstream rejected"), types.ErrorCodeBadResponseStatusCode, statusCode)
+	}
+
+	tests := []struct {
+		name  string
+		err   *types.NewAPIError
+		count bool
+	}{
+		{"nil error", nil, false},
+		{"upstream 400 invalid parameter", upstream(http.StatusBadRequest), false},
+		{"upstream 401 bad key", upstream(http.StatusUnauthorized), false},
+		{"upstream 403 forbidden", upstream(http.StatusForbidden), false},
+		{"upstream 404 model not found", upstream(http.StatusNotFound), false},
+		{"upstream 429 rate limited", upstream(http.StatusTooManyRequests), false},
+		{"upstream 500 server error", upstream(http.StatusInternalServerError), true},
+		{"upstream 502 bad gateway", upstream(http.StatusBadGateway), true},
+		{"upstream 503 unavailable", upstream(http.StatusServiceUnavailable), true},
+		{"network failure defaults to 500", types.NewError(errors.New("dial tcp: timeout"), types.ErrorCodeDoRequestFailed), true},
+		{"insufficient user quota", types.NewError(errors.New("no quota"), types.ErrorCodeInsufficientUserQuota), false},
+		{"pre-consume failure", types.NewError(errors.New("pre-consume failed"), types.ErrorCodePreConsumeTokenQuotaFailed), false},
+		{"invalid request", types.NewError(errors.New("bad request"), types.ErrorCodeInvalidRequest), false},
+		{
+			"no-record-error-log option",
+			types.NewOpenAIError(errors.New("duplicate request id"), types.ErrorCodeBadResponseStatusCode, http.StatusInternalServerError, types.ErrOptionWithNoRecordErrorLog()),
+			false,
+		},
+		{
+			"skip-retry option",
+			types.NewOpenAIError(errors.New("stream already started"), types.ErrorCodeBadResponseStatusCode, http.StatusInternalServerError, types.ErrOptionWithSkipRetry()),
+			false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.count, ShouldCountTowardUserCircuitBreaker(tt.err))
 		})
 	}
 }
