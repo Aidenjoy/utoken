@@ -26,7 +26,7 @@ type usageCost struct {
 	ChannelPaid       *string `json:"channel_paid"`
 }
 
-// GetUsageCost 按授权渠道 Key 分页返回原消费日志的实收，人民币金额保留八位小数。
+// GetUsageCost 仅分页返回当前 API Key 所属账号使用该 Key 产生的原消费行实收，人民币金额保留八位小数。
 func GetUsageCost(c *gin.Context) {
 	// 步骤1。只接受请求头中的完整密钥，沿用令牌 IP 限制。
 	key, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")

@@ -8,6 +8,8 @@
 
 使用生成时的同一把渠道 API Key。只传一个 `Authorization` 请求头，密钥不放在 URL 中。
 
+每把有效的 API Key 只能查询所属账号使用这把 Key 产生的消费记录。同一账号的其他 Key 和其他账号的记录均不可见。令牌额度耗尽后仍可查询，令牌有效期、账号状态和 IP 限制继续生效。
+
 ```http
 GET /api/usage/cost?client_request_id=yh_123456 HTTP/1.1
 Host: <utoken 域名>
@@ -79,10 +81,10 @@ HTTP 200 示例。假设每单位额度为 500000，人民币汇率为 1。
 | HTTP | `message` | 处理方式 |
 | --- | --- | --- |
 | 400 | `invalid_query`、`invalid_client_request_id`、`invalid_pagination` | 检查参数名、请求号格式、时间范围和分页 |
-| 401 | `invalid_token` | 检查密钥、令牌授权、有效期及账号状态 |
+| 401 | `invalid_token` | 检查密钥、令牌状态、有效期及账号状态 |
 | 403 | `forbidden` | 检查调用方 IP 是否在令牌允许范围内 |
 | 500 | `usage_cost_unavailable` | 检查数据库及额度、汇率配置 |
 
 ## 首次启用
 
-主节点完成日志表迁移后，保持消费日志开启，在各节点配置 `USAGE_COST_TOKEN_IDS=123,456` 并重启。填写渠道令牌的数字 ID，留空关闭。只有授权后生成、且通过 `Idempotency-Key` 传入有效 `yh_…` 编号的消费记录，才能按该编号查询。
+主节点完成日志表迁移后，保持消费日志开启。各节点部署新版后，无需额外配置令牌白名单。生成时通过单个 `Idempotency-Key` 请求头传入有效的 `yh_…` 编号，即可按该编号查询。未保存编号的历史消费记录仍可按时间查询。

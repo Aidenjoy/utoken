@@ -3,7 +3,6 @@ package model
 import (
 	"context"
 	"errors"
-	"os"
 	"strconv"
 	"strings"
 
@@ -31,17 +30,7 @@ func ValidUsageCostRequestID(value string) bool {
 	return err == nil && id > 0 && strconv.FormatInt(id, 10) == digits
 }
 
-// usageCostTokenAllowed 仅为显式授权的渠道令牌记录请求号和开放实收查询。
-func usageCostTokenAllowed(tokenID int) bool {
-	for _, value := range strings.Split(os.Getenv("USAGE_COST_TOKEN_IDS"), ",") {
-		if tokenID > 0 && strings.TrimSpace(value) == strconv.Itoa(tokenID) {
-			return true
-		}
-	}
-	return false
-}
-
-// UsageCostToken 只读校验渠道 Key 和用户状态，额度耗尽仍可查询，密钥不进 SQL 日志。
+// UsageCostToken 校验请求密钥及账号状态，返回限定查询范围的令牌。额度耗尽仍可查询，密钥不进 SQL 日志。
 func UsageCostToken(ctx context.Context, key string) (*Token, error) {
 	var token Token
 	err := DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).
@@ -54,7 +43,7 @@ func UsageCostToken(ctx context.Context, key string) (*Token, error) {
 		return nil, ErrDatabase
 	}
 	// 数据库比较可能忽略大小写，必须再核对完整密钥。
-	if err != nil || token.Key != key || token.UserId <= 0 || !usageCostTokenAllowed(token.Id) {
+	if err != nil || token.Key != key || token.UserId <= 0 || token.Id <= 0 {
 		return nil, ErrTokenInvalid
 	}
 	token.Clean()
