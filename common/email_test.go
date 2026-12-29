@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"fmt"
 	"math/big"
@@ -560,4 +561,109 @@ func TestSendEmailExplicitStartTLSRejectsUntrustedCertificateByDefault(t *testin
 	err := SendEmail("Verification", "receiver@example.com", "<p>123456</p>")
 	require.Error(t, err)
 	require.Contains(t, fmt.Sprint(err), "certificate")
+}
+
+func TestSendEmailWithAttachmentsEmitsMultipartMessage(t *testing.T) {
+	server := newFakeSMTPServer(t)
+	defer server.close()
+	withSMTPSettings(t)
+
+	SMTPServer = server.host
+	SMTPPort = server.port
+	SMTPSSLEnabled = false
+	SMTPStartTLSEnabled = false
+	SMTPInsecureSkipVerify = false
+	SMTPForceAuthLogin = false
+	SMTPAccount = "sender@example.com"
+	SMTPFrom = "sender@example.com"
+	SMTPToken = "secret"
+	SystemName = "New API"
+
+	attachments := []EmailAttachment{
+		{Filename: "billing-recharge-2025-01.csv", ContentType: "text/csv; charset=utf-8", Data: []byte("\uFEFF时间,金额\r\n")},
+		{Filename: "billing-consumption-2025-01.csv", ContentType: "text/csv; charset=utf-8", Data: []byte("\uFEFF时间,用户\r\n")},
+	}
+	err := SendEmailWithAttachments("Monthly report", "finance@example.com; billing@example.com", "<p>body</p>", attachments)
+	require.NoError(t, err)
+
+	select {
+	case message := <-server.messages:
+		require.Contains(t, message, "MIME-Version: 1.0")
+		require.Contains(t, message, "Content-Type: multipart/mixed; boundary=\"newapi-")
+		require.Contains(t, message, "Content-Type: text/html; charset=UTF-8")
+		require.Contains(t, message, "<p>body</p>")
+		require.Contains(t, message, `Content-Disposition: attachment; filename=billing-recharge-2025-01.csv`)
+		require.Contains(t, message, `Content-Disposition: attachment; filename=billing-consumption-2025-01.csv`)
+		require.Contains(t, message, "Content-Type: text/csv; charset=utf-8")
+		require.Contains(t, message, "Content-Transfer-Encoding: base64")
+		require.Contains(t, message, "--\r\n")
+		// 两份附件的 base64 内容都应出现，且报文以结束 boundary 收尾。
+		require.Contains(t, message, encodeBase64Lines(attachments[0].Data))
+		require.Contains(t, message, encodeBase64Lines(attachments[1].Data))
+		require.Regexp(t, "--newapi-[A-Za-z0-9]+--\r\n$", message)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SMTP DATA")
+	}
+}
+
+func TestSendEmailWithoutAttachmentsKeepsPlainHTMLMessage(t *testing.T) {
+	server := newFakeSMTPServer(t)
+	defer server.close()
+	withSMTPSettings(t)
+
+	SMTPServer = server.host
+	SMTPPort = server.port
+	SMTPSSLEnabled = false
+	SMTPStartTLSEnabled = false
+	SMTPInsecureSkipVerify = false
+	SMTPForceAuthLogin = false
+	SMTPAccount = "sender@example.com"
+	SMTPFrom = "sender@example.com"
+	SMTPToken = "secret"
+	SystemName = "New API"
+
+	require.NoError(t, SendEmail("Verification", "receiver@example.com", "<p>123456</p>"))
+
+	select {
+	case message := <-server.messages:
+		require.NotContains(t, message, "multipart/mixed")
+		require.Contains(t, message, "Content-Type: text/html; charset=UTF-8")
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SMTP DATA")
+	}
+}
+
+func TestEncodeBase64LinesWrapsAt76Columns(t *testing.T) {
+	data := make([]byte, 120)
+	for i := range data {
+		data[i] = byte(i)
+	}
+	encoded := encodeBase64Lines(data)
+	lines := strings.Split(encoded, "\r\n")
+	require.Len(t, lines, 3, "120 bytes -> 160 base64 chars -> 76+76+8")
+	for i, line := range lines[:len(lines)-1] {
+		require.Len(t, line, 76, "line %d must be wrapped at 76 columns", i)
+	}
+	require.LessOrEqual(t, len(lines[len(lines)-1]), 76)
+	require.Equal(t, base64.StdEncoding.EncodeToString(data), strings.Join(lines, ""))
+}
+
+func TestBuildAttachmentPartEncodesNonASCIIFilename(t *testing.T) {
+	part := buildAttachmentPart(EmailAttachment{
+		Filename:    "账单-2025-01.csv",
+		ContentType: "text/csv; charset=utf-8",
+		Data:        []byte("a,b\r\n"),
+	}, "newapi-test")
+	require.Contains(t, part, "Content-Disposition: attachment; filename*=utf-8''")
+	require.Contains(t, part, "Content-Type: text/csv; charset=utf-8")
+	require.NotContains(t, part, "\r\n\r\n--newapi-test\r\n", "part body must not duplicate boundary")
+}
+
+func TestBuildAttachmentPartStripsHeaderInjection(t *testing.T) {
+	part := buildAttachmentPart(EmailAttachment{
+		Filename: "report.csv\r\nBcc: attacker@example.com",
+		Data:     []byte("x"),
+	}, "newapi-test")
+	require.NotContains(t, part, "\r\nBcc:")
+	require.Contains(t, part, "Content-Type: application/octet-stream")
 }

@@ -25,6 +25,7 @@ import { PaymentSettingsSection } from '../integrations/payment-settings-section
 import { RatioSettingsCard } from '../models/ratio-settings-card'
 import type { BillingSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { BillingReportSection } from './billing-report-section'
 
 const getModelDefaults = (settings: BillingSettings) => ({
   ModelPrice: settings.ModelPrice,
@@ -200,6 +201,22 @@ const BILLING_SECTIONS = [
           enabled: settings['checkin_setting.enabled'],
           minQuota: settings['checkin_setting.min_quota'],
           maxQuota: settings['checkin_setting.max_quota'],
+        }}
+      />
+    ),
+  },
+  {
+    id: 'billing-report',
+    titleKey: 'Monthly Billing Report',
+    build: (settings: BillingSettings) => (
+      <BillingReportSection
+        defaultValues={{
+          enabled: settings['billing_report_setting.enabled'] ?? false,
+          recipients: settings['billing_report_setting.recipients'] ?? '',
+          sendDay: settings['billing_report_setting.send_day'] ?? 1,
+          sendHour: settings['billing_report_setting.send_hour'] ?? 9,
+          timezone:
+            settings['billing_report_setting.timezone'] ?? 'Asia/Shanghai',
         }}
       />
     ),

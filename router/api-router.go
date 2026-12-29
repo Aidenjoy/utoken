@@ -506,6 +506,11 @@ func SetApiRouter(router *gin.Engine) {
 			userBillingRoute.GET("/consumption", controller.GetBillingConsumption)
 			userBillingRoute.GET("/consumption/export", controller.ExportBillingConsumption)
 
+			// 月度账单邮件：手动触发发送与查询最近一次任务，归计费设置权限（与配置项同权限）。
+			billingReportRoute := billingRoute.Group("/report", middleware.RequirePermission(authz.SettingsBilling))
+			billingReportRoute.POST("/send", controller.SendBillingReport)
+			billingReportRoute.GET("/task", controller.GetBillingReportTask)
+
 			// 渠道账单中心：上游对账（真实 tokens + 可选费率卡估算成本）。
 			channelBillingRoute := billingRoute.Group("/channel", middleware.RequirePermission(authz.MenuChannelBilling))
 			channelBillingRoute.GET("/models", controller.GetChannelBillingModels)

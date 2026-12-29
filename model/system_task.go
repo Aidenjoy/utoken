@@ -28,6 +28,7 @@ const (
 	SystemTaskTypeFundingBackfill    = "funding_backfill"
 	SystemTaskTypeLogExport          = "log_export"
 	SystemTaskTypeLogExportCleanup   = "log_export_cleanup"
+	SystemTaskTypeBillingReport      = "billing_report"
 )
 
 var ErrSystemTaskLockLost = errors.New("system task lock lost")

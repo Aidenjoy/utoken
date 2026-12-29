@@ -32,6 +32,10 @@ func TestOptionSectionsForKey(t *testing.T) {
 		{name: "site discount keys shared with dedicated menu", key: "billing_setting.public_discount", expected: []authz.Permission{authz.SettingsBilling, authz.MenuSiteDiscount}},
 		{name: "public model discounts shared with dedicated menu", key: "billing_setting.public_model_discounts", expected: []authz.Permission{authz.SettingsBilling, authz.MenuSiteDiscount}},
 		{name: "other billing namespace keys stay settings-only", key: "billing_setting.future_key", expected: []authz.Permission{authz.SettingsBilling}},
+		{name: "billing report enabled belongs to billing settings", key: "billing_report_setting.enabled", expected: []authz.Permission{authz.SettingsBilling}},
+		{name: "billing report recipients belongs to billing settings", key: "billing_report_setting.recipients", expected: []authz.Permission{authz.SettingsBilling}},
+		{name: "billing report send day belongs to billing settings", key: "billing_report_setting.send_day", expected: []authz.Permission{authz.SettingsBilling}},
+		{name: "billing report timezone belongs to billing settings", key: "billing_report_setting.timezone", expected: []authz.Permission{authz.SettingsBilling}},
 		{name: "unknown key is root only", key: "FutureSecretSetting", expected: nil},
 		{name: "unclassified general setting is root only", key: "general_setting.future", expected: nil},
 	}
@@ -47,6 +51,8 @@ func TestOptionKeyAllowedUsesGrantedSettingsSections(t *testing.T) {
 
 	assert.True(t, optionKeyAllowed("ModelRatio", granted))
 	assert.True(t, optionKeyAllowed("payment_setting.compliance_confirmed", granted))
+	assert.True(t, optionKeyAllowed("billing_report_setting.recipients", granted))
+	assert.True(t, optionKeyAllowed("billing_report_setting.enabled", granted))
 	assert.False(t, optionKeyAllowed("SystemName", granted))
 	assert.False(t, optionKeyAllowed("ServerAddress", granted))
 	assert.False(t, optionKeyAllowed("FutureSecretSetting", granted))

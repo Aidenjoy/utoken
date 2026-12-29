@@ -81,6 +81,7 @@ var auditContentTemplates = map[string]string{
 	"discount_template.delete": "Deleted discount template ${name} (ID: ${id})",
 
 	"billing.adjust_mark": "Marked quota adjust record (log ${log_id}, ${quota}) as ${mark}",
+	"billing.report_send": "Triggered monthly billing report email for ${month} (resend=${resend})",
 }
 
 // auditContentEN 按 action 模板渲染英文兜底文本；未登记的 action 退回 action 本身。

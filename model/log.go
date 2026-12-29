@@ -1741,6 +1741,26 @@ func logFundingSourceNotMatch(source string) (string, []interface{}) {
 		[]interface{}{source, `%"billing_source":"` + source + `"%`}
 }
 
+// LogFundingSourceMatches 判断单条日志的资金来源是否为 source：真列优先，
+// 历史行（列为空）回退 other.billing_source，口径与 logFundingSourceMatch 的 SQL 一致。
+func LogFundingSourceMatches(log *Log, source string) bool {
+	if log == nil {
+		return false
+	}
+	if log.FundingSource != "" {
+		return log.FundingSource == source
+	}
+	if log.Other == "" {
+		return false
+	}
+	other, err := common.StrToMap(log.Other)
+	if err != nil {
+		return false
+	}
+	value, _ := other["billing_source"].(string)
+	return value == source
+}
+
 // SumUsedQuota 按日志筛选条件分别汇总钱包金额与订阅点数，兼容点数仍存于 quota 的历史日志。
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
 	subscriptionCond, subscriptionArgs := logFundingSourceMatch(FundingSourceSubscription)

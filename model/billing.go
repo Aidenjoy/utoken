@@ -814,11 +814,16 @@ func GetBillingConsumption(userScope, orgScope BillingScope, startTimestamp, end
 const billingConsumptionExportCap = 100000
 
 func GetBillingConsumptionAll(userScope, orgScope BillingScope, startTimestamp, endTimestamp int64) (logs []*Log, userOrg map[int]int, orgNames map[int]string, err error) {
-	pageInfo := &common.PageInfo{}
-	pageInfo.Page = 1
-	pageInfo.PageSize = billingConsumptionExportCap
-	logs, _, _, userOrg, orgNames, err = GetBillingConsumption(userScope, orgScope, startTimestamp, endTimestamp, pageInfo)
+	logs, _, userOrg, orgNames, err = GetBillingConsumptionReport(userScope, orgScope, startTimestamp, endTimestamp)
 	return logs, userOrg, orgNames, err
+}
+
+// GetBillingConsumptionReport 月报与导出共用：不分页拉取消耗明细，并返回与账单中心
+// 同一口径的汇总统计（含购买订阅实付与当前余额），避免月报正文自行重算口径漂移。
+func GetBillingConsumptionReport(userScope, orgScope BillingScope, startTimestamp, endTimestamp int64) (logs []*Log, stat BillingConsumptionStat, userOrg map[int]int, orgNames map[int]string, err error) {
+	pageInfo := &common.PageInfo{Page: 1, PageSize: billingConsumptionExportCap}
+	logs, _, stat, userOrg, orgNames, err = GetBillingConsumption(userScope, orgScope, startTimestamp, endTimestamp, pageInfo)
+	return logs, stat, userOrg, orgNames, err
 }
 
 // billingConsumptionUserIds 把用户/企业两个维度合并为消耗日志的用户 id 集合。

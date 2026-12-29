@@ -29,6 +29,7 @@ var optionPrefixSections = []struct {
 	{"group_ratio_setting.", []authz.Permission{authz.SettingsBilling}},
 	{"tool_price_setting.", []authz.Permission{authz.SettingsBilling}},
 	{"checkin_setting.", []authz.Permission{authz.SettingsBilling}},
+	{"billing_report_setting.", []authz.Permission{authz.SettingsBilling}},
 	{"global.", []authz.Permission{authz.SettingsModels}},
 	{"monitor_setting.", []authz.Permission{authz.SettingsModels}},
 	{"gemini.", []authz.Permission{authz.SettingsModels}},

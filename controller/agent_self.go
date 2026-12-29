@@ -626,7 +626,7 @@ func ExportAgentBillingConsumption(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	header := []string{"时间", "用户", "令牌", "模型", "类型", "金额", "输入tokens", "输出tokens", "请求ID", "支付方式"}
+	header := []string{"时间", "用户", "令牌", "模型", "类型", "金额", "优惠券消耗", "测试额度消耗", "输入tokens", "输出tokens", "请求ID", "支付方式"}
 	rows := make([][]string, 0, len(logs))
 	for _, log := range logs {
 		quota := log.Quota
@@ -638,6 +638,17 @@ func ExportAgentBillingConsumption(c *gin.Context) {
 			quota = -quota
 			typeText = "退款"
 		}
+		couponQuota := 0
+		if log.Type == model.LogTypeConsume && model.LogFundingSourceMatches(log, model.FundingSourceCoupon) {
+			couponQuota = log.Quota
+		}
+		testQuota := 0
+		switch log.Type {
+		case model.LogTypeConsume:
+			testQuota = log.TestQuota
+		case model.LogTypeRefund:
+			testQuota = -log.TestQuota
+		}
 		rows = append(rows, []string{
 			billingTimestamp(log.CreatedAt),
 			log.Username,
@@ -645,6 +656,8 @@ func ExportAgentBillingConsumption(c *gin.Context) {
 			log.ModelName,
 			typeText,
 			billingConsumptionAmount(log, quota),
+			logger.FormatQuota(couponQuota),
+			logger.FormatQuota(testQuota),
 			strconv.Itoa(log.PromptTokens),
 			strconv.Itoa(log.CompletionTokens),
 			log.RequestId,
