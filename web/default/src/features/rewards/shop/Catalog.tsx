@@ -20,7 +20,7 @@ type CatalogProps = {
   onSelect: (offer: Offer) => void
 }
 
-// 折月价、续价与实际扣款分开列示。权益留空时不推断商业白名单。
+// 展示套餐的折月价、积分参考价和权益。权益留空时不推断商业白名单。
 function PlanBenefits({ offer }: { offer: Offer }) {
   const { t } = useTranslation()
   return (
@@ -31,15 +31,6 @@ function PlanBenefits({ offer }: { offer: Offer }) {
             {t('Monthly equivalent {{price}}', {
               price: monthlyPrice(offer),
             })}
-          </p>
-        )}
-        {!offer.test_quota && (
-          <p>
-            {offer.renew_cents === null
-              ? t('One-time payment')
-              : t('Renewal price {{price}}', {
-                  price: yuan(offer.renew_cents),
-                })}
           </p>
         )}
         <p>
