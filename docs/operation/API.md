@@ -36,6 +36,7 @@
 - 启用画布后，以上发放和扣减接口仅限具备积分余额管理权限的超管。请求须指定 `source` 为 `register`（注册礼）或 `login`（每日登录礼）。发放必须提供未来的 `expires_at`，扣减不传到期时间。两项操作均只针对该赠礼的测试额度。
 - `GET /api/operation/canvas/accounts?with_sources=true&page=1&page_size=20` 在每条账户记录中返回 `test_grants.register`、`test_grants.login`，均为十进制整数字符串。它们是当前可扣数，已包含在 `test_balance.free` 中。批次与流水保留原 `point_source` 编码，余额管理界面将 `test` 显示为测试额度，将 `gift`、`user` 显示为正式额度。
 - 扣减时以锁定后的有效批次为准，余额不足时返回 `success=false`，`message` 提示所选赠礼和实际可扣数。整笔回滚，不跨来源扣减。
+- `GET /api/operation/canvas/accounts/:id/flows` 的 `action` 返回值和筛选项为 `grant`（发放）、`debit`（扣减）、`earned`（到账）、`spent`（消耗）、`expired`（已过期）。人工发放含测试注册礼、测试每日登录礼和已核验的历史人工批次。调账扣减为 `action=debit&source=adjustment`，生成消耗为 `action=spent&source=debit`。流水 CSV 使用相同分类。
 
 ### 画布积分导出与配置记录
 

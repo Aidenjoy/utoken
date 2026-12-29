@@ -11,13 +11,11 @@ import { AccountShop } from '@/features/rewards/shop'
 import { type Offer, validity, yuan } from '@/features/rewards/shop/api'
 
 import { OperationRows } from '../OperationDialog'
-import { DeleteAccount } from './Directory'
 import { amount } from './labels'
 import { RecordDialog, RecordTable } from './RecordTable'
 
 type User = { user_id: number; username: string }
 type Member = User & {
-  role: number
   can_upgrade: boolean
   membership: CanvasMembership
 }
@@ -108,19 +106,14 @@ function Snapshot({ member: m }: { member: CanvasMembership }) {
   )
 }
 
-export function Members(props: {
-  uid: number
-  role: number
-  writable: boolean
-  canManageUsers: boolean
-}) {
+// 会员列表提供会籍查询和按权限开通、升级的入口，账号删除由用户管理处理。
+export function Members(props: { uid: number; writable: boolean }) {
   const { t } = useTranslation()
   const { cycles, status } = useMembershipLabels()
   const [history, show] = useState<Member>()
   const [details, inspect] = useState<Member>()
   const [compare, view] = useState<Change>()
   const [selected, buy] = useState<Member>()
-  const [deleting, remove] = useState<Member>()
   const events: Record<string, string> = {
     open: t('Activate'),
     upgrade: t('Upgrade membership'),
@@ -189,29 +182,11 @@ export function Members(props: {
                       : events.upgrade}
                   </Button>
                 )}
-                {props.canManageUsers && r.role < props.role && (
-                  <Button
-                    variant='ghost'
-                    className='text-destructive'
-                    disabled={r.membership.status !== 'none'}
-                    onClick={() => remove(r)}
-                  >
-                    {t('Delete')}
-                  </Button>
-                )}
               </div>
             ),
           ],
         ]}
       />
-      {deleting && props.canManageUsers && (
-        <DeleteAccount
-          uid={props.uid}
-          id={deleting.user_id}
-          username={deleting.username}
-          close={() => remove(undefined)}
-        />
-      )}
       {details && (
         <RecordDialog title={details.username} close={() => inspect(undefined)}>
           <Snapshot member={details.membership} />

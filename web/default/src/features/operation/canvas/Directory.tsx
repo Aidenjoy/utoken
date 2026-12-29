@@ -46,7 +46,7 @@ type Request = {
   roles?: string[]
 }
 
-// 会员列表与用户管理共用同一用户操作接口，删除资格由服务端按最新账户状态判定。
+// 用户管理提交账号变更，删除资格由服务端按最新账户状态判定。
 function useManageAccount(uid: number, onSaved: () => void) {
   const { t } = useTranslation()
   const client = useQueryClient()
@@ -75,17 +75,18 @@ function useManageAccount(uid: number, onSaved: () => void) {
   return { write, error: write.isError ? requestError : undefined }
 }
 
-export function DeleteAccount(props: {
+// 删除前展示目标账号，成功后关闭确认框并清空列表选择。
+function DeleteAccount(props: {
   uid: number
   id: number
   username: string
   close: () => void
-  onSaved?: () => void
+  onSaved: () => void
 }) {
   const { t } = useTranslation()
   const { write, error } = useManageAccount(props.uid, () => {
     props.close()
-    props.onSaved?.()
+    props.onSaved()
   })
   return (
     <OperationDialog

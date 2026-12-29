@@ -168,7 +168,15 @@ func CanvasAccountEntries(ctx context.Context, uid int, flows bool, q CanvasAdmi
 	columns := "b.id AS batch_id,b.unit_price,b.price_ratio,b.price_points,b.price_cents,b.source AS origin,b.point_source,b.expires_at,u.username,CASE WHEN " + manualBatchSource + " THEN 'admin' WHEN b.source IN ('login','register') THEN 'free' ELSE b.source END AS category,"
 	if flows {
 		rows = rows.Joins("JOIN point_flow AS f ON f.point_batch_id=b.id AND f.deleted=0").Joins("JOIN point_record AS r ON r.id=f.point_record_id AND r.user_id=b.user_id AND r.deleted=0")
-		columns += "f.id,f.delta AS points,f.category_balance,f.batch_balance AS remaining,f.due,f.paid,r.create_time,r.task_id AS request_id,CASE WHEN r.task_type='video' OR r.async THEN r.task_id ELSE '' END AS task_id,r.model,CASE WHEN r.action='expire' THEN 'expired' WHEN r.action IN ('grant','refund','release') OR (r.action='settle' AND f.delta>=0) THEN 'earned' ELSE 'spent' END AS action,CASE WHEN r.action='grant' THEN " + source + " WHEN r.action='expire' THEN 'expire' WHEN r.action='upgrade' THEN 'upgrade' WHEN r.action='debit' AND r.task_type='adjustment' THEN 'adjustment' WHEN r.action IN ('refund','release') OR (r.action='settle' AND f.delta>=0) THEN 'refund' ELSE 'debit' END AS source"
+		// 测试额度也可来自会员和充值，只有测试赠礼和已核验的历史人工批次属于人工发放。
+		const manualGrant = "r.action='grant' AND (" + manualBatchSource + " OR (b.point_source='test' AND b.source IN ('register','login')))"
+		// 旧调账扣减没有任务类型。人工批次参与模型生成时有任务类型，仍归为消耗。
+		const manualDebit = "r.action='debit' AND (r.task_type='adjustment' OR (" + manualBatchSource + " AND COALESCE(r.task_type,'')=''))"
+		columns += "f.id,f.delta AS points,f.category_balance,f.batch_balance AS remaining,f.due,f.paid,r.create_time,r.task_id AS request_id,CASE WHEN r.task_type='video' OR r.async THEN r.task_id ELSE '' END AS task_id,r.model," +
+			"CASE WHEN " + manualGrant + " OR " + manualDebit + " THEN r.action " +
+			"WHEN r.action='expire' THEN 'expired' WHEN r.action IN ('grant','refund','release') OR (r.action='settle' AND f.delta>=0) THEN 'earned' ELSE 'spent' END AS action," +
+			"CASE WHEN r.action='grant' THEN " + source + " WHEN " + manualDebit + " THEN 'adjustment' " +
+			"WHEN r.action='expire' THEN 'expire' WHEN r.action='upgrade' THEN 'upgrade' WHEN r.action IN ('refund','release') OR (r.action='settle' AND f.delta>=0) THEN 'refund' ELSE 'debit' END AS source"
 		rows = rows.Select(columns)
 	} else {
 		rows = rows.Select(columns+"b.id,g.amount AS points,g.create_time,CASE WHEN "+canvasBatchValid+" THEN b.remaining ELSE 0 END AS remaining,"+source+" AS source,"+status+" AS status", now, now)

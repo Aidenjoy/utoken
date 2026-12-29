@@ -284,7 +284,7 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
   )
 }
 
-// 余额管理按测试和正式额度展示批次、流水，保留原到账来源用于筛选与追溯。
+// 余额管理按测试和正式额度展示批次、流水，人工调账按操作类型和原来源分别筛选。
 export function Accounts(props: {
   uid: number
   canReadUsage: boolean
@@ -334,6 +334,8 @@ export function Accounts(props: {
   const actions: Record<string, string> = {
     earned: t('Credited'),
     spent: t('Consumed'),
+    grant: t('Ops grant'),
+    debit: t('Ops debit'),
     expired: t('Expired'),
   }
   const sources: Record<string, string> = {
@@ -360,16 +362,17 @@ export function Accounts(props: {
     ],
     spent: ['debit', 'upgrade'],
     expired: ['expire'],
+    grant: ['register', 'login'],
+    debit: [],
   }
   const flows = selected?.flows
+  // 赠礼来源由到账和发放共用，只按原有三个字典编号和排序。
+  const dictionaries = [groups.earned, groups.spent, groups.expired]
   const names = [
-    ...(flows
-      ? (groups[action] ?? Object.values(groups).flat())
-      : groups.earned),
+    ...(flows ? (groups[action] ?? dictionaries.flat()) : groups.earned),
   ]
-  // 固定来源用后端字典项 ID 对齐，切换语言不会改变业务排序。
   const sourceIds = Object.fromEntries(
-    [groups.earned, groups.spent, groups.expired].flatMap((group, index) =>
+    dictionaries.flatMap((group, index) =>
       group.map((name, i) => [name, `dict_${index + 4}_${i + 1}`])
     )
   )
@@ -378,9 +381,9 @@ export function Accounts(props: {
       props.sourceOrder.indexOf(sourceIds[a]) -
       props.sourceOrder.indexOf(sourceIds[b])
   )
-  // 人工发放不在内置来源字典中，单独附在到账来源后，避免挤占原有字典项 ID。
-  if (!flows || !action || action === 'earned') names.push('admin')
-  if (flows && (!action || action === 'spent')) names.push('adjustment')
+  // 历史人工批次和调账扣减没有字典项，追加到对应操作的来源列表末尾。
+  if (!flows || !action || action === 'grant') names.push('admin')
+  if (flows && (!action || action === 'debit')) names.push('adjustment')
   const source = {
     key: 'source',
     title: t('Source'),

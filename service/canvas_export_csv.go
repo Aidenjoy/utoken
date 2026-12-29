@@ -40,10 +40,12 @@ var canvasCSVLabels = map[string]string{
 	"test": "测试额度", "user": "用户充值", "gift": "系统赠送", "mixed": "混合来源",
 	"register": "注册礼", "login": "每日登录礼", "member": "会员发放", "recharge": "积分超市", "admin": "人工发放",
 	"upgrade_grant": "升档补发", "refund": "积分退回", "debit": "生成消耗", "adjustment": "积分调账", "upgrade": "升档清零", "expire": "到期清零",
-	"available": "可用", "used": "已用完", "expired": "已过期", "cleared": "已清零", "earned": "到账", "spent": "消耗",
+	"available": "可用", "used": "已用完", "expired": "已过期", "cleared": "已清零",
 	"consume": "消费", "success": "成功", "failed": "失败", "returned": "已退回",
 }
 
+// debit 作为操作表示人工扣减，作为来源表示生成消耗。
+var canvasCSVFlowActions = map[string]string{"earned": "到账", "spent": "消耗", "expired": "已过期", "grant": "发放", "debit": "扣减"}
 var canvasCSVCategory = map[string]string{"free": "免费积分", "member": "会员订购积分", "recharge": "通用充值积分", "admin": "人工发放积分"}
 var canvasCSVNumber = regexp.MustCompile(`^-[0-9]+([.][0-9]+)?$`)
 var canvasCSVLongID = regexp.MustCompile(`^[0-9]{16,}$`)
@@ -141,7 +143,7 @@ func writeCanvasCSV(ctx context.Context, out io.Writer, task *model.CanvasExport
 				batch, origin, category, source := csvID(csvValue(&r.BatchID)), canvasCSVLabels[r.PointSource], canvasCSVCategory[r.Category], canvasCSVLabels[r.Source]
 				var row []string
 				if flows {
-					row = []string{csvID(csvValue(&r.ID)), csvTime(r.Time), r.Username, canvasCSVLabels[r.Action], batch, origin, category, source,
+					row = []string{csvID(csvValue(&r.ID)), csvTime(r.Time), r.Username, canvasCSVFlowActions[r.Action], batch, origin, category, source,
 						r.Model, csvValue(&r.Points), csvValue(r.Remaining), csvValue(r.CategoryBalance), r.UnitPrice, r.Due, r.Paid, expiry, csvID(r.RequestID), csvID(r.TaskID)}
 				} else {
 					row = []string{r.Username, batch, origin, category, source, canvasCSVLabels[r.Status], csvValue(&r.Points), csvValue(r.Remaining),

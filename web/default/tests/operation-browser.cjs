@@ -74,8 +74,7 @@ module.exports = async function verifyCanvasManagement(page, origin, snap) {
   await row.getByText('已禁用', { exact: true }).waitFor()
   await snap('user-status')
 
-  // 刚创建的测试账号有注册礼。即便没有订阅，从会员列表确认删除也必须被拒绝。
-  await manage('members')
+  // 账号删除仅在用户管理提供，刚创建的测试账号有注册礼，确认删除必须被拒绝。
   const remove = row.getByRole('button', { name: '删除', exact: true })
   await remove.click()
   await dialog.getByText('qa_ui_account', { exact: true }).waitFor()
@@ -89,10 +88,14 @@ module.exports = async function verifyCanvasManagement(page, origin, snap) {
   assert.equal(conflict.status(), 409)
   assert.equal((await conflict.json()).success, false)
   await dialog.getByRole('alert').waitFor()
-  await snap('member-delete-denied')
+  await snap('user-delete-denied')
   await button('取消').last().click()
   await dialog.waitFor({ state: 'hidden' })
   await remove.waitFor()
+
+  await manage('members')
+  await row.getByRole('button', { name: '详情', exact: true }).waitFor()
+  assert.equal(await remove.count(), 0)
 
   await manage('access')
   await button('添加').first().click()

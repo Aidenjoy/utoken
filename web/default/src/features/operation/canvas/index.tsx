@@ -59,16 +59,7 @@ export function CanvasSettings(props: Props) {
       />
     )
   }
-  if (tab === 'members') {
-    return (
-      <Members
-        uid={uid}
-        role={role}
-        writable={writable}
-        canManageUsers={canOpen(permissions, 'directory', true)}
-      />
-    )
-  }
+  if (tab === 'members') return <Members uid={uid} writable={writable} />
   if (tab === 'customers') return <Customers uid={uid} writable={writable} />
   if (tab === 'directory') {
     return (
