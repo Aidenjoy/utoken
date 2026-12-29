@@ -165,7 +165,6 @@ export type SettingsReview = {
   rows: OperationRow[]
   description?: string
   remove?: boolean
-  reset?: boolean
   deleteModel?: boolean
 }
 export type EditorProps<K extends keyof Settings> = {

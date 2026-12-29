@@ -148,13 +148,10 @@ function Section<K extends keyof Settings>(
   })
   const save = useMutation({
     mutationFn: async (draft: Settings[K]) => {
-      const reset = props.scope === 'pricing' && review?.reset
       const { data } = await api.request<BusinessResponse<unknown>>({
-        url: reset ? `${endpoint}/reset` : endpoint,
-        method: reset ? 'post' : 'put',
-        data: reset
-          ? { revision: draft.revision }
-          : checked(props.scope, draft),
+        url: endpoint,
+        method: 'put',
+        data: checked(props.scope, draft),
         headers: { 'X-Operation': '1' },
         timeout: 15000,
         skipErrorHandler: true,
@@ -216,7 +213,6 @@ function Section<K extends keyof Settings>(
   const conflict =
     isAxiosError(save.error) && save.error.response?.status === 409
   let action = review?.remove ? t('Take off sale') : t('Publish changes')
-  if (review?.reset) action = t('Reset prices')
   if (review?.deleteModel) action = t('Delete')
   const publishTitle = review?.remove
     ? t('Take this tier off sale?')
@@ -247,13 +243,11 @@ function Section<K extends keyof Settings>(
       </div>
       {review && (
         <OperationDialog
-          title={review.deleteModel || review.reset ? action : publishTitle}
+          title={review.deleteModel ? action : publishTitle}
           description={review.description}
           rows={review.rows}
           confirmLabel={conflict ? t('Reload latest settings') : action}
-          destructive={
-            (review.remove || review.deleteModel || review.reset) && !conflict
-          }
+          destructive={(review.remove || review.deleteModel) && !conflict}
           busy={save.isPending}
           error={error}
           onCancel={() => setReview(undefined)}

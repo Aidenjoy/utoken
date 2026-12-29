@@ -10,6 +10,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import { cn } from '@/lib/utils'
 
 import { selectClass } from '../lib/schema'
 import { Field } from './Fields'
@@ -32,7 +33,7 @@ import {
   type Price,
 } from './schema'
 
-// 校验失败时同时关联控件和错误文案，切换规格后也能准确定位到对应价格通道。
+// 校验失败时关联控件和错误文案，定位到具体规格的价格通道。
 type PricingError = { field: string; message: string }
 
 // 沿用提交校验的价格规则，区分允许零价的通道与必须为正数的基准价。
@@ -80,23 +81,19 @@ export function PriceEditor(
   const [tags, setTags] = useState(first?.tags ?? [])
   const [billing, setBilling] = useState(first?.billing_method ?? '')
   const [multiplier, setMultiplier] = useState(first?.multiplier ?? '1')
-  const [rows, setRows] = useState(() => {
-    // 保留同型号的所有旧规格，编辑某一档时不能误删其他档。
+  const [initialRows] = useState(() => {
+    // 新增只填通用价。旧模型仍按已配置的规格展示，避免保存时丢价或新增兜底价。
+    if (first && (mode === 'token' || mode === 'image')) return existing
     const defaults = blankPrices(mode)
     return [
       ...defaults.map((r) => existing.find((i) => i.spec === r.spec) ?? r),
       ...existing.filter((i) => !defaults.some((r) => r.spec === i.spec)),
     ]
   })
-  const [spec, setSpec] = useState('')
-  const perSpec = mode === 'image' || mode === 'token'
-  const options =
-    mode === 'image'
-      ? ['1.5k', '2k', '3k']
-      : ['1.5k', '2k', '3k', '8k', '16k', '24k', '48k']
+  const [rows, setRows] = useState(initialRows)
   const [error, setError] = useState<PricingError>()
   const form = useRef<HTMLFormElement>(null)
-  // 先渲染目标规格，随后再移动焦点，避免定位到旧规格或被固定操作栏挡住。
+  // 在错误文案渲染后定位，避免目标输入框被固定操作栏挡住。
   useLayoutEffect(() => {
     if (!error) return
     const input = form.current?.querySelector<HTMLInputElement>(
@@ -105,12 +102,6 @@ export function PriceEditor(
     input?.focus({ preventScroll: true })
     input?.scrollIntoView({ block: 'center' })
   }, [error])
-  const priced = new Map<string, boolean>()
-  for (const row of rows) {
-    if (modeChannels[mode].some((k) => row[k] != null && row[k] !== '')) {
-      priced.set(row.spec, !!configuredPrices(mode, [row]))
-    }
-  }
   const channels = useChannels()
   const titles = useModeLabels(props.permissions)
   const tagList = [
@@ -128,7 +119,14 @@ export function PriceEditor(
   function change(row: Price, key: Channel, value: string | null) {
     setRows(rows.map((r) => (r === row ? { ...r, [key]: value } : r)))
   }
-  // 校验整套价格，失败时展开第一个有误的规格，成功时交由发布弹窗复核。
+  // 仅还原当前模型的价格草稿。新增时保留已选模式，不触发全局重置或发布。
+  function resetPrices() {
+    if (first) choose(priceMode(first))
+    setRows(first ? initialRows : blankPrices(mode))
+    setMultiplier(first?.multiplier ?? '1')
+    if (error?.field !== 'model') setError(undefined)
+  }
+  // 校验整套价格，失败时定位第一个有误的规格，成功时交由发布弹窗复核。
   function submit() {
     if (!validModel.safeParse(name).success) {
       return setError({
@@ -154,10 +152,11 @@ export function PriceEditor(
     const valid = configuredPrices(mode, rows)
     if (!valid) {
       const row =
-        rows.find((r) => priced.get(r.spec) === false) ??
-        rows.find((r) => r.spec === spec) ??
-        rows[0]
-      if (perSpec) setSpec(row.spec)
+        rows.find(
+          (r) =>
+            modeChannels[mode].some((k) => r[k] != null && r[k] !== '') &&
+            !configuredPrices(mode, [r])
+        ) ?? rows[0]
       return setError(priceError(mode, row, channels, t))
     }
     const edited = valid.map((r) => ({
@@ -229,7 +228,7 @@ export function PriceEditor(
         >
           <fieldset
             disabled={!props.writable}
-            className='min-h-0 min-w-0 flex-1 scroll-py-5 space-y-4 overflow-y-auto overscroll-contain p-5'
+            className='min-h-0 min-w-0 flex-1 scroll-py-5 space-y-4 overflow-y-auto overscroll-contain p-5 max-sm:px-4'
           >
             <Field
               label={t('Model ID')}
@@ -265,7 +264,7 @@ export function PriceEditor(
               <label className='grid gap-1.5 font-medium'>
                 {t('Billing method')}
                 <select
-                  className={selectClass}
+                  className={`${selectClass} max-sm:h-11`}
                   value={billing}
                   onChange={(e) => setBilling(e.target.value)}
                 >
@@ -286,53 +285,15 @@ export function PriceEditor(
                 onChange={(e) => setMultiplier(e.target.value)}
               />
             </div>
-            {perSpec && (
-              <label className='grid gap-1.5 font-medium'>
-                {t('Rate by specification')}
-                <select
-                  className={selectClass}
-                  value={spec}
-                  onChange={(e) => {
-                    const next = e.target.value
-                    if (!rows.some((r) => r.spec === next)) {
-                      setRows([
-                        ...rows,
-                        { ...blankPrices(mode)[0], spec: next },
-                      ])
-                    }
-                    setSpec(next)
-                  }}
-                >
-                  {[
-                    ...new Set([
-                      '',
-                      ...options,
-                      ...rows.map((r) => r.spec).filter(Boolean),
-                    ]),
-                  ].map((key) => (
-                    <option key={key} value={key}>
-                      {key.toUpperCase() || t('Default rate')}
-                      {priced.get(key) && ' ✓'}
-                      {priced.get(key) === false && ` · ${t('Invalid price')}`}
-                    </option>
-                  ))}
-                </select>
-                <span className='text-muted-foreground text-xs font-normal'>
-                  {t(
-                    'Empty specifications use the default rate. Without a default, unpriced requests are rejected.'
-                  )}
-                </span>
-              </label>
-            )}
             <PriceMatrix
               error={error}
-              rows={perSpec ? rows.filter((r) => r.spec === spec) : rows}
+              rows={rows}
               mode={mode}
               titles={titles}
               change={change}
+              reset={props.writable ? resetPrices : undefined}
               select={(next) => {
                 if (next === mode) return
-                setSpec('')
                 choose(next)
                 setRows(blankPrices(next))
                 setError(undefined)
@@ -360,6 +321,7 @@ function PriceMatrix({
   rows,
   titles,
   change,
+  reset,
   select,
 }: {
   error?: PricingError
@@ -367,6 +329,7 @@ function PriceMatrix({
   rows: Price[]
   titles: Record<Mode, string>
   change: (row: Price, key: Channel, value: string | null) => void
+  reset?: () => void
   select: (mode: Mode) => void
 }) {
   const { t } = useTranslation()
@@ -398,12 +361,13 @@ function PriceMatrix({
   const byResolution = mode !== 'image' && mode !== 'token'
   return (
     <>
-      <fieldset className='flex flex-wrap items-center gap-2 border-t pt-2'>
+      <fieldset className='flex min-w-0 flex-wrap items-center gap-1.5 border-t pt-2'>
         <legend className='pe-3 font-medium'>{t('Pricing mode')}</legend>
         {modes.slice(0, 2).map((m) => (
           <Button
             key={m}
             type='button'
+            className='px-2 max-sm:px-1.5'
             variant={mode === m ? 'default' : 'outline'}
             aria-pressed={mode === m}
             onClick={() => select(m)}
@@ -413,7 +377,12 @@ function PriceMatrix({
         ))}
         <select
           aria-label={t('Pricing mode')}
-          className={`${selectClass} max-w-full ${additional.includes(mode) ? 'border-foreground font-medium' : 'w-16'}`}
+          className={cn(
+            selectClass,
+            'h-8 w-16 max-w-full px-1.5',
+            additional.includes(mode) &&
+              'border-foreground field-sizing-content w-auto font-medium'
+          )}
           value={additional.includes(mode) ? mode : ''}
           onChange={(event) => select(event.target.value as Mode)}
         >
@@ -428,16 +397,29 @@ function PriceMatrix({
         </select>
       </fieldset>
       <p className='text-muted-foreground leading-relaxed'>{hints[mode]}</p>
-      <p className='font-medium'>
-        {t('Base prices (CNY)')} · {units[rows[0].unit]}
-      </p>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <p className='font-medium'>
+          {t('Base prices (CNY)')} · {units[rows[0].unit]}
+        </p>
+        {reset && (
+          <Button type='button' variant='outline' onClick={reset}>
+            {t('Reset prices')}
+          </Button>
+        )}
+      </div>
       {rows.map((row) => (
         <div
           key={row.spec || mode}
-          className='grid gap-3 sm:grid-cols-[4rem_1fr] sm:items-end'
+          className={cn(
+            'grid gap-3',
+            byResolution && 'sm:grid-cols-[4rem_1fr] sm:items-end'
+          )}
         >
           {byResolution && row.spec && (
             <strong className='pb-2 tabular-nums'>{row.spec}</strong>
+          )}
+          {!byResolution && (row.spec || rows.length > 1) && (
+            <strong>{row.spec.toUpperCase() || t('Default rate')}</strong>
           )}
           <div
             className={byResolution ? 'flex gap-3' : 'col-span-full space-y-3'}
@@ -495,7 +477,7 @@ function PriceMatrix({
           </div>
         </div>
       ))}
-      {rows.length > 1 && (
+      {byResolution && (
         <p className='text-muted-foreground text-xs'>
           {t('Requests for unpriced resolutions are rejected with HTTP 400.')}
         </p>

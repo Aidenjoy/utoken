@@ -158,19 +158,21 @@ export function Pricing(
   return (
     <>
       <FreePrice key={props.data.revision} {...props} />
-      <div className='flex flex-wrap gap-2 border-b p-4'>
+      <div className='grid grid-cols-2 items-center gap-2 border-b p-4 @xl:grid-cols-4 @4xl:grid-cols-[minmax(0,1.5fr)_repeat(4,minmax(0,1fr))_auto]'>
         <Input
           type='search'
-          className='min-w-0 flex-[1_1_12rem]'
+          className='col-span-2 h-9 @4xl:col-span-1'
           placeholder={t('Search models...')}
           aria-label={t('Search models...')}
+          value={filters.model ?? ''}
           onChange={(e) => update('model', e.target.value)}
         />
         {Object.entries(choices).map(([key, options]) => (
           <select
-            className={`${selectClass} max-w-44`}
+            className={selectClass}
             key={key}
             aria-label={labels[key]}
+            value={filters[key] ?? ''}
             onChange={(e) => update(key, e.target.value)}
           >
             <option value=''>+ {filterLabels[key]}</option>
@@ -181,28 +183,24 @@ export function Pricing(
             ))}
           </select>
         ))}
-        {props.writable && (
-          <div className='ms-auto flex gap-2'>
-            <Button
-              variant='outline'
-              onClick={() =>
-                props.confirm(props.data, {
-                  reset: true,
-                  description: t(
-                    'Restore default prices and multipliers. Custom models keep their prices and reset to 1×.'
-                  ),
-                  rows: [],
-                })
-              }
-            >
-              {t('Reset prices')}
-            </Button>
-            <Button onClick={() => edit('')}>
+        <div className='col-span-2 flex flex-wrap justify-end gap-2 @4xl:col-span-1'>
+          <Button
+            variant='outline'
+            size='lg'
+            onClick={() => {
+              set({})
+              turn(1)
+            }}
+          >
+            {t('Reset')}
+          </Button>
+          {props.writable && (
+            <Button size='lg' onClick={() => edit('')}>
               <Plus aria-hidden />
               {t('Add model')}
             </Button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
       <Rows
         rowKey={(r) => r.model}

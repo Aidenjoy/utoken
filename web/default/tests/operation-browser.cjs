@@ -225,29 +225,23 @@ module.exports = async function verifyCanvasManagement(page, origin, snap) {
     await snap(`pricing-${mode}`)
   }
   await button('按 Token').click()
-  assert.equal(await dialog.locator('input[id="-input"]').inputValue(), '')
-  await dialog.locator('input[id="-input"]').fill('1.235')
-  const spec = dialog.getByRole('combobox', { name: /按规格设置单价/ })
-  await spec.selectOption('16k')
-  // 未通过校验的规格切回通用价后仍能定位，且不会错误标为已完成。
-  await dialog.locator('input[id="16k-input"]').fill('0')
-  await spec.selectOption('')
-  await spec
-    .locator('option[value="16k"]')
-    .filter({ hasText: '价格有误' })
-    .waitFor({ state: 'attached' })
+  const inputPrice = dialog.locator('input[id="-input"]')
+  assert.equal(await inputPrice.inputValue(), '')
+  assert.equal(await dialog.getByText('按规格设置单价').count(), 0)
+  await inputPrice.fill('0')
   await button('保存模型价格').click()
   await dialog
     .getByRole('alert')
-    .filter({ hasText: /16K.*请输入大于零/ })
+    .filter({ hasText: /通用价.*请输入大于零/ })
     .waitFor()
-  assert.equal(await spec.inputValue(), '16k')
-  assert.equal(
-    await page.evaluate(() => document.activeElement.id),
-    '16k-input'
-  )
+  assert.equal(await page.evaluate(() => document.activeElement.id), '-input')
   await snap('pricing-error')
-  await dialog.locator('input[id="16k-input"]').fill('1.9')
+  await button('重置价格').click()
+  assert.equal(await name.inputValue(), 'qa-ui-model')
+  assert.equal(await inputPrice.inputValue(), '')
+  assert.equal(await multiplier.inputValue(), '1')
+  await multiplier.fill('1.2')
+  await inputPrice.fill('1.235')
   await snap('pricing-audio')
   await button('保存模型价格').click()
   await confirm('pricing', '确认发布')
@@ -263,7 +257,7 @@ module.exports = async function verifyCanvasManagement(page, origin, snap) {
   ]) {
     assert.ok(first.includes(value), value)
   }
-  await button('重置价格').waitFor()
+  await button('重置').waitFor()
   for (const [label, value, title] of [
     ['标签', 'QA 测试标签', '+ 标签'],
     ['计费方式', '按量计费', '+ 计费方式'],
@@ -277,15 +271,17 @@ module.exports = async function verifyCanvasManagement(page, origin, snap) {
   assert.equal(await models.count(), 1)
   await models.first().getByText('qa-ui-model', { exact: true }).waitFor()
   await snap('pricing-combined')
+  await searchBox.fill('qa-ui-model')
+  await button('重置').click()
+  assert.equal(await searchBox.inputValue(), '')
+  assert.equal(await models.count(), 20)
   await button('编辑 qa-ui-model').click()
-  await spec.selectOption('16k')
-  assert.equal(
-    await dialog.locator('input[id="16k-input"]').inputValue(),
-    '1.9'
-  )
-  await spec.selectOption('')
-  assert.equal(await dialog.locator('input[id="-input"]').inputValue(), '1.235')
-  await dialog.locator('input[id="-input"]').fill('1.245')
+  await inputPrice.fill('2')
+  await multiplier.fill('3')
+  await button('重置价格').click()
+  assert.equal(await inputPrice.inputValue(), '1.235')
+  assert.equal(await multiplier.inputValue(), '1.2')
+  await inputPrice.fill('1.245')
   await button('保存模型价格').click()
   await confirm('pricing', '确认发布')
   const search = page.getByPlaceholder('搜索模型...')
