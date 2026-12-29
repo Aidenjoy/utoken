@@ -37,7 +37,7 @@ func (p *canvasProductEdit) UnmarshalJSON(raw []byte) error {
 	return common.Unmarshal(raw, &p.CanvasProduct)
 }
 
-// CanvasShop 管理端由路由校验实时管理员权限，用户端只使用会话身份。无客户端确认收款入口。
+// CanvasShop 仅从管理端路由取得代办身份，用户端请求体不能启用测试额度。
 func CanvasShop(action string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx, uid := c.Request.Context(), c.GetInt("id")
@@ -63,6 +63,7 @@ func CanvasShop(action string) gin.HandlerFunc {
 		var store model.CanvasStore
 		if action != "products" && action != "save_products" {
 			store = service.CanvasEpayStore(ctx)
+			store.Admin = c.Param("user") != ""
 		}
 		var result any
 		var err error

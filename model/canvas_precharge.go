@@ -186,7 +186,10 @@ func (p CanvasPricing) precharge(in CanvasEstimateRequest, batches []PointBatch)
 			}
 			continue
 		}
-		t.Batches = append(t.Batches, canvasBatchPrice{BatchID: b.ID, Source: b.Source, UnitPrice: unit.FloatString(8), Points: b.Remaining, ExpiresAt: b.ExpiresAt})
+		t.Batches = append(t.Batches, canvasBatchPrice{
+			BatchID: b.ID, Source: b.Source, PointSource: b.canvasPointOrigin(),
+			UnitPrice: unit.FloatString(8), Points: b.Remaining, ExpiresAt: b.ExpiresAt,
+		})
 	}
 	if len(t.Batches) == 0 {
 		return t, ErrPointBalance
@@ -195,15 +198,16 @@ func (p CanvasPricing) precharge(in CanvasEstimateRequest, batches []PointBatch)
 	return t, err
 }
 
-// CanvasPortion 是使用日志中单批最终承担的积分、应付和实际收入。金额为人民币元。
+// CanvasPortion 保留单批积分的来源、应付和扣抵金额，测试额度参与扣抵但不计作收入。
 type CanvasPortion struct {
-	BatchID   int64  `json:"batch_id,string"`
-	Category  string `json:"category"`
-	Points    int64  `json:"points,string"`
-	UnitPrice string `json:"unit_price"`
-	ExpiresAt int64  `json:"expires_at"`
-	Due       string `json:"due"`
-	Paid      string `json:"paid"`
+	BatchID     int64  `json:"batch_id,string"`
+	Category    string `json:"category"`
+	PointSource string `json:"point_source,omitempty"`
+	Points      int64  `json:"points,string"`
+	UnitPrice   string `json:"unit_price"`
+	ExpiresAt   int64  `json:"expires_at"`
+	Due         string `json:"due"`
+	Paid        string `json:"paid"`
 }
 
 // allocateCanvasMoney 逐批先舍入应扣积分，只有足额承接的一批才算结清，尾差留在订单。
@@ -227,7 +231,11 @@ func allocateCanvasMoney(amount string, batches []canvasBatchPrice) ([]CanvasPor
 			return nil, 0, false, ErrPointInput
 		}
 		if count.Sign() == 0 {
-			continue
+			// 正金额不足半个测试积分时仍由测试额度承接，不能跳过它去扣后面的实付积分。
+			if b.PointSource != "test" || left.Sign() <= 0 {
+				continue
+			}
+			count.SetInt64(1)
 		}
 		n := min(count.Int64(), b.Points)
 		if n > math.MaxInt64-total {
@@ -235,7 +243,10 @@ func allocateCanvasMoney(amount string, batches []canvasBatchPrice) ([]CanvasPor
 		}
 		total += n
 		paid := new(big.Rat).Mul(unit, big.NewRat(n, 1))
-		part := CanvasPortion{BatchID: b.BatchID, Category: PointBatch{Source: b.Source}.canvasCategory(), Points: n, UnitPrice: b.UnitPrice, ExpiresAt: b.ExpiresAt, Due: paid.FloatString(8), Paid: paid.FloatString(8)}
+		part := CanvasPortion{
+			BatchID: b.BatchID, Category: PointBatch{Source: b.Source}.canvasCategory(), PointSource: b.PointSource,
+			Points: n, UnitPrice: b.UnitPrice, ExpiresAt: b.ExpiresAt, Due: paid.FloatString(8), Paid: paid.FloatString(8),
+		}
 		if n == count.Int64() {
 			part.Due = left.FloatString(8)
 			return append(parts, part), total, true, nil
@@ -307,7 +318,7 @@ func (t *canvasTerms) applyTextMinimum() {
 			continue
 		}
 		t.Parts = []CanvasPortion{{
-			BatchID: b.BatchID, Category: PointBatch{Source: b.Source}.canvasCategory(), ExpiresAt: b.ExpiresAt,
+			BatchID: b.BatchID, Category: PointBatch{Source: b.Source}.canvasCategory(), PointSource: b.PointSource, ExpiresAt: b.ExpiresAt,
 			Points: 1, UnitPrice: b.UnitPrice, Due: t.Estimate.Amount, Paid: b.UnitPrice,
 		}}
 		t.Estimate.Points, t.Estimate.Sufficient = 1, true

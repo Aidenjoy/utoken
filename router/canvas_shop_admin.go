@@ -6,7 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// registerCanvasShopAdmin 代购始终通过管理员权限组，订单支付后才改变目标账户。
+// registerCanvasShopAdmin 代购和测试额度共用管理员权限组，写入前还要核对商品对应的操作权限。
 func registerCanvasShopAdmin(admin *gin.RouterGroup) {
 	admin.GET("/members", controller.CanvasShopRecords("members"))
 	admin.GET("/members/:user/changes", controller.CanvasShopRecords("changes"))

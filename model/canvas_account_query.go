@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"math"
 	"math/big"
 	"time"
 
@@ -9,16 +10,20 @@ import (
 	"gorm.io/gorm"
 )
 
-// CanvasAccountView 按本人面板相同的四类口径展示可用批次与扣费顺序。
+// CanvasAccountView 保留本人面板的总余额和扣费顺序，后台可同时查看各积分来源的分类余额。
 type CanvasAccountView struct {
-	ID       int           `json:"id"`
-	Username string        `json:"username"`
-	Balance  CanvasBalance `json:"balance"`
-	Order    []string      `json:"order"`
+	ID          int            `json:"id"`
+	Username    string         `json:"username"`
+	Balance     CanvasBalance  `json:"balance"`
+	TestBalance *CanvasBalance `json:"test_balance,omitempty"`
+	UserBalance *CanvasBalance `json:"user_balance,omitempty"`
+	GiftBalance *CanvasBalance `json:"gift_balance,omitempty"`
+	Order       []string       `json:"order"`
 }
 
-// CanvasAccounts 先筛选再按用户分页，批量汇总当页余额，后台查询不创建账户。
+// CanvasAccounts 先按用户分页，再批量汇总当页有效余额。WithSources 开启时按同一时点拆分来源。
 func CanvasAccounts(ctx context.Context, q CanvasAdminFilter) (CanvasAdminPage[CanvasAccountView], error) {
+	// 步骤1：先对用户分页，保留尚未建账或没有可用积分的用户。
 	out := CanvasAdminPage[CanvasAccountView]{Items: []CanvasAccountView{}}
 	db := DB.WithContext(ctx)
 	users := db.Table("users AS u").Where("u.deleted_at IS NULL")
@@ -40,38 +45,69 @@ func CanvasAccounts(ctx context.Context, q CanvasAdminFilter) (CanvasAdminPage[C
 	for i, r := range rows {
 		ids = append(ids, r.ID)
 		positions[r.ID] = i
-		out.Items = append(out.Items, CanvasAccountView{ID: r.ID, Username: r.Username})
+		item := CanvasAccountView{ID: r.ID, Username: r.Username}
+		if q.WithSources {
+			item.TestBalance, item.UserBalance, item.GiftBalance = &CanvasBalance{}, &CanvasBalance{}, &CanvasBalance{}
+		}
+		out.Items = append(out.Items, item)
 	}
+	// 步骤2：按业务来源与资金来源同时分组，避免同类测试积分被计入用户充值。
 	var totals []struct {
-		UserID int
-		Source string
-		Points int64
+		UserID      int
+		Source      string
+		PointSource string
+		Points      int64
 	}
 	if err := canvasPointScope(db.Table("point_batch_info AS b")).
-		Select("b.user_id,b.source,SUM(b.remaining) AS points").
+		Select("b.user_id,b.source,b.point_source,SUM(b.remaining) AS points").
 		Where("b.user_id IN ? AND b.remaining>0 AND "+canvasBatchValid, ids, db.NowFunc().Unix()).
-		Group("b.user_id,b.source").Scan(&totals).Error; err != nil {
+		Group("b.user_id,b.source,b.point_source").Scan(&totals).Error; err != nil {
 		return out, err
 	}
 	for _, r := range totals {
-		balance := &out.Items[positions[r.UserID]].Balance
-		switch canvasPointSource(r.Source) {
-		case "member":
-			balance.Member += r.Points
-		case "recharge":
-			balance.Recharge += r.Points
-		case "admin":
-			balance.Admin += r.Points
-		default:
-			balance.Free += r.Points
+		item := &out.Items[positions[r.UserID]]
+		if r.Points < 0 || r.Points > math.MaxInt64-item.Balance.Total {
+			return out, ErrDatabase
 		}
-		balance.Total += r.Points
+		batch := PointBatch{Source: canvasPointSource(r.Source), PointSource: r.PointSource}
+		category := batch.canvasCategory()
+		item.Balance.addCanvasPoints(category, r.Points)
+		if !q.WithSources {
+			continue
+		}
+		var balance *CanvasBalance
+		switch batch.canvasPointOrigin() {
+		case "test":
+			balance = item.TestBalance
+		case "user":
+			balance = item.UserBalance
+		case "gift":
+			balance = item.GiftBalance
+		default:
+			return out, ErrDatabase
+		}
+		balance.addCanvasPoints(category, r.Points)
 	}
 	for i, r := range rows {
 		account := PointAccount{CanvasOrder: r.CanvasOrder}
 		out.Items[i].Order = account.canvasOrder(out.Items[i].Balance.Admin > 0)
 	}
 	return out, nil
+}
+
+// addCanvasPoints 将同一类别的可用积分计入分类和合计，保证分来源与全部余额口径一致。
+func (b *CanvasBalance) addCanvasPoints(category string, points int64) {
+	switch category {
+	case "member":
+		b.Member += points
+	case "recharge":
+		b.Recharge += points
+	case "admin":
+		b.Admin += points
+	default:
+		b.Free += points
+	}
+	b.Total += points
 }
 
 // CanvasAccountEntry 批次金额由锁定单价和积分精确派生。旧流水没有留存的金额保持为空。
@@ -81,6 +117,7 @@ type CanvasAccountEntry struct {
 	Username        string `json:"username"`
 	Category        string `json:"category"`
 	Source          string `json:"source"`
+	PointSource     string `json:"point_source"`
 	Action          string `json:"action"`
 	Status          string `json:"status"`
 	Model           string `json:"model"`
@@ -109,10 +146,10 @@ func CanvasAccountEntries(ctx context.Context, uid int, flows bool, q CanvasAdmi
 		Joins("JOIN point_record AS g ON g.id=b.point_record_id AND g.user_id=b.user_id AND g.deleted=0")
 	source := "CASE WHEN " + manualBatchSource + " THEN 'admin' WHEN g.action='refund' THEN 'refund' WHEN b.source='member' AND g.detail LIKE '%，升档第%' THEN 'upgrade_grant' ELSE b.source END"
 	status := "CASE WHEN b.remaining>0 AND " + canvasBatchValid + " THEN 'available' WHEN b.remaining>0 OR b.status='expired' THEN 'expired' WHEN b.status='cleared' THEN 'cleared' WHEN COALESCE(b.status,'')='' AND EXISTS (SELECT 1 FROM point_flow z JOIN point_record x ON x.id=z.point_record_id WHERE z.point_batch_id=b.id AND x.action='expire') THEN 'expired' ELSE 'used' END"
-	columns := "b.id AS batch_id,b.unit_price,b.price_ratio,b.price_points,b.price_cents,b.source AS origin,b.expires_at,u.username,CASE WHEN " + manualBatchSource + " THEN 'admin' WHEN b.source IN ('login','register') THEN 'free' ELSE b.source END AS category,"
+	columns := "b.id AS batch_id,b.unit_price,b.price_ratio,b.price_points,b.price_cents,b.source AS origin,b.point_source,b.expires_at,u.username,CASE WHEN " + manualBatchSource + " THEN 'admin' WHEN b.source IN ('login','register') THEN 'free' ELSE b.source END AS category,"
 	if flows {
 		rows = rows.Joins("JOIN point_flow AS f ON f.point_batch_id=b.id AND f.deleted=0").Joins("JOIN point_record AS r ON r.id=f.point_record_id AND r.user_id=b.user_id AND r.deleted=0")
-		columns += "f.id,f.delta AS points,f.category_balance,f.batch_balance AS remaining,f.due,f.paid,r.create_time,r.task_id AS request_id,CASE WHEN r.task_type='video' OR r.async THEN r.task_id ELSE '' END AS task_id,r.model,CASE WHEN r.action='expire' THEN 'expired' WHEN r.action IN ('grant','refund','release') OR (r.action='settle' AND f.delta>=0) THEN 'earned' ELSE 'spent' END AS action,CASE WHEN r.action='grant' THEN " + source + " WHEN r.action='expire' THEN 'expire' WHEN r.action='upgrade' THEN 'upgrade' WHEN r.action IN ('refund','release') OR (r.action='settle' AND f.delta>=0) THEN 'refund' ELSE 'debit' END AS source"
+		columns += "f.id,f.delta AS points,f.category_balance,f.batch_balance AS remaining,f.due,f.paid,r.create_time,r.task_id AS request_id,CASE WHEN r.task_type='video' OR r.async THEN r.task_id ELSE '' END AS task_id,r.model,CASE WHEN r.action='expire' THEN 'expired' WHEN r.action IN ('grant','refund','release') OR (r.action='settle' AND f.delta>=0) THEN 'earned' ELSE 'spent' END AS action,CASE WHEN r.action='grant' THEN " + source + " WHEN r.action='expire' THEN 'expire' WHEN r.action='upgrade' THEN 'upgrade' WHEN r.action='debit' AND r.task_type='adjustment' THEN 'adjustment' WHEN r.action IN ('refund','release') OR (r.action='settle' AND f.delta>=0) THEN 'refund' ELSE 'debit' END AS source"
 		rows = rows.Select(columns)
 	} else {
 		rows = rows.Select(columns+"b.id,g.amount AS points,g.create_time,CASE WHEN "+canvasBatchValid+" THEN b.remaining ELSE 0 END AS remaining,"+source+" AS source,"+status+" AS status", now, now)
@@ -160,6 +197,7 @@ func CanvasAccountEntries(ctx context.Context, uid int, flows bool, q CanvasAdmi
 	for _, r := range result {
 		v := r.CanvasAccountEntry
 		v.Time = r.CreateTime.Unix()
+		v.PointSource = PointBatch{Source: r.Origin, PointSource: v.PointSource}.canvasPointOrigin()
 		if v.UnitPrice == "" && (r.PricePoints > 0 || r.PriceRatio != "") {
 			unit, e := canvasUnitPrice(PointBatch{Source: r.Origin, PriceRatio: r.PriceRatio, PricePoints: r.PricePoints, PriceCents: r.PriceCents}, "")
 			if e != nil {

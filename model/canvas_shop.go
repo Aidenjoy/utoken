@@ -59,6 +59,7 @@ type CanvasOffer struct {
 	Purchasable    bool   `json:"purchasable"`
 	Reason         string `json:"reason"`
 	Upgrade        bool   `json:"upgrade"`
+	TestQuota      bool   `json:"test_quota,omitempty"`
 }
 
 // CanvasShopCatalog 按登录用户过滤购买资格，支付能力独立展示。
@@ -391,13 +392,13 @@ func (m *CanvasMembership) alignRank(products CanvasProducts) {
 	}
 }
 
-// ReadCanvasShopCatalog 返回当前本人购买限制，缺少经核准的扫码渠道时保留报价能力。
+// ReadCanvasShopCatalog 按当前会员限制目录，测试会员不参与本人补差购买。
 func (s CanvasStore) ReadCanvasShopCatalog(ctx context.Context, uid int) (CanvasShopCatalog, error) {
 	products, err := ReadCanvasProducts(ctx)
 	if err != nil {
 		return CanvasShopCatalog{}, err
 	}
-	member, err := ReadCanvasMembership(ctx, uid)
+	member, order, err := canvasMembership(DB.WithContext(ctx), uid, DB.NowFunc().Unix())
 	if err != nil {
 		return CanvasShopCatalog{}, err
 	}
@@ -406,15 +407,21 @@ func (s CanvasStore) ReadCanvasShopCatalog(ctx context.Context, uid int) (Canvas
 	out := CanvasShopCatalog{AutoRenew: canRenew, Revision: products.Revision, Methods: s.methods(), Items: make([]CanvasOffer, 0, len(products.Items))}
 	for _, item := range products.Items {
 		if !item.OffSale {
-			out.Items = append(out.Items, item.offer(member))
+			offer := item.offer(member)
+			offer.TestQuota = s.Admin && (!offer.Upgrade || order.PaymentProvider == canvasTestMethod)
+			if offer.Upgrade && order.PaymentProvider == canvasTestMethod && !s.Admin {
+				offer.Purchasable, offer.Reason = false, "测试会员仅支持管理员升档"
+			}
+			out.Items = append(out.Items, offer)
 		}
 	}
 	return out, nil
 }
 
-// purchaseQuote 在同一报价时点判断资格、剩余期次及补差，客户端不能指定原档或生效时间。
-func purchaseQuote(tx *gorm.DB, uid int, in CanvasSelection, delegated bool) (CanvasPurchaseQuote, error) {
+// purchaseQuote 报价和建单共用资格、补差和支付方式校验。测试会员仅可同来源升档，不能抵扣真实付款。
+func (s CanvasStore) purchaseQuote(tx *gorm.DB, actorID, uid int, in CanvasSelection) (CanvasPurchaseQuote, error) {
 	var out CanvasPurchaseQuote
+	// 步骤1：以当前目录和实际生效订单判断商品资格，不接受客户端传入的原档信息。
 	if !pointKey.MatchString(in.ID) || in.Revision < 0 || (in.Kind != "pack" || in.Cycle != "once") && (in.Kind != "plan" || in.Cycle != "month" && in.Cycle != "quarter" && in.Cycle != "year") {
 		return out, ErrPointInput
 	}
@@ -430,6 +437,7 @@ func purchaseQuote(tx *gorm.DB, uid int, in CanvasSelection, delegated bool) (Ca
 	if err != nil {
 		return out, err
 	}
+	delegated := s.Admin || actorID != uid
 	if delegated && in.Kind == "plan" && member.Status == "expired" {
 		return out, ErrCanvasPurchase
 	}
@@ -443,7 +451,11 @@ func purchaseQuote(tx *gorm.DB, uid int, in CanvasSelection, delegated bool) (Ca
 			return out, ErrCanvasPurchase
 		}
 		out = CanvasPurchaseQuote{Revision: products.Revision, Offer: o, PayableCents: o.PriceCents, PayableRatio: o.salePrice().amount().RatString(), Currency: "CNY", Methods: []string{}}
+		// 步骤2：测试会员不能转成有收入的付费批次，付费会员升档继续按原价补差。
 		if o.Upgrade {
+			if order.PaymentProvider == canvasTestMethod && !s.Admin {
+				return CanvasPurchaseQuote{}, ErrCanvasPurchase
+			}
 			if order.NextGrantAt > 0 && order.NextGrantAt <= now {
 				if err := recoverCanvasPeriods(tx, order.ID, now); err != nil {
 					return CanvasPurchaseQuote{}, err
@@ -452,6 +464,18 @@ func purchaseQuote(tx *gorm.DB, uid int, in CanvasSelection, delegated bool) (Ca
 			if _, _, err := out.quoteUpgrade(tx, order, now); err != nil {
 				return CanvasPurchaseQuote{}, err
 			}
+		}
+		// 步骤3：测试订单只将应付清零，商品快照保留原价供积分折算和后续发放使用。
+		switch {
+		case s.Admin && (!o.Upgrade || order.PaymentProvider == canvasTestMethod):
+			out.Offer.TestQuota = true
+			out.Methods, out.PayableCents, out.PayableRatio = []string{canvasTestMethod}, 0, "0"
+		case out.PayableCents == 0:
+			out.Methods = []string{"free"}
+		default:
+			out.Methods = s.methods()
+			_, canRenew := s.Channel.(CanvasRenewalChannel)
+			out.AutoRenew = !delegated && canRenew && o.RenewCents != nil
 		}
 		return out, nil
 	}
@@ -463,20 +487,11 @@ func (s CanvasStore) QuoteCanvasPurchase(ctx context.Context, uid int, in Canvas
 	return s.QuoteCanvasPurchaseFor(ctx, uid, uid, in)
 }
 
-// QuoteCanvasPurchaseFor 代购付款人不代表会员本人签约。管理端不能替已到期的用户升级。
+// QuoteCanvasPurchaseFor 通过管理端权限校验后默认使用测试额度开通会员、充值或升级测试会员。
 func (s CanvasStore) QuoteCanvasPurchaseFor(ctx context.Context, actorID, uid int, in CanvasSelection) (CanvasPurchaseQuote, error) {
 	db := DB.WithContext(ctx)
-	if _, err := canvasPurchaseOperator(db, actorID, uid, in.Kind, false); err != nil {
+	if _, err := s.canvasPurchaseOperator(db, actorID, uid, in.Kind, false); err != nil {
 		return CanvasPurchaseQuote{}, err
 	}
-	q, err := purchaseQuote(db, uid, in, actorID != uid)
-	if err == nil {
-		q.Methods = s.methods()
-		_, canRenew := s.Channel.(CanvasRenewalChannel)
-		q.AutoRenew = actorID == uid && canRenew && q.Offer.RenewCents != nil && q.PayableCents > 0
-		if q.PayableCents == 0 {
-			q.Methods = []string{"free"}
-		}
-	}
-	return q, err
+	return s.purchaseQuote(db, actorID, uid, in)
 }

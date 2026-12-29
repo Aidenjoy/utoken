@@ -33,6 +33,7 @@ type Change = {
 }
 type Purchase = {
   offer: Offer
+  paid_cents?: number
   unit_price: string
   paid_at: number
   expires_at: number
@@ -305,7 +306,7 @@ export function Members(props: {
   )
 }
 
-// 管理员代购同样走报价、下单、查单流程；历史购买以独立批次为准。
+// 管理员免付充值仍保留订单凭证。历史实付代购按原订单展示，不能用操作人推断积分来源。
 export function Customers(props: { uid: number; writable: boolean }) {
   const { t } = useTranslation()
   const [history, show] = useState<Customer>()
@@ -355,10 +356,18 @@ export function Customers(props: { uid: number; writable: boolean }) {
             columns={[
               [t('Tier name'), (r) => r.offer.name],
               [t('Status'), (r) => states[r.status]],
+              [
+                t('Point source'),
+                (r) =>
+                  r.offer.test_quota ? t('Test quota') : t('User recharge'),
+              ],
               [t('Credited points'), (r) => formatPoints(r.offer.total_points)],
               [t('Paid points'), (r) => formatPoints(r.offer.paid_points)],
               [t('Bonus points'), (r) => formatPoints(r.offer.bonus_points)],
-              [t('Amount paid'), (r) => yuan(r.offer.price_cents)],
+              [
+                t('Amount paid'),
+                (r) => yuan(r.paid_cents ?? r.offer.price_cents),
+              ],
               [t('Original price'), (r) => yuan(r.offer.original_cents)],
               [t('Discount'), (r) => yuan(r.offer.saving_cents)],
               [t('Unit price'), (r) => amount(r.unit_price)],

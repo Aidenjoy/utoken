@@ -40,6 +40,7 @@ export type Offer = Omit<Selection, 'revision'> & {
   purchasable: boolean
   reason: string
   upgrade: boolean
+  test_quota?: boolean
 }
 
 export type Catalog = {

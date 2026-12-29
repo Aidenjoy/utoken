@@ -2607,6 +2607,22 @@
     "Voucher validation rejected": "交換コードの検証が拒否されました",
     "Convert to local account": "ローカルアカウントに変換",
     "Attempt count": "試行回数",
-    "Reconciliation reference": "照合参照番号"
+    "Reconciliation reference": "照合参照番号",
+    "Confirm grant": "付与を確定",
+    "Could not check the order. Refresh to retry.": "注文を確認できませんでした。再読み込みしてお試しください。",
+    "Daily login gifts expire at midnight. Other free points expire as shown in the grant details.": "システムによるログイン特典は翌日午前0時に失効します。その他の無料ポイントの有効期限は付与明細で確認できます。",
+    "Expires at (UTC+8)": "有効期限（UTC+8）",
+    "Grant test quota": "テスト枠を付与",
+    "Mixed sources": "複数の出所",
+    "Only admins can upgrade test memberships.": "テスト会員のアップグレードは管理者のみ行えます。",
+    "Point category": "ポイント種別",
+    "Point source": "ポイントの出所",
+    "Select a future expiration time.": "現在より後の有効期限を選択してください。",
+    "System gift": "システム付与",
+    "Test quota": "テスト枠",
+    "Test quota granted": "テスト枠を付与しました",
+    "Test quota is used first. Within each group, your category order applies, then the earliest expiry. Changes only affect new tasks.": "テスト枠を先に使います。各グループでは指定した種別順に、同じ種別では有効期限の近いものから使います。変更は新しいタスクにのみ適用されます。",
+    "These points will be credited as test quota. No payment is required.": "ポイントはテスト枠として付与されます。支払いは不要です。",
+    "User recharge": "ユーザー購入"
   }
 }

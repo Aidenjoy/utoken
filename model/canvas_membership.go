@@ -19,7 +19,7 @@ func (m CanvasMembership) allowsModel(name, actual string) bool {
 	return m.Status != "active" || len(m.Models) == 0 || slices.Contains(m.Models, name) && (actual == "" || slices.Contains(m.Models, actual))
 }
 
-// membershipTerm 从已履约快照恢复生效时点。订阅截止不截断最后一批已发积分的 31 天期限。
+// membershipTerm 从已履约快照恢复生效时点。测试会员保留原标价计量，实际应付固定为零。
 func (o canvasOrder) membershipTerm() (CanvasOffer, int64, error) {
 	view, err := o.view()
 	if err != nil {
@@ -27,13 +27,16 @@ func (o canvasOrder) membershipTerm() (CanvasOffer, int64, error) {
 	}
 	p := view.Quote.Offer
 	periods, days := p.term()
+	if o.PaymentProvider == canvasTestMethod && view.Quote.PayableCents != 0 {
+		return CanvasOffer{}, 0, ErrPointConflict
+	}
 	// 已售 365/92 天订单按旧合同生效，不因版本升级修改历史截止日。
 	if p.Cycle == "year" && p.Days == 365 || p.Cycle == "quarter" && p.Days == 92 {
 		days = p.Days
 	}
 	if o.Kind != "plan" || p.Kind != o.Kind || periods == 0 || p.Periods != periods || p.Days != days ||
 		!validLimits(p.PeriodPoints) || p.TotalPoints != periods*p.PeriodPoints ||
-		!validLimits(p.TotalPoints, p.PriceCents) || p.PeriodPoints > 0 && p.PriceCents < 1 || (!p.Upgrade && p.PriceCents != view.Quote.PayableCents) ||
+		!validLimits(p.TotalPoints, p.PriceCents) || p.PeriodPoints > 0 && p.PriceCents < 1 || (!p.Upgrade && o.PaymentProvider != canvasTestMethod && p.PriceCents != view.Quote.PayableCents) ||
 		(p.Upgrade && (o.UpgradeSettlement == nil || o.UpgradeFromID <= 0)) ||
 		o.MembershipEnd <= int64(days)*86400 {
 		return CanvasOffer{}, 0, ErrPointConflict
@@ -97,7 +100,7 @@ func RecoverCanvasMemberships(ctx context.Context) error {
 	}
 }
 
-// recoverCanvasPeriods 在订单行锁内按原定生效时点补记，发放、到期、凭证关联和下次时点一并提交。
+// recoverCanvasPeriods 在订单行锁内按原定生效时点和来源补记，发放、到期、凭证关联和下次时点一并提交。
 func recoverCanvasPeriods(db *gorm.DB, id, now int64) error {
 	return canvasOrderTx(db, func(tx *gorm.DB) error {
 		var order canvasOrder
@@ -132,11 +135,10 @@ func recoverCanvasPeriods(db *gorm.DB, id, now int64) error {
 				if err := order.periodPrice(p, period, &cmd); err != nil {
 					return err
 				}
-				result, err := ledgerOn(due).Apply(order.UserID, order.UserID, cmd)
+				flow.PointRecordID, err = order.grantPoints(due, cmd)
 				if err != nil {
 					return err
 				}
-				flow.PointRecordID = &result.Entry.ID
 			}
 			if err := tx.Create(&flow).Error; err != nil {
 				return err

@@ -2607,6 +2607,22 @@
     "Voucher validation rejected": "Vérification du code d’échange refusée",
     "Convert to local account": "Convertir en compte local",
     "Attempt count": "Nombre de tentatives",
-    "Reconciliation reference": "Référence de rapprochement"
+    "Reconciliation reference": "Référence de rapprochement",
+    "Confirm grant": "Confirmer l’attribution",
+    "Could not check the order. Refresh to retry.": "Impossible de vérifier la commande. Actualisez pour réessayer.",
+    "Daily login gifts expire at midnight. Other free points expire as shown in the grant details.": "Les cadeaux de connexion automatique expirent à minuit. Pour les autres points gratuits, consultez les détails de l’attribution.",
+    "Expires at (UTC+8)": "Expiration (UTC+8)",
+    "Grant test quota": "Accorder un crédit de test",
+    "Mixed sources": "Origines multiples",
+    "Only admins can upgrade test memberships.": "Seuls les administrateurs peuvent surclasser les abonnements de test.",
+    "Point category": "Catégorie de points",
+    "Point source": "Origine des points",
+    "Select a future expiration time.": "Sélectionnez une date d’expiration future.",
+    "System gift": "Cadeau du système",
+    "Test quota": "Crédit de test",
+    "Test quota granted": "Crédit de test accordé",
+    "Test quota is used first. Within each group, your category order applies, then the earliest expiry. Changes only affect new tasks.": "Le crédit de test est utilisé en premier. Dans chaque groupe, vos catégories sont suivies dans l’ordre choisi, puis par date d’expiration croissante. Seules les nouvelles tâches sont concernées.",
+    "These points will be credited as test quota. No payment is required.": "Ces points sont attribués sous forme de crédit de test, sans paiement.",
+    "User recharge": "Recharge par l’utilisateur"
   }
 }

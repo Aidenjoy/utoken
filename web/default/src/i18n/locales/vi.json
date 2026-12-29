@@ -2607,6 +2607,22 @@
     "Voucher validation rejected": "Xác minh mã đổi thưởng bị từ chối",
     "Convert to local account": "Chuyển thành tài khoản cục bộ",
     "Attempt count": "Số lần thử",
-    "Reconciliation reference": "Mã đối soát"
+    "Reconciliation reference": "Mã đối soát",
+    "Confirm grant": "Xác nhận cấp",
+    "Could not check the order. Refresh to retry.": "Không thể kiểm tra đơn hàng. Hãy tải lại để thử lại.",
+    "Daily login gifts expire at midnight. Other free points expire as shown in the grant details.": "Quà đăng nhập hằng ngày do hệ thống tặng hết hạn lúc nửa đêm. Xem hạn của các điểm miễn phí khác trong chi tiết cấp điểm.",
+    "Expires at (UTC+8)": "Hết hạn lúc (UTC+8)",
+    "Grant test quota": "Cấp hạn mức thử nghiệm",
+    "Mixed sources": "Nhiều nguồn",
+    "Only admins can upgrade test memberships.": "Chỉ quản trị viên mới có thể nâng cấp gói thành viên thử nghiệm.",
+    "Point category": "Loại điểm",
+    "Point source": "Nguồn điểm",
+    "Select a future expiration time.": "Chọn thời điểm hết hạn sau thời điểm hiện tại.",
+    "System gift": "Hệ thống tặng",
+    "Test quota": "Hạn mức thử nghiệm",
+    "Test quota granted": "Đã cấp hạn mức thử nghiệm",
+    "Test quota is used first. Within each group, your category order applies, then the earliest expiry. Changes only affect new tasks.": "Hạn mức thử nghiệm được dùng trước. Trong từng nhóm, điểm được trừ theo thứ tự loại đã chọn, rồi đến hạn gần nhất. Thay đổi chỉ áp dụng cho tác vụ mới.",
+    "These points will be credited as test quota. No payment is required.": "Điểm sẽ được cấp dưới dạng hạn mức thử nghiệm. Không cần thanh toán.",
+    "User recharge": "Người dùng nạp"
   }
 }

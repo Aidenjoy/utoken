@@ -1,17 +1,10 @@
-import {
-  ChevronLeft,
-  ChevronRight,
-  Search,
-  UserRound,
-  Inbox,
-} from 'lucide-react'
+import { ChevronLeft, ChevronRight, Search, Inbox } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useDebounce } from '@/hooks/use-debounce'
-import { operationRequestId } from '@/lib/operation-client'
 import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 
@@ -26,7 +19,6 @@ import {
 } from './lib/review'
 import { recordStatuses, selectClass } from './lib/schema'
 import { RecordDetails } from './RecordDetails'
-import { UserPicker } from './UserPicker'
 
 export type Actions = {
   uid: number
@@ -87,25 +79,6 @@ const columns: Record<string, string[]> = {
     'Details',
   ],
   sweeps: ['CreateTime', 'Processed', 'Failed', 'Status'],
-  batches: [
-    'UserID',
-    'ID',
-    'Remaining',
-    'ExpiresAt',
-    'PointRecordID',
-    'CreateTime',
-  ],
-  records: [
-    'UserID',
-    'ID',
-    'Action',
-    'Delta',
-    'Balance',
-    'RequestKey',
-    'DebitRecordID',
-    'CreateBy',
-    'CreateTime',
-  ],
 }
 
 const numericFields = new Set([
@@ -275,9 +248,7 @@ export function Records(
   p: Actions & {
     resource: string
     activity?: string
-    user?: string
-    username?: string
-    pick?: (id: string) => void
+    pick?: (username: string) => void
     permissions?: boolean
     initialStatus?: string
     onStatusChange?: (status: string) => void
@@ -302,8 +273,6 @@ export function Records(
   }
   const params = new URLSearchParams({ page: String(page) })
   if (p.activity) params.set('activity', p.activity)
-  if (p.user) params.set('user', p.user)
-  if (p.username) params.set('username', p.username)
   if (p.resource === 'users' && q) params.set('q', q)
   if (auditSearch) params.set('q', auditSearch)
   if (filter) params.set(audit ? 'result' : 'status', filter)
@@ -499,8 +468,6 @@ export function Records(
             if (k === 'Attempts' && p.resource === 'events') {
               return t('Attempt count')
             }
-            if (k === 'ID' && p.resource === 'records') return t('Record ID')
-            if (k === 'ID' && p.resource === 'batches') return t('Batch ID')
             return fieldLabel(k)
           }}
           cell={render}
@@ -515,7 +482,7 @@ export function Records(
                       <Button
                         size='sm'
                         variant='outline'
-                        onClick={() => p.pick?.(String(r.ID))}
+                        onClick={() => p.pick?.(String(r.Username))}
                       >
                         {t('Points')}
                       </Button>
@@ -558,215 +525,5 @@ export function Records(
         />
       )}
     </section>
-  )
-}
-
-// 筛选只访问只读列表。明确选中后才查询账户，避免联想输入触发余额清算。
-export function Points(p: Actions & { user: string; saved: number }) {
-  const { t } = useTranslation()
-  const [user, setUser] = useState(() =>
-    /^[1-9]\d*$/.test(p.user) && Number.isSafeInteger(Number(p.user))
-      ? p.user
-      : ''
-  )
-  const [search, setSearch] = useState('')
-  const [view, show] = useState('records')
-  const keyword = useDebounce(search.trim(), 300)
-  const account = useOperation<Record<string, string>>(
-    `account?user=${user}`,
-    p.uid,
-    !!user
-  )
-  const username = account.isError ? undefined : account.data?.Username
-  return (
-    <div className='space-y-4'>
-      <div className='bg-card rounded-xl border px-4 sm:px-5'>
-        <div className='flex flex-wrap items-center gap-x-3 gap-y-2 py-4'>
-          <label
-            htmlFor='point-account'
-            className='flex min-h-8 items-center gap-2 text-sm font-medium max-sm:order-first'
-          >
-            <UserRound aria-hidden className='text-muted-foreground size-4' />
-            {t('Username')}
-          </label>
-          <UserPicker
-            id='point-account'
-            uid={p.uid}
-            resource='account'
-            search={search}
-            selected={username ? { id: Number(user), username } : null}
-            onSearch={(text) => {
-              setUser('')
-              setSearch(text)
-            }}
-            onSelect={(item) => {
-              setUser(String(item.id))
-              setSearch(item.username)
-            }}
-          />
-          {(user || search) && (
-            <Button
-              variant='ghost'
-              className='max-sm:order-first max-sm:ms-auto'
-              size='sm'
-              onClick={() => {
-                setUser('')
-                setSearch('')
-              }}
-            >
-              {t('Clear filters')}
-            </Button>
-          )}
-          {!user && (
-            <p className='text-muted-foreground text-sm'>
-              {t('Select a username to view the account.')}
-            </p>
-          )}
-          {account.isLoading && <p role='status'>{t('Loading...')}</p>}
-          {account.isError && <p role='alert'>{account.error.message}</p>}
-        </div>
-        {username && account.data && <Balance data={account.data} />}
-      </div>
-      {p.role === ROLE.SUPER_ADMIN && user && username && (
-        <Adjustment {...p} user={user} username={username} key={user} />
-      )}
-      <div className='bg-muted inline-flex max-w-full flex-wrap gap-1 rounded-lg p-1'>
-        {['records', 'batches'].map((x) => (
-          <Button
-            variant='ghost'
-            className='aria-pressed:bg-card aria-pressed:text-foreground text-muted-foreground h-auto min-h-8 whitespace-normal max-sm:min-h-10'
-            key={x}
-            aria-pressed={x === view}
-            onClick={() => show(x)}
-          >
-            {t(`Ops ${x}`)}
-          </Button>
-        ))}
-      </div>
-      <Records
-        {...p}
-        user={user}
-        username={user ? undefined : keyword}
-        key={JSON.stringify([view, user, user ? '' : keyword])}
-        resource={view}
-      />
-    </div>
-  )
-}
-
-// 同一次调账沿用请求标识，按操作类型提交金额或原扣减记录，复核后生效。
-function Adjustment(
-  p: Actions & { user: string; username: string; saved: number }
-) {
-  const { t } = useTranslation()
-  const [action, choose] = useState('grant')
-  const [request, key] = useState(operationRequestId)
-  const [stamp, reset] = useState(p.saved)
-  if (stamp !== p.saved) {
-    return (
-      <div
-        role='status'
-        className='bg-card flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 text-sm'
-      >
-        {t(
-          'This request has been processed. Start a new adjustment to continue.'
-        )}
-        <Button
-          variant='outline'
-          onClick={() => {
-            key(operationRequestId())
-            reset(p.saved)
-          }}
-        >
-          {t('New adjustment')}
-        </Button>
-      </div>
-    )
-  }
-  return (
-    <form
-      className='bg-card @container space-y-4 rounded-xl border p-4 sm:p-5'
-      onSubmit={(e) => {
-        e.preventDefault()
-        const data = new FormData(e.currentTarget)
-        const body: Row = { request_key: request, confirm: true }
-        body[action === 'refund' ? 'debit_record_id' : 'amount'] =
-          data.get('amount')
-        if (data.get('expires')) {
-          body.expires_at =
-            new Date(String(data.get('expires'))).getTime() / 1000
-        }
-        p.save(`/api/operation/points/${p.user}/${action}`, body, {
-          previous: { Username: p.username },
-        })
-      }}
-    >
-      <h2 className='font-semibold'>{t('Point adjustment')}</h2>
-      <div className='grid items-start gap-4 text-sm font-medium @lg:grid-cols-2 @2xl:grid-cols-3 [&_input]:h-9 max-sm:[&_input]:h-10 max-sm:[&_select]:h-10'>
-        <label className='grid min-w-0 gap-1.5'>
-          {t('Actions')}
-          <select
-            className={selectClass}
-            value={action}
-            onChange={(e) => choose(e.target.value)}
-          >
-            {['grant', 'debit', 'refund'].map((x) => (
-              <option key={x} value={x}>
-                {t(`Ops ${x}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className='grid min-w-0 gap-1.5'>
-          {t(action === 'refund' ? 'Ops DebitRecordID' : 'Point amount')}
-          <Input
-            key={action}
-            name='amount'
-            inputMode='numeric'
-            pattern='[1-9][0-9]*'
-            maxLength={19}
-            required
-          />
-        </label>
-        {action === 'grant' && (
-          <label className='grid min-w-0 gap-1.5'>
-            {t('Ops ExpiresAt')}
-            <Input name='expires' type='datetime-local' />
-            <span className='text-muted-foreground text-xs font-normal'>
-              {t('Leave blank for permanent validity')}
-            </span>
-          </label>
-        )}
-      </div>
-      <div className='flex justify-end'>
-        <Button
-          className='h-9 max-sm:h-10 max-sm:w-full'
-          disabled={p.busy}
-          type='submit'
-        >
-          {t('Review adjustment')}
-        </Button>
-      </div>
-    </form>
-  )
-}
-
-// 只展示账户汇总指标，用户名已在上方选择器中显示。
-function Balance({ data }: { data: Record<string, string> }) {
-  const { t } = useTranslation()
-  const { Username: _username, ...balances } = data
-  return (
-    <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-4 border-t py-4'>
-      {Object.entries(balances).map(([key, value]) => (
-        <div className='min-w-0' key={key}>
-          <span className='text-muted-foreground text-sm'>
-            {t(`Account ${key}`)}
-          </span>
-          <strong className='mt-1 block text-lg font-semibold wrap-anywhere tabular-nums'>
-            {value}
-          </strong>
-        </div>
-      ))}
-    </div>
   )
 }

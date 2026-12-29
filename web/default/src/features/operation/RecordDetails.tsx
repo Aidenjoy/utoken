@@ -134,6 +134,7 @@ const labels: Record<string, string> = {
   reason: 'Ops Reason',
   upgrade: 'Upgrade membership',
   methods: 'Payment methods',
+  test_quota: 'Test quota',
   auto_renew: 'Auto-renewal',
   upgrade_detail: 'Upgrade membership',
   period_end: 'Period expiry',
@@ -207,7 +208,9 @@ function auditFieldLabel(key: string, kind: unknown, billing?: boolean) {
 }
 
 const auditValues: Record<string, Record<string, string>> = {
+  Source: { register: 'Registration gift', login: 'Daily sign-in gift' },
   methods: {
+    test: 'Test quota',
     free: 'No payment required',
     alipay: 'Alipay',
     wxpay: 'WeChat Pay',
@@ -396,6 +399,14 @@ function auditRows(
           ? key
           : auditFieldLabel(key, right.Kind ?? left.Kind, view.billing)
       if (!view.raw && name !== 'ModelMapping' && key === 'items') label = ''
+      // 积分调账记录的来源是赠礼类型，不能套用活动的事件来源。
+      if (
+        !view.raw &&
+        key === 'Source' &&
+        (right.action === 'grant' || right.action === 'debit')
+      ) {
+        label = t('Source')
+      }
       // 用户管理快照已有 username，避免在详情重复显示内部账号编号。
       if (
         name !== 'ModelMapping' &&

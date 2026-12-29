@@ -236,9 +236,10 @@ func CanvasCustomers(ctx context.Context, f CanvasShopFilter) (CanvasShopPage[Ca
 	return out, err
 }
 
-// CanvasPurchaseRow 保存原购买信息，不向管理员暴露收款渠道材料。
+// CanvasPurchaseRow 分别展示商品价格快照和订单实付，测试额度实付为零。
 type CanvasPurchaseRow struct {
 	Offer           CanvasOffer `json:"offer"`
+	PaidCents       int64       `json:"paid_cents"`
 	UnitPrice       string      `json:"unit_price"`
 	PaidAt          int64       `json:"paid_at"`
 	ExpiresAt       int64       `json:"expires_at"`
@@ -248,7 +249,7 @@ type CanvasPurchaseRow struct {
 	Actor           string      `json:"actor"`
 }
 
-// CanvasPurchases 以发放时刻倒序，同一笔消费或退回不产生新的购买行。
+// CanvasPurchases 以发放时刻倒序，实付取原始应付快照，同一笔消费或退回不产生新的购买行。
 func CanvasPurchases(ctx context.Context, uid int, f CanvasShopFilter) (CanvasShopPage[CanvasPurchaseRow], error) {
 	var out CanvasShopPage[CanvasPurchaseRow]
 	if uid <= 0 || !slices.Contains([]string{"", "available", "used", "expired"}, f.Status) {
@@ -300,7 +301,7 @@ func CanvasPurchases(ctx context.Context, uid int, f CanvasShopFilter) (CanvasSh
 			actor = "system"
 		}
 		quote.Offer.ValidMonths = quote.Offer.months()
-		out.Items = append(out.Items, CanvasPurchaseRow{quote.Offer, unit.FloatString(8), r.CreateTime.Unix(), r.ExpiresAt, r.Remaining, amount.FloatString(8), r.State, actor})
+		out.Items = append(out.Items, CanvasPurchaseRow{quote.Offer, quote.PayableCents, unit.FloatString(8), r.CreateTime.Unix(), r.ExpiresAt, r.Remaining, amount.FloatString(8), r.State, actor})
 	}
 	return out, nil
 }

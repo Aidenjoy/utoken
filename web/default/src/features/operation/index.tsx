@@ -9,7 +9,6 @@ import {
   RefreshCw,
   LayoutDashboard,
   Gem,
-  Wallet,
   Gift,
   ReceiptText,
   ShieldCheck,
@@ -31,12 +30,14 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useDirectorSettings } from '@/features/director/hooks/use-director-settings'
 import { applySystemTitle } from '@/lib/dom-utils'
+import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { Billing } from './Billing'
 import { CanvasSettings } from './canvas'
 import { canOpen, menuForTab } from './canvas/permissions'
+import { PointAdjustment } from './canvas/PointAdjustment'
 import { isCanvasTab } from './canvas/schema'
 import { usePermissions } from './canvas/use-permissions'
 import { Channels } from './Channels'
@@ -63,7 +64,7 @@ import { DirectoryOperator, useListUsernames } from './lib/use-list-usernames'
 import { OperationRows } from './OperationDialog'
 import { OperationReviewDialog } from './OperationReviewDialog'
 import { OperationSidebar, type OperationGroup } from './OperationSidebar'
-import { type Actions, Points, Records } from './Records'
+import { type Actions, Records } from './Records'
 import { SiteName } from './SiteName'
 import { Smtp } from './Smtp'
 import { Summary } from './Summary'
@@ -106,12 +107,6 @@ const groups: OperationGroup[] = [
     system: true,
   },
   {
-    Icon: Wallet,
-    label: 'Point accounts',
-    items: ['users', 'points', 'sweeps'],
-    system: false,
-  },
-  {
     Icon: Gift,
     label: 'Reward campaigns',
     items: ['activities', 'tasks', 'rewards', 'progress', 'statistics'],
@@ -130,14 +125,14 @@ const groups: OperationGroup[] = [
   {
     Icon: ShieldCheck,
     label: 'Controls and audit',
-    items: ['permissions', 'audit', 'risk', 'events'],
+    items: ['permissions', 'audit', 'risk', 'events', 'sweeps'],
     system: true,
   },
 ]
 
 declare module '@tanstack/react-router' {
   interface HistoryState {
-    operationAccount?: { operator: number; user: string }
+    operationAccount?: { operator: number; username: string }
   }
 }
 
@@ -147,20 +142,22 @@ type OperationProps = {
   initialStatus?: string
 }
 
-// 积分账户只随本条浏览历史保存。切换用户、角色或页面后销毁旧的确认单，防止误操作。
+// 旧收藏链接进入对应的新页面。仅在本条历史中带入用户名，切换账号或角色后销毁调账确认单。
 export function Operations(props: OperationProps) {
   const uid = useAuthStore((s) => s.auth.user?.id) ?? 0
   const target = useLocation({
     select: (location) => location.state.operationAccount,
   })
+  let tab = props.requestedTab
+  if (tab === 'points') tab = 'accounts'
+  if (tab === 'users') tab = 'directory'
   const selected =
-    props.requestedTab === 'points' && target?.operator === uid
-      ? target.user
-      : ''
+    tab === 'accounts' && target?.operator === uid ? target.username : ''
   return (
     <OperationWorkspace
       {...props}
-      key={JSON.stringify([uid, props.role, props.requestedTab, selected])}
+      key={JSON.stringify([uid, props.role, tab, selected])}
+      requestedTab={tab}
       uid={uid}
       selected={selected}
     />
@@ -193,6 +190,7 @@ function OperationWorkspace({
   const refresh = () => client.invalidateQueries({ queryKey: ['operation'] })
   const config = useOperation<Config>('settings', uid)
   const [review, setReview] = useState<OperationReview>()
+  const [adjusting, setAdjusting] = useState<{ id: number; username: string }>()
   const mutation = useMutation({
     mutationFn: ({ action, body }: { action: string; body: Row }) =>
       write(action, body, true),
@@ -213,6 +211,7 @@ function OperationWorkspace({
           )
         }
         await Promise.all(updates)
+        setAdjusting(undefined)
         markSaved((v) => v + 1)
       }
       setReview(undefined)
@@ -259,9 +258,7 @@ function OperationWorkspace({
           if (isCanvasTab(k)) {
             return canOpen(access, k)
           }
-          // 旧积分账户和用户权限管理共用画布权限，不能通过历史收藏链接绕开。
-          if (k === 'users') return canReadUsers
-          if (k === 'points') return canReadAccounts
+          // 用户权限管理仍须经过目录权限校验。
           if (k === 'permissions') return role === 100 && canReadUsers
           if (!legacyModels && ['price', 'service', 'policy'].includes(k)) {
             return false
@@ -281,8 +278,7 @@ function OperationWorkspace({
     .filter((g) => g.items.length > 0)
   if (
     requestedTab &&
-    (isCanvasTab(requestedTab) ||
-      ['users', 'points', 'permissions'].includes(requestedTab)) &&
+    (isCanvasTab(requestedTab) || requestedTab === 'permissions') &&
     !visible.some((g) => g.items.includes(requestedTab))
   ) {
     return (
@@ -388,6 +384,14 @@ function OperationWorkspace({
             )}
           </header>
           <DirectoryOperator value={canReadUsers ? uid : 0}>
+            {adjusting && tab === 'accounts' && role === ROLE.SUPER_ADMIN && (
+              <PointAdjustment
+                user={adjusting}
+                reviewing={!!review}
+                close={() => setAdjusting(undefined)}
+                save={save}
+              />
+            )}
             {review && (
               <OperationReviewDialog
                 review={review}
@@ -415,6 +419,8 @@ function OperationWorkspace({
                 permissions={access}
                 uid={uid}
                 tab={tab}
+                initialUsername={selected}
+                onAdjust={role === ROLE.SUPER_ADMIN ? setAdjusting : undefined}
                 onDenied={() => {
                   void permissions.refetch()
                   open('overview')
@@ -472,21 +478,18 @@ function OperationWorkspace({
                       saved={saved}
                     />
                   )}
-                  {tab === 'points' && (
-                    <Points {...p} saved={saved} user={selected} />
-                  )}
-                  {['users', 'permissions'].includes(tab) && (
+                  {tab === 'permissions' && (
                     <Records
                       {...p}
                       resource='users'
-                      permissions={tab === 'permissions'}
+                      permissions
                       pick={
                         canReadAccounts
-                          ? (user) =>
+                          ? (username) =>
                               void navigate({
-                                search: { tab: 'points' },
+                                search: { tab: 'accounts' },
                                 state: {
-                                  operationAccount: { operator: uid, user },
+                                  operationAccount: { operator: uid, username },
                                 },
                               })
                           : undefined

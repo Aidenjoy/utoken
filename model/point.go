@@ -35,6 +35,8 @@ func (PointAccount) TableName() string { return "point_account_info" }
 // PointBatch 保存单次发放形成的批次，零到期时间代表永久有效。
 type PointBatch struct {
 	Source string `gorm:"size:24"`
+	// PointSource 记录资金来源，独立于注册礼、会员等业务来源。历史批次在读取时兼容。
+	PointSource string `json:"-" gorm:"size:16"`
 	// UnitPrice 是到账时锁定的元单价，八位小数。历史批次缺价时不伪造已有流水金额。
 	UnitPrice string `json:"-" gorm:"size:64"`
 	Status    string `json:"-" gorm:"size:16"`

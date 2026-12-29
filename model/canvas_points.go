@@ -67,6 +67,21 @@ func canvasPointSource(source string) string {
 	return source
 }
 
+// canvasPointOrigin 仅用于已核验的画布批次和历史日志。旧代购有真实付款，不能按操作人推断为测试额度。
+func (b PointBatch) canvasPointOrigin() string {
+	if b.PointSource != "" {
+		return b.PointSource
+	}
+	switch b.Source {
+	case "admin", "manual", "":
+		return "test"
+	case "register", "login", "free":
+		return "gift"
+	default:
+		return "user"
+	}
+}
+
 // availableCanvasBatches 让本人余额、报价、预扣及补扣共用同一批有效余量。
 func availableCanvasBatches(tx *gorm.DB, uid int, now int64) ([]PointBatch, error) {
 	var rows []PointBatch
@@ -129,7 +144,7 @@ func canvasModelBatches(batches []PointBatch, model string) []PointBatch {
 	})
 }
 
-// canvasBatches 在账户锁内按偏好排序，永久批次排在同类限时批次之后。
+// canvasBatches 在账户锁内优先分配测试额度，两组内部各自沿用用户偏好和到期顺序。
 func (a *PointAccount) canvasBatches(tx *gorm.DB, now int64) ([]PointBatch, error) {
 	batches, err := availableCanvasBatches(lockForUpdate(tx), a.UserID, now)
 	if err != nil {
@@ -137,6 +152,13 @@ func (a *PointAccount) canvasBatches(tx *gorm.DB, now int64) ([]PointBatch, erro
 	}
 	order := a.canvasOrder(true)
 	slices.SortFunc(batches, func(x, y PointBatch) int {
+		xTest, yTest := x.canvasPointOrigin() == "test", y.canvasPointOrigin() == "test"
+		if xTest != yTest {
+			if xTest {
+				return -1
+			}
+			return 1
+		}
 		if d := cmp.Compare(slices.Index(order, x.canvasCategory()), slices.Index(order, y.canvasCategory())); d != 0 {
 			return d
 		}

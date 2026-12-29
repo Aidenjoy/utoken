@@ -3267,6 +3267,22 @@
     "Voucher validation rejected": "Voucher validation rejected",
     "Convert to local account": "Convert to local account",
     "Attempt count": "Attempt count",
-    "Reconciliation reference": "Reconciliation reference"
+    "Reconciliation reference": "Reconciliation reference",
+    "Confirm grant": "Confirm grant",
+    "Could not check the order. Refresh to retry.": "Could not check the order. Refresh to retry.",
+    "Daily login gifts expire at midnight. Other free points expire as shown in the grant details.": "Daily login gifts expire at midnight. Other free points expire as shown in the grant details.",
+    "Expires at (UTC+8)": "Expires at (UTC+8)",
+    "Grant test quota": "Grant test quota",
+    "Mixed sources": "Mixed sources",
+    "Only admins can upgrade test memberships.": "Only admins can upgrade test memberships.",
+    "Point category": "Point category",
+    "Point source": "Point source",
+    "Select a future expiration time.": "Select a future expiration time.",
+    "System gift": "System gift",
+    "Test quota": "Test quota",
+    "Test quota granted": "Test quota granted",
+    "Test quota is used first. Within each group, your category order applies, then the earliest expiry. Changes only affect new tasks.": "Test quota is used first. Within each group, your category order applies, then the earliest expiry. Changes only affect new tasks.",
+    "These points will be credited as test quota. No payment is required.": "These points will be credited as test quota. No payment is required.",
+    "User recharge": "User recharge"
   }
 }

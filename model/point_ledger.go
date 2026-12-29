@@ -26,8 +26,8 @@ var (
 type PointCommand struct {
 	// 预览标记只供服务端试算事务关闭成功日志。
 	preview bool
-	// 仅用于授权调账时锁价，批次能否消费仍需核对实际发放审计。
-	adminGrant    bool
+	// 只有经授权的调账或后台免支付订单可设置，不能由请求体直接指定。
+	testQuota     bool
 	UnitPrice     string
 	Source        string
 	Action        string
@@ -122,7 +122,11 @@ func (l localLedger) Apply(userID, actorID int, cmd PointCommand) (PointResult, 
 			}
 		}
 	}
-	if cmd.Action == "debit" || cmd.Action == "freeze" {
+	if cmd.testQuota && cmd.Action != "grant" {
+		if !cmd.Canvas || cmd.Action != "debit" || cmd.TaskType != "adjustment" || (cmd.Source != "register" && cmd.Source != "login") {
+			return result, ErrPointInput
+		}
+	} else if cmd.Action == "debit" || cmd.Action == "freeze" {
 		if cmd.Canvas != (cmd.TaskType != "") || cmd.Canvas && (!slices.Contains(canvasTaskTypes, cmd.TaskType) || cmd.TaskID == "" || cmd.Model == "") {
 			return result, ErrPointInput
 		}
@@ -229,7 +233,8 @@ func (l localLedger) Apply(userID, actorID int, cmd PointCommand) (PointResult, 
 			if b.CanvasModels != nil {
 				models = b.CanvasModels.Data
 			}
-			if b.Source != cmd.Source || b.PriceCents != cmd.PriceCents || b.PricePoints != cmd.PricePoints ||
+			if cmd.Canvas && (b.canvasPointOrigin() == "test") != cmd.testQuota ||
+				b.Source != cmd.Source || b.PriceCents != cmd.PriceCents || b.PricePoints != cmd.PricePoints ||
 				b.PriceRatio != cmd.PriceRatio || !slices.Equal(models, cmd.CanvasModels) {
 				return ErrPointConflict
 			}
@@ -260,20 +265,20 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 		}
 		batch := PointBatch{Source: cmd.Source, PointAudit: pointAudit(r.CreateBy), UserID: a.UserID, PointRecordID: r.ID, ExpiresAt: r.ExpiresAt,
 			PriceCents: cmd.PriceCents, PricePoints: cmd.PricePoints, PriceRatio: cmd.PriceRatio}
-		if cmd.Canvas || cmd.adminGrant {
-			priced := batch
-			if cmd.adminGrant {
-				priced.Source = "admin"
+		if cmd.Canvas {
+			batch.PointSource = batch.canvasPointOrigin()
+			if cmd.testQuota {
+				batch.PointSource = "test"
 			}
 			free := cmd.UnitPrice
-			if cmd.adminGrant || free == "" && priced.canvasCategory() == "free" {
+			if free == "" && batch.canvasCategory() == "free" {
 				pricing, err := canvasPricing(tx)
 				if err != nil {
 					return nil, err
 				}
 				free = pricing.FreeUnitPrice
 			}
-			price, err := canvasUnitPrice(priced, free)
+			price, err := canvasUnitPrice(batch, free)
 			if err != nil {
 				return nil, err
 			}
@@ -293,7 +298,11 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 		}
 		var batches []PointBatch
 		var err error
-		if cmd.Canvas {
+		if cmd.testQuota {
+			// 只锁所选来源的有效测试赠礼。不足时整笔回滚，禁止向自动赠礼或其他类别补扣。
+			err = lockForUpdate(tx).Where("user_id=? AND source=? AND point_source=? AND remaining>0 AND expires_at>? AND deleted=0",
+				a.UserID, cmd.Source, "test", now).Order("expires_at,create_time,id").Find(&batches).Error
+		} else if cmd.Canvas {
 			batches, err = a.canvasBatches(tx, now)
 			batches = canvasModelBatches(batches, cmd.Model)
 		} else {

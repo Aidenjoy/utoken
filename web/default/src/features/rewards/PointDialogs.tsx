@@ -94,7 +94,7 @@ export function OrderDialog({
   const [editing, edit] = useState(false)
   const notes = {
     free: t(
-      'Daily points expire at midnight. Registration points expire separately.'
+      'Daily login gifts expire at midnight. Other free points expire as shown in the grant details.'
     ),
     member: t('Membership points expire 31 days after each grant.'),
     recharge: t('Each top-up has its own expiry date.'),
@@ -153,7 +153,7 @@ export function OrderDialog({
           </div>
           <DialogDescription>
             {t(
-              'Choose which points to spend first. Each category uses its earliest expiring points first. Changes only affect new tasks.'
+              'Test quota is used first. Within each group, your category order applies, then the earliest expiry. Changes only affect new tasks.'
             )}
           </DialogDescription>
         </DialogHeader>

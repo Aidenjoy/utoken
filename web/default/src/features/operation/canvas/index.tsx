@@ -31,10 +31,12 @@ type Props = {
   role: number
   permissions: Permissions
   tab: Tab
+  initialUsername?: string
+  onAdjust?: (user: { id: number; username: string }) => void
   onDenied: () => void
 }
 
-// 商品和会员共享同一份版本，不能分别提交过滤后的可见行。
+// 用户积分管理沿用工作台授权的调账入口，商品和会员仍共享同一份配置版本。
 export function CanvasSettings(props: Props) {
   const { uid, permissions, tab, role } = props
   const writable = canOpen(permissions, tab, true)
@@ -43,6 +45,8 @@ export function CanvasSettings(props: Props) {
     return (
       <Accounts
         uid={uid}
+        initialUsername={props.initialUsername}
+        onAdjust={props.onAdjust}
         canReadUsage={canOpen(permissions, 'usage')}
         sourceOrder={
           permissions.dictionaries?.flatMap((d) =>

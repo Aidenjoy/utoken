@@ -3267,6 +3267,22 @@
     "Voucher validation rejected": "兑换码校验被拒绝",
     "Convert to local account": "转为本地账号",
     "Attempt count": "尝试次数",
-    "Reconciliation reference": "核账凭证号"
+    "Reconciliation reference": "核账凭证号",
+    "Confirm grant": "确认发放",
+    "Could not check the order. Refresh to retry.": "暂时无法查询订单，请刷新重试。",
+    "Daily login gifts expire at midnight. Other free points expire as shown in the grant details.": "系统发放的每日登录礼在次日零点到期，其他免费积分的到期时间以发放明细为准。",
+    "Expires at (UTC+8)": "到期时间（北京时间）",
+    "Grant test quota": "发放测试额度",
+    "Mixed sources": "混合来源",
+    "Only admins can upgrade test memberships.": "测试会员仅支持管理员升档。",
+    "Point category": "积分类别",
+    "Point source": "积分来源",
+    "Select a future expiration time.": "请选择晚于当前时间的到期时间。",
+    "System gift": "系统赠送",
+    "Test quota": "测试额度",
+    "Test quota granted": "测试额度已发放",
+    "Test quota is used first. Within each group, your category order applies, then the earliest expiry. Changes only affect new tasks.": "优先扣除测试额度。测试额度和其他积分各自按你设置的类别顺序扣减，同类积分先扣即将到期的。修改仅对新任务生效。",
+    "These points will be credited as test quota. No payment is required.": "积分将以测试额度发放，无需支付。",
+    "User recharge": "用户充值"
   }
 }

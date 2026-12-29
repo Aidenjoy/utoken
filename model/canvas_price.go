@@ -429,13 +429,14 @@ func canvasUnitPrice(batch PointBatch, freePrice string) (*big.Rat, error) {
 	return nil, ErrCanvasPending
 }
 
-// canvasBatchPrice 按冻结顺序保留批次标识、积分数和精确元单价。分数形式避免重复舍入。
+// canvasBatchPrice 按冻结顺序保留来源、积分数和精确元单价，补扣也沿用受理时的来源。
 type canvasBatchPrice struct {
-	ExpiresAt int64
-	BatchID   int64
-	Source    string
-	Points    int64
-	UnitPrice string
+	ExpiresAt   int64
+	BatchID     int64
+	Source      string
+	PointSource string `json:",omitempty"`
+	Points      int64
+	UnitPrice   string
 }
 
 // canvasCost 顺序抵扣人民币金额，仅最后一批舍入。返回总积分、实际参与批次数和是否足够。

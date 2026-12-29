@@ -22,7 +22,7 @@ type CanvasPaymentFact struct {
 	Success, RenewalSigned                       bool
 }
 
-// ConfirmPayment 分开持久化收款和履约。通知迟到时，只有确实在有效期内完成的付款可以自动履约。
+// ConfirmPayment 只处理渠道真实支付，分开持久化收款和履约。测试订单不接收支付通知。
 func (s CanvasStore) ConfirmPayment(ctx context.Context, f CanvasPaymentFact) error {
 	_, hosted := s.Channel.(canvasEpayChannel)
 	id, err := strconv.ParseInt(f.OrderID, 10, 64)
@@ -42,7 +42,7 @@ func (s CanvasStore) ConfirmPayment(ctx context.Context, f CanvasPaymentFact) er
 		if err != nil {
 			return err
 		}
-		if hosted != (order.PaymentProvider == "epay") || order.Merchant != f.Merchant || order.Method != f.Method || view.Quote.Currency != f.Currency || f.Success && f.PaidCents != view.Quote.PayableCents {
+		if order.PaymentProvider == canvasTestMethod || hosted != (order.PaymentProvider == "epay") || order.Merchant != f.Merchant || order.Method != f.Method || view.Quote.Currency != f.Currency || f.Success && f.PaidCents != view.Quote.PayableCents {
 			return ErrPointConflict
 		}
 		if !f.Success {
@@ -104,7 +104,7 @@ func (s CanvasStore) ConfirmPayment(ctx context.Context, f CanvasPaymentFact) er
 	return fulfillCanvasOrder(db, id)
 }
 
-// fulfillCanvasOrder 只消费持久化的已收款单。订单、会员、批次和流水在同一事务内生效。
+// fulfillCanvasOrder 按已收款或内部免付凭证履约，订单、会员、批次和流水在同一事务内生效。
 func fulfillCanvasOrder(db *gorm.DB, id int64) error {
 	return canvasOrderTx(db, func(tx *gorm.DB) error {
 		// 步骤1：锁定订单，同一付款的查询补偿、通知和启动恢复只有一个能进入发放。
@@ -115,7 +115,8 @@ func fulfillCanvasOrder(db *gorm.DB, id int64) error {
 		if order.Status != "paid" {
 			return nil
 		}
-		if order.PaymentProvider != "free" && (order.ProviderTradeNo == nil || order.PaidAt <= 0 && order.PaymentProvider != "epay") {
+		testQuota := order.PaymentProvider == canvasTestMethod
+		if !testQuota && order.PaymentProvider != "free" && (order.ProviderTradeNo == nil || order.PaidAt <= 0 && order.PaymentProvider != "epay") {
 			return ErrPointConflict
 		}
 		view, err := order.view()
@@ -123,9 +124,14 @@ func fulfillCanvasOrder(db *gorm.DB, id int64) error {
 			return err
 		}
 		p := view.Quote.Offer
+		if testQuota && (order.Method != canvasTestMethod || order.Merchant != "internal" || order.PaidAt <= 0 ||
+			order.ProviderTradeNo != nil || order.RenewalFromID != 0 || order.IsAutoRenew != 0 ||
+			view.Quote.AutoRenew || view.Quote.PayableCents != 0) {
+			return ErrPointConflict
+		}
 		if (order.PaymentProvider == "free" && (view.Quote.PayableCents != 0 || order.Kind != "plan")) || order.Kind != p.Kind || view.Quote.Currency != "CNY" || p.Upgrade != (view.Quote.UpgradeDetail != nil) ||
 			p.Upgrade && (p.Kind != "plan" || order.UpgradeFromID <= 0) ||
-			!p.Upgrade && (order.UpgradeFromID != 0 || view.Quote.PayableCents != p.PriceCents) {
+			!p.Upgrade && (order.UpgradeFromID != 0 || !testQuota && view.Quote.PayableCents != p.PriceCents) {
 			return ErrPointConflict
 		}
 		// 步骤2：按付款快照计算到账和原期限，不读取现价，不为赠送金额另开流水。
@@ -192,18 +198,17 @@ func fulfillCanvasOrder(db *gorm.DB, id int64) error {
 		default:
 			return ErrPointConflict
 		}
-		// 步骤3：仅通过现有账本发放；任一写入异常，外层事务全部回滚并保留 paid。
+		// 步骤3：仅通过现有账本发放。真实收款可补偿，测试订单随授权事务整体回滚。
 		var recordID *int64
 		if cmd.Amount > 0 {
 			if err := p.setBatchPrice(&cmd); err != nil {
 				return err
 			}
 			at := tx.Session(&gorm.Session{NowFunc: func() time.Time { return effective }})
-			result, err := ledgerOn(at).Apply(order.UserID, order.UserID, cmd)
+			recordID, err = order.grantPoints(at, cmd)
 			if err != nil {
 				return err
 			}
-			recordID = &result.Entry.ID
 		}
 		if _, err := ledgerOn(tx).Apply(order.UserID, order.UserID, PointCommand{Action: "balance"}); err != nil {
 			return err
@@ -216,6 +221,23 @@ func fulfillCanvasOrder(db *gorm.DB, id int64) error {
 		}
 		return nil
 	})
+}
+
+// grantPoints 首期、后续期次和升档共用原订单的额度来源与操作人，返回关联订单流程的发放凭证。
+func (o canvasOrder) grantPoints(tx *gorm.DB, cmd PointCommand) (*int64, error) {
+	actor := o.UserID
+	if o.PaymentProvider == canvasTestMethod {
+		admin, err := strconv.Atoi(o.CreateBy)
+		if err != nil || admin <= 0 {
+			return nil, ErrPointConflict
+		}
+		actor, cmd.testQuota = admin, true
+	}
+	result, err := ledgerOn(tx).Apply(o.UserID, actor, cmd)
+	if err != nil {
+		return nil, err
+	}
+	return &result.Entry.ID, nil
 }
 
 // RecoverCanvasPayments 启动时按主键分页重试未履约订单，单笔失败不阻塞后续订单。

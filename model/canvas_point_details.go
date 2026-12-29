@@ -17,7 +17,7 @@ type CanvasDetailQuery struct {
 	Page, PageSize               int
 }
 
-// CanvasDetail 按实际分录给出到账或消费、冲正明细，所有标识和积分均为字符串。
+// CanvasDetail 按分录展示积分来源和到账、消费、冲正明细，所有标识和积分均为字符串。
 type CanvasDetail struct {
 	ID             string `json:"id"`
 	Time           int64  `json:"time"`
@@ -27,6 +27,7 @@ type CanvasDetail struct {
 	Points         string `json:"points"`
 	Detail         string `json:"detail"`
 	Source         string `json:"source,omitempty"`
+	PointSource    string `json:"point_source"`
 	EffectiveAt    int64  `json:"effective_at,omitempty"`
 	Action         string `json:"action,omitempty"`
 	TaskType       string `json:"task_type,omitempty"`
@@ -38,13 +39,14 @@ type CanvasDetail struct {
 	OriginalID     string `json:"original_id"`
 }
 
-// CanvasDetails 查询同一用户的凭证、原批和分录，下载与分页共用全部筛选条件。
+// CanvasDetails 查询本人凭证及原批来源，调账扣减仅在消费明细中作为任务类型供分页和导出筛选。
 func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasDetail, int64, error) {
+	adjustment := q.Tab == "spent" && q.TaskType == "adjustment"
 	if uid <= 0 || q.From < 0 || q.Until < 0 || q.Until != 0 && q.Until <= q.From ||
 		q.PageSize < 0 || q.PageSize > 100 || q.PageSize > 0 && (q.Page < 1 || q.Page-1 > math.MaxInt/q.PageSize) ||
 		q.Tab != "earned" && q.Tab != "spent" && q.Tab != "expired" || q.Tab == "earned" && (q.TaskType != "" || q.Model != "") ||
 		q.Source != "" && (q.Tab != "expired" || q.Source != "admin" && !slices.Contains(canvasSources, q.Source)) ||
-		q.TaskType != "" && !slices.Contains(canvasTaskTypes, q.TaskType) || len(q.Model) > 256 {
+		q.TaskType != "" && !adjustment && !slices.Contains(canvasTaskTypes, q.TaskType) || len(q.Model) > 256 {
 		return nil, 0, ErrPointInput
 	}
 	// 步骤1：从凭证和批次双重限制归属。冻结在可用额中已经扣减，释放和结算差额为正向冲正。
@@ -58,7 +60,7 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 	case "earned":
 		query = query.Where("r.action = ?", "grant")
 	case "spent":
-		query = query.Where("r.action IN ? AND r.task_type IN ?", []string{"debit", "freeze", "release", "settle", "refund"}, canvasTaskTypes)
+		query = query.Where("((r.action IN ? AND r.task_type IN ?) OR (r.action='debit' AND r.task_type='adjustment'))", []string{"debit", "freeze", "release", "settle", "refund"}, canvasTaskTypes)
 	case "expired":
 		// 直接进入过期页也要先按账本清零。用原批到期日筛选，不用后台清算或退回的处理时间。
 		if _, err := ApplyPoints(ctx, uid, uid, PointCommand{Action: "balance"}); err != nil {
@@ -114,19 +116,20 @@ func CanvasDetails(ctx context.Context, uid int, q CanvasDetailQuery) ([]CanvasD
 	// 步骤2：按分录分页，已过期的冲正仍显示退回量和原到期时间，净可用量不增加。
 	var rows []struct {
 		ID, PointBatchID, PointRecordID, DebitRecordID, Delta, ExpiredReturn, ExpiresAt, Amount int64
-		Source, Action, TaskID, TaskType, Project, Model, Detail, TaskDetail                    string
+		Source, PointSource, Action, TaskID, TaskType, Project, Model, Detail, TaskDetail       string
 		CreateTime                                                                              time.Time
 	}
 	if q.Tab != "expired" {
 		query = query.Order(createdAt + " DESC, r.id DESC, f.id")
 	}
-	err := query.Select(columns).Scan(&rows).Error
+	err := query.Select(columns + ", b.point_source").Scan(&rows).Error
 	if err != nil {
 		return nil, 0, err
 	}
 	items := make([]CanvasDetail, 0, len(rows))
 	for _, row := range rows {
 		d := CanvasDetail{ID: strconv.FormatInt(row.ID, 10), Time: row.CreateTime.Unix(), BatchID: strconv.FormatInt(row.PointBatchID, 10), ExpiresAt: row.ExpiresAt, Detail: row.Detail}
+		d.PointSource = PointBatch{Source: row.Source, PointSource: row.PointSource}.canvasPointOrigin()
 		points := row.Delta
 		switch q.Tab {
 		case "earned":

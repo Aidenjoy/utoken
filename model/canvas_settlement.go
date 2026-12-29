@@ -57,6 +57,7 @@ type CanvasUsageView struct {
 	Due         string          `json:"due"`
 	Paid        string          `json:"paid"`
 	Points      int64           `json:"points,string"`
+	PointSource string          `json:"point_source"`
 	Unpaid      string          `json:"unpaid"`
 	ChannelPaid *string         `json:"channel_paid"`
 	Profit      *string         `json:"profit"`
@@ -103,7 +104,7 @@ func reverseCanvasRefund(parts []CanvasPortion, difference *big.Rat, keepOne boo
 	return kept, refunds
 }
 
-// returnCanvasPortion 退回原批次。升档清零的部分保留原到期日和模型范围，另建失败退回批次。
+// returnCanvasPortion 退回原批次。升档清零后另建退回批次，继承原来源、到期日和模型范围。
 func (a *PointAccount) returnCanvasPortion(tx *gorm.DB, debit PointRecord, part CanvasPortion, now time.Time) error {
 	var b PointBatch
 	if err := lockForUpdate(tx).Where("id=? AND user_id=? AND deleted=0", part.BatchID, a.UserID).First(&b).Error; err != nil {
@@ -116,7 +117,10 @@ func (a *PointAccount) returnCanvasPortion(tx *gorm.DB, debit PointRecord, part 
 			return ErrPointConflict
 		}
 		rec.RequestKey = fmt.Sprintf("canvas_reissue_%d_%d", debit.ID, b.ID)
-		b = PointBatch{PointAudit: pointAudit("system"), UserID: a.UserID, PointRecordID: rec.ID, Source: "member", UnitPrice: part.UnitPrice, PriceRatio: canvasDecimalValue(part.UnitPrice).RatString(), ExpiresAt: b.ExpiresAt, CanvasModels: b.CanvasModels}
+		b = PointBatch{
+			PointAudit: pointAudit("system"), UserID: a.UserID, PointRecordID: rec.ID, Source: "member", PointSource: b.canvasPointOrigin(),
+			UnitPrice: part.UnitPrice, PriceRatio: canvasDecimalValue(part.UnitPrice).RatString(), ExpiresAt: b.ExpiresAt, CanvasModels: b.CanvasModels,
+		}
 		if err := tx.Create(&b).Error; err != nil {
 			return err
 		}
@@ -173,15 +177,16 @@ func (r CompatRequest) settleCanvas(tx *gorm.DB, success bool, actual ...*Canvas
 	finalAmount := canvasDecimalValue(final.Amount)
 	diff := new(big.Rat).Sub(finalAmount, canvasDecimalValue(t.Estimate.Amount))
 	var flows []PointFlow
-	// 文本已付的一分先抵扣实际应付的增加额，不能把这部分再换算成第二分。
-	if success && t.TextMinimum && diff.Sign() > 0 && len(parts) == 1 && parts[0].Points == 1 {
-		due := canvasDecimalValue(parts[0].Due)
-		covered := new(big.Rat).Sub(canvasDecimalValue(parts[0].Paid), due)
-		if covered.Sign() > 0 {
+	// 最后一个测试批次或文本最低预扣已覆盖的尾差先抵扣，避免补扣时再次收费。
+	if success && diff.Sign() > 0 && len(parts) > 0 {
+		last := &parts[len(parts)-1]
+		due := canvasDecimalValue(last.Due)
+		covered := new(big.Rat).Sub(canvasDecimalValue(last.Paid), due)
+		if covered.Sign() > 0 && (last.PointSource == "test" || t.TextMinimum && len(parts) == 1 && last.Points == 1) {
 			if covered.Cmp(diff) > 0 {
 				covered.Set(diff)
 			}
-			parts[0].Due = due.Add(due, covered).FloatString(8)
+			last.Due = due.Add(due, covered).FloatString(8)
 			diff.Sub(diff, covered)
 		}
 	}
@@ -285,13 +290,34 @@ func (r CompatRequest) settleCanvas(tx *gorm.DB, success bool, actual ...*Canvas
 	return nil
 }
 
-// appendLog 免费与人工批次不计收入，缺少渠道实收时两列同时留空。
+// resolvePointSource 按实际扣退的批次汇总来源。旧快照只有类别时按历史发放规则还原，不重算历史金额。
+func (v *CanvasUsageView) resolvePointSource() {
+	v.PointSource = ""
+	for i := range v.Details {
+		part := &v.Details[i]
+		if part.PointSource == "" {
+			part.PointSource = PointBatch{Source: part.Category}.canvasPointOrigin()
+		}
+		// 退差舍入后可能保留零积分分录，不应将整笔标成混合扣费。
+		if part.Points == 0 {
+			continue
+		}
+		if v.PointSource == "" {
+			v.PointSource = part.PointSource
+		} else if v.PointSource != part.PointSource {
+			v.PointSource = "mixed"
+		}
+	}
+}
+
+// appendLog 按实际扣退的用户购买批次计算收入，整单只扣一次渠道实收。渠道未报实收时利润留空。
 func (v CanvasUsageView) appendLog(tx *gorm.DB, uid int, channel string) error {
+	v.resolvePointSource()
 	paid, allocated, income := new(big.Rat), new(big.Rat), new(big.Rat)
 	for _, part := range v.Details {
 		paid.Add(paid, canvasDecimalValue(part.Paid))
 		allocated.Add(allocated, canvasDecimalValue(part.Due))
-		if part.Category == "member" || part.Category == "recharge" {
+		if part.PointSource == "user" && (part.Category == "member" || part.Category == "recharge") {
 			income.Add(income, canvasDecimalValue(part.Paid))
 		}
 	}
@@ -311,20 +337,21 @@ func (v CanvasUsageView) appendLog(tx *gorm.DB, uid int, channel string) error {
 
 // CanvasAdminFilter 统一后台分页和半开时间区间。
 type CanvasAdminFilter struct {
-	Page      int    `form:"page,default=1"`
-	PageSize  int    `form:"page_size,default=20"`
-	Username  string `form:"username"`
-	Model     string `form:"model"`
-	Type      string `form:"type"`
-	Status    string `form:"status"`
-	RequestID string `form:"request_id"`
-	TaskID    string `form:"task_id"`
-	From      int64  `form:"from"`
-	Until     int64  `form:"until"`
-	Category  string `form:"category"`
-	Source    string `form:"source"`
-	Action    string `form:"action"`
-	Email     string `form:"email"`
+	Page        int    `form:"page,default=1"`
+	PageSize    int    `form:"page_size,default=20"`
+	Username    string `form:"username"`
+	Model       string `form:"model"`
+	Type        string `form:"type"`
+	Status      string `form:"status"`
+	RequestID   string `form:"request_id"`
+	TaskID      string `form:"task_id"`
+	From        int64  `form:"from"`
+	Until       int64  `form:"until"`
+	Category    string `form:"category"`
+	Source      string `form:"source"`
+	Action      string `form:"action"`
+	Email       string `form:"email"`
+	WithSources bool   `form:"with_sources"`
 }
 
 // Valid 检查后台页面参数，避免偏移量溢出。
@@ -338,7 +365,7 @@ type CanvasAdminPage[T any] struct {
 	Total int64 `json:"total"`
 }
 
-// ListCanvasUsage 按管理员组合条件分页查询；不提供任何日志修改或删除入口。
+// ListCanvasUsage 按后台条件分页查询，旧快照仅在返回时补齐来源，不修改存量日志。
 func ListCanvasUsage(ctx context.Context, q CanvasAdminFilter) (CanvasAdminPage[CanvasUsageView], error) {
 	out := CanvasAdminPage[CanvasUsageView]{Items: []CanvasUsageView{}}
 	db := DB.WithContext(ctx).Model(&CanvasUsageLog{}).Where("deleted=0")
@@ -367,7 +394,11 @@ func ListCanvasUsage(ctx context.Context, q CanvasAdminFilter) (CanvasAdminPage[
 		return out, err
 	}
 	for _, row := range rows {
-		out.Items = append(out.Items, row.Snapshot.Data)
+		view := row.Snapshot.Data
+		if view.PointSource == "" {
+			view.resolvePointSource()
+		}
+		out.Items = append(out.Items, view)
 	}
 	return out, nil
 }

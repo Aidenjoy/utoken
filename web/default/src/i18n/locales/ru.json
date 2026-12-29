@@ -2607,6 +2607,22 @@
     "Voucher validation rejected": "Проверка кода активации отклонена",
     "Convert to local account": "Преобразовать в локальную учётную запись",
     "Attempt count": "Число попыток",
-    "Reconciliation reference": "Номер документа сверки"
+    "Reconciliation reference": "Номер документа сверки",
+    "Confirm grant": "Подтвердить начисление",
+    "Could not check the order. Refresh to retry.": "Не удалось проверить заказ. Обновите страницу и повторите попытку.",
+    "Daily login gifts expire at midnight. Other free points expire as shown in the grant details.": "Ежедневный подарок системы за вход действует до полуночи. Срок действия остальных бесплатных баллов указан в деталях начисления.",
+    "Expires at (UTC+8)": "Срок действия (UTC+8)",
+    "Grant test quota": "Начислить тестовый лимит",
+    "Mixed sources": "Несколько источников",
+    "Only admins can upgrade test memberships.": "Только администраторы могут повысить уровень тестовой подписки.",
+    "Point category": "Категория баллов",
+    "Point source": "Источник баллов",
+    "Select a future expiration time.": "Укажите срок действия в будущем.",
+    "System gift": "Подарок системы",
+    "Test quota": "Тестовый лимит",
+    "Test quota granted": "Тестовый лимит начислен",
+    "Test quota is used first. Within each group, your category order applies, then the earliest expiry. Changes only affect new tasks.": "Сначала расходуется тестовый лимит. В каждой группе учитывается ваш порядок категорий, а затем ближайший срок действия. Изменения применяются только к новым задачам.",
+    "These points will be credited as test quota. No payment is required.": "Баллы будут начислены как тестовый лимит. Оплата не требуется.",
+    "User recharge": "Пополнение пользователем"
   }
 }

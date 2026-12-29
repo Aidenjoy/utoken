@@ -1,5 +1,7 @@
 import { useTranslation } from 'react-i18next'
 
+import { canvasTime, formatPoints } from '@/features/rewards/canvas-api'
+
 import type { Row } from './lib/api'
 import {
   changeRows,
@@ -39,14 +41,11 @@ export function OperationReviewDialog({
     proposal?.Users
   )
   const { names } = lookup
-  const points = /^\/api\/operation\/points\/(\d+)\/(grant|debit|refund)$/.exec(
-    action
-  )
+  const points = /^\/api\/operation\/points\/(\d+)\/(grant|debit)$/.exec(action)
   const verb = points?.[2] ?? (action === 'event' ? 'retry' : action)
   const labels: Record<string, string> = {
     grant: t('Grant points'),
     debit: t('Deduct points'),
-    refund: t('Return points'),
     settings: t('Save system settings'),
     risk: t('Save risk controls'),
     create: t('Save draft'),
@@ -64,14 +63,26 @@ export function OperationReviewDialog({
 
   if (points) {
     add('Username', previous?.Username)
-    if (verb === 'refund') {
-      add('DebitRecordID', body.debit_record_id)
-    } else {
+    rows.push(
+      { label: t('Point source'), value: t('Test quota') },
+      { label: t('Point category'), value: t('Free points') },
+      {
+        label: t('Source'),
+        value:
+          body.source === 'register'
+            ? t('Registration gift')
+            : t('Daily sign-in gift'),
+      },
+      {
+        label: t('Point amount'),
+        value: `${verb === 'grant' ? '+' : '−'}${formatPoints(String(body.amount))}`,
+      }
+    )
+    if (verb === 'grant') {
       rows.push({
-        label: t('Points'),
-        value: `${verb === 'grant' ? '+' : '−'}${body.amount}`,
+        label: t('Expires at (UTC+8)'),
+        value: canvasTime(Number(body.expires_at)),
       })
-      if (verb === 'grant') add('ExpiresAt', body.expires_at ?? 0)
     }
   } else if (action === 'site') {
     rows.push({

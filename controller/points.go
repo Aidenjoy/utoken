@@ -13,6 +13,7 @@ import (
 
 // PointRequest 仅接受业务参数，操作人和动作由会话与固定路由提供。
 type PointRequest struct {
+	Source        string `json:"source"`
 	Reason        string `json:"reason"`
 	Confirm       bool   `json:"confirm"`
 	RequestKey    string `json:"request_key"`
@@ -42,6 +43,7 @@ func Points(action string) gin.HandlerFunc {
 				return
 			}
 			cmd.RequestKey = req.RequestKey
+			cmd.Source = req.Source
 			cmd.Amount = req.Amount
 			cmd.ExpiresAt = req.ExpiresAt
 			cmd.DebitRecordID = req.DebitRecordID

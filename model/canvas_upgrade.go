@@ -49,7 +49,7 @@ func (o canvasOrder) currentMemberBatches(tx *gorm.DB, end int64) ([]PointBatch,
 	return batches, err
 }
 
-// periodUsage 汇总本期所有实扣及退回，不把前次升档清零再计作消耗。旧版冻结按已完成的净扣减还原。
+// periodUsage 汇总本期同来源会员批次的净消耗，拒绝把测试额度与真实付款合并升档。
 func (o canvasOrder) periodUsage(tx *gorm.DB, batches []PointBatch, d *CanvasUpgradeDetail) (*big.Rat, *big.Rat, error) {
 	used, unused := new(big.Rat), new(big.Rat)
 	if len(batches) == 0 {
@@ -58,6 +58,9 @@ func (o canvasOrder) periodUsage(tx *gorm.DB, batches []PointBatch, d *CanvasUpg
 	units := make(map[int64]*big.Rat, len(batches))
 	ids := make([]int64, 0, len(batches))
 	for _, b := range batches {
+		if (b.canvasPointOrigin() == "test") != (o.PaymentProvider == canvasTestMethod) {
+			return nil, nil, ErrPointConflict
+		}
 		frozen, err := canvasBatchFrozen(tx, o.UserID, b.ID)
 		if err != nil {
 			return nil, nil, err
@@ -109,7 +112,7 @@ func canvasUpgradeAmounts(target, current *big.Rat, periods, remaining int64) (*
 	return periodDiff, new(big.Rat).Mul(periodDiff, big.NewRat(remaining, 1))
 }
 
-// quoteUpgrade 仅锁本次目标档现价。确认页和收款后使用同一份报价，履约重新统计在途消费。
+// quoteUpgrade 按当前会员的订单来源计算补差，测试升档仅按新档折算批次单价，不产生收款与金额抵扣。
 func (q *CanvasPurchaseQuote) quoteUpgrade(tx *gorm.DB, order canvasOrder, now int64) ([]PointBatch, canvasUpgradeSettlement, error) {
 	var result canvasUpgradeSettlement
 	prior, start, err := order.membershipTerm()
@@ -149,6 +152,11 @@ func (q *CanvasPurchaseQuote) quoteUpgrade(tx *gorm.DB, order canvasOrder, now i
 	}
 	result.UsedAmount, result.ClearedAmount = used.FloatString(8), unused.FloatString(8)
 	d.BonusPoints = max(int64(0), target.PeriodPoints-d.UsedPoints)
+	if order.PaymentProvider == canvasTestMethod {
+		q.PayableRatio, q.PayableCents = "0", 0
+		d.PeriodDifference = "0.00"
+		result.UsedAmount, result.ClearedAmount = "0.00000000", "0.00000000"
+	}
 	// 步骤3：按实际支付金额分到所有剩余期，最后一期吸收八位尾差。旧分字段仅供旧版界面展示。
 	paid := big.NewRat(q.PayableCents, 100)
 	share, _ := new(big.Rat).SetString(new(big.Rat).Quo(paid, big.NewRat(left, 1)).FloatString(8))
@@ -166,11 +174,22 @@ func (q *CanvasPurchaseQuote) quoteUpgrade(tx *gorm.DB, order canvasOrder, now i
 		rest.Sub(rest, part)
 		restCents -= cents
 	}
-	result.FutureBaseAmount = new(big.Rat).Quo(previous, big.NewRat(prior.Periods, 1)).FloatString(8)
-	// 步骤4：只把未消耗金额和本期分摊计入新批次，不补发时没有转摊或额外订阅款。
-	amount := new(big.Rat).Add(unused, share)
-	if d.BonusPoints > 0 && amount.Sign() > 0 {
-		result.CurrentUnitPrice = canvasBatchRatio(amount, d.BonusPoints)
+	// 步骤4：测试升档按新档原价计量，后续期次沿用首购算法。仅付费升档转摊未消耗金额。
+	if order.PaymentProvider == canvasTestMethod {
+		if d.BonusPoints > 0 {
+			if target.TotalPoints < d.BonusPoints {
+				return nil, result, ErrPointConflict
+			}
+			result.CurrentUnitPrice = canvasBatchRatio(price, target.TotalPoints)
+		}
+	} else {
+		result.FutureBaseAmount = new(big.Rat).Quo(previous, big.NewRat(prior.Periods, 1)).FloatString(8)
+		amount := new(big.Rat).Add(unused, share)
+		if d.BonusPoints > 0 && amount.Sign() > 0 {
+			result.CurrentUnitPrice = canvasBatchRatio(amount, d.BonusPoints)
+		}
+	}
+	if result.CurrentUnitPrice != "" {
 		unit, _ := new(big.Rat).SetString(result.CurrentUnitPrice)
 		d.UnitPrice = unit.FloatString(8)
 		unit, _ = new(big.Rat).SetString(d.UnitPrice)
@@ -180,8 +199,11 @@ func (q *CanvasPurchaseQuote) quoteUpgrade(tx *gorm.DB, order canvasOrder, now i
 	return batches, result, nil
 }
 
-// fulfillUpgrade 在收款单和用户锁内切换生效订单，原批转换、当期补分和之后的发放游标同事务提交。
+// fulfillUpgrade 仅允许同来源会员升档，原批转换、当期补分和之后的发放游标同事务提交。
 func (o *canvasOrder) fulfillUpgrade(tx *gorm.DB, quote CanvasPurchaseQuote, prior canvasOrder, now int64) error {
+	if (o.PaymentProvider == canvasTestMethod) != (prior.PaymentProvider == canvasTestMethod) {
+		return ErrPointConflict
+	}
 	snapshot := quote.UpgradeDetail
 	if snapshot == nil || o.UpgradeFromID != prior.ID || prior.ID == 0 || prior.MembershipEnd != snapshot.ExpiresAt ||
 		now >= snapshot.PeriodEnd || now >= snapshot.ExpiresAt || prior.ReplacedByID != 0 || snapshot.FromPlanID == quote.Offer.ID {
@@ -218,11 +240,10 @@ func (o *canvasOrder) fulfillUpgrade(tx *gorm.DB, quote CanvasPurchaseQuote, pri
 			Amount: d.BonusPoints, ExpiresAt: d.PeriodEnd, CanvasModels: p.Models,
 			PriceRatio: actual.CurrentUnitPrice,
 			Detail:     fmt.Sprintf("%s，升档第%d期", p.Name, p.Periods-d.RemainingPeriods+1)}
-		granted, err := ledgerOn(tx).Apply(o.UserID, o.UserID, cmd)
+		recordID, err = o.grantPoints(tx, cmd)
 		if err != nil {
 			return err
 		}
-		recordID = &granted.Entry.ID
 	}
 	// 步骤3：原订单保留全部历史，只停止后续发放。新订单继承会员截止，后续升档以本次锁价为低档价。
 	o.MembershipEnd, o.NextGrantAt = prior.MembershipEnd, prior.NextGrantAt

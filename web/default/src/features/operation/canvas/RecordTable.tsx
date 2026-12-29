@@ -137,11 +137,11 @@ export function Rows<T>(props: {
   )
 }
 
-// 只按提交的条件查询。筛选和展示共用北京时间，避免时区导致跨日记录遗漏。
+// 只按提交的条件查询，按当前页数据决定可见列。筛选和展示共用北京时间。
 export function RecordTable<T>(props: {
   uid: number
   path: string
-  columns: Column<T>[]
+  columns: Column<T>[] | ((items: T[]) => Column<T>[])
   filters: Filter[]
   empty?: string
   initial?: Record<string, string | undefined>
@@ -265,7 +265,11 @@ export function RecordTable<T>(props: {
         <>
           {props.actions?.(data.items ?? [])}
           <Rows
-            columns={props.columns}
+            columns={
+              typeof props.columns === 'function'
+                ? props.columns(data.items ?? [])
+                : props.columns
+            }
             items={data.items ?? []}
             empty={props.empty}
           />

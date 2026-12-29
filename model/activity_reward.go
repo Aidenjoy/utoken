@@ -127,20 +127,47 @@ func SettleReward(ctx context.Context, actor *User, d RewardDecision) (Reward, e
 	return w, err
 }
 
-// AdjustPoints 仅在授权调账入口为人工发放锁定画布免费单价，审计失败则撤销本次记账。
+// AdjustPoints 按所选赠礼来源调节测试额度，保留未启用画布的旧账本及原扣减冲正，审计失败一并回滚。
 func AdjustPoints(ctx context.Context, actor *User, userID int, cmd PointCommand, reason string, confirm bool) (PointResult, error) {
 	var result PointResult
-	// 手工调账不得抢占活动、消费和支付履约的幂等键，尤其是尚未回调的旧充值单。
-	if !confirm || !slices.Contains([]string{"grant", "debit", "refund"}, cmd.Action) || cmd.Canvas || cmd.Source != "" ||
+	// 步骤1：手工调账不得抢占活动、消费和支付履约的幂等键。
+	if !confirm || !slices.Contains([]string{"grant", "debit", "refund"}, cmd.Action) || cmd.Canvas ||
 		len(reason) > 500 || strings.HasPrefix(cmd.RequestKey, "reward_") ||
-		strings.HasPrefix(cmd.RequestKey, "bill_") || strings.HasPrefix(cmd.RequestKey, "canvas_") || strings.HasPrefix(cmd.RequestKey, "epay_") {
+		strings.HasPrefix(cmd.RequestKey, "bill_") || strings.HasPrefix(cmd.RequestKey, "canvas_") || strings.HasPrefix(cmd.RequestKey, "epay_") ||
+		strings.HasPrefix(cmd.RequestKey, "return_") || strings.HasPrefix(cmd.RequestKey, "expire_return_") {
 		return result, ErrOperation
 	}
+	// 步骤2：由服务端确定积分性质，不能通过调账修改系统赠送或用户实付的批次。
+	canvas := CanvasMembershipReady()
+	if canvas && cmd.Action != "refund" {
+		// 北京时间的四位年份须能在调账确认、明细及导出中完整表示。下限由账本持锁后检查。
+		if cmd.ExpiresAt > time.Date(9999, 12, 31, 23, 59, 59, 0, billingZone).Unix() {
+			return result, ErrPointInput
+		}
+		switch cmd.Source {
+		case "register":
+			cmd.Detail = "注册礼"
+		case "login":
+			cmd.Detail = "每日登录礼"
+		default:
+			return result, ErrPointInput
+		}
+		cmd.Canvas, cmd.testQuota = true, true
+		if cmd.Action == "debit" {
+			cmd.TaskType = "adjustment"
+		}
+	} else if cmd.Source != "" {
+		return result, ErrPointInput
+	}
+	// 步骤3：操作人、原始发放或扣减和审计同事务核对，重试只返回原凭证。
 	err := operationTx(ctx, func(tx *gorm.DB, c *OperationConfig) error {
-		if err := operationActor(tx, actor, 10); err != nil {
+		minRole := common.RoleAdminUser
+		if canvas {
+			minRole = common.RoleRootUser
+		}
+		if err := operationActor(tx, actor, minRole); err != nil {
 			return err
 		}
-		cmd.adminGrant = cmd.Action == "grant" && CanvasMembershipReady()
 		var err error
 		result, err = ledgerOn(tx).Apply(userID, actor.Id, cmd)
 		if err != nil {
@@ -162,8 +189,9 @@ func AdjustPoints(ctx context.Context, actor *User, userID int, cmd PointCommand
 		after := struct {
 			*PointEntry
 			RequestKey    string
-			DebitRecordID int64 `json:",string,omitempty"`
-		}{result.Entry, cmd.RequestKey, cmd.DebitRecordID}
+			Source        string `json:",omitempty"`
+			DebitRecordID int64  `json:",string,omitempty"`
+		}{result.Entry, cmd.RequestKey, cmd.Source, cmd.DebitRecordID}
 		return auditOperation(tx, actor, cmd.Action, fmt.Sprint("user/", userID), reason, request, result.Entry.Balance-result.Entry.Delta, after)
 	})
 	return result, err

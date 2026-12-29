@@ -3,6 +3,12 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import {
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import {
   canvasTime,
   type CanvasPanel,
   type Category,
@@ -18,6 +24,7 @@ import { type Price, components } from './schema'
 
 type Batch = {
   batch_id: string
+  point_source: string
   category: Category
   points: string
   unit_price: string
@@ -43,9 +50,13 @@ type Entry = Batch & {
 type Account = Pick<CanvasPanel, 'balance' | 'order'> & {
   id: number
   username: string
+  test_balance?: CanvasPanel['balance']
+  user_balance?: CanvasPanel['balance']
+  gift_balance?: CanvasPanel['balance']
 }
 type Log = {
   id: string
+  point_source: string
   request_id: string
   task_id: string
   username: string
@@ -67,6 +78,61 @@ type Log = {
   details: Batch[]
 }
 
+// 积分来源表示款项归属，与到账原因、消费动作和积分类别分别展示。
+function usePointSourceLabels(): Record<string, string> {
+  const { t } = useTranslation()
+  return {
+    test: t('Test quota'),
+    user: t('User recharge'),
+    gift: t('System gift'),
+    mixed: t('Mixed sources'),
+  }
+}
+
+// 分项和合计都按列表的同一份快照展示，不按客户端的当前余额反推历史来源。
+function BalanceBreakdown(props: {
+  row: Account
+  category: Category | 'total'
+  title: string
+}) {
+  const { t } = useTranslation()
+  const origins = usePointSourceLabels()
+  const { row, category, title } = props
+  const value = formatPoints(row.balance[category])
+  if (!row.test_balance || !row.user_balance || !row.gift_balance) return value
+  return (
+    <Popover>
+      <PopoverTrigger
+        aria-label={`${row.username} · ${title} · ${value} · ${t('Point source')}`}
+        className='hover:text-primary focus-visible:ring-ring decoration-muted-foreground/60 min-h-7 min-w-6 cursor-pointer rounded-sm text-start underline decoration-dotted underline-offset-4 outline-none hover:decoration-solid focus-visible:ring-2'
+      >
+        {value}
+      </PopoverTrigger>
+      <PopoverContent className='w-64 max-w-[90vw] p-3'>
+        <PopoverTitle className='wrap-anywhere'>
+          {row.username} · {title}
+        </PopoverTitle>
+        <OperationRows
+          rows={[
+            {
+              label: origins.test,
+              value: formatPoints(row.test_balance[category]),
+            },
+            {
+              label: origins.user,
+              value: formatPoints(row.user_balance[category]),
+            },
+            {
+              label: origins.gift,
+              value: formatPoints(row.gift_balance[category]),
+            },
+          ]}
+        />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 // 人工批次可永久有效，其他缺少到期时间的历史记录仍显示空值。
 function batchExpiry(row: Batch, permanent: string): string {
   return row.category === 'admin' && row.expires_at === 0
@@ -78,6 +144,7 @@ function batchExpiry(row: Batch, permanent: string): string {
 export function Usage(props: { uid: number; request?: string; task?: string }) {
   const { t } = useTranslation()
   const labels = usePointLabels()
+  const origins = usePointSourceLabels()
   const channels = useChannels()
   const [row, inspect] = useState<Log>()
   const types: Record<string, string> = {
@@ -127,6 +194,7 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
           ],
           [t('Type'), (r) => types[r.type]],
           [t('Status'), (r) => states[r.status]],
+          [t('Point source'), (r) => origins[r.point_source] ?? '—'],
           [t('Amount due'), (r) => amount(r.due)],
           [t('Amount paid'), (r) => amount(r.paid)],
           [t('Points paid'), (r) => formatPoints(r.points)],
@@ -155,6 +223,10 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
                   value: `${types[row.type]} · ${states[row.status]}`,
                 },
                 { label: t('Specification'), value: row.spec },
+                {
+                  label: t('Point source'),
+                  value: origins[row.point_source] ?? '—',
+                },
                 { label: t('Price multiplier'), value: `${row.multiplier}×` },
                 { label: t('Upstream request ID'), value: row.request_id },
                 { label: t('Task ID'), value: row.task_id },
@@ -203,6 +275,7 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
             rowKey={(r) => r.batch_id}
             columns={[
               [t('Batch ID'), (r) => r.batch_id],
+              [t('Point source'), (r) => origins[r.point_source] ?? '—'],
               [t('Category'), (r) => labels[r.category] ?? t('Other')],
               [t('Points'), (r) => formatPoints(r.points)],
               [t('Unit price'), (r) => amount(r.unit_price)],
@@ -217,24 +290,38 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
   )
 }
 
-// 账户只读。批次和流水分页独立，跳转到生成记录时带原关联标识。
+// 业务调账由工作台按权限开放。批次和流水分页独立，跳转到使用日志时沿用原关联标识。
 export function Accounts(props: {
   uid: number
   canReadUsage: boolean
   sourceOrder: string[]
+  initialUsername?: string
+  onAdjust?: (user: { id: number; username: string }) => void
 }) {
   const { t } = useTranslation()
   const labels = usePointLabels()
+  const origins = usePointSourceLabels()
   const [selected, select] = useState<{ row: Account; flows: boolean }>()
   const [action, setAction] = useState('')
   const [usage, inspect] = useState<Entry>()
-  const columns: Column<Account>[] = [
-    [t('User'), (r) => r.username],
-    ...defaultOrder.map(
-      (k): Column<Account> => [labels[k], (r) => formatPoints(r.balance[k])]
-    ),
-    [t('Total'), (r) => formatPoints(r.balance.total)],
-  ]
+  const titles = { ...labels, total: t('Total') }
+  // 仅有存量人工余额的页面需要额外一列，历史批次和流水仍可按人工发放筛选。
+  const columns = (rows: Account[]): Column<Account>[] => {
+    const hasAdmin = rows.some((r) => BigInt(r.balance.admin ?? '0') > 0n)
+    const keys: (Category | 'total')[] = defaultOrder.filter(
+      (k) => k !== 'admin' || hasAdmin
+    )
+    keys.push('total')
+    return [
+      [t('User'), (r) => r.username],
+      ...keys.map(
+        (k): Column<Account> => [
+          titles[k],
+          (r) => <BalanceBreakdown row={r} category={k} title={titles[k]} />,
+        ]
+      ),
+    ]
+  }
   const states: Record<string, string> = {
     available: t('Available'),
     used: t('Used up'),
@@ -255,6 +342,7 @@ export function Accounts(props: {
     upgrade_grant: t('Upgrade grant'),
     refund: t('Failure refund'),
     debit: t('Generation charge'),
+    adjustment: t('Point adjustment'),
     upgrade: t('Upgrade clearance'),
     expire: t('Expiry clearance'),
   }
@@ -289,6 +377,7 @@ export function Accounts(props: {
   )
   // 人工发放不在内置来源字典中，单独附在到账来源后，避免挤占原有字典项 ID。
   if (!flows || !action || action === 'earned') names.push('admin')
+  if (flows && (!action || action === 'spent')) names.push('adjustment')
   const source = {
     key: 'source',
     title: t('Source'),
@@ -296,6 +385,7 @@ export function Accounts(props: {
   }
   const common: Column<Entry>[] = [
     [t('Batch ID'), (r) => r.batch_id],
+    [t('Point source'), (r) => origins[r.point_source] ?? '—'],
     [t('Category'), (r) => labels[r.category] ?? t('Other')],
     [t('Source'), (r) => sources[r.source] ?? t('Other')],
   ]
@@ -303,18 +393,33 @@ export function Accounts(props: {
     <>
       <RecordTable<Account>
         uid={props.uid}
-        path='accounts'
+        path='accounts?with_sources=true'
+        initial={
+          props.initialUsername
+            ? { username: props.initialUsername }
+            : undefined
+        }
         filters={[{ key: 'username', title: t('Username') }]}
-        columns={[
-          ...columns,
+        columns={(rows) => [
+          ...columns(rows),
           [
             t('Point usage order'),
             (r) => r.order.map((k) => labels[k] ?? t('Other')).join(' → '),
           ],
           [
-            t('Details'),
+            t('Actions'),
             (r) => (
               <div className='flex flex-wrap gap-2'>
+                {props.onAdjust && (
+                  <Button
+                    variant='outline'
+                    onClick={() =>
+                      props.onAdjust?.({ id: r.id, username: r.username })
+                    }
+                  >
+                    {t('Point adjustment')}
+                  </Button>
+                )}
                 {[false, true].map((f) => (
                   <Button
                     key={String(f)}
@@ -339,7 +444,7 @@ export function Accounts(props: {
           }`}
           close={() => select(undefined)}
         >
-          <Rows columns={columns} items={[selected.row]} />
+          <Rows columns={columns([selected.row])} items={[selected.row]} />
           <RecordTable<Entry>
             uid={props.uid}
             path={`accounts/${selected.row.id}${flows ? '/flows' : '/batches'}`}

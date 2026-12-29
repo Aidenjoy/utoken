@@ -193,7 +193,7 @@ func CanvasBenefits(c *gin.Context) {
 	common.ApiSuccess(c, cfg)
 }
 
-// CanvasDetails 使用相同的分类、时间及任务条件生成列表和全量 CSV，过期导出按需追加任务摘要。
+// CanvasDetails 共用列表和导出筛选条件，导出时区分自动登录礼与人工指定到期时间，并展示调账任务名称。
 func CanvasDetails(export bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// 步骤1：仅允许明确支持的筛选项，防止导出时静默丢失筛选范围。
@@ -278,7 +278,7 @@ func CanvasDetails(export bool) gin.HandlerFunc {
 			}
 			switch q.Tab {
 			case "earned":
-				if r.Source == "login" && r.ExpiresAt > 0 {
+				if r.Source == "login" && r.PointSource == "gift" && r.ExpiresAt > 0 {
 					expiry = timestamp(r.ExpiresAt - 1)
 				}
 				row = []string{timestamp(r.Time), r.Source, r.Detail, timestamp(r.EffectiveAt), expiry, r.Points}
@@ -288,6 +288,9 @@ func CanvasDetails(export bool) gin.HandlerFunc {
 					row = append(row, r.TaskDetail)
 				}
 			case "spent":
+				if r.TaskType == "adjustment" {
+					r.TaskType = "积分调账"
+				}
 				row = []string{timestamp(r.Time), r.TaskType, r.Project, r.Detail, r.TaskID, r.Points, r.Model, r.Action, r.RecordID, r.OriginalID, r.BatchID, expiry}
 			}
 			for j, v := range row {

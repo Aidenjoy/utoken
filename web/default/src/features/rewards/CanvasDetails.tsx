@@ -46,6 +46,7 @@ type Detail = {
   effective_at?: number
   original_points?: string
   source?: string
+  point_source?: string
   action?: 'debit' | 'refund'
   task_id?: string
   task_type?: string
@@ -217,6 +218,7 @@ function Records({ tab }: { tab: Tab }) {
     text: t('Text'),
     audio: t('Audio'),
   }
+  if (tab === 'spent') tasks.adjustment = t('Point adjustment')
   const data = query.data
   const total = data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / pageSize))
@@ -452,7 +454,7 @@ function PointRecordsTable({
               ? (workbenchProjects.get(d.project) ?? d.project)
               : d.project
           const expiresAt =
-            d.source === 'login' && d.expires_at
+            d.source === 'login' && d.point_source !== 'test' && d.expires_at
               ? d.expires_at - 1
               : d.expires_at
           const expiry = expiresAt ? canvasTime(expiresAt) : t('Ops permanent')

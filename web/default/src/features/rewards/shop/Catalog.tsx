@@ -26,16 +26,22 @@ function PlanBenefits({ offer }: { offer: Offer }) {
   return (
     <>
       <div className='text-muted-foreground space-y-1 text-sm'>
-        <p>
-          {t('Monthly equivalent {{price}}', {
-            price: monthlyPrice(offer),
-          })}
-        </p>
-        <p>
-          {offer.renew_cents === null
-            ? t('One-time payment')
-            : t('Renewal price {{price}}', { price: yuan(offer.renew_cents) })}
-        </p>
+        {!offer.test_quota && (
+          <p>
+            {t('Monthly equivalent {{price}}', {
+              price: monthlyPrice(offer),
+            })}
+          </p>
+        )}
+        {!offer.test_quota && (
+          <p>
+            {offer.renew_cents === null
+              ? t('One-time payment')
+              : t('Renewal price {{price}}', {
+                  price: yuan(offer.renew_cents),
+                })}
+          </p>
+        )}
         <p>
           {t('Reference price per point {{price}}', {
             price: pointPrice(offer),
@@ -117,6 +123,7 @@ function OfferGrid(props: CatalogProps) {
           offer.id === props.member.plan_id
         let action = plans ? t('Activate now') : t('Buy now')
         if (offer.upgrade) action = t('Upgrade for the difference')
+        if (offer.test_quota) action = t('Grant test quota')
         if (blocked) action = t('Unavailable for purchase')
         if (current) action = t('Current plan')
         return (
@@ -148,39 +155,45 @@ function OfferGrid(props: CatalogProps) {
                       {t('Points')}
                     </span>
                   </p>
-                  <p className='text-muted-foreground mt-1 text-sm'>
-                    {t('{{paid}} paid + {{bonus}} bonus', {
-                      paid: formatPoints(offer.paid_points),
-                      bonus: formatPoints(offer.bonus_points),
-                    })}
-                  </p>
+                  {!offer.test_quota && (
+                    <p className='text-muted-foreground mt-1 text-sm'>
+                      {t('{{paid}} paid + {{bonus}} bonus', {
+                        paid: formatPoints(offer.paid_points),
+                        bonus: formatPoints(offer.bonus_points),
+                      })}
+                    </p>
+                  )}
                 </div>
               )}
-              <div className='flex flex-wrap items-baseline gap-1.5'>
-                <strong
-                  className={cn(
-                    'font-semibold tracking-tight',
-                    plans ? 'text-3xl' : 'text-2xl'
+              {offer.test_quota ? (
+                <p className='font-medium'>{t('No payment required')}</p>
+              ) : (
+                <div className='flex flex-wrap items-baseline gap-1.5'>
+                  <strong
+                    className={cn(
+                      'font-semibold tracking-tight',
+                      plans ? 'text-3xl' : 'text-2xl'
+                    )}
+                  >
+                    {yuan(offer.price_cents)}
+                  </strong>
+                  <span className='text-muted-foreground text-sm'>
+                    {units[offer.cycle]}
+                  </span>
+                  {offer.saving_cents > 0 && (
+                    <>
+                      <s className='text-muted-foreground text-sm'>
+                        {yuan(offer.original_cents)}
+                      </s>
+                      <span className='bg-warning/15 rounded-md px-2 py-1 text-xs font-medium'>
+                        {t('Save {{amount}}', {
+                          amount: yuan(offer.saving_cents),
+                        })}
+                      </span>
+                    </>
                   )}
-                >
-                  {yuan(offer.price_cents)}
-                </strong>
-                <span className='text-muted-foreground text-sm'>
-                  {units[offer.cycle]}
-                </span>
-                {offer.saving_cents > 0 && (
-                  <>
-                    <s className='text-muted-foreground text-sm'>
-                      {yuan(offer.original_cents)}
-                    </s>
-                    <span className='bg-warning/15 rounded-md px-2 py-1 text-xs font-medium'>
-                      {t('Save {{amount}}', {
-                        amount: yuan(offer.saving_cents),
-                      })}
-                    </span>
-                  </>
-                )}
-              </div>
+                </div>
+              )}
             </div>
             <div className='space-y-3'>
               {plans ? (
@@ -267,7 +280,9 @@ export function OfferCatalog(props: CatalogProps) {
     return (
       <>
         <p className='text-muted-foreground text-sm'>
-          {t('All models · Added to your recharge balance')}
+          {packs[0]?.test_quota
+            ? t('General top-up points')
+            : t('All models · Added to your recharge balance')}
           {commonValidity && ` · ${validity(packs[0])}`}
         </p>
         <OfferGrid {...props} items={packs} />
@@ -336,11 +351,14 @@ export function OfferCatalog(props: CatalogProps) {
       <OfferGrid {...props} items={offers} />
       {!!offers.length && (
         <p className='text-muted-foreground text-sm leading-relaxed'>
-          {t(
-            'Access for {{days}} days. Each grant is valid for 31 days. Monthly equivalents are for comparison only.',
-            { days: offers[0].days }
-          )}{' '}
-          {!props.canRenew &&
+          {offers[0].test_quota
+            ? t('Membership points expire 31 days after each grant.')
+            : t(
+                'Access for {{days}} days. Each grant is valid for 31 days. Monthly equivalents are for comparison only.',
+                { days: offers[0].days }
+              )}{' '}
+          {!offers[0].test_quota &&
+            !props.canRenew &&
             t(
               'Automatic renewal is unavailable. No recurring charges will be made.'
             )}

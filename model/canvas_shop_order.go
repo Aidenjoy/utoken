@@ -128,8 +128,14 @@ type canvasQRChannel interface {
 	QRCode(ctx context.Context, order CanvasOrder) (string, error)
 }
 
-// CanvasStore 未接入渠道时只开放只读报价和查单，零值绝不发起真实付款。
-type CanvasStore struct{ Channel CanvasPaymentChannel }
+// CanvasStore 仅管理端路由设置 Admin，测试额度仍须在账户锁内核验操作权限。
+type CanvasStore struct {
+	Channel CanvasPaymentChannel
+	Admin   bool
+}
+
+// canvasTestMethod 仅用于管理端免付订单，批次仍按原商品单价折算消费积分。
+const canvasTestMethod = "test"
 
 // methods 只允许具备一种明确支付方式的适配器建单，缺少密钥时不展示可用渠道。
 func (s CanvasStore) methods() []string {
@@ -147,8 +153,11 @@ func (s CanvasStore) canDisplayCode(o canvasOrder) bool {
 	return s.Channel != nil && hosted == (o.PaymentProvider == "epay") && s.Channel.Merchant() == o.Merchant && slices.Contains(s.methods(), o.Method)
 }
 
-// transition 在持锁事务中写入订单和流程。状态或账本任一步骤失败都会回滚。
+// transition 在持锁事务中写入订单和流程。测试订单无渠道收款可复核，履约冲突直接回滚。
 func (o *canvasOrder) transition(tx *gorm.DB, status, actor string, recordID *int64) error {
+	if status == "review" && o.PaymentProvider == canvasTestMethod {
+		return ErrPointConflict
+	}
 	previous := o.Status
 	o.Status, o.UpdateBy = status, actor
 	if previous == "" {
@@ -312,8 +321,8 @@ func (s CanvasStore) CreateOrder(ctx context.Context, uid int, key string, in Ca
 	return s.CreateOrderFor(ctx, uid, uid, key, in)
 }
 
-// canvasPurchaseOperator 报价和建单共用账户准入。建单时按账号编号顺序加锁，防止账户状态变更后沿用旧报价。
-func canvasPurchaseOperator(tx *gorm.DB, actorID, uid int, kind string, forOrder bool) (User, error) {
+// canvasPurchaseOperator 建单按账号编号顺序加锁。管理端给本人发放同样需要对应的实时写权限。
+func (s CanvasStore) canvasPurchaseOperator(tx *gorm.DB, actorID, uid int, kind string, forOrder bool) (User, error) {
 	if actorID <= 0 || uid <= 0 {
 		return User{}, ErrPointInput
 	}
@@ -340,7 +349,7 @@ func canvasPurchaseOperator(tx *gorm.DB, actorID, uid int, kind string, forOrder
 	if target.Status != common.UserStatusEnabled {
 		return User{}, ErrCanvasPurchase
 	}
-	if actorID == uid {
+	if !s.Admin && actorID == uid {
 		return operator, nil
 	}
 	if operator.Status != common.UserStatusEnabled || operator.Role != common.RoleAdminUser && operator.Role != common.RoleRootUser {
@@ -360,17 +369,21 @@ func canvasPurchaseOperator(tx *gorm.DB, actorID, uid int, kind string, forOrder
 	return operator, nil
 }
 
-// CreateOrderFor 代购只改变发放对象，付款、幂等和验价仍走同一订单流程。
+// CreateOrderFor 同一用户按请求键幂等建单。管理端开通、充值由服务端限定免付，已创建的旧订单仍可重放。
 func (s CanvasStore) CreateOrderFor(ctx context.Context, actorID, uid int, key string, in CanvasCheckout) (CanvasOrder, error) {
 	var out CanvasOrder
-	if actorID <= 0 || uid < 1 || in.Revision < 0 || !pointKey.MatchString(key) || !ValidEpayMethod(in.Method) || in.PayableCents < 0 || (in.PayableCents == 0) != (in.Method == "free") {
+	testQuota := in.Method == canvasTestMethod && in.PayableCents == 0
+	if testQuota && !s.Admin {
+		return out, ErrCanvasForbidden
+	}
+	if actorID <= 0 || uid < 1 || in.Revision < 0 || !pointKey.MatchString(key) || !ValidEpayMethod(in.Method) || in.PayableCents < 0 || (in.PayableCents == 0) != (in.Method == "free" || testQuota) {
 		return out, ErrPointInput
 	}
 	db := DB.WithContext(ctx)
 	var order canvasOrder
 	err := canvasOrderTx(db, func(tx *gorm.DB) error {
 		// 步骤1：同一用户下单串行化，已提交的同键请求不受后续改价影响。
-		operator, err := canvasPurchaseOperator(tx, actorID, uid, in.Kind, true)
+		operator, err := s.canvasPurchaseOperator(tx, actorID, uid, in.Kind, true)
 		if err != nil {
 			return err
 		}
@@ -382,18 +395,12 @@ func (s CanvasStore) CreateOrderFor(ctx context.Context, actorID, uid int, key s
 			return nil
 		}
 		// 步骤2：按当前订阅、期次及锁价重算，拒绝客户端旧金额。
-		q, err := purchaseQuote(tx, uid, in.CanvasSelection, actorID != uid)
+		q, err := s.purchaseQuote(tx, actorID, uid, in.CanvasSelection)
 		if err != nil {
 			return err
 		}
 		if q.PayableCents != in.PayableCents {
 			return ErrPointConflict
-		}
-		q.Methods = s.methods()
-		_, canRenew := s.Channel.(CanvasRenewalChannel)
-		q.AutoRenew = canRenew && q.Offer.RenewCents != nil && q.PayableCents > 0 && actorID == uid
-		if q.PayableCents == 0 {
-			q.Methods = []string{"free"}
 		}
 		if !slices.Contains(q.Methods, in.Method) {
 			return ErrCanvasPayment
@@ -439,8 +446,8 @@ func (s CanvasStore) CreateOrderFor(ctx context.Context, actorID, uid int, key s
 		}
 		status := "pending"
 		if q.PayableCents == 0 {
-			// 零元补差或不发积分的零元套餐直接进入待履约，不制造渠道流水。
-			order.PaymentProvider, order.Merchant, order.PaidAt = "free", "internal", audit.CreateTime.Unix()
+			// 仅服务端报价允许的 free 或 test 可免付，不生成或占用渠道流水。
+			order.PaymentProvider, order.Merchant, order.PaidAt = in.Method, "internal", audit.CreateTime.Unix()
 			status = "paid"
 		} else {
 			order.Merchant = s.Channel.Merchant()
@@ -451,8 +458,13 @@ func (s CanvasStore) CreateOrderFor(ctx context.Context, actorID, uid int, key s
 		if err := order.transition(tx, status, actor, nil); err != nil {
 			return err
 		}
-		if actorID != uid {
-			return auditOperation(tx, &operator, "canvas.purchase", fmt.Sprint("user/", uid), "", fmt.Sprint("canvas:purchase:", order.ID), nil, q)
+		if s.Admin || actorID != uid {
+			if err := auditOperation(tx, &operator, "canvas.purchase", fmt.Sprint("user/", uid), "", fmt.Sprint("canvas:purchase:", order.ID), nil, q); err != nil {
+				return err
+			}
+		}
+		if testQuota {
+			return fulfillCanvasOrder(tx, order.ID)
 		}
 		return nil
 	})

@@ -171,10 +171,15 @@ export function OrderStatus(props: OrderProps) {
     props.uid,
   ])
 
+  const method = order?.method ?? pending?.checkout.method
+  const amount = order?.quote.payable_cents ?? pending?.checkout.payable_cents
+  const testQuota = method === 'test' && amount === 0
   const titles = {
     pending: t('Awaiting payment'),
-    paid: t('Payment received, processing order'),
-    fulfilled: t('Payment successful'),
+    paid: testQuota
+      ? t('Processing...')
+      : t('Payment received, processing order'),
+    fulfilled: testQuota ? t('Test quota granted') : t('Payment successful'),
     review: t('Payment under review'),
     expired: t('Payment window expired'),
     failed: t('Payment failed'),
@@ -192,8 +197,6 @@ export function OrderStatus(props: OrderProps) {
   const payable =
     status === 'pending' && remaining > 0 && !query.isError && !cancel.isPending
   const offer = order?.quote.offer
-  const method = order?.method ?? pending?.checkout.method
-  const amount = order?.quote.payable_cents ?? pending?.checkout.payable_cents
   return (
     <Dialog
       open
@@ -234,14 +237,16 @@ export function OrderStatus(props: OrderProps) {
           )}
         {orderId && query.isError && !cancel.isPending && (
           <p role='alert' className='text-destructive'>
-            {t('Could not check the order. Refresh before paying again.')}
+            {testQuota
+              ? t('Could not check the order. Refresh to retry.')
+              : t('Could not check the order. Refresh before paying again.')}
           </p>
         )}
         {method && amount !== undefined && (
           <p className='flex flex-wrap items-baseline justify-between gap-2 [overflow-wrap:anywhere]'>
             <span>
               {offer?.name ?? pending?.checkout.id} ·{' '}
-              <MethodLabel method={method} />
+              {testQuota ? t('Test quota') : <MethodLabel method={method} />}
             </span>
             <strong className='text-xl tabular-nums'>{yuan(amount)}</strong>
           </p>
@@ -297,7 +302,7 @@ export function OrderStatus(props: OrderProps) {
             )}
           </p>
         )}
-        {status === 'paid' && (
+        {status === 'paid' && !testQuota && (
           <p>
             {t(
               'Your payment has been received. Please check the result later. Do not pay again.'
@@ -309,6 +314,7 @@ export function OrderStatus(props: OrderProps) {
             {order.upgrade_result && (
               <UpgradeSummary
                 final
+                testQuota={testQuota}
                 previousName={
                   props.offers?.find(
                     (item) =>

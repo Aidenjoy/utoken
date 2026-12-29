@@ -76,6 +76,9 @@ export function AccountShop({
   })
   // 渲染和选购共用限制。老版会员缺少等级时，仍须获得服务端的升档许可。
   function blockedReason(offer: Offer): string | undefined {
+    if (offer.reason === '测试会员仅支持管理员升档') {
+      return t('Only admins can upgrade test memberships.')
+    }
     if ((!member && tab === 'plans') || offer.off_sale) {
       return t('Unavailable for purchase')
     }

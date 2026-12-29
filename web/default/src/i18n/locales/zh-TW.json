@@ -2644,6 +2644,22 @@
     "Voucher validation rejected": "兌換碼驗證遭拒",
     "Convert to local account": "轉為本機帳號",
     "Attempt count": "嘗試次數",
-    "Reconciliation reference": "對帳憑證號"
+    "Reconciliation reference": "對帳憑證號",
+    "Confirm grant": "確認發放",
+    "Could not check the order. Refresh to retry.": "暫時無法查詢訂單，請重新整理後再試。",
+    "Daily login gifts expire at midnight. Other free points expire as shown in the grant details.": "系統發放的每日登入禮於次日零時到期，其他免費積分的到期時間請見發放明細。",
+    "Expires at (UTC+8)": "到期時間（UTC+8）",
+    "Grant test quota": "發放測試額度",
+    "Mixed sources": "混合來源",
+    "Only admins can upgrade test memberships.": "僅管理員可升級測試會員。",
+    "Point category": "積分類別",
+    "Point source": "積分來源",
+    "Select a future expiration time.": "請選擇晚於目前的到期時間。",
+    "System gift": "系統贈送",
+    "Test quota": "測試額度",
+    "Test quota granted": "測試額度已發放",
+    "Test quota is used first. Within each group, your category order applies, then the earliest expiry. Changes only affect new tasks.": "優先扣除測試額度。測試額度與其他積分各自按你設定的類別順序扣除，同類積分優先扣除即將到期的。變更僅適用於新任務。",
+    "These points will be credited as test quota. No payment is required.": "積分將以測試額度發放，無需付款。",
+    "User recharge": "使用者儲值"
   }
 }

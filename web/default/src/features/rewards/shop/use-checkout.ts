@@ -69,6 +69,10 @@ export function useCheckout(operator: number, target?: number) {
       showOrder(saved)
       if (
         order.status === 'pending' &&
+        !(
+          intent.checkout.method === 'test' &&
+          intent.checkout.payable_cents === 0
+        ) &&
         readPending(uid)?.orderId === order.order_id &&
         !order.qr_code &&
         !openCashier(order, payment_form)
@@ -101,6 +105,17 @@ export function useCheckout(operator: number, target?: number) {
         return
       }
       showOrder(intent)
+      if (
+        intent.checkout.method === 'test' &&
+        intent.checkout.payable_cents === 0
+      ) {
+        setError(
+          t(
+            'Order not confirmed. Retry only this request to avoid duplicate orders.'
+          )
+        )
+        return
+      }
       setError(
         t(
           'The payment request could not be confirmed. Check the order or retry with the same request.'
