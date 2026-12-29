@@ -5,12 +5,13 @@ import (
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
-// CanvasMail 只接受同源 JSON，重置成功后的随机密码不缓存、不写日志。
+// CanvasMail 处理同源发信和重置请求，按发信失败原因返回提示，重置密码不缓存、不写日志。
 func CanvasMail(c *gin.Context) {
 	var in struct {
 		Email   string `json:"email"`
@@ -39,7 +40,16 @@ func CanvasMail(c *gin.Context) {
 		return
 	}
 	if err := service.SendCanvasVerification(c.Request.Context(), in.Email, in.Purpose); err != nil {
-		// 公开接口只区分邮件配置和投递故障，具体的中继或认证错误仅供超管排查。
+		if errors.Is(err, model.ErrCanvasEmailRegistered) || errors.Is(err, model.ErrCanvasMailCooldown) {
+			key := i18n.MsgUserMailCooldown
+			if errors.Is(err, model.ErrCanvasEmailRegistered) {
+				key = i18n.MsgUserEmailRegistered
+			}
+			c.Set(common.KeyAPIError, err)
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"success": false, "code": "CONFLICT", "message": common.TranslateMessage(c, key)})
+			return
+		}
+		// 具体的中继或认证错误仅供超管排查。
 		if errors.Is(err, model.ErrSMTPConfig) || errors.Is(err, service.ErrSMTPConnect) ||
 			errors.Is(err, service.ErrSMTPAuth) || errors.Is(err, service.ErrSMTPDelivery) {
 			message := "邮件发送失败，请稍后再试"

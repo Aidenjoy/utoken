@@ -14,6 +14,12 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+// 保留原有冲突语义，发信接口可区分邮箱占用和短时间重复发送。
+var (
+	ErrCanvasEmailRegistered = fmt.Errorf("email already registered: %w", ErrPointConflict)
+	ErrCanvasMailCooldown    = fmt.Errorf("email resend cooldown: %w", ErrPointConflict)
+)
+
 // canvasEmailRecord 每个邮箱唯一的绑定及短时校验凭证。只保存摘要，同一事务消费令牌和更新账号。
 type canvasEmailRecord struct {
 	PointAudit
@@ -48,7 +54,7 @@ func lockCanvasEmail(tx *gorm.DB, email string) (canvasEmailRecord, error) {
 	return row, err
 }
 
-// IssueCanvasCode 在数据库中按邮箱原子防重发。不存在或重复的账户不发送重置链接。
+// IssueCanvasCode 按邮箱和用途签发凭证，返回是否发信。注册区分占用和重发，重置不披露账号归属。
 func IssueCanvasCode(ctx context.Context, email, purpose, code string) (bool, error) {
 	send := false
 	err := DB.WithContext(ctx).Session(&gorm.Session{Logger: logger.Discard}).Transaction(func(tx *gorm.DB) error {
@@ -56,9 +62,13 @@ func IssueCanvasCode(ctx context.Context, email, purpose, code string) (bool, er
 		if e != nil {
 			return e
 		}
+		// 刚注册成功时仍在重发间隔内，优先告知邮箱已绑定。
+		if purpose == "register" && row.UserID != 0 {
+			return ErrCanvasEmailRegistered
+		}
 		now := tx.NowFunc().Unix()
 		if row.Purpose == purpose && row.SentAt > now-60 {
-			return ErrPointConflict
+			return ErrCanvasMailCooldown
 		}
 		var targets []User
 		if e := tx.Where("LOWER(email)=?", email).Limit(2).Find(&targets).Error; e != nil {
@@ -66,8 +76,8 @@ func IssueCanvasCode(ctx context.Context, email, purpose, code string) (bool, er
 		}
 		switch purpose {
 		case "register":
-			if len(targets) > 0 || row.UserID != 0 {
-				return ErrPointConflict
+			if len(targets) > 0 {
+				return ErrCanvasEmailRegistered
 			}
 		case "reset":
 			if len(targets) != 1 || !targets[0].IsLocalAccount() || targets[0].Status != common.UserStatusEnabled {

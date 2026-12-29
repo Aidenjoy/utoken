@@ -20,6 +20,7 @@ import { readBusiness } from '@/lib/operation-client'
 import { type CanvasPanel, formatPoints } from '../canvas-api'
 import { SupportDialog } from '../PointDialogs'
 import { type Offer, type Order, yuan, shopBase, shopPost } from './api'
+import { cashierWindow } from './payment'
 import { clearPending, type Pending, type Review, syncReview } from './pending'
 import { UpgradeSummary, MethodLabel } from './PurchaseConfirm'
 
@@ -73,7 +74,7 @@ function timerText(seconds: number): string {
     .join(':')
 }
 
-// 仅在服务端有效期内显示原生付款码，托管订单保留收银台入口。关窗停止查单，不取消订单。
+// 仅在服务端有效期内显示付款码或返回原收银台。关闭弹窗只停止查单，不取消订单。
 export function OrderStatus(props: OrderProps) {
   const { t } = useTranslation()
   const client = useQueryClient()
@@ -196,6 +197,10 @@ export function OrderStatus(props: OrderProps) {
   // 查单失败时 React Query 会保留上次的数据。旧快照只能用于核对商品和金额。
   const payable =
     status === 'pending' && remaining > 0 && !query.isError && !cancel.isPending
+  const cashier =
+    payable && pending && orderId && !order?.qr_code
+      ? cashierWindow(orderId)
+      : undefined
   const offer = order?.quote.offer
   return (
     <Dialog
@@ -288,11 +293,17 @@ export function OrderStatus(props: OrderProps) {
                 {timerText(remaining)}
               </strong>
             </p>
-            <p className='text-muted-foreground'>
-              {t(
-                'Complete payment at the cashier. Closing this window does not cancel the order. If already paid, refresh the status instead.'
-              )}
-            </p>
+            {!props.error && (
+              <p role='status' className='text-muted-foreground'>
+                {cashier
+                  ? t(
+                      'Complete payment at the cashier. Closing this window does not cancel the order. If already paid, refresh the status instead.'
+                    )
+                  : t(
+                      'Use the original payment tab. If you closed it without paying, wait for this order to expire before ordering again. If you already paid, refresh the status.'
+                    )}
+              </p>
+            )}
           </>
         )}
         {(status === 'review' || status === 'expired') && (
@@ -375,7 +386,9 @@ export function OrderStatus(props: OrderProps) {
           </Button>
           {orderId && status !== 'fulfilled' && (
             <Button
-              variant='outline'
+              variant={
+                payable && !order?.qr_code && !cashier ? 'default' : 'outline'
+              }
               disabled={busy || query.isFetching}
               onClick={() => void refetch({ cancelRefetch: false })}
             >
@@ -394,9 +407,14 @@ export function OrderStatus(props: OrderProps) {
               {t('Cancel order')}
             </Button>
           )}
-          {pending && (!orderId || payable) && !order?.qr_code && (
-            <Button disabled={busy || query.isFetching} onClick={props.onRetry}>
-              {orderId ? t('Reopen cashier') : t('Retry original order')}
+          {cashier && (
+            <Button disabled={busy} onClick={() => cashier.focus()}>
+              {t('Return to cashier')}
+            </Button>
+          )}
+          {pending && !orderId && (
+            <Button disabled={busy} onClick={props.onRetry}>
+              {t('Retry original order')}
             </Button>
           )}
         </DialogFooter>

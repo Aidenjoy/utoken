@@ -18,7 +18,7 @@ import {
   storageKey,
 } from './pending'
 
-// 先持久化原意图，再创建订单，最后持久化单号并跳转。恢复时必须由用户明确触发重放。
+// 下单前保存购买意图，确认单号后只允许查单或返回原收银台。
 export function useCheckout(operator: number, target?: number) {
   const uid = target === undefined ? operator : `${operator}:for:${target}`
   const { t } = useTranslation()
@@ -44,45 +44,55 @@ export function useCheckout(operator: number, target?: number) {
     setOrder(reference)
   }
 
+  // 只为尚无单号的原意图建单。等待锁或网络时，其他标签页可能已完成这一步。
+  async function createOrder(intent: Pending) {
+    const stored = readPending(uid)
+    if (
+      !active.current ||
+      useAuthStore.getState().auth.user?.id !== operator ||
+      stored?.key !== intent.key
+    ) {
+      return
+    }
+    if (stored.orderId) return showOrder(stored)
+    const { payment_form, ...order } = await shopPost<
+      Order & { payment_form?: PaymentForm }
+    >('orders', intent.checkout, intent.key, undefined, target)
+
+    // 离开页面时保留未确认的原请求，返回后可以用同一幂等键取回订单。
+    const current = readPending(uid)
+    if (
+      !active.current ||
+      useAuthStore.getState().auth.user?.id !== operator ||
+      current?.key !== intent.key
+    ) {
+      return
+    }
+    if (current.orderId) return showOrder(current)
+    const saved = { ...intent, orderId: order.order_id }
+    localStorage.setItem(storageKey(uid), JSON.stringify(saved))
+    showOrder(saved)
+    if (
+      order.status === 'pending' &&
+      intent.checkout.payable_cents > 0 &&
+      !order.qr_code &&
+      !openCashier(order, payment_form)
+    ) {
+      setError(t('Cashier unavailable. Check this order before trying again.'))
+    }
+  }
+
   const create = useMutation({
     retry: false,
     gcTime: 0,
-    mutationFn: async (intent: Pending) => {
-      const { payment_form, ...order } = await shopPost<
-        Order & { payment_form?: PaymentForm }
-      >('orders', intent.checkout, intent.key, undefined, target)
-      const saved = { ...intent, orderId: order.order_id }
-      if (intent.orderId && intent.orderId !== saved.orderId) {
-        throw new Error('Mismatched order')
-      }
-      if (readPending(uid)?.key === intent.key) {
-        localStorage.setItem(storageKey(uid), JSON.stringify(saved))
-      }
-
-      // 订单响应可能晚于退出登录或离开页面，禁止跨会话弹出收银台。
-      if (
-        !active.current ||
-        useAuthStore.getState().auth.user?.id !== operator
-      ) {
-        return
-      }
-      showOrder(saved)
-      if (
-        order.status === 'pending' &&
-        !(
-          intent.checkout.method === 'test' &&
-          intent.checkout.payable_cents === 0
-        ) &&
-        readPending(uid)?.orderId === order.order_id &&
-        !order.qr_code &&
-        !openCashier(order, payment_form)
-      ) {
-        setError(
-          t('Cashier unavailable. Check this order before trying again.')
-        )
-      }
-    },
+    // 同一账号跨标签恢复时串行建单，避免两个响应分别向网关提交同一表单。
+    mutationFn: (intent: Pending) =>
+      navigator.locks
+        ? navigator.locks.request(storageKey(uid), () => createOrder(intent))
+        : createOrder(intent),
     onError: (failure, intent) => {
+      const stored = readPending(uid)
+      if (stored?.key === intent.key && stored.orderId) return showOrder(stored)
       const status = isAxiosError(failure)
         ? failure.response?.status
         : undefined
@@ -132,15 +142,20 @@ export function useCheckout(operator: number, target?: number) {
     if (submitting.current) return
     setError('')
     const stored = existingOrder(uid, intent.checkout)
-    if (stored && (!('key' in stored) || stored.key !== intent.key)) {
+    if (
+      stored &&
+      (!('key' in stored) || stored.key !== intent.key || stored.orderId)
+    ) {
       showOrder(stored)
       return
     }
-    try {
-      localStorage.setItem(storageKey(uid), JSON.stringify(intent))
-    } catch {
-      setError(t('Enable browser storage to safely resume this order.'))
-      return
+    if (!stored) {
+      try {
+        localStorage.setItem(storageKey(uid), JSON.stringify(intent))
+      } catch {
+        setError(t('Enable browser storage to safely resume this order.'))
+        return
+      }
     }
     submitting.current = true
     create.mutate(intent)
@@ -170,7 +185,7 @@ export function useCheckout(operator: number, target?: number) {
     },
     reopen: showOrder,
     retry: () => {
-      if (order && 'key' in order) submit(order)
+      if (order && 'key' in order && !order.orderId) submit(order)
     },
     closeOrder: () => {
       setOrder(undefined)
