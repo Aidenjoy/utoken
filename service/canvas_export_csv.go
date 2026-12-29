@@ -17,10 +17,10 @@ import (
 
 var canvasCSVHeaders = map[string][]string{
 	"accounts": {
-		"用户ID", "用户名", "积分扣减顺序", "免费领取积分", "会员订购积分", "通用充值积分", "人工发放积分", "积分总额",
-		"测试额度-免费领取", "测试额度-会员订购", "测试额度-通用充值", "测试额度-人工发放", "测试额度合计",
-		"用户充值-免费领取", "用户充值-会员订购", "用户充值-通用充值", "用户充值-人工发放", "用户充值合计",
-		"系统赠送-免费领取", "系统赠送-会员订购", "系统赠送-通用充值", "系统赠送-人工发放", "系统赠送合计",
+		"用户ID", "用户名", "积分扣减顺序", "免费积分", "会员订购积分", "通用充值积分", "人工发放积分", "积分总额",
+		"测试额度-免费积分", "测试额度-会员订购", "测试额度-通用充值", "测试额度-人工发放", "测试额度合计",
+		"用户充值-免费积分", "用户充值-会员订购", "用户充值-通用充值", "用户充值-人工发放", "用户充值合计",
+		"系统赠送-免费积分", "系统赠送-会员订购", "系统赠送-通用充值", "系统赠送-人工发放", "系统赠送合计",
 	},
 	"batches": {
 		"用户名", "批次ID", "积分来源", "积分类别", "到账来源", "状态", "到账积分", "剩余积分",
@@ -44,7 +44,7 @@ var canvasCSVLabels = map[string]string{
 	"consume": "消费", "success": "成功", "failed": "失败", "returned": "已退回",
 }
 
-var canvasCSVCategory = map[string]string{"free": "免费领取积分", "member": "会员订购积分", "recharge": "通用充值积分", "admin": "人工发放积分"}
+var canvasCSVCategory = map[string]string{"free": "免费积分", "member": "会员订购积分", "recharge": "通用充值积分", "admin": "人工发放积分"}
 var canvasCSVNumber = regexp.MustCompile(`^-[0-9]+([.][0-9]+)?$`)
 var canvasCSVLongID = regexp.MustCompile(`^[0-9]{16,}$`)
 var canvasCSVZone = time.FixedZone("UTC+8", 8*3600)

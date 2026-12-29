@@ -91,7 +91,7 @@ async function exercise(browser, user, target, width) {
       const file = await download
       assert.match(file.suggestedFilename(), /\.csv$/)
       assert.equal(await file.failure(), null)
-      await page.getByText('个人账户',{exact:true}).first().waitFor()
+      await page.getByText('当前账户余额',{exact:true}).first().waitFor()
       await snap('points')
       await button(/^已消耗$/).first().click()
       await page.locator('main tbody').getByRole('button',{name:/^yh_[0-9]+$/}).first().click()

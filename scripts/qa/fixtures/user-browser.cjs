@@ -28,7 +28,7 @@ async function verifyWallet(page, url, snap) {
   const before = await canvasRead(page, url, 'points')
   const categories = ['free', 'member', 'recharge']
   assert.deepEqual(before.order, categories)
-  const names = ['免费领取积分', '会员订购积分', '通用充值积分']
+  const names = ['免费积分', '会员订购积分', '通用充值积分']
   const notes = [/每日登录.*零点清零.*注册礼/, /有效期 31 天/, /每笔充值独立计算有效期/]
   const order = page.getByRole('dialog').filter({hasText:'积分消耗顺序设置'}).filter({has:page.locator('ol')})
   async function checkOrder(indices) {

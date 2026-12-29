@@ -572,7 +572,18 @@ export function CanvasDetails() {
         {panel && (
           <section className='bg-card rounded-xl border p-4 sm:p-6'>
             <div className='flex flex-wrap items-center justify-between gap-2 border-b pb-4'>
-              <h2 className='text-sm font-medium'>{t('Personal account')}</h2>
+              <div className='min-w-0'>
+                <h2 className='text-muted-foreground text-sm'>
+                  {t('Current account balance')}
+                </h2>
+                <p className='mt-1 flex items-center gap-2 text-2xl font-semibold break-all tabular-nums'>
+                  <Zap
+                    aria-hidden='true'
+                    className='size-5 shrink-0 fill-amber-400 text-amber-400'
+                  />
+                  {formatPoints(panel.balance.total)}
+                </p>
+              </div>
               <div className='flex flex-wrap gap-1'>
                 <Button
                   size='sm'
@@ -594,25 +605,19 @@ export function CanvasDetails() {
             </div>
             <dl
               className={cn(
-                'grid grid-cols-2 gap-5 pt-5',
-                hasAdmin ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
+                'grid gap-x-2 gap-y-3 pt-5 sm:gap-x-5',
+                hasAdmin ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
               )}
             >
-              {(['total', ...categories] as const).map((k) => (
+              {categories.map((k) => (
                 <div
                   key={k}
-                  className={cn(
-                    'min-w-0',
-                    hasAdmin && 'first:max-sm:col-span-2'
-                  )}
+                  className='row-span-2 grid min-w-0 grid-rows-subgrid gap-1'
                 >
-                  <dt className='text-muted-foreground text-sm'>
-                    {k === 'total' ? t('Available points') : names[k]}
+                  <dt className='text-muted-foreground self-end text-xs wrap-anywhere sm:text-sm'>
+                    {names[k]}
                   </dt>
-                  <dd className='mt-1 flex items-center gap-2 text-xl font-semibold break-all tabular-nums sm:text-2xl'>
-                    {k === 'total' && (
-                      <Zap className='size-5 shrink-0 fill-amber-400 text-amber-400' />
-                    )}
+                  <dd className='text-base font-semibold break-all tabular-nums sm:text-xl'>
                     {formatPoints(panel.balance[k])}
                   </dd>
                 </div>
