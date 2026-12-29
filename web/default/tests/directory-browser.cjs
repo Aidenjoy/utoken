@@ -304,7 +304,7 @@ module.exports = async function verifyDirectory(page, origin, snap) {
     '/operation?tab=usage',
     '左菜单',
     '已启用',
-    'usage',
+    '查看使用日志',
   ]) {
     await exact(text, menu).waitFor()
   }

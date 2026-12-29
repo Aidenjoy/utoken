@@ -2823,7 +2823,6 @@
     "All task types": "All task types",
     "Auto-renewal on": "Auto-renewal on",
     "Batch ID": "Batch ID",
-    "Batch task": "Batch task",
     "Beijing time": "Beijing time",
     "Xinjiang time": "Xinjiang time",
     "Hong Kong time": "Hong Kong time",
@@ -3206,6 +3205,21 @@
     "Separate usernames with commas or line breaks.": "Separate usernames with commas or line breaks.",
     "Some users could not be found. Check the list and try again.": "Some users could not be found. Check the list and try again.",
     "Usernames not found: {{names}}": "Usernames not found: {{names}}",
-    "You need user directory access to see usernames.": "You need user directory access to see usernames."
+    "You need user directory access to see usernames.": "You need user directory access to see usernames.",
+    "Buy or upgrade memberships for users": "Buy or upgrade memberships for users",
+    "Buy point packs for users": "Buy point packs for users",
+    "Edit gift and support settings": "Edit gift and support settings",
+    "Edit point packs and membership plans": "Edit point packs and membership plans",
+    "Manage roles, menus and dictionaries": "Manage roles, menus and dictionaries",
+    "Manage users": "Manage users",
+    "View gift and support settings": "View gift and support settings",
+    "View members": "View members",
+    "View model pricing": "View model pricing",
+    "View point packs and membership plans": "View point packs and membership plans",
+    "View roles, menus and dictionaries": "View roles, menus and dictionaries",
+    "View store customers": "View store customers",
+    "View usage logs": "View usage logs",
+    "View user point balances": "View user point balances",
+    "View users": "View users"
   }
 }

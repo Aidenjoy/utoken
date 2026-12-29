@@ -51,6 +51,30 @@ const sourceTypes = new Set([
   'Expire Source',
 ])
 
+// 角色和菜单共用权限名称，表单回填与提交始终使用服务端原始标识。
+function usePermissionLabel() {
+  const { t } = useTranslation()
+  const labels: Record<string, string> = {
+    benefits: t('View gift and support settings'),
+    'benefits.write': t('Edit gift and support settings'),
+    products: t('View point packs and membership plans'),
+    'products.write': t('Edit point packs and membership plans'),
+    pricing: t('View model pricing'),
+    'pricing.write': t('Edit model pricing'),
+    usage: t('View usage logs'),
+    accounts: t('View user point balances'),
+    members: t('View members'),
+    'members.write': t('Buy or upgrade memberships for users'),
+    shop: t('View store customers'),
+    'shop.write': t('Buy point packs for users'),
+    users: t('View users'),
+    'users.write': t('Manage users'),
+    access: t('View roles, menus and dictionaries'),
+    'access.write': t('Manage roles, menus and dictionaries'),
+  }
+  return (permission: string) => labels[permission] ?? permission
+}
+
 // 角色、菜单、字典使用同一服务端版本。提交失败保留修改，不重复应用旧版本。
 export function AccessEditor(props: { uid: number; writable: boolean }) {
   const { t } = useTranslation()
@@ -263,6 +287,7 @@ function AccessTable(props: {
   remove: (item: Item) => void
 }) {
   const { t } = useTranslation()
+  const permissionLabel = usePermissionLabel()
   const [query, set] = useState('')
   const [kind, filter] = useState('')
   const [page, turn] = useState(1)
@@ -295,13 +320,19 @@ function AccessTable(props: {
         t('Status'),
         (r) => ((r as Menu).enabled ? t('Enabled') : t('Disabled')),
       ],
-      [t('Permission'), (r) => (r as Menu).permission]
+      [t('Permission'), (r) => permissionLabel((r as Menu).permission)]
     )
   }
   if (props.group === 'roles') {
     columns.push([
       t('Permissions'),
-      (r) => (r as Role).permissions?.join(' · '),
+      (r) => (
+        <div className='flex flex-wrap gap-x-3 gap-y-1'>
+          {(r as Role).permissions?.map((p) => (
+            <span key={p}>{permissionLabel(p)}</span>
+          ))}
+        </div>
+      ),
     ])
   }
   if (props.group === 'items' || props.group === 'dictionaries') {
@@ -414,6 +445,7 @@ function AccessForm(props: {
   onSubmit: (item: Item) => void
 }) {
   const { t } = useTranslation()
+  const permissionLabel = usePermissionLabel()
   const row = props.row
   const menu = row as Menu | undefined
   const role = row as Role | undefined
@@ -544,7 +576,9 @@ function AccessForm(props: {
               defaultValue={menu?.permission}
             >
               {permissions.map((p) => (
-                <option key={p}>{p}</option>
+                <option key={p} value={p}>
+                  {permissionLabel(p)}
+                </option>
               ))}
             </select>
           </label>
@@ -559,7 +593,7 @@ function AccessForm(props: {
         </>
       )}
       {props.group === 'roles' && (props.permissions || !row) && (
-        <fieldset className='grid gap-2 sm:col-span-2 sm:grid-cols-3'>
+        <fieldset className='grid gap-2 sm:col-span-2 sm:grid-cols-2 lg:grid-cols-4'>
           <legend className='mb-3 font-medium'>{t('Permissions')}</legend>
           {permissions.map((p) => (
             <label key={p} className='flex min-h-9 items-center gap-2'>
@@ -569,7 +603,7 @@ function AccessForm(props: {
                 value={p}
                 defaultChecked={role?.permissions?.includes(p)}
               />
-              {p}
+              {permissionLabel(p)}
             </label>
           ))}
         </fieldset>

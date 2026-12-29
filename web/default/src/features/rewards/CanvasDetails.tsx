@@ -214,7 +214,6 @@ function Records({ tab }: { tab: Tab }) {
     video: t('Video generation'),
     text: t('Text'),
     audio: t('Audio'),
-    batch: t('Batch task'),
   }
   const data = query.data
   const total = data?.total ?? 0
@@ -438,6 +437,8 @@ function PointRecordsTable({
       <tbody className='divide-y max-lg:block'>
         {items.map((d) => {
           const id = d.task_id ?? ''
+          // 历史任务仍可查账，已下线的类型归入其他，无关联任务时保留空值。
+          const taskType = d.task_type ? (tasks[d.task_type] ?? t('Other')) : ''
           const expiresAt =
             d.source === 'login' && d.expires_at
               ? d.expires_at - 1
@@ -453,7 +454,7 @@ function PointRecordsTable({
           const cells = spent
             ? [
                 canvasTime(d.time),
-                tasks[d.task_type ?? ''] || d.task_type,
+                taskType,
                 d.project,
                 taskDetails,
                 /^yh_[0-9]+$/.test(id) ? (
@@ -479,12 +480,7 @@ function PointRecordsTable({
                 canvasTime(d.effective_at),
                 expired ? formatPoints(d.original_points) : expiry,
                 ...(expired
-                  ? [
-                      tasks[d.task_type ?? ''] ?? d.task_type,
-                      d.project,
-                      taskDetails,
-                      d.task_id,
-                    ]
+                  ? [taskType, d.project, taskDetails, d.task_id]
                   : []),
                 formatPoints(d.points),
               ]
