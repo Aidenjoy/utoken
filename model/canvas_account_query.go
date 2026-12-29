@@ -154,7 +154,7 @@ type CanvasAccountEntry struct {
 	Paid            string `json:"paid"`
 }
 
-// CanvasAccountEntries 两种视图共用真实发放和用户归属，列表按时间分页，导出按批次或分录主键取数。
+// CanvasAccountEntries 按用户查询批次或流水。流水可限定批次，列表分页和导出共用筛选条件。
 func CanvasAccountEntries(ctx context.Context, uid int, flows bool, q CanvasAdminFilter) (CanvasAdminPage[CanvasAccountEntry], error) {
 	out := CanvasAdminPage[CanvasAccountEntry]{Items: []CanvasAccountEntry{}}
 	db := DB.WithContext(ctx)
@@ -167,6 +167,9 @@ func CanvasAccountEntries(ctx context.Context, uid int, flows bool, q CanvasAdmi
 	status := "CASE WHEN b.remaining>0 AND " + canvasBatchValid + " THEN 'available' WHEN b.remaining>0 OR b.status='expired' THEN 'expired' WHEN b.status='cleared' THEN 'cleared' WHEN COALESCE(b.status,'')='' AND EXISTS (SELECT 1 FROM point_flow z JOIN point_record x ON x.id=z.point_record_id WHERE z.point_batch_id=b.id AND x.action='expire') THEN 'expired' ELSE 'used' END"
 	columns := "b.id AS batch_id,b.unit_price,b.price_ratio,b.price_points,b.price_cents,b.source AS origin,b.point_source,b.expires_at,u.username,CASE WHEN " + manualBatchSource + " THEN 'admin' WHEN b.source IN ('login','register') THEN 'free' ELSE b.source END AS category,"
 	if flows {
+		if q.BatchID != nil {
+			rows = rows.Where("b.id=?", *q.BatchID)
+		}
 		rows = rows.Joins("JOIN point_flow AS f ON f.point_batch_id=b.id AND f.deleted=0").Joins("JOIN point_record AS r ON r.id=f.point_record_id AND r.user_id=b.user_id AND r.deleted=0")
 		// 测试额度也可来自会员和充值，只有测试赠礼和已核验的历史人工批次属于人工发放。
 		const manualGrant = "r.action='grant' AND (" + manualBatchSource + " OR (b.point_source='test' AND b.source IN ('register','login')))"

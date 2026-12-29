@@ -22,6 +22,7 @@ export type Filter = {
   title: string
   choices?: Record<string, string>
   time?: boolean
+  numericId?: boolean
 }
 export type Column<T> = [
   string,
@@ -31,6 +32,7 @@ export type Column<T> = [
 export type Page<T> = { items: T[]; total: number }
 export const base = '/api/operation/canvas/'
 export const size = 20
+const maxNumericId = 9223372036854775807n
 
 // 分页条对齐后台默认的 20 行，筛选条件变化后回到第一页。
 export function Pager(props: {
@@ -151,12 +153,13 @@ export function Rows<T>(props: {
   )
 }
 
-// 查询和导出只用已提交的筛选条件，草稿和分页位置不改变导出范围。
+// 查询和导出只用已提交的筛选条件，数字 ID 按字符串传递，草稿和分页位置不改变导出范围。
 export function RecordTable<T>(props: {
   uid: number
   path: string
   columns: Column<T>[] | ((items: T[]) => Column<T>[])
   filters: Filter[]
+  wideFilters?: boolean
   exportScope?: ExportScope
   empty?: string
   initial?: Record<string, string | undefined>
@@ -169,7 +172,7 @@ export function RecordTable<T>(props: {
   const [params, apply] = useState<Record<string, string | undefined>>(
     props.initial ?? {}
   )
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<'time' | 'id'>()
   const [unapplied, setUnapplied] = useState(false)
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['operation', props.uid, props.path, params, page],
@@ -196,17 +199,23 @@ export function RecordTable<T>(props: {
           e.preventDefault()
           const form = new FormData(e.currentTarget)
           const values: Record<string, string> = {}
-          for (const { key, time } of props.filters) {
+          for (const { key, time, numericId } of props.filters) {
             const v = String(form.get(key) ?? '').trim()
-            if (v) {
-              values[key] = time ? String(Date.parse(`${v}+08:00`) / 1000) : v
+            if (!v) continue
+            if (
+              numericId &&
+              (!/^[1-9]\d{0,18}$/.test(v) || BigInt(v) > maxNumericId)
+            ) {
+              setError('id')
+              return
             }
+            values[key] = time ? String(Date.parse(`${v}+08:00`) / 1000) : v
           }
           const invalid =
             Number(values.from ?? values.start_time) >
               Number(values.until ?? values.end_time) ||
             (!!values.from && values.from === values.until)
-          setError(invalid)
+          setError(invalid ? 'time' : undefined)
           if (invalid) return
           setUnapplied(false)
           turn(1)
@@ -216,16 +225,21 @@ export function RecordTable<T>(props: {
         onReset={() => {
           turn(1)
           apply(props.initial ?? {})
-          setError(false)
+          setError(undefined)
           setUnapplied(false)
           props.onPage?.()
           props.onFilter?.('', '')
         }}
       >
-        {props.filters.map(({ key, title, choices, time }) => (
+        {props.filters.map(({ key, title, choices, time, numericId }) => (
           <label
             key={key}
-            className='grid min-w-0 flex-[1_1_10rem] gap-1.5 max-sm:has-[input[type=datetime-local]]:basis-full sm:max-w-60'
+            className={cn(
+              'grid min-w-0 gap-1.5 max-sm:has-[input[type=datetime-local]]:basis-full',
+              props.wideFilters
+                ? 'flex-[1_1_13rem] lg:basis-[calc(25%-0.75rem)]'
+                : 'flex-[1_1_10rem] sm:max-w-60'
+            )}
           >
             <span className='text-muted-foreground text-xs'>{title}</span>
             {choices ? (
@@ -247,6 +261,8 @@ export function RecordTable<T>(props: {
                 className='h-9 w-full max-sm:h-11'
                 name={key}
                 type={time ? 'datetime-local' : 'search'}
+                inputMode={numericId ? 'numeric' : undefined}
+                aria-invalid={numericId && error === 'id'}
                 step={time ? 1 : undefined}
               />
             )}
@@ -267,7 +283,7 @@ export function RecordTable<T>(props: {
             scope={props.exportScope}
             params={params}
             disabled={
-              unapplied || error || isLoading || isError || !data?.total
+              unapplied || !!error || isLoading || isError || !data?.total
             }
           />
         )}
@@ -278,7 +294,12 @@ export function RecordTable<T>(props: {
         )}
         {error && (
           <p role='alert' className='text-destructive w-full'>
-            {t('Start time must precede end time.')}
+            {error === 'id'
+              ? t('Enter a whole number from {{min}} to {{max}}.', {
+                  min: 1,
+                  max: maxNumericId.toString(),
+                })
+              : t('Start time must precede end time.')}
           </p>
         )}
       </form>

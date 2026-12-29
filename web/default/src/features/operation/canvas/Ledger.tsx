@@ -284,7 +284,7 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
   )
 }
 
-// 余额管理按测试和正式额度展示批次、流水，人工调账按操作类型和原来源分别筛选。
+// 余额管理按测试和正式额度展示批次、流水。流水筛选保留批次号原文，避免长整数丢失精度。
 export function Accounts(props: {
   uid: number
   canReadUsage: boolean
@@ -449,6 +449,7 @@ export function Accounts(props: {
           <Rows columns={columns([selected.row])} items={[selected.row]} />
           <RecordTable<Entry>
             uid={props.uid}
+            wideFilters={flows}
             path={`accounts/${selected.row.id}${flows ? '/flows' : '/batches'}`}
             exportScope={{
               kind: flows ? 'flows' : 'batches',
@@ -461,6 +462,7 @@ export function Accounts(props: {
               flows
                 ? [
                     { key: 'username', title: t('Username') },
+                    { key: 'batch_id', title: t('Batch ID'), numericId: true },
                     { key: 'action', title: t('Action'), choices: actions },
                     source,
                     { key: 'from', title: t('Start time (UTC+8)'), time: true },

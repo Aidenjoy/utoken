@@ -337,7 +337,7 @@ func (v CanvasUsageView) appendLog(tx *gorm.DB, uid int, channel string) error {
 	return tx.Create(&row).Error
 }
 
-// CanvasAdminFilter 统一后台分页和半开时间区间。
+// CanvasAdminFilter 统一后台分页和半开时间区间，积分流水可按批次号精确筛选。
 type CanvasAdminFilter struct {
 	Page        int    `form:"page,default=1"`
 	PageSize    int    `form:"page_size,default=20"`
@@ -352,15 +352,18 @@ type CanvasAdminFilter struct {
 	Category    string `form:"category"`
 	Source      string `form:"source"`
 	Action      string `form:"action"`
+	BatchID     *int64 `form:"batch_id" json:",string,omitempty"`
 	Email       string `form:"email"`
 	WithSources bool   `form:"with_sources"`
 	// 仅导出使用游标。首批为 0，不给不同宽度的用户主键传入 64 位上界。
 	exportBefore *int64
 }
 
-// Valid 检查后台页面参数，避免偏移量溢出。
+// Valid 校验分页、时间范围和可选批次号，防止无效批次号被当成未筛选。
 func (q CanvasAdminFilter) Valid() bool {
-	return q.Page > 0 && q.Page <= 100000000 && q.PageSize > 0 && q.PageSize <= 100 && q.From >= 0 && q.Until >= 0 && (q.Until == 0 || q.Until > q.From)
+	return q.Page > 0 && q.Page <= 100000000 && q.PageSize > 0 && q.PageSize <= 100 &&
+		q.From >= 0 && q.Until >= 0 && (q.Until == 0 || q.Until > q.From) &&
+		(q.BatchID == nil || *q.BatchID > 0)
 }
 
 // CanvasAdminPage 返回筛选后的页数据与总量。
