@@ -42,6 +42,7 @@
     "lucide-react": "^1.23.0",
     "marked": "^18.0.5",
     "motion": "^12.42.2",
+    "qrcode.react": "catalog:",
     "react": "catalog:",
     "react-day-picker": "^10.0.1",
     "react-dom": "catalog:",
