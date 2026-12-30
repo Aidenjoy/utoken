@@ -304,7 +304,7 @@ export function Customers(props: { uid: number; writable: boolean }) {
         filters={[{ key: 'username', title: t('Username') }, state]}
         columns={[
           [t('Username'), (r) => r.username],
-          [t('General top-up point balance'), (r) => formatPoints(r.balance)],
+          [t('Ops Balance'), (r) => formatPoints(r.balance)],
           [
             t('Actions'),
             (r) => (
