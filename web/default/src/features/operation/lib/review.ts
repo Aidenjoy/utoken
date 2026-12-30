@@ -223,6 +223,7 @@ const actions: Record<string, string> = {
   'canvas.cancel': 'Cancel order',
   'channel.save': 'Channel settings',
   'channel.sync': 'Fetch models',
+  'channel.auto_sync': 'Fetch models',
   'channel.clear': 'Clear channel',
   'channel.sync.text': 'Language model',
   'channel.sync.video': 'Video Model',

@@ -46,6 +46,7 @@ func TestMain(m *testing.M) {
 		&CreativeModelService{},
 		&CreativeModelCredential{},
 		&CreativeModelCategoryOverride{},
+		&ChannelModel{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}

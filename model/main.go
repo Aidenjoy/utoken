@@ -144,6 +144,7 @@ func MigrateCreativeTables() error {
 		&CreativeModelService{},
 		&CreativeModelCredential{},
 		&CreativeModelCategoryOverride{},
+		&ChannelModel{},
 		&CompatCredential{}, &CompatWalletOrder{}, &CompatWalletReceipt{},
 		&PromptTemplate{}, &CompatRequest{}, &DesktopAuthCode{},
 	}

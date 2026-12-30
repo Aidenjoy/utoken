@@ -254,7 +254,10 @@ func (record channelRecord) fetchCatalogs(ctx context.Context) (map[string][]str
 	models := make(map[string][]string, len(channelKinds))
 	for _, row := range response.Data {
 		id := strings.TrimSpace(row.ID)
-		if !validChannelModel(id, []string{record.Key}) || strings.EqualFold(id, "happywan") {
+		if !validChannelModel(id, []string{record.Key}) {
+			return nil, ErrChannelCatalog
+		}
+		if strings.EqualFold(id, "happywan") {
 			continue
 		}
 		if id == channelVideoModel {
@@ -283,7 +286,7 @@ func (record channelRecord) fetchCatalogs(ctx context.Context) (map[string][]str
 		}
 		models[kind] = append(models[kind], id)
 	}
-	if len(models) == 0 {
+	if response.Data == nil {
 		return nil, ErrChannelCatalog
 	}
 	for kind, ids := range models {
@@ -446,6 +449,11 @@ func (next *channelRecord) publish(tx *gorm.DB) error {
 			return err
 		}
 	}
+	return next.saveChannel(tx, next.Revision == 1)
+}
+
+// saveChannel 将可调用目录和模型状态放在同一事务中保存。
+func (next *channelRecord) saveChannel(tx *gorm.DB, create bool) error {
 	plain, err := common.Marshal(next)
 	if err != nil {
 		return err
@@ -458,8 +466,11 @@ func (next *channelRecord) publish(tx *gorm.DB) error {
 	if len(sealed) > 65535 {
 		return ErrChannelSize
 	}
+	if err := next.saveModelStates(tx); err != nil {
+		return err
+	}
 	row := Option{Key: channelOption, Value: sealed}
-	if next.Revision == 1 {
+	if create {
 		return tx.Create(&row).Error
 	}
 	return tx.Model(&row).Update("value", sealed).Error
@@ -518,14 +529,14 @@ func SyncInitialChannel() {
 	if upgraded {
 		common.SysLog(fmt.Sprintf("channel upgraded revision=%d enabled=%t needs_key=%t", source.Revision, source.Enabled, source.NeedsKey))
 	}
-	if !source.Enabled || source.BaseURL != defaultChannelURL || source.Revision != 0 && !upgraded {
+	if !source.Enabled {
 		return
 	}
 	if !persistent {
 		common.SysError("channel initialization requires a persistent CRYPTO_SECRET or SESSION_SECRET")
 		return
 	}
-	go syncInitialChannelCatalogs(source)
+	go syncChannelCatalogs(context.Background(), source)
 }
 
 // clearChannelKeyCopies 只清空受管服务的历史密钥列。启动迁移和后台发布均在锁定渠道的事务中执行。
@@ -534,37 +545,48 @@ func clearChannelKeyCopies(tx *gorm.DB) error {
 		UpdateColumn("encrypted_key", "").Error
 }
 
-// syncInitialChannelCatalogs 在事务外获取初始目录，失败不恢复任何旧凭据，后台仍可手动同步。
-func syncInitialChannelCatalogs(before channelRecord) {
-	// 步骤1：只向默认云大师地址发送已确定的统一密钥。
+// syncChannelCatalogs 一次获取所有分类，空分类也覆盖旧目录。
+func syncChannelCatalogs(ctx context.Context, before channelRecord) {
 	next := before
 	next.Catalogs = maps.Clone(before.Catalogs)
-	catalogs, err := next.fetchCatalogs(context.Background())
+	catalogs, err := next.fetchCatalogs(ctx)
 	if err != nil {
-		common.SysError("channel initialization failed: model catalog unavailable")
+		common.SysError("channel sync failed: model catalog unavailable")
 		return
 	}
 	now := time.Now().Unix()
-	for kind, models := range catalogs {
+	changed := before.Revision == 0
+	available := make(map[string]bool)
+	for _, kind := range channelKinds {
+		models := catalogs[kind]
+		for _, name := range models {
+			available[name] = true
+		}
+		if !slices.Equal(before.Catalogs[kind].Models, models) {
+			changed = true
+		}
 		catalog := next.Catalogs[kind]
 		catalog.Models, catalog.SyncedAt = models, now
 		next.Catalogs[kind] = catalog
 	}
-	// 迁移时仅沿用新目录仍可访问的别名，过期映射不能阻断其余模型。
+	// 过期别名和与新型号重名的别名都不能阻断其他型号下架。
 	next.ModelMapping = maps.Clone(before.ModelMapping)
 	for alias, target := range next.ModelMapping {
-		if !slices.ContainsFunc(channelKinds, func(kind string) bool { return slices.Contains(catalogs[kind], target) }) {
+		if !available[target] || available[alias] {
 			delete(next.ModelMapping, alias)
+			changed = true
 		}
 	}
-	next.Revision = before.Revision + 1
+	if changed {
+		next.Revision++
+	}
 	if err := next.validate(ChannelChange{}, before); err != nil {
-		common.SysError("channel initialization failed: invalid model catalog")
+		common.SysError("channel sync failed: invalid model catalog")
 		return
 	}
 
 	// 步骤2：事务内重新核对源版本，避免覆盖其他实例或后台的并发操作。
-	err = DB.Transaction(func(tx *gorm.DB) error {
+	err = DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		current, err := readChannel(lockForUpdate(tx))
 		if err != nil {
 			return err
@@ -572,14 +594,18 @@ func syncInitialChannelCatalogs(before channelRecord) {
 		if current.Revision != before.Revision || current.BaseURL != before.BaseURL || current.Key != before.Key {
 			return ErrRevision
 		}
+		if !changed {
+			// 仅刷新同步时间，避免干扰正在编辑配置的管理员。
+			return next.saveChannel(tx, false)
+		}
 		if err := next.publish(tx); err != nil {
 			return err
 		}
-		return auditOperation(tx, &User{}, "channel.init", channelOption, "首次同步统一渠道模型", fmt.Sprintf("channel-shared-v%d", next.Revision), current.ChannelView, next.ChannelView)
+		return auditOperation(tx, &User{}, "channel.auto_sync", channelOption, "自动同步统一渠道模型", fmt.Sprintf("channel-shared-v%d", next.Revision), current.ChannelView, next.ChannelView)
 	})
-	if err == nil {
-		common.SysLog(fmt.Sprintf("channel initialized revision=%d categories=%d", next.Revision, len(catalogs)))
-	} else if !errors.Is(err, ErrRevision) {
-		common.SysError("channel initialization failed: unable to save configuration")
+	if err == nil && changed {
+		common.SysLog(fmt.Sprintf("channel synchronized revision=%d categories=%d", next.Revision, len(catalogs)))
+	} else if err != nil && !errors.Is(err, ErrRevision) {
+		common.SysError("channel sync failed: unable to save configuration")
 	}
 }

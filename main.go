@@ -69,6 +69,7 @@ func main() {
 	}
 	// 取得执行器租约后再接管遗留任务，退出时须先停止写入私有文件。
 	exportCtx, stopExports := context.WithCancel(context.Background())
+	go model.RunChannelSync(exportCtx)
 	exportsDone := make(chan struct{})
 	go func() {
 		defer close(exportsDone)
