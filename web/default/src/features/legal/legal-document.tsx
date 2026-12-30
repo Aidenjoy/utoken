@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { FileWarning } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -28,35 +27,19 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { isHttpUrl, isLikelyHtml } from '@/lib/content-format'
 
-import type { LegalDocumentResponse } from './types'
+import { type LegalDocumentKey, useLegalDocument } from './api'
 
 type LegalDocumentProps = {
   title: string
-  queryKey: string
-  fetchDocument: () => Promise<LegalDocumentResponse>
-  emptyMessage: string
+  queryKey: LegalDocumentKey
 }
 
-export function LegalDocument({
-  title,
-  queryKey,
-  fetchDocument,
-  emptyMessage,
-}: LegalDocumentProps) {
+/** 公开文档支持 Markdown、隔离 HTML 和站外链接，异常时原页重试。 */
+export function LegalDocument({ title, queryKey }: LegalDocumentProps) {
   const { t } = useTranslation()
-  const { data, isLoading } = useQuery({
-    queryKey: [queryKey],
-    queryFn: fetchDocument,
-    staleTime: 10 * 60 * 1000,
-  })
+  const { content: rawContent, loading, retry } = useLegalDocument(queryKey)
 
-  const rawContent = data?.data?.trim() ?? ''
-  const hasContent = rawContent.length > 0
-  const isUrl = hasContent && isHttpUrl(rawContent)
-  const contentIsHtml = hasContent && isLikelyHtml(rawContent)
-  const success = data?.success ?? false
-
-  if (isLoading) {
+  if (loading && !rawContent) {
     return (
       <PublicLayout>
         <div className='mx-auto flex max-w-4xl flex-col gap-4 py-12'>
@@ -69,7 +52,7 @@ export function LegalDocument({
     )
   }
 
-  if (!success || !hasContent) {
+  if (!rawContent) {
     return (
       <PublicLayout>
         <div className='mx-auto max-w-2xl space-y-6 py-12'>
@@ -80,9 +63,12 @@ export function LegalDocument({
               </div>
               <div className='space-y-1'>
                 <CardTitle className='text-lg font-semibold'>{title}</CardTitle>
-                <p className='text-muted-foreground text-sm'>
-                  {data?.message || emptyMessage}
+                <p role='alert' className='text-muted-foreground text-sm'>
+                  {t('Could not load this page.')}
                 </p>
+                <Button size='sm' onClick={() => void retry()}>
+                  {t('Retry')}
+                </Button>
               </div>
             </CardHeader>
           </Card>
@@ -93,7 +79,7 @@ export function LegalDocument({
     )
   }
 
-  if (isUrl) {
+  if (isHttpUrl(rawContent)) {
     return (
       <PublicLayout>
         <div className='mx-auto max-w-2xl space-y-6 py-12'>
@@ -127,6 +113,7 @@ export function LegalDocument({
     )
   }
 
+  const contentIsHtml = isLikelyHtml(rawContent)
   return (
     <PublicLayout showMainContainer={!contentIsHtml}>
       {contentIsHtml ? (
@@ -135,13 +122,14 @@ export function LegalDocument({
             mode='html'
             htmlVariant='isolated'
             content={rawContent}
+            className='pt-14'
           />
           <div className='mx-auto max-w-4xl px-4 pb-10'>
             <LicenseLink />
           </div>
         </>
       ) : (
-        <div className='mx-auto max-w-4xl space-y-6 py-12'>
+        <div className='mx-auto max-w-3xl space-y-6 py-5 sm:py-10'>
           <div className='space-y-2'>
             <h1 className='text-3xl font-semibold tracking-tight'>{title}</h1>
           </div>
@@ -149,7 +137,7 @@ export function LegalDocument({
           <RichContent
             mode='markdown'
             content={rawContent}
-            className='prose-neutral dark:prose-invert max-w-none'
+            className='prose-neutral dark:prose-invert max-w-none text-base wrap-anywhere [&_h2]:mt-9 [&_li]:my-2 [&_li]:leading-7 [&_p]:my-3 [&_p]:leading-7'
           />
 
           <LicenseLink />

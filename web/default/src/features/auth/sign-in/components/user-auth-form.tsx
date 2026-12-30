@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, Loader2, LockKeyhole, UserRound } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -57,7 +57,7 @@ export function UserAuthForm({
   const [agreedToLegal, setAgreedToLegal] = useState(false)
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
 
-  const { status, loading } = useStatus()
+  const { status, loading, isPlaceholderData } = useStatus()
   const passwordLoginEnabled =
     status?.password_login === true && status.local_login_enabled !== false
   const {
@@ -76,10 +76,6 @@ export function UserAuthForm({
   const hasPrivacyPolicy = Boolean(status?.privacy_policy_enabled)
   const requiresLegalConsent = hasUserAgreement || hasPrivacyPolicy
 
-  useEffect(() => {
-    setAgreedToLegal(!requiresLegalConsent)
-  }, [requiresLegalConsent])
-
   const form = useForm<z.infer<typeof loginFormSchema>>({
     resolver: zodResolver(loginFormSchema),
     defaultValues: {
@@ -90,7 +86,7 @@ export function UserAuthForm({
 
   /** 校验协议与验证码后提交本站账号密码。 */
   async function onSubmit(data: z.infer<typeof loginFormSchema>) {
-    if (!passwordLoginEnabled || isLoading) return
+    if (!passwordLoginEnabled || isLoading || isPlaceholderData) return
     if (requiresLegalConsent && !agreedToLegal) {
       toast.error(legalConsentErrorMessage)
       return
@@ -222,6 +218,7 @@ export function UserAuthForm({
               !form.watch('username').trim() ||
               !form.watch('password') ||
               isLoading ||
+              isPlaceholderData ||
               (requiresLegalConsent && !agreedToLegal)
             }
             aria-busy={isLoading}

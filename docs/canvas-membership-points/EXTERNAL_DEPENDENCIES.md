@@ -30,7 +30,8 @@
 - [配置读取顺序](../../model/operation_smtp.go) 为本站超管保存的配置、部署环境变量、本站库已有的原站 `SMTPServer`、`SMTPPort`、`SMTPFrom`、`SMTPAccount`、`SMTPToken` 等选项。各来源独立使用，解密失败不降级。使用独立数据库时不会跨库取密钥。环境变量为 `CANVAS_SMTP_ADDR`（主机和端口）、`CANVAS_SMTP_FROM`、`CANVAS_SMTP_USER` 和 `CANVAS_SMTP_PASSWORD`，修改后需重启或重建容器。
 - [发信通道](../../service/smtp.go) 默认对 465 使用直接 TLS，其余外部端口使用 STARTTLS，可通过 `CANVAS_SMTP_SSL` 指定。外部中继最低 TLS 1.2 并验证证书，支持 PLAIN、LOGIN 和 NTLM，`CANVAS_SMTP_FORCE_LOGIN=true` 强制使用 LOGIN。后台配置仅支持公网中继，可信私网中继由部署环境指定，纯回环明文仅用于隔离模拟。
 - 忘记密码还需在生效的邮件配置中填写可信 HTTPS 站点根地址（环境变量为 `CANVAS_PUBLIC_URL`），重置链接指向 `/sign-in`。为重置页面和接口关闭缓存，禁止采集带令牌的查询串和响应内容。`POST /api/user/verification` 处理 `register` 或 `reset`，`POST /api/user/reset` 消费一次性重置凭证。验证码及令牌默认有效 10 分钟，同邮箱同用途有 60 秒重发间隔。网络失败时仍需等待重发窗口。历史重复邮箱、未绑定邮箱、被停用的账户及非本站账号须先处理归属。
-- 站点名称、图标、公司、协议及隐私展示沿用 `CREATIVE_SITE_NAME`、`CREATIVE_LOGO_URL`、`CREATIVE_COMPANY_NAME`、`CREATIVE_USER_AGREEMENT`、`CREATIVE_PRIVACY_POLICY` 等既有设置。客服邮箱和二维码在画布赠送配置维护。部署方需确认文案、联系人及图片地址有权对外使用，替换不适用的初始值。
+- 站点名称和图标沿用 `CREATIVE_SITE_NAME`、`CREATIVE_LOGO_URL`。发布前核对 `CREATIVE_COMPANY_NAME` 的运营主体全称和画布赠送配置中的客服邮箱。内置文档会向未登录访客展示这两项，未填写公司时仅称“PLAVO 网页服务运营方”。客服配置读取失败或邮箱留空时仅保留站内客服入口。部署方需确认文案、联系人及图片地址有权对外使用，替换不适用的初始值。
+- [用户协议](../../controller/legal/user-agreement.md)和[隐私政策](../../controller/legal/privacy-policy.md)随 Go 服务嵌入。修改内置版本需同步更新正文版本日期并重新构建后端。`CREATIVE_USER_AGREEMENT` 和 `CREATIVE_PRIVACY_POLICY` 各自非空时优先使用该项完整正文或链接，不替换其中的公司与邮箱。清空后恢复内置版本。发布时核对注册弹窗、`/user-agreement`、`/privacy-policy` 的实际正文、联系方式与版本，确认模型服务商、数据留存和投诉处理规则符合实际运营情况。
 - 管理端账号角色、菜单与按钮按基础账号角色和实时绑定共同判断。需保留一个可登录的本站超管，先在隔离副本核验用户创建、编辑、状态变更、权限撤回、删除资格与拒绝审计。旧账号转换参见 [管理员交接](../operation/DEPLOYMENT.md)。
 
 ## 托管模型与计费证据

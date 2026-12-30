@@ -3,6 +3,7 @@
 .env
 .env.channel.local
 *.md
+!controller/legal/*.md
 .vscode
 .gitignore
 Makefile

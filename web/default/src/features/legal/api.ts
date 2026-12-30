@@ -16,16 +16,53 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
+import DOMPurify from 'dompurify'
+
 import { api } from '@/lib/api'
+import { isLikelyHtml } from '@/lib/content-format'
 
 import type { LegalDocumentResponse } from './types'
 
-export async function getUserAgreement() {
-  const res = await api.get<LegalDocumentResponse>('/api/user-agreement')
-  return res.data
-}
+export type LegalDocumentKey = 'user-agreement' | 'privacy-policy'
 
-export async function getPrivacyPolicy() {
-  const res = await api.get<LegalDocumentResponse>('/api/privacy-policy')
-  return res.data
+/** 注册与公开页共享已发布的正文。失败留在当前页面重试，保留正在填写的表单。 */
+export function useLegalDocument(key: LegalDocumentKey, enabled = true) {
+  const query = useQuery({
+    queryKey: [key],
+    enabled,
+    retry: false,
+    staleTime: 10 * 60 * 1000,
+    queryFn: async () => {
+      const { status, data } = await api.get<LegalDocumentResponse>(
+        `/api/${key}`,
+        {
+          timeout: 10_000,
+          skipBusinessError: true,
+          // 由下方统一判断响应，避免全局 500 跳转丢失已填内容。
+          validateStatus: () => true,
+          skipErrorHandler: true,
+        }
+      )
+      const content = typeof data?.data === 'string' ? data.data.trim() : ''
+      if (status !== 200 || data?.success !== true || !content) {
+        throw new Error(`Cannot load ${key}`)
+      }
+      // 空的 HTML 模板或仅含样式、脚本的响应不能作为已发布正文。
+      if (isLikelyHtml(content)) {
+        const text = DOMPurify.sanitize(content, {
+          ALLOWED_TAGS: [],
+          RETURN_DOM_FRAGMENT: true,
+        }).textContent
+        if (!text?.trim()) throw new Error(`Empty document: ${key}`)
+      }
+      return content
+    },
+  })
+  return {
+    enabled,
+    content: enabled && query.isSuccess ? query.data : '',
+    loading: enabled && query.isFetching,
+    retry: query.refetch,
+  }
 }

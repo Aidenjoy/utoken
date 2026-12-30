@@ -1,6 +1,8 @@
 package controller
 
 import (
+	_ "embed"
+	"html"
 	"io"
 	"mime"
 	"net/http"
@@ -100,21 +102,60 @@ func GetStatus(c *gin.Context) {
 			"email_verification":     common.GetEnvOrDefaultBool("CANVAS_EMAIL_VERIFICATION", true),
 			"phone_verification":     false,
 			"oauth_register_enabled": false,
-			"user_agreement_enabled": strings.TrimSpace(os.Getenv("CREATIVE_USER_AGREEMENT")) != "",
-			"privacy_policy_enabled": strings.TrimSpace(os.Getenv("CREATIVE_PRIVACY_POLICY")) != "",
+			"user_agreement_enabled": true,
+			"privacy_policy_enabled": true,
 			"setup":                  constant.Setup,
 		},
 	})
 }
 
-// GetUserAgreement 返回平台配置的用户协议（Markdown、HTML 或外链）。
+//go:embed legal/user-agreement.md
+var userAgreement string
+
+//go:embed legal/privacy-policy.md
+var privacyPolicy string
+
+// GetUserAgreement 向注册弹窗与公开页面提供同一份用户协议。
 func GetUserAgreement(c *gin.Context) {
-	common.ApiSuccess(c, strings.TrimSpace(os.Getenv("CREATIVE_USER_AGREEMENT")))
+	serveLegalDocument(c, "CREATIVE_USER_AGREEMENT", userAgreement)
 }
 
-// GetPrivacyPolicy 返回平台配置的隐私政策（Markdown、HTML 或外链）。
+// GetPrivacyPolicy 返回站点配置的隐私政策或内置的 PLAVO 网页版政策。
 func GetPrivacyPolicy(c *gin.Context) {
-	common.ApiSuccess(c, strings.TrimSpace(os.Getenv("CREATIVE_PRIVACY_POLICY")))
+	serveLegalDocument(c, "CREATIVE_PRIVACY_POLICY", privacyPolicy)
+}
+
+// serveLegalDocument 优先原样提供站点的 Markdown、HTML 或外链。仅内置正文填入公开的运营信息。
+func serveLegalDocument(c *gin.Context, envKey, document string) {
+	c.Header("Cache-Control", "no-store")
+	if configured := strings.TrimSpace(os.Getenv(envKey)); configured != "" {
+		common.ApiSuccess(c, configured)
+		return
+	}
+
+	company := strings.TrimSpace(os.Getenv("CREATIVE_COMPANY_NAME"))
+	if company == "" {
+		company = "PLAVO 网页服务运营方"
+	}
+	// 配置未就绪、读取失败或运营主动清空时不另填默认邮箱，避免隐私请求误投。
+	var email string
+	if model.CanvasMembershipReady() {
+		cfg, err := model.ReadCanvasBenefits(model.DB.WithContext(c.Request.Context()))
+		if err != nil {
+			common.SysError("legal document: failed to read support contact")
+		} else {
+			email = strings.TrimSpace(cfg.Support.Email)
+		}
+	}
+
+	// 配置只作为正文文本，避免公司名中的换行、标签或链接改变文档格式。
+	escape := strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "*", "\\*", "_", "\\_", "`", "\\`", "\r", " ", "\n", " ")
+	contact := ""
+	if email != "" {
+		contact = "您也可以直接发送邮件至 " + escape.Replace(html.EscapeString(email)) + "。"
+	}
+	document = strings.NewReplacer("{{operator}}", escape.Replace(html.EscapeString(company)), "{{contact}}", contact).Replace(document)
+	common.ApiSuccess(c, strings.TrimSpace(document))
 }
 
 // RelayNotFound 保证 API 与工作台路径返回 JSON 404，而不是被前端路由接管。
