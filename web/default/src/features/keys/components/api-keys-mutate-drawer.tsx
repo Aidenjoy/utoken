@@ -158,8 +158,10 @@ export function ApiKeysMutateDrawer({
     })
   )
   const backendHasAuto = groups.some((g) => g.value === 'auto')
+  // 更新态视频模型与 4K 档位创建后不可修改，渠道型 Key（模型跟随渠道）本就为空，
+  // 因此编辑时不再强制要求选择模型。
   const schema = getApiKeyFormSchema(t, {
-    allowEmptyVideoModel: !isUpdate && isAdmin && videoBindMode === 'channel',
+    allowEmptyVideoModel: isUpdate || (isAdmin && videoBindMode === 'channel'),
   })
 
   const form = useForm<ApiKeyFormValues>({
