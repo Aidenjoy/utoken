@@ -21,9 +21,7 @@ import * as React from 'react'
 import { GeneralError } from './general-error'
 import { getHttpStatus } from './http-status'
 
-// 根错误组件：无 HTTP 状态的运行时崩溃（典型场景：部署新版后旧 SPA 会话懒加载已不存在的
-// 旧 chunk，或新旧混合模块图求值失败）自动刷新一次即可恢复；sessionStorage 守卫防止无限刷新，
-// 刷新后仍然崩溃时回退到 GeneralError 手动处理。
+// 非资源加载类运行时崩溃仍尝试刷新一次，sessionStorage 守卫防止无限刷新。
 const RELOAD_GUARD_KEY = 'root_error_auto_reloaded'
 
 // StrictMode double-invokes useState initializers in dev. Reading and clearing
@@ -45,12 +43,19 @@ function consumeReloadGuard(): boolean {
   return reloadGuardConsumed
 }
 
+/** 路由分包失败可能由限流引起，交给用户在原地址手动重试。 */
 export function RootError({ error }: { error?: unknown }) {
   // 渲染阶段消费并立即清除守卫：走到这里说明应用已重新构建成功，
   // 下一次崩溃允许再自动刷新一次（清除放 effect 里会因根组件已先挂载而失效）
   const [guardConsumed] = React.useState(consumeReloadGuard)
 
-  const isRuntimeCrash = getHttpStatus(error) === undefined
+  const chunkLoadFailed =
+    error instanceof Error &&
+    (error.name === 'ChunkLoadError' ||
+      /loading (css )?chunk |dynamically imported module|importing a module script failed/i.test(
+        error.message
+      ))
+  const isRuntimeCrash = !chunkLoadFailed && getHttpStatus(error) === undefined
 
   React.useEffect(() => {
     if (!isRuntimeCrash || guardConsumed) return
@@ -63,5 +68,5 @@ export function RootError({ error }: { error?: unknown }) {
     window.location.reload()
   }, [isRuntimeCrash, guardConsumed])
 
-  return <GeneralError error={error} />
+  return <GeneralError error={error} chunkLoadFailed={chunkLoadFailed} />
 }

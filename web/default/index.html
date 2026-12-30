@@ -1,7 +1,33 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <!-- 首屏资源失败时 React 可能尚未启动。只接管本站入口文件，异步分包交给路由错误页。 -->
+    <script>
+      window.addEventListener(
+        'error',
+        function (event) {
+          var target = event.target
+          var src
+          if (target instanceof HTMLScriptElement) src = target.src
+          if (
+            target instanceof HTMLLinkElement &&
+            target.rel === 'stylesheet'
+          ) {
+            src = target.href
+          }
+          if (!src) return
+          var url = new URL(src)
+          if (
+            url.origin === location.origin &&
+            /^\/static\/(js|css)\/[^/]+\.(js|css)$/.test(url.pathname)
+          ) {
+            document.documentElement.classList.add('boot-failed')
+          }
+        },
+        true
+      )
+    </script>
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/svg+xml" href="/plavo-logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -74,6 +100,49 @@
       html.legacy-browser .legacy-browser-banner {
         display: block;
       }
+      .boot-error,
+      .boot-failed #root {
+        display: none;
+      }
+      .boot-failed body {
+        margin: 0;
+        background: #07080c;
+      }
+      .boot-failed .boot-error {
+        display: grid;
+        box-sizing: border-box;
+        min-height: 100svh;
+        place-content: center;
+        justify-items: center;
+        gap: 12px;
+        padding: 24px;
+        color: #f5f7fa;
+        font:
+          16px/1.6 system-ui,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        text-align: center;
+      }
+      .boot-error h1 {
+        margin: 0;
+        font-size: 1.5rem;
+        font-weight: 600;
+      }
+      .boot-error button {
+        margin-top: 8px;
+        padding: 10px 24px;
+        border: 0;
+        border-radius: 8px;
+        background: #2563eb;
+        color: #fff;
+        font: inherit;
+        cursor: pointer;
+      }
+      .boot-error button:focus-visible {
+        outline: 2px solid #fff;
+        outline-offset: 3px;
+      }
     </style>
     <script>
       ;(function () {
@@ -115,5 +184,10 @@
       styles; please open in WeChat, Chrome, or an updated system browser.
     </div>
     <div id="root" translate="no" class="notranslate"></div>
+    <div class="boot-error" role="alert" lang="zh-CN">
+      <h1>页面加载失败</h1>
+      部分页面资源暂时无法加载，请稍后重试。
+      <button type="button" onclick="location.reload()">重新加载</button>
+    </div>
   </body>
 </html>

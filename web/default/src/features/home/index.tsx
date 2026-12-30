@@ -23,48 +23,25 @@ import {
   Download,
   GitBranch,
   HardDrive,
-  Play,
   ScanFace,
-  X,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
-
-import { CREATIVE_HOME } from '@/lib/app-mode'
-import { useAuthStore } from '@/stores/auth-store'
+import { useTranslation } from 'react-i18next'
 
 import { useDetectedTarget } from './components/download/use-detected-target'
 import { useDownloadConfig } from './components/download/use-download-config'
 import { PlavoCanvasStage } from './components/plavo/plavo-canvas-stage'
+import { PlavoDialog } from './components/plavo/plavo-dialog'
 import { PlavoSiteLayout } from './components/plavo/plavo-site-layout'
+import { ShowcaseWork } from './components/plavo/showcase-work'
+import { WorkspaceLink } from './components/plavo/workspace-link'
 import { DownloadSection } from './components/site/download-section'
-import {
-  DEFAULT_CANVAS_PRESET,
-  SHOWCASE_WORKS,
-  type ShowcaseWorkItem,
-} from './plavo-site-data'
+import { DEFAULT_CANVAS_PRESET, SHOWCASE_WORKS } from './plavo-site-data'
 
+/** 访客可以直接阅读五步工作流和案例，只有进入创作工作台才要求登录。 */
 export function Home() {
-  const user = useAuthStore((s) => s.auth.user)
+  const { t } = useTranslation()
   const detected = useDetectedTarget()
   const { byKey, loading, error, reload } = useDownloadConfig()
-
-  const [demoOpen, setDemoOpen] = useState(false)
-  const [selectedWork, setSelectedWork] = useState<ShowcaseWorkItem | null>(
-    null
-  )
-
-  const startTarget = user ? CREATIVE_HOME : '/sign-in'
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setDemoOpen(false)
-        setSelectedWork(null)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
 
   return (
     <PlavoSiteLayout>
@@ -100,21 +77,50 @@ export function Home() {
           </p>
 
           <div className='plavo-hero__actions'>
-            <Link
-              to={startTarget}
-              className='plavo-btn plavo-btn--primary plavo-btn--lg'
+            <WorkspaceLink className='plavo-btn plavo-btn--primary plavo-btn--lg' />
+            <PlavoDialog
+              title={t('Workflow guide')}
+              trigger={
+                <button
+                  type='button'
+                  className='plavo-btn plavo-btn--glass plavo-btn--lg'
+                >
+                  <GitBranch className='size-4 text-zinc-300' aria-hidden />
+                  {t('View the five-step workflow')}
+                </button>
+              }
             >
-              免费进入画布工作台
-              <ArrowRight className='size-4' />
-            </Link>
-            <button
-              type='button'
-              onClick={() => setDemoOpen(true)}
-              className='plavo-btn plavo-btn--glass plavo-btn--lg'
-            >
-              <Play className='size-4 text-zinc-300' />
-              观看平台演示
-            </button>
+              <p className='mt-2 text-sm text-balance text-zinc-400'>
+                {t(
+                  'From storyboard to video, follow these five steps on the canvas.'
+                )}
+              </p>
+              <div className='mt-4 space-y-2'>
+                {DEFAULT_CANVAS_PRESET.nodes.map((node, idx) => (
+                  <div
+                    key={node.id}
+                    className='rounded-xl border border-white/[0.08] bg-[#151821] p-3.5'
+                  >
+                    <div className='flex items-center justify-between'>
+                      <span className='text-sm font-semibold text-white'>
+                        0{idx + 1}. {node.title}
+                      </span>
+                      <span className='text-xs text-zinc-400'>{node.tag}</span>
+                    </div>
+                    <p className='mt-1 text-xs text-zinc-400'>{node.meta}</p>
+                  </div>
+                ))}
+              </div>
+              <div className='mt-5 flex flex-wrap justify-end gap-3'>
+                <Link
+                  to='/workflow'
+                  className='plavo-btn plavo-btn--glass plavo-btn--sm'
+                >
+                  {t('Explore the full workflow')}
+                </Link>
+                <WorkspaceLink className='plavo-btn plavo-btn--primary plavo-btn--sm' />
+              </div>
+            </PlavoDialog>
           </div>
 
           <PlavoCanvasStage preset={DEFAULT_CANVAS_PRESET} />
@@ -271,7 +277,7 @@ export function Home() {
                 创作工作流画廊
               </h2>
               <p className='mt-1 text-xs text-zinc-400 sm:text-sm'>
-                点击海报查看对应节点工作流链路，一键进入工作台复现
+                {t('Select a poster to see the steps behind each project.')}
               </p>
             </div>
             <Link
@@ -285,42 +291,7 @@ export function Home() {
 
           <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4'>
             {SHOWCASE_WORKS.map((work) => (
-              <button
-                key={work.id}
-                type='button'
-                onClick={() => setSelectedWork(work)}
-                className='group relative aspect-[16/9] w-full overflow-hidden rounded-2xl border border-white/[0.08] bg-[#101218] text-left transition hover:border-white/25'
-              >
-                <img
-                  src={work.coverImage}
-                  alt={work.title}
-                  loading='lazy'
-                  className='h-full w-full object-cover transition-transform duration-500 group-hover:scale-105'
-                />
-                <div
-                  className='absolute inset-0'
-                  style={{
-                    background:
-                      'linear-gradient(180deg, transparent 30%, rgba(7, 8, 12, 0.92) 100%)',
-                  }}
-                />
-                <div className='absolute top-2.5 right-2.5 rounded-md bg-black/65 px-2 py-0.5 text-[10px] font-medium text-zinc-200 backdrop-blur'>
-                  {work.duration}
-                </div>
-                <div className='absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-4'>
-                  <div className='min-w-0'>
-                    <div className='text-[11px] font-medium text-zinc-300'>
-                      {work.categoryLabel}
-                    </div>
-                    <div className='mt-0.5 truncate text-sm font-bold text-white'>
-                      {work.title}
-                    </div>
-                  </div>
-                  <span className='flex size-8 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white backdrop-blur transition group-hover:border-[#004BFF] group-hover:bg-[#004BFF]'>
-                    <Play className='size-3.5 fill-current' />
-                  </span>
-                </div>
-              </button>
+              <ShowcaseWork key={work.id} work={work} />
             ))}
           </div>
         </div>
@@ -336,132 +307,6 @@ export function Home() {
           detected={detected}
         />
       </div>
-
-      {/* 平台演示弹窗 */}
-      {demoOpen ? (
-        <div
-          className='plavo-modal-backdrop'
-          role='dialog'
-          aria-modal='true'
-          aria-label='PLAVO 平台工作流演示'
-          onClick={() => setDemoOpen(false)}
-        >
-          <div className='plavo-modal' onClick={(e) => e.stopPropagation()}>
-            <div className='flex items-center justify-between gap-4'>
-              <h3 className='text-lg font-bold text-white'>
-                PLAVO 无限画布工作流演示
-              </h3>
-              <button
-                type='button'
-                onClick={() => setDemoOpen(false)}
-                aria-label='关闭弹窗'
-                className='rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white'
-              >
-                <X className='size-5' />
-              </button>
-            </div>
-            <p className='mt-2 text-sm text-zinc-400'>
-              从剧本分镜、角色锚定、首尾帧生图到 AI 视频合成，全链路可视化编排：
-            </p>
-            <div className='mt-4 space-y-2'>
-              {DEFAULT_CANVAS_PRESET.nodes.map((node, idx) => (
-                <div
-                  key={node.id}
-                  className='rounded-xl border border-white/[0.08] bg-[#151821] p-3.5'
-                >
-                  <div className='flex items-center justify-between'>
-                    <span className='text-sm font-semibold text-white'>
-                      0{idx + 1}. {node.title}
-                    </span>
-                    <span className='text-xs text-zinc-400'>{node.tag}</span>
-                  </div>
-                  <p className='mt-1 text-xs text-zinc-400'>{node.meta}</p>
-                </div>
-              ))}
-            </div>
-            <div className='mt-5 flex flex-wrap justify-end gap-3'>
-              <Link
-                to='/workflow'
-                onClick={() => setDemoOpen(false)}
-                className='plavo-btn plavo-btn--glass plavo-btn--sm'
-              >
-                浏览完整工作流导览
-              </Link>
-              <Link
-                to={startTarget}
-                onClick={() => setDemoOpen(false)}
-                className='plavo-btn plavo-btn--primary plavo-btn--sm'
-              >
-                立即进入工作台
-                <ArrowRight className='size-3.5' />
-              </Link>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {/* 工作流案例详情弹窗 */}
-      {selectedWork ? (
-        <div
-          className='plavo-modal-backdrop'
-          role='dialog'
-          aria-modal='true'
-          aria-label={selectedWork.title}
-          onClick={() => setSelectedWork(null)}
-        >
-          <div className='plavo-modal' onClick={(e) => e.stopPropagation()}>
-            <div className='flex items-start justify-between gap-4'>
-              <div>
-                <span className='inline-block rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-0.5 text-xs font-medium text-zinc-200'>
-                  {selectedWork.categoryLabel}
-                </span>
-                <h3 className='mt-2 text-xl font-bold text-white'>
-                  {selectedWork.title}
-                </h3>
-              </div>
-              <button
-                type='button'
-                onClick={() => setSelectedWork(null)}
-                aria-label='关闭弹窗'
-                className='rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white'
-              >
-                <X className='size-5' />
-              </button>
-            </div>
-            <p className='mt-3 text-sm text-zinc-300'>
-              {selectedWork.workflowSummary}
-            </p>
-            <div className='mt-4 flex flex-wrap gap-2'>
-              {selectedWork.nodes.map((step) => (
-                <span
-                  key={step}
-                  className='rounded-lg border border-white/10 bg-[#151821] px-2.5 py-1 text-xs text-zinc-200'
-                >
-                  {step}
-                </span>
-              ))}
-            </div>
-            <div className='mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-white/[0.08] pt-4'>
-              <a
-                href='/#download'
-                onClick={() => setSelectedWork(null)}
-                className='plavo-btn plavo-btn--glass plavo-btn--sm'
-              >
-                <Download className='size-3.5' />
-                下载客户端
-              </a>
-              <Link
-                to={startTarget}
-                onClick={() => setSelectedWork(null)}
-                className='plavo-btn plavo-btn--primary plavo-btn--sm'
-              >
-                进入工作台创作
-                <ArrowRight className='size-3.5' />
-              </Link>
-            </div>
-          </div>
-        </div>
-      ) : null}
     </PlavoSiteLayout>
   )
 }

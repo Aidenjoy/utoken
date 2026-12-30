@@ -34,7 +34,7 @@ export const Route = createFileRoute('/(auth)/sign-up')({
 
     // 从桌面授权切换到新注册账号时，沿用同一份待确认请求。
     if (auth.user && !getDesktopAuthorizationPath(search.redirect)) {
-      throw redirect({ to: postLoginPath(search.redirect) })
+      throw redirect({ href: postLoginPath(search.redirect) })
     }
   },
 })

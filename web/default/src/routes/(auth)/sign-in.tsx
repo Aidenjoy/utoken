@@ -38,7 +38,7 @@ export const Route = createFileRoute('/(auth)/sign-in')({
       !search.reset &&
       !getDesktopAuthorizationPath(search.redirect)
     ) {
-      throw redirect({ to: postLoginPath(search.redirect) })
+      throw redirect({ href: postLoginPath(search.redirect) })
     }
   },
 })

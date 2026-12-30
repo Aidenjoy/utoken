@@ -16,8 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Link } from '@tanstack/react-router'
+import { useTranslation } from 'react-i18next'
+
 import { PublicLayout } from '@/components/layout'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { useSystemConfig } from '@/hooks/use-system-config'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { ATTRIBUTION_NOTICE, ORIGINAL_PROJECT_URL } from './attribution'
 
@@ -43,6 +48,9 @@ const LICENSE_FILES = [
  * 并按第 7(c) 条标注本软件为修改版本。
  */
 export function About() {
+  const { t } = useTranslation()
+  const { companyName, systemName } = useSystemConfig()
+  const signedIn = useAuthStore((s) => Boolean(s.auth.user))
   return (
     <PublicLayout>
       <div className='mx-auto max-w-3xl space-y-6 py-12'>
@@ -54,6 +62,25 @@ export function About() {
             About &amp; Open Source Licenses
           </p>
         </div>
+
+        <section className='space-y-2 text-sm leading-relaxed'>
+          <p>
+            {t(
+              'PLAVO brings storyboarding, character design and AI video generation into one workspace.'
+            )}
+          </p>
+          {companyName && companyName !== systemName && (
+            <p>{t('Operated by {{company}}', { company: companyName })}</p>
+          )}
+          <Link
+            to='/rewards'
+            search={{ tab: 'points', support: true }}
+            preload={false}
+            className='text-primary inline-block underline underline-offset-4'
+          >
+            {signedIn ? t('Contact support') : t('Sign in to contact support')}
+          </Link>
+        </section>
 
         <Card>
           <CardHeader>

@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { getDesktopAuthorizationPath } from '@/features/auth/lib/desktop-authorization'
 import { canRegister } from '@/features/auth/lib/validation'
 import { useStatus } from '@/hooks/use-status'
+import { CREATIVE_HOME } from '@/lib/app-mode'
 
 import { AuthLayout } from '../auth-layout'
 import { PasswordRecovery } from '../components/mail'
@@ -48,11 +49,23 @@ export function SignIn() {
       />
     )
   }
+  let destination = ''
+  if (redirect === '/rewards?tab=plans') {
+    destination = t('Sign in to compare prices and allowances')
+  } else if (redirect === CREATIVE_HOME) {
+    destination = t('Sign in to open the workspace')
+  } else if (redirect?.startsWith(`${CREATIVE_HOME}?showcase=`)) {
+    destination = t('Sign in to view this example in the workspace')
+  } else if (redirect === '/rewards?tab=points&support=true') {
+    destination = t('Sign in to contact support')
+  }
+
   return (
     <AuthLayout authorizationPath={authorizationPath}>
       <h1 className='pl-auth__title'>
         {authorizationPath ? t('Sign in for desktop') : t('Sign in')}
       </h1>
+      {destination && <p className='pl-auth__lead'>{destination}</p>}
       {authorizationPath && (
         <p className='pl-auth__lead'>
           {t(

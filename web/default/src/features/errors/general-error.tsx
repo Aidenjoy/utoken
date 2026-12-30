@@ -27,29 +27,33 @@ import { getHttpStatus } from './http-status'
 type GeneralErrorProps = React.HTMLAttributes<HTMLDivElement> & {
   minimal?: boolean
   error?: unknown
+  chunkLoadFailed?: boolean
 }
 
+/** 对限流和分包加载失败提供原页重试，分包错误不推测 HTTP 状态。 */
 export function GeneralError({
   className,
   minimal = false,
   error,
+  chunkLoadFailed = false,
 }: GeneralErrorProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { history } = useRouter()
   const status = getHttpStatus(error)
   const isRateLimited = status === 429
-  const title = isRateLimited
-    ? t('Too many requests')
-    : `${t('Oops! Something went wrong')} ${`:')`}`
-  const description = isRateLimited
+  const canRetry = isRateLimited || chunkLoadFailed
+  let title = `${t('Oops! Something went wrong')} ${`:')`}`
+  if (chunkLoadFailed) title = t('Could not load this page.')
+  if (isRateLimited) title = t('Too many requests')
+  const description = canRetry
     ? t('Please wait a moment before trying again.')
     : t('Please try again later.')
 
   return (
     <div className={cn('h-svh w-full', className)}>
       <div className='m-auto flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center'>
-        {!minimal && (
+        {!minimal && !chunkLoadFailed && (
           <span
             aria-hidden='true'
             className='text-muted-foreground/25 text-[6.5rem] leading-none font-bold tracking-tight select-none'
@@ -66,9 +70,15 @@ export function GeneralError({
             <Button variant='outline' onClick={() => history.go(-1)}>
               {t('Go Back')}
             </Button>
-            <Button onClick={() => navigate({ to: '/' })}>
-              {t('Back to Home')}
-            </Button>
+            {canRetry ? (
+              <Button onClick={() => window.location.reload()}>
+                {t('Retry')}
+              </Button>
+            ) : (
+              <Button onClick={() => navigate({ to: '/' })}>
+                {t('Back to Home')}
+              </Button>
+            )}
           </div>
         )}
       </div>

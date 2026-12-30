@@ -17,23 +17,38 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute } from '@tanstack/react-router'
+import { z } from 'zod'
 
 import { Main } from '@/components/layout'
 import { isDirectorCategory } from '@/features/director/constants'
 import { DirectorListPage } from '@/features/director/director-list-page'
+import { SHOWCASE_WORKS } from '@/features/home/plavo-site-data'
 
 export const Route = createFileRoute('/_authenticated/director/$category/')({
+  validateSearch: z.object({
+    showcase: z.string().optional().catch(undefined),
+  }),
   component: DirectorCategoryIndexRoutePage,
 })
 
+// 只匹配本站画廊中已公开的案例，链接参数不会当作项目 ID 或项目内容。
 function DirectorCategoryIndexRoutePage() {
   const category = Route.useParams().category
+  const { showcase } = Route.useSearch()
   if (!isDirectorCategory(category)) {
     return null
   }
   return (
     <Main>
-      <DirectorListPage key={category} category={category} />
+      <DirectorListPage
+        key={category}
+        category={category}
+        example={
+          category === 'drama'
+            ? SHOWCASE_WORKS.find((work) => work.id === showcase)
+            : undefined
+        }
+      />
     </Main>
   )
 }

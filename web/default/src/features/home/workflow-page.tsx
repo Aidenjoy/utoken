@@ -16,15 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Link } from '@tanstack/react-router'
-import { ArrowRight, Cpu, Download, Layers } from 'lucide-react'
-import { useState } from 'react'
-
-import { CREATIVE_HOME } from '@/lib/app-mode'
-import { useAuthStore } from '@/stores/auth-store'
+import { Tabs } from '@base-ui/react/tabs'
+import { Cpu, Download, Layers } from 'lucide-react'
 
 import { PlavoSiteLayout } from './components/plavo/plavo-site-layout'
 import { WorkflowStageView } from './components/plavo/workflow-stage-views'
+import { WorkspaceLink } from './components/plavo/workspace-link'
 import {
   WORKFLOW_CAPABILITY_CARDS,
   WORKFLOW_TOUR_ITEMS,
@@ -38,100 +35,83 @@ const SHORT_TAB_LABELS: Record<string, string> = {
   'desktop-collab': '05 桌面协同',
 }
 
+/** 五项能力在窄屏分两行展示，使用方向键切换时同步更新导览内容。 */
 export function WorkflowTourPage() {
-  const user = useAuthStore((s) => s.auth.user)
-  const startTarget = user ? CREATIVE_HOME : '/sign-in'
-  const [activeId, setActiveId] = useState(WORKFLOW_TOUR_ITEMS[0].id)
-
-  const current =
-    WORKFLOW_TOUR_ITEMS.find((item) => item.id === activeId) ??
-    WORKFLOW_TOUR_ITEMS[0]
-
   return (
     <PlavoSiteLayout>
-      <section className='plavo-hero pb-6!'>
-        <div className='plavo-container'>
-          <span className='inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1 text-xs font-medium text-zinc-300'>
-            <Layers className='size-3.5 text-[#00D2FF]' />
-            Infinite Canvas & Node-Based Workflow
-          </span>
-          <h1 className='plavo-hero__title mt-4'>无限画布与节点式工作流</h1>
-          <p className='plavo-hero__sub'>
-            可视化编排剧本分镜、角色设定、多模态生图与视频生成节点，打造专业级
-            AI 影视工业化管线
-          </p>
+      <Tabs.Root defaultValue={WORKFLOW_TOUR_ITEMS[0].id}>
+        <section className='plavo-hero pb-6!'>
+          <div className='plavo-container'>
+            <span className='inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1 text-xs font-medium text-zinc-300'>
+              <Layers className='size-3.5 text-[#00D2FF]' />
+              Infinite Canvas & Node-Based Workflow
+            </span>
+            <h1 className='plavo-hero__title mt-4'>无限画布与节点式工作流</h1>
+            <p className='plavo-hero__sub'>
+              可视化编排剧本分镜、角色设定、多模态生图与视频生成节点，打造专业级
+              AI 影视工业化管线
+            </p>
 
-          {/* 顶部 5 段式横向 Tab 导航栏 */}
-          <div className='mt-7 flex justify-center'>
-            <div className='plavo-tabs' role='tablist' aria-label='工作流能力'>
-              {WORKFLOW_TOUR_ITEMS.map((item) => {
-                const active = item.id === current.id
-                return (
-                  <button
-                    key={item.id}
-                    type='button'
-                    role='tab'
-                    aria-selected={active}
-                    onClick={() => setActiveId(item.id)}
-                    className={active ? 'plavo-tab is-active' : 'plavo-tab'}
-                  >
+            <div className='mt-7 flex justify-center'>
+              <Tabs.List
+                className='plavo-tabs'
+                aria-label='工作流能力'
+                activateOnFocus
+              >
+                {WORKFLOW_TOUR_ITEMS.map((item) => (
+                  <Tabs.Tab key={item.id} value={item.id} className='plavo-tab'>
                     {SHORT_TAB_LABELS[item.id] ?? item.title}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 一体化全宽主舞台（去套娃边框 + 上方紧凑导语条） */}
-      <section className='pb-16'>
-        <div className='plavo-container'>
-          <div className='plavo-workflow-stage'>
-            {/* 舞台上方紧凑导语条 */}
-            <div className='flex flex-col justify-between gap-4 border-b border-white/[0.08] px-5 py-4 lg:flex-row lg:items-center'>
-              <div className='min-w-0'>
-                <div className='flex items-center gap-2'>
-                  <h2 className='text-base font-bold text-white sm:text-lg'>
-                    {current.title}
-                  </h2>
-                  <span className='hidden text-xs text-zinc-500 sm:inline'>
-                    · {current.enTitle}
-                  </span>
-                </div>
-                <p className='mt-0.5 text-xs text-zinc-400 sm:text-sm'>
-                  {current.tagline}
-                </p>
-              </div>
-              <div className='flex flex-wrap items-center gap-2.5'>
-                {current.metrics.map((m) => (
-                  <span
-                    key={m.label}
-                    className='rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-300'
-                  >
-                    {m.label}：
-                    <strong className='font-semibold text-white'>
-                      {m.value}
-                    </strong>
-                  </span>
+                  </Tabs.Tab>
                 ))}
-                <Link
-                  to={startTarget}
-                  className='plavo-btn plavo-btn--primary plavo-btn--sm'
-                >
-                  立即体验该工作流
-                  <ArrowRight className='size-3.5' />
-                </Link>
-              </div>
-            </div>
-
-            {/* 舞台主体全宽交互演示区（5 种差异化产品视图） */}
-            <div className='plavo-workflow-stage__body'>
-              <WorkflowStageView tabId={current.id} />
+              </Tabs.List>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+
+        {WORKFLOW_TOUR_ITEMS.map((current) => (
+          <Tabs.Panel key={current.id} value={current.id} className='pb-16'>
+            <div className='plavo-container'>
+              <div className='plavo-workflow-stage'>
+                {/* 舞台上方紧凑导语条 */}
+                <div className='flex flex-col justify-between gap-4 border-b border-white/[0.08] px-5 py-4 lg:flex-row lg:items-center'>
+                  <div className='min-w-0'>
+                    <div className='flex items-center gap-2'>
+                      <h2 className='text-base font-bold text-white sm:text-lg'>
+                        {current.title}
+                      </h2>
+                      <span className='hidden text-xs text-zinc-500 sm:inline'>
+                        · {current.enTitle}
+                      </span>
+                    </div>
+                    <p className='mt-0.5 text-xs text-zinc-400 sm:text-sm'>
+                      {current.tagline}
+                    </p>
+                  </div>
+                  <div className='flex flex-wrap items-center gap-2.5'>
+                    {current.metrics.map((m) => (
+                      <span
+                        key={m.label}
+                        className='rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-300'
+                      >
+                        {m.label}：
+                        <strong className='font-semibold text-white'>
+                          {m.value}
+                        </strong>
+                      </span>
+                    ))}
+                    <WorkspaceLink className='plavo-btn plavo-btn--primary plavo-btn--sm' />
+                  </div>
+                </div>
+
+                {/* 舞台主体全宽交互演示区（5 种差异化产品视图） */}
+                <div className='plavo-workflow-stage__body'>
+                  <WorkflowStageView tabId={current.id} />
+                </div>
+              </div>
+            </div>
+          </Tabs.Panel>
+        ))}
+      </Tabs.Root>
 
       {/* 工作流能力矩阵 */}
       <section className='plavo-section border-t border-white/[0.06]'>
@@ -166,14 +146,8 @@ export function WorkflowTourPage() {
                     {card.description}
                   </p>
                 </div>
-                <div className='mt-5 flex items-center gap-3'>
-                  <Link
-                    to={startTarget}
-                    className='inline-flex items-center gap-1 text-xs font-semibold text-[#60A5FA] hover:underline'
-                  >
-                    立即体验
-                    <ArrowRight className='size-3.5' />
-                  </Link>
+                <div className='mt-5 flex flex-wrap items-center gap-3'>
+                  <WorkspaceLink className='inline-flex items-center gap-1 text-xs font-semibold text-[#60A5FA] hover:underline' />
                   <a
                     href='/#download'
                     className='inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-white'

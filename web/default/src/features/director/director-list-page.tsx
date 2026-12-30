@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { Clapperboard, Plus, Search } from 'lucide-react'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
@@ -50,16 +51,17 @@ import {
   PaginationPrevious,
 } from '@/components/ui/pagination'
 import { Skeleton } from '@/components/ui/skeleton'
+import type { ShowcaseWorkItem } from '@/features/home/plavo-site-data'
 import { useDebounce } from '@/hooks'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
-import { PointStudio } from './PointStudio'
 import { deleteDirectorProject, getDirectorProjects } from './api'
 import { ProjectCard } from './components/project-card'
 import { ProjectDialog } from './components/project-dialog'
 import { DIRECTOR_CATEGORY_CONFIG } from './constants'
 import { useDirectorSettings } from './hooks/use-director-settings'
+import { PointStudio } from './PointStudio'
 import type { DirectorCategory, DirectorProjectWithStats } from './types'
 
 const PAGE_SIZE = 12
@@ -69,6 +71,7 @@ const SKELETON_KEYS = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8']
 
 interface DirectorListPageProps {
   category: DirectorCategory
+  example?: ShowcaseWorkItem
 }
 
 /** 单渠道项目使用导演绑定直接生成，不挂载旧平台的积分表单。 */
@@ -201,6 +204,27 @@ export function DirectorListPage(props: DirectorListPageProps) {
           </Button>
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
+          {props.example && (
+            <aside className='bg-muted/50 mb-4 flex items-start gap-4 rounded-lg border p-4 text-sm'>
+              <div className='min-w-0 flex-1 space-y-1'>
+                <h2 className='font-semibold'>
+                  {t('Workflow reference')} · {props.example.title}
+                </h2>
+                <p>{props.example.workflowSummary}</p>
+                <p className='text-muted-foreground'>
+                  {props.example.nodes.join(' → ')}
+                </p>
+              </div>
+              <Link
+                to='/director/$category'
+                params={{ category: props.category }}
+                replace
+                className='text-muted-foreground hover:text-foreground underline underline-offset-4'
+              >
+                {t('Close')}
+              </Link>
+            </aside>
+          )}
           {legacyModels && <PointStudio />}
           {renderProjects()}
 

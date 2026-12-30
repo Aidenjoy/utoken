@@ -91,7 +91,7 @@ export const DEFAULT_CANVAS_PRESET: CanvasStagePreset = {
       y: 8,
       width: 26,
       accent: '#004BFF',
-      image: '/plavo-canvas/poster-cyber.jpg',
+      image: '/plavo-canvas/shot-scene.webp',
       meta: '2048×1152 · 首帧',
       params: [
         { label: '分辨率', value: '2048 × 1152' },
@@ -123,7 +123,8 @@ export const DEFAULT_CANVAS_PRESET: CanvasStagePreset = {
       y: 24,
       width: 28,
       accent: '#00D2FF',
-      image: '/plavo-canvas/poster-scifi.jpg',
+      // 成片示意使用尾帧作封面，画廊原图等滚动到对应案例再下载。
+      image: '/plavo-canvas/shot-keyframe.webp',
       meta: '1080P · 24fps · 00:08',
       params: [
         { label: '输出规格', value: '1080P · 24fps · MP4' },
@@ -169,7 +170,6 @@ export interface ShowcaseWorkItem {
   title: string
   enTitle: string
   categoryLabel: string
-  duration: string
   workflowSummary: string
   nodes: string[]
   coverImage: string
@@ -200,7 +200,6 @@ export const SHOWCASE_WORKS: ShowcaseWorkItem[] = [
     title: '深空纪元 · 轨道救援',
     enTitle: 'SciFi Short Film',
     categoryLabel: '科幻短片',
-    duration: '01:48',
     workflowSummary:
       '剧本分镜 → 宇航服角色锁脸 → 零重力首尾帧 → 电影运镜视频合成',
     nodes: ['剧本拆解', '角色三视图', '首尾帧生图', '视频生成', '音画合成'],
@@ -211,7 +210,6 @@ export const SHOWCASE_WORKS: ShowcaseWorkItem[] = [
     title: '霓虹雨夜 · 赛博追光',
     enTitle: 'Cyberpunk Noir',
     categoryLabel: '赛博朋克',
-    duration: '01:12',
     workflowSummary: '雨夜霓虹风格锚定 → 多机位分镜网格 → 高动态镜头推轨生成',
     nodes: ['风格圣经', '场景一致性', '4K 关键帧', '高速运镜视频'],
     coverImage: '/plavo-canvas/poster-cyber.jpg',
@@ -221,7 +219,6 @@ export const SHOWCASE_WORKS: ShowcaseWorkItem[] = [
     title: '暗影迷局 · 悬疑先导片',
     enTitle: 'Suspense Thriller',
     categoryLabel: '悬疑电影',
-    duration: '02:05',
     workflowSummary: '低照度硬光美学设定 → 角色情绪连贯控制 → 电影级推拉转场',
     nodes: ['分镜脚本', '光影锚定', '首尾帧过渡', '配乐成片'],
     coverImage: '/plavo-canvas/poster-noir.jpg',
@@ -231,7 +228,6 @@ export const SHOWCASE_WORKS: ShowcaseWorkItem[] = [
     title: '未来纪元 · 概念预告片',
     enTitle: 'Future Chronicle',
     categoryLabel: '商业概念片',
-    duration: '00:54',
     workflowSummary: '未来都市空间设定 → 批量多景别关键帧 → 1080P 音画同步交付',
     nodes: ['世界观设定', '多景别生图', '视频引擎调度', '母带导出'],
     coverImage: '/plavo-canvas/poster-future.jpg',

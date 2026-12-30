@@ -17,11 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, useRouterState } from '@tanstack/react-router'
-import { ArrowRight, Menu, Sparkles, X } from 'lucide-react'
+import { ArrowRight, Menu, X } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
-import { CREATIVE_HOME } from '@/lib/app-mode'
-import { useAuthStore } from '@/stores/auth-store'
+import { MembershipLink } from './membership-link'
+import { WorkspaceLink } from './workspace-link'
 
 import '../../plavo-site.css'
 
@@ -35,14 +36,12 @@ const SITE_TITLES: Record<string, string> = {
   '/workflow': '无限画布与节点式工作流 - PLAVO',
 }
 
+/** 首页和工作流导览共享访客导航、会员入口和公开文档链接。 */
 export function PlavoSiteLayout({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
-  const user = useAuthStore((s) => s.auth.user)
+  const { t } = useTranslation()
   const [scrolled, setScrolled] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
-
-  const startTarget = user ? CREATIVE_HOME : '/sign-in'
-  const memberTarget = user ? '/rewards' : '/sign-in'
 
   useEffect(() => {
     const normalized = pathname.replace(/\/+$/, '') || '/'
@@ -115,20 +114,8 @@ export function PlavoSiteLayout({ children }: { children: ReactNode }) {
           </nav>
 
           <div className='plavo-header__actions'>
-            <Link
-              to={memberTarget}
-              className='plavo-btn plavo-btn--glass plavo-btn--sm plavo-header__member'
-            >
-              <Sparkles className='size-3.5 text-[#00D2FF]' />
-              开通会员
-            </Link>
-            <Link
-              to={startTarget}
-              className='plavo-btn plavo-btn--primary plavo-btn--sm'
-            >
-              开始创作
-              <ArrowRight className='size-3.5' />
-            </Link>
+            <MembershipLink className='plavo-btn plavo-btn--glass plavo-btn--sm plavo-header__member' />
+            <WorkspaceLink className='plavo-btn plavo-btn--primary plavo-btn--sm' />
             <button
               type='button'
               className='plavo-menu-btn'
@@ -173,14 +160,7 @@ export function PlavoSiteLayout({ children }: { children: ReactNode }) {
               <span>客户端下载</span>
               <ArrowRight className='size-4 opacity-60' />
             </a>
-            <Link
-              to={memberTarget}
-              onClick={() => setMenuOpen(false)}
-              className='plavo-mobile-drawer__link'
-            >
-              <span>开通会员</span>
-              <Sparkles className='size-4 text-[#00D2FF]' />
-            </Link>
+            <MembershipLink className='plavo-mobile-drawer__link flex-row-reverse' />
           </div>
         ) : null}
       </header>
@@ -206,7 +186,7 @@ export function PlavoSiteLayout({ children }: { children: ReactNode }) {
           <div className='plavo-footer__links'>
             <Link to='/workflow'>画布工作流</Link>
             <a href='/#download'>客户端下载</a>
-            <Link to='/about'>关于我们</Link>
+            <Link to='/about'>{t('Open source licenses')}</Link>
             <Link to='/user-agreement'>用户协议</Link>
             <Link to='/privacy-policy'>隐私政策</Link>
           </div>

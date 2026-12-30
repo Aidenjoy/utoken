@@ -146,7 +146,8 @@ export const FEATURES: readonly Feature[] = [
 
 export const DOWNLOAD_SECTION = {
   title: 'Download {{name}} for desktop',
-  subtitle: 'Create more smoothly and reliably on your device',
+  subtitle:
+    'PLAVO is the desktop app for Yundashi Canvas. You can download it without signing in. Online creation requires an account.',
 } as const
 
 export const INSTALL_TIPS: readonly string[] = [

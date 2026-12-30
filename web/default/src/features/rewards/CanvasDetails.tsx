@@ -543,10 +543,12 @@ function PointRecordsTable({
 }
 
 // 积分合计与各分项来自同一次快照，人工发放按服务端返回的类别展示。
-export function CanvasDetails() {
+export function CanvasDetails(props: { showSupport?: boolean }) {
   const { t } = useTranslation()
   const [tab, setTab] = useState<Tab>('earned')
-  const [dialog, setDialog] = useState<'support' | 'order'>()
+  const [dialog, setDialog] = useState<'support' | 'order' | undefined>(
+    props.showSupport ? 'support' : undefined
+  )
   const { data: panel, isError, refetch } = useCanvasPanel()
   const names = usePointLabels()
   const categories = pointCategories(panel?.order ?? [])

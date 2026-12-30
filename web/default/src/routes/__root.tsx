@@ -22,7 +22,10 @@ import {
   notFound,
   Outlet,
   redirect,
+  useRouterState,
 } from '@tanstack/react-router'
+import { useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { NavigationProgress } from '@/components/navigation-progress'
 import { Toaster } from '@/components/ui/sonner'
@@ -31,11 +34,24 @@ import { RootError } from '@/features/errors/auto-reload-error'
 import { NotFoundError } from '@/features/errors/not-found-error'
 import { getSetupStatus } from '@/features/setup/api'
 import { useSystemConfig } from '@/hooks/use-system-config'
+import { toIntlLocale } from '@/i18n/languages'
 import { CREATIVE_HOME, isCreativePage } from '@/lib/app-mode'
+import { applySystemTitle, isPlavoMarketingRoute } from '@/lib/dom-utils'
 
+/** 站内导航和语言切换同步更新文档信息，中文官网保留独立标题。 */
 function RootComponent() {
-  // Load system configuration (logo, system name, etc.) from backend
-  useSystemConfig({ autoLoad: true })
+  const { systemName } = useSystemConfig({ autoLoad: true })
+  const { i18n } = useTranslation()
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
+  const language = isPlavoMarketingRoute(pathname)
+    ? 'zh-CN'
+    : (toIntlLocale(i18n.resolvedLanguage) ?? 'zh-CN')
+
+  useEffect(() => {
+    document.documentElement.lang = language
+    // 路由状态可能先于浏览器地址栏更新，直接使用本次导航的路径。
+    applySystemTitle(systemName, pathname)
+  }, [language, pathname, systemName])
 
   return (
     <ThemeCustomizationProvider>
@@ -131,6 +147,6 @@ export const Route = createRootRouteWithContext<{
   },
   component: RootComponent,
   notFoundComponent: NotFoundError,
-  // 运行时崩溃（如部署后旧会话加载旧 chunk）先自动刷新恢复一次，再回退错误页
+  // 资源加载失败提供原页重试，其余运行时崩溃保留单次自动恢复。
   errorComponent: RootError,
 })

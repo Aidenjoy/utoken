@@ -102,9 +102,8 @@ export function useAuthRedirect() {
       return
     }
 
-    // Navigate to target page
-    const targetPath = postLoginPath(redirectTo)
-    navigate({ to: targetPath, replace: true })
+    // href 由同源工作台白名单校验，交给路由解析查询参数，保留套餐页签和案例。
+    await navigate({ href: postLoginPath(redirectTo), replace: true })
   }
 
   /**

@@ -24,7 +24,6 @@ import {
   Film,
   HardDrive,
   Lock,
-  Play,
   Sliders,
   Sparkles,
   Volume2,
@@ -469,7 +468,8 @@ function CharacterConsistencyView() {
   )
 }
 
-/* ---------- Tab 04：多模态图生视频引擎（首尾帧 + 宽银幕播放器 + 3 轨时间线） ---------- */
+/* ---------- Tab 04：多模态图生视频引擎（首尾帧 + 宽银幕静帧 + 3 轨时间线） ---------- */
+/** 仅展示运镜参数和时间线示意，静帧不提供播放入口。 */
 function VideoEngineTimelineView() {
   return (
     <div className='grid grid-cols-1 gap-5 lg:grid-cols-12'>
@@ -521,11 +521,6 @@ function VideoEngineTimelineView() {
             alt='宽银幕视频预览器'
             className='h-full w-full object-cover'
           />
-          <div className='absolute inset-0 flex items-center justify-center bg-black/25'>
-            <span className='flex size-14 items-center justify-center rounded-full bg-[#004BFF] text-white shadow-[0_0_32px_rgba(0,75,255,0.6)]'>
-              <Play className='size-6 fill-current' />
-            </span>
-          </div>
           <div className='absolute top-3 left-3 rounded-md bg-black/70 px-2.5 py-1 text-xs font-medium text-white backdrop-blur'>
             1080P · 24fps · 首尾帧双锚定
           </div>

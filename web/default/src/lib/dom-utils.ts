@@ -16,16 +16,31 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { t } from 'i18next'
+
 export function isPlavoMarketingRoute(pathname: string): boolean {
   const normalized = pathname.replace(/\/+$/, '') || '/'
   return normalized === '/' || normalized === '/workflow'
 }
 
-// 首页和工作流页维护独立标题，后台改名不覆盖这些页面的文案。
-export function applySystemTitle(name: string) {
-  if (isPlavoMarketingRoute(window.location.pathname)) return
-  document.title = name
-  document.querySelector('meta[name="title"]')?.setAttribute('content', name)
+// 缓存、后台刷新与站内跳转共用页面标题，避免慢响应覆盖当前页名称。
+export function applySystemTitle(
+  name: string,
+  pathname = window.location.pathname
+) {
+  const path = pathname.replace(/\/+$/, '') || '/'
+  if (isPlavoMarketingRoute(path)) return
+  const titles: Record<string, string> = {
+    '/sign-in': t('Sign in'),
+    '/sign-up': t('Sign up'),
+    '/about': t('Open source licenses'),
+    '/user-agreement': t('User Agreement'),
+    '/privacy-policy': t('Privacy Policy'),
+  }
+  const brand = !name || name.toLowerCase() === 'plavo' ? 'PLAVO' : name
+  const title = titles[path] ? `${titles[path]} · ${brand}` : brand
+  document.title = title
+  document.querySelector('meta[name="title"]')?.setAttribute('content', title)
 }
 
 export function applyFaviconToDom(url: string) {

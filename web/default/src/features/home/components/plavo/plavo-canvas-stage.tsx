@@ -21,7 +21,6 @@ import {
   Image as ImageIcon,
   Layers,
   MousePointer2,
-  Play,
   Sliders,
   Sparkles,
   Type,
@@ -41,6 +40,7 @@ interface MeasuredEdge {
   highlight: boolean
 }
 
+/** 展示可选画布节点，优先加载首个角色画面，其他节点按需载入。 */
 export function PlavoCanvasStage({
   preset = DEFAULT_CANVAS_PRESET,
   compact = false,
@@ -202,17 +202,11 @@ export function PlavoCanvasStage({
             <img
               src={node.image}
               alt={node.title}
-              loading='lazy'
+              loading={node.kind === 'character' ? 'eager' : 'lazy'}
+              fetchPriority={node.kind === 'character' ? 'high' : 'auto'}
               onLoad={measureEdges}
               className='h-full w-full object-cover'
             />
-            {node.kind === 'video' ? (
-              <span className='absolute inset-0 flex items-center justify-center bg-black/25'>
-                <span className='flex size-9 items-center justify-center rounded-full bg-[#004BFF] text-white shadow-lg'>
-                  <Play className='size-4 fill-current' />
-                </span>
-              </span>
-            ) : null}
           </div>
         ) : null}
 
@@ -254,7 +248,7 @@ export function PlavoCanvasStage({
             100%
           </span>
           <span className='inline-flex items-center gap-1 rounded-md bg-[#004BFF] px-2.5 py-0.5 font-medium text-white'>
-            <Play className='size-3 fill-current' />
+            <Sliders className='size-3' aria-hidden />
             运行
           </span>
         </div>
@@ -364,7 +358,10 @@ export function PlavoCanvasStage({
                       <img
                         src={node.image}
                         alt={node.title}
-                        loading='lazy'
+                        loading={node.kind === 'character' ? 'eager' : 'lazy'}
+                        fetchPriority={
+                          node.kind === 'character' ? 'high' : 'auto'
+                        }
                         className='h-full w-full object-cover'
                       />
                     </div>

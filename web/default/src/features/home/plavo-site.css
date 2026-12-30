@@ -453,6 +453,7 @@ For commercial licensing, please contact support@quantumnous.com
   margin-top: 0.55rem;
   color: var(--plavo-text-muted);
   font-size: 0.92rem;
+  text-wrap: balance;
 }
 
 .plavo-site .plavo-dl__grid {
@@ -683,14 +684,10 @@ For commercial licensing, please contact support@quantumnous.com
   color: #ffffff;
 }
 
-.plavo-site button,
-.plavo-site a {
-  outline: none;
-}
-
-.plavo-site button:focus-visible,
-.plavo-site a:focus-visible {
-  box-shadow: 0 0 0 2px rgba(0, 210, 255, 0.45);
+.plavo-site :is(button, a):focus-visible,
+.plavo-modal :is(button, a):focus-visible {
+  outline: 2px solid #00d2ff;
+  outline-offset: 2px;
 }
 
 /* --- Workflow Horizontal Tabs & Unified Full-Width Stage --- */
@@ -699,16 +696,12 @@ For commercial licensing, please contact support@quantumnous.com
   align-items: center;
   gap: 0.25rem;
   max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
+  justify-content: center;
+  flex-wrap: wrap;
   padding: 0.25rem;
   border-radius: 14px;
   background: #0c0e14;
   border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.plavo-tabs::-webkit-scrollbar {
-  display: none;
 }
 
 .plavo-tab {
@@ -728,18 +721,31 @@ For commercial licensing, please contact support@quantumnous.com
     background-color 150ms ease;
 }
 
+@media (max-width: 639px) {
+  .plavo-tabs {
+    width: 100%;
+  }
+
+  .plavo-tab {
+    flex: 1 0 calc((100% - 0.5rem) / 3);
+    min-height: 44px;
+    padding-inline: 0.125rem;
+    font-size: 0.8125rem;
+  }
+}
+
 .plavo-tab:hover {
   color: #f5f7fa;
   background: rgba(255, 255, 255, 0.04);
 }
 
-.plavo-tab.is-active {
+.plavo-tab[aria-selected='true'] {
   color: #ffffff;
   background: #151a26;
   border-color: rgba(255, 255, 255, 0.08);
 }
 
-.plavo-tab.is-active::before {
+.plavo-tab[aria-selected='true']::before {
   content: '';
   position: absolute;
   top: -1px;
@@ -780,20 +786,33 @@ For commercial licensing, please contact support@quantumnous.com
   z-index: 60;
   background: rgba(4, 5, 8, 0.82);
   backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
 }
 
 .plavo-modal {
-  width: min(100%, 680px);
-  max-height: 88vh;
+  position: fixed;
+  z-index: 61;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(100% - 2rem, 680px);
+  max-height: calc(100dvh - 2rem);
+  overscroll-behavior: contain;
   overflow-y: auto;
   border-radius: 20px;
   background: #101218;
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 28px 80px rgba(0, 0, 0, 0.78);
-  padding: 1.5rem;
+  padding: clamp(1rem, 4vw, 1.5rem);
   color: #f5f7fa;
+}
+
+.plavo-modal .plavo-btn,
+.plavo-header__actions .plavo-btn {
+  white-space: normal;
+  text-align: center;
+  line-height: 1.4;
+}
+
+.plavo-modal .plavo-btn {
+  min-height: 44px;
 }
