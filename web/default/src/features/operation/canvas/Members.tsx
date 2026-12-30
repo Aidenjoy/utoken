@@ -14,6 +14,9 @@ import { OperationRows } from '../OperationDialog'
 import { amount } from './labels'
 import { RecordDialog, RecordTable } from './RecordTable'
 
+// 暂时隐藏后台开通会员和积分充值入口，会员升级仍按原权限展示。
+const showJoinAndTopUp = false
+
 type User = { user_id: number; username: string }
 type Member = User & {
   can_upgrade: boolean
@@ -106,7 +109,7 @@ function Snapshot({ member: m }: { member: CanvasMembership }) {
   )
 }
 
-// 会员列表提供会籍查询和按权限开通、升级的入口，账号删除由用户管理处理。
+// 会员列表提供会籍查询和按权限升级的入口，账号删除由用户管理处理。
 export function Members(props: { uid: number; writable: boolean }) {
   const { t } = useTranslation()
   const { cycles, status } = useMembershipLabels()
@@ -168,20 +171,21 @@ export function Members(props: { uid: number; writable: boolean }) {
                 <Button variant='outline' onClick={() => show(r)}>
                   {t('Membership changes')}
                 </Button>
-                {props.writable && (
-                  <Button
-                    variant='ghost'
-                    disabled={
-                      r.membership.status === 'expired' ||
-                      (r.membership.status === 'active' && !r.can_upgrade)
-                    }
-                    onClick={() => buy(r)}
-                  >
-                    {r.membership.status === 'none'
-                      ? t('Join membership')
-                      : events.upgrade}
-                  </Button>
-                )}
+                {props.writable &&
+                  (r.membership.status !== 'none' || showJoinAndTopUp) && (
+                    <Button
+                      variant='ghost'
+                      disabled={
+                        r.membership.status === 'expired' ||
+                        (r.membership.status === 'active' && !r.can_upgrade)
+                      }
+                      onClick={() => buy(r)}
+                    >
+                      {r.membership.status === 'none'
+                        ? t('Join membership')
+                        : events.upgrade}
+                    </Button>
+                  )}
               </div>
             ),
           ],
@@ -305,7 +309,7 @@ export function Customers(props: { uid: number; writable: boolean }) {
             t('Actions'),
             (r) => (
               <div className='flex flex-wrap gap-2'>
-                {props.writable && (
+                {props.writable && showJoinAndTopUp && (
                   <Button variant='outline' onClick={() => buy(r)}>
                     {t('Recharge points')}
                   </Button>

@@ -314,25 +314,32 @@ module.exports = async function verifyProducts(page, origin, snap) {
     await manage('members')
     const member = row('qa_member')
     const admin = row('qa_admin')
-    await button('开通会员', admin).click()
-    for (const cycle of ['包季', '包月', '包年']) {
-      await button(cycle, dialog).click()
-      assert.equal(await dialog.getByRole('article').count(), 5)
-      assert.equal(
-        await dialog
-          .getByRole('article')
-          .filter({ hasText: /QA 年度|QA 季度|新档位/ })
-          .count(),
-        0
+    // 后台暂时隐藏开通和充值，入口恢复后继续核对代购报价。
+    const expectJoinAndTopUp = false
+    await admin.waitFor()
+    if (expectJoinAndTopUp) {
+      await button('开通会员', admin).click()
+      for (const cycle of ['包季', '包月', '包年']) {
+        await button(cycle, dialog).click()
+        assert.equal(await dialog.getByRole('article').count(), 5)
+        assert.equal(
+          await dialog
+            .getByRole('article')
+            .filter({ hasText: /QA 年度|QA 季度|新档位/ })
+            .count(),
+          0
+        )
+      }
+      await verifyQuote(
+        'qa_admin',
+        '标准版',
+        56900,
+        ['包年', '¥569.00', '1,500', '18,000'],
+        'admin-join'
       )
+    } else {
+      assert.equal(await button('开通会员', admin).count(), 0)
     }
-    await verifyQuote(
-      'qa_admin',
-      '标准版',
-      56900,
-      ['包年', '¥569.00', '1,500', '18,000'],
-      'admin-join'
-    )
     // 全量脚本在进入 Chrome 前已将 qa_member 升为进阶版；空白预览库没有购买记录。
     const upgrade = button('升级会员', member)
     const active = (await upgrade.count()) === 1
@@ -403,17 +410,21 @@ module.exports = async function verifyProducts(page, origin, snap) {
     }
     await snap('admin-purchases')
     await close()
-    await button('积分充值', member).click()
-    await dialog.getByRole('article').first().waitFor()
-    assert.equal(await dialog.getByRole('article').count(), 6)
-    assert.equal(await dialog.getByText('QA 充值').count(), 0)
-    await verifyQuote(
-      'qa_member',
-      '轻量尝鲜',
-      49900,
-      ['7,500', '3,750', '11,250', '499.00'],
-      'admin-recharge'
-    )
+    if (expectJoinAndTopUp) {
+      await button('积分充值', member).click()
+      await dialog.getByRole('article').first().waitFor()
+      assert.equal(await dialog.getByRole('article').count(), 6)
+      assert.equal(await dialog.getByText('QA 充值').count(), 0)
+      await verifyQuote(
+        'qa_member',
+        '轻量尝鲜',
+        49900,
+        ['7,500', '3,750', '11,250', '499.00'],
+        'admin-recharge'
+      )
+    } else {
+      assert.equal(await button('积分充值', member).count(), 0)
+    }
     assert.equal(attempted, 0)
   } finally {
     await page.unroute(orders, stop)
