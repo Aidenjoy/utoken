@@ -18,7 +18,7 @@ func CanvasUsageLogs(c *gin.Context) {
 		canvasError(c, model.ErrPointInput)
 		return
 	}
-	page, err := model.ListCanvasUsage(c.Request.Context(), q)
+	page, err := model.ListCanvasUsageReport(c.Request.Context(), q)
 	if err != nil {
 		canvasError(c, err)
 		return

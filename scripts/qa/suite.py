@@ -230,7 +230,8 @@ class Integration:
         debit = flows["items"][0]
         assert debit["request_id"] == self.image_id and not debit["task_id"]
         assert int(debit["points"]) == -int(row["points"])
-        assert row["points"]=="7" and row["due"]=="0.23000000" and row["paid"]=="0.22400000",row
+        assert "due" not in row and all("due" not in part for part in row["details"]), row
+        assert row["points"]=="7" and row["paid"]=="0.22400000",row
         assert row["channel_paid"]=="0.01000000" and row["profit"]=="-0.01000000",row
         request(self.one,ADMIN+"usage",method="DELETE",cookie=self.admin,status=(404,405))
         request(self.two,ADMIN+"usage?page_size=400",cookie=self.admin,status=(400,))
@@ -291,7 +292,7 @@ class Integration:
         assert rows["total"] == 1, rows
         log = rows["items"][0]
         assert not log["task_id"] and log["request_id"] == task, log
-        assert log["due"] == "0.01200000" and log["prepaid"] == "0.03676800" and log["points"] == "1", log
+        assert "due" not in log and log["prepaid"] == "0.03676800" and log["points"] == "1", log
 
     def start_video(self,key):
         res,_=request(self.one,"/v1/video/generations",token=True,body=VIDEO,key=key)
@@ -494,7 +495,8 @@ class Integration:
         for host in (self.one, self.two):
             request(host, "/v1/tasks/" + task, token=True)
         logs = api(self.two, ADMIN + "usage?task_id=" + task, self.admin)
-        assert logs["total"] == 1 and logs["items"][0]["due"] == "3.00000000"
+        assert logs["total"] == 1 and "due" not in logs["items"][0]
+        assert logs["items"][0]["prepaid"] == "3.00000000"
         # 步骤3：逐张结果格式无效只保留预扣。同键重放不再派发，也不写成功或退款日志。
         image_path = "/v1/images/generations"
         default_result = self.mock.image_result

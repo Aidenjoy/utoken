@@ -54,7 +54,7 @@ type CanvasUsageView struct {
 	Prices      []CanvasPrice   `json:"prices"`
 	Multiplier  string          `json:"multiplier"`
 	Prepaid     string          `json:"prepaid"`
-	Due         string          `json:"due"`
+	Due         string          `json:"due,omitempty"`
 	Paid        string          `json:"paid"`
 	Points      int64           `json:"points,string"`
 	PointSource string          `json:"point_source"`
@@ -370,6 +370,19 @@ func (q CanvasAdminFilter) Valid() bool {
 type CanvasAdminPage[T any] struct {
 	Items []T   `json:"items"`
 	Total int64 `json:"total"`
+}
+
+// ListCanvasUsageReport 后台列表和导出均隐藏应付金额，保留账本中的原始结算快照。
+func ListCanvasUsageReport(ctx context.Context, q CanvasAdminFilter) (CanvasAdminPage[CanvasUsageView], error) {
+	page, err := ListCanvasUsage(ctx, q)
+	for i := range page.Items {
+		item := &page.Items[i]
+		item.Due = ""
+		for j := range item.Details {
+			item.Details[j].Due = ""
+		}
+	}
+	return page, err
 }
 
 // ListCanvasUsage 按后台条件分页查询，导出时按主键分批读取。旧快照仅在返回时补齐来源。

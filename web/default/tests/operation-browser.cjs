@@ -25,10 +25,16 @@ module.exports = async function verifyCanvasManagement(page, origin, snap) {
     .getByRole('row')
     .filter({ hasText: 'doubao-seedream-5-5' })
     .filter({ hasText: '¥0.22400000' })
+  await image.last().waitFor()
+  assert.equal(
+    await page.getByRole('columnheader', { name: /应付金额/ }).count(),
+    0
+  )
   await image.last().getByRole('button', { name: '详情' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByText('¥0.23000000', { exact: true }).first().waitFor()
   await dialog.getByText('¥0.22400000', { exact: true }).first().waitFor()
+  assert.equal(await dialog.getByText(/应付金额/).count(), 0)
   await snap('usage-detail')
 
   await manage('accounts')

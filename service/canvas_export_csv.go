@@ -31,7 +31,7 @@ var canvasCSVHeaders = map[string][]string{
 		"剩余积分", "类别余额", "积分单价（元）", "批次应付（元）", "批次实付（元）", "到期时间", "上游请求ID", "任务ID",
 	},
 	"usage": {
-		"日志ID", "时间", "用户名", "模型", "规格", "倍率", "类型", "状态", "积分来源", "预扣金额（元）", "应付金额（元）",
+		"日志ID", "时间", "用户名", "模型", "规格", "倍率", "类型", "状态", "积分来源", "预扣金额（元）",
 		"实付金额（元）", "实付积分", "未收金额（元）", "渠道实收（元）", "利润（元）", "上游请求ID", "任务ID", "实际用量", "锁定基准价", "批次明细",
 	},
 }
@@ -154,7 +154,7 @@ func writeCanvasCSV(ctx context.Context, out io.Writer, task *model.CanvasExport
 				}
 			}
 		case "usage":
-			page, err := model.ListCanvasUsage(ctx, q)
+			page, err := model.ListCanvasUsageReport(ctx, q)
 			if err != nil {
 				return 0, err
 			}
@@ -168,7 +168,7 @@ func writeCanvasCSV(ctx context.Context, out io.Writer, task *model.CanvasExport
 					kind = "退款"
 				}
 				row := []string{csvID(r.ID), csvTime(r.Time), r.Username, r.Model, r.Spec, r.Multiplier, kind, canvasCSVLabels[r.Status],
-					canvasCSVLabels[r.PointSource], r.Prepaid, r.Due, r.Paid, csvValue(&r.Points), r.Unpaid, csvValue(r.ChannelPaid), csvValue(r.Profit), csvID(r.RequestID), csvID(r.TaskID)}
+					canvasCSVLabels[r.PointSource], r.Prepaid, r.Paid, csvValue(&r.Points), r.Unpaid, csvValue(r.ChannelPaid), csvValue(r.Profit), csvID(r.RequestID), csvID(r.TaskID)}
 				for _, detail := range []any{r.Usage, r.Prices, r.Details} {
 					raw, err := common.Marshal(detail)
 					if err != nil {

@@ -206,7 +206,7 @@ type CanvasPortion struct {
 	Points      int64  `json:"points,string"`
 	UnitPrice   string `json:"unit_price"`
 	ExpiresAt   int64  `json:"expires_at"`
-	Due         string `json:"due"`
+	Due         string `json:"due,omitempty"`
 	Paid        string `json:"paid"`
 }
 

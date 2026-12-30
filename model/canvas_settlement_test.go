@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,6 +38,16 @@ func TestCanvasSupplementLedger(t *testing.T) {
 	q.Status, q.Type, q.Model = "success", "consume", "wan3"
 	q.TaskID, q.RequestID = r.PublicID(), r.PublicID()
 	q.From, q.Until = now.Unix()-1, now.Unix()+1
+	report, err := ListCanvasUsageReport(ctx, q)
+	require.NoError(t, err)
+	require.Len(t, report.Items, 1)
+	raw, err := common.Marshal(report)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"due":`)
+	assert.Contains(t, string(raw), `"paid":"1.00000000"`)
+	require.Len(t, report.Items[0].Details, 1)
+	assert.Equal(t, "1.00000000", report.Items[0].Details[0].Paid)
+
 	logs, err := ListCanvasUsage(ctx, q)
 	require.NoError(t, err)
 	require.Len(t, logs.Items, 1)

@@ -30,10 +30,10 @@ type Batch = {
   points: string
   unit_price: string
   expires_at: number
-  due: string
   paid: string
 }
 type Entry = Batch & {
+  due: string
   id: string
   username: string
   source: string
@@ -69,7 +69,6 @@ type Log = {
   prices: Price[]
   multiplier: string
   prepaid: string
-  due: string
   paid: string
   points: string
   unpaid: string
@@ -188,7 +187,6 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
           [t('Type'), (r) => types[r.type]],
           [t('Status'), (r) => states[r.status]],
           [t('Point source'), (r) => origins[r.point_source] ?? '—'],
-          [t('Amount due'), (r) => amount(r.due)],
           [t('Amount paid'), (r) => amount(r.paid)],
           [t('Points paid'), (r) => formatPoints(r.points)],
           [t('Channel charge'), (r) => amount(r.channel_paid)],
@@ -237,7 +235,6 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
             <OperationRows
               rows={[
                 { label: t('Prepaid amount'), value: amount(row.prepaid) },
-                { label: t('Amount due'), value: amount(row.due) },
                 { label: t('Amount paid'), value: amount(row.paid) },
                 { label: t('Points paid'), value: formatPoints(row.points) },
                 { label: t('Uncollected amount'), value: amount(row.unpaid) },
@@ -274,7 +271,6 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
               [t('Points'), (r) => formatPoints(r.points)],
               [t('Unit price'), (r) => amount(r.unit_price)],
               [t('Expires at'), (r) => batchExpiry(r, t('Ops permanent'))],
-              [t('Batch amount due'), (r) => amount(r.due)],
               [t('Batch amount paid'), (r) => amount(r.paid)],
             ]}
           />
