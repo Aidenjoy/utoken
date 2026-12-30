@@ -211,9 +211,7 @@ export function ChannelUpstreamDiscounts() {
   if (!validId) {
     return (
       <SectionPageLayout>
-        <SectionPageLayout.Title>
-          {t('Channel Discounts')}
-        </SectionPageLayout.Title>
+        <SectionPageLayout.Title>{t('Channel Funds')}</SectionPageLayout.Title>
         <SectionPageLayout.Actions>{backToList}</SectionPageLayout.Actions>
         <SectionPageLayout.Content>
           <p className='text-muted-foreground text-sm'>
@@ -228,8 +226,8 @@ export function ChannelUpstreamDiscounts() {
     <SectionPageLayout>
       <SectionPageLayout.Title>
         {data
-          ? `${t('Channel Discounts')} · ${data.channel_name}`
-          : t('Channel Discounts')}
+          ? `${t('Channel Funds')} · ${data.channel_name}`
+          : t('Channel Funds')}
       </SectionPageLayout.Title>
       <SectionPageLayout.Actions>{backToList}</SectionPageLayout.Actions>
       <SectionPageLayout.Content>

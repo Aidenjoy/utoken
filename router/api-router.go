@@ -553,6 +553,21 @@ func SetApiRouter(router *gin.Engine) {
 			channelDiscountRoute.POST("/recalculate/control", controller.ControlChannelDiscountRecalc)
 		}
 
+		// 上游充值管理：记录给渠道充值的金额流水，仅作档案，不参与任何计费。
+		// 与渠道资金菜单同权限；无斜杠路径与有斜杠路径同时注册，避免尾斜杠重定向。
+		channelTopupRoute := apiRouter.Group("/channel-topups")
+		channelTopupRoute.Use(middleware.AdminAuth(), middleware.RequirePermission(authz.MenuUpstreamDiscounts))
+		{
+			channelTopupRoute.GET("", controller.GetChannelTopups)
+			channelTopupRoute.GET("/", controller.GetChannelTopups)
+			channelTopupRoute.GET("/summary", controller.GetChannelTopupSummary)
+			channelTopupRoute.POST("", controller.CreateChannelTopup)
+			channelTopupRoute.POST("/", controller.CreateChannelTopup)
+			channelTopupRoute.PUT("", controller.UpdateChannelTopup)
+			channelTopupRoute.PUT("/", controller.UpdateChannelTopup)
+			channelTopupRoute.DELETE("/:id", controller.DeleteChannelTopup)
+		}
+
 		// 日志异步导出：使用日志/任务日志按筛选生成 CSV，导出任务抽屉
 		// 排队/进度/下载（24h 有效）/重试/删除。权限跟随对应日志菜单。
 		logExportRoute := apiRouter.Group("/log-export")

@@ -35,8 +35,12 @@ import {
 import type { Channel } from '@/features/channels/types'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { formatQuotaWithCurrency } from '@/lib/currency'
 
-import { getUpstreamDiscountsStatus } from '../api'
+import { getChannelTopupSummary, getUpstreamDiscountsStatus } from '../api'
+import { TOPUP_AMOUNT_FORMAT } from '../lib'
+import type { ChannelTopupSummary } from '../types'
+import { ChannelTopupsDialog } from './channel-topups-dialog'
 import { UpstreamDiscountHoverCard } from './upstream-discount-hover-card'
 
 const route = getRouteApi('/_authenticated/upstream-discounts/')
@@ -44,13 +48,15 @@ const route = getRouteApi('/_authenticated/upstream-discounts/')
 // 客户端过滤后再分页，保证计数与翻页一致。
 const CLIENT_FILTER_FETCH_SIZE = 100
 
-// 渠道折扣列表：复用渠道列表接口（MaskedJSON 掩码保证折扣列不外泄），
+// 渠道资金列表：复用渠道列表接口（MaskedJSON 掩码保证折扣列不外泄），
 // 配置状态走专用 status 接口打「已配置/未配置」标签，
-// 行内「配置」进入单渠道页（渠道优惠 + 模型折扣编辑，重算入口在页内）。
+// 行内「配置」进入单渠道页（渠道优惠 + 模型折扣编辑，重算入口在页内），
+// 行内「充值记录」打开该渠道的上游充值档案（仅记录，不参与计费）。
 export function UpstreamDiscountsTable() {
   const { t } = useTranslation()
   const navigate = route.useNavigate()
   const isMobile = useMediaQuery('(max-width: 640px)')
+  const [topupChannel, setTopupChannel] = useState<Channel | null>(null)
 
   const {
     globalFilter,
@@ -158,6 +164,25 @@ export function UpstreamDiscountsTable() {
     () => (discountStatus ? new Set(discountStatus.trial) : null),
     [discountStatus]
   )
+
+  // 上游充值累计：仅渠道 id → 金额合计 / 笔数，不含任何计费口径。
+  const { data: topupSummary } = useQuery({
+    queryKey: ['channel-topups-summary'],
+    queryFn: async () => {
+      const result = await getChannelTopupSummary()
+      if (!result.success) {
+        throw new Error(result.message || t('Failed to load top-up records'))
+      }
+      return result.data ?? []
+    },
+  })
+  const topupSummaryMap = useMemo(() => {
+    const map = new Map<number, ChannelTopupSummary>()
+    for (const summary of topupSummary ?? []) {
+      map.set(summary.channel_id, summary)
+    }
+    return map
+  }, [topupSummary])
 
   // 客户端应用类别 / 隐藏禁用过滤，再按当前页切片。
   const filteredItems = useMemo(() => {
@@ -293,23 +318,53 @@ export function UpstreamDiscountsTable() {
       size: 110,
     },
     {
+      id: 'total_topups',
+      header: t('Total Top-ups'),
+      cell: ({ row }) => {
+        const summary = topupSummaryMap.get(row.original.id)
+        if (!summary) {
+          return <span className='text-muted-foreground text-xs'>-</span>
+        }
+        return (
+          <div className='flex flex-col gap-0.5'>
+            <span className='font-mono text-xs tabular-nums'>
+              {formatQuotaWithCurrency(summary.total_quota, TOPUP_AMOUNT_FORMAT)}
+            </span>
+            <span className='text-muted-foreground/60 text-xs'>
+              {summary.count}
+            </span>
+          </div>
+        )
+      },
+      size: 120,
+    },
+    {
       id: 'actions',
       header: t('Actions'),
       cell: ({ row }) => (
-        <Button
-          variant='outline'
-          size='sm'
-          onClick={() =>
-            void navigate({
-              to: '/upstream-discounts/$channelId',
-              params: { channelId: String(row.original.id) },
-            })
-          }
-        >
-          {t('Configure')}
-        </Button>
+        <div className='flex flex-wrap items-center gap-1'>
+          <Button
+            variant='outline'
+            size='sm'
+            onClick={() =>
+              void navigate({
+                to: '/upstream-discounts/$channelId',
+                params: { channelId: String(row.original.id) },
+              })
+            }
+          >
+            {t('Configure')}
+          </Button>
+          <Button
+            variant='outline'
+            size='sm'
+            onClick={() => setTopupChannel(row.original)}
+          >
+            {t('Top-up Records')}
+          </Button>
+        </div>
       ),
-      size: 100,
+      size: 200,
     },
   ]
 
@@ -327,52 +382,64 @@ export function UpstreamDiscountsTable() {
   })
 
   return (
-    <DataTablePage
-      table={table}
-      columns={columns}
-      isLoading={isLoading}
-      isFetching={isFetching}
-      emptyTitle={t('No Channels Found')}
-      emptyDescription={t(
-        'Channel discounts are configured per channel. Create a channel first.'
+    <>
+      <DataTablePage
+        table={table}
+        columns={columns}
+        isLoading={isLoading}
+        isFetching={isFetching}
+        emptyTitle={t('No Channels Found')}
+        emptyDescription={t(
+          'Channel discounts are configured per channel. Create a channel first.'
+        )}
+        skeletonKeyPrefix='upstream-discounts-skeleton'
+        applyHeaderSize
+        toolbarProps={{
+          searchPlaceholder: t('Search channels...'),
+          afterFilters: (
+            <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
+              <label className='text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none'>
+                <Checkbox
+                  checked={kindFilters.includes('llm')}
+                  onCheckedChange={(v) => toggleKind('llm', v === true)}
+                />
+                {t('Language Model')}
+              </label>
+              <label className='text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none'>
+                <Checkbox
+                  checked={kindFilters.includes('image')}
+                  onCheckedChange={(v) => toggleKind('image', v === true)}
+                />
+                {t('Image Model')}
+              </label>
+              <label className='text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none'>
+                <Checkbox
+                  checked={kindFilters.includes('video')}
+                  onCheckedChange={(v) => toggleKind('video', v === true)}
+                />
+                {t('Video Model')}
+              </label>
+              <label className='text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none'>
+                <Checkbox
+                  checked={hideDisabled}
+                  onCheckedChange={(v) => setHideDisabled(v === true)}
+                />
+                {t('Hide Disabled')}
+              </label>
+            </div>
+          ),
+        }}
+      />
+      {topupChannel && (
+        <ChannelTopupsDialog
+          channelId={topupChannel.id}
+          channelName={topupChannel.name}
+          open={topupChannel !== null}
+          onOpenChange={(open) => {
+            if (!open) setTopupChannel(null)
+          }}
+        />
       )}
-      skeletonKeyPrefix='upstream-discounts-skeleton'
-      applyHeaderSize
-      toolbarProps={{
-        searchPlaceholder: t('Search channels...'),
-        afterFilters: (
-          <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
-            <label className='text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none'>
-              <Checkbox
-                checked={kindFilters.includes('llm')}
-                onCheckedChange={(v) => toggleKind('llm', v === true)}
-              />
-              {t('Language Model')}
-            </label>
-            <label className='text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none'>
-              <Checkbox
-                checked={kindFilters.includes('image')}
-                onCheckedChange={(v) => toggleKind('image', v === true)}
-              />
-              {t('Image Model')}
-            </label>
-            <label className='text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none'>
-              <Checkbox
-                checked={kindFilters.includes('video')}
-                onCheckedChange={(v) => toggleKind('video', v === true)}
-              />
-              {t('Video Model')}
-            </label>
-            <label className='text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none'>
-              <Checkbox
-                checked={hideDisabled}
-                onCheckedChange={(v) => setHideDisabled(v === true)}
-              />
-              {t('Hide Disabled')}
-            </label>
-          </div>
-        ),
-      }}
-    />
+    </>
   )
 }

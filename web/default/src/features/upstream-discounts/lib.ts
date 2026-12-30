@@ -133,6 +133,37 @@ export function offerWindowInputError(
   return null
 }
 
+/**
+ * 充值金额输入校验：必填、大于 0、最多两位小数、不超上限。
+ * 返回 i18n 键（英文源串），null = 合法。与后端口径一致。
+ */
+export function topupAmountInputError(amountText: string): string | null {
+  const text = amountText.trim()
+  const value = Number(text)
+  if (text === '' || !Number.isFinite(value) || value === 0) {
+    return 'Amount is required and cannot be zero'
+  }
+  if (value < 0) return 'Amount must be greater than zero'
+  // 两位小数判定用 toFixed 往返，避免大额数值乘 100 后的浮点尾差误报。
+  if (Number(value.toFixed(2)) !== value) {
+    return 'Amount can have at most two decimals'
+  }
+  if (value > 1e9) return 'Amount exceeds the limit'
+  return null
+}
+
+/** 充值时间输入校验：必填。返回 i18n 键（英文源串），null = 合法。 */
+export function topupTimeInputError(toppedUpAt: number): string | null {
+  return toppedUpAt > 0 ? null : 'Top-up time is required'
+}
+
+/** 充值金额展示口径：固定两位小数、不缩写（配合 formatQuotaWithCurrency 使用）。 */
+export const TOPUP_AMOUNT_FORMAT = {
+  fixedDecimals: true,
+  abbreviate: false,
+  digitsSmall: 2,
+} as const
+
 // ============================================================================
 // 渠道重算任务：轮询节奏 / 展示状态 / 单次错误提示（纯函数，便于单测）
 // ============================================================================

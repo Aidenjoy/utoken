@@ -374,6 +374,7 @@ func migrateDB() error {
 		&UpstreamGraduationRecord{},
 		&UpstreamAdjustmentRecord{},
 		&ChannelDiscountRecord{},
+		&ChannelTopup{},
 	)
 	if err != nil {
 		return err

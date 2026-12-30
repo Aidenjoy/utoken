@@ -26,9 +26,7 @@ export function UpstreamDiscounts() {
   const { t } = useTranslation()
   return (
     <SectionPageLayout fixedContent>
-      <SectionPageLayout.Title>
-        {t('Channel Discounts')}
-      </SectionPageLayout.Title>
+      <SectionPageLayout.Title>{t('Channel Funds')}</SectionPageLayout.Title>
       <SectionPageLayout.Content>
         <UpstreamDiscountsTable />
       </SectionPageLayout.Content>

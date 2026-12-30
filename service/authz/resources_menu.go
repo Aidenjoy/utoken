@@ -179,9 +179,9 @@ func init() {
 			},
 			{
 				Action: ActionMenuUpstreamDiscounts,
-				// 标签与侧栏菜单「Channel Discounts（渠道折扣）」同名，避免同一页面两处叫法不一致。
-				LabelKey:       "Channel Discounts",
-				DescriptionKey: "Open Channel Discounts and set per-channel, per-model purchase discounts used to snapshot upstream costs.",
+				// 标签与侧栏菜单「Channel Funds（渠道资金）」同名，避免同一页面两处叫法不一致。
+				LabelKey:       "Channel Funds",
+				DescriptionKey: "Open Channel Funds to manage per-channel purchase discounts, offer records, and upstream top-up records.",
 				DefaultRoles:   []string{BuiltInRoleAdmin},
 			},
 			{

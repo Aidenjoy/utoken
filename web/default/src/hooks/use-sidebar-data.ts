@@ -465,13 +465,13 @@ export function useSidebarData(): SidebarData {
           requiredRole: ROLE.ADMIN,
         },
         {
-          title: t('Channel Discounts'),
+          title: t('Channel Funds'),
           url: '/upstream-discounts',
           icon: BadgePercent,
           requiredRole: ROLE.ADMIN,
         },
         {
-          // 与渠道折扣共用菜单权限。
+          // 与渠道资金共用菜单权限。
           title: t('Holiday Maintenance'),
           url: '/upstream-discounts/holidays',
           icon: CalendarDays,

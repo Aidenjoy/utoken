@@ -27,7 +27,12 @@ import type {
   ChannelRecalcJobsResponse,
   ChannelRecalcStartInput,
   ChannelRecalcTaskResponse,
+  ChannelTopupCreateInput,
+  ChannelTopupMutationResponse,
+  ChannelTopupSummaryResponse,
+  ChannelTopupUpdateInput,
   GetChannelDiscountsResponse,
+  GetChannelTopupsResponse,
   GetUpstreamDiscountsResponse,
   GetUpstreamHolidaysResponse,
   ImportUpstreamHolidaysResponse,
@@ -163,5 +168,44 @@ export async function controlChannelDiscountRecalc(
     input,
     { skipBusinessError: true, skipErrorHandler: true }
   )
+  return res.data
+}
+
+// ============================================================================
+// 上游充值记录（仅档案，不参与计费）
+// ============================================================================
+
+export async function getChannelTopups(
+  channelId: number
+): Promise<GetChannelTopupsResponse> {
+  const res = await api.get('/api/channel-topups', {
+    params: { channel_id: channelId },
+  })
+  return res.data
+}
+
+export async function getChannelTopupSummary(): Promise<ChannelTopupSummaryResponse> {
+  const res = await api.get('/api/channel-topups/summary')
+  return res.data
+}
+
+export async function createChannelTopup(
+  input: ChannelTopupCreateInput
+): Promise<ChannelTopupMutationResponse> {
+  const res = await api.post('/api/channel-topups', input)
+  return res.data
+}
+
+export async function updateChannelTopup(
+  input: ChannelTopupUpdateInput
+): Promise<ChannelTopupMutationResponse> {
+  const res = await api.put('/api/channel-topups', input)
+  return res.data
+}
+
+export async function deleteChannelTopup(
+  id: number
+): Promise<ChannelTopupMutationResponse> {
+  const res = await api.delete(`/api/channel-topups/${id}`)
   return res.data
 }

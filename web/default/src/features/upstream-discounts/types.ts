@@ -302,3 +302,65 @@ export interface ChannelRecalcJobsResponse {
   message?: string
   data?: ChannelRecalcTask[]
 }
+
+// ============================================================================
+// 上游充值记录：运营者给渠道充值的金额流水，仅作档案，不参与任何计费
+// ============================================================================
+
+export interface ChannelTopup {
+  id: number
+  channel_id: number
+  amount_quota: number
+  topped_up_at: number
+  note: string
+  operator_id: number
+  operator_name: string
+  created_at: number
+  updated_at: number
+}
+
+export interface ChannelTopupsData {
+  channel_id: number
+  channel_name: string
+  records: ChannelTopup[]
+  total_quota: number
+  count: number
+}
+
+export interface GetChannelTopupsResponse {
+  success: boolean
+  message?: string
+  data?: ChannelTopupsData
+}
+
+export interface ChannelTopupSummary {
+  channel_id: number
+  total_quota: number
+  count: number
+}
+
+export interface ChannelTopupSummaryResponse {
+  success: boolean
+  message?: string
+  data?: ChannelTopupSummary[]
+}
+
+export interface ChannelTopupCreateInput {
+  channel_id: number
+  // 站点展示币种金额，最多两位小数；后端按当前汇率换算 quota。
+  amount: number
+  topped_up_at: number
+  note?: string
+}
+
+export interface ChannelTopupUpdateInput {
+  id: number
+  amount: number
+  topped_up_at: number
+  note?: string
+}
+
+export interface ChannelTopupMutationResponse {
+  success: boolean
+  message?: string
+}
