@@ -54,7 +54,8 @@ func SetVideoRouter(router *gin.Engine) {
 	// can point their base_url at this server and keep the exact same paths.
 	arkNativeRouter := router.Group("/api/v3")
 	arkNativeRouter.Use(middleware.RouteTag("relay"))
-	arkNativeRouter.Use(middleware.TokenAuth(), middleware.Distribute())
+	// 限流挂在 TokenAuth 之后（按令牌维度计数），Distribute 之前（被拒请求不占用渠道选择）。
+	arkNativeRouter.Use(middleware.TokenAuth(), middleware.ArkVideoRateLimit(), middleware.Distribute())
 	{
 		arkNativeRouter.POST("/contents/generations/tasks", controller.RelayTask)
 		arkNativeRouter.GET("/contents/generations/tasks", controller.ArkVideoTaskList)

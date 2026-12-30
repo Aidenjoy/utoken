@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
@@ -93,6 +95,95 @@ type arkIdReq struct {
 	ProjectName *string `json:"ProjectName,omitempty"`
 }
 
+// ---- 入参校验（把上游的 400/413 语义前移到网关）----
+
+// 各文本字段的字符数上限。名称与 ID 远小于本地 varchar(191)，URL 取通用上限。
+const (
+	arkMaxNameRunes        = 128
+	arkMaxDescriptionRunes = 1024
+	arkMaxURLRunes         = 2048
+	arkMaxIDRunes          = 128
+	arkMaxProjectNameRunes = 64
+	arkMaxGroupTypeRunes   = 32
+	arkMaxStatusRunes      = 32
+	arkMaxNextTokenRunes   = 512
+)
+
+// arkCheckText 校验单行文本字段的长度与字符集；空值交给各接口自己的必填/默认逻辑。
+func arkCheckText(field, value string, maxRunes int) error {
+	return arkCheckTextValue(field, value, maxRunes, false)
+}
+
+// arkCheckTextBlock 同 arkCheckText，但允许换行与制表符（Description 这类多行文本）。
+func arkCheckTextBlock(field, value string, maxRunes int) error {
+	return arkCheckTextValue(field, value, maxRunes, true)
+}
+
+// arkCheckTextValue 把超长、控制字符、双向控制符与非法 Unicode 拦在网关。上游对这类输入
+// 回 400/413，若不拦就会以 502 UpstreamError 暴露，下游会把「请求本身不合法」当成网关故障。
+func arkCheckTextValue(field, value string, maxRunes int, allowLineBreaks bool) error {
+	if value == "" {
+		return nil
+	}
+	if n := utf8.RuneCountInString(value); n > maxRunes {
+		return fmt.Errorf("%s must be at most %d characters", field, maxRunes)
+	}
+	for _, r := range value {
+		switch {
+		case r == utf8.RuneError:
+			return fmt.Errorf("%s contains invalid Unicode", field)
+		case r == '\t' || r == '\n' || r == '\r':
+			if !allowLineBreaks {
+				return fmt.Errorf("%s must not contain line breaks", field)
+			}
+		case unicode.IsControl(r):
+			return fmt.Errorf("%s must not contain control characters", field)
+		case r >= '\u202a' && r <= '\u202e', r >= '\u2066' && r <= '\u2069', r == '\u200e', r == '\u200f':
+			return fmt.Errorf("%s must not contain bidirectional control characters", field)
+		}
+	}
+	return nil
+}
+
+func (r *arkCreateAssetGroupReq) validate() error {
+	if err := arkCheckText("Name", arkDeref(r.Name), arkMaxNameRunes); err != nil {
+		return err
+	}
+	if err := arkCheckTextBlock("Description", arkDeref(r.Description), arkMaxDescriptionRunes); err != nil {
+		return err
+	}
+	if err := arkCheckText("GroupType", arkDeref(r.GroupType), arkMaxGroupTypeRunes); err != nil {
+		return err
+	}
+	return arkCheckText("ProjectName", arkDeref(r.ProjectName), arkMaxProjectNameRunes)
+}
+
+func (r *arkCreateAssetReq) validate() error {
+	if err := arkCheckText("GroupId", arkDeref(r.GroupId), arkMaxIDRunes); err != nil {
+		return err
+	}
+	if err := arkCheckText("URL", arkDeref(r.URL), arkMaxURLRunes); err != nil {
+		return err
+	}
+	if err := arkCheckText("Name", arkDeref(r.Name), arkMaxNameRunes); err != nil {
+		return err
+	}
+	return arkCheckText("ProjectName", arkDeref(r.ProjectName), arkMaxProjectNameRunes)
+}
+
+func (r *arkIdReq) validate() error {
+	if err := arkCheckText("Id", arkDeref(r.Id), arkMaxIDRunes); err != nil {
+		return err
+	}
+	if err := arkCheckText("Name", arkDeref(r.Name), arkMaxNameRunes); err != nil {
+		return err
+	}
+	if err := arkCheckTextBlock("Description", arkDeref(r.Description), arkMaxDescriptionRunes); err != nil {
+		return err
+	}
+	return arkCheckText("ProjectName", arkDeref(r.ProjectName), arkMaxProjectNameRunes)
+}
+
 // ---- 响应体（Result 内的素材/组条目，字段严格按官方）----
 
 type arkModeration struct {
@@ -146,12 +237,24 @@ func arkErr(c *gin.Context, action, region string, httpStatus int, code, msg str
 }
 
 // arkUpstreamErr 把上游失败翻译成对外错误：瞬时故障（限流/5xx/网络抖动）回 503 且不透传
-// 上游原文，让下游按可重试处理，而不是把一次抖动当成素材报废；其余保持 502 + 上游原文。
+// 上游原文，让下游按可重试处理，而不是把一次抖动当成素材报废；上游明确以 4xx 拒绝请求本身
+// （参数/内容不合规、请求体超长）时把语义前移成同状态码的 4xx + 上游原文；其余保持 502。
 func arkUpstreamErr(c *gin.Context, action, region string, err error) {
 	if assetrelay.IsTransientUpstreamFailure(err) {
 		arkErr(c, action, region, http.StatusServiceUnavailable, "ServiceUnavailable",
 			"upstream asset service is temporarily unavailable, please retry later")
 		return
+	}
+	var upErr *assetrelay.UpstreamError
+	if errors.As(err, &upErr) {
+		if status := upErr.ClientRejectionStatus(); status != 0 {
+			code := strings.TrimSpace(upErr.Code)
+			if code == "" {
+				code = "InvalidParameter"
+			}
+			arkErr(c, action, region, status, code, upErr.UserMessage())
+			return
+		}
 	}
 	arkErr(c, action, region, http.StatusBadGateway, "UpstreamError", err.Error())
 }
@@ -175,6 +278,19 @@ func (r *arkListReq) officialQuery(allowGroupIDSort bool, deepPageLimit int) (mo
 	if groupType != model.AssetGroupTypeDefault && groupType != model.AssetGroupTypeLivenessFace {
 		return model.AssetListQuery{}, errors.New("Filter.GroupType must be AIGC or LivenessFace")
 	}
+	if err := arkCheckText("Filter.Name", arkDeref(r.Filter.Name), arkMaxNameRunes); err != nil {
+		return model.AssetListQuery{}, err
+	}
+	for _, groupID := range r.Filter.GroupIds {
+		if err := arkCheckText("Filter.GroupIds", groupID, arkMaxIDRunes); err != nil {
+			return model.AssetListQuery{}, err
+		}
+	}
+	for _, status := range r.Filter.Statuses {
+		if err := arkCheckText("Filter.Statuses", status, arkMaxStatusRunes); err != nil {
+			return model.AssetListQuery{}, err
+		}
+	}
 
 	sortBy := strings.TrimSpace(arkDeref(r.SortBy))
 	if sortBy == "" {
@@ -193,6 +309,12 @@ func (r *arkListReq) officialQuery(allowGroupIDSort bool, deepPageLimit int) (mo
 	projectName := strings.TrimSpace(arkDeref(r.ProjectName))
 	if projectName == "" {
 		projectName = model.AssetProjectNameDefault
+	}
+	if err := arkCheckText("ProjectName", projectName, arkMaxProjectNameRunes); err != nil {
+		return model.AssetListQuery{}, err
+	}
+	if err := arkCheckText("NextToken", arkDeref(r.NextToken), arkMaxNextTokenRunes); err != nil {
+		return model.AssetListQuery{}, err
 	}
 	query := model.AssetListQuery{
 		GroupIDs:    r.Filter.GroupIds,
@@ -413,7 +535,7 @@ func DesktopArkAssetRequest() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		action := c.Query("Action")
 		if c.Query("Version") != "2024-01-01" {
-			arkErr(c, action, middleware.ArkDefaultRegion, http.StatusBadRequest, "InvalidParameter", "Version must be 2024-01-01")
+			arkErr(c, action, common.ArkAssetSignRegion, http.StatusBadRequest, "InvalidParameter", "Version must be 2024-01-01")
 			c.Abort()
 			return
 		}
@@ -421,9 +543,9 @@ func DesktopArkAssetRequest() gin.HandlerFunc {
 		if err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				arkErr(c, action, middleware.ArkDefaultRegion, http.StatusRequestEntityTooLarge, "InvalidRequest", "request body exceeds 1 MiB")
+				arkErr(c, action, common.ArkAssetSignRegion, http.StatusRequestEntityTooLarge, "InvalidRequest", "request body exceeds 1 MiB")
 			} else {
-				arkErr(c, action, middleware.ArkDefaultRegion, http.StatusBadRequest, "InvalidRequest", "failed to read request body")
+				arkErr(c, action, common.ArkAssetSignRegion, http.StatusBadRequest, "InvalidRequest", "failed to read request body")
 			}
 			c.Abort()
 			return
@@ -481,7 +603,7 @@ func RelayArkAssetAction(c *gin.Context) {
 	}()
 	region := c.GetString(middleware.ArkRegionKey)
 	if region == "" {
-		region = middleware.ArkDefaultRegion
+		region = common.ArkAssetSignRegion
 	}
 	if keyErr := videoAssetKeyError(c); keyErr != "" {
 		arkErr(c, action, region, http.StatusForbidden, "AccessDenied", keyErr)
@@ -532,6 +654,10 @@ func arkCreateAssetGroup(c *gin.Context, action, region string, userId int, body
 	var req arkCreateAssetGroupReq
 	if err := common.Unmarshal(body, &req); err != nil {
 		arkErr(c, action, region, http.StatusBadRequest, "InvalidRequest", "invalid request body: "+err.Error())
+		return
+	}
+	if err := req.validate(); err != nil {
+		arkErr(c, action, region, http.StatusBadRequest, "InvalidParameter", err.Error())
 		return
 	}
 	name := strings.TrimSpace(arkDeref(req.Name))
@@ -593,6 +719,10 @@ func arkCreateAsset(c *gin.Context, action, region string, userId int, body []by
 		arkErr(c, action, region, http.StatusBadRequest, "InvalidRequest", "invalid request body: "+err.Error())
 		return
 	}
+	if err := req.validate(); err != nil {
+		arkErr(c, action, region, http.StatusBadRequest, "InvalidParameter", err.Error())
+		return
+	}
 	groupID := strings.TrimSpace(arkDeref(req.GroupId))
 	assetURL := strings.TrimSpace(arkDeref(req.URL))
 	if !strings.HasPrefix(assetURL, "http://") && !strings.HasPrefix(assetURL, "https://") {
@@ -607,6 +737,10 @@ func arkCreateAsset(c *gin.Context, action, region string, userId int, body []by
 	name := strings.TrimSpace(arkDeref(req.Name))
 	if name == "" {
 		name = arkDeriveAssetName(assetURL)
+		// 推导名只用于展示：截断到字段上限，避免长文件名把上游打成 400/413 再以 502 暴露。
+		if runes := []rune(name); len(runes) > arkMaxNameRunes {
+			name = string(runes[:arkMaxNameRunes])
+		}
 	}
 	projectName := strings.TrimSpace(arkDeref(req.ProjectName))
 
@@ -655,7 +789,14 @@ func arkCreateAsset(c *gin.Context, action, region string, userId int, body []by
 		}
 		channel = ch
 	} else {
-		// 路径 B：GroupId 为空——解析创建渠道后直接上传。
+		// 路径 B：GroupId 为空——仅桌面入口允许。对外 V4 入口强制必填：缺 GroupId 时上游会
+		// 按渠道兜底组（管理员共享组）落素材，本地登记与否都改变不了「素材归属不由调用方
+		// 决定」这一事实，且历史上因此产生过查不到、删不掉的幽灵组。对外契约要求显式归属，
+		// 故直接 400，与「组不存在返回 404」同属入口校验。
+		if _, desktop := c.Get(desktopArkChannelKey); !desktop {
+			arkErr(c, action, region, http.StatusBadRequest, "InvalidParameter", "GroupId is required")
+			return
+		}
 		var err error
 		channel, err = resolveArkCreationChannel(c)
 		if err != nil {
@@ -680,24 +821,32 @@ func arkCreateAsset(c *gin.Context, action, region string, userId int, body []by
 		if res.GroupID != "" {
 			groupID = res.GroupID
 		}
-		// 上游为本次请求自动新建的组必须同步登记到本地，否则素材引用的组在
-		// ListAssetGroups/GetAssetGroup 里查不到，DeleteAssetGroup 也无法级联清理。
-		// 只登记本次自动创建的组：渠道预置的 asset_group_id 是管理员共享组，登记给单个
-		// 用户会让他能通过 DeleteAssetGroup 删掉其他用户共用的上游组。
-		if res.CreatedGroupID != "" {
-			if _, err := model.GetAssetGroupByUserAndGroupID(userId, res.CreatedGroupID); errors.Is(err, gorm.ErrRecordNotFound) {
+		// 桌面入口必须把上游实际使用的组登记到本地，否则素材引用的组在 ListAssetGroups /
+		// GetAssetGroup 里查不到、DeleteAssetGroup 也无法级联清理（幽灵组）。既登记本次
+		// 自动新建的组，也登记渠道预置的共享组——后者被多个用户共用，登记后由
+		// isChannelPresetAssetGroup 在 Update/Delete 时拦下上游组改动，杜绝跨租户影响。
+		if groupID != "" {
+			if _, err := model.GetAssetGroupByUserAndGroupID(userId, groupID); errors.Is(err, gorm.ErrRecordNotFound) {
+				groupName := res.CreatedGroupName
+				if groupName == "" {
+					groupName = groupID
+				}
+				groupProject := res.ProjectName
+				if groupProject == "" {
+					groupProject = projectName
+				}
 				group := &model.AssetGroup{
 					UserID:      userId,
 					ChannelID:   channel.Id,
-					GroupID:     res.CreatedGroupID,
-					Name:        res.CreatedGroupName,
+					GroupID:     groupID,
+					Name:        groupName,
 					GroupType:   model.AssetGroupTypeDefault,
-					ProjectName: res.ProjectName,
+					ProjectName: groupProject,
 				}
 				// 登记失败不阻断素材落库：素材已在上游创建成功，丢弃会让用户既拿不到
 				// 素材也拿不到组；缺口由存量回填脚本补齐。
 				if err := group.Insert(); err != nil {
-					common.SysError(fmt.Sprintf("[ArkAsset] register auto-created asset group failed (user=%d, channel=%d, group=%s): %v", userId, channel.Id, res.CreatedGroupID, err))
+					common.SysError(fmt.Sprintf("[ArkAsset] register asset group failed (user=%d, channel=%d, group=%s): %v", userId, channel.Id, groupID, err))
 				}
 			}
 		}
@@ -807,6 +956,10 @@ func arkGetAsset(c *gin.Context, action, region string, userId int, body []byte)
 		arkErr(c, action, region, http.StatusBadRequest, "InvalidRequest", "invalid request body: "+err.Error())
 		return
 	}
+	if err := req.validate(); err != nil {
+		arkErr(c, action, region, http.StatusBadRequest, "InvalidParameter", err.Error())
+		return
+	}
 	id := strings.TrimSpace(arkDeref(req.Id))
 	if id == "" {
 		arkErr(c, action, region, http.StatusBadRequest, "InvalidParameter", "Id is required")
@@ -833,6 +986,10 @@ func arkGetAssetGroup(c *gin.Context, action, region string, userId int, body []
 		arkErr(c, action, region, http.StatusBadRequest, "InvalidRequest", "invalid request body: "+err.Error())
 		return
 	}
+	if err := req.validate(); err != nil {
+		arkErr(c, action, region, http.StatusBadRequest, "InvalidParameter", err.Error())
+		return
+	}
 	id := strings.TrimSpace(arkDeref(req.Id))
 	if id == "" {
 		arkErr(c, action, region, http.StatusBadRequest, "InvalidParameter", "Id is required")
@@ -850,6 +1007,10 @@ func arkUpdateAsset(c *gin.Context, action, region string, userId int, body []by
 	var req arkIdReq
 	if err := common.Unmarshal(body, &req); err != nil {
 		arkErr(c, action, region, http.StatusBadRequest, "InvalidRequest", "invalid request body: "+err.Error())
+		return
+	}
+	if err := req.validate(); err != nil {
+		arkErr(c, action, region, http.StatusBadRequest, "InvalidParameter", err.Error())
 		return
 	}
 	id := strings.TrimSpace(arkDeref(req.Id))
@@ -889,10 +1050,24 @@ func arkUpdateAsset(c *gin.Context, action, region string, userId int, body []by
 	arkOK(c, action, region, gin.H{"Id": id})
 }
 
+// isChannelPresetAssetGroup 判断组是否为渠道预置的共享组（渠道 asset_group_id）。
+// 共享组被该渠道下的所有用户共用：本地登记只为让素材有归属可查，任何用户都不得
+// 改名或删除上游组本身，否则会连带影响其他用户。
+func isChannelPresetAssetGroup(channel *model.Channel, groupID string) bool {
+	if channel == nil || groupID == "" {
+		return false
+	}
+	return strings.TrimSpace(channel.GetOtherSettings().AssetGroupID) == groupID
+}
+
 func arkUpdateAssetGroup(c *gin.Context, action, region string, userId int, body []byte) {
 	var req arkIdReq
 	if err := common.Unmarshal(body, &req); err != nil {
 		arkErr(c, action, region, http.StatusBadRequest, "InvalidRequest", "invalid request body: "+err.Error())
+		return
+	}
+	if err := req.validate(); err != nil {
+		arkErr(c, action, region, http.StatusBadRequest, "InvalidParameter", err.Error())
 		return
 	}
 	id := strings.TrimSpace(arkDeref(req.Id))
@@ -911,16 +1086,16 @@ func arkUpdateAssetGroup(c *gin.Context, action, region string, userId int, body
 	if projectName == "" {
 		projectName = group.ProjectName
 	}
-	_, mgmt, mgmtErr := assetManagementByChannelID(group.ChannelID)
-	if mgmtErr == nil {
+	groupChannel, mgmt, mgmtErr := assetManagementByChannelID(group.ChannelID)
+	if mgmtErr == nil && !isChannelPresetAssetGroup(groupChannel, id) {
 		if err := mgmt.UpdateAssetGroup(id, name, description, projectName); err != nil {
 			common.SysError(fmt.Sprintf("[ArkAsset] UpdateAssetGroup upstream failed (user=%d, group=%s): %v", userId, id, err))
 			arkUpstreamErr(c, action, region, err)
 			return
 		}
 	} else {
-		// relay 协议无上游组管理，仅更新本地记录。
-		common.SysLog(fmt.Sprintf("[ArkAsset] UpdateAssetGroup local-only (user=%d, group=%s): %v", userId, id, mgmtErr))
+		// relay 协议无上游组管理，或该组是渠道预置的共享组（改名会影响其他用户），仅更新本地记录。
+		common.SysLog(fmt.Sprintf("[ArkAsset] UpdateAssetGroup local-only (user=%d, group=%s, shared=%t): %v", userId, id, isChannelPresetAssetGroup(groupChannel, id), mgmtErr))
 	}
 	// 本地更新：未提供的字段保留原值（空 Name 不改名，空 Description 不清空）。
 	newName := group.Name
@@ -941,6 +1116,10 @@ func arkDeleteAsset(c *gin.Context, action, region string, userId int, body []by
 	var req arkIdReq
 	if err := common.Unmarshal(body, &req); err != nil {
 		arkErr(c, action, region, http.StatusBadRequest, "InvalidRequest", "invalid request body: "+err.Error())
+		return
+	}
+	if err := req.validate(); err != nil {
+		arkErr(c, action, region, http.StatusBadRequest, "InvalidParameter", err.Error())
 		return
 	}
 	id := strings.TrimSpace(arkDeref(req.Id))
@@ -979,6 +1158,10 @@ func arkDeleteAssetGroup(c *gin.Context, action, region string, userId int, body
 		arkErr(c, action, region, http.StatusBadRequest, "InvalidRequest", "invalid request body: "+err.Error())
 		return
 	}
+	if err := req.validate(); err != nil {
+		arkErr(c, action, region, http.StatusBadRequest, "InvalidParameter", err.Error())
+		return
+	}
 	id := strings.TrimSpace(arkDeref(req.Id))
 	if id == "" {
 		arkErr(c, action, region, http.StatusBadRequest, "InvalidParameter", "Id is required")
@@ -997,12 +1180,15 @@ func arkDeleteAssetGroup(c *gin.Context, action, region string, userId int, body
 	} else {
 		common.SysError(fmt.Sprintf("[ArkAsset] DeleteAssetGroup list assets failed (user=%d, group=%s): %v", userId, id, aerr))
 	}
-	if _, mgmt, merr := assetManagementByChannelID(group.ChannelID); merr == nil {
+	groupChannel, mgmt, merr := assetManagementByChannelID(group.ChannelID)
+	if merr == nil && !isChannelPresetAssetGroup(groupChannel, id) {
 		if derr := mgmt.DeleteAssetGroup(id, group.ProjectName); derr != nil {
 			common.SysError(fmt.Sprintf("[ArkAsset] upstream DeleteAssetGroup failed (group=%s): %v", id, derr))
 		}
 	} else {
-		common.SysLog(fmt.Sprintf("[ArkAsset] skip upstream group delete (group=%s, channel=%d): %v", id, group.ChannelID, merr))
+		// relay 协议无上游组管理，或该组是渠道预置的共享组（删掉会让其他用户的素材失去归属），
+		// 只清理本地登记与本人素材。
+		common.SysLog(fmt.Sprintf("[ArkAsset] skip upstream group delete (group=%s, channel=%d, shared=%t): %v", id, group.ChannelID, isChannelPresetAssetGroup(groupChannel, id), merr))
 	}
 	if _, derr := model.DeleteAssetsByUserAndGroupID(userId, id); derr != nil {
 		common.SysError(fmt.Sprintf("[ArkAsset] DeleteAssetGroup cascade local assets failed (user=%d, group=%s): %v", userId, id, derr))

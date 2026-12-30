@@ -131,6 +131,20 @@ func InitEnv() {
 	SearchRateLimitEnable = GetEnvOrDefaultBool("SEARCH_RATE_LIMIT_ENABLE", true)
 	SearchRateLimitNum = GetEnvOrDefault("SEARCH_RATE_LIMIT", 10)
 	SearchRateLimitDuration = int64(GetEnvOrDefault("SEARCH_RATE_LIMIT_DURATION", 60))
+
+	ArkAssetRateLimitEnable = GetEnvOrDefaultBool("ARK_ASSET_RATE_LIMIT_ENABLE", true)
+	ArkAssetRateLimitNum = GetEnvOrDefault("ARK_ASSET_RATE_LIMIT", 6000)
+	ArkAssetRateLimitDuration = int64(GetEnvOrDefault("ARK_ASSET_RATE_LIMIT_DURATION", 60))
+
+	ArkAssetUploadRateLimitNum = GetEnvOrDefault("ARK_ASSET_UPLOAD_RATE_LIMIT", 20)
+	ArkAssetUploadRateLimitDuration = int64(GetEnvOrDefault("ARK_ASSET_UPLOAD_RATE_LIMIT_DURATION", 60))
+
+	ArkVideoRateLimitEnable = GetEnvOrDefaultBool("ARK_VIDEO_RATE_LIMIT_ENABLE", true)
+	ArkVideoRateLimitNum = GetEnvOrDefault("ARK_VIDEO_RATE_LIMIT", 1800)
+	ArkVideoRateLimitDuration = int64(GetEnvOrDefault("ARK_VIDEO_RATE_LIMIT_DURATION", 60))
+
+	ArkAssetSignRegion = GetEnvOrDefaultString("ARK_ASSET_SIGN_REGION", "cn-beijing")
+	ArkAssetSignService = GetEnvOrDefaultString("ARK_ASSET_SIGN_SERVICE", "ark")
 	initConstantEnv()
 }
 

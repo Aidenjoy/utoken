@@ -355,15 +355,22 @@ func TestRelayArkAssetAction_ValidationError(t *testing.T) {
 			assert.Equal(t, "InvalidParameter", env.ResponseMetadata.Error.Code)
 		})
 	}
-	// GroupId is optional; this valid upload must instead require a token-bound
-	// channel. Preserve that public behavior rather than changing production code.
-	t.Run("CreateAsset without GroupId requires channel binding", func(t *testing.T) {
-		ctx, rec := newArkAssetContext(t, arkActionCreateAsset, 1, map[string]any{"URL": "https://x/y.png", "AssetType": "Image"})
-		RelayArkAssetAction(ctx)
-		require.Equal(t, http.StatusBadRequest, rec.Code)
-		env := decodeArkEnvelope(t, rec)
-		require.NotNil(t, env.ResponseMetadata.Error)
-		assert.Equal(t, "ChannelBindingRequired", env.ResponseMetadata.Error.Code)
+	// 对外 V4 入口：GroupId 必填。缺失/null/空串都不得放行——上游会按渠道共享组兜底，
+	// 素材归属不由调用方决定，历史上因此产生过查不到、删不掉的幽灵组。
+	t.Run("CreateAsset without GroupId is rejected", func(t *testing.T) {
+		for _, groupID := range []any{nil, "", "   "} {
+			body := map[string]any{"URL": "https://x/y.png", "AssetType": "Image"}
+			if groupID != nil {
+				body["GroupId"] = groupID
+			}
+			ctx, rec := newArkAssetContext(t, arkActionCreateAsset, 1, body)
+			ctx.Set("token_channel_id", 1)
+			RelayArkAssetAction(ctx)
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			env := decodeArkEnvelope(t, rec)
+			require.NotNil(t, env.ResponseMetadata.Error)
+			assert.Equal(t, "InvalidParameter", env.ResponseMetadata.Error.Code)
+		}
 	})
 }
 
@@ -802,7 +809,7 @@ func TestRelayArkAssetAction_CreateAssetRetriesUpstreamRateLimit(t *testing.T) {
 	ctx, rec := newArkAssetContext(t, arkActionCreateAsset, 10, map[string]any{
 		"URL": "https://example.com/a.jpg", "AssetType": "Image", "Name": "a",
 	})
-	ctx.Set("token_channel_id", channelID)
+	ctx.Set(desktopArkChannelKey, channelID)
 	RelayArkAssetAction(ctx)
 
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -832,7 +839,7 @@ func TestRelayArkAssetAction_CreateAssetTransientFailureReturns503(t *testing.T)
 	ctx, rec := newArkAssetContext(t, arkActionCreateAsset, 10, map[string]any{
 		"URL": "https://example.com/a.jpg", "AssetType": "Image", "Name": "a",
 	})
-	ctx.Set("token_channel_id", channelID)
+	ctx.Set(desktopArkChannelKey, channelID)
 	RelayArkAssetAction(ctx)
 
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
@@ -847,22 +854,26 @@ func TestRelayArkAssetAction_CreateAssetTransientFailureReturns503(t *testing.T)
 	assert.Zero(t, count, "上游没受理时不得落本地素材记录")
 }
 
-// TestRelayArkAssetAction_CreateAssetRegistersAutoCreatedGroup 无 GroupId 创建素材时，上游为
-// 本次请求自动新建的组必须同步登记到本地，否则素材引用的组在 ListAssetGroups/GetAssetGroup
-// 里查不到、DeleteAssetGroup 也无法级联清理；重复登记必须幂等。渠道预置的共享组不得登记给
-// 单个用户——否则该用户能通过 DeleteAssetGroup 删掉其他用户共用的上游组。
-func TestRelayArkAssetAction_CreateAssetRegistersAutoCreatedGroup(t *testing.T) {
+// TestRelayArkAssetAction_DesktopCreateAssetRegistersGroup 桌面入口无 GroupId 创建素材时，上游
+// 实际使用的组（本次自动新建的、或渠道预置的共享组）必须同步登记到本地，否则素材引用的组在
+// ListAssetGroups/GetAssetGroup 里查不到、DeleteAssetGroup 也无法级联清理；重复登记必须幂等。
+// 渠道预置的共享组被该渠道下所有用户共用，登记后不得把 DeleteAssetGroup 推到上游，否则会
+// 删掉其他用户共用的组。
+func TestRelayArkAssetAction_DesktopCreateAssetRegistersGroup(t *testing.T) {
 	db := setupArkAssetControllerDB(t)
 
-	var assetSeq atomic.Int32
+	var assetSeq, deleteGroupCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("Action") {
 		case "CreateAssetGroup":
 			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"group-auto"}}`))
 		case "CreateAsset":
 			_, _ = w.Write([]byte(fmt.Sprintf(`{"ResponseMetadata":{},"Result":{"Id":"asset-%d"}}`, assetSeq.Add(1))))
+		case "DeleteAssetGroup":
+			deleteGroupCalls.Add(1)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{}}`))
 		default:
-			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{}}`))
 		}
 	}))
 	defer srv.Close()
@@ -887,7 +898,7 @@ func TestRelayArkAssetAction_CreateAssetRegistersAutoCreatedGroup(t *testing.T) 
 		ctx, rec := newArkAssetContext(t, arkActionCreateAsset, userID, map[string]any{
 			"URL": "https://example.com/a.jpg", "AssetType": "Image", "Name": "a",
 		})
-		ctx.Set("token_channel_id", channelID)
+		ctx.Set(desktopArkChannelKey, channelID)
 		RelayArkAssetAction(ctx)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	}
@@ -907,10 +918,73 @@ func TestRelayArkAssetAction_CreateAssetRegistersAutoCreatedGroup(t *testing.T) 
 	require.NoError(t, db.Model(&model.AssetGroup{}).Where("user_id = ?", userID).Count(&groupCount).Error)
 	assert.Equal(t, int64(1), groupCount, "重复登记必须幂等")
 
-	// 渠道预置的共享组不得登记给单个用户。
+	// 渠道预置的共享组也要登记（否则就是幽灵组），但删组时不得动上游组。
 	newChannel(92, "group-shared")
 	createAsset(92)
 
+	shared, err := model.GetAssetGroupByUserAndGroupID(userID, "group-shared")
+	require.NoError(t, err)
+	assert.Equal(t, 92, shared.ChannelID)
+
+	ctx, rec := newArkAssetContext(t, arkActionDeleteAssetGroup, userID, map[string]any{"Id": "group-shared"})
+	RelayArkAssetAction(ctx)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Zero(t, deleteGroupCalls.Load(), "共享组不得删上游组，否则会连带影响其他用户")
+
 	_, err = model.GetAssetGroupByUserAndGroupID(userID, "group-shared")
-	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	assert.ErrorIs(t, err, gorm.ErrRecordNotFound, "本地登记必须清理")
+}
+
+// TestArkCheckText 锁定网关侧文本校验口径：长度按字符计（非字节），控制字符、双向控制符与
+// 非法 Unicode 一律拒绝；正常中英文与 Emoji 在上限内必须放行。
+func TestArkCheckText(t *testing.T) {
+	t.Run("accepted", func(t *testing.T) {
+		assert.NoError(t, arkCheckText("Name", "group-name", arkMaxNameRunes))
+		assert.NoError(t, arkCheckText("Name", "素材组", arkMaxNameRunes))
+		assert.NoError(t, arkCheckText("Name", strings.Repeat("🔥", arkMaxNameRunes), arkMaxNameRunes))
+		assert.NoError(t, arkCheckTextBlock("Description", "line1\nline2", arkMaxDescriptionRunes))
+	})
+	t.Run("rejected", func(t *testing.T) {
+		for name, value := range map[string]string{
+			"too long":      strings.Repeat("A", arkMaxNameRunes+1),
+			"nul byte":      "test\x00null",
+			"bidi override": "test\u202eevil",
+			"line break":    "a\nb",
+			"invalid utf8":  "bad\xffbyte",
+		} {
+			t.Run(name, func(t *testing.T) {
+				assert.Error(t, arkCheckText("Name", value, arkMaxNameRunes))
+			})
+		}
+	})
+}
+
+// TestRelayArkAssetAction_InputValidation 锁定超长与畸形字符在网关就回 400 InvalidParameter，
+// 不再透传给上游后以 502 UpstreamError 暴露。
+func TestRelayArkAssetAction_InputValidation(t *testing.T) {
+	setupArkAssetControllerDB(t)
+	cases := []struct {
+		name   string
+		action string
+		body   any
+	}{
+		{"group name 1KB", arkActionCreateAssetGroup, map[string]any{"Name": strings.Repeat("A", 1024), "GroupType": "AIGC"}},
+		{"group name 100KB", arkActionCreateAssetGroup, map[string]any{"Name": strings.Repeat("A", 100000), "GroupType": "AIGC"}},
+		{"group name unicode control", arkActionCreateAssetGroup, map[string]any{"Name": "test\u0000null\u202eevil", "GroupType": "AIGC"}},
+		{"group name 500 emoji", arkActionCreateAssetGroup, map[string]any{"Name": strings.Repeat("🔥", 500), "GroupType": "AIGC"}},
+		{"group description too long", arkActionCreateAssetGroup, map[string]any{"Name": "g", "Description": strings.Repeat("d", arkMaxDescriptionRunes+1)}},
+		{"asset url 50KB", arkActionCreateAsset, map[string]any{"GroupId": "g", "URL": "https://x.com/" + strings.Repeat("a", 50000), "AssetType": "Image"}},
+		{"asset id 100KB", arkActionGetAsset, map[string]any{"Id": "asset-" + strings.Repeat("A", 100000)}},
+		{"list filter name too long", arkActionListAssets, map[string]any{"Filter": map[string]any{"GroupType": "AIGC", "Name": strings.Repeat("A", 1024)}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, rec := newArkAssetContext(t, tc.action, 1, tc.body)
+			RelayArkAssetAction(ctx)
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			env := decodeArkEnvelope(t, rec)
+			require.NotNil(t, env.ResponseMetadata.Error)
+			assert.Equal(t, "InvalidParameter", env.ResponseMetadata.Error.Code)
+		})
+	}
 }

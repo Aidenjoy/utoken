@@ -3,6 +3,7 @@ package middleware
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -26,27 +27,33 @@ import (
 const (
 	// ArkRawBodyKey 缓存已读取的请求 body，供控制器解析（避免重复读流）。
 	ArkRawBodyKey = "ark_raw_body"
-	// ArkRegionKey 保存从签名 scope 解析出的 region，供响应信封回填。
+	// ArkRegionKey 保存本站对外入口固定的签名 region，供响应信封回填。
 	ArkRegionKey = "ark_region"
 	// ArkAccessKeyKey 保存验签解析出的 AK，供控制器日志/审计。
 	ArkAccessKeyKey = "ark_access_key"
-	// ArkDefaultRegion region 缺省值（签名头解析失败时使用）。
-	ArkDefaultRegion = "cn-beijing"
 )
+
+// arkAssetMaxBodyBytes 对外入口的请求体上限。素材库接口只传 JSON 元数据（媒体一律走 URL），
+// 真实请求体在 KB 量级；512 KiB 足以容纳任何合法请求，又能让 MB 级请求体在验签前就被拒绝
+// ——把它整个读进内存既是内存放大，也是毫无意义的签名计算。
+const arkAssetMaxBodyBytes = 512 << 10
 
 // ArkAssetV4Auth 返回 Ark 官方素材库 API 的鉴权中间件。
 func ArkAssetV4Auth() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		action := c.Query("Action")
-		region := asset.ParseAuthorizationRegion(c.Request.Header.Get("Authorization"))
-		if region == "" {
-			region = ArkDefaultRegion
-		}
+		// credential scope 固定为本站配置值：客户端用其它 region/service 签名一律不匹配。
+		region := common.ArkAssetSignRegion
 		c.Set(ArkRegionKey, region)
 
 		// 读取并缓存 body：验签需要原始字节，控制器后续也要解析，故读一次存两处。
-		body, err := c.GetRawData()
+		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, arkAssetMaxBodyBytes))
 		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				abortArkAsset(c, action, region, http.StatusRequestEntityTooLarge, "InvalidRequest", "request body exceeds 512 KiB")
+				return
+			}
 			common.SysError("ArkAssetV4Auth: failed to read request body: " + err.Error())
 			abortArkAsset(c, action, region, http.StatusBadRequest, "InvalidRequest", "failed to read request body")
 			return
@@ -69,7 +76,7 @@ func ArkAssetV4Auth() func(c *gin.Context) {
 			return tok.SecretKey, true
 		}
 
-		ak, verr := asset.VerifyV4Request(c.Request.Method, c.Request.URL.Path, c.Request.URL.RawQuery, header, body, lookupSK)
+		ak, verr := asset.VerifyV4Request(c.Request.Method, c.Request.URL.Path, c.Request.URL.RawQuery, header, body, lookupSK, region, common.ArkAssetSignService)
 		if verr != nil {
 			var ve *asset.VerifyError
 			if errors.As(verr, &ve) {
@@ -127,6 +134,32 @@ func ArkAssetV4Auth() func(c *gin.Context) {
 		c.Set("token_key_type", token.KeyType)
 		c.Set("token_video_model", token.VideoModel)
 		c.Set("token_video_4k", token.Video4K)
+		c.Next()
+	}
+}
+
+// ArkAssetRateLimit 返回素材库对外入口的按令牌限流中间件，必须挂在 ArkAssetV4Auth 之后
+// （依赖 token_id）。两层额度：整体防单 Key 打满素材库；CreateAsset 额外按文档口径限流
+// （每分钟 20 个上传，与火山方舟一致）。超限以官方错误信封 429 Throttling 响应。
+func ArkAssetRateLimit() func(c *gin.Context) {
+	if !common.ArkAssetRateLimitEnable {
+		return func(c *gin.Context) { c.Next() }
+	}
+	return func(c *gin.Context) {
+		action := c.Query("Action")
+		region := c.GetString(ArkRegionKey)
+		if tokenRateLimitExceeded(c, common.ArkAssetRateLimitNum, common.ArkAssetRateLimitDuration, "ARKASSET") {
+			abortArkAsset(c, action, region, http.StatusTooManyRequests, "Throttling",
+				fmt.Sprintf("request rate exceeded: at most %d requests per %d seconds",
+					common.ArkAssetRateLimitNum, common.ArkAssetRateLimitDuration))
+			return
+		}
+		if action == "CreateAsset" && tokenRateLimitExceeded(c, common.ArkAssetUploadRateLimitNum, common.ArkAssetUploadRateLimitDuration, "ARKASSETUP") {
+			abortArkAsset(c, action, region, http.StatusTooManyRequests, "Throttling",
+				fmt.Sprintf("asset upload rate exceeded: at most %d uploads per %d seconds",
+					common.ArkAssetUploadRateLimitNum, common.ArkAssetUploadRateLimitDuration))
+			return
+		}
 		c.Next()
 	}
 }

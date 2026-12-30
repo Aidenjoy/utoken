@@ -76,28 +76,21 @@ func parseAuthorization(auth string) (*authParts, error) {
 	return p, nil
 }
 
-// ParseAuthorizationRegion 从 Authorization 头解析 region（供中间件回填响应信封的 Region）。
-// 解析失败返回空串，由调用方取缺省值。
-func ParseAuthorizationRegion(authHeader string) string {
-	p, err := parseAuthorization(authHeader)
-	if err != nil {
-		return ""
-	}
-	return p.region
-}
-
 // VerifyV4Request 校验入站请求的火山 V4 签名，成功返回解析出的 AK。
 // lookupSK 按 AK 返回 SK（ok=false 表示 AK 不存在）。
 // host 从 header.Get("Host") 取——Go 服务端把 Host 放在 Request.Host 而非 Header，
 // 故调用方须先把 Request.Host 写入所传 header（中间件已处理）。
+// expectedRegion/expectedService 是本站对外入口固定的 credential scope：签名串与派生密钥
+// 一律按期望值重算，客户端用其它 region/service 签名必然 SignatureDoesNotMatch。若按请求
+// 自带的 scope 重算，scope 就不参与校验，跨区域/跨服务签名会被放行。
 func VerifyV4Request(method, path, rawQuery string, header http.Header, body []byte,
-	lookupSK func(ak string) (sk string, ok bool)) (string, error) {
-	return verifyV4Request(method, path, rawQuery, header, body, lookupSK, time.Now().UTC())
+	lookupSK func(ak string) (sk string, ok bool), expectedRegion, expectedService string) (string, error) {
+	return verifyV4Request(method, path, rawQuery, header, body, lookupSK, expectedRegion, expectedService, time.Now().UTC())
 }
 
 // verifyV4Request 带 now 注入的内部实现，供测试做确定性验签断言（含过期用例）。
 func verifyV4Request(method, path, rawQuery string, header http.Header, body []byte,
-	lookupSK func(ak string) (sk string, ok bool), now time.Time) (string, error) {
+	lookupSK func(ak string) (sk string, ok bool), expectedRegion, expectedService string, now time.Time) (string, error) {
 	parts, err := parseAuthorization(header.Get("Authorization"))
 	if err != nil {
 		return "", err
@@ -165,7 +158,7 @@ func verifyV4Request(method, path, rawQuery string, header http.Header, body []b
 		payloadHash,
 	}, "\n")
 
-	scope := strings.Join([]string{parts.shortDate, parts.region, parts.service, "request"}, "/")
+	scope := strings.Join([]string{parts.shortDate, expectedRegion, expectedService, "request"}, "/")
 	stringToSign := strings.Join([]string{
 		arkSignAlgorithm,
 		xDate,
@@ -173,7 +166,7 @@ func verifyV4Request(method, path, rawQuery string, header http.Header, body []b
 		hexSha256([]byte(canonicalRequest)),
 	}, "\n")
 
-	signingKey := deriveSigningKey(sk, parts.shortDate, parts.region, parts.service)
+	signingKey := deriveSigningKey(sk, parts.shortDate, expectedRegion, expectedService)
 	expected := hexHmacSha256(signingKey, []byte(stringToSign))
 	if !hmac.Equal([]byte(expected), []byte(strings.ToLower(strings.TrimSpace(parts.signature)))) {
 		return ak, ErrSignatureDoesNotMatch

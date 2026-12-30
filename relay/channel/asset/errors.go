@@ -92,6 +92,21 @@ func (e *UpstreamError) effectiveStatus() int {
 	return httpStatusFromArkCode(e.Code)
 }
 
+// ClientRejectionStatus 返回应原样回给下游的 4xx 状态码；0 表示这次失败不是「请求本身
+// 不合法」的上游拒绝（鉴权/未找到/限流/服务端/网络问题），网关应继续按 502/503 处理。
+//
+// 只覆盖参数与内容不合规这一类（400/422/413）：把它们前移成 4xx 并透传上游原文，
+// 下游 SDK 才能识别为「不可重试的请求错误」；包成 502 UpstreamError 会被当成网关故障，
+// 客户端按可重试处理后反复打上游。
+func (e *UpstreamError) ClientRejectionStatus() int {
+	switch status := e.effectiveStatus(); status {
+	case http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusRequestEntityTooLarge:
+		return status
+	default:
+		return 0
+	}
+}
+
 // httpStatusFromArkCode 解析火山 C 系列错误码内嵌的 HTTP 状态；非该格式返回 0。
 func httpStatusFromArkCode(code string) int {
 	c := strings.TrimSpace(code)

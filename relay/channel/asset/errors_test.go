@@ -195,3 +195,28 @@ func TestIsTransientUpstreamFailureTransportErrors(t *testing.T) {
 	assert.False(t, IsTransientUpstreamFailure(errors.New("parse CreateAsset response failed")))
 	assert.False(t, IsTransientUpstreamFailure(nil))
 }
+
+// TestUpstreamErrorClientRejectionStatus 锁定「4xx 语义前移」的边界：只有参数/内容不合规与
+// 请求体超长才原样回给下游，鉴权、未找到、限流与服务端故障仍由网关按 502/503 处理。
+func TestUpstreamErrorClientRejectionStatus(t *testing.T) {
+	tests := []struct {
+		name string
+		err  *UpstreamError
+		want int
+	}{
+		{name: "http 400", err: &UpstreamError{Status: http.StatusBadRequest}, want: http.StatusBadRequest},
+		{name: "http 422", err: &UpstreamError{Status: http.StatusUnprocessableEntity}, want: http.StatusUnprocessableEntity},
+		{name: "http 413", err: &UpstreamError{Status: http.StatusRequestEntityTooLarge}, want: http.StatusRequestEntityTooLarge},
+		{name: "ark C400 code on http 200", err: &UpstreamError{Code: "C400999"}, want: http.StatusBadRequest},
+		{name: "auth failure stays a gateway error", err: &UpstreamError{Status: http.StatusUnauthorized}, want: 0},
+		{name: "not found stays a gateway error", err: &UpstreamError{Status: http.StatusNotFound}, want: 0},
+		{name: "throttling stays a gateway error", err: &UpstreamError{Status: http.StatusTooManyRequests}, want: 0},
+		{name: "server error stays a gateway error", err: &UpstreamError{Status: http.StatusInternalServerError}, want: 0},
+		{name: "network level error", err: &UpstreamError{}, want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.err.ClientRejectionStatus())
+		})
+	}
+}

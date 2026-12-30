@@ -252,6 +252,29 @@ var (
 	SearchRateLimitEnable         = true
 	SearchRateLimitNum            = 10
 	SearchRateLimitDuration int64 = 60
+
+	// 素材库对外入口（Ark V4 签名）按令牌限流：整体额度防单 Key 打满素材库（读接口
+	// 以列表/查询为主，阈值放宽）；上传额度对齐文档口径（每分钟 20 个 CreateAsset，
+	// 与火山方舟一致）。
+	ArkAssetRateLimitEnable         = true
+	ArkAssetRateLimitNum            = 6000
+	ArkAssetRateLimitDuration int64 = 60
+
+	ArkAssetUploadRateLimitNum            = 20
+	ArkAssetUploadRateLimitDuration int64 = 60
+
+	// /api/v3 方舟官方协议视频路由按令牌限流：任务查询每次穿透上游并触发结算回填，
+	// 单 Key 高频轮询会放大上游与数据库压力。
+	ArkVideoRateLimitEnable         = true
+	ArkVideoRateLimitNum            = 1800
+	ArkVideoRateLimitDuration int64 = 60
+)
+
+// 素材库对外入口固定的 V4 签名 credential scope：签名串与派生密钥都按这两个值重算，
+// 客户端用其它 region/service 签名一律不匹配（scope 参与校验）。
+var (
+	ArkAssetSignRegion  = "cn-beijing"
+	ArkAssetSignService = "ark"
 )
 
 var RateLimitKeyExpirationDuration = 20 * time.Minute
