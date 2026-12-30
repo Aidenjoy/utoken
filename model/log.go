@@ -88,6 +88,11 @@ type Log struct {
 	UpstreamRequestId string `json:"upstream_request_id,omitempty" gorm:"type:varchar(128);index:idx_logs_upstream_request_id;default:''"`
 	ClientRequestId   string `json:"-" gorm:"type:varchar(32);index:idx_logs_token_id_client_request_id,priority:2"`
 	Other             string `json:"other"`
+	// TaskID 异步任务 ID（预扣/结算/退款行）。此前只存于 other JSON，按任务定位日志行只能
+	// other LIKE '%"task_id":"x"%' 全表扫描，而每次查询已成功的任务都会重放结算回填（任务
+	// 查询接口因此退化成秒级）。三库都无法给 JSON 内的字段建索引（同 cache_hit/task_settle
+	// 先例），故加真列；写入由 createLog 从 other 派生，历史行由 backfillLogTaskID 回填。
+	TaskID string `json:"task_id,omitempty" gorm:"type:varchar(191);index:idx_logs_task_id;default:''"`
 	// UpstreamPromptTokens/UpstreamCompletionTokens 记录上游真实 token 用量，
 	// 供渠道账单中心与上游对账。0 表示未单独记录，真实值回退
 	// prompt_tokens/completion_tokens（历史数据与未被费率缩放的链路天然为 0）。
@@ -165,8 +170,67 @@ func ensureLogRequestId(log *Log) {
 	}
 }
 
+// ensureLogTaskID 从 other JSON 派生 task_id 真列。所有写日志的路径都只往 other 塞
+// task_id（预扣/结算/退款），在此统一落列，读侧才能走索引；显式赋值优先。
+func ensureLogTaskID(log *Log) {
+	if log == nil || log.TaskID != "" || strings.TrimSpace(log.Other) == "" {
+		return
+	}
+	var other struct {
+		TaskID string `json:"task_id"`
+	}
+	if err := common.UnmarshalJsonStr(log.Other, &other); err != nil {
+		return
+	}
+	log.TaskID = other.TaskID
+}
+
+// taskIDOtherLike 构造按 other JSON 定位任务日志行的 LIKE 模式（ClickHouse 与回退共用）。
+func taskIDOtherLike(taskID string) string {
+	return fmt.Sprintf(`%%"task_id":"%s"%%`, taskID)
+}
+
+// taskLogScope 给查询加上「定位某任务日志行」的条件。
+// 关系型库走 task_id 真列（命中 idx_logs_task_id）；ClickHouse 日志表按 other LIKE
+// 过滤（列存下全列扫描代价可接受，且历史行未回填真列）。
+// prefix 为列名前缀：列表查询带 join 时传 "logs." 避免歧义，单表查询传空串。
+func taskLogScope(tx *gorm.DB, taskID, prefix string) *gorm.DB {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return tx.Where(prefix+"other LIKE ?", taskIDOtherLike(taskID))
+	}
+	return tx.Where(prefix+"task_id = ?", taskID)
+}
+
+// taskPreConsumeLog 定位任务最早的 consume 日志行（预扣行），用量/秒数/请求 ID/上游快照
+// 的读写共用这一个入口。结算行（task_settle=true）与退款行（type=refund）必须排除：
+// 读侧改走 task_id 真列后，若预扣行尚未回填而结算行已带列，索引查询会命中结算行并把
+// 数据写错行。索引查询落空时回退 other LIKE（历史行未回填或回填失败），结算与退款口径
+// 与改造前一致；回填完成后回退不再触发。ClickHouse 无 task_id/task_settle 列，保持 LIKE。
+func taskPreConsumeLog(taskID string) (*Log, error) {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		pre := &Log{}
+		err := LOG_DB.Where("type = ?", LogTypeConsume).
+			Where("other LIKE ?", taskIDOtherLike(taskID)).
+			Order("id ASC").First(pre).Error
+		return pre, err
+	}
+	preConsume := func() *gorm.DB {
+		return LOG_DB.Where("type = ?", LogTypeConsume).
+			Where("task_settle IS NULL OR task_settle = ?", false)
+	}
+	pre := &Log{}
+	err := preConsume().Where("task_id = ?", taskID).Order("id ASC").First(pre).Error
+	if err == nil || !errors.Is(err, gorm.ErrRecordNotFound) {
+		return pre, err
+	}
+	pre = &Log{}
+	err = preConsume().Where("other LIKE ?", taskIDOtherLike(taskID)).Order("id ASC").First(pre).Error
+	return pre, err
+}
+
 func createLog(log *Log) error {
 	ensureLogRequestId(log)
+	ensureLogTaskID(log)
 	if log.Quota > 0 {
 		if log.TestQuota < 0 {
 			log.TestQuota = 0
@@ -1003,7 +1067,7 @@ func mergeVideoSecondsIntoOther(otherStr string, seconds float64) string {
 // UpdateTaskConsumeLogUsage 回填任务预扣消费日志的真实 token 用量与耗时。
 // 异步任务提交时预扣消费日志 tokens=0，结算差额另起新行，原行永远显示 0；
 // 差额为 0（预扣准确）时甚至没有差额行，tokens 完全丢失，用户在对账时看不到
-// 真实消耗。此函数按 other.task_id 定位该任务最早一条 consume 日志（即预扣行），
+// 真实消耗。此函数按 task_id 定位该任务最早一条 consume 日志（即预扣行），
 // 仅补展示字段（tokens/耗时），不改动 quota 等资金字段，返回影响行数。
 // upstreamPrompt/upstreamCompletion 为费率缩放前的上游真实 tokens（无缩放传 0
 // 走回退口径）：预扣回填行是上游对账唯一计入行，必须携带真实值。
@@ -1017,11 +1081,7 @@ func UpdateTaskConsumeLogUsage(taskID string, promptTokens, completionTokens, us
 	if taskID == "" {
 		return 0, nil
 	}
-	var pre Log
-	err := LOG_DB.Where("type = ?", LogTypeConsume).
-		Where("other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID)).
-		Order("id ASC").
-		First(&pre).Error
+	pre, err := taskPreConsumeLog(taskID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return 0, nil
@@ -1062,11 +1122,7 @@ func UpdateTaskConsumeLogVideoSeconds(taskID string, inputSeconds, outputSeconds
 	if taskID == "" || (inputSeconds <= 0 && outputSeconds <= 0) {
 		return nil
 	}
-	var pre Log
-	err := LOG_DB.Where("type = ?", LogTypeConsume).
-		Where("other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID)).
-		Order("id ASC").
-		First(&pre).Error
+	pre, err := taskPreConsumeLog(taskID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
@@ -1093,11 +1149,7 @@ func GetTaskConsumeLogRequestId(taskID string) (string, error) {
 	if taskID == "" {
 		return "", nil
 	}
-	var pre Log
-	err := LOG_DB.Where("type = ?", LogTypeConsume).
-		Where("other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID)).
-		Order("id ASC").
-		First(&pre).Error
+	pre, err := taskPreConsumeLog(taskID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", nil
@@ -1116,16 +1168,24 @@ func GetTaskConsumeLogTestQuotaNet(taskID string) (int, error) {
 		return 0, nil
 	}
 	var row struct {
-		Net int `gorm:"column:net"`
+		Net   int `gorm:"column:net"`
+		Count int `gorm:"column:row_count"`
 	}
-	err := LOG_DB.Table("logs").
-		Select(`COALESCE(SUM(CASE WHEN type = ? THEN test_quota WHEN type = ? THEN -test_quota ELSE 0 END), 0) AS net`,
-			LogTypeConsume, LogTypeRefund).
-		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
-		Where("other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID)).
-		Scan(&row).Error
-	if err != nil {
+	sumNet := func(tx *gorm.DB) error {
+		return tx.Table("logs").
+			Select(`COALESCE(SUM(CASE WHEN type = ? THEN test_quota WHEN type = ? THEN -test_quota ELSE 0 END), 0) AS net, COUNT(*) AS row_count`,
+				LogTypeConsume, LogTypeRefund).
+			Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
+			Scan(&row).Error
+	}
+	if err := sumNet(taskLogScope(LOG_DB, taskID, "")); err != nil {
 		return 0, err
+	}
+	if row.Count == 0 && !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		// 历史行未回填 task_id 时回退 other LIKE，口径与回填前一致。
+		if err := sumNet(LOG_DB.Where("other LIKE ?", taskIDOtherLike(taskID))); err != nil {
+			return 0, err
+		}
 	}
 	if row.Net < 0 {
 		return 0, nil
@@ -1220,11 +1280,7 @@ func UpdateTaskConsumeLogUpstreamPaid(taskID string, paid int, ratio float64, of
 	if taskID == "" {
 		return 0, nil
 	}
-	var pre Log
-	err := LOG_DB.Where("type = ?", LogTypeConsume).
-		Where("other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID)).
-		Order("id ASC").
-		First(&pre).Error
+	pre, err := taskPreConsumeLog(taskID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return 0, nil
@@ -1258,11 +1314,7 @@ func GetTaskConsumeLogUpstreamPaid(taskID string) (*TaskConsumeLogUpstreamSnapsh
 	if taskID == "" {
 		return &TaskConsumeLogUpstreamSnapshot{}, nil
 	}
-	var pre Log
-	err := LOG_DB.Where("type = ?", LogTypeConsume).
-		Where("other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID)).
-		Order("id ASC").
-		First(&pre).Error
+	pre, err := taskPreConsumeLog(taskID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return &TaskConsumeLogUpstreamSnapshot{}, nil
@@ -1408,7 +1460,7 @@ func applyLogListFilters(tx *gorm.DB, filter LogListFilter) (*gorm.DB, error) {
 		tx = tx.Where("logs."+logGroupCol+" = ?", filter.Group)
 	}
 	if filter.TaskID != "" {
-		tx = tx.Where("logs.other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, filter.TaskID))
+		tx = taskLogScope(tx, filter.TaskID, "logs.")
 	}
 	return applyCommonStatusFilter(tx, filter.Status), nil
 }
@@ -1646,7 +1698,7 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 		tx = tx.Where("logs."+logGroupCol+" = ?", group)
 	}
 	if taskID != "" {
-		tx = tx.Where("logs.other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID))
+		tx = taskLogScope(tx, taskID, "logs.")
 	}
 	tx = applyCommonStatusFilter(tx, status)
 	err = tx.Model(&Log{}).Limit(logSearchCountLimit).Count(&total).Error
@@ -1703,7 +1755,7 @@ func GetAgentScopedLogs(userIds []int, logType int, startTimestamp int64, endTim
 		tx = tx.Where("logs."+logGroupCol+" = ?", group)
 	}
 	if taskID != "" {
-		tx = tx.Where("logs.other LIKE ?", fmt.Sprintf(`%%"task_id":"%s"%%`, taskID))
+		tx = taskLogScope(tx, taskID, "logs.")
 	}
 	tx = applyCommonStatusFilter(tx, status)
 	err = tx.Model(&Log{}).Limit(logSearchCountLimit).Count(&total).Error

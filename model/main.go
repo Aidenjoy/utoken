@@ -239,6 +239,11 @@ func InitLogDB() (err error) {
 		InitCol()
 		// 单库部署不走 migrateLOGDB，运营工作台快照回填仍需执行（主库已迁移）。
 		if common.IsMasterNode {
+			// 单库部署不走 migrateLOGDB，logs.task_id 真列由 migrateDB 的 AutoMigrate 建好，
+			// 历史行仍需在此回填（读侧按任务定位日志行已改走真列）。
+			if err := backfillLogTaskID(); err != nil {
+				return err
+			}
 			if err := backfillQuotaDataPaidColumns(); err != nil {
 				return err
 			}
@@ -514,6 +519,11 @@ func migrateLOGDB() error {
 	if err := LOG_DB.AutoMigrate(&Log{}); err != nil {
 		return err
 	}
+	// 为历史行把 other.task_id 补进 task_id 真列：读侧按任务定位日志行已改走真列，
+	// 不回填就查不到历史预扣行（结算回填与退款拆分会静默落空）。
+	if err := backfillLogTaskID(); err != nil {
+		return err
+	}
 	// 为改造前已存在、被用户费率缩放过的 seedance 消耗行回填 upstream_* 与费率快照。
 	// 依赖 billing_setting（InitLogDB 在 InitOptionMap 之后调用，此时已加载）。
 	if err := backfillLogUpstreamTokens(); err != nil {
@@ -642,6 +652,47 @@ func backfillLogDiscountOriginalQuota() error {
 	return nil
 }
 
+// backfillLogTaskID 为历史行把 other.task_id 补进 task_id 真列（幂等，按主键游标分批）。
+// 读侧按任务定位日志行已改走真列（idx_logs_task_id），历史行不回填就查不到预扣行，
+// 结算回填与退款拆分会静默落空，故必须回填到位；回填后 task_id 非空，不再命中。
+func backfillLogTaskID() error {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return nil
+	}
+	const batchSize = 1000
+	lastID := 0
+	for {
+		var rows []struct {
+			Id    int
+			Other string
+		}
+		if err := LOG_DB.Model(&Log{}).Select("id", "other").
+			Where("id > ?", lastID).
+			Where("task_id = '' OR task_id IS NULL").
+			Where("other LIKE ?", `%"task_id":%`).
+			Order("id ASC").Limit(batchSize).Scan(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		lastID = rows[len(rows)-1].Id
+		for _, row := range rows {
+			var other struct {
+				TaskID string `json:"task_id"`
+			}
+			if err := common.UnmarshalJsonStr(row.Other, &other); err != nil || other.TaskID == "" {
+				continue
+			}
+			if err := LOG_DB.Model(&Log{}).Where("id = ?", row.Id).
+				Where("task_id = '' OR task_id IS NULL").
+				Update("task_id", other.TaskID).Error; err != nil {
+				return err
+			}
+		}
+	}
+}
+
 // migrateClickHouseLogDB 兼容新建和既有 ClickHouse 日志表，按需补列并同步保留期限。
 func migrateClickHouseLogDB() error {
 	ttlDays := clickHouseLogTTLDays()
@@ -661,6 +712,10 @@ func migrateClickHouseLogDB() error {
 		return err
 	}
 	if err := LOG_DB.Exec("ALTER TABLE logs ADD COLUMN IF NOT EXISTS client_request_id String DEFAULT ''").Error; err != nil {
+		return err
+	}
+	// task_id 真列仅为让 GORM 整行写入不报未知列；ClickHouse 读侧仍按 other LIKE 过滤。
+	if err := LOG_DB.Exec("ALTER TABLE logs ADD COLUMN IF NOT EXISTS task_id String DEFAULT ''").Error; err != nil {
 		return err
 	}
 	return syncClickHouseLogTTL(ttlDays)
@@ -717,7 +772,8 @@ CREATE TABLE IF NOT EXISTS logs (
 	request_id String DEFAULT '',
 	upstream_request_id String DEFAULT '',
 	client_request_id String DEFAULT '',
-	other String DEFAULT ''
+	other String DEFAULT '',
+	task_id String DEFAULT ''
 )
 ENGINE = MergeTree()
 PARTITION BY toYYYYMM(toDateTime(created_at))

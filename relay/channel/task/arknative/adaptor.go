@@ -2,12 +2,14 @@ package arknative
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -366,6 +368,23 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 	return submitResp.ID, responseBody, nil
 }
 
+// taskFetchTimeout 是单次上游任务查询的上限。GetHttpClient 在 RELAY_TIMEOUT=0 时
+// 构造的 client 没有 Timeout，而任务查询每次都穿透上游，上游挂起会一直占住连接直到
+// TCP 超时；超时后调用方回退本地快照，比挂死连接可控。
+const taskFetchTimeout = 30 * time.Second
+
+// cancelOnCloseBody 在响应体关闭时释放请求 context：调用方在 FetchTask 返回后才读
+// body，cancel 不能在函数内提前调用（会中断读取），也不可不调用（泄漏计时器）。
+type cancelOnCloseBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *cancelOnCloseBody) Close() error {
+	defer b.cancel()
+	return b.ReadCloser.Close()
+}
+
 // FetchTask fetch task status.
 func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy string) (*http.Response, error) {
 	taskID, ok := body["task_id"].(string)
@@ -375,8 +394,10 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 
 	uri := arkTaskBaseURL(baseUrl) + "/contents/generations/tasks/" + url.PathEscape(taskID)
 
-	req, err := http.NewRequest(http.MethodGet, uri, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), taskFetchTimeout)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 
@@ -386,9 +407,16 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 
 	client, err := service.GetHttpClientWithProxy(proxy)
 	if err != nil {
+		cancel()
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)
 	}
-	return client.Do(req)
+	resp, err := client.Do(req)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: cancel}
+	return resp, nil
 }
 
 // DeleteTask 取消排队任务或删除终态任务记录，使用与查询相同的渠道凭据和上游 ID。
