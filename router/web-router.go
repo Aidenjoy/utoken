@@ -17,7 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// 空相对链接会保留原路径和查询参数，不必将用户输入拼进 HTML。
+// 优先重载完整地址以保留下载锚点，禁用脚本时空链接仍可重试原路径和查询参数。
 const webRateLimitPage = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -29,7 +29,7 @@ a{display:inline-block;padding:10px 24px;border-radius:8px;background:#2563eb;co
 a:focus-visible{outline:2px solid #fff;outline-offset:3px}
 </style></head>
 <body><main><h1>暂时无法打开页面</h1><p>访问过于频繁，请稍后重试。</p>
-<a href="">重新加载此页</a></main></body></html>`
+<a href="" onclick="location.reload();return false">重新加载此页</a></main></body></html>`
 
 // WebAssets holds the embedded frontend assets.
 type WebAssets struct {

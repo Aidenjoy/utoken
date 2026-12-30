@@ -147,6 +147,6 @@ export const Route = createRootRouteWithContext<{
   },
   component: RootComponent,
   notFoundComponent: NotFoundError,
-  // 资源加载失败提供原页重试，其余运行时崩溃保留单次自动恢复。
+  // 限流时手动重试，旧分包失效与运行时崩溃保留单次自动恢复。
   errorComponent: RootError,
 })

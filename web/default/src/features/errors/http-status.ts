@@ -17,11 +17,31 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-/** Reads the HTTP status off a router/loader error, if any. */
+/** 优先使用错误携带的状态。Rspack 分包只提供资源地址，尝试从同源加载记录读取状态。 */
 export function getHttpStatus(error: unknown): number | undefined {
   if (typeof error !== 'object' || error === null) return undefined
-  const response = (error as Record<string, unknown>).response
-  if (typeof response !== 'object' || response === null) return undefined
-  const status = (response as Record<string, unknown>).status
-  return typeof status === 'number' ? status : undefined
+  const { response, status, request } = error as {
+    response?: { status?: unknown }
+    status?: unknown
+    request?: unknown
+  }
+  if (typeof response?.status === 'number') return response.status
+  if (typeof status === 'number' && status > 0) return status
+  if (typeof request !== 'string') return undefined
+
+  try {
+    const url = new URL(request, window.location.href)
+    if (url.origin !== window.location.origin) return undefined
+    const entry = performance.getEntriesByName(url.href, 'resource').at(-1)
+    if (
+      entry &&
+      'responseStatus' in entry &&
+      typeof entry.responseStatus === 'number'
+    ) {
+      return entry.responseStatus || undefined
+    }
+  } catch {
+    // 旧浏览器或资源记录不可用时，保留原有的单次恢复机制。
+  }
+  return undefined
 }

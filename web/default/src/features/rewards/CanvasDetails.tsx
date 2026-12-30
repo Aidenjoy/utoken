@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import {
   ArrowLeft,
   ArrowRight,
@@ -545,10 +545,9 @@ function PointRecordsTable({
 // 积分合计与各分项来自同一次快照，人工发放按服务端返回的类别展示。
 export function CanvasDetails(props: { showSupport?: boolean }) {
   const { t } = useTranslation()
+  const navigate = useNavigate({ from: '/rewards' })
   const [tab, setTab] = useState<Tab>('earned')
-  const [dialog, setDialog] = useState<'support' | 'order' | undefined>(
-    props.showSupport ? 'support' : undefined
-  )
+  const [orderOpen, setOrderOpen] = useState(false)
   const { data: panel, isError, refetch } = useCanvasPanel()
   const names = usePointLabels()
   const categories = pointCategories(panel?.order ?? [])
@@ -558,6 +557,17 @@ export function CanvasDetails(props: { showSupport?: boolean }) {
     spent: t('Spent'),
     expired: t('Expired'),
   }
+
+  // 客服开关同步到当前地址，避免开关一次后留下重复的积分明细历史记录。
+  function setSupportOpen(open: boolean) {
+    setOrderOpen(false)
+    void navigate({
+      search: (prev) => ({ ...prev, support: open || undefined }),
+      replace: true,
+      resetScroll: false,
+    })
+  }
+
   return (
     <main className='h-full w-full overflow-y-auto'>
       <div className='mx-auto max-w-7xl space-y-6 p-4 sm:p-7 lg:p-9'>
@@ -590,7 +600,7 @@ export function CanvasDetails(props: { showSupport?: boolean }) {
                 <Button
                   size='sm'
                   variant='ghost'
-                  onClick={() => setDialog('order')}
+                  onClick={() => setOrderOpen(true)}
                 >
                   <ListOrdered />
                   {t('Point usage order')}
@@ -598,7 +608,7 @@ export function CanvasDetails(props: { showSupport?: boolean }) {
                 <Button
                   size='sm'
                   variant='ghost'
-                  onClick={() => setDialog('support')}
+                  onClick={() => setSupportOpen(true)}
                 >
                   <Headset />
                   {t('Contact support')}
@@ -650,13 +660,13 @@ export function CanvasDetails(props: { showSupport?: boolean }) {
           <Records key={tab} tab={tab} />
         </div>
       </div>
-      {panel && dialog === 'order' && (
-        <OrderDialog panel={panel} onClose={() => setDialog(undefined)} />
+      {panel && orderOpen && !props.showSupport && (
+        <OrderDialog panel={panel} onClose={() => setOrderOpen(false)} />
       )}
-      {panel && dialog === 'support' && (
+      {panel && props.showSupport && (
         <SupportDialog
           support={panel.support}
-          onClose={() => setDialog(undefined)}
+          onClose={() => setSupportOpen(false)}
         />
       )}
     </main>

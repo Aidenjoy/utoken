@@ -6,7 +6,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { PlavoDialog } from './plavo-dialog'
 
-/** 访客先看订阅规则，实际在售档位、额度和报价仍由登录后的会员页提供。 */
+/** 访客先看订阅期数和升档规则，实际在售档位、额度和报价由登录后的会员页提供。 */
 export function MembershipLink(props: { className: string }) {
   const { t } = useTranslation()
   const signedIn = useAuthStore((s) => Boolean(s.auth.user))
@@ -34,11 +34,11 @@ export function MembershipLink(props: { className: string }) {
       }
     >
       <p className='mt-2 text-sm text-zinc-300'>
-        {t('Points granted every 31 days')}
+        {t('Each period lasts 31 days.')}
       </p>
       <table className='my-5 w-full table-fixed text-center text-sm'>
         <caption className='mb-2 text-left text-xs text-zinc-400'>
-          {t('Grants per subscription')}
+          {t('Periods per subscription')}
         </caption>
         <thead>
           <tr className='bg-white/5 text-zinc-300'>
@@ -62,7 +62,11 @@ export function MembershipLink(props: { className: string }) {
         </tbody>
       </table>
       <ul className='list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-zinc-300'>
-        <li>{t('Membership points expire 31 days after each grant.')}</li>
+        <li>
+          {t(
+            'If your plan includes points, you receive them each period. Extra points from upgrades expire when the current period ends.'
+          )}
+        </li>
         <li>
           {t(
             'Points, concurrent tasks, cloud storage and available models vary by plan.'

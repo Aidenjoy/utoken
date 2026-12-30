@@ -49,7 +49,7 @@ const LICENSE_FILES = [
  */
 export function About() {
   const { t } = useTranslation()
-  const { companyName, systemName } = useSystemConfig()
+  const { companyName, companyNameConfigured } = useSystemConfig()
   const signedIn = useAuthStore((s) => Boolean(s.auth.user))
   return (
     <PublicLayout>
@@ -69,7 +69,7 @@ export function About() {
               'PLAVO brings storyboarding, character design and AI video generation into one workspace.'
             )}
           </p>
-          {companyName && companyName !== systemName && (
+          {companyNameConfigured && companyName && (
             <p>{t('Operated by {{company}}', { company: companyName })}</p>
           )}
           <Link

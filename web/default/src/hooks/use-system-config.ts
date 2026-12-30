@@ -41,16 +41,18 @@ interface StatusApiResponse {
 }
 
 /**
- * Map `/api/status` response data to our persisted system config structure
+ * 映射站点配置。页脚允许回退到站点名，关于页只展示明确配置的运营主体。
  */
 export function mapStatusDataToConfig(
   data: StatusApiResponse['data'] | undefined
 ): Partial<SystemConfig> {
   if (!data) return {}
 
+  const companyName = data.company_name?.trim()
   return {
     systemName: data.system_name || DEFAULT_SYSTEM_NAME,
-    companyName: data.company_name?.trim() || data.system_name,
+    companyName: companyName || data.system_name,
+    companyNameConfigured: Boolean(companyName),
     logo: data.logo || DEFAULT_LOGO,
     footerHtml: data.footer_html,
   }

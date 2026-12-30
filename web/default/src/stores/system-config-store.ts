@@ -28,6 +28,8 @@ import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
 export interface SystemConfig {
   systemName: string
   companyName?: string
+  /** 旧缓存的 companyName 可能只是站点名，不能据此判断是否配置了运营主体。 */
+  companyNameConfigured?: boolean
   logo: string
   footerHtml?: string
 }
