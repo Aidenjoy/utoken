@@ -3,7 +3,7 @@ export function formatCanvasYuan(
   amount: string,
   divisor: number | string = 1,
   multiplier: string = '1',
-  precision: 0 | 2 | 3 = 2
+  precision: 0 | 2 | 3 | 8 = 2
 ): string {
   if (
     !/^\d+(?:\.\d+|\/[1-9]\d*)?$/.test(amount) ||

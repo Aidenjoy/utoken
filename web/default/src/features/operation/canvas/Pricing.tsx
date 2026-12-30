@@ -13,6 +13,7 @@ import {
   DropdownMenuItem,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { formatCanvasYuan } from '@/lib/canvas-money'
 
 import { selectClass } from '../lib/schema'
 import { Field } from './Fields'
@@ -21,11 +22,11 @@ import { dictionaryValues, type Permissions } from './permissions'
 import { PriceEditor } from './PriceEditor'
 import { priceMode } from './pricing-model'
 import { Pager, Rows, size } from './RecordTable'
-import { type EditorProps, positiveDecimal, type Price, modes } from './schema'
+import { type EditorProps, freeUnitPrice, type Price, modes } from './schema'
 
-const freePrice = z.object({ free_unit_price: positiveDecimal })
+const freePrice = z.object({ free_unit_price: freeUnitPrice })
 
-// 免费积分按本组单价计费，已成交的充值与会员批次沿用各自实付单价。
+// 每批免费积分在发放时锁定单价和折扣。
 function FreePrice(props: EditorProps<'pricing'>) {
   const { t } = useTranslation()
   const {
@@ -45,14 +46,13 @@ function FreePrice(props: EditorProps<'pricing'>) {
           { ...props.data, ...value },
           {
             description: t(
-              'New pricing only applies to tasks started after publishing.'
+              'The new rate applies only to free points granted after this change.'
             ),
             rows: [
               {
                 label: t('Free point value (CNY per point)'),
-                currency: 'CNY',
-                before: props.data.free_unit_price,
-                value: value.free_unit_price,
+                before: formatCanvasYuan(props.data.free_unit_price, 1, '1', 8),
+                value: formatCanvasYuan(value.free_unit_price, 1, '1', 8),
               },
             ],
           }
@@ -67,17 +67,22 @@ function FreePrice(props: EditorProps<'pricing'>) {
           </span>
         </h2>
         <p className='text-muted-foreground text-sm'>
-          {t('New pricing only applies to tasks started after publishing.')}
+          {t(
+            'The new rate applies only to free points granted after this change.'
+          )}
         </p>
       </div>
       <div className='grid w-full min-w-0 items-end gap-2 @xs:grid-cols-[minmax(0,1fr)_auto] @3xl:w-auto'>
         <Field
           label={t('Free point value (CNY per point)')}
+          required
           inputMode='decimal'
           disabled={!props.writable}
           error={
             errors.free_unit_price &&
-            t('Enter a positive decimal of up to 40 characters.')
+            t(
+              'The rate must remain positive after rounding to 8 decimal places and fit within 40 characters.'
+            )
           }
           {...register('free_unit_price')}
         />

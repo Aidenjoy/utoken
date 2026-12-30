@@ -291,22 +291,23 @@ func (row CanvasConfig) auditSnapshot() (any, error) {
 	}
 }
 
-// backfillCanvasUnitPrices 仅补画布批次的空单价，赠送及已核实的人工发放按到账时免费价还原，购买积分只取原合同。
-// 不改旧流水、历史价格或审计时间。多实例重复执行时用空值条件防止覆盖已经锁定的单价。
+// backfillCanvasUnitPrices 只补缺失的锁价字段。已有单价直接换算折扣，不查当前配置。
+// 旧批次缺价时，赠送按到账时免费价还原，购买积分只取原合同。
 func backfillCanvasUnitPrices(db *gorm.DB) error {
-	const missing = "(unit_price IS NULL OR unit_price='')"
+	const missingPrice = "(unit_price IS NULL OR unit_price='')"
+	const missingDiscount = "(discount IS NULL OR discount='')"
 	var cursor, adminCount int64
 	for {
 		var rows []PointBatch
 		if err := canvasPointScope(db.Table("point_batch_info AS b")).
-			Where("b.id>? AND "+missing, cursor).Order("b.id").Limit(200).Find(&rows).Error; err != nil {
+			Where("b.id>? AND ("+missingPrice+" OR "+missingDiscount+")", cursor).Order("b.id").Limit(200).Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, b := range rows {
 			cursor = b.ID
 			var free string
 			b.Source = canvasPointSource(b.Source)
-			if b.canvasCategory() == "free" || b.Source == "admin" {
+			if b.UnitPrice == "" && (b.canvasCategory() == "free" || b.Source == "admin") {
 				var history CanvasConfig
 				err := db.Select("content,revision").Where("scope=? AND deleted=0 AND (create_time<? OR (create_time=? AND id<=?))", "pricing", b.CreateTime, b.CreateTime, b.ID).Order("revision DESC").Limit(1).Find(&history).Error
 				if err != nil {
@@ -321,12 +322,23 @@ func backfillCanvasUnitPrices(db *gorm.DB) error {
 					free = p.FreeUnitPrice
 				}
 			}
-			price, err := canvasUnitPrice(b, free)
-			if err != nil {
+			// 只更新缺失列，避免其他实例刚刚补齐的价格或折扣被覆盖。
+			update := db.Model(&PointBatch{}).Where("id=?", b.ID)
+			needPrice, needDiscount := b.UnitPrice == "", b.Discount == ""
+			if err := b.lockCanvasPrice(free); err != nil {
 				common.SysError(fmt.Sprintf("legacy canvas unit price unavailable batch=%d", b.ID))
 				continue
 			}
-			updated := db.Model(&PointBatch{}).Where("id=? AND "+missing, b.ID).UpdateColumn("unit_price", price.FloatString(8))
+			fields := map[string]any{}
+			if needPrice {
+				update = update.Where(missingPrice)
+				fields["unit_price"] = b.UnitPrice
+			}
+			if needDiscount {
+				update = update.Where(missingDiscount)
+				fields["discount"] = b.Discount
+			}
+			updated := update.UpdateColumns(fields)
 			if updated.Error != nil {
 				return updated.Error
 			}

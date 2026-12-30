@@ -103,7 +103,13 @@ export function ImagePointEstimate({ rates }: { rates: Rate[] }) {
       <>
         <strong className='break-all tabular-nums'>
           {formatPoints(query.data.points)} {t('Points')} ·{' '}
-          {formatCanvasYuan(query.data.exact_amount ?? query.data.amount)}
+          {t('Prepaid amount')}{' '}
+          {formatCanvasYuan(
+            query.data.exact_amount ?? query.data.amount,
+            1,
+            '1',
+            8
+          )}
         </strong>
         {!query.data.sufficient && (
           <p className='text-destructive'>{t('Insufficient points')}</p>

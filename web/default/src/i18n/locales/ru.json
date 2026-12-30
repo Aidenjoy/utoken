@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Settlement difference": "Разница при расчёте",
+    "The new rate applies only to free points granted after this change.": "Новая цена действует только для бесплатных баллов, начисленных после изменения.",
+    "The rate must remain positive after rounding to 8 decimal places and fit within 40 characters.": "После округления до 8 знаков после запятой цена должна быть больше нуля и содержать не более 40 символов.",
+    "Base cost of actual usage": "Базовая стоимость фактического использования",
+    "Prepaid amount": "Предоплата",
+    "Uncollected amount": "Несписанная сумма",
     "Active members can only upgrade within the same billing cycle.": "Пока подписка активна, повысить тариф можно только с сохранением расчётного периода.",
     "Could not load this page.": "Не удалось загрузить страницу.",
     "Explore the full workflow": "Посмотреть все этапы работы",

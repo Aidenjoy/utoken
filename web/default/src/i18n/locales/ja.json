@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Settlement difference": "精算差額",
+    "The new rate applies only to free points granted after this change.": "新しい単価は変更後に付与される無料ポイントにのみ適用されます。",
+    "The rate must remain positive after rounding to 8 decimal places and fit within 40 characters.": "単価は小数第9位を四捨五入した後も 0 より大きく、40 文字以内である必要があります。",
+    "Base cost of actual usage": "実際の使用量に基づく基本料金",
+    "Prepaid amount": "事前請求額",
+    "Uncollected amount": "未徴収額",
     "Active members can only upgrade within the same billing cycle.": "会員期間中は、同じ請求周期の上位プランにのみ変更できます。",
     "Could not load this page.": "ページを読み込めませんでした。",
     "Explore the full workflow": "制作工程の全体を見る",

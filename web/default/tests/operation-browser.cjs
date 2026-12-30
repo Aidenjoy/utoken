@@ -24,7 +24,7 @@ module.exports = async function verifyCanvasManagement(page, origin, snap) {
   const image = page
     .getByRole('row')
     .filter({ hasText: 'doubao-seedream-5-5' })
-    .filter({ hasText: '¥0.22400000' })
+    .filter({ hasText: '¥0.09600000' })
   await image.last().waitFor()
   assert.equal(
     await page.getByRole('columnheader', { name: /应付金额/ }).count(),
@@ -33,7 +33,11 @@ module.exports = async function verifyCanvasManagement(page, origin, snap) {
   await image.last().getByRole('button', { name: '详情' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByText('¥0.23000000', { exact: true }).first().waitFor()
-  await dialog.getByText('¥0.22400000', { exact: true }).first().waitFor()
+  await dialog.getByText('¥0.09600000', { exact: true }).first().waitFor()
+  for (const label of ['尾差', '未扣尾差']) {
+    const field = dialog.getByText(label, { exact: true })
+    assert.equal(await field.locator('../dd').innerText(), '¥0.00000000')
+  }
   assert.equal(await dialog.getByText(/应付金额/).count(), 0)
   await snap('usage-detail')
 

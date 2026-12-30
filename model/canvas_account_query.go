@@ -164,7 +164,7 @@ func CanvasAccountEntries(ctx context.Context, uid int, flows bool, q CanvasAdmi
 		Joins("JOIN users AS u ON u.id=b.user_id").
 		Joins("JOIN point_record AS g ON g.id=b.point_record_id AND g.user_id=b.user_id AND g.deleted=0")
 	source := "CASE WHEN " + manualBatchSource + " THEN 'admin' WHEN g.action='refund' THEN 'refund' WHEN b.source='member' AND g.detail LIKE '%，升档第%' THEN 'upgrade_grant' ELSE b.source END"
-	status := "CASE WHEN b.remaining>0 AND " + canvasBatchValid + " THEN 'available' WHEN b.remaining>0 OR b.status='expired' THEN 'expired' WHEN b.status='cleared' THEN 'cleared' WHEN COALESCE(b.status,'')='' AND EXISTS (SELECT 1 FROM point_flow z JOIN point_record x ON x.id=z.point_record_id WHERE z.point_batch_id=b.id AND x.action='expire') THEN 'expired' ELSE 'used' END"
+	status := "CASE WHEN b.status='cleared' THEN 'cleared' WHEN b.remaining>0 AND " + canvasBatchValid + " THEN 'available' WHEN b.remaining>0 OR b.status='expired' THEN 'expired' WHEN COALESCE(b.status,'')='' AND EXISTS (SELECT 1 FROM point_flow z JOIN point_record x ON x.id=z.point_record_id WHERE z.point_batch_id=b.id AND x.action='expire') THEN 'expired' ELSE 'used' END"
 	columns := "b.id AS batch_id,b.unit_price,b.price_ratio,b.price_points,b.price_cents,b.source AS origin,b.point_source,b.expires_at,u.username,CASE WHEN " + manualBatchSource + " THEN 'admin' WHEN b.source IN ('login','register') THEN 'free' ELSE b.source END AS category,"
 	if flows {
 		if q.BatchID != nil {

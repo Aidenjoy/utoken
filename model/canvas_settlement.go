@@ -54,6 +54,7 @@ type CanvasUsageView struct {
 	Prices      []CanvasPrice   `json:"prices"`
 	Multiplier  string          `json:"multiplier"`
 	Prepaid     string          `json:"prepaid"`
+	Delta       string          `json:"delta,omitempty"`
 	Due         string          `json:"due,omitempty"`
 	Paid        string          `json:"paid"`
 	Points      int64           `json:"points,string"`
@@ -73,8 +74,38 @@ func canvasDecimalValue(s string) *big.Rat {
 	return v
 }
 
-// reverseCanvasRefund 逆序分配应退差额，返回保留和退回的明细。keepOne 为正金额文本或测试额度保留最后一分。
-func reverseCanvasRefund(parts []CanvasPortion, difference *big.Rat, keepOne bool) ([]CanvasPortion, []CanvasPortion) {
+// reverseCanvasRefund 原预扣的前几批均已扣光。按锁定顺序让原批次承担较小的实际原价，
+// 即可得到应保留的前缀，再倒序退还差额，避免用已舍入的分批原价反推应留积分。
+func (t canvasTerms) reverseCanvasRefund(actual *big.Rat) ([]CanvasPortion, []CanvasPortion, error) {
+	kept, err := allocateCanvasMoney(actual, t.Batches, t.Price.Multiplier)
+	if err != nil {
+		return nil, nil, err
+	}
+	if kept.remaining.Sign() != 0 || len(kept.parts) > len(t.Parts) {
+		return nil, nil, ErrPointConflict
+	}
+	var refunds []CanvasPortion
+	for i := len(t.Parts) - 1; i >= 0; i-- {
+		refund := t.Parts[i]
+		if i < len(kept.parts) {
+			part := kept.parts[i]
+			if part.BatchID != refund.BatchID || part.Points > refund.Points {
+				return nil, nil, ErrPointConflict
+			}
+			refund.Points -= part.Points
+			if refund.Points == 0 {
+				continue
+			}
+			refund.Due = new(big.Rat).Sub(canvasDecimalValue(refund.Due), canvasDecimalValue(part.Due)).FloatString(8)
+			refund.Paid = new(big.Rat).Mul(canvasDecimalValue(part.UnitPrice), big.NewRat(refund.Points, 1)).FloatString(8)
+		}
+		refunds = append(refunds, refund)
+	}
+	return kept.parts, refunds, nil
+}
+
+// reverseLegacyCanvasRefund 沿用旧任务预扣时的舍入规则。
+func reverseLegacyCanvasRefund(parts []CanvasPortion, difference *big.Rat, keepOne bool) ([]CanvasPortion, []CanvasPortion) {
 	kept := slices.Clone(parts)
 	var refunds []CanvasPortion
 	for i := len(kept) - 1; i >= 0 && difference.Sign() > 0; i-- {
@@ -119,7 +150,8 @@ func (a *PointAccount) returnCanvasPortion(tx *gorm.DB, debit PointRecord, part 
 		rec.RequestKey = fmt.Sprintf("canvas_reissue_%d_%d", debit.ID, b.ID)
 		b = PointBatch{
 			PointAudit: pointAudit("system"), UserID: a.UserID, PointRecordID: rec.ID, Source: "member", PointSource: b.canvasPointOrigin(),
-			UnitPrice: part.UnitPrice, PriceRatio: canvasDecimalValue(part.UnitPrice).RatString(), ExpiresAt: b.ExpiresAt, CanvasModels: b.CanvasModels,
+			UnitPrice: part.UnitPrice, Discount: canvasDiscount(canvasDecimalValue(part.UnitPrice)).FloatString(8),
+			PriceRatio: canvasDecimalValue(part.UnitPrice).RatString(), ExpiresAt: b.ExpiresAt, CanvasModels: b.CanvasModels,
 		}
 		if err := tx.Create(&b).Error; err != nil {
 			return err
@@ -174,11 +206,13 @@ func (r CompatRequest) settleCanvas(tx *gorm.DB, success bool, actual ...*Canvas
 	rec := PointRecord{PointAudit: pointAudit("system"), Action: "settle", UserID: r.UserID, RequestKey: "canvas_settle_" + r.PublicID(), DebitRecordID: &debit.ID, TaskID: debit.TaskID, Async: debit.Async, TaskType: r.Kind, Model: r.Model, Project: debit.Project, Detail: debit.Detail}
 	rec.CreateTime = now
 	parts := slices.Clone(t.Parts)
-	finalAmount := canvasDecimalValue(final.Amount)
-	diff := new(big.Rat).Sub(finalAmount, canvasDecimalValue(t.Estimate.Amount))
+	finalAmount := canvasDecimalValue(final.billingAmount())
+	diff := new(big.Rat).Sub(finalAmount, canvasDecimalValue(t.Estimate.billingAmount()))
+	delta := diff.FloatString(8)
+	unpaid := "0.00000000"
 	var flows []PointFlow
 	// 最后一个测试批次或文本最低预扣已覆盖的尾差先抵扣，避免补扣时再次收费。
-	if success && diff.Sign() > 0 && len(parts) > 0 {
+	if !t.DiscountBilling && success && diff.Sign() > 0 && len(parts) > 0 {
 		last := &parts[len(parts)-1]
 		due := canvasDecimalValue(last.Due)
 		covered := new(big.Rat).Sub(canvasDecimalValue(last.Paid), due)
@@ -192,22 +226,27 @@ func (r CompatRequest) settleCanvas(tx *gorm.DB, success bool, actual ...*Canvas
 	}
 	// 步骤2：补扣只读取原名单当前余量，退款与到期同事务，不能加回到升级后的新套餐。
 	if !success || diff.Sign() < 0 {
-		diff.Neg(diff)
-		if !success {
-			diff = canvasDecimalValue(t.Estimate.Amount)
+		var returns []CanvasPortion
+		switch {
+		case !success:
 			rec.Action = "refund"
+			returns = slices.Clone(parts)
+			slices.Reverse(returns)
+		case t.DiscountBilling:
+			var err error
+			parts, returns, err = t.reverseCanvasRefund(finalAmount)
+			if err != nil {
+				return err
+			}
+		default:
+			testFirst := len(parts) > 0 && parts[0].PointSource == "test"
+			keepOne := finalAmount.Sign() > 0 && (t.TextMinimum || testFirst)
+			parts, returns = reverseLegacyCanvasRefund(parts, new(big.Rat).Neg(diff), keepOne)
 		}
-		// 与预扣的最小单位一致，退差舍入不能让仍有正金额的测试消费变成零积分。
-		testFirst := len(parts) > 0 && parts[0].PointSource == "test"
-		keepOne := success && finalAmount.Sign() > 0 && (t.TextMinimum || testFirst)
-		kept, returns := reverseCanvasRefund(parts, diff, keepOne)
 		for _, part := range returns {
 			if err := account.returnCanvasPortion(tx, debit, part, now); err != nil {
 				return err
 			}
-		}
-		if success {
-			parts = kept
 		}
 	} else if diff.Sign() > 0 {
 		available, err := availableCanvasBatches(lockForUpdate(tx), r.UserID, now.Unix())
@@ -222,9 +261,20 @@ func (r CompatRequest) settleCanvas(tx *gorm.DB, success bool, actual ...*Canvas
 		for i, b := range locked {
 			locked[i].Points = balances[b.BatchID]
 		}
-		extra, _, _, err := allocateCanvasMoney(diff.FloatString(8), locked)
-		if err != nil {
-			return err
+		var extra []CanvasPortion
+		if t.DiscountBilling {
+			// 补扣仅对正尾差独立向上取整。无法承担的原价只记录，不产生欠款。
+			allocation, err := allocateCanvasMoney(diff, locked, t.Price.Multiplier)
+			if err != nil {
+				return err
+			}
+			extra = allocation.parts
+			unpaid = allocation.remaining.FloatString(8)
+		} else {
+			extra, _, _, err = allocateLegacyCanvasMoney(diff.FloatString(8), locked)
+			if err != nil {
+				return err
+			}
 		}
 		for _, part := range extra {
 			flows = append(flows, PointFlow{PointBatchID: part.BatchID, Delta: -part.Points, Due: part.Due, Paid: part.Paid})
@@ -267,11 +317,20 @@ func (r CompatRequest) settleCanvas(tx *gorm.DB, success bool, actual ...*Canvas
 		return err
 	}
 	v := CanvasUsageView{Time: debit.CreateTime.Unix(), Username: user.Username, Type: "consume", Status: "success", RequestID: r.PublicID(), Model: r.Model, Spec: final.Spec, Usage: usage, Prices: t.Prices, Multiplier: t.Price.Multiplier, Prepaid: t.Estimate.Amount, Due: final.Amount, Points: final.Points, Details: parts}
+	v.Delta, v.Unpaid = delta, unpaid
+	if !t.DiscountBilling {
+		remaining := canvasDecimalValue(v.Due)
+		for _, part := range parts {
+			remaining.Sub(remaining, canvasDecimalValue(part.Due))
+		}
+		v.Unpaid = remaining.FloatString(8)
+	}
 	if r.Kind == "video" || t.Async {
 		v.TaskID = r.PublicID()
 	}
 	if !success {
 		v.Status = "failed"
+		v.Delta = ""
 	}
 	if err := v.appendLog(tx, r.UserID, r.ChannelPaid); err != nil {
 		return err
@@ -312,19 +371,17 @@ func (v *CanvasUsageView) resolvePointSource() {
 	}
 }
 
-// appendLog 按实际扣退的用户购买批次计算收入，整单只扣一次渠道实收。渠道未报实收时利润留空。
+// appendLog 按积分类别计算收入，免费积分只计入实付。未扣尾差不重复扣减利润。
 func (v CanvasUsageView) appendLog(tx *gorm.DB, uid int, channel string) error {
 	v.resolvePointSource()
-	paid, allocated, income := new(big.Rat), new(big.Rat), new(big.Rat)
+	paid, income := new(big.Rat), new(big.Rat)
 	for _, part := range v.Details {
 		paid.Add(paid, canvasDecimalValue(part.Paid))
-		allocated.Add(allocated, canvasDecimalValue(part.Due))
-		if part.PointSource == "user" && (part.Category == "member" || part.Category == "recharge") {
+		if part.Category == "member" || part.Category == "recharge" {
 			income.Add(income, canvasDecimalValue(part.Paid))
 		}
 	}
 	v.Paid = paid.FloatString(8)
-	v.Unpaid = new(big.Rat).Sub(canvasDecimalValue(v.Due), allocated).FloatString(8)
 	if cost, err := canvasMoney(channel, false); err == nil {
 		c, p := cost.FloatString(8), income.Sub(income, cost).FloatString(8)
 		v.ChannelPaid = &c

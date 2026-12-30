@@ -53,16 +53,17 @@ func CanvasTokenLimit(kind, column string) (int64, error) {
 
 // canvasTerms 与任务共同入库，不在客户端协议中公开单价、冻结流水和利润信息。
 type canvasTerms struct {
-	Async          bool            `json:",omitempty"`
-	ReferenceVideo bool            `json:",omitempty"`
-	TextMinimum    bool            `json:",omitempty"` // 仅新文本任务锁定最低一分，历史快照仍按原规则结算。
-	Prices         []CanvasPrice   `json:",omitempty"`
-	Parts          []CanvasPortion `json:",omitempty"`
-	Price          CanvasPrice
-	Estimate       CanvasEstimate
-	Batches        []canvasBatchPrice
-	Actual         *CanvasEstimate `json:",omitempty"`
-	FreezeRecordID int64
+	Async           bool            `json:",omitempty"`
+	ReferenceVideo  bool            `json:",omitempty"`
+	TextMinimum     bool            `json:",omitempty"` // 兼容旧文本任务的最低一分。
+	DiscountBilling bool            `json:",omitempty"` // 已受理的旧任务继续使用原计费规则。
+	Prices          []CanvasPrice   `json:",omitempty"`
+	Parts           []CanvasPortion `json:",omitempty"`
+	Price           CanvasPrice
+	Estimate        CanvasEstimate
+	Batches         []canvasBatchPrice
+	Actual          *CanvasEstimate `json:",omitempty"`
+	FreezeRecordID  int64
 }
 
 // CanvasCharge 展示本人单镜头任务的冻结、实扣或退回，不接受手动结算。
@@ -127,14 +128,7 @@ func (r *CompatRequest) freezeCanvasCharge(tx *gorm.DB, usage CanvasUsage) error
 			return ErrCanvasPrice
 		}
 	}
-	if r.Kind == "text" {
-		roundedToZero := terms.Estimate.Points == 0
-		terms.applyTextMinimum()
-		if roundedToZero && terms.Estimate.Sufficient {
-			common.SysLog(fmt.Sprintf("画布文本最低预扣试算 task=%s amount=%s points=%d", r.PublicID(), terms.Estimate.Amount, terms.Estimate.Points))
-		}
-	}
-	if !terms.Estimate.Sufficient {
+	if !terms.Estimate.Sufficient || terms.Estimate.Points <= 0 {
 		return ErrPointBalance
 	}
 	// 步骤2：直接用各批分配结果过账，避免跳过的高单价批次被按积分总数重复分配。
@@ -202,7 +196,7 @@ func (r CompatRequest) finishCanvasCharge(tx *gorm.DB, success bool, actual ...*
 			// 先锁定真实计量和最终金额，再按原批次前缀实扣，末批起的多余冻结由账本原路释放。
 			final := terms.Estimate
 			final.Usage = usage
-			amount, err := terms.Price.amount(usage)
+			amount, err := terms.Price.legacyAmount(usage)
 			if err != nil {
 				return err
 			}

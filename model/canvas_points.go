@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,8 +27,34 @@ var (
 // 永久有效只适用于通过发放审计的人工批次，不能据来源或期限单独认定归属。
 const (
 	manualBatchSource = "COALESCE(b.source, '') IN ('', 'manual')"
-	canvasBatchValid  = "(b.expires_at > ? OR (b.expires_at = 0 AND " + manualBatchSource + "))"
+	canvasBatchValid  = "COALESCE(b.status,'') NOT IN ('expired','cleared') AND (b.expires_at > ? OR (b.expires_at = 0 AND " + manualBatchSource + "))"
 )
+
+// canvasFixedUnitPrice 固定每积分 0.05 元，每次返回独立的有理数，避免运算修改共享值。
+func canvasFixedUnitPrice() *big.Rat { return big.NewRat(1, 20) }
+
+func canvasDiscount(unit *big.Rat) *big.Rat {
+	if unit == nil || unit.Sign() <= 0 {
+		return new(big.Rat)
+	}
+	return new(big.Rat).Quo(unit, canvasFixedUnitPrice())
+}
+
+// lockCanvasPrice 折扣以批次实际保存的八位单价为准，历史批次已有的锁定值保持不变。
+func (b *PointBatch) lockCanvasPrice(free string) error {
+	unit, err := canvasUnitPrice(*b, free)
+	if err != nil {
+		return err
+	}
+	if b.UnitPrice == "" {
+		b.UnitPrice = unit.FloatString(8)
+		unit = canvasDecimalValue(b.UnitPrice)
+	}
+	if b.Discount == "" {
+		b.Discount = canvasDiscount(unit).FloatString(8)
+	}
+	return nil
+}
 
 // CanvasBalance 按四类汇总可用积分，人工发放与通用账本共享原批次余量。
 type CanvasBalance struct {

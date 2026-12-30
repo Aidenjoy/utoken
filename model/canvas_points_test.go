@@ -25,6 +25,70 @@ func canvasLedgerFixture(t *testing.T) (int, *time.Time) {
 	return user.Id, &now
 }
 
+// TestCanvasBatchLocksPriceAndDiscount 验证赠礼改价、两类购买批次及旧批次补齐折扣。
+func TestCanvasBatchLocksPriceAndDiscount(t *testing.T) {
+	uid, now := canvasLedgerFixture(t)
+	admin := User{Username: "price_editor", Role: common.RoleAdminUser}
+	require.NoError(t, admin.Insert())
+	require.NoError(t, grantCanvasGift(DB, uid, true, *now))
+	pricing := defaultCanvasPricing()
+	for _, value := range []string{"", "0", "-0.01", "0.000000004"} {
+		pricing.FreeUnitPrice = value
+		_, err := SaveCanvasPricing(t.Context(), admin.Id, pricing)
+		require.ErrorIs(t, err, ErrPointInput)
+	}
+	pricing.FreeUnitPrice = "0.035000005"
+	saved, err := SaveCanvasPricing(t.Context(), admin.Id, pricing)
+	require.NoError(t, err)
+	require.Equal(t, "0.03500001", saved.FreeUnitPrice)
+	require.NoError(t, grantCanvasGift(DB, uid, false, *now))
+	for _, cmd := range []PointCommand{
+		{Source: "member", Amount: 30, PriceCents: 135, PricePoints: 30},
+		{Source: "recharge", Amount: 30, PriceRatio: "1/30"},
+	} {
+		cmd.Action, cmd.Canvas, cmd.RequestKey, cmd.ExpiresAt = "grant", true, cmd.Source, now.Add(time.Hour).Unix()
+		_, err := ApplyPoints(t.Context(), uid, uid, cmd)
+		require.NoError(t, err)
+	}
+	for pass := range 2 {
+		var batches []PointBatch
+		require.NoError(t, DB.Where("user_id=?", uid).Order("id").Find(&batches).Error)
+		require.Len(t, batches, 4)
+		for i, want := range [][2]string{
+			{"0.03200000", "0.64000000"},
+			{"0.03500001", "0.70000020"},
+			{"0.04500000", "0.90000000"},
+			{"0.03333333", "0.66666660"},
+		} {
+			assert.Equal(t, want[0], batches[i].UnitPrice)
+			assert.Equal(t, want[1], batches[i].Discount)
+		}
+		if pass == 0 {
+			// 旧赠礼只缺折扣，不得按现价重算。旧购买批次则同时缺少单价和折扣。
+			require.NoError(t, DB.Model(&PointBatch{}).Where("user_id=?", uid).UpdateColumn("discount", nil).Error)
+			require.NoError(t, DB.Model(&PointBatch{}).Where("user_id=? AND source='member'", uid).UpdateColumn("unit_price", "").Error)
+			require.NoError(t, InitCanvasMembership())
+			require.NoError(t, InitCanvasMembership())
+		}
+	}
+}
+
+func TestCanvasIgnoresInactiveBatchWithRemainingPoints(t *testing.T) {
+	uid, now := canvasLedgerFixture(t)
+	require.NoError(t, grantCanvasGift(DB, uid, true, *now))
+	for _, status := range []string{"cleared", "expired"} {
+		require.NoError(t, DB.Model(&PointBatch{}).Where("user_id=?", uid).UpdateColumn("status", status).Error)
+		batches, err := CanvasBatches(DB, uid)
+		require.NoError(t, err)
+		require.Empty(t, batches)
+		page, err := CanvasAccountEntries(t.Context(), uid, false, CanvasAdminFilter{Page: 1, PageSize: 20})
+		require.NoError(t, err)
+		require.Len(t, page.Items, 1)
+		require.Equal(t, status, page.Items[0].Status)
+		require.Zero(t, *page.Items[0].Remaining)
+	}
+}
+
 // TestCanvasGiftDays 验证注册、首登幂等，开关、到期边界与同日关闭再打开不补发。
 func TestCanvasGiftDays(t *testing.T) {
 	uid, now := canvasLedgerFixture(t)

@@ -359,6 +359,24 @@ func TestCanvasShopPriceAudit(t *testing.T) {
 	}
 	assert.Equal(t, "canvas.products.remove", logs[2].Action)
 	assert.Contains(t, logs[2].Previous, "轻量尝鲜")
+	// 积分超市按锁定的商品售价换算单价，渠道仍按分收款。旧报价履约不得改价。
+	pack := CanvasCheckout{CanvasSelection: CanvasSelection{ID: "light", Kind: "pack", Cycle: "once", Revision: saved.Revision}, Method: "test_scan", PayableCents: 49900}
+	order, err := s.CreateOrder(ctx, uid, "precise_pack", pack)
+	require.NoError(t, err)
+	assert.EqualValues(t, 49900, order.Quote.PayableCents)
+	assert.Equal(t, "0.04435600", order.Quote.Offer.ExactUnitPrice)
+	confirmShopPayment(t, s, order, order.ServerTime)
+	var recharge PointBatch
+	require.NoError(t, DB.Where("user_id=? AND source=?", uid, "recharge").First(&recharge).Error)
+	assert.Equal(t, "0.04435600", recharge.UnitPrice)
+	assert.Equal(t, "0.88712000", recharge.Discount)
+	legacy := order.Quote.Offer
+	legacy.UnitPrice, legacy.ExactUnitPrice = "0.04435556", "0.04435556"
+	cmd := PointCommand{Amount: legacy.TotalPoints}
+	require.NoError(t, legacy.setBatchPrice(&cmd))
+	assert.EqualValues(t, 49900, cmd.PriceCents)
+	assert.Equal(t, legacy.TotalPoints, cmd.PricePoints)
+	assert.Empty(t, cmd.PriceRatio)
 	checkout := CanvasCheckout{CanvasSelection: CanvasSelection{ID: "standard", Kind: "plan", Cycle: "month", Revision: saved.Revision}, Method: "test_scan", PayableCents: 6600}
 	o, err := s.CreateOrder(ctx, uid, "precise", checkout)
 	require.NoError(t, err)
@@ -372,6 +390,7 @@ func TestCanvasShopPriceAudit(t *testing.T) {
 	var batch PointBatch
 	require.NoError(t, DB.Where("user_id=? AND source=?", uid, "member").First(&batch).Error)
 	assert.Equal(t, "0.04400333", batch.UnitPrice)
+	assert.Equal(t, "0.88006660", batch.Discount)
 	saved.Items = saved.Items[1:]
 	_, err = SaveCanvasProducts(ctx, admin, saved)
 	require.ErrorIs(t, err, ErrPointInput)

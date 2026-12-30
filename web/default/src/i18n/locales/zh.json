@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Settlement difference": "尾差",
+    "The new rate applies only to free points granted after this change.": "修改后的单价仅适用于之后新发放的免费积分。",
+    "The rate must remain positive after rounding to 8 decimal places and fit within 40 characters.": "单价四舍五入保留 8 位小数后必须大于 0，且不超过 40 个字符。",
+    "Base cost of actual usage": "实际用量原价",
     "Active members can only upgrade within the same billing cycle.": "会员有效期内仅支持相同周期升档。",
     "Could not load this page.": "页面加载失败",
     "Explore the full workflow": "浏览完整工作流导览",

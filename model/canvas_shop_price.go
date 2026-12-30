@@ -83,8 +83,13 @@ func (p CanvasOffer) setBatchPrice(cmd *PointCommand) error {
 	if amount == nil || p.TotalPoints <= 0 || !validLimits(p.TotalPoints) || cmd.Amount > p.TotalPoints {
 		return ErrPointConflict
 	}
-	// 充值卡用该笔实收；会员以合同原价换算。正的极小单价在到账时仍锁定为 0.00000000，计费时跳过。
-	if p.PriceYuan == "" || p.Kind == "pack" {
+	// 旧充值卡订单按支付分价展示并锁定单价，履约时仍使用同一分价。新报价按商品原始元价换算。
+	useCents := p.PriceYuan == ""
+	if p.Kind == "pack" && !useCents {
+		centUnit := new(big.Rat).Quo(big.NewRat(p.PriceCents, 100), big.NewRat(p.TotalPoints, 1))
+		useCents = p.ExactUnitPrice == "" || p.ExactUnitPrice == centUnit.FloatString(8)
+	}
+	if useCents {
 		cmd.PriceCents, cmd.PricePoints = p.PriceCents, p.TotalPoints
 	} else {
 		cmd.PriceRatio = canvasBatchRatio(amount, p.TotalPoints)

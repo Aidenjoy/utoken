@@ -228,8 +228,13 @@ func ReadCanvasRates(ctx context.Context) (CanvasRates, error) {
 
 // SaveCanvasPricing 只接受完整的价格表，避免用单行试算样例覆盖其他定价。
 func SaveCanvasPricing(ctx context.Context, uid int, p CanvasPricing) (CanvasPricing, error) {
-	if _, err := canvasMoney(p.FreeUnitPrice, true); err != nil {
-		return CanvasPricing{}, err
+	free, err := canvasMoney(p.FreeUnitPrice, true)
+	if err != nil || free.FloatString(8) == "0.00000000" {
+		return CanvasPricing{}, ErrPointInput
+	}
+	p.FreeUnitPrice = free.FloatString(8)
+	if len(p.FreeUnitPrice) > 40 {
+		return CanvasPricing{}, ErrPointInput
 	}
 	if p.Revision < 0 || p.Items == nil || len(p.Items) == 0 && !p.Replace {
 		return CanvasPricing{}, ErrPointInput
@@ -334,8 +339,8 @@ func (p CanvasPricing) rate(model, spec string) (CanvasPrice, error) {
 	return generic, nil
 }
 
-// amount 按精确十进制计算基准、用量和倍率，中间步骤不截断。
-func (p CanvasPrice) amount(u CanvasUsage) (*big.Rat, error) {
+// baseAmount 只计算用量原价。倍率在按批次换算积分时应用一次。
+func (p CanvasPrice) baseAmount(u CanvasUsage) (*big.Rat, error) {
 	if p.validate() != nil || u == (CanvasUsage{}) || u.VideoWithInput != 0 && u.VideoWithoutInput != 0 {
 		return nil, ErrPointInput
 	}
@@ -370,6 +375,15 @@ func (p CanvasPrice) amount(u CanvasUsage) (*big.Rat, error) {
 	}
 	if p.Unit == "million_tokens" {
 		total.Quo(total, big.NewRat(1000000, 1))
+	}
+	return total, nil
+}
+
+// legacyAmount 仅供已经按含倍率金额预扣的旧任务结算。
+func (p CanvasPrice) legacyAmount(u CanvasUsage) (*big.Rat, error) {
+	total, err := p.baseAmount(u)
+	if err != nil {
+		return nil, err
 	}
 	multiplier, err := canvasMoney(p.Multiplier, true)
 	if err != nil {
@@ -437,6 +451,7 @@ type canvasBatchPrice struct {
 	PointSource string `json:",omitempty"`
 	Points      int64
 	UnitPrice   string
+	Discount    string `json:",omitempty"`
 }
 
 // canvasCost 顺序抵扣人民币金额，仅最后一批舍入。返回总积分、实际参与批次数和是否足够。
@@ -491,20 +506,7 @@ func QuoteCanvasPoints(ctx context.Context, uid int, in CanvasEstimateRequest) (
 		return CanvasEstimate{}, err
 	}
 	terms, err := p.precharge(in, canvasModelBatches(batches, in.Model))
-	if err != nil {
-		return terms.Estimate, err
-	}
-	// 图片也能按 Token 计价。只在整单舍入为零时核对已同步的文本目录，不能依据可编辑标签判断。
-	if terms.Price.pricingMode() == "token" && terms.Estimate.Points == 0 {
-		channel, err := ReadChannel(ctx)
-		if err != nil {
-			return CanvasEstimate{}, err
-		}
-		if channel.target("text", in.Model) != "" {
-			terms.applyTextMinimum()
-		}
-	}
-	return terms.Estimate, nil
+	return terms.Estimate, err
 }
 
 // auditCanvasPricing 按模型合并不同分辨率。删除保留旧表，增加保留新表，免费单价单独记账。

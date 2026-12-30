@@ -86,9 +86,9 @@ func ResetCanvasPricing(ctx context.Context, actor int, rev int64) (CanvasPricin
 	return SaveCanvasPricing(ctx, actor, p)
 }
 
-// precharge 用服务端计量而非客户端报价构造本次锁价快照。所有金额先舍入到八位再分配。
+// precharge 按服务端计量锁定原价、倍率和可用批次，分配完成前不舍入原价。
 func (p CanvasPricing) precharge(in CanvasEstimateRequest, batches []PointBatch) (canvasTerms, error) {
-	var t canvasTerms
+	t := canvasTerms{DiscountBilling: true}
 	if !validChannelModel(in.Model, nil) || len(in.Spec) > 64 || in.Spec != "" && !validChannelModel(in.Spec, nil) {
 		return t, ErrPointInput
 	}
@@ -168,37 +168,49 @@ func (p CanvasPricing) precharge(in CanvasEstimateRequest, batches []PointBatch)
 		}
 		u = CanvasUsage{Output: u.Output}
 	}
-	amount, err := selected.amount(u)
+	amount, err := selected.baseAmount(u)
 	if err != nil {
 		return t, err
 	}
 	in.Usage = u
-	t.Estimate = CanvasEstimate{CanvasEstimateRequest: in, Revision: p.Revision, Multiplier: selected.Multiplier, Amount: amount.FloatString(8)}
-	if t.Estimate.Amount == "0.00000000" {
+	t.Estimate = CanvasEstimate{CanvasEstimateRequest: in, Revision: p.Revision, Multiplier: selected.Multiplier}
+	t.Estimate.setAmount(amount, true)
+	if amount.Sign() <= 0 {
 		return t, ErrCanvasPrice
 	}
 	// 步骤3：名单包含未参与首扣的有效批次。后续只更新其可用量，不再读现价或偏好。
 	for _, b := range batches {
-		unit, e := canvasUnitPrice(b, p.FreeUnitPrice)
-		if e != nil {
+		if b.Remaining <= 0 || b.Status == "cleared" || b.Status == "expired" {
+			continue
+		}
+		if e := b.lockCanvasPrice(p.FreeUnitPrice); e != nil {
 			if b.PriceRatio != "" {
 				return t, e
 			}
 			continue
 		}
+		if canvasDecimalValue(b.UnitPrice).Sign() <= 0 {
+			continue
+		}
 		t.Batches = append(t.Batches, canvasBatchPrice{
 			BatchID: b.ID, Source: b.Source, PointSource: b.canvasPointOrigin(),
-			UnitPrice: unit.FloatString(8), Points: b.Remaining, ExpiresAt: b.ExpiresAt,
+			UnitPrice: b.UnitPrice, Discount: b.Discount, Points: b.Remaining, ExpiresAt: b.ExpiresAt,
 		})
 	}
-	if len(t.Batches) == 0 {
+	if len(batches) == 0 {
 		return t, ErrPointBalance
 	}
-	t.Parts, t.Estimate.Points, t.Estimate.Sufficient, err = allocateCanvasMoney(t.Estimate.Amount, t.Batches)
-	return t, err
+	allocation, err := allocateCanvasMoney(amount, t.Batches, selected.Multiplier)
+	if err != nil {
+		return t, err
+	}
+	t.Parts = allocation.parts
+	t.Estimate.Points = allocation.points
+	t.Estimate.Sufficient = allocation.remaining.Sign() == 0 && allocation.points > 0
+	return t, nil
 }
 
-// CanvasPortion 保留单批积分的来源、应付和扣抵金额，测试额度参与扣抵但不计作收入。
+// CanvasPortion 的 Due 是该批承担的原价，Paid 是实际扣除积分按锁定单价折算的金额。
 type CanvasPortion struct {
 	BatchID     int64  `json:"batch_id,string"`
 	Category    string `json:"category"`
@@ -210,8 +222,66 @@ type CanvasPortion struct {
 	Paid        string `json:"paid"`
 }
 
-// allocateCanvasMoney 逐批先舍入应扣积分，只有足额承接的一批才算结清，尾差留在订单。
-func allocateCanvasMoney(amount string, batches []canvasBatchPrice) ([]CanvasPortion, int64, bool, error) {
+type canvasAllocation struct {
+	parts     []CanvasPortion
+	points    int64
+	remaining *big.Rat
+}
+
+// allocateCanvasMoney 在原价与积分之间按同一换算率双向换算。只有足额的批次
+// 才向上取整，且它只承担剩余原价，不把进位产生的差值带到下一阶段。
+func allocateCanvasMoney(amount *big.Rat, batches []canvasBatchPrice, multiplier string) (canvasAllocation, error) {
+	out := canvasAllocation{remaining: new(big.Rat).Set(amount)}
+	multiple, err := canvasMoney(multiplier, true)
+	if err != nil || amount.Sign() < 0 {
+		return out, ErrPointInput
+	}
+	for _, b := range batches {
+		if out.remaining.Sign() == 0 {
+			break
+		}
+		if b.Points <= 0 {
+			continue
+		}
+		unit, err := canvasMoney(b.UnitPrice, false)
+		if err != nil || unit.Sign() <= 0 {
+			continue
+		}
+		discount, err := canvasComputedAmount(b.Discount)
+		if err != nil || discount.Sign() <= 0 {
+			return out, ErrPointInput
+		}
+		rate := new(big.Rat).Mul(discount, multiple)
+		rate.Quo(rate, canvasFixedUnitPrice())
+		required := new(big.Rat).Mul(out.remaining, rate)
+		n := b.Points
+		var due *big.Rat
+		if required.Cmp(big.NewRat(n, 1)) > 0 {
+			due = new(big.Rat).Quo(big.NewRat(n, 1), rate)
+		} else {
+			// 此处 required 已限定在 (0, b.Points]，取整后可安全转换。
+			n = new(big.Int).Quo(required.Num(), required.Denom()).Int64()
+			if !required.IsInt() {
+				n++
+			}
+			due = new(big.Rat).Set(out.remaining)
+		}
+		if n > math.MaxInt64-out.points {
+			return out, ErrPointInput
+		}
+		out.points += n
+		out.remaining.Sub(out.remaining, due)
+		out.parts = append(out.parts, CanvasPortion{
+			BatchID: b.BatchID, Category: PointBatch{Source: b.Source}.canvasCategory(), PointSource: b.PointSource,
+			Points: n, UnitPrice: b.UnitPrice, ExpiresAt: b.ExpiresAt,
+			Due: due.FloatString(8), Paid: unit.Mul(unit, big.NewRat(n, 1)).FloatString(8),
+		})
+	}
+	return out, nil
+}
+
+// allocateLegacyCanvasMoney 只结算升级前已扣款的任务。
+func allocateLegacyCanvasMoney(amount string, batches []canvasBatchPrice) ([]CanvasPortion, int64, bool, error) {
 	left, err := canvasComputedAmount(amount)
 	if err != nil {
 		return nil, 0, false, err
@@ -295,33 +365,19 @@ func (t canvasTerms) actualCharge(u CanvasUsage) (CanvasEstimate, error) {
 		p.Input = &zero
 	}
 	if u == (CanvasUsage{}) && mode == "token" {
-		out.Amount = "0.00000000"
+		out.setAmount(new(big.Rat), t.DiscountBilling)
 		return out, nil
 	}
-	amount, err := p.amount(u)
+	var amount *big.Rat
+	var err error
+	if t.DiscountBilling {
+		amount, err = p.baseAmount(u)
+	} else {
+		amount, err = p.legacyAmount(u)
+	}
 	if err != nil {
 		return out, err
 	}
-	out.Amount = amount.FloatString(8)
+	out.setAmount(amount, t.DiscountBilling)
 	return out, nil
-}
-
-// applyTextMinimum 为文本试算和预扣共用最低一分规则。只补齐整单舍入为零的情况，不能放行部分扣款或无可用批次的请求。
-func (t *canvasTerms) applyTextMinimum() {
-	t.TextMinimum = true
-	if t.Estimate.Sufficient || t.Estimate.Points != 0 || canvasDecimalValue(t.Estimate.Amount).Sign() <= 0 {
-		return
-	}
-	// 沿用原消费顺序和单价，保留实际应付金额用于结算和对账。
-	for _, b := range t.Batches {
-		if b.Points <= 0 || canvasDecimalValue(b.UnitPrice).Sign() <= 0 {
-			continue
-		}
-		t.Parts = []CanvasPortion{{
-			BatchID: b.BatchID, Category: PointBatch{Source: b.Source}.canvasCategory(), PointSource: b.PointSource, ExpiresAt: b.ExpiresAt,
-			Points: 1, UnitPrice: b.UnitPrice, Due: t.Estimate.Amount, Paid: b.UnitPrice,
-		}}
-		t.Estimate.Points, t.Estimate.Sufficient = 1, true
-		return
-	}
 }

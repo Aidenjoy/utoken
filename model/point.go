@@ -39,7 +39,9 @@ type PointBatch struct {
 	PointSource string `json:"-" gorm:"size:16"`
 	// UnitPrice 是到账时锁定的元单价，八位小数。历史批次缺价时不伪造已有流水金额。
 	UnitPrice string `json:"-" gorm:"size:64"`
-	Status    string `json:"-" gorm:"size:16"`
+	// Discount 按到账时锁定的单价除以固定积分单价计算，与单价一起保存。
+	Discount string `json:"-" gorm:"size:64"`
+	Status   string `json:"-" gorm:"size:16"`
 	PointAudit
 	UserID        int   `gorm:"index:idx_point_batch_info_user_id_expires_at;not null"`
 	ExpiresAt     int64 `gorm:"index:idx_point_batch_info_user_id_expires_at;not null"`

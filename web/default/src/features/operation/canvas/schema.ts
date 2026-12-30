@@ -16,6 +16,13 @@ export const decimal = z
   .max(40)
   .regex(/^\d+(\.\d+)?$/)
 export const positiveDecimal = decimal.refine((value) => /[1-9]/.test(value))
+// 写入时按八位小数四舍五入，结果必须大于零且含小数点不超过 40 个字符。
+export const freeUnitPrice = positiveDecimal.refine((value) => {
+  const [whole, fraction = ''] = value.split('.')
+  const digits = whole.replace(/^0+/, '')
+  if (digits) return digits.length <= 31
+  return /[1-9]/.test(fraction.slice(0, 8)) || /[5-9]/.test(fraction.charAt(8))
+})
 export const positivePoints = points.refine((value) => /^[1-9]/.test(value))
 export const validModel = z
   .string()

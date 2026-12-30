@@ -186,7 +186,7 @@ class Integration:
 
     def prices(self):
         for model, spec, n, expected in [
-            ("gpt-6.1-sol","",100,"0.00438000"),
+            ("gpt-6.1-sol","",20000,"0.29930000"),
             ("wan3.0-video","720p",5,"3.00000000"),
             ("happywan","720p",55,"27.00000000"),
             ("doubao-seedance-2.0","720p",5,"11.50000000"),
@@ -194,6 +194,9 @@ class Integration:
             usage = dict(input=0,output=n,cache_read=0,cache_write=0,video_with_input=0,video_without_input=0)
             quote = api(self.one,POINTS+"/quote",self.member,body=dict(usage=usage,model=model,spec=spec))
             assert quote["amount"]==expected,(model,quote["amount"],expected)
+            if model == "gpt-6.1-sol":
+                # 倍率只参与积分换算，预扣金额仍展示模型原价。
+                assert quote["multiplier"] == "0.5" and quote["points"] == "2", quote
         assert self.panel()["balance"]["total"] == "100"
 
     def catalog(self):
@@ -212,10 +215,10 @@ class Integration:
         task = done[0].getheader("X-Task-Id")
         assert task and submit(self.two)[0].getheader("X-Task-Id")==task and self.mock.calls[path]==1
         self.image_id = task
-        assert self.panel()["balance"]["free"]=="93"
+        assert self.panel()["balance"]["free"]=="97"
         request(self.one,POINTS+"/charges/"+task,cookie=self.admin,status=(404,))
         charge=api(self.two,POINTS+"/charges/"+task,self.member)
-        assert charge["status"]=="settled" and charge["charged_points"]=="7"
+        assert charge["status"]=="settled" and charge["charged_points"]=="3"
 
     def logs(self):
         """核对 A273、A274。以模拟上游实收记录对照同步生成的本站请求号、日志和积分流水。"""
@@ -231,7 +234,8 @@ class Integration:
         assert debit["request_id"] == self.image_id and not debit["task_id"]
         assert int(debit["points"]) == -int(row["points"])
         assert "due" not in row and all("due" not in part for part in row["details"]), row
-        assert row["points"]=="7" and row["paid"]=="0.22400000",row
+        assert row["points"]=="3" and row["paid"]=="0.09600000",row
+        assert row["delta"] == row["unpaid"] == "0.00000000", row
         assert row["channel_paid"]=="0.01000000" and row["profit"]=="-0.01000000",row
         request(self.one,ADMIN+"usage",method="DELETE",cookie=self.admin,status=(404,405))
         request(self.two,ADMIN+"usage?page_size=400",cookie=self.admin,status=(400,))
@@ -272,16 +276,19 @@ class Integration:
         keys = [("image_a",self.one),("image_b",self.two)]
         tasks = parallel(run,keys)
         assert len(set(tasks))==2 and tasks==parallel(run,keys)
-        assert before-int(self.panel(self.two)["balance"]["total"])==14
+        assert before-int(self.panel(self.two)["balance"]["total"])==6
 
     def chat(self):
-        """核对小额文本最低一分和同键重放后的实际用量。"""
+        """核对小额文本预扣、补扣分别向上取整，以及同键重放后的实际用量。"""
         path = "/v1/chat/completions"
         body = {"model":"glm-5.4","messages":[{"role":"user","content":"local mock"}],"max_tokens":512}
-        # 预扣 0.008096 元，实际 0.012 元，已付的一分覆盖差额。
+        # 预扣 0.008096 元，实际 0.012 元，正尾差 0.003904 元单独扣一分。
         initial = int(self.panel()["balance"]["total"])
-        request(self.one,path,body=body,token=True,key="chat_minimum")
-        assert self.mock.calls[path] == 1 and int(self.panel(self.two)["balance"]["total"]) == initial - 1
+        response, _ = request(self.one,path,body=body,token=True,key="chat_minimum")
+        assert self.mock.calls[path] == 1 and int(self.panel(self.two)["balance"]["total"]) == initial - 2
+        task = response.getheader("X-Task-Id")
+        row = api(self.two, ADMIN+"usage?request_id="+task, self.admin)["items"][0]
+        assert row["delta"] == "0.00390400" and row["unpaid"] == "0.00000000" and row["points"] == "2", row
         body["max_tokens"] = 4096
         first, raw = request(self.one,path,body=body,token=True,key="chat")
         task = first.getheader("X-Task-Id")
@@ -293,6 +300,7 @@ class Integration:
         log = rows["items"][0]
         assert not log["task_id"] and log["request_id"] == task, log
         assert "due" not in log and log["prepaid"] == "0.03676800" and log["points"] == "1", log
+        assert log["delta"] == "-0.02476800" and log["unpaid"] == "0.00000000", log
 
     def start_video(self,key):
         res,_=request(self.one,"/v1/video/generations",token=True,body=VIDEO,key=key)
@@ -318,6 +326,7 @@ class Integration:
         logs=api(self.one,ADMIN+"usage?task_id="+task,self.admin)
         assert logs["total"]==1
         row=logs["items"][0]
+        assert row["delta"] == "-11.36200000" and row["unpaid"] == "0.00000000", row
         assert row["channel_paid"] is None and row["profit"] is None
         assert Decimal(row["paid"])==sum(Decimal(part["paid"]) for part in row["details"])
 

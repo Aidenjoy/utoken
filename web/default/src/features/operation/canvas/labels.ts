@@ -55,6 +55,15 @@ export function amount(v?: string | null) {
   return v == null || v === '' ? '—' : `¥${v}`
 }
 
+// 直接展示结算快照的差额，不能从实付或未扣尾差推算历史数据。
+export function settlementDelta(value?: string | null): string {
+  if (!value) return '—'
+  const magnitude = value.replace(/^[+-]/, '')
+  if (!/[1-9]/.test(magnitude)) return amount(magnitude)
+  const sign = value.startsWith('-') ? '-' : '+'
+  return sign + amount(magnitude)
+}
+
 export function useChannels() {
   const { t } = useTranslation()
   return {

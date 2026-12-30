@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Settlement difference": "Écart de facturation",
+    "The new rate applies only to free points granted after this change.": "Le nouveau tarif s’applique uniquement aux points gratuits attribués après cette modification.",
+    "The rate must remain positive after rounding to 8 decimal places and fit within 40 characters.": "Le tarif doit rester positif après arrondi à 8 décimales et ne pas dépasser 40 caractères.",
+    "Base cost of actual usage": "Coût de base de l’utilisation réelle",
+    "Prepaid amount": "Montant prélevé à l’avance",
+    "Uncollected amount": "Montant non perçu",
     "Active members can only upgrade within the same billing cycle.": "Pendant l’abonnement, vous ne pouvez passer à une formule supérieure qu’en conservant le même cycle de facturation.",
     "Could not load this page.": "Impossible de charger cette page.",
     "Explore the full workflow": "Voir le guide complet",

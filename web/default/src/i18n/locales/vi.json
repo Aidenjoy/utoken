@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Settlement difference": "Chênh lệch quyết toán",
+    "The new rate applies only to free points granted after this change.": "Đơn giá mới chỉ áp dụng cho điểm miễn phí được cấp sau khi thay đổi.",
+    "The rate must remain positive after rounding to 8 decimal places and fit within 40 characters.": "Đơn giá sau khi làm tròn đến 8 chữ số thập phân phải lớn hơn 0 và không quá 40 ký tự.",
+    "Base cost of actual usage": "Chi phí gốc theo mức sử dụng thực tế",
+    "Prepaid amount": "Số tiền tạm trừ",
+    "Uncollected amount": "Số tiền chưa thu",
     "Active members can only upgrade within the same billing cycle.": "Khi gói thành viên còn hiệu lực, bạn chỉ có thể nâng cấp trong cùng chu kỳ thanh toán.",
     "Could not load this page.": "Không thể tải trang này.",
     "Explore the full workflow": "Xem toàn bộ quy trình",

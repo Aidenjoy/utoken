@@ -118,7 +118,8 @@ func TestCanvasAccountGenerationHistory(t *testing.T) {
 	assert.Equal(t, "春季样片", item.Project)
 	assert.Equal(t, "720p · 5秒", item.Detail)
 	assert.Equal(t, r.PublicID(), item.TaskID)
-	assert.Equal(t, "68", item.Points)
+	// 原价 3 元，会员单价 0.044 元，对应折扣 0.88。应扣 52.8 向上取整。
+	assert.Equal(t, "53", item.Points)
 	other, _, err := CanvasDetails(ctx, f.admin, filter)
 	require.NoError(t, err)
 	assert.Empty(t, other)
@@ -130,8 +131,8 @@ func TestCanvasAccountGenerationHistory(t *testing.T) {
 		action, source string
 		change         int64
 	}{
-		{"spent", "debit", -68}, {"spent", "upgrade", -1432},
-		{"earned", "upgrade_grant", 4532}, {"earned", "refund", 68},
+		{"spent", "debit", -53}, {"spent", "upgrade", -1447},
+		{"earned", "upgrade_grant", 4547}, {"earned", "refund", 53},
 	} {
 		q := CanvasAdminFilter{Page: 1, PageSize: 20, Username: "user", Category: "member", Action: tc.action, Source: tc.source, From: start, Until: f.now.Unix() + 1}
 		rows, err := CanvasAccountEntries(ctx, f.uid, true, q)
@@ -164,6 +165,6 @@ func TestCanvasAccountGenerationHistory(t *testing.T) {
 	reissued, err := CanvasAccountEntries(ctx, f.uid, false, q)
 	require.NoError(t, err)
 	require.Len(t, reissued.Items, 1)
-	assert.Equal(t, "2.99200000", reissued.Items[0].RemainingAmount)
+	assert.Equal(t, "2.33200000", reissued.Items[0].RemainingAmount)
 	assert.NotEqual(t, spent.Items[0].BatchID, reissued.Items[0].BatchID)
 }

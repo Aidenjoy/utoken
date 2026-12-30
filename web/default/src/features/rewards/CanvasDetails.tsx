@@ -94,13 +94,19 @@ function ChargeDialog({
   let amount = '—'
   if (charge?.actual) {
     amount = formatCanvasYuan(
-      charge.actual.exact_amount ?? charge.actual.amount
+      charge.actual.exact_amount ?? charge.actual.amount,
+      1,
+      '1',
+      8
     )
   } else if (charge?.status === 'settled') {
     amount = formatCanvasYuan(
-      charge.estimate.exact_amount ?? charge.estimate.amount
+      charge.estimate.exact_amount ?? charge.estimate.amount,
+      1,
+      '1',
+      8
     )
-  } else if (charge?.status === 'refunded') amount = '¥0.00'
+  } else if (charge?.status === 'refunded') amount = '¥0.00000000'
   const state = {
     frozen: t('Pending settlement'),
     settled: t('Settled'),
@@ -128,7 +134,7 @@ function ChargeDialog({
               [t('Multiplier'), `${charge.estimate.multiplier}×`],
               [t('Charged points'), formatPoints(charge.charged_points)],
               [t('Returned points'), formatPoints(charge.returned_points)],
-              [t('Actual amount'), amount],
+              [t('Base cost of actual usage'), amount],
             ].map(([label, value]) => (
               <div key={label} className='flex justify-between gap-2'>
                 <dt>{label}</dt>

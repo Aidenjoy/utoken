@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import { settlementDelta } from '../src/features/operation/canvas/labels'
 import {
   canOpen,
   dictionaryValues,
@@ -20,6 +21,7 @@ import {
 } from '../src/features/operation/canvas/product-form'
 import {
   benefits,
+  freeUnitPrice,
   modes,
   schemas,
 } from '../src/features/operation/canvas/schema'
@@ -27,6 +29,20 @@ import { storageKey } from '../src/features/rewards/shop/pending'
 import { formatCanvasYuan } from '../src/lib/canvas-money'
 
 describe('Canvas pricing', () => {
+  test('only free point rates that stay positive at eight decimals can be saved', () => {
+    for (const invalid of ['', '-1', '0', '0.00000000499', '1'.repeat(32)]) {
+      expect(freeUnitPrice.safeParse(invalid).success).toBe(false)
+    }
+    expect(freeUnitPrice.safeParse('0.032').success).toBe(true)
+    expect(freeUnitPrice.safeParse('0.000000005').success).toBe(true)
+    expect(formatCanvasYuan('0.000000005', 1, '1', 8)).toBe('¥0.00000001')
+  })
+  test('settlement differences preserve sign, precision and missing historical values', () => {
+    expect(settlementDelta('0.20000000')).toBe('+¥0.20000000')
+    expect(settlementDelta('-0.30000000')).toBe('-¥0.30000000')
+    expect(settlementDelta('0.00000000')).toBe('¥0.00000000')
+    expect(settlementDelta()).toBe('—')
+  })
   test('all five modes can be recognized from older price snapshots', () => {
     for (const mode of modes) {
       const row = blankPrices(mode)[0]

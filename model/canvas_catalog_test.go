@@ -79,30 +79,30 @@ func TestCanvasCatalogContract(t *testing.T) {
 	assert.Empty(t, fresh.Items)
 }
 
-// TestCanvasMixedRounding 以管理文档的 1 元示例核对跨价、逆序退差与不足一积分不发起。
+// TestCanvasMixedRounding 在倍率为 2 时，首批 10 分承担 0.390625 元，剩余 0.109375 元向上取整为 4 分。
 func TestCanvasMixedRounding(t *testing.T) {
-	batches := []canvasBatchPrice{{BatchID: 1, UnitPrice: "0.032", Points: 20, Source: "register"}, {BatchID: 2, UnitPrice: "0.05", Points: 50, Source: "recharge"}}
-	parts, n, full, err := allocateCanvasMoney("1.00000000", batches)
+	batches := []canvasBatchPrice{
+		{BatchID: 1, UnitPrice: "0.032", Discount: "0.64", Points: 10, Source: "register"},
+		{BatchID: 2, UnitPrice: "0.045", Discount: "0.9", Points: 50, Source: "recharge"},
+	}
+	out, err := allocateCanvasMoney(canvasDecimalValue("0.5"), batches, "2")
 	require.NoError(t, err)
-	require.True(t, full)
-	assert.EqualValues(t, 27, n)
-	require.Len(t, parts, 2)
-	assert.Equal(t, "0.64000000", parts[0].Paid)
-	assert.Equal(t, "0.36000000", parts[1].Due)
-	assert.Equal(t, "0.35000000", parts[1].Paid)
-	kept, refunds := reverseCanvasRefund(parts, canvasDecimalValue("0.38"), false)
+	assert.Zero(t, out.remaining.Sign())
+	assert.EqualValues(t, 14, out.points)
+	require.Len(t, out.parts, 2)
+	assert.Equal(t, "0.39062500", out.parts[0].Due)
+	assert.Equal(t, "0.10937500", out.parts[1].Due)
+	assert.Equal(t, "0.18000000", out.parts[1].Paid)
+	terms := canvasTerms{Batches: batches, Parts: out.parts, Price: CanvasPrice{Multiplier: "2"}}
+	kept, refunds, err := terms.reverseCanvasRefund(canvasDecimalValue("0.25"))
+	require.NoError(t, err)
 	require.Len(t, kept, 1)
 	require.Len(t, refunds, 2)
 	assert.EqualValues(t, 2, refunds[0].BatchID)
-	assert.EqualValues(t, 19, kept[0].Points)
-	assert.Equal(t, "0.62000000", kept[0].Due)
-	assert.Equal(t, "0.60800000", kept[0].Paid)
-	_, n, full, err = allocateCanvasMoney("0.015", batches)
-	require.NoError(t, err)
-	assert.False(t, full)
-	assert.Zero(t, n)
+	assert.EqualValues(t, 7, kept[0].Points)
+	assert.Equal(t, "0.25000000", kept[0].Due)
+	assert.Equal(t, "0.22400000", kept[0].Paid)
 }
-
 func TestCanvasHistoricUnitMigration(t *testing.T) {
 	uid, now := canvasLedgerFixture(t)
 	ctx := t.Context()
@@ -166,8 +166,8 @@ func TestCanvasSpecificationRates(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ model, spec, amount string }{
-		{"qa-image", "", "0.06000000"}, {"qa-image", "1536x1536", "0.07500000"}, {"qa-image", "2K", "0.09000000"}, {"qa-image", "3072x3072", "0.13500000"},
-		{"qa-audio", "8k", "0.02000000"}, {"qa-audio", "16K", "0.04000000"}, {"qa-audio", "24k", "0.06000000"}, {"qa-audio", "48k", "0.10000000"},
+		{"qa-image", "", "0.04000000"}, {"qa-image", "1536x1536", "0.05000000"}, {"qa-image", "2K", "0.06000000"}, {"qa-image", "3072x3072", "0.09000000"},
+		{"qa-audio", "8k", "0.01000000"}, {"qa-audio", "16K", "0.02000000"}, {"qa-audio", "24k", "0.03000000"}, {"qa-audio", "48k", "0.05000000"},
 	} {
 		quote, err := QuoteCanvasPoints(ctx, uid, CanvasEstimateRequest{Model: tc.model, Spec: tc.spec})
 		require.NoError(t, err, tc.spec)

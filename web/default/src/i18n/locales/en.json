@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Settlement difference": "Settlement difference",
+    "The new rate applies only to free points granted after this change.": "The new rate applies only to free points granted after this change.",
+    "The rate must remain positive after rounding to 8 decimal places and fit within 40 characters.": "The rate must remain positive after rounding to 8 decimal places and fit within 40 characters.",
+    "Base cost of actual usage": "Base cost of actual usage",
     "Active members can only upgrade within the same billing cycle.": "Active members can only upgrade within the same billing cycle.",
     "Could not load this page.": "Could not load this page.",
     "Explore the full workflow": "Explore the full workflow",

@@ -125,3 +125,103 @@ func TestCanvasFailureAfterExpiry(t *testing.T) {
 	assert.Equal(t, "每日登录", returned[0].Detail)
 	assert.Equal(t, "2K · 输入0张 · 输出1张", returned[0].TaskDetail)
 }
+
+// TestCanvasTwoStageLedger 从受理到终态核对扣退、利润和未扣尾差。
+// 首批免费 10 分，每分 0.032 元；第二批充值 30 分，每分 0.045 元。
+func TestCanvasTwoStageLedger(t *testing.T) {
+	for _, tc := range []struct {
+		name                          string
+		seconds, otherSeconds, points int64
+		delta, unpaid, paid, profit   string
+	}{
+		{"equal", 15, 0, 23, "0.00000000", "0.00000000", "0.90500000", "0.48500000"},
+		{"supplement", 17, 0, 27, "0.20000000", "0.00000000", "1.08500000", "0.66500000"},
+		{"partial", 17, 8, 25, "0.20000000", "0.08888889", "0.99500000", "0.57500000"},
+		{"empty", 17, 9, 23, "0.20000000", "0.20000000", "0.90500000", "0.48500000"},
+		{"refund_last", 12, 0, 18, "-0.30000000", "0.00000000", "0.68000000", "0.26000000"},
+		{"refund_across", 5, 0, 7, "-1.00000000", "0.00000000", "0.22400000", "-0.10000000"},
+		{"failure", 0, 0, 0, "", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			uid, now := canvasLedgerFixture(t)
+			ctx := t.Context()
+			require.NoError(t, prepareTables(&CompatRequest{}, &Option{}))
+			admin := User{Username: "pricing_manager", Role: common.RoleAdminUser}
+			require.NoError(t, admin.Insert())
+			cfg := defaultCanvasPricing()
+			rate := "0.10"
+			for i := range cfg.Items {
+				if cfg.Items[i].Model == "wan3.0-video" && cfg.Items[i].Spec == "480p" {
+					cfg.Items[i].Output = &rate
+				}
+			}
+			_, err := SaveCanvasPricing(ctx, admin.Id, cfg)
+			require.NoError(t, err)
+			expiry := now.Add(time.Hour).Unix()
+			_, err = ApplyPoints(ctx, uid, uid, PointCommand{Canvas: true, Action: "grant", RequestKey: "gift", Source: "register", Amount: 10, ExpiresAt: expiry})
+			require.NoError(t, err)
+			pack := PointCommand{Canvas: true, Action: "grant", RequestKey: "pack", Source: "recharge", Amount: 30, PriceCents: 135, PricePoints: 30, ExpiresAt: expiry}
+			_, err = ApplyPoints(ctx, uid, uid, pack)
+			require.NoError(t, err)
+			req := CompatRequest{UserID: uid, TokenID: 123, ServiceID: ChannelServiceID, RequestHash: "main", Digest: "first", Kind: "video", Model: "wan3.0-video", Spec: "480p", Meter: &CanvasUsage{Output: 15}}
+			r, created, err := BeginCompatRequest(ctx, req)
+			require.NoError(t, err)
+			require.True(t, created)
+			require.EqualValues(t, 23, r.CanvasTerms.Data.Estimate.Points)
+			require.Len(t, r.CanvasTerms.Data.Parts, 2)
+			assert.Equal(t, "0.78125000", r.CanvasTerms.Data.Parts[0].Due)
+			assert.Equal(t, "0.71875000", r.CanvasTerms.Data.Parts[1].Due)
+			require.NoError(t, r.Finish("accepted", 200, "application/json", "upstream", nil))
+			r, err = ReadCompatRequest(ctx, uid, req.TokenID, r.ID)
+			require.NoError(t, err)
+			if tc.otherSeconds > 0 {
+				// 另一任务在预扣后用去 15 或 17 分，随后充值的 30 分不可用于主任务。
+				req.RequestHash = "other"
+				req.Meter = &CanvasUsage{Output: tc.otherSeconds}
+				_, _, err = BeginCompatRequest(ctx, req)
+				require.NoError(t, err)
+				pack.RequestKey = "new_credit"
+				_, err = ApplyPoints(ctx, uid, uid, pack)
+				require.NoError(t, err)
+			}
+			status := "succeeded"
+			if tc.seconds == 0 {
+				status = "failed"
+			}
+			body := []byte(fmt.Sprintf(`{"id":%q,"status":%q}`, r.PublicID(), status))
+			r.ChannelPaid = "0.1"
+			for range 2 {
+				got, err := r.CompleteVideo(ctx, body, &CanvasUsage{Spec: "480p", Output: tc.seconds})
+				require.NoError(t, err)
+				assert.Equal(t, body, got)
+			}
+			balance, _, err := CanvasBalanceFor(ctx, uid)
+			require.NoError(t, err)
+			logs, err := ListCanvasUsageReport(ctx, CanvasAdminFilter{RequestID: r.PublicID(), Page: 1, PageSize: 10})
+			require.NoError(t, err)
+			if tc.seconds == 0 {
+				require.Len(t, logs.Items, 2)
+				assert.EqualValues(t, 10, balance.Free)
+				assert.EqualValues(t, 30, balance.Recharge)
+				assert.Equal(t, "-0.90500000", logs.Items[0].Paid)
+				assert.EqualValues(t, -23, logs.Items[0].Points)
+				return
+			}
+			if tc.otherSeconds > 0 {
+				assert.EqualValues(t, 30, balance.Recharge)
+			} else {
+				assert.Equal(t, 40-tc.points, balance.Total)
+			}
+			require.Len(t, logs.Items, 1)
+			log := logs.Items[0]
+			assert.Equal(t, "success", log.Status)
+			assert.Equal(t, "1.50000000", log.Prepaid)
+			assert.Equal(t, tc.delta, log.Delta)
+			assert.Equal(t, tc.unpaid, log.Unpaid)
+			assert.Equal(t, tc.points, log.Points)
+			assert.Equal(t, tc.paid, log.Paid)
+			require.NotNil(t, log.Profit)
+			assert.Equal(t, tc.profit, *log.Profit)
+		})
+	}
+}

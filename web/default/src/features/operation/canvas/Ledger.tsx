@@ -18,7 +18,7 @@ import {
 } from '@/features/rewards/canvas-api'
 
 import { OperationRows } from '../OperationDialog'
-import { amount, useChannels } from './labels'
+import { amount, settlementDelta, useChannels } from './labels'
 import type { AdjustmentTarget } from './PointAdjustment'
 import { RecordDialog, RecordTable, Rows, type Column } from './RecordTable'
 import { type Price, components } from './schema'
@@ -69,6 +69,7 @@ type Log = {
   prices: Price[]
   multiplier: string
   prepaid: string
+  delta?: string
   paid: string
   points: string
   unpaid: string
@@ -235,6 +236,10 @@ export function Usage(props: { uid: number; request?: string; task?: string }) {
             <OperationRows
               rows={[
                 { label: t('Prepaid amount'), value: amount(row.prepaid) },
+                {
+                  label: t('Settlement difference'),
+                  value: settlementDelta(row.delta),
+                },
                 { label: t('Amount paid'), value: amount(row.paid) },
                 { label: t('Points paid'), value: formatPoints(row.points) },
                 { label: t('Uncollected amount'), value: amount(row.unpaid) },

@@ -292,11 +292,9 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 				}
 				free = pricing.FreeUnitPrice
 			}
-			price, err := canvasUnitPrice(batch, free)
-			if err != nil {
+			if err := batch.lockCanvasPrice(free); err != nil {
 				return nil, err
 			}
-			batch.UnitPrice = price.FloatString(8)
 		}
 		if len(cmd.CanvasModels) != 0 {
 			batch.CanvasModels = &ConfigJSON[[]string]{Data: cmd.CanvasModels}
@@ -327,11 +325,12 @@ func (a *PointAccount) allocate(tx *gorm.DB, r *PointRecord, cmd PointCommand, n
 			return nil, err
 		}
 		if cmd.Canvas && cmd.PricedBatches != nil {
-			// 末批舍入为零时仍参与单价计算，冻结前一并复核，避免跨过到期时点后套用旧价。
+			// 冻结前复核批次与锁定价格，避免跨过到期时点后套用旧价。
 			for i, priced := range cmd.PricedBatches {
 				if i >= len(batches) || batches[i].ID != priced.ID || batches[i].Remaining != priced.Remaining ||
 					batches[i].PriceCents != priced.PriceCents || batches[i].PricePoints != priced.PricePoints ||
-					batches[i].PriceRatio != priced.PriceRatio || batches[i].Source != priced.Source {
+					batches[i].PriceRatio != priced.PriceRatio || batches[i].Source != priced.Source ||
+					batches[i].UnitPrice != priced.UnitPrice || batches[i].Discount != priced.Discount {
 					return nil, ErrPointConflict
 				}
 			}

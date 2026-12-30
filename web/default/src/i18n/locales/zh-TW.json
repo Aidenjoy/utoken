@@ -1,5 +1,11 @@
 {
   "translation": {
+    "Settlement difference": "尾差",
+    "The new rate applies only to free points granted after this change.": "修改後的單價僅適用於之後新發放的免費點數。",
+    "The rate must remain positive after rounding to 8 decimal places and fit within 40 characters.": "單價四捨五入至小數點後 8 位時必須大於 0，且不得超過 40 個字元。",
+    "Base cost of actual usage": "實際用量原價",
+    "Prepaid amount": "預扣金額",
+    "Uncollected amount": "未扣尾差",
     "Active members can only upgrade within the same billing cycle.": "會員資格有效期間，僅能升級至相同計費週期的方案。",
     "Could not load this page.": "無法載入頁面",
     "Explore the full workflow": "瀏覽完整工作流程導覽",

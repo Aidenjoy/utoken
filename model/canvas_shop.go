@@ -344,7 +344,7 @@ func (p CanvasProduct) offer(member CanvasMembership) CanvasOffer {
 	if p.Kind == "pack" {
 		o.ValidMonths = p.months()
 		o.TotalPoints = p.PaidPoints + p.BonusPoints
-		o.UnitPrice = new(big.Rat).Quo(big.NewRat(p.PriceCents, 100), big.NewRat(o.TotalPoints, 1)).FloatString(8)
+		o.UnitPrice = new(big.Rat).Quo(price, big.NewRat(o.TotalPoints, 1)).FloatString(8)
 		o.ExactUnitPrice = o.UnitPrice
 		return o
 	}
