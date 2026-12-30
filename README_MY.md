@@ -35,9 +35,10 @@ go build -o new-api
 
 新版前端 (default)
 ```
-cd web/default
+cd web
 bun install   # 使用 bun 安装新版前端依赖
 
+cd default
 # 修改 rsbuild.config.ts 在 host: '0.0.0.0' 下面添加 port: 8000 防止端口冲突
 bun run dev
 
