@@ -6948,6 +6948,18 @@
     "最多上传2张图片（首帧和尾帧）": "Загрузите до 2 изображений (первый и последний кадр)",
     "图片": "Изображение",
     "视频": "Видео",
-    "音频": "Аудио"
+    "音频": "Аудио",
+    "Identity": "Тип пользователя",
+    "Employee": "Сотрудник",
+    "Tester": "Тестировщик",
+    "Customer Trial": "Клиент (пробный)",
+    "Unclassified": "Без категории",
+    "Set Identity": "Задать тип",
+    "{{count}} users selected": "Выбрано пользователей: {{count}}",
+    "The identity decides which cost bucket the trial quota of these users falls into on the funding dashboard. It never changes their quota or permissions.": "Тип пользователя определяет, в какую статью затрат на панели финансирования попадает пробная квота этих пользователей. Он не меняет их квоту и права.",
+    "Failed to update identity": "Не удалось обновить тип пользователя",
+    "Identity updated": "Тип пользователя обновлён",
+    "Used {{used}} of {{granted}}": "Использовано {{used}} из {{granted}}",
+    "Select at most {{max}} users": "Можно выбрать не более {{max}} пользователей"
   }
 }

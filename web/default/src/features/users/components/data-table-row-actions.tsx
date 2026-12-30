@@ -33,6 +33,7 @@ import {
   Mail,
   Handshake,
   TicketPercent,
+  UserCheck,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -68,6 +69,7 @@ import { UserApiKeysDialog } from './dialogs/user-api-keys-dialog'
 import { UserBindingDialog } from './dialogs/user-binding-dialog'
 import { UserCouponsDialog } from './dialogs/user-coupons-dialog'
 import { UserEmailBindDialog } from './dialogs/user-email-bind-dialog'
+import { UserIdentityDialog } from './dialogs/user-identity-dialog'
 import { UserModelDiscountDialog } from './dialogs/user-model-discount-dialog'
 import { useUsers } from './users-provider'
 
@@ -88,6 +90,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const [discountDialogOpen, setDiscountDialogOpen] = useState(false)
   const [emailBindOpen, setEmailBindOpen] = useState(false)
   const [agentBindOpen, setAgentBindOpen] = useState(false)
+  const [identityOpen, setIdentityOpen] = useState(false)
 
   const handleEdit = () => {
     setCurrentRow(user)
@@ -319,6 +322,19 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
                 <Handshake size={16} />
               </DropdownMenuShortcut>
             </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onSelect={(event) => {
+                event.preventDefault()
+                setIdentityOpen(true)
+              }}
+              disabled={!canManageRow}
+            >
+              {t('Set Identity')}
+              <DropdownMenuShortcut>
+                <UserCheck size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
           </>
         )}
 
@@ -465,6 +481,16 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             username: user.username,
             display_name: user.display_name,
           }}
+          onSuccess={triggerRefresh}
+        />
+      )}
+
+      {identityOpen && (
+        <UserIdentityDialog
+          open={identityOpen}
+          onOpenChange={setIdentityOpen}
+          userIds={[user.id]}
+          currentTag={user.identity_tag ?? ''}
           onSuccess={triggerRefresh}
         />
       )}

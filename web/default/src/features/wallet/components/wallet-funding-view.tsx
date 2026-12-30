@@ -34,6 +34,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { getUserIdentityTag } from '@/features/users/constants'
 import { formatQuota, formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -85,6 +86,7 @@ interface FundingRowProps {
   remaining: number
   meterLabel: string
   extra?: ReactNode
+  breakdown?: ReactNode
 }
 
 function FundingRow(props: FundingRowProps) {
@@ -151,6 +153,8 @@ function FundingRow(props: FundingRowProps) {
           style={{ width: `${percent}%` }}
         />
       </div>
+
+      {props.breakdown}
     </div>
   )
 }
@@ -316,6 +320,34 @@ function buildRows(
           })}
         </TooltipContent>
       </Tooltip>
+    )
+  }
+
+  // 身份拆分只在管理端返回：把测试额度行按持有人身份展开成成本口径子行。
+  const testByIdentity = summary.test_by_identity
+  if (testByIdentity && testByIdentity.length > 0) {
+    rows[1].breakdown = (
+      <div className='mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4'>
+        {testByIdentity.map((bucket) => (
+          <div
+            key={bucket.identity || 'unclassified'}
+            className='border-border/60 rounded-md border px-3 py-2'
+          >
+            <div className='text-muted-foreground text-xs font-medium'>
+              {t(getUserIdentityTag(bucket.identity).labelKey)}
+            </div>
+            <div className='mt-1 font-mono text-sm font-semibold tabular-nums'>
+              {formatQuota(bucket.remaining)}
+            </div>
+            <div className='text-muted-foreground/70 text-xs'>
+              {t('Used {{used}} of {{granted}}', {
+                used: formatQuota(bucket.used),
+                granted: formatQuota(bucket.granted),
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
     )
   }
   return rows

@@ -309,6 +309,14 @@ export interface WalletCouponBucket extends WalletFundingBucket {
 }
 
 /**
+ * Trial quota split by the holder's identity tag (`employee` / `tester` /
+ * `customer_trial`, empty means unclassified). Only admin endpoints return it.
+ */
+export interface WalletIdentityBucket extends WalletFundingBucket {
+  identity: string
+}
+
+/**
  * Three-way split of the wallet. Every row is self-consistent (`granted` =
  * `used` + `remaining`), and `recharge.remaining + test.remaining` always
  * equals `wallet_balance`. `request_count` is the sum of the three rows plus
@@ -318,6 +326,7 @@ export interface WalletFundingSummary {
   recharge: WalletFundingBucket
   test: WalletFundingBucket
   coupon: WalletCouponBucket
+  test_by_identity?: WalletIdentityBucket[]
   wallet_balance: number
   request_count: number
   subscription_request_count: number

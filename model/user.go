@@ -46,7 +46,10 @@ type User struct {
 	// 余额池 = Quota - TestQuota；扣减一律先扣测试额度、不足再扣余额池，
 	// 因此日志写入时就能确定本行由哪个池承担（见 model/wallet_funding.go）。
 	TestQuota int `json:"test_quota" gorm:"type:int;not null;default:0"`
-	UsedQuota int `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
+	// IdentityTag 是持有人的身份口径，把测试额度拆成员工/测试人员/客户体验三类成本。
+	// 空串 = 未分类。只能由专用接口写入，通用更新路径不得覆盖。
+	IdentityTag string `json:"identity_tag" gorm:"type:varchar(32);not null;default:''"`
+	UsedQuota   int    `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
 	// SubscriptionRequestCount 仅统计真实使用订阅资金来源的调用，不包含购买、补扣或退款。
 	SubscriptionRequestCount int64  `json:"subscription_request_count" gorm:"type:bigint;not null;default:0"`
 	RequestCount             int    `json:"request_count" gorm:"type:int;default:0;"` // request number
@@ -1018,7 +1021,8 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	// 不得覆盖，否则请求体里带上该字段就能绕过专用接口的校验与审计。
 	// coupon_quota_used 同理：只能由券消费日志累加，通用更新不得改写。
 	// session_version 只能由改密自增，通用更新不得改写，否则能伪造一个仍然有效的旧会话版本。
-	if err = tx.Model(&current).Omit("quota", "used_quota", "request_count", "subscription_request_count", "coupon_quota_used", "model_discounts", "agent_id", "session_version").Updates(newUser).Error; err != nil {
+	// identity_tag 同理：只能由专用接口写入，否则统计口径可被通用更新绕过审计改写。
+	if err = tx.Model(&current).Omit("quota", "used_quota", "request_count", "subscription_request_count", "coupon_quota_used", "model_discounts", "agent_id", "session_version", "identity_tag").Updates(newUser).Error; err != nil {
 		return err
 	}
 	if updatePassword {

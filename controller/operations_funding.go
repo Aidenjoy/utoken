@@ -10,8 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// GetOperationsWalletFunding 运营资金看板：选中用户时返回与该用户钱包页完全一致的三分视图，
-// 未选中（user_id 缺省或 0）时返回全部用户合计。只读聚合，不改动任何余额。
+// GetOperationsWalletFunding 运营资金看板：选中用户时返回该用户的钱包三分视图并按身份
+// 拆出测试额度子行，未选中（user_id 缺省或 0）时返回全部用户合计。只读聚合，不改动任何余额。
 func GetOperationsWalletFunding(c *gin.Context) {
 	userId := 0
 	if raw := c.Query("user_id"); raw != "" {
@@ -38,5 +38,5 @@ func GetOperationsWalletFunding(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, service.GetWalletFundingSummary(user))
+	common.ApiSuccess(c, service.GetOperationsWalletFundingSummary(user))
 }

@@ -182,11 +182,13 @@ func TestGetAllUsersCouponSummariesMatchesPerUser(t *testing.T) {
 
 // 全部用户的钱包池快照必须包含软删除用户：logs 不能与 users join，
 // 软删除用户的消费日志仍在统计里，钱包侧漏掉他们会让合计对不上。
+// 快照同时要带上身份标签，否则按身份拆测试额度时会把金额全落到未分类。
 func TestGetAllUserWalletPoolsIncludesSoftDeleted(t *testing.T) {
 	t.Cleanup(func() { DB.Exec("DELETE FROM users WHERE id IN (9021, 9022)") })
 	require.NoError(t, DB.Create(&User{
 		Id: 9021, Username: "wallet_pool_alive", AffCode: "wallet-pool-alive",
 		Quota: 700, TestQuota: 200, UsedQuota: 300, CouponQuotaUsed: 100,
+		IdentityTag: IdentityTagEmployee,
 	}).Error)
 	gone := &User{Id: 9022, Username: "wallet_pool_gone", AffCode: "wallet-pool-gone", Quota: 50, UsedQuota: 400}
 	require.NoError(t, DB.Create(gone).Error)
@@ -198,7 +200,10 @@ func TestGetAllUserWalletPoolsIncludesSoftDeleted(t *testing.T) {
 	for _, pool := range pools {
 		byId[pool.Id] = pool
 	}
-	assert.Equal(t, UserWalletPool{Id: 9021, Quota: 700, TestQuota: 200, UsedQuota: 300, CouponQuotaUsed: 100}, byId[9021])
+	assert.Equal(t, UserWalletPool{
+		Id: 9021, Quota: 700, TestQuota: 200, UsedQuota: 300, CouponQuotaUsed: 100,
+		IdentityTag: IdentityTagEmployee,
+	}, byId[9021])
 	assert.Equal(t, UserWalletPool{Id: 9022, Quota: 50, UsedQuota: 400}, byId[9022])
 }
 

@@ -6948,6 +6948,18 @@
     "最多上传2张图片（首帧和尾帧）": "Télécharger jusqu'à 2 images (première et dernière image)",
     "图片": "Image",
     "视频": "Vidéo",
-    "音频": "Audio"
+    "音频": "Audio",
+    "Identity": "Identité",
+    "Employee": "Employé",
+    "Tester": "Testeur",
+    "Customer Trial": "Essai client",
+    "Unclassified": "Non classé",
+    "Set Identity": "Définir l'identité",
+    "{{count}} users selected": "{{count}} utilisateurs sélectionnés",
+    "The identity decides which cost bucket the trial quota of these users falls into on the funding dashboard. It never changes their quota or permissions.": "L'identité détermine dans quelle catégorie de coût le quota d'essai de ces utilisateurs est comptabilisé dans le tableau de financement. Elle ne modifie ni leur quota ni leurs permissions.",
+    "Failed to update identity": "Échec de la mise à jour de l'identité",
+    "Identity updated": "Identité mise à jour",
+    "Used {{used}} of {{granted}}": "{{used}} utilisés sur {{granted}}",
+    "Select at most {{max}} users": "Sélectionnez au maximum {{max}} utilisateurs"
   }
 }

@@ -41,6 +41,7 @@ import {
   USER_STATUS,
   USER_STATUSES,
   USER_ROLES,
+  getUserIdentityTag,
   isUserDeleted,
 } from '../constants'
 import type { User } from '../types'
@@ -340,6 +341,25 @@ export function useUsersColumns(): ColumnDef<User>[] {
         },
         enableSorting: false,
         size: 160,
+        meta: { mobileHidden: true },
+      },
+      {
+        id: 'identity',
+        accessorKey: 'identity_tag',
+        header: t('Identity'),
+        cell: ({ row }) => {
+          // 身份标签决定该用户的测试额度在资金看板里算内部成本还是营销成本。
+          const tag = getUserIdentityTag(row.original.identity_tag)
+          return (
+            <StatusBadge
+              label={t(tag.labelKey)}
+              variant={tag.variant}
+              copyable={false}
+            />
+          )
+        },
+        enableSorting: false,
+        size: 140,
         meta: { mobileHidden: true },
       },
       {

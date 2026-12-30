@@ -175,6 +175,22 @@ export async function updateUserModelDiscounts(
 }
 
 /**
+ * Set the identity tag of one or more users (admin only). An empty tag clears
+ * the classification. The tag only changes how trial quota is grouped on the
+ * funding dashboard; it never moves quota.
+ */
+export async function updateUsersIdentityTag(
+  userIds: number[],
+  identityTag: string
+): Promise<ApiResponse> {
+  const res = await api.put('/api/user/identity_tag', {
+    user_ids: userIds,
+    identity_tag: identityTag,
+  })
+  return res.data
+}
+
+/**
  * Adjust user quota atomically (add/subtract/override)
  */
 export async function adjustUserQuota(

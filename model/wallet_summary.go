@@ -246,11 +246,12 @@ func GetAllUsersCouponSummaries(now int64) (map[int]UserCouponSummary, error) {
 
 // UserWalletPool 单个用户的钱包池快照，全部用户汇总按行遍历的输入。
 type UserWalletPool struct {
-	Id              int `gorm:"column:id"`
-	Quota           int `gorm:"column:quota"`
-	TestQuota       int `gorm:"column:test_quota"`
-	UsedQuota       int `gorm:"column:used_quota"`
-	CouponQuotaUsed int `gorm:"column:coupon_quota_used"`
+	Id              int    `gorm:"column:id"`
+	Quota           int    `gorm:"column:quota"`
+	TestQuota       int    `gorm:"column:test_quota"`
+	UsedQuota       int    `gorm:"column:used_quota"`
+	CouponQuotaUsed int    `gorm:"column:coupon_quota_used"`
+	IdentityTag     string `gorm:"column:identity_tag"`
 }
 
 // GetAllUserWalletPools 读取全部用户的钱包池快照，含软删除用户：
@@ -258,7 +259,7 @@ type UserWalletPool struct {
 func GetAllUserWalletPools() ([]UserWalletPool, error) {
 	var pools []UserWalletPool
 	err := DB.Unscoped().Model(&User{}).
-		Select("id, COALESCE(quota, 0) AS quota, COALESCE(test_quota, 0) AS test_quota, COALESCE(used_quota, 0) AS used_quota, COALESCE(coupon_quota_used, 0) AS coupon_quota_used").
+		Select("id, COALESCE(quota, 0) AS quota, COALESCE(test_quota, 0) AS test_quota, COALESCE(used_quota, 0) AS used_quota, COALESCE(coupon_quota_used, 0) AS coupon_quota_used, COALESCE(identity_tag, '') AS identity_tag").
 		Find(&pools).Error
 	return pools, err
 }

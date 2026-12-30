@@ -262,11 +262,13 @@ func TestAllUsersSummaryEqualsSumOfPerUser(t *testing.T) {
 	require.NoError(t, model.DB.Create(&model.User{
 		Id: 9001, Username: "funding_all_a", AffCode: "funding-all-a",
 		Quota: 400, TestQuota: 100, UsedQuota: 800, CouponQuotaUsed: 200,
+		IdentityTag: model.IdentityTagEmployee,
 	}).Error)
 	// 用户 9002：脏数据——测试额度已消耗超过钱包消耗、测试池大于余额，全靠钳制兜底。
 	require.NoError(t, model.DB.Create(&model.User{
 		Id: 9002, Username: "funding_all_b", AffCode: "funding-all-b",
 		Quota: 300, TestQuota: 900, UsedQuota: 100,
+		IdentityTag: model.IdentityTagCustomerTrial,
 	}).Error)
 
 	now := common.GetTimestamp()
@@ -303,16 +305,50 @@ func TestAllUsersSummaryEqualsSumOfPerUser(t *testing.T) {
 	require.NoError(t, err)
 
 	var want WalletFundingSummary
+	perIdentityTest := map[string]WalletFundingBucket{}
 	for _, id := range []int{9001, 9002} {
 		user, err := model.GetUserById(id, false)
 		require.NoError(t, err)
-		addWalletFunding(&want, GetWalletFundingSummary(user))
+		perUser := GetOperationsWalletFundingSummary(user)
+		addWalletFunding(&want, perUser)
+		perIdentityTest[model.NormalizeIdentityTag(user.IdentityTag)] = perUser.Test
 	}
-	assert.Equal(t, want, all)
+	totals := all
+	totals.TestByIdentity = nil
+	assert.Equal(t, want, totals)
+
+	// 身份子行按固定顺序零值输出（未分类在末尾），每行等于该身份用户的测试额度行，
+	// 因此子行之和恒等于测试额度行。
+	identities := make([]string, 0, len(all.TestByIdentity))
+	identitySum := WalletFundingBucket{}
+	for _, bucket := range all.TestByIdentity {
+		identities = append(identities, bucket.Identity)
+		assert.Equal(t, perIdentityTest[bucket.Identity], bucket.WalletFundingBucket)
+		identitySum.Granted += bucket.Granted
+		identitySum.Used += bucket.Used
+		identitySum.Remaining += bucket.Remaining
+		identitySum.Requests += bucket.Requests
+	}
+	assert.Equal(t, model.IdentityTagOrder(), identities)
+	assert.Equal(t, all.Test, identitySum)
 
 	assert.Equal(t, all.Recharge.Used+all.Recharge.Remaining, all.Recharge.Granted)
 	assert.Equal(t, all.Test.Used+all.Test.Remaining, all.Test.Granted)
 	assert.Equal(t, all.WalletBalance, all.Recharge.Remaining+all.Test.Remaining)
 	assert.Equal(t, all.RequestCount,
 		all.Recharge.Requests+all.Test.Requests+all.Coupon.Requests+all.SubscriptionRequestCount)
+}
+
+// 本人钱包页不返回身份拆分：身份口径是内部成本分类，不能随钱包接口下发。
+func TestSelfWalletSummaryOmitsIdentityBreakdown(t *testing.T) {
+	require.NoError(t, model.DB.AutoMigrate(&model.Coupon{}))
+	t.Cleanup(func() { model.DB.Exec("DELETE FROM users WHERE id = 9003") })
+	require.NoError(t, model.DB.Create(&model.User{
+		Id: 9003, Username: "funding_self", AffCode: "funding-self",
+		Quota: 400, TestQuota: 100, UsedQuota: 200, IdentityTag: model.IdentityTagTester,
+	}).Error)
+
+	user, err := model.GetUserById(9003, false)
+	require.NoError(t, err)
+	assert.Nil(t, GetWalletFundingSummary(user).TestByIdentity)
 }

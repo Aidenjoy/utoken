@@ -6948,6 +6948,18 @@
     "最多上传2张图片（首帧和尾帧）": "Tải lên tối đa 2 hình ảnh (khung đầu và khung cuối)",
     "图片": "Hình ảnh",
     "视频": "Video",
-    "音频": "Âm thanh"
+    "音频": "Âm thanh",
+    "Identity": "Danh tính",
+    "Employee": "Nhân viên",
+    "Tester": "Người kiểm thử",
+    "Customer Trial": "Khách dùng thử",
+    "Unclassified": "Chưa phân loại",
+    "Set Identity": "Đặt danh tính",
+    "{{count}} users selected": "Đã chọn {{count}} người dùng",
+    "The identity decides which cost bucket the trial quota of these users falls into on the funding dashboard. It never changes their quota or permissions.": "Danh tính quyết định hạn mức dùng thử của những người dùng này được tính vào nhóm chi phí nào trên bảng tài chính. Nó không thay đổi hạn mức hay quyền của họ.",
+    "Failed to update identity": "Cập nhật danh tính thất bại",
+    "Identity updated": "Đã cập nhật danh tính",
+    "Used {{used}} of {{granted}}": "Đã dùng {{used}} trên {{granted}}",
+    "Select at most {{max}} users": "Chọn tối đa {{max}} người dùng"
   }
 }

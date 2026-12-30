@@ -78,6 +78,12 @@ export const userSchema = z.object({
   agent_id: z.number().optional(),
   /** Owning reseller's username, backfilled for the user list only. */
   agent_username: z.string().optional(),
+  /**
+   * Cost bucket of the holder's trial quota on the funding dashboard
+   * (`employee` / `tester` / `customer_trial`); empty means unclassified.
+   * Written only through the dedicated identity endpoint.
+   */
+  identity_tag: z.string().optional(),
   admin_permissions: z
     .record(z.string(), z.record(z.string(), z.boolean()))
     .optional(),

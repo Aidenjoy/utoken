@@ -203,6 +203,8 @@ func SetApiRouter(router *gin.Engine) {
 				userAdminRoute.DELETE("/:id/oauth/bindings/:provider_id", controller.UnbindCustomOAuthByAdmin)
 				userAdminRoute.DELETE("/:id/bindings/:binding_type", controller.AdminClearUserBinding)
 				userAdminRoute.PUT("/:id/email", controller.AdminBindUserEmail)
+				// 身份标签：只影响资金看板的测试额度成本口径，不改额度。
+				userAdminRoute.PUT("/identity_tag", controller.UpdateUsersIdentityTag)
 				// 绑定/解绑代理商：等价于用该代理商邀请码注册，受授权模型白名单约束。
 				userAdminRoute.PUT("/:id/agent", controller.AdminBindUserAgent)
 				userAdminRoute.DELETE("/:id/reset_passkey", controller.AdminResetPasskey)

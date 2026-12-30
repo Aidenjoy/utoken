@@ -6948,6 +6948,18 @@
     "最多上传2张图片（首帧和尾帧）": "Upload up to 2 images (first and last frame)",
     "图片": "Image",
     "视频": "Video",
-    "音频": "Audio"
+    "音频": "Audio",
+    "Identity": "Identity",
+    "Employee": "Employee",
+    "Tester": "Tester",
+    "Customer Trial": "Customer Trial",
+    "Unclassified": "Unclassified",
+    "Set Identity": "Set Identity",
+    "{{count}} users selected": "{{count}} users selected",
+    "The identity decides which cost bucket the trial quota of these users falls into on the funding dashboard. It never changes their quota or permissions.": "The identity decides which cost bucket the trial quota of these users falls into on the funding dashboard. It never changes their quota or permissions.",
+    "Failed to update identity": "Failed to update identity",
+    "Identity updated": "Identity updated",
+    "Used {{used}} of {{granted}}": "Used {{used}} of {{granted}}",
+    "Select at most {{max}} users": "Select at most {{max}} users"
   }
 }

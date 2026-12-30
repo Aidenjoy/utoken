@@ -115,6 +115,34 @@ export const getUserRoleOptions = (t: (key: string) => string) => [
 ]
 
 // ============================================================================
+// User Identity Tag Configuration
+// ============================================================================
+
+/**
+ * Identity tag splits trial quota into cost buckets on the funding dashboard:
+ * employees and testers are internal cost, customer trials are marketing cost.
+ * The empty string means unclassified. Order matches the backend's canonical
+ * order, so unclassified always comes last.
+ */
+export const USER_IDENTITY_TAGS = [
+  { value: 'employee', labelKey: 'Employee', variant: 'info' },
+  { value: 'tester', labelKey: 'Tester', variant: 'amber' },
+  { value: 'customer_trial', labelKey: 'Customer Trial', variant: 'purple' },
+  { value: '', labelKey: 'Unclassified', variant: 'neutral' },
+] as const
+
+/** Unknown or missing tags fall back to unclassified, matching the backend. */
+export function getUserIdentityTag(value: string | undefined) {
+  return (
+    USER_IDENTITY_TAGS.find((tag) => tag.value === (value ?? '')) ??
+    USER_IDENTITY_TAGS[3]
+  )
+}
+
+/** Mirrors the backend `identityTagMaxBatchUsers`; a larger batch is rejected. */
+export const USER_IDENTITY_TAG_MAX_BATCH = 100
+
+// ============================================================================
 // Default Values
 // ============================================================================
 

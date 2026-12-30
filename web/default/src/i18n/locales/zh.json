@@ -6948,6 +6948,18 @@
     "最多上传2张图片（首帧和尾帧）": "最多上传2张图片（首帧和尾帧）",
     "图片": "图片",
     "视频": "视频",
-    "音频": "音频"
+    "音频": "音频",
+    "Identity": "身份",
+    "Employee": "员工",
+    "Tester": "测试人员",
+    "Customer Trial": "客户体验",
+    "Unclassified": "未分类",
+    "Set Identity": "设置身份",
+    "{{count}} users selected": "已选择 {{count}} 个用户",
+    "The identity decides which cost bucket the trial quota of these users falls into on the funding dashboard. It never changes their quota or permissions.": "身份决定这些用户的测试额度在资金看板里计入哪一类成本，不会改变其额度或权限。",
+    "Failed to update identity": "更新身份失败",
+    "Identity updated": "身份已更新",
+    "Used {{used}} of {{granted}}": "已用 {{used}} / 共 {{granted}}",
+    "Select at most {{max}} users": "最多可选择 {{max}} 个用户"
   }
 }

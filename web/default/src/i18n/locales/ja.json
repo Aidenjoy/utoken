@@ -6948,6 +6948,18 @@
     "最多上传2张图片（首帧和尾帧）": "画像は2枚まで（先頭・最終フレーム）",
     "图片": "画像",
     "视频": "動画",
-    "音频": "音声"
+    "音频": "音声",
+    "Identity": "ユーザー区分",
+    "Employee": "社員",
+    "Tester": "テスト担当者",
+    "Customer Trial": "顧客体験",
+    "Unclassified": "未分類",
+    "Set Identity": "区分を設定",
+    "{{count}} users selected": "{{count}} 人のユーザーを選択中",
+    "The identity decides which cost bucket the trial quota of these users falls into on the funding dashboard. It never changes their quota or permissions.": "区分は、これらのユーザーの試用クォータが資金ダッシュボードでどのコスト区分に計上されるかを決定します。クォータや権限は変更されません。",
+    "Failed to update identity": "区分の更新に失敗しました",
+    "Identity updated": "区分を更新しました",
+    "Used {{used}} of {{granted}}": "{{granted}} 中 {{used}} を使用済み",
+    "Select at most {{max}} users": "選択できるユーザーは最大 {{max}} 人です"
   }
 }

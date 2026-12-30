@@ -25,17 +25,25 @@ type WalletCouponBucket struct {
 	NextExpiresAt int64 `json:"next_expires_at"`
 }
 
+// WalletIdentityBucket 测试额度行按持有人身份拆出的子行，口径与 Test 行完全一致。
+type WalletIdentityBucket struct {
+	Identity string `json:"identity"`
+	WalletFundingBucket
+}
+
 // WalletFundingSummary 钱包资金三分视图。
 // Recharge / Test 的剩余直接读钱包两个子池余额（users.quota − users.test_quota 与
 // users.test_quota），两者之和恒等于 WalletBalance；累计入账由「已消耗 + 剩余」推出，
 // 因此每一行都自洽，不存在无法归类的残差。RequestCount 是三行次数与套餐次数之和。
+// TestByIdentity 只在管理端返回（按身份拆测试额度的成本口径），本人钱包页恒为空。
 type WalletFundingSummary struct {
-	Recharge                 WalletFundingBucket `json:"recharge"`
-	Test                     WalletFundingBucket `json:"test"`
-	Coupon                   WalletCouponBucket  `json:"coupon"`
-	WalletBalance            int                 `json:"wallet_balance"`
-	RequestCount             int                 `json:"request_count"`
-	SubscriptionRequestCount int                 `json:"subscription_request_count"`
+	Recharge                 WalletFundingBucket    `json:"recharge"`
+	Test                     WalletFundingBucket    `json:"test"`
+	Coupon                   WalletCouponBucket     `json:"coupon"`
+	TestByIdentity           []WalletIdentityBucket `json:"test_by_identity,omitempty"`
+	WalletBalance            int                    `json:"wallet_balance"`
+	RequestCount             int                    `json:"request_count"`
+	SubscriptionRequestCount int                    `json:"subscription_request_count"`
 }
 
 // walletFundingInput 是分配所需的全部量，便于表驱动测试直接构造。
@@ -117,6 +125,7 @@ func allocateWalletFunding(in walletFundingInput) WalletFundingSummary {
 }
 
 // addWalletFunding 把 add 逐项累加进 total，券的最近到期时间取非零最小值。
+// 身份子行不参与相加：它们是 Test 行的另一种切分，由调用方按身份另行归集。
 func addWalletFunding(total *WalletFundingSummary, add WalletFundingSummary) {
 	total.Recharge.Granted += add.Recharge.Granted
 	total.Recharge.Used += add.Recharge.Used
@@ -171,6 +180,30 @@ func GetWalletFundingSummary(user *model.User) WalletFundingSummary {
 	return allocateWalletFunding(in)
 }
 
+// GetOperationsWalletFundingSummary 单个用户的管理端资金视图：在钱包三分视图之上
+// 按身份标签拆出测试额度子行，用于区分内部成本与营销成本。
+func GetOperationsWalletFundingSummary(user *model.User) WalletFundingSummary {
+	summary := GetWalletFundingSummary(user)
+	summary.TestByIdentity = identityTestBuckets(map[string]WalletFundingBucket{
+		model.NormalizeIdentityTag(user.IdentityTag): summary.Test,
+	})
+	return summary
+}
+
+// identityTestBuckets 按身份标签固定顺序输出测试额度子行（未分类在末尾），零值也输出，
+// 展示顺序稳定且子行之和恒等于 Test 行。
+func identityTestBuckets(byIdentity map[string]WalletFundingBucket) []WalletIdentityBucket {
+	order := model.IdentityTagOrder()
+	buckets := make([]WalletIdentityBucket, 0, len(order))
+	for _, identity := range order {
+		buckets = append(buckets, WalletIdentityBucket{
+			Identity:            identity,
+			WalletFundingBucket: byIdentity[identity],
+		})
+	}
+	return buckets
+}
+
 // GetAllUsersWalletFundingSummary 全部用户的钱包资金三分视图合计。
 // 必须逐用户跑 allocateWalletFunding 再把输出相加：分配里的钳制不可加，
 // 先把输入加总再分配一次会与「逐人结果之和」不一致。
@@ -200,8 +233,9 @@ func GetAllUsersWalletFundingSummary() (WalletFundingSummary, error) {
 	}
 
 	var total WalletFundingSummary
+	testByIdentity := map[string]WalletFundingBucket{}
 	for _, pool := range pools {
-		addWalletFunding(&total, allocateWalletFunding(walletFundingInput{
+		summary := allocateWalletFunding(walletFundingInput{
 			WalletBalance:      pool.Quota,
 			TestQuotaRemaining: pool.TestQuota,
 			UsedQuota:          pool.UsedQuota,
@@ -209,7 +243,17 @@ func GetAllUsersWalletFundingSummary() (WalletFundingSummary, error) {
 			TestQuotaUsed:      testUsed[pool.Id],
 			Requests:           requests[pool.Id],
 			Coupon:             coupons[pool.Id],
-		}))
+		})
+		addWalletFunding(&total, summary)
+
+		identity := model.NormalizeIdentityTag(pool.IdentityTag)
+		bucket := testByIdentity[identity]
+		bucket.Granted += summary.Test.Granted
+		bucket.Used += summary.Test.Used
+		bucket.Remaining += summary.Test.Remaining
+		bucket.Requests += summary.Test.Requests
+		testByIdentity[identity] = bucket
 	}
+	total.TestByIdentity = identityTestBuckets(testByIdentity)
 	return total, nil
 }
