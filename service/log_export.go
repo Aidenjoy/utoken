@@ -327,36 +327,9 @@ func logExportAmountHeader(name string) string {
 // 写入取 max(总量, 5m+1h) 同页面子行；
 // 费率列取 admin_info.token_rate_scale.rate（无缩放为 1），纯数字便于核算。
 func logExportUsageRow(log *model.Log) []string {
-	channel := log.ChannelName
-	if channel == "" && log.ChannelId != 0 {
-		channel = strconv.Itoa(log.ChannelId)
-	}
-	other := map[string]interface{}{}
-	_ = common.UnmarshalJsonStr(log.Other, &other)
-	adminInfo, _ := other["admin_info"].(map[string]interface{})
-	cacheRead, _ := channelRecalcQuotaValue(other, "cache_tokens")
-	cacheCreation, _ := channelRecalcQuotaValue(other, "cache_creation_tokens")
-	cacheWrite5m, _ := channelRecalcQuotaValue(other, "cache_creation_tokens_5m")
-	cacheWrite1h, _ := channelRecalcQuotaValue(other, "cache_creation_tokens_1h")
-	cacheWrite := max(cacheCreation, cacheWrite5m+cacheWrite1h)
-	scale, _ := adminInfo["token_rate_scale"].(map[string]interface{})
-	originalPrompt, originalCompletion := log.PromptTokens, log.CompletionTokens
-	if log.UpstreamPromptTokens > 0 {
-		originalPrompt = log.UpstreamPromptTokens
-	}
-	if log.UpstreamCompletionTokens > 0 {
-		originalCompletion = log.UpstreamCompletionTokens
-	} else if scale != nil {
-		if v, present := channelRecalcQuotaValue(scale, "original_completion_tokens"); present {
-			originalCompletion = v
-		}
-	}
-	rate := 1.0
-	if scale != nil {
-		if r, ok := scale["rate"].(float64); ok && r > 0 {
-			rate = r
-		}
-	}
+	channel := usageLogChannelName(log)
+	other, adminInfo := parseUsageLogOther(log)
+	originalPrompt, originalCompletion, cacheRead, cacheWrite, rate := usageLogTokenFields(log, other, adminInfo)
 	row := []string{
 		log.RequestId,
 		log.UpstreamRequestId,
@@ -374,38 +347,113 @@ func logExportUsageRow(log *model.Log) []string {
 		strconv.Itoa(cacheWrite),
 		"", "", "", "", "—",
 	}
-	billing := log.Type == model.LogTypeConsume || log.Type == model.LogTypeRefund
+	billing := usageLogBillingType(log)
 	if billing {
-		quota := log.Quota
-		if log.Type == model.LogTypeRefund {
-			quota = -quota
-		}
-		row[14] = logExportAmount(quota)
+		row[14] = logExportAmount(usageLogCostQuota(log))
 	}
-	if adminInfo == nil {
+	receivable, paid, hasSnapshot := usageLogChannelSnapshot(adminInfo)
+	if !hasSnapshot {
 		return row
 	}
-	paid, present := channelRecalcQuotaValue(adminInfo, "upstream_paid_quota")
-	if !present {
-		return row
-	}
-	receivable, ok := channelRecalcQuotaValue(adminInfo, "channel_receivable_quota")
-	if !ok {
-		receivable = paid // 老快照无应收列：实收即应收
-	}
-	deducted, _ := channelRecalcQuotaValue(adminInfo, "channel_credit_deducted")
-	fullPrice, _ := adminInfo["channel_full_price"].(bool)
 	row[15] = logExportAmount(receivable)
 	row[16] = logExportAmount(paid)
 	if billing {
-		quota := log.Quota
-		if log.Type == model.LogTypeRefund {
-			quota = -quota
-		}
-		row[17] = logExportAmount(quota - paid)
+		row[17] = logExportAmount(usageLogCostQuota(log) - paid)
 	}
-	row[18] = logExportDiscountStatus(fullPrice, deducted)
+	row[18] = usageLogDiscountStatus(adminInfo, hasSnapshot)
 	return row
+}
+
+// usageLogChannelName 渠道展示名：优先渠道表名称，缺失时回退渠道 ID。
+func usageLogChannelName(log *model.Log) string {
+	channel := log.ChannelName
+	if channel == "" && log.ChannelId != 0 {
+		channel = strconv.Itoa(log.ChannelId)
+	}
+	return channel
+}
+
+// parseUsageLogOther 解析日志 other JSON 及其 admin_info 子对象。
+func parseUsageLogOther(log *model.Log) (map[string]interface{}, map[string]interface{}) {
+	other := map[string]interface{}{}
+	_ = common.UnmarshalJsonStr(log.Other, &other)
+	adminInfo, _ := other["admin_info"].(map[string]interface{})
+	return other, adminInfo
+}
+
+// usageLogTokenFields 解析导出用的 tokens 与费率：原始值取 upstream_* 列
+// （缺失回退缩放快照与计费值），缓存读/写取 other.cache_tokens 与
+// cache_creation_*（费率缩放只作用于输出，缓存不被缩放），写入取
+// max(总量, 5m+1h)，费率取 admin_info.token_rate_scale.rate（无缩放为 1）。
+func usageLogTokenFields(log *model.Log, other, adminInfo map[string]interface{}) (originalPrompt, originalCompletion, cacheRead, cacheWrite int, rate float64) {
+	cacheRead, _ = channelRecalcQuotaValue(other, "cache_tokens")
+	cacheCreation, _ := channelRecalcQuotaValue(other, "cache_creation_tokens")
+	cacheWrite5m, _ := channelRecalcQuotaValue(other, "cache_creation_tokens_5m")
+	cacheWrite1h, _ := channelRecalcQuotaValue(other, "cache_creation_tokens_1h")
+	cacheWrite = max(cacheCreation, cacheWrite5m+cacheWrite1h)
+	scale, _ := adminInfo["token_rate_scale"].(map[string]interface{})
+	originalPrompt, originalCompletion = log.PromptTokens, log.CompletionTokens
+	if log.UpstreamPromptTokens > 0 {
+		originalPrompt = log.UpstreamPromptTokens
+	}
+	if log.UpstreamCompletionTokens > 0 {
+		originalCompletion = log.UpstreamCompletionTokens
+	} else if scale != nil {
+		if v, present := channelRecalcQuotaValue(scale, "original_completion_tokens"); present {
+			originalCompletion = v
+		}
+	}
+	rate = 1.0
+	if scale != nil {
+		if r, ok := scale["rate"].(float64); ok && r > 0 {
+			rate = r
+		}
+	}
+	return originalPrompt, originalCompletion, cacheRead, cacheWrite, rate
+}
+
+// usageLogBillingType 是否为计费行（消耗/退款）；只有计费行才有费用与渠道成本口径。
+func usageLogBillingType(log *model.Log) bool {
+	return log.Type == model.LogTypeConsume || log.Type == model.LogTypeRefund
+}
+
+// usageLogCostQuota 费用（下游实付）带符号：退款行取负；非计费行返回 0。
+func usageLogCostQuota(log *model.Log) int {
+	if !usageLogBillingType(log) {
+		return 0
+	}
+	if log.Type == model.LogTypeRefund {
+		return -log.Quota
+	}
+	return log.Quota
+}
+
+// usageLogChannelSnapshot 读取 other.admin_info 的渠道快照（带符号）：老快照无
+// 应收列时回退实收；无 upstream_paid_quota 键（含充值/审计日志的 admin_info）
+// 视为无快照，绝不现算。
+func usageLogChannelSnapshot(adminInfo map[string]interface{}) (receivable, paid int, ok bool) {
+	if adminInfo == nil {
+		return 0, 0, false
+	}
+	paid, present := channelRecalcQuotaValue(adminInfo, "upstream_paid_quota")
+	if !present {
+		return 0, 0, false
+	}
+	receivable, found := channelRecalcQuotaValue(adminInfo, "channel_receivable_quota")
+	if !found {
+		receivable = paid // 老快照无应收列：实收即应收
+	}
+	return receivable, paid, true
+}
+
+// usageLogDiscountStatus 优惠状态列：无快照返回「—」，有快照时给出窗口内原价/余额抵扣/回补。
+func usageLogDiscountStatus(adminInfo map[string]interface{}, hasSnapshot bool) string {
+	if !hasSnapshot {
+		return "—"
+	}
+	deducted, _ := channelRecalcQuotaValue(adminInfo, "channel_credit_deducted")
+	fullPrice, _ := adminInfo["channel_full_price"].(bool)
+	return logExportDiscountStatus(fullPrice, deducted)
 }
 
 // logExportTaskRow 任务日志导出行（任务维度快照列，口径同任务日志页）。

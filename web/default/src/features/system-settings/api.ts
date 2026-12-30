@@ -19,6 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 
 import type {
+  BillingReportSendResponse,
+  BillingReportTask,
   ConfirmPaymentComplianceResponse,
   FetchUpstreamRatiosRequest,
   LogCleanupTask,
@@ -81,6 +83,24 @@ export async function listSystemTasks(limit = 20) {
   const res = await api.get<SystemTaskListResponse>('/api/system-task/list', {
     params: { limit },
   })
+  return res.data
+}
+
+export async function startBillingReportTask(request: {
+  month?: string
+  resend?: boolean
+}) {
+  const res = await api.post<BillingReportSendResponse>(
+    '/api/billing/report/send',
+    request
+  )
+  return res.data
+}
+
+export async function getBillingReportTask() {
+  const res = await api.get<SystemTaskResponse<BillingReportTask | null>>(
+    '/api/billing/report/task'
+  )
   return res.data
 }
 

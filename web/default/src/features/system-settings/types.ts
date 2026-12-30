@@ -100,6 +100,50 @@ export type SystemTaskResponse<TTask = SystemTask | null> = {
   data?: TTask
 }
 
+export type BillingReportTypeStat = {
+  type: number
+  label: string
+  count: number
+  original_quota: number
+  cost_quota: number
+  receivable_quota: number
+  paid_quota: number
+  profit_quota: number
+}
+
+export type BillingReportTaskResult = {
+  month: string
+  period_start: number
+  period_end: number
+  recipients?: string[]
+  log_count: number
+  type_stats?: BillingReportTypeStat[]
+  sent: boolean
+  skipped?: string
+}
+
+export type BillingReportTaskPayload = {
+  month?: string
+  resend?: boolean
+  trigger?: string
+  requested_by?: string
+}
+
+export type BillingReportTask = SystemTask<
+  BillingReportTaskPayload,
+  Record<string, unknown>,
+  BillingReportTaskResult
+>
+
+export type BillingReportSendResponse = {
+  success: boolean
+  message: string
+  data?: {
+    created: boolean
+    task: BillingReportTask
+  }
+}
+
 export type SystemTaskListResponse = {
   success: boolean
   message: string
@@ -348,6 +392,11 @@ export type BillingSettings = {
   'checkin_setting.enabled': boolean
   'checkin_setting.min_quota': number
   'checkin_setting.max_quota': number
+  'billing_report_setting.enabled': boolean
+  'billing_report_setting.recipients': string
+  'billing_report_setting.send_day': number
+  'billing_report_setting.send_hour': number
+  'billing_report_setting.timezone': string
 }
 
 export type OperationsSettings = {

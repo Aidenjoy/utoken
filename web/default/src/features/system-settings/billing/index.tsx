@@ -111,6 +111,11 @@ const defaultBillingSettings: BillingSettings = {
   'checkin_setting.enabled': false,
   'checkin_setting.min_quota': 1000,
   'checkin_setting.max_quota': 10000,
+  'billing_report_setting.enabled': false,
+  'billing_report_setting.recipients': '',
+  'billing_report_setting.send_day': 1,
+  'billing_report_setting.send_hour': 9,
+  'billing_report_setting.timezone': 'Asia/Shanghai',
 }
 
 export function BillingSettings() {

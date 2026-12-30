@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/billing_report_setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -363,6 +364,26 @@ func UpdateOption(c *gin.Context) {
 		}
 		if _, err := common.NormalizeModelDiscounts(discounts); err != nil {
 			common.ApiError(c, err)
+			return
+		}
+	case "billing_report_setting.recipients":
+		if err = billing_report_setting.ValidateRecipients(option.Value.(string)); err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
+	case "billing_report_setting.send_day":
+		if err = billing_report_setting.ValidateSendDay(option.Value.(string)); err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
+	case "billing_report_setting.send_hour":
+		if err = billing_report_setting.ValidateSendHour(option.Value.(string)); err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
+	case "billing_report_setting.timezone":
+		if err = billing_report_setting.ValidateTimezone(option.Value.(string)); err != nil {
+			common.ApiErrorMsg(c, err.Error())
 			return
 		}
 	}

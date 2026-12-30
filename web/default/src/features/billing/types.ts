@@ -159,6 +159,8 @@ export interface BillingConsumptionRow {
   other?: string
   /** 资金来源真列（写入时一次算定）；历史未清洗行为空，展示层回落 other.billing_source。 */
   funding_source?: string
+  /** 本行由钱包「测试额度」子池承担的金额（退款行同为正数，净额 = consume − refund）。 */
+  test_quota?: number
 }
 
 export interface BillingApiResponse<T> {
