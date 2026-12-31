@@ -28,7 +28,7 @@ var canvasCSVHeaders = map[string][]string{
 	},
 	"flows": {
 		"流水ID", "时间", "用户名", "操作", "批次ID", "积分来源", "积分类别", "来源", "模型", "积分变动",
-		"剩余积分", "类别余额", "积分单价（元）", "批次应付（元）", "批次实付（元）", "到期时间", "上游请求ID", "任务ID",
+		"剩余积分", "类别余额", "积分单价（元）", "批次实付（元）", "到期时间", "上游请求ID", "任务ID",
 	},
 	"usage": {
 		"日志ID", "时间", "用户名", "模型", "规格", "倍率", "类型", "状态", "积分来源", "预扣金额（元）", "尾差（元）",
@@ -144,7 +144,7 @@ func writeCanvasCSV(ctx context.Context, out io.Writer, task *model.CanvasExport
 				var row []string
 				if flows {
 					row = []string{csvID(csvValue(&r.ID)), csvTime(r.Time), r.Username, canvasCSVFlowActions[r.Action], batch, origin, category, source,
-						r.Model, csvValue(&r.Points), csvValue(r.Remaining), csvValue(r.CategoryBalance), r.UnitPrice, r.Due, r.Paid, expiry, csvID(r.RequestID), csvID(r.TaskID)}
+						r.Model, csvValue(&r.Points), csvValue(r.Remaining), csvValue(r.CategoryBalance), r.UnitPrice, r.Paid, expiry, csvID(r.RequestID), csvID(r.TaskID)}
 				} else {
 					row = []string{r.Username, batch, origin, category, source, canvasCSVLabels[r.Status], csvValue(&r.Points), csvValue(r.Remaining),
 						r.Amount, r.UnitPrice, csvTime(r.Time), expiry}

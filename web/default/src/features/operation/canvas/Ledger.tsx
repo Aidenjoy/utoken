@@ -33,7 +33,6 @@ type Batch = {
   paid: string
 }
 type Entry = Batch & {
-  due: string
   id: string
   username: string
   source: string
@@ -501,7 +500,6 @@ export function Accounts(props: {
                       (r) => formatPoints(r.category_balance),
                     ],
                     [t('Unit price'), (r) => amount(r.unit_price)],
-                    [t('Batch amount due'), (r) => amount(r.due)],
                     [t('Batch amount paid'), (r) => amount(r.paid)],
                     [
                       t('Expires at'),

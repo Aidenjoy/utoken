@@ -74,7 +74,6 @@ func TestCanvasAccountReadFilters(t *testing.T) {
 		row := entries.Items[0]
 		assert.Equal(t, source, row.Source)
 		assert.Equal(t, issued, row.Time)
-		assert.Empty(t, row.Due)
 		assert.Empty(t, row.Paid)
 		assert.Empty(t, row.TaskID)
 		assert.Empty(t, row.RequestID)
@@ -146,7 +145,6 @@ func TestCanvasAccountGenerationHistory(t *testing.T) {
 			assert.Equal(t, r.PublicID(), v.TaskID)
 			assert.Equal(t, filter.Model, v.Model)
 		} else {
-			assert.Empty(t, v.Due)
 			assert.Empty(t, v.Paid)
 		}
 	}

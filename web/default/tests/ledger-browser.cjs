@@ -91,12 +91,15 @@ module.exports = async function verifyLedger(page, origin, snap) {
       .last()
       .getByText('注册礼', { exact: true })
       .waitFor()
+    const column = (name) =>
+      dialog.getByRole('columnheader', { name, exact: true })
+    await column('剩余积分').waitFor()
     if (kind === 'batches') {
-      const column = (name) =>
-        dialog.getByRole('columnheader', { name, exact: true })
       assert.equal(await column('剩余金额').count(), 0)
-      await column('剩余积分').waitFor()
       await column('批次金额').waitFor()
+    } else {
+      assert.equal(await column('本批应付金额').count(), 0)
+      await column('本批实付金额').waitFor()
     }
     giftIds.push(gift.batch_id)
     await page.keyboard.press('Escape')

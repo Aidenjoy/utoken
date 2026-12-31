@@ -7734,8 +7734,6 @@ components:
           type: string
         amount:
           type: string
-        due:
-          type: string
         paid:
           type: string
     UsageRecord:

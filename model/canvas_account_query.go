@@ -149,7 +149,6 @@ type CanvasAccountEntry struct {
 	CategoryBalance *int64 `json:"category_balance,string"`
 	UnitPrice       string `json:"unit_price"`
 	Amount          string `json:"amount"`
-	Due             string `json:"due"`
 	Paid            string `json:"paid"`
 }
 
@@ -174,7 +173,7 @@ func CanvasAccountEntries(ctx context.Context, uid int, flows bool, q CanvasAdmi
 		const manualGrant = "r.action='grant' AND (" + manualBatchSource + " OR (b.point_source='test' AND b.source IN ('register','login')))"
 		// 旧调账扣减没有任务类型。人工批次参与模型生成时有任务类型，仍归为消耗。
 		const manualDebit = "r.action='debit' AND (r.task_type='adjustment' OR (" + manualBatchSource + " AND COALESCE(r.task_type,'')=''))"
-		columns += "f.id,f.delta AS points,f.category_balance,f.batch_balance AS remaining,f.due,f.paid,r.create_time,r.task_id AS request_id,CASE WHEN r.task_type='video' OR r.async THEN r.task_id ELSE '' END AS task_id,r.model," +
+		columns += "f.id,f.delta AS points,f.category_balance,f.batch_balance AS remaining,f.paid,r.create_time,r.task_id AS request_id,CASE WHEN r.task_type='video' OR r.async THEN r.task_id ELSE '' END AS task_id,r.model," +
 			"CASE WHEN " + manualGrant + " OR " + manualDebit + " THEN r.action " +
 			"WHEN r.action='expire' THEN 'expired' WHEN r.action IN ('grant','refund','release') OR (r.action='settle' AND f.delta>=0) THEN 'earned' ELSE 'spent' END AS action," +
 			"CASE WHEN r.action='grant' THEN " + source + " WHEN " + manualDebit + " THEN 'adjustment' " +

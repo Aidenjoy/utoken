@@ -76,6 +76,10 @@ func TestCanvasSupplementLedger(t *testing.T) {
 	flows, err := CanvasAccountEntries(ctx, uid, true, q)
 	require.NoError(t, err)
 	require.Len(t, flows.Items, 2)
+	raw, err = common.Marshal(flows)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"due":`)
+	assert.Contains(t, string(raw), `"paid":"0.10000000"`)
 	for _, f := range flows.Items {
 		assert.Equal(t, r.PublicID(), f.RequestID)
 		assert.Equal(t, log.Details[0].BatchID, f.BatchID)

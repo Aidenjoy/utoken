@@ -28,7 +28,8 @@ func canvasCSVFixture(t *testing.T, tables ...any) *gorm.DB {
 	return db
 }
 
-func TestBatchCSVExcludesRemainingAmount(t *testing.T) {
+func canvasBatchCSVFixture(t *testing.T) *gorm.DB {
+	t.Helper()
 	db := canvasCSVFixture(t, &model.User{}, &model.PointBatch{}, &model.PointRecord{}, &model.PointFlow{}, &model.OperationAudit{})
 	require.NoError(t, db.Create(&model.User{Id: 1, Username: "batch_owner"}).Error)
 	require.NoError(t, db.Create(&model.PointRecord{
@@ -38,7 +39,11 @@ func TestBatchCSVExcludesRemainingAmount(t *testing.T) {
 		PointAudit: model.PointAudit{ID: 3}, UserID: 1, PointRecordID: 2, Source: "register",
 		UnitPrice: "0.03200000", Remaining: 17, ExpiresAt: db.NowFunc().Add(time.Hour).Unix(),
 	}).Error)
+	return db
+}
 
+func TestBatchCSVExcludesRemainingAmount(t *testing.T) {
+	canvasBatchCSVFixture(t)
 	var out bytes.Buffer
 	count, err := writeCanvasCSV(t.Context(), &out, &model.CanvasExportTask{Kind: "batches", AccountID: 1})
 	require.NoError(t, err)
@@ -55,6 +60,30 @@ func TestBatchCSVExcludesRemainingAmount(t *testing.T) {
 		require.GreaterOrEqual(t, col, 0, label)
 		assert.Equal(t, value, rows[1][col], label)
 	}
+}
+
+func TestFlowCSVExcludesBatchAmountDue(t *testing.T) {
+	db := canvasBatchCSVFixture(t)
+	require.NoError(t, db.Create(&model.PointRecord{
+		PointAudit: model.PointAudit{ID: 4}, UserID: 1, RequestKey: "consume", Action: "debit", Amount: 63, Delta: -63,
+	}).Error)
+	require.NoError(t, db.Create(&model.PointFlow{
+		PointAudit: model.PointAudit{ID: 5}, PointRecordID: 4, PointBatchID: 3, Delta: -63,
+		Due: "4.90000000", Paid: "2.01600000",
+	}).Error)
+
+	var out bytes.Buffer
+	count, err := writeCanvasCSV(t.Context(), &out, &model.CanvasExportTask{Kind: "flows", AccountID: 1})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+	rows, err := csv.NewReader(&out).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.NotContains(t, rows[0], "批次应付（元）")
+	assert.NotContains(t, rows[1], "4.90000000")
+	col := slices.Index(rows[0], "批次实付（元）")
+	require.GreaterOrEqual(t, col, 0)
+	assert.Equal(t, "2.01600000", rows[1][col])
 }
 
 func TestUsageCSVExcludesAmountDue(t *testing.T) {
