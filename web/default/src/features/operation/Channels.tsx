@@ -217,12 +217,7 @@ function ChannelEditor(props: { uid: number; config: Channel }) {
       <fieldset disabled={busy || isSubmitting} className='min-w-0 space-y-5'>
         <legend className='sr-only'>{t('Channel settings')}</legend>
         <div className='flex flex-wrap items-center justify-between gap-2'>
-          <h2 className='flex items-center gap-2 text-base font-semibold'>
-            {t('Basic information')}
-            <span className='text-muted-foreground text-xs font-normal tabular-nums'>
-              v{config.Revision}
-            </span>
-          </h2>
+          <h2 className='text-base font-semibold'>{t('Basic information')}</h2>
           <label className='flex min-h-8 cursor-pointer items-center gap-2 font-medium'>
             <input
               type='checkbox'

@@ -409,12 +409,7 @@ function Configuration({ tab, role, uid, refresh }: Props) {
             {t(`Ops ${tab}`)}
             {edit && (
               <span className='text-muted-foreground text-sm font-normal'>
-                {t('Edit')} · {edit.Code} · v{edit.Revision}
-              </span>
-            )}
-            {settings && (
-              <span className='text-muted-foreground text-xs font-normal'>
-                v{settings.Revision}
+                {t('Edit')} · {edit.Code}
               </span>
             )}
           </h2>
@@ -622,9 +617,6 @@ function Configuration({ tab, role, uid, refresh }: Props) {
               <div className='min-w-0 space-y-1'>
                 <div className='flex flex-wrap items-center gap-2'>
                   <strong className='font-semibold'>{r.Code}</strong>
-                  <span className='text-muted-foreground text-xs'>
-                    v{r.Revision}
-                  </span>
                   <span className='bg-muted rounded-md px-2 py-0.5 text-xs'>
                     {t(`Billing ${r.Status}`)}
                   </span>
@@ -698,7 +690,7 @@ function Configuration({ tab, role, uid, refresh }: Props) {
                           { label: t('Billing Name'), value: String(r.Name) },
                           {
                             label: t('Billing Code'),
-                            value: `${r.Code} · v${r.Revision}`,
+                            value: r.Code,
                           },
                         ],
                       })

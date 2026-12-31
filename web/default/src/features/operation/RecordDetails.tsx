@@ -74,7 +74,6 @@ const labels: Record<string, string> = {
   balance: 'Ops Balance',
   create_time: 'Ops CreateTime',
   expires_at: 'Ops ExpiresAt',
-  revision: 'Ops Revision',
   register_enabled: 'Registration gift',
   register_points: 'Registration points',
   register_days: 'Validity in days',
@@ -357,7 +356,7 @@ function snapshotUsers(value: unknown): number[] {
   return ids
 }
 
-// 同一条记录中并排核对前后值，整表定价优先呈现改动项。只在打开时展开快照。
+// 同一条记录中并排核对前后值，整表定价优先呈现改动项。
 function auditRows(
   before: unknown,
   after: unknown,
@@ -393,6 +392,11 @@ function auditRows(
     const left = before && typeof before === 'object' ? (before as Row) : {}
     const right = after && typeof after === 'object' ? (after as Row) : {}
     const keys = new Set([...Object.keys(left), ...Object.keys(right)])
+    // 顶层版本号只用于保存校验，嵌套的模型映射可能有同名别名。
+    if (!beforeParent && !afterParent) {
+      keys.delete('revision')
+      keys.delete('Revision')
+    }
     const list = Array.isArray(before) || Array.isArray(after)
     return [...keys].flatMap((key) => {
       let label =
@@ -466,6 +470,32 @@ function auditRows(
   return [{ label: path, before: previous, value }]
 }
 
+export function BenefitChanges(props: {
+  row: Row
+  all: boolean
+  raw: boolean
+}) {
+  const { t } = useTranslation()
+  const before = snapshot(props.row.Previous)
+  const after = snapshot(props.row.Current)
+  if (!before && !after) {
+    return (
+      <span className='text-muted-foreground'>{t('Records unavailable')}</span>
+    )
+  }
+  const changes = auditRows(before, after, '', undefined, '', {
+    all: props.all,
+    raw: props.raw,
+  })
+  return changes.length ? (
+    <div className='text-start whitespace-normal @2xl/list:min-w-64'>
+      <OperationRows rows={changes} />
+    </div>
+  ) : (
+    <span className='text-muted-foreground'>{t('Content not modified!')}</span>
+  )
+}
+
 type RecordDetailProps = {
   row: Row
   audit: boolean
@@ -512,7 +542,7 @@ function RecordBody(props: RecordDetailProps) {
     typeof after === 'object' &&
     typeof before !== 'object'
   ) {
-    if (action === 'smtp') before = { Revision: before }
+    if (action === 'smtp') before = undefined
     else if (action.startsWith('billing_')) before = { Status: before }
     else before = { balance: before }
   }
@@ -546,31 +576,30 @@ function RecordBody(props: RecordDetailProps) {
   let label = fieldLabel(name)
   if (action === 'site') label = t('Site name')
   if (action === 'issue') label = t('Generate vouchers')
-  if (action === 'canvas.pricing') {
-    label =
-      row.Object === 'canvas/free_unit_price'
-        ? t('Free point value (CNY per point)')
-        : t('Ops Revision')
+  if (action === 'canvas.pricing' && row.Object === 'canvas/free_unit_price') {
+    label = t('Free point value (CNY per point)')
   }
   const structured = after !== null && typeof after === 'object'
+  // 定价未改动时，服务端只记录保存前后的两个版本号。
+  const revisionOnly =
+    action === 'canvas.pricing' &&
+    row.Object === 'canvas/pricing' &&
+    !structured
   const adjustment = ['grant', 'debit', 'refund'].includes(action)
-  const changes = auditRows(
-    before,
-    after,
-    name,
-    names,
-    structured ? '' : label,
-    {
-      all,
-      raw,
-      billing: ['billing_price', 'billing_policy', 'billing_service'].includes(
-        action
-      ),
-      order:
-        action.startsWith('billing_') &&
-        String(row.Object).startsWith('order/'),
-    }
-  )
+  const changes = revisionOnly
+    ? []
+    : auditRows(before, after, name, names, structured ? '' : label, {
+        all,
+        raw,
+        billing: [
+          'billing_price',
+          'billing_policy',
+          'billing_service',
+        ].includes(action),
+        order:
+          action.startsWith('billing_') &&
+          String(row.Object).startsWith('order/'),
+      })
   return (
     <div className='space-y-4'>
       <OperationRows rows={info} />
@@ -595,6 +624,9 @@ function RecordBody(props: RecordDetailProps) {
           {t('Original values')}
         </label>
       </div>
+      {revisionOnly && row.Result === 'success' && (
+        <p>{t('Content not modified!')}</p>
+      )}
       {!!changes.length && <OperationRows rows={changes} />}
     </div>
   )

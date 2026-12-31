@@ -708,7 +708,7 @@ function Campaigns(
               </span>
               <span className='text-muted-foreground text-xs'>
                 {a.Code} · {t(`Ops ${r.Category}`)} / {t(`Ops ${r.Kind}`)} ·{' '}
-                {r.Visible ? t('Visible') : t('Hidden')} · v{a.Revision}
+                {r.Visible ? t('Visible') : t('Hidden')}
               </span>
               <strong className='ms-auto text-sm tabular-nums'>
                 {Number(r.Amount).toLocaleString()} {t('Points')} ·{' '}
@@ -872,14 +872,9 @@ function Settings(p: Actions & { risk: boolean; config: Config }) {
         )
       }}
     >
-      <div className='text-muted-foreground flex items-start justify-between gap-3 py-4 text-sm'>
-        <p>
-          {t(
-            'Changes take effect on save. Existing entitlements are preserved.'
-          )}
-        </p>
-        <span className='font-mono text-xs'>v{p.config.Revision}</span>
-      </div>
+      <p className='text-muted-foreground py-4 text-sm'>
+        {t('Changes take effect on save. Existing entitlements are preserved.')}
+      </p>
       {sections.map(({ title, keys }) => (
         <section key={title} className='py-5'>
           <h2 className='mb-3 text-sm font-semibold'>{title}</h2>

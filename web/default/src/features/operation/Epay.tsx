@@ -197,11 +197,8 @@ function EpayEditor(props: { uid: number; config: EpaySettings }) {
         <legend className='sr-only'>{t('Epay gateway')}</legend>
         <div className='space-y-1'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
-            <h2 className='flex items-center gap-2 text-base font-semibold'>
+            <h2 className='text-base font-semibold'>
               {t('Basic information')}
-              <span className='text-muted-foreground text-xs font-normal tabular-nums'>
-                v{current.Revision}
-              </span>
             </h2>
             <label className='flex min-h-8 cursor-pointer items-center gap-2 text-sm font-medium'>
               <input

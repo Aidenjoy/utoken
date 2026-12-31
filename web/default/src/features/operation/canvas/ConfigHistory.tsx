@@ -8,7 +8,7 @@ import { readBusiness } from '@/lib/operation-client'
 
 import type { Page } from '../lib/api'
 import { auditAction, fieldLabel, fieldValue } from '../lib/review'
-import { RecordDetails } from '../RecordDetails'
+import { BenefitChanges, RecordDetails } from '../RecordDetails'
 import { OperationTable } from '../Records'
 import { base, RecordDialog } from './RecordTable'
 
@@ -20,6 +20,8 @@ export function ConfigHistory(props: {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [page, turn] = useState(1)
+  const [all, setAll] = useState(false)
+  const [raw, setRaw] = useState(false)
   const benefits = props.kind === 'benefits'
   const scope = benefits ? 'benefits' : 'products'
   const title = {
@@ -51,6 +53,8 @@ export function ConfigHistory(props: {
         className='ms-auto max-sm:min-h-11'
         onClick={() => {
           turn(1)
+          setAll(false)
+          setRaw(false)
           setOpen(true)
         }}
       >
@@ -62,7 +66,27 @@ export function ConfigHistory(props: {
           title={`${title} · ${t('Operation logs')}`}
           close={() => setOpen(false)}
         >
-          <div className='flex justify-end'>
+          <div className='flex flex-wrap items-center justify-end gap-x-5 gap-y-1 text-sm'>
+            {benefits && (
+              <>
+                <label className='flex min-h-9 items-center gap-2'>
+                  <input
+                    type='checkbox'
+                    checked={all}
+                    onChange={(e) => setAll(e.target.checked)}
+                  />
+                  {t('View all')}
+                </label>
+                <label className='flex min-h-9 items-center gap-2'>
+                  <input
+                    type='checkbox'
+                    checked={raw}
+                    onChange={(e) => setRaw(e.target.checked)}
+                  />
+                  {t('Original values')}
+                </label>
+              </>
+            )}
             <Button
               type='button'
               variant='outline'
@@ -78,7 +102,11 @@ export function ConfigHistory(props: {
           {query.data && !query.isError && (
             <OperationTable
               rows={query.data.Rows ?? []}
-              fields={['CreateTime', 'ActorID', 'Action', 'Object', 'Details']}
+              fields={
+                benefits
+                  ? ['CreateTime', 'ActorID', 'Action', 'Details']
+                  : ['CreateTime', 'ActorID', 'Action', 'Object', 'Details']
+              }
               heading={(key) => {
                 if (key === 'CreateTime') return t('Operation time')
                 if (key === 'Details') return t('Before / after')
@@ -86,6 +114,9 @@ export function ConfigHistory(props: {
               }}
               cell={(key, row) => {
                 if (key === 'Details') {
+                  if (benefits) {
+                    return <BenefitChanges row={row} all={all} raw={raw} />
+                  }
                   return (
                     <RecordDetails
                       row={row}
@@ -95,10 +126,35 @@ export function ConfigHistory(props: {
                     />
                   )
                 }
+                if (benefits) {
+                  const value = fieldValue(key, row[key], undefined, names)
+                  const secondary = {
+                    CreateTime: `${fieldLabel('RequestID')} · ${fieldValue('RequestID', row.RequestID)}`,
+                    ActorID: fieldValue('ActorRole', row.ActorRole),
+                    Action: raw
+                      ? String(row.Object)
+                      : fieldValue('Object', row.Object),
+                  }[key]
+                  return (
+                    <div className='space-y-1 wrap-anywhere whitespace-normal'>
+                      <div>
+                        {key === 'Action' ? (
+                          <>
+                            {raw ? String(row.Action) : t('Edit')} ·{' '}
+                            {fieldValue('Result', row.Result)}
+                          </>
+                        ) : (
+                          value
+                        )}
+                      </div>
+                      <div className='text-muted-foreground text-xs'>
+                        {secondary}
+                      </div>
+                    </div>
+                  )
+                }
                 if (key === 'Action') {
-                  return benefits
-                    ? t('Edit')
-                    : auditAction(String(row.Action), true)
+                  return auditAction(String(row.Action), true)
                 }
                 return fieldValue(key, row[key], undefined, names)
               }}

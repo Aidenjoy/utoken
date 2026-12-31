@@ -149,9 +149,6 @@ export function Benefits(props: EditorProps<'benefits'>) {
     <form noValidate onSubmit={submit} className='divide-y'>
       <header className='flex flex-wrap items-center gap-2 p-4 @xl:px-5'>
         <h2 className='font-semibold'>{t('Gifts and support')}</h2>
-        <span className='text-muted-foreground text-xs'>
-          v{props.data.revision}
-        </span>
         <ConfigHistory uid={props.uid} kind='benefits' />
         <Button
           className='max-sm:min-h-11'

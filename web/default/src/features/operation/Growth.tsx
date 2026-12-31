@@ -171,9 +171,14 @@ export function Growth({
       : { enabled: t('Enabled'), disabled: t('Disabled') }
   const fields = [...new Set(rows.flatMap((row) => Object.keys(row)))].filter(
     (k) =>
-      !['Deleted', 'UpdateBy', 'CreateBy', 'NextCheck', 'UpdateTime'].includes(
-        k
-      )
+      ![
+        'Deleted',
+        'UpdateBy',
+        'CreateBy',
+        'NextCheck',
+        'UpdateTime',
+        'Revision',
+      ].includes(k)
   )
   return (
     <div className='bg-card @container min-w-0 overflow-hidden rounded-xl border'>

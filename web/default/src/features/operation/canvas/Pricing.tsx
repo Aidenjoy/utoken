@@ -60,12 +60,7 @@ function FreePrice(props: EditorProps<'pricing'>) {
       )}
     >
       <div className='min-w-0 flex-[1_1_20rem] space-y-1'>
-        <h2 className='font-semibold'>
-          {t('Model pricing')}{' '}
-          <span className='text-muted-foreground text-xs font-normal'>
-            v{props.data.revision}
-          </span>
-        </h2>
+        <h2 className='font-semibold'>{t('Model pricing')}</h2>
         <p className='text-muted-foreground text-sm'>
           {t(
             'The new rate applies only to free points granted after this change.'
