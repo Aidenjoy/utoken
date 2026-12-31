@@ -149,7 +149,6 @@ type CanvasAccountEntry struct {
 	CategoryBalance *int64 `json:"category_balance,string"`
 	UnitPrice       string `json:"unit_price"`
 	Amount          string `json:"amount"`
-	RemainingAmount string `json:"remaining_amount"`
 	Due             string `json:"due"`
 	Paid            string `json:"paid"`
 }
@@ -241,10 +240,9 @@ func CanvasAccountEntries(ctx context.Context, uid int, flows bool, q CanvasAdmi
 			}
 			v.UnitPrice = unit.FloatString(8)
 		}
-		if !flows && v.UnitPrice != "" && v.Remaining != nil {
+		if !flows && v.UnitPrice != "" {
 			unit := canvasDecimalValue(v.UnitPrice)
 			v.Amount = new(big.Rat).Mul(unit, big.NewRat(v.Points, 1)).FloatString(8)
-			v.RemainingAmount = new(big.Rat).Mul(unit, big.NewRat(*v.Remaining, 1)).FloatString(8)
 		}
 		out.Items = append(out.Items, v)
 	}

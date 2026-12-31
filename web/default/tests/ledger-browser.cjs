@@ -91,6 +91,13 @@ module.exports = async function verifyLedger(page, origin, snap) {
       .last()
       .getByText('注册礼', { exact: true })
       .waitFor()
+    if (kind === 'batches') {
+      const column = (name) =>
+        dialog.getByRole('columnheader', { name, exact: true })
+      assert.equal(await column('剩余金额').count(), 0)
+      await column('剩余积分').waitFor()
+      await column('批次金额').waitFor()
+    }
     giftIds.push(gift.batch_id)
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'hidden' })

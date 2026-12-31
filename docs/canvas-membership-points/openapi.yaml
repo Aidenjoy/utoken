@@ -7734,8 +7734,6 @@ components:
           type: string
         amount:
           type: string
-        remaining_amount:
-          type: string
         due:
           type: string
         paid:
@@ -7782,9 +7780,9 @@ components:
         prepaid:
           type: string
           description: 十进制元字符串，账单保留八位小数
-        due:
+        delta:
           type: string
-          description: 十进制元字符串，账单保留八位小数
+          description: 尾差为结算应付减预扣金额，单位元，保留八位小数
         paid:
           type: string
           description: 十进制元字符串，账单保留八位小数
@@ -7816,9 +7814,6 @@ components:
               expires_at:
                 type: integer
                 format: int64
-              due:
-                type: string
-                description: 十进制元字符串，账单保留八位小数
               paid:
                 type: string
                 description: 十进制元字符串，账单保留八位小数

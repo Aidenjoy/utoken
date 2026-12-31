@@ -39,6 +39,7 @@ module.exports = async function verifyCanvasManagement(page, origin, snap) {
     assert.equal(await field.locator('../dd').innerText(), '¥0.00000000')
   }
   assert.equal(await dialog.getByText(/应付金额/).count(), 0)
+  await dialog.getByRole('columnheader', { name: '本批实付金额' }).waitFor()
   await snap('usage-detail')
 
   await manage('accounts')

@@ -46,7 +46,6 @@ type Entry = Batch & {
   remaining: string
   category_balance: string
   amount: string
-  remaining_amount: string
 }
 type Account = AdjustmentTarget &
   Pick<CanvasPanel, 'balance' | 'order'> & {
@@ -529,7 +528,6 @@ export function Accounts(props: {
                     [t('Credited points'), (r) => formatPoints(r.points)],
                     [t('Remaining points'), (r) => formatPoints(r.remaining)],
                     [t('Batch amount'), (r) => amount(r.amount)],
-                    [t('Remaining amount'), (r) => amount(r.remaining_amount)],
                     [t('Unit price'), (r) => amount(r.unit_price)],
                     [t('Effective time'), (r) => canvasTime(r.time)],
                     [

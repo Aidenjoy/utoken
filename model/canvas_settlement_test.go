@@ -65,7 +65,12 @@ func TestCanvasSupplementLedger(t *testing.T) {
 	batches, err := CanvasAccountEntries(ctx, uid, false, q)
 	require.NoError(t, err)
 	require.Len(t, batches.Items, 1)
-	assert.Equal(t, "1.00000000", batches.Items[0].RemainingAmount)
+	require.NotNil(t, batches.Items[0].Remaining)
+	assert.EqualValues(t, 20, *batches.Items[0].Remaining)
+	assert.Equal(t, "1.00000000", batches.Items[0].Amount)
+	raw, err = common.Marshal(batches)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"remaining_amount":`)
 	assert.NotEqual(t, log.Details[0].BatchID, batches.Items[0].BatchID)
 	q.Action, q.Source = "spent", "debit"
 	flows, err := CanvasAccountEntries(ctx, uid, true, q)
@@ -111,7 +116,8 @@ func TestCanvasFailureAfterExpiry(t *testing.T) {
 	batches, err := CanvasAccountEntries(ctx, uid, false, q)
 	require.NoError(t, err)
 	require.Len(t, batches.Items, 1)
-	assert.Equal(t, "0.00000000", batches.Items[0].RemainingAmount)
+	require.NotNil(t, batches.Items[0].Remaining)
+	assert.Zero(t, *batches.Items[0].Remaining)
 	q.Action = "expired"
 	rows, err := CanvasAccountEntries(ctx, uid, true, q)
 	require.NoError(t, err)
