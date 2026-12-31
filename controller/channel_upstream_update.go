@@ -257,6 +257,9 @@ func getUpstreamModelUpdateMinCheckIntervalSeconds() int64 {
 }
 
 func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
+	if channel.Type == constant.ChannelTypeSandAI {
+		return []string{constant.Magi25Model}, nil
+	}
 	if channel.Type == constant.ChannelTypeTurboKZ {
 		key, _, apiErr := channel.GetNextEnabledKey()
 		if apiErr != nil {

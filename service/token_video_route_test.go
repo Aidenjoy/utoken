@@ -130,6 +130,45 @@ func seedVideoRouteChannel(t *testing.T, fixture videoRouteChannelFixture) {
 	}
 }
 
+func TestMagiVideoKeyOptionsAndBinding(t *testing.T) {
+	setupVideoRouteTest(t)
+	seedVideoRouteUser(t, 1, "default", 0)
+	seedVideoRouteChannel(t, videoRouteChannelFixture{
+		id: 58, modelName: "magi-2-5", channelType: constant.ChannelTypeSandAI,
+		noProtocol: true, noMapping: true, noRouteConfig: true,
+	})
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 58).
+		Update("models", "magi-2-5,doubao-seedream-4-0-250828").Error)
+	require.NoError(t, model.DB.Create(&model.Ability{
+		Group: "default", Model: "doubao-seedream-4-0-250828", ChannelId: 58, Enabled: true,
+	}).Error)
+
+	channels, err := ListVideoKeyChannels(1, "default")
+	require.NoError(t, err)
+	require.Len(t, channels, 1)
+	assert.Equal(t, []string{"magi-2-5"}, channels[0].Models)
+	channel, err := model.GetChannelById(58, true)
+	require.NoError(t, err)
+	assert.True(t, VideoChannelAllowsModel(channel, "magi-2-5"))
+	assert.False(t, VideoChannelAllowsModel(channel, "doubao-seedream-4-0-250828"))
+	assert.Equal(t, model.ModelCategoryVideo, model.GetModelCategory("magi-2-5"))
+
+	// Automatic selection still requires the administrator's routing priority.
+	options, err := ListVideoKeyOptions(1, "default")
+	require.NoError(t, err)
+	assert.Empty(t, options)
+	settings, err := common.Marshal(dto.ChannelSettings{ModelRouteConfigs: map[string]dto.ChannelModelRouteConfig{
+		"magi-2-5": {Priority: videoRoutePriority(50)},
+	}})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 58).Updates(map[string]any{
+		"model_mapping": `{"magi-2-5":"magi-2-5"}`, "setting": string(settings),
+	}).Error)
+	options, err = ListVideoKeyOptions(1, "default")
+	require.NoError(t, err)
+	assert.Equal(t, []VideoKeyOption{{Model: "magi-2-5", Supports4K: false}}, options)
+}
+
 func TestMatchVideoKeyChannelSelectsHighestPriorityAndFiltersCandidates(t *testing.T) {
 	setupVideoRouteTest(t)
 	seedVideoRouteUser(t, 1, "default", 0)

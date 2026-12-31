@@ -981,6 +981,10 @@ func shouldRetryTaskRelay(c *gin.Context, channelId int, taskErr *dto.TaskError,
 	if taskErr == nil {
 		return false
 	}
+	// Sand AI 创建任务不保证幂等。中断时可能已经受理，自动重发会重复生成和扣款。
+	if common.GetContextKeyInt(c, constant.ContextKeyChannelType) == constant.ChannelTypeSandAI {
+		return false
+	}
 	// 本地生成的类型化错误自带 SkipRetry 语义（预扣费失败、重复 requestId 等）：换渠道
 	// 不可能让它成功，继续重试只会在每个渠道上各产生一行同样文案的错误日志。
 	if types.IsSkipRetryError(taskErr.APIError) {

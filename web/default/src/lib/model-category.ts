@@ -18,6 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 export type ModelCategory = 'text' | 'image' | 'video'
 
+export function isMagiVideoModel(modelName: string): boolean {
+  return /^magi-2-5$/i.test(modelName)
+}
+
 const VIDEO_MODEL_PATTERNS = [
   /seedance/i,
   /sora/i,
@@ -56,7 +60,10 @@ const IMAGE_MODEL_PATTERNS = [
 ]
 
 export function getModelCategory(modelName: string): ModelCategory {
-  if (VIDEO_MODEL_PATTERNS.some((p) => p.test(modelName))) {
+  if (
+    isMagiVideoModel(modelName) ||
+    VIDEO_MODEL_PATTERNS.some((p) => p.test(modelName))
+  ) {
     return 'video'
   }
   if (IMAGE_MODEL_PATTERNS.some((p) => p.test(modelName))) {

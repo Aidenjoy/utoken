@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
@@ -320,6 +322,13 @@ func PlaygroundTaskCancel(c *gin.Context) {
 	if !exist {
 		c.JSON(http.StatusNotFound, gin.H{
 			"error": gin.H{"message": "task not found", "type": "task_not_exist"},
+		})
+		return
+	}
+	// Sand AI 没有上游取消接口，本地提前退款会导致仍在运行的任务无法结算。
+	if task.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSandAI)) {
+		c.JSON(http.StatusNotImplemented, gin.H{
+			"error": gin.H{"message": "Sand AI 提交后暂不支持取消，请等待任务结果", "type": "not_implemented"},
 		})
 		return
 	}

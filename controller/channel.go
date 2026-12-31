@@ -619,6 +619,16 @@ func AddChannel(c *gin.Context) {
 		return
 	}
 
+	if addChannelRequest.Channel.Type == constant.ChannelTypeSandAI {
+		if addChannelRequest.Mode != "single" {
+			common.ApiError(c, fmt.Errorf("Sand AI 渠道请选择单个密钥模式"))
+			return
+		}
+		if err := prepareSandAIChannel(addChannelRequest.Channel, nil); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
 	addChannelRequest.Channel.CreatedTime = common.GetTimestamp()
 	// 机密列由专用接口管理：MaskedJSON 无 UnmarshalJSON，创建请求可携带真实值，
 	// 显式清零防止通过创建端点注入费率卡/进货折扣。
@@ -976,6 +986,16 @@ func UpdateChannel(c *gin.Context) {
 
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
 	channel.ChannelInfo = originChannel.ChannelInfo
+	if channel.Type == constant.ChannelTypeSandAI || (channel.Type == 0 && originChannel.Type == constant.ChannelTypeSandAI) {
+		channel.Type = constant.ChannelTypeSandAI
+		if err := prepareSandAIChannel(&channel.Channel, originChannel); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	} else if originChannel.Type == constant.ChannelTypeSandAI && strings.TrimSpace(channel.Key) == "" {
+		common.ApiError(c, fmt.Errorf("切换供应商时请重新填写渠道密钥"))
+		return
+	}
 	if channel.Type == constant.ChannelTypeTurboKZ {
 		if err := prepareTurboKZChannel(&channel.Channel); err != nil {
 			common.ApiError(c, err)
@@ -1202,6 +1222,11 @@ func FetchModels(c *gin.Context) {
 	key := strings.TrimSpace(req.Key)
 	key = strings.Split(key, "\n")[0]
 
+	if req.Type == constant.ChannelTypeSandAI {
+		// Sand AI 没有方舟模型发现接口，使用适配器支持的模型列表。
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": channelId2Models[constant.ChannelTypeSandAI]})
+		return
+	}
 	if req.Type == constant.ChannelTypeTurboKZ {
 		channel := &model.Channel{Type: req.Type, BaseURL: &baseURL}
 		models, err := fetchTurboKZModels(c.Request.Context(), channel, key)

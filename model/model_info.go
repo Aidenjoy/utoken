@@ -30,11 +30,6 @@ const (
 // 名字模式与 web/default/src/lib/model-category.ts 保持一致（模型广场/对话页
 // 的模态计数同源），修改任一侧时必须同步另一侧。视频先于图片判定，
 // 使同时带两类线索的名字（如 hunyuanvideo）保持视频归类。
-var modelCategoryVideoHints = []string{
-	"seedance", "sora", "hailuo", "vidu", "kling", "jimeng", "dreamina",
-	"veo", "wan-", "happywan", "hunyuanvideo", "pika", "video",
-}
-
 var modelCategoryImageHints = []string{
 	"seedream", "dall-e", "gpt-image", "cogview", "flux", "imagen",
 	"stable-diffusion", "sdxl", "kolors", "qwen-image", "hunyuan-image",
@@ -43,10 +38,8 @@ var modelCategoryImageHints = []string{
 
 func GetModelCategory(modelName string) string {
 	lower := strings.ToLower(modelName)
-	for _, hint := range modelCategoryVideoHints {
-		if strings.Contains(lower, hint) {
-			return ModelCategoryVideo
-		}
+	if IsVideoModelName(modelName) {
+		return ModelCategoryVideo
 	}
 	for _, hint := range modelCategoryImageHints {
 		if strings.Contains(lower, hint) {

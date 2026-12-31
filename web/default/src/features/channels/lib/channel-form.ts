@@ -20,9 +20,12 @@ import { z } from 'zod'
 
 import {
   CHANNEL_STATUS,
+  CHANNEL_TYPE_SAND_AI,
   CHANNEL_TYPE_TURBO_KZ,
   ERROR_MESSAGES,
   MODEL_FETCHABLE_TYPES,
+  SAND_AI_BASE_URL,
+  SAND_AI_MODEL,
 } from '../constants'
 import type { Channel } from '../types'
 import {
@@ -450,6 +453,58 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   turbo_asset_endpoint: TURBO_KZ_DEFAULT_ASSET_ENDPOINT,
 }
 
+// Only an existing Ark channel already pointing to the official Sand AI
+// service can retain its saved credential on conversion to the dedicated type.
+export function needsNewProviderKey(
+  previous: { type: number; base_url?: string | null },
+  nextType: number
+): boolean {
+  if (previous.type === nextType) return false
+  if (previous.type === CHANNEL_TYPE_SAND_AI) return true
+  if (nextType !== CHANNEL_TYPE_SAND_AI) return false
+  return (
+    previous.type !== 59 ||
+    !/^https:\/\/api\.sandai\.cn(?::443)?\/compatible\/ark(?:\/api\/v3)?\/?$/.test(
+      previous.base_url || ''
+    )
+  )
+}
+
+export function switchSandAIChannel(
+  current: ChannelFormValues,
+  nextType: number
+): ChannelFormValues {
+  const sandAI = nextType === CHANNEL_TYPE_SAND_AI
+  const priority = current.model_route_configs?.[SAND_AI_MODEL]?.priority ?? 50
+  return {
+    ...current,
+    type: nextType,
+    key: needsNewProviderKey(current, nextType) ? '' : current.key,
+    key_mode: 'replace',
+    multi_key_mode: 'single',
+    base_url: sandAI ? SAND_AI_BASE_URL : '',
+    models: sandAI ? SAND_AI_MODEL : '',
+    test_model: sandAI ? SAND_AI_MODEL : '',
+    model_mapping: sandAI
+      ? JSON.stringify({ [SAND_AI_MODEL]: SAND_AI_MODEL })
+      : '',
+    model_route_configs: sandAI
+      ? { [SAND_AI_MODEL]: { priority, supports_4k: false } }
+      : {},
+    resolution_blacklist: {},
+    param_override: '',
+    header_override: '',
+    openai_organization: '',
+    other: '',
+    asset_upload_protocol: '',
+    asset_ak: '',
+    asset_sk: '',
+    asset_endpoint: '',
+    upstream_model_update_check_enabled: false,
+    upstream_model_update_auto_sync_enabled: false,
+  }
+}
+
 // ============================================================================
 // Transform Functions
 // ============================================================================
@@ -646,18 +701,28 @@ export function transformChannelToFormDefaults(
     // model_mapping 的格式错误由表单校验提示，这里保留原始值供用户修正。
   }
 
+  const sandAI = channel.type === CHANNEL_TYPE_SAND_AI
+  if (sandAI) {
+    const route = extraSettings.model_route_configs?.[SAND_AI_MODEL]
+    modelRouteConfigs[SAND_AI_MODEL] = {
+      priority: route ? route.priority : 50,
+      supports_4k: false,
+    }
+  }
   return {
     name: channel.name || '',
     type: channel.type,
-    base_url: channel.base_url || '',
+    base_url: sandAI ? SAND_AI_BASE_URL : channel.base_url || '',
     key: channel.key || '', // 回显密钥（后端仅对敏感写权限角色下发），供编辑时区分多密钥
     openai_organization: channel.openai_organization || '',
-    models: channel.models || '',
+    models: sandAI ? SAND_AI_MODEL : channel.models || '',
     group: parseGroups(channel.group || 'default'),
-    model_mapping: channel.model_mapping || '',
+    model_mapping: sandAI
+      ? JSON.stringify({ [SAND_AI_MODEL]: SAND_AI_MODEL })
+      : channel.model_mapping || '',
     priority: channel.priority || 0,
     weight: channel.weight || 0,
-    test_model: channel.test_model || '',
+    test_model: sandAI ? SAND_AI_MODEL : channel.test_model || '',
     auto_ban: channel.auto_ban ?? 1,
     status: channel.status,
     status_code_mapping: channel.status_code_mapping || '',

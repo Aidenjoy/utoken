@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { useConsoleWheelScroll } from '../hooks/use-console-wheel-scroll'
 import { useVideoHandler } from '../hooks/use-video-handler'
+import { selectVideoModel } from '../lib/model-type'
 import { getChannelModelOptions } from '../lib/options/playground-option-utils'
 import {
   getInitialVideoConfig,
@@ -47,13 +48,17 @@ export function PlaygroundVideoMode({
 }: PlaygroundVideoModeProps) {
   const [videoConfig, setVideoConfig] = useState<VideoConfig>(() => {
     const initial = getInitialVideoConfig()
-    return { ...initial, model, group }
+    return selectVideoModel(
+      { ...initial, group, channelId: channelValue },
+      model
+    )
   })
 
   // Sync model/group/channel from parent (shared with chat and image modes)
   useEffect(() => {
     setVideoConfig((prev) => {
-      const next = { ...prev, model, group, channelId: channelValue }
+      const config = prev.model === model ? prev : selectVideoModel(prev, model)
+      const next = { ...config, group, channelId: channelValue }
       if (
         prev.model !== model ||
         prev.group !== group ||

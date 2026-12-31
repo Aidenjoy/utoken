@@ -619,6 +619,7 @@ func ListArkTasks(userId int, taskIds []string, statuses []TaskStatus) ([]*Task,
 		strconv.Itoa(constant.ChannelTypeArkNative),
 		strconv.Itoa(constant.ChannelTypeBaiduDataBuilder),
 		strconv.Itoa(constant.ChannelTypeTurboKZ),
+		strconv.Itoa(constant.ChannelTypeSandAI),
 	}
 	query := DB.Where("user_id = ? AND platform IN ?", userId, platforms)
 	if len(taskIds) > 0 {

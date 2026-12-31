@@ -1,5 +1,10 @@
 package constant
 
+// Magi25Model is the model ID used by Sand AI's Ark-compatible API.
+const Magi25Model = "magi-2-5"
+
+const SandAIBaseURL = "https://api.sandai.cn/compatible/ark/api/v3"
+
 const (
 	ChannelTypeUnknown          = 0
 	ChannelTypeOpenAI           = 1
@@ -61,6 +66,7 @@ const (
 	ChannelTypeBaiduDataBuilder = 61 // Baidu DataBuilder (seedance video via BCE AK/SK signature)
 	ChannelTypeWanNative        = 62 // Ali DashScope Wan official-protocol passthrough (video tasks)
 	ChannelTypeTurboKZ          = 63 // Turbo API Seedance -kz 视频任务
+	ChannelTypeSandAI           = 64 // Sand AI 官方 MAGI-2.5 视频任务
 	ChannelTypeDummy                 // this one is only for count, do not add any channel after this
 
 )
@@ -130,6 +136,7 @@ var ChannelBaseURLs = []string{
 	"http://databuilder.bd.baidubce.com",       //61
 	"https://dashscope.aliyuncs.com",           //62
 	"https://turbo-api.com",                    //63
+	SandAIBaseURL,                              //64
 }
 
 var ChannelTypeNames = map[int]string{
@@ -193,6 +200,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeBaiduDataBuilder: "Baidu DataBuilder",
 	ChannelTypeWanNative:        "Wan Video",
 	ChannelTypeTurboKZ:          "Turbo API (Seedance -kz)",
+	ChannelTypeSandAI:           "Sand AI (MAGI-2.5)",
 }
 
 func GetChannelTypeName(channelType int) string {

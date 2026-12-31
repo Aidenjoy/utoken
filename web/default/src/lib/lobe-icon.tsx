@@ -26,6 +26,7 @@ For commercial licensing, please contact support@quantumnous.com
  * - Size parameter: getLobeIcon("OpenAI", 20)
  */
 import * as LobeIcons from '@lobehub/icons'
+import { Clapperboard } from 'lucide-react'
 
 import { BytePlus } from './brand-icons'
 
@@ -35,6 +36,7 @@ const CUSTOM_BRAND_ICONS: Record<
   React.ComponentType<{ size?: number }>
 > = {
   BytePlus,
+  SandAI: Clapperboard,
 }
 
 /**

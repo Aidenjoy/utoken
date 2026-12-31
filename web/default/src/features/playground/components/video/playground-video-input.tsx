@@ -24,7 +24,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { getModelCategory } from '@/lib/model-category'
+import { getModelCategory, isMagiVideoModel } from '@/lib/model-category'
 import { cn } from '@/lib/utils'
 
 import { listAssets } from '../../api'
@@ -1074,12 +1074,18 @@ export function PlaygroundVideoInput({
             />
 
             {/* Resolution selector */}
-            <ConfigButtonGroup
-              label={config.resolution}
-              options={RESOLUTIONS.map((r) => ({ value: r, label: r }))}
-              value={config.resolution}
-              onChange={(v) => updateField('resolution', v as Resolution)}
-            />
+            {isMagiVideoModel(config.model) ? (
+              <span className='bg-muted rounded-lg px-2.5 py-1.5 text-xs font-medium'>
+                {config.resolution}
+              </span>
+            ) : (
+              <ConfigButtonGroup
+                label={config.resolution}
+                options={RESOLUTIONS.map((r) => ({ value: r, label: r }))}
+                value={config.resolution}
+                onChange={(v) => updateField('resolution', v as Resolution)}
+              />
+            )}
 
             {/* Duration selector */}
             <ConfigDurationGrid
@@ -1164,7 +1170,7 @@ export function PlaygroundVideoInput({
               />
             </div>
 
-            {isGenerating ? (
+            {isGenerating && onStop ? (
               <Button
                 className='border-destructive/25 bg-destructive/10 text-destructive hover:bg-destructive/15 font-medium'
                 onClick={onStop}

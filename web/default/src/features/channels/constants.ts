@@ -22,6 +22,9 @@ For commercial licensing, please contact support@quantumnous.com
 // ============================================================================
 
 export const CHANNEL_TYPE_TURBO_KZ = 63
+export const CHANNEL_TYPE_SAND_AI = 64
+export const SAND_AI_MODEL = 'magi-2-5'
+export const SAND_AI_BASE_URL = 'https://api.sandai.cn/compatible/ark/api/v3'
 
 export const CHANNEL_TYPES = {
   0: 'Unknown',
@@ -84,12 +87,13 @@ export const CHANNEL_TYPES = {
   61: 'Baidu DataBuilder',
   62: 'Wan Video',
   [CHANNEL_TYPE_TURBO_KZ]: 'Turbo API (Seedance -kz)',
+  [CHANNEL_TYPE_SAND_AI]: 'Sand AI (MAGI-2.5)',
 } as const
 
 const CHANNEL_TYPE_DISPLAY_ORDER: number[] = [
   1, 14, 33, 24, 43, 3, 41, 48, 58, 42, 34, 20, 4, 40, 27, 25, 17, 26, 15, 46,
-  23, 18, 45, 60, 59, 63, 61, 62, 31, 35, 49, 19, 47, 37, 38, 39, 11, 8, 57, 22,
-  21, 44, 2, 5, 36, 50, 51, 52, 53, 54, 55, 56,
+  23, 18, 45, 60, 59, 63, 64, 61, 62, 31, 35, 49, 19, 47, 37, 38, 39, 11, 8, 57,
+  22, 21, 44, 2, 5, 36, 50, 51, 52, 53, 54, 55, 56,
 ]
 
 export const CHANNEL_TYPE_OPTIONS: { value: number; label: string }[] = (() => {

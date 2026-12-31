@@ -18,9 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { formatCurrencyFromUSD, formatQuotaWithCurrency } from '@/lib/currency'
 import { formatTimestampToDate } from '@/lib/format'
+import { isMagiVideoModel } from '@/lib/model-category'
 
 import {
   CHANNEL_STATUS_CONFIG,
+  CHANNEL_TYPE_SAND_AI,
   CHANNEL_TYPE_TURBO_KZ,
   CHANNEL_TYPES,
   MULTI_KEY_STATUS_CONFIG,
@@ -106,6 +108,7 @@ export function getChannelTypeIcon(type: number): string {
     59: 'Doubao', // VolcEngine Video
     61: 'Doubao', // Baidu DataBuilder (seedance)
     [CHANNEL_TYPE_TURBO_KZ]: 'Doubao',
+    [CHANNEL_TYPE_SAND_AI]: 'SandAI',
     62: 'Qwen', // Wan Video (Ali DashScope)
     56: 'Replicate', // Replicate
 
@@ -251,7 +254,7 @@ const IMAGE_MODEL_PATTERN =
  * Heuristic based on well-known model-name families; defaults to language.
  */
 export function classifyModelKind(model: string): ChannelModelKind {
-  if (VIDEO_MODEL_PATTERN.test(model)) return 'video'
+  if (isMagiVideoModel(model) || VIDEO_MODEL_PATTERN.test(model)) return 'video'
   if (IMAGE_MODEL_PATTERN.test(model)) return 'image'
   return 'llm'
 }

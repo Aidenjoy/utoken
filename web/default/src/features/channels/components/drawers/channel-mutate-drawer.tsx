@@ -136,12 +136,14 @@ import {
   ADD_MODE_OPTIONS,
   CHANNEL_STATUS_LABELS,
   CHANNEL_TYPE_OPTIONS,
+  CHANNEL_TYPE_SAND_AI,
   CHANNEL_TYPE_TURBO_KZ,
   CHANNEL_TYPE_WARNINGS,
   ERROR_MESSAGES,
   FIELD_DESCRIPTIONS,
   FIELD_PLACEHOLDERS,
   MODEL_FETCHABLE_TYPES,
+  SAND_AI_MODEL,
 } from '../../constants'
 import { useChannelMutateForm } from '../../hooks/use-channel-mutate-form'
 import {
@@ -153,6 +155,8 @@ import {
   channelFormSchema,
   channelsQueryKeys,
   getAdvancedCustomStats,
+  needsNewProviderKey,
+  switchSandAIChannel,
   transformChannelToFormDefaults,
   type ChannelFormValues,
   deduplicateKeys,
@@ -669,6 +673,41 @@ export function ChannelMutateDrawer({
   const keyMode = form.watch('key_mode')
   const currentGroups = form.watch('group')
   const currentType = form.watch('type')
+  const isSandAI = currentType === CHANNEL_TYPE_SAND_AI
+  const originalChannel = channelData?.data ?? currentRow
+  const needsProviderKey = Boolean(
+    originalChannel && needsNewProviderKey(originalChannel, currentType)
+  )
+  function handleChannelTypeChange(
+    value: string | null,
+    onChange: (type: number) => void
+  ): void {
+    const nextType = Number(value)
+    if (
+      !Number.isInteger(nextType) ||
+      nextType <= 0 ||
+      nextType === currentType
+    ) {
+      return
+    }
+    if (!isSandAI && nextType !== CHANNEL_TYPE_SAND_AI) {
+      onChange(nextType)
+      return
+    }
+    if (
+      !canManageKey &&
+      originalChannel &&
+      needsNewProviderKey(originalChannel, nextType)
+    ) {
+      toast.error(t('Enter a new API key when switching providers.'))
+      return
+    }
+    setChannelKey(null)
+    form.reset(switchSandAIChannel(form.getValues(), nextType), {
+      keepDefaultValues: true,
+    })
+  }
+
   const isTurboKz = currentType === CHANNEL_TYPE_TURBO_KZ
   const turboAssetEnabled = form.watch('turbo_asset_enabled')
   const currentStatus = form.watch('status')
@@ -793,7 +832,7 @@ export function ChannelMutateDrawer({
   }, [applyConnectionInfo, t])
 
   useEffect(() => {
-    if (!open || isEditing) {
+    if (!open || isEditing || isSandAI) {
       setClipboardConnectionInfo(null)
       return
     }
@@ -816,14 +855,16 @@ export function ChannelMutateDrawer({
     return () => {
       cancelled = true
     }
-  }, [isEditing, open])
+  }, [isEditing, isSandAI, open])
 
   // Helper computed values
   const isBatchMode =
     multiKeyMode === 'batch' || multiKeyMode === 'multi_to_single'
   const isChannelDetailLoading = isEditing && isChannelLoading
   const supportsMultiKeyAddMode =
-    currentType !== 57 && !(currentType === 41 && vertexKeyType === 'api_key')
+    !isSandAI &&
+    currentType !== 57 &&
+    !(currentType === 41 && vertexKeyType === 'api_key')
   const addModeOptions = useMemo(() => {
     if (!supportsMultiKeyAddMode) {
       return ADD_MODE_OPTIONS.filter((option) => option.value === 'single')
@@ -956,7 +997,7 @@ export function ChannelMutateDrawer({
   )
   const identityComplete = Boolean(currentName?.trim() && currentType > 0)
   const credentialsComplete = Boolean(
-    (isEditing || currentKey?.trim()) &&
+    ((isEditing && !needsProviderKey) || currentKey?.trim()) &&
     (!providerRequiresBaseUrl || currentBaseUrl?.trim()) &&
     (!providerRequiresOther || currentOther?.trim())
   )
@@ -1139,7 +1180,7 @@ export function ChannelMutateDrawer({
   }, [allModelsList, currentModelsArray])
 
   const modelMappingGuardrail = useMemo<ModelMappingGuardrail>(() => {
-    if (!currentModelMapping?.trim()) {
+    if (isSandAI || !currentModelMapping?.trim()) {
       return createEmptyModelMappingGuardrail()
     }
 
@@ -1196,7 +1237,7 @@ export function ChannelMutateDrawer({
     } catch {
       return { ...createEmptyModelMappingGuardrail(), invalidJson: true }
     }
-  }, [currentModelMapping, currentModelsArray])
+  }, [currentModelMapping, currentModelsArray, isSandAI])
 
   const mappingPreviewPairs =
     modelMappingGuardrail.entries.length > 0
@@ -1630,10 +1671,17 @@ export function ChannelMutateDrawer({
   const onSubmit = useCallback(
     async (data: ChannelFormValues) => {
       // Validate key is required when creating
-      if (!isEditing && !data.key?.trim()) {
+      if (
+        (!isEditing && !data.key?.trim()) ||
+        (needsProviderKey &&
+          (!data.key?.trim() ||
+            data.key.trim() === initialKeyRef.current.trim()))
+      ) {
         form.setError('key', {
           type: 'manual',
-          message: ERROR_MESSAGES.REQUIRED_KEY,
+          message: needsProviderKey
+            ? t('Enter a new API key when switching providers.')
+            : ERROR_MESSAGES.REQUIRED_KEY,
         })
         return
       }
@@ -1720,6 +1768,7 @@ export function ChannelMutateDrawer({
     },
     [
       isEditing,
+      needsProviderKey,
       form,
       confirmMissingModelMappings,
       confirmStatusCodeRisk,
@@ -1880,7 +1929,7 @@ export function ChannelMutateDrawer({
                       )}
                 </SheetDescription>
               </div>
-              {!isEditing && (
+              {!isEditing && !isSandAI && (
                 <Button
                   type='button'
                   variant='outline'
@@ -1895,7 +1944,7 @@ export function ChannelMutateDrawer({
             </div>
           </SheetHeader>
 
-          {!isEditing && clipboardConnectionInfo && (
+          {!isEditing && !isSandAI && clipboardConnectionInfo && (
             <Alert>
               <AlertDescription className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
                 <span>{t('Connection info detected in clipboard')}</span>
@@ -1970,15 +2019,12 @@ export function ChannelMutateDrawer({
                                       <Combobox
                                         options={channelTypeOptions}
                                         value={String(field.value)}
-                                        onValueChange={(value) => {
-                                          const nextType = Number(value)
-                                          if (
-                                            Number.isInteger(nextType) &&
-                                            nextType > 0
-                                          ) {
-                                            field.onChange(nextType)
-                                          }
-                                        }}
+                                        onValueChange={(value) =>
+                                          handleChannelTypeChange(
+                                            value,
+                                            field.onChange
+                                          )
+                                        }
                                         placeholder={t('Select channel type')}
                                         searchPlaceholder={t(
                                           'Search channel type...'
@@ -2742,6 +2788,7 @@ export function ChannelMutateDrawer({
                                     <FormLabel>{t('Base URL')}</FormLabel>
                                     <FormControl>
                                       <Input
+                                        readOnly={isSandAI}
                                         placeholder={
                                           isTurboKz
                                             ? TURBO_KZ_DEFAULT_BASE_URL
@@ -2750,7 +2797,7 @@ export function ChannelMutateDrawer({
                                         {...field}
                                       />
                                     </FormControl>
-                                    <FormDescription>
+                                    <FormDescription hidden={isSandAI}>
                                       {isTurboKz
                                         ? t(
                                             'Use the Turbo API root URL. The video and model paths are added automatically.'
@@ -3410,7 +3457,7 @@ export function ChannelMutateDrawer({
                                     let keyPlaceholder = t(
                                       getKeyPromptForType(currentType)
                                     )
-                                    if (isEditing) {
+                                    if (isEditing && !needsProviderKey) {
                                       keyPlaceholder = t(
                                         'Leave empty to keep existing key'
                                       )
@@ -3449,7 +3496,11 @@ export function ChannelMutateDrawer({
                                     let keyDescription: ReactNode = t(
                                       FIELD_DESCRIPTIONS.KEY
                                     )
-                                    if (isEditing) {
+                                    if (needsProviderKey) {
+                                      keyDescription = t(
+                                        'Enter a new API key when switching providers.'
+                                      )
+                                    } else if (isEditing) {
                                       let keyModeDescription = t(
                                         'Append mode: New keys will be added to the end of the existing key list'
                                       )
@@ -3502,7 +3553,7 @@ export function ChannelMutateDrawer({
                                             )}
                                           </div>
                                         </FormDescription>
-                                        {isEditing && (
+                                        {isEditing && !needsProviderKey && (
                                           <div className='border-border/60 mt-4 flex flex-col gap-3 border-y border-dashed py-4'>
                                             <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
                                               <div>
@@ -3760,6 +3811,7 @@ export function ChannelMutateDrawer({
                                   </div>
                                   <FormControl>
                                     <MultiSelect
+                                      disabled={isSandAI}
                                       options={modelOptions}
                                       selected={currentModelsArray}
                                       onChange={handleModelsChange}
@@ -3811,9 +3863,50 @@ export function ChannelMutateDrawer({
                               )}
                             />
 
-                            <Separator className='my-4' />
+                            {isSandAI && (
+                              <FormField
+                                control={form.control}
+                                name='model_route_configs'
+                                render={({ field }) => (
+                                  <FormItem className='mt-4'>
+                                    <FormLabel>
+                                      {t('Priority (1-100)')}
+                                    </FormLabel>
+                                    <FormControl>
+                                      <Input
+                                        type='number'
+                                        min={1}
+                                        max={100}
+                                        step={1}
+                                        value={
+                                          field.value?.[SAND_AI_MODEL]
+                                            ?.priority ?? ''
+                                        }
+                                        onChange={(event) =>
+                                          field.onChange({
+                                            [SAND_AI_MODEL]: {
+                                              priority: event.target.value
+                                                ? Number(event.target.value)
+                                                : undefined,
+                                              supports_4k: false,
+                                            },
+                                          })
+                                        }
+                                      />
+                                    </FormControl>
+                                    <FormDescription>
+                                      {t(
+                                        'Priority ranges from 1 to 100. Higher values are matched first. Leave it blank to exclude the mapping from automatic video Key matching.'
+                                      )}
+                                    </FormDescription>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+                            )}
+                            {!isSandAI && <Separator className='my-4' />}
 
-                            <div className='space-y-3'>
+                            <div hidden={isSandAI} className='space-y-3'>
                               <div>
                                 <p className='text-sm font-medium'>
                                   {t('Quick actions')}
@@ -3915,7 +4008,10 @@ export function ChannelMutateDrawer({
                             </div>
                           </div>
 
-                          <div className='border-border/60 rounded-lg border p-4'>
+                          <div
+                            hidden={isSandAI}
+                            className='border-border/60 rounded-lg border p-4'
+                          >
                             <FormField
                               control={form.control}
                               name='model_mapping'
@@ -4222,6 +4318,7 @@ export function ChannelMutateDrawer({
                                   <FormLabel>{t('Test Model')}</FormLabel>
                                   <FormControl>
                                     <Input
+                                      readOnly={isSandAI}
                                       placeholder={t(
                                         FIELD_PLACEHOLDERS.TEST_MODEL
                                       )}

@@ -88,7 +88,7 @@ import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useIsMobile } from '@/hooks/use-mobile'
 
 import { updateChannel } from '../../api'
-import { CHANNEL_TYPE_TURBO_KZ } from '../../constants'
+import { CHANNEL_TYPE_SAND_AI, CHANNEL_TYPE_TURBO_KZ } from '../../constants'
 import {
   channelsQueryKeys,
   formatResponseTime,
@@ -330,6 +330,8 @@ function ChannelTestDialogContent({
   const queryClient = useQueryClient()
   const currentChannelId = currentRow.id
   const isTurboKz = currentRow.type === CHANNEL_TYPE_TURBO_KZ
+  const isSandAI = currentRow.type === CHANNEL_TYPE_SAND_AI
+  const readOnlyTest = isTurboKz || isSandAI
   const batchStopRequestedRef = useRef(false)
   const batchProgressToastIdRef = useRef<ReturnType<
     typeof toast.loading
@@ -418,7 +420,7 @@ function ChannelTestDialogContent({
   }, [])
 
   const streamDisabled = STREAM_INCOMPATIBLE_ENDPOINTS.has(endpointType)
-  const effectiveStreamTest = !isTurboKz && !streamDisabled && isStreamTest
+  const effectiveStreamTest = !readOnlyTest && !streamDisabled && isStreamTest
 
   const handleEndpointTypeChange = useCallback((value: string | null) => {
     if (value === null) return
@@ -563,7 +565,9 @@ function ChannelTestDialogContent({
             channelName: currentRow.name,
             testModel: model,
             endpointType:
-              isTurboKz || endpointType === 'auto' ? undefined : endpointType,
+              readOnlyTest || endpointType === 'auto'
+                ? undefined
+                : endpointType,
             stream: effectiveStreamTest || undefined,
             silent,
           },
@@ -601,7 +605,7 @@ function ChannelTestDialogContent({
     },
     [
       currentRow,
-      isTurboKz,
+      readOnlyTest,
       endpointType,
       effectiveStreamTest,
       markModelTesting,
@@ -1002,7 +1006,16 @@ function ChannelTestDialogContent({
               {t('This test checks model access without creating a video.')}
             </p>
           )}
-          <div className={isTurboKz ? 'hidden' : 'grid gap-4 md:grid-cols-2'}>
+          {isSandAI && (
+            <p className='text-muted-foreground text-sm'>
+              {t(
+                'This test checks the Sand AI API key and pricing without generating a video. It cannot verify model access.'
+              )}
+            </p>
+          )}
+          <div
+            className={readOnlyTest ? 'hidden' : 'grid gap-4 md:grid-cols-2'}
+          >
             <div className='grid gap-2'>
               <Label htmlFor='endpoint-type'>{t('Endpoint Type')}</Label>
               <Select

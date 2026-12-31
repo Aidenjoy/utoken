@@ -324,6 +324,9 @@ var channelImageModelKeywords = []string{
 // IsVideoModelName 与渠道列表及前端模型分类共用视频模型关键词口径。
 func IsVideoModelName(modelName string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(modelName))
+	if normalized == constant.Magi25Model {
+		return true
+	}
 	if normalized == "" {
 		return false
 	}
@@ -342,7 +345,7 @@ var channelCategoryOrder = func() string {
 		keywords []string
 		value    int
 	}{
-		{channelVideoModelKeywords, 2},
+		{append(channelVideoModelKeywords, constant.Magi25Model), 2},
 		{channelImageModelKeywords, 1},
 	}
 	var sb strings.Builder

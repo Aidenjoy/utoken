@@ -108,6 +108,7 @@ func init() {
 	}
 	// Turbo KZ 只注册任务适配器，渠道编辑器的候选模型单独取自该适配器。
 	channelId2Models[constant.ChannelTypeTurboKZ] = turbokz.ModelList
+	channelId2Models[constant.ChannelTypeSandAI] = []string{constant.Magi25Model}
 	openAIModels = lo.UniqBy(openAIModels, func(m dto.OpenAIModels) string {
 		return m.Id
 	})

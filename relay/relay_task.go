@@ -446,6 +446,7 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 	isUnifiedVideoAPI := strings.HasPrefix(c.Request.URL.Path, "/v1/video/generations/")
 	isArkNativeTask := originTask.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeArkNative)) ||
 		originTask.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeTurboKZ)) ||
+		originTask.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSandAI)) ||
 		originTask.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeBaiduDataBuilder))
 	isKlingOfficialAPI := strings.HasPrefix(c.Request.URL.Path, "/kling/v1/videos/") &&
 		originTask.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeKling))
@@ -543,10 +544,14 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 func arkNativePassthroughFetch(task *model.Task) []byte {
 	channelModel, err := model.GetChannelById(task.ChannelId, true)
 	if err != nil || (channelModel.Type != constant.ChannelTypeArkNative && channelModel.Type != constant.ChannelTypeTurboKZ &&
+		channelModel.Type != constant.ChannelTypeSandAI &&
 		channelModel.Type != constant.ChannelTypeBaiduDataBuilder && channelModel.Type != constant.ChannelTypeWanNative && channelModel.Type != constant.ChannelTypeAli) {
 		return nil
 	}
 	logPrefix := "[ArkNative]"
+	if channelModel.Type == constant.ChannelTypeSandAI {
+		logPrefix = "[SandAI]"
+	}
 	if channelModel.Type == constant.ChannelTypeTurboKZ {
 		logPrefix = "[TurboKZ]"
 	}

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { isMagiVideoModel } from '@/lib/model-category'
+
 import {
   cancelVideoTask,
   fetchVideoTask,
@@ -109,11 +111,13 @@ function generateUUID(): string {
 // Build the Volcano Ark official-protocol request body
 // ({base}/api/v3/contents/generations/tasks) so the gateway can pass it
 // through to upstream unchanged.
-function buildSubmitPayload(
+export function buildSubmitPayload(
   config: VideoConfig,
   prompt: string
 ): VideoSubmitRequest {
-  const content: ArkContentItem[] = [{ type: 'text', text: prompt }]
+  const magi = isMagiVideoModel(config.model)
+  const content: ArkContentItem[] = []
+  if (!magi || prompt.trim()) content.push({ type: 'text', text: prompt })
 
   if (config.mode === 'first_last_frame' || config.mode === 'first_frame') {
     // First/last frame and first frame modes: images are TOS URLs or base64 strings
@@ -176,7 +180,10 @@ function buildSubmitPayload(
     // 渠道选择器：0=自动不传，走优先级选路；>0 后端锁定到该渠道。
     channel_id: config.channelId > 0 ? config.channelId : undefined,
   }
-  if (config.ratio !== 'smart' && !hasReferenceVideo) {
+  // Sand AI requires a ratio even for smart sizing and reference videos.
+  if (magi) {
+    payload.ratio = config.ratio === 'smart' ? 'adaptive' : config.ratio
+  } else if (config.ratio !== 'smart' && !hasReferenceVideo) {
     payload.ratio = config.ratio
   }
 
@@ -187,6 +194,8 @@ export function useVideoHandler(config: VideoConfig) {
   const { t } = useTranslation()
   const [videoTasks, setVideoTasks] = useState<VideoTask[]>([])
   const [isGenerating, setIsGenerating] = useState(false)
+  // The selected model can change while an earlier task is still polling.
+  const [isMagiTask, setIsMagiTask] = useState(false)
   // Track upload progress: { [localUrl]: percent }
   const [uploadProgress, setUploadProgress] = useState<Record<string, number>>(
     {}
@@ -211,6 +220,7 @@ export function useVideoHandler(config: VideoConfig) {
       (t) => t.status === 'queued' || t.status === 'in_progress'
     )
     if (activeTask) {
+      setIsMagiTask(isMagiVideoModel(activeTask.model))
       setIsGenerating(true)
       activeTaskIdRef.current = activeTask.taskId
       pollErrorCountRef.current = 0
@@ -395,6 +405,7 @@ export function useVideoHandler(config: VideoConfig) {
           }))
           if (!activeTaskIdRef.current) {
             activeTaskIdRef.current = taskId
+            setIsMagiTask(isMagiVideoModel(resp.model))
             setIsGenerating(true)
             pollErrorCountRef.current = 0
             pollTimerRef.current = setTimeout(() => {
@@ -491,6 +502,7 @@ export function useVideoHandler(config: VideoConfig) {
       console.log('[VideoTask] Submit payload:', logPayload)
 
       try {
+        setIsMagiTask(isMagiVideoModel(payload.model))
         setIsGenerating(true)
         const resp = await submitVideoTask(payload)
 
@@ -711,8 +723,9 @@ export function useVideoHandler(config: VideoConfig) {
     videoTasks,
     isGenerating,
     submitVideo,
-    stopPolling,
-    clearTasks,
+    // Sand AI has no cancellation endpoint. Clearing also cancels the task.
+    stopPolling: isGenerating && isMagiTask ? undefined : stopPolling,
+    clearTasks: isGenerating && isMagiTask ? undefined : clearTasks,
     uploadMediaItem,
     uploadProgress,
   }
